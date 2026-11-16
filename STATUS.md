@@ -99,8 +99,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     then demo-av PR 4 merged 2026-11-16 as #180 (merge d0a9cbd: demo content planning in
     `demo-first-scope`, captions on by default, `demo-video` no longer manual-only; no layered
     invideo test, the connector still 404s), installed from main; lane demo-av stays open for PR 3.
-    Then: 1 practices (Keep open, its next
-    PR; carries the lead's notes, told when), 2 verify-app (`feat/verify-app`, the
+    Then: 1 practices (Hayden's scope, 2026-11-16: its data-layer PR, then client-code
+    stacked on it, then it yields to verify-app), 2 verify-app (`feat/verify-app`, the
     launch-and-check skill template, proved on shodo), 3 demo-av's music, transitions and
     footage PR (its PR 3), 4 guards (`fix/lane-guards`, opened 2026-11-08, Hayden's three picks; it
     changes `hooks/practices_check.py` as lane practices does), 5 stop-check (`fix/idle-stops`,
@@ -249,8 +249,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
       Also confirmed (that lane's corrected path): a browser user agent got a sign-in redirect
       or an empty JavaScript shell from some vendor docs, and a refetch without it got the
       text. So the bar includes trying a plain fetch before calling a page unreachable.
-    Lands in lane practices' next PR (Hayden, 2026-11-13: "practices lane"), after Nov 16;
-    tell the lane when it unparks.
+    Lands in its own practices PR on a later turn, not this one (Hayden, 2026-11-16, in that
+    lane's dialog); the lane has it.
   - **`lane trial` can't run sandboxed any more** (lane exam-prep, 2026-11-13, session
     f55ae58c): its scratch `git worktree add` fails with "could not create directory of
     '.git/worktrees/tree12': Read-only file system". Claude Code's sandbox now write-allows only
@@ -292,8 +292,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     the project at `~`, `<project>/.claude/skills` is the installed root (`config_home()/skills`),
     so every installed skill is loaded again as a copy. Rules aren't doubled (a copy only adds
     new ids), only the false note. Fix: skip the project root when its realpath matches the
-    installed root's, plus a test with the project at the config home's parent. For lane
-    practices' next PR (it owns the file), after Nov 16.
+    installed root's, plus a test with the project at the config home's parent. Rides lane
+    practices' batch #172 on a later turn (Hayden, 2026-11-16).
   - **A reusable product-research library** (Hayden, 2026-11-13): a lane's research for an app
     plan, reusable for new apps, websites and products. Hayden owns it. Built 2026-11-13 in
     `~/scratch/product-research/` (private): a snapshot of about 30 topic files and a source log
