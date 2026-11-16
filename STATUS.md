@@ -95,12 +95,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     2026-11-13 (c060d9f) and is installed from main, lane closed, under Hayden's freeze lift
     ("ignore freeze, finish exam-prep"; #183, round 1, merged 2026-11-10). Round 3's retro starts
     in a new lane from `~/scratch/exam-prep/rounds/2/retro.md`, trials K02, K67, K68 carried in.
-    Next in merge order: demo-av PR 4. Lane mocks went first (Hayden, 2026-11-16: "Mocks first").
-    The lead's pre-merge ./setup.sh (Hayden's OK) released demo-av's install hold, so the live
-    demo-video and demo-first-scope are main's until demo-av reinstalls from its branch on his OK.
-    0 demo-av PR 4 (demo content planning in `demo-first-scope`,
-    captions on by default, `demo-video` no longer manual-only; merged and installed by Nov 11,
-    else after Nov 15). After Nov 15: 1 practices (Keep open, its next
+    Next in merge order: practices. Lane mocks went first (Hayden, 2026-11-16: "Mocks first"),
+    then demo-av PR 4 merged 2026-11-16 as #180 (merge d0a9cbd: demo content planning in
+    `demo-first-scope`, captions on by default, `demo-video` no longer manual-only; no layered
+    invideo test, the connector still 404s), installed from main; lane demo-av stays open for PR 3.
+    Then: 1 practices (Keep open, its next
     PR; carries the lead's notes, told when), 2 verify-app (`feat/verify-app`, the
     launch-and-check skill template, proved on shodo), 3 demo-av's music, transitions and
     footage PR (its PR 3), 4 guards (`fix/lane-guards`, opened 2026-11-08, Hayden's three picks; it
