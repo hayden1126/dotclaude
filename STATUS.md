@@ -95,7 +95,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     2026-11-13 (c060d9f) and is installed from main, lane closed, under Hayden's freeze lift
     ("ignore freeze, finish exam-prep"; #183, round 1, merged 2026-11-10). Round 3's retro starts
     in a new lane from `~/scratch/exam-prep/rounds/2/retro.md`, trials K02, K67, K68 carried in.
-    Next in merge order: demo-av PR 3. Done-gate merged 2026-11-17 as #189 (merge b593801:
+    Next in merge order: guards, then trial-fix (lane opened 2026-11-17 on Hayden's pick, for
+    the `lane trial` backlog item below), then stop-check, then practices' next turn; demo-av PR 3 goes
+    last (Hayden, 2026-11-17: "park demo-av because not important"). Done-gate merged 2026-11-17 as #189 (merge b593801:
     `lane done` refuses a live session with a turn newer than its record), installed from
     main, lane closed. Policy-local merged 2026-11-17 as #188
     (merge 288acdc: a root-owned `/etc/dotclaude/policy.local.toml` can add MCP read tools;
@@ -261,7 +263,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
       text. So the bar includes trying a plain fetch before calling a page unreachable.
     Lands in its own practices PR on a later turn, not this one (Hayden, 2026-11-16, in that
     lane's dialog); the lane has it.
-  - **`lane trial` can't run sandboxed any more** (lane exam-prep, 2026-11-13, session
+  - **`lane trial` can't run sandboxed any more** (in lane trial-fix, 2026-11-17; lane exam-prep, 2026-11-13, session
     f55ae58c): its scratch `git worktree add` fails with "could not create directory of
     '.git/worktrees/tree12': Read-only file system". Claude Code's sandbox now write-allows only
     the session's own entry under `.git/worktrees`, and the skill says a trial runs only
