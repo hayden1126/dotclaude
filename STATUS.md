@@ -278,6 +278,15 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     by a marketplace change, and `tests/delegation/test_settings.py`'s inventory test doesn't
     classify it. Lead's lean: deny it to delegated agents, since it writes config and handles
     secrets. A small lane.
+  - **`lane done` closes a lane whose session is still working with Hayden** (another repo's
+    lead, 2026-11-16, Hayden's screenshot): that lane's record said "Nothing left... the lead runs
+    `lane done`", yet its live session kept walking Hayden through a test after that write, and
+    the close cut it off. `done` has no busy or waiting gate (`lane park` has one: busy, or a
+    permission or question dialog), and an idle session waiting on a chat reply passes even
+    park's. Fix to design: `done` shares park's gate, and also refuses a live session whose
+    transcript has a turn newer than its record (the `handoff?` idea applied to the session),
+    with the refusal telling the lead to message the lane first. The archive kept the record and
+    artifacts, so nothing was lost but the worktree. Not picked yet; a small lane.
   - **No private place to list an MCP server's read tools** (lane policy-local, opened
     2026-11-16: Hayden picked a private local list over public policy.toml for five lesson reads
     another repo's lane asked for; next in merge order) (capella-studio's lane roles,
