@@ -309,6 +309,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     malformed, and covered by the Edit deny as enforcement config. Name each read tool, never
     the server's wildcard. Meanwhile that lane's main thread makes the calls. Hayden's call;
     after Nov 16.
+  - **A CLAUDE.md line on recommended options** (in lane trial-fix's PR, Hayden's pick
+    2026-11-17): a recommended option states its expected outcome and any risk the session
+    already wrote down. Evidence (private): `~/scratch/rec-asks/FINDINGS.md`.
   - **`lane park` refuses a lane just reopened in plan mode** (demo-av, 2026-11-17): `lane open`
     starts the session in plan mode, and park's handoff-check needs a record write from that
     session, which plan mode blocks. So a lane opened and then dropped can't be parked until
