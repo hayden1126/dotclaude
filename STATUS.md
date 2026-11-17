@@ -299,6 +299,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     malformed, and covered by the Edit deny as enforcement config. Name each read tool, never
     the server's wildcard. Meanwhile that lane's main thread makes the calls. Hayden's call;
     after Nov 16.
+  - **MCP reads run only on general-purpose** (lane policy-local's live check through another
+    repo's lane, 2026-11-17): Explore and researcher list no MCP tools, so a delegated MCP read
+    needs general-purpose, which also has every write tool. The policy hook still holds its MCP
+    calls to the read list, but nothing else keeps that agent read-only. #188 documents it as a
+    fourth general-purpose use. Fix to design: give researcher (or Explore) the MCP read tools
+    the policy lists, so read-only MCP work runs on a read-only role. Not picked yet; a small lane.
   - **CJ1** (medium, 2026-11-13; private: sandbox-audit FINDINGS, row CJ1): a read deny names one
     exact path where copies of that file sit beside it. Fix and probe in the row. Not picked yet;
     `settings.json` and its test, a lane after Nov 16 (lane practices changes both).
