@@ -221,7 +221,13 @@
       "Bash(powershell.exe *)",
       "Bash(cmd.exe)",
       "Bash(cmd.exe *)",
-      "Edit(~/.claude/settings.machine.json)"
+      "Edit(~/.claude/settings.machine.json)",
+      "mcp__vulcan__file_request",
+      "mcp__vulcan__reply_to_request",
+      "mcp__vulcan__post_request_update",
+      "mcp__claude_ai_Vulcan__file_request",
+      "mcp__claude_ai_Vulcan__reply_to_request",
+      "mcp__claude_ai_Vulcan__post_request_update"
     ],
     "deny": [
       "Bash(git push --force*)",

@@ -307,6 +307,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     note says "this project has its own copy" for all five. Fix shape: skip a project skill folder
     whose realpath equals the installed one's (also covers a project that links an installed
     skill). Small; it changes lane practices' file. Not picked yet.
+  - **A macOS port of setup** (Hayden, 2026-11-19: "Remote now, port later"; a new MacBook
+    reaches HAYPC over ssh meanwhile): setup has never run on macOS. Known gaps from the code:
+    lanes, /pass, the delete guard, the session registry and the tmux scripts read /proc; the
+    excluded-command hook in settings.json calls GNU `timeout`, and its fallback blocks git push,
+    gh and lane when that fails; hooks need python 3.11 or 3.12 (macOS ships 3.9); notifications
+    are Windows-only. The macOS sandbox also denies writes to `.vscode` at any depth, so an
+    npm install from Claude fails there (found on another Mac, 2026-11-13). Also the CLAUDE_CONFIG_DIR item below. A lane after stop-check,
+    tested on the Mac.
   - **`lane done` closes a lane whose session is still working with Hayden** (fixed: #189, merged 2026-11-17; another repo's
     lead, 2026-11-16, Hayden's screenshot): that lane's record said "Nothing left... the lead runs
     `lane done`", yet its live session kept walking Hayden through a test after that write, and
