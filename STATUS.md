@@ -95,7 +95,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     2026-11-13 (c060d9f) and is installed from main, lane closed, under Hayden's freeze lift
     ("ignore freeze, finish exam-prep"; #183, round 1, merged 2026-11-10). Round 3's retro starts
     in a new lane from `~/scratch/exam-prep/rounds/2/retro.md`, trials K02, K67, K68 carried in.
-    Next in merge order: stop-check, then practices' next turn; demo-av PR 3 goes
+    Next in merge order: stop-check, then inventory (the flag inventory backlog item below),
+    then practices' next turn; demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Trial-fix merged 2026-11-17
     as #190 (merge adde9d2: `lane trial` builds its tree as an unregistered checkout, so it runs
     sandboxed again; the CLAUDE.md line on recommended options), installed from main, lane
@@ -292,7 +293,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `claude plugin restore-set-aside`, which gives a plugin back options and secrets set aside
     by a marketplace change, and `tests/delegation/test_settings.py`'s inventory test doesn't
     classify it. Lead's lean: deny it to delegated agents, since it writes config and handles
-    secrets. A small lane.
+    secrets. In lane inventory (opened 2026-11-19 on Hayden's pick, merges after stop-check).
   - **`lane done` closes a lane whose session is still working with Hayden** (fixed: #189, merged 2026-11-17; another repo's
     lead, 2026-11-16, Hayden's screenshot): that lane's record said "Nothing left... the lead runs
     `lane done`", yet its live session kept walking Hayden through a test after that write, and
