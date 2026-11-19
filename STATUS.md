@@ -300,6 +300,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     lives in STATUS prose, so lane inventory installed ahead of stop-check without telling the
     lead, and stop-check's install was refused. Fix to design: a machine-readable merge order
     (a `lane` command the lead sets) that the install lock checks. Not picked yet.
+  - **The practices start note reports installed skills as project copies of themselves**
+    (another repo's session, 2026-11-19; the lead read the code): in a session started in `~`,
+    `discover()` in `hooks/practices_check.py` loads `<project>/.claude/skills`, which is
+    `~/.claude/skills`, so each installed practices skill counts as its own copy, and the start
+    note says "this project has its own copy" for all five. Fix shape: skip a project skill folder
+    whose realpath equals the installed one's (also covers a project that links an installed
+    skill). Small; it changes lane practices' file. Not picked yet.
   - **`lane done` closes a lane whose session is still working with Hayden** (fixed: #189, merged 2026-11-17; another repo's
     lead, 2026-11-16, Hayden's screenshot): that lane's record said "Nothing left... the lead runs
     `lane done`", yet its live session kept walking Hayden through a test after that write, and
