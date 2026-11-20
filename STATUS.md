@@ -315,6 +315,15 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     are Windows-only. The macOS sandbox also denies writes to `.vscode` at any depth, so an
     npm install from Claude fails there (found on another Mac, 2026-11-13). Also the CLAUDE_CONFIG_DIR item below. A lane after stop-check,
     tested on the Mac.
+  - **The merge step fails where main has a ruleset the merging login bypasses** (another repo's
+    lane, 2026-11-19, sent at Hayden's ask): there `gh pr merge <n> --merge --match-head-commit
+    <sha>` exits 1 ("the base branch policy prohibits the merge"), and the same command with
+    `--admin` merged, using Hayden's bypass of a code-owner approval rule. Fix shape: the merge
+    step in `skills/lanes/SKILL.md` adds `--admin` only for such a repo, only once `gh pr checks
+    <n> --required` shows every required check green (`--admin` skips any check the login can
+    bypass; that it still refuses a red one where it can't is untested), and the merge ask names
+    `--admin`. Hayden's rule: never `--admin` past a red check. `Bash(gh pr merge*)` already
+    asks. stop-check also changes SKILL.md, so a lane after it. Not picked yet.
   - **`lane done` closes a lane whose session is still working with Hayden** (fixed: #189, merged 2026-11-17; another repo's
     lead, 2026-11-16, Hayden's screenshot): that lane's record said "Nothing left... the lead runs
     `lane done`", yet its live session kept walking Hayden through a test after that write, and
