@@ -95,7 +95,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     2026-11-13 (c060d9f) and is installed from main, lane closed, under Hayden's freeze lift
     ("ignore freeze, finish exam-prep"; #183, round 1, merged 2026-11-10). Round 3's retro starts
     in a new lane from `~/scratch/exam-prep/rounds/2/retro.md`, trials K02, K67, K68 carried in.
-    Next in merge order: stop-check, then practices' next turn; demo-av PR 3 goes
+    Next in merge order: stop-check, then practices' next turn (with the start-note fix), then
+    new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
     as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
     on main again), installed from main, lane closed; it went ahead of stop-check on Hayden's
@@ -306,7 +307,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `~/.claude/skills`, so each installed practices skill counts as its own copy, and the start
     note says "this project has its own copy" for all five. Fix shape: skip a project skill folder
     whose realpath equals the installed one's (also covers a project that links an installed
-    skill). Small; it changes lane practices' file. Not picked yet.
+    skill). Small; it changes lane practices' file. Picked: rides practices' next turn (Hayden,
+    2026-11-19).
   - **A macOS port of setup** (Hayden, 2026-11-19: "Remote now, port later"; a new MacBook
     reaches HAYPC over ssh meanwhile): setup has never run on macOS. Known gaps from the code:
     lanes, /pass, the delete guard, the session registry and the tmux scripts read /proc; the
@@ -323,7 +325,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     <n> --required` shows every required check green (`--admin` skips any check the login can
     bypass; that it still refuses a red one where it can't is untested), and the merge ask names
     `--admin`. Hayden's rule: never `--admin` past a red check. `Bash(gh pr merge*)` already
-    asks. stop-check also changes SKILL.md, so a lane after it. Not picked yet.
+    asks. stop-check also changes SKILL.md, so a lane after it. Picked: a small lane after
+    stop-check (Hayden, 2026-11-19).
   - **`lane done` closes a lane whose session is still working with Hayden** (fixed: #189, merged 2026-11-17; another repo's
     lead, 2026-11-16, Hayden's screenshot): that lane's record said "Nothing left... the lead runs
     `lane done`", yet its live session kept walking Hayden through a test after that write, and
@@ -417,7 +420,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `>>`, `/dev/null` or temp dirs), with tests; a Python `open(p, 'w')` stays uncovered.
     Alternatives: zsh `noclobber` in Claude's shell (unverified that the shell snapshot carries
     options; breaks legit overwrites), or a planning rule to check a new file's path is free. Not
-    picked yet; a lane after Nov 16, Hayden's call.
+    picked yet; a lane after Nov 16, Hayden's call. Picked 2026-11-19 (Hayden): a lane after
+    stop-check, the guard as above.
   - **`lane sync-main` refuses on empty untracked dirs** (seen 2026-11-10, #183's chain): it
     listed 18 dirs that hold no file (`.claude/.cc-writes` pairs Claude Code leaves in any dir a
     session ran from, old empty skill subdirs, a `.tmp`), which `git status` never shows. The lead
