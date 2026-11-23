@@ -430,7 +430,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     Bash-text hook, since shell-text guards leak: [[guard-shell-split-facts]]): wrappers for
     `node`, `npm`, `npx` and `tsc` first on PATH in lane sessions of repos that opt in, which check
     the real arguments at start and refuse a heavy run unless `LANE_LOCKS_HELD` (set by `lane
-    lock`) names its lock, printing the locked form. The heavy patterns, the lock each needs and a
+    lock`) names its lock, printing the locked form. `systemd-run --user --scope` keeps the
+    caller's environment and PATH (the lead measured it, 2026-11-23: a marker variable and a PATH
+    entry both reached the scoped command), so the node wrapper catches a scoped run; that gets a
+    test. A `systemd-run` wrapper also checks the command after its options, for the service-unit
+    form, which starts from the manager's environment (that repo's capped suite is a scoped
+    `systemd-run ... node --test`). The heavy patterns, the lock each needs and a
     short-run allowance (a named-file test under `timeout 30`) live in the lanes config, which only
     `lane init` writes. Covers `bash -c`, `env`, `setsid`, scripts and writer subagents; misses
     absolute paths and a hand-set variable (an accident stop,
