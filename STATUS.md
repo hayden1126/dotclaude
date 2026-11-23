@@ -95,7 +95,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     2026-11-13 (c060d9f) and is installed from main, lane closed, under Hayden's freeze lift
     ("ignore freeze, finish exam-prep"; #183, round 1, merged 2026-11-10). Round 3's retro starts
     in a new lane from `~/scratch/exam-prep/rounds/2/retro.md`, trials K02, K67, K68 carried in.
-    Next in merge order: stop-check, then practices' next turn (with the start-note fix), then
+    Next in merge order: stop-check, then a new lane for the heavy-run lock guard (Hayden,
+    2026-11-23), then practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
     as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
@@ -422,6 +423,19 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     options; breaks legit overwrites), or a planning rule to check a new file's path is free. Not
     picked yet; a lane after Nov 16, Hayden's call. Picked 2026-11-19 (Hayden): a lane after
     stop-check, the guard as above.
+  - **Lane sessions run heavy work without the lock their repo requires** (another repo's lead,
+    2026-11-23, approved there by Hayden): that repo's rule is that full suites, typecheck, build,
+    lint and browser runs go under `lane lock quiet`, and two lanes ran them unlocked beside other
+    lanes' gates and a timing run; brief rules didn't stop it. Picked (Hayden, 2026-11-23, over a
+    Bash-text hook, since shell-text guards leak: [[guard-shell-split-facts]]): wrappers for
+    `node`, `npm`, `npx` and `tsc` first on PATH in lane sessions of repos that opt in, which check
+    the real arguments at start and refuse a heavy run unless `LANE_LOCKS_HELD` (set by `lane
+    lock`) names its lock, printing the locked form. The heavy patterns, the lock each needs and a
+    short-run allowance (a named-file test under `timeout 30`) live in the lanes config, which only
+    `lane init` writes. Covers `bash -c`, `env`, `setsid`, scripts and writer subagents; misses
+    absolute paths, `systemd-run`'s fresh environment and a hand-set variable (an accident stop,
+    not a boundary). To verify first: how the PATH reaches every lane session's Bash calls, not
+    only `lane open`'s. A lane right after stop-check, which also changes the lane tool.
   - **`lane sync-main` refuses on empty untracked dirs** (seen 2026-11-10, #183's chain): it
     listed 18 dirs that hold no file (`.claude/.cc-writes` pairs Claude Code leaves in any dir a
     session ran from, old empty skill subdirs, a `.tmp`), which `git status` never shows. The lead
