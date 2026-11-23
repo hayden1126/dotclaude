@@ -433,7 +433,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     lock`) names its lock, printing the locked form. The heavy patterns, the lock each needs and a
     short-run allowance (a named-file test under `timeout 30`) live in the lanes config, which only
     `lane init` writes. Covers `bash -c`, `env`, `setsid`, scripts and writer subagents; misses
-    absolute paths, `systemd-run`'s fresh environment and a hand-set variable (an accident stop,
+    absolute paths and a hand-set variable (an accident stop,
     not a boundary). To verify first: how the PATH reaches every lane session's Bash calls, not
     only `lane open`'s. A lane right after stop-check, which also changes the lane tool.
   - **`lane sync-main` refuses on empty untracked dirs** (seen 2026-11-10, #183's chain): it
