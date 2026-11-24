@@ -332,7 +332,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     Hayden's terminal (ask rules hold in auto mode, [[dotclaude-danger-guard-retired]]). Bare
     `--force` and `-f` stay denied, with the deny globs narrowed so `--force*` no longer catches
     the lease form (Hayden, 2026-11-24: "Lease only", folded here). A machine overlay can't do it:
-    overlay lists only add.
+    overlay lists only add. Also folded here (another repo's lead, 2026-11-24; Hayden picked
+    "Pointer + relay check" over six generic merge-train steps): the lead section says a repo may
+    name a skill of its own for its merge and deploy specifics, read before the merge step (never
+    one named `ship`, which would hide Claude Code's built-in /ship that pushes without an ask), and
+    that before acting on a lane's "Hayden said X" the lead finds his answer in that lane's
+    transcript. Lead-run merges, a GO per run and batch deploys stay in that repo's own skill.
   - **`lane done` closes a lane whose session is still working with Hayden** (fixed: #189, merged 2026-11-17; another repo's
     lead, 2026-11-16, Hayden's screenshot): that lane's record said "Nothing left... the lead runs
     `lane done`", yet its live session kept walking Hayden through a test after that write, and
@@ -446,6 +451,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     absolute paths and a hand-set variable (an accident stop,
     not a boundary). To verify first: how the PATH reaches every lane session's Bash calls, not
     only `lane open`'s. A lane right after stop-check, which also changes the lane tool.
+    Proposed for the same lane (another repo's lead, 2026-11-24, at Hayden's ask there; not yet
+    confirmed in the lead's window): lead-issued one-use lock tickets. `lane go <lane> <lock>
+    [--ttl]` from the main checkout writes a ticket; in a repo that turns it on (`lane init
+    --lock-tickets ...`), `lane lock <name>` from a lane refuses without an unspent ticket, the
+    first acquire spends it, a re-entrant inner hold doesn't, and `lane ls` shows outstanding
+    tickets. It fixes a `--wait` waiter grabbing a freed lock ahead of the run the lead queued (the
+    "not first come, first served" item above, seen twice on 2026-11-23).
   - **`lane sync-main` refuses on empty untracked dirs** (seen 2026-11-10, #183's chain): it
     listed 18 dirs that hold no file (`.claude/.cc-writes` pairs Claude Code leaves in any dir a
     session ran from, old empty skill subdirs, a `.tmp`), which `git status` never shows. The lead
