@@ -327,7 +327,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     bypass; that it still refuses a red one where it can't is untested), and the merge ask names
     `--admin`. Hayden's rule: never `--admin` past a red check. `Bash(gh pr merge*)` already
     asks. stop-check also changes SKILL.md, so a lane after it. Picked: a small lane after
-    stop-check (Hayden, 2026-11-19).
+    stop-check (Hayden, 2026-11-19). The same lane also moves `git push --force-with-lease` (and
+    `--force-if-includes`) from deny to ask, so it prompts in auto mode rather than going to
+    Hayden's terminal (ask rules hold in auto mode, [[dotclaude-danger-guard-retired]]). Bare
+    `--force` and `-f` stay denied, with the deny globs narrowed so `--force*` no longer catches
+    the lease form (Hayden, 2026-11-24: "Lease only", folded here). A machine overlay can't do it:
+    overlay lists only add.
   - **`lane done` closes a lane whose session is still working with Hayden** (fixed: #189, merged 2026-11-17; another repo's
     lead, 2026-11-16, Hayden's screenshot): that lane's record said "Nothing left... the lead runs
     `lane done`", yet its live session kept walking Hayden through a test after that write, and
