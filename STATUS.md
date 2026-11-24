@@ -451,8 +451,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     absolute paths and a hand-set variable (an accident stop,
     not a boundary). To verify first: how the PATH reaches every lane session's Bash calls, not
     only `lane open`'s. A lane right after stop-check, which also changes the lane tool.
-    Proposed for the same lane (another repo's lead, 2026-11-24, at Hayden's ask there; not yet
-    confirmed in the lead's window): lead-issued one-use lock tickets. `lane go <lane> <lock>
+    Picked for the same lane (another repo's lead, 2026-11-24, at Hayden's ask there; confirmed
+    by Hayden in the lead's window the same day: in this lane): lead-issued one-use lock tickets. `lane go <lane> <lock>
     [--ttl]` from the main checkout writes a ticket; in a repo that turns it on (`lane init
     --lock-tickets ...`), `lane lock <name>` from a lane refuses without an unspent ticket, the
     first acquire spends it, a re-entrant inner hold doesn't, and `lane ls` shows outstanding
