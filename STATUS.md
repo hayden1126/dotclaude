@@ -320,8 +320,16 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     excluded-command hook in settings.json calls GNU `timeout`, and its fallback blocks git push,
     gh and lane when that fails; hooks need python 3.11 or 3.12 (macOS ships 3.9); notifications
     are Windows-only. The macOS sandbox also denies writes to `.vscode` at any depth, so an
-    npm install from Claude fails there (found on another Mac, 2026-11-13). Also the CLAUDE_CONFIG_DIR item below. A lane after stop-check,
-    tested on the Mac.
+    npm install from Claude fails there (found on another Mac, 2026-11-13). Also the CLAUDE_CONFIG_DIR item below.
+    Picked 2026-11-29 (Hayden): the Mac becomes a second workstation (lanes and deploys too, over
+    the lead's objection that it adds clutter and secrets to a travelling device), so the full
+    port, as lane macos-port in two PRs opened now: PR 1 makes setup.sh and the hooks run on macOS
+    (the `timeout` fallback, a Python 3.11+ check, notifications) and leaves the lane tool alone,
+    so it overlaps lock-guard only on README.md; PR 2 ports the /proc readers (lanes, /pass, the
+    delete guard, the session registry, the tmux scripts) after lock-guard merges. Smoke test:
+    Hayden runs `./setup.sh` on the Mac from the lane's branch. Code syncs between the PC and the
+    Mac by git only; per-machine files (the overlay, `.env.local`, hq's gitignored files, Claude
+    memory) never sync.
   - **The merge step fails where main has a ruleset the merging login bypasses** (another repo's
     lane, 2026-11-19, sent at Hayden's ask): there `gh pr merge <n> --merge --match-head-commit
     <sha>` exits 1 ("the base branch policy prohibits the merge"), and the same command with
