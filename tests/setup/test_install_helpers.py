@@ -665,7 +665,11 @@ def first(lines, pattern):
 # a Python interpreter or a .py file outside a heredoc body must be a call in the strict form.
 PYTHON_NON_CALLS = {
     "setup.sh": ('for f in "$REPO_DIR"/hooks/*.sh "$REPO_DIR"/hooks/*.py; do',
-                 'for pyf in "$REPO_DIR"/statusline/*.py; do'),
+                 'for pyf in "$REPO_DIR"/statusline/*.py; do',
+                 # the macOS prerequisite check's messages (runs of spaces read as one)
+                 'need+=$\'\\n\'" - python3 3.12 or newer, first on PATH (found: ${found:-none})"',
+                 'warn "Run: brew install bash python coreutils. Then rerun setup.sh from a shell '
+                 'whose PATH lists Homebrew\'s bin first. setup.sh stopped before changing anything"'),
     "setup-tmux.sh": ('command -v python3 >/dev/null || die "python3 not found."',),
     "setup-chrome-wsl.sh": ('command -v python3 >/dev/null || die "python3 not found."',),
     "hooks/practices-check.sh": (  # the message when practices_check.py can't run (lane
@@ -912,7 +916,9 @@ class SetupWiring(unittest.TestCase):
                       '<<\'PY\' || verified_window=1', calls["setup.sh"])  # the window's check
         self.assertIn('python3 -I - "$lane_cli" "$HOME" <<\'PY\' || demoted=$?',
                       calls["setup.sh"])  # its demotion
-        self.assertEqual(len(calls["setup.sh"]), 17)
+        self.assertTrue(any(c.startswith("found=\"$(python3 -I -c 'import sys; print(")
+                            for c in calls["setup.sh"]))  # the macOS prerequisite check
+        self.assertEqual(len(calls["setup.sh"]), 18)
         self.assertEqual(len(calls["sync.sh"]), 2)
         self.assertEqual(len(calls["setup-tmux.sh"]), 2)  # swap_in's os.replace and the .tmux.conf write
         self.assertEqual(len(calls["setup-chrome-wsl.sh"]), 2)  # the plugin version and the config merge
