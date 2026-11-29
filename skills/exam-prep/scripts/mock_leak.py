@@ -84,6 +84,18 @@ it exists; cheatsheet/<exam-slug>/ is a finished exam's frozen archive and isn't
 sheet that rebuilds an unattempted set's setup fails as a notes page does; no page is bad usage
 (`no page found`). --pages names the pages instead (the tutor checks one passage file).
 Stdlib only, plus extract_check.py from this directory (loaded by its path) for --hub."""
+
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+
 import bisect
 import html
 import html.parser
