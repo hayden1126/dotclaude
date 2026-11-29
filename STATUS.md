@@ -98,8 +98,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     Stop-check merged 2026-11-29 as #182 (merge 52aef6e: a Stop hook so a lane session stops
     only on something it waits for, `Waiting on <who>:` passes, and `lane ls` marks stalled
     lanes), installed from main; the lane keeps open a week for live `stop-check.log` data into
-    `replay_stops.py`. Next in merge order: a new lane for the heavy-run lock guard (Hayden,
-    2026-11-23), then practices' next turn (with the start-note fix), then
+    `replay_stops.py`. Next in merge order: lane lock-guard, the heavy-run lock guard plus lock tickets (Hayden,
+    2026-11-23; opened 2026-11-29 from 52aef6e), then practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
     as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
