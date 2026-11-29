@@ -785,6 +785,15 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.claude/hooks/macos-check.sh\"",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "SessionEnd": [
