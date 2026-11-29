@@ -316,13 +316,13 @@ def guard(repo: lanelib.Repo) -> None:
         log("guard: CLAUDE_ENV_FILE is unset or empty, guard left off")
         return
     line = (f"export PATH={shlex.quote(GUARD_DIR)}:\"$PATH\" "
-            f"{heavyguard.CONFIG_ENV}={shlex.quote(repo.config_path)}\n")
-    with open(env_file, "a+") as f:
+            f"{heavyguard.CONFIG_ENV}={shlex.quote(repo.config_path)}\n").encode()
+    with open(env_file, "a+b") as f:  # bytes: a last byte may sit inside a character
         f.seek(0, os.SEEK_END)
         if f.tell():  # end another hook's unterminated last line first, so ours stays whole
             f.seek(f.tell() - 1)
-            if f.read(1) != "\n":
-                line = "\n" + line
+            if f.read(1) != b"\n":
+                line = b"\n" + line
         f.write(line)
 
 def main():

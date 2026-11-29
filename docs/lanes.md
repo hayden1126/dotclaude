@@ -1303,7 +1303,9 @@ scripts and writer subagents all reach it:
 
 It misses an absolute path to the real program, a hand-set `LANE_LOCKS_HELD`, a PATH reset, a
 shell string inside a systemd-run service unit, and any program it has no wrapper for (`bun`,
-`pnpm`, `make`). A running lane session gets the guard at its next start (`/pass`), since the
+`pnpm`, `make`). A locked `systemd-run` service run without `--wait`, `--pipe`, `--pty` or
+`--scope` passes, but systemd-run returns at once, so the lock ends while the unit still runs:
+give it `--wait`. A running lane session gets the guard at its next start (`/pass`), since the
 env file is written then. Each wrapped call costs about 30 ms more (`node -e 1` took 26 ms
 bare and 57 ms through the guard, 2026-11-29, load about 9 on 12 cores). `lane ls` prints a
 `guard:` line naming the locks and patterns.

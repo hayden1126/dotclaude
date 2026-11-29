@@ -22,7 +22,7 @@
   lane asks
   lane done <id> [--abandon]
   lane park <id>
-  lane go <id> <lock> [--ttl DUR]
+  lane go <id> <lock> [--ttl DUR | --revoke]
 
 Records: CLI data in <common-dir>/lanes/<id>/lane.json, the lane's prose in <lane>/.lane/STATUS.md,
 the config in $XDG_STATE_HOME/dotclaude/lanes/ (why, and what is checked before sandbox-off code
@@ -518,16 +518,30 @@ def ticket_needed(repo: Repo, name: str) -> dict | None:
                     "the main checkout), then run this again")
 
 
+def check_ticket(repo: Repo, ticket: dict) -> None:
+    """LaneError unless ticket can still be spent at the acquire: not spent by another run, and
+    its file still there and good (`lane go` removes a spent or run-out one, `--revoke` an
+    unspent one)."""
+    who = f"lane {ticket['lane']}'s ticket for lock {ticket['lock']}"
+    if os.path.lexists(spent_path(repo, ticket)):
+        raise LaneError(f"{who} was spent by another run while this one waited: ask the lead "
+                        "for another")
+    now = time.time()
+    current = [t for t in read_tickets(repo) if t["id"] == ticket["id"]]
+    if not current:
+        raise LaneError(f"{who} was revoked, or ran out and was cleared, while this run waited: "
+                        "ask the lead for another, with a --ttl that covers the wait")
+    if current[0]["expires"] <= now:
+        raise LaneError(f"{who} ran out while this run waited: ask the lead for another, with a "
+                        "--ttl that covers the wait")
+
+
 def spend_ticket(repo: Repo, ticket: dict, command: list[str]) -> None:
     """Spend ticket at the acquire, once: O_EXCL, so a second run of the lane that waited on
     the same ticket finds it spent. A ticket that ran out (or that `lane go` removed) while its
     run waited is refused here too: `lane go` may have issued the next one by then, and the two
     runs would race, out of the lead's order."""
-    if not any(t["id"] == ticket["id"] and t["expires"] > time.time()
-               for t in read_tickets(repo)):
-        raise LaneError(f"lane {ticket['lane']}'s ticket for lock {ticket['lock']} ran out while "
-                        "this run waited: ask the lead for another, with a --ttl that covers the "
-                        "wait")
+    check_ticket(repo, ticket)
     path = spent_path(repo, ticket)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     try:
@@ -4316,6 +4330,8 @@ def cmd_trial(args) -> int:
                         warn(f"--wait {args.wait:g}s covers all of the trial's locks "
                              f"({', '.join([*extra, TRIAL_LOCK])}), in that order")
                     return LOCK_BUSY
+            for ticket in tickets:  # all checked first, so a bad one spends none of them
+                check_ticket(repo, ticket)
             for ticket in tickets:
                 spend_ticket(repo, ticket, command)
             return trial(repo, me, args)

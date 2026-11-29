@@ -395,6 +395,13 @@ class HookLine(LanesRepo):
         text = self.start(self.lane_path("chart-fix"))
         self.assertTrue(text.startswith("export OTHER=1\nexport PATH="), text)
 
+    def test_a_non_ascii_last_character_is_no_obstacle(self):
+        self.lane("init", "--locks", "quiet", "--heavy", "quiet:npm test")
+        with open(self.env_file, "w", encoding="utf-8") as f:
+            f.write("export OTHER=caf\u00e9")
+        text = self.start(self.lane_path("chart-fix"))
+        self.assertTrue(text.startswith("export OTHER=caf\u00e9\nexport PATH="), text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -249,3 +249,34 @@ class Tickets(LanesRepo):
         self.assertEqual(p.returncode, 75, p.stdout + p.stderr)
         self.assertEqual(self.spent(), [])
         self.assertIn("tickets: lock quiet for lane chart-fix, unspent", self.lane("ls"))
+
+    def test_a_trial_spends_none_of_its_tickets_when_one_ran_out(self):
+        self.lane("init", "--locks", "quiet,gate,suite", "--trial-locks", "quiet",
+                  "--lock-tickets", "quiet,suite")
+        self.lane("go", "chart-fix", "quiet")
+        holder = subprocess.Popen([sys.executable, LANE, "lock", "suite", "--", "sleep", "8"],
+                                  cwd=self.main, env=self.env, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL)
+        self.addCleanup(holder.wait)
+        deadline = time.monotonic() + 10
+        while "suite held by" not in self.lane("ls"):
+            self.assertLess(time.monotonic(), deadline, "the holder never took the lock")
+            time.sleep(0.1)
+        self.lane("go", "chart-fix", "suite", "--ttl", "4s")
+        p = subprocess.run([sys.executable, LANE, "trial", "--run", "true"], cwd=self.chart,
+                           env=dict(self.env, _LANE_TEST_SANDBOXED="1"), capture_output=True,
+                           text=True, timeout=60)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("ticket for lock suite ran out while this run waited", p.stderr)
+        self.assertEqual(self.spent(), [])
+
+    def test_a_ticket_revoked_during_the_wait_says_so(self):
+        holder = self.hold_from_main(6)
+        self.lane("go", "chart-fix", "quiet")
+        run = self.waiter()
+        time.sleep(1.5)  # past its check, into the wait
+        self.lane("go", "chart-fix", "quiet", "--revoke")
+        out, err = run.communicate(timeout=60)
+        holder.wait(timeout=30)
+        self.assertEqual(run.returncode, 1, err)
+        self.assertIn("was revoked, or ran out and was cleared", err)
