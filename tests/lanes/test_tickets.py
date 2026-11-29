@@ -4,6 +4,7 @@ import glob
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -110,6 +111,8 @@ class Tickets(LanesRepo):
                                 (["nosuch", "quiet"], None, "no lane nosuch"),
                                 (["chart-fix", "quiet", "--ttl", "soon"], None, "--ttl"),
                                 (["chart-fix", "quiet", "--ttl", "25h"], None, "up to 24h"),
+                                (["chart-fix", "quiet", "--ttl", "1h", "--revoke"], None,
+                                 "takes no --ttl"),
                                 (["chart-fix", "quiet"], self.chart, "only the lead")):
             with self.subTest(args=args):
                 p = self.run_lane("go", *args, cwd=cwd)
@@ -271,12 +274,31 @@ class Tickets(LanesRepo):
         self.assertEqual(self.spent(), [])
 
     def test_a_ticket_revoked_during_the_wait_says_so(self):
-        holder = self.hold_from_main(6)
+        # Its own holder, in a session of its own, so the whole group can be ended at once: a
+        # signal to `lane lock` alone leaves it holding while its command runs.
+        holder = subprocess.Popen([sys.executable, LANE, "lock", "quiet", "--", "sleep", "60"],
+                                  cwd=self.main, env=self.env, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(lambda: holder.poll() is None and os.killpg(holder.pid, signal.SIGTERM))
+        deadline = time.monotonic() + 10
+        while "quiet held by" not in self.lane("ls"):
+            self.assertLess(time.monotonic(), deadline, "the holder never took the lock")
+            time.sleep(0.1)
         self.lane("go", "chart-fix", "quiet")
-        run = self.waiter()
-        time.sleep(1.5)  # past its check, into the wait
+        log = os.path.join(self.tmp, "waiter.err")
+        with open(log, "w") as err_f:
+            run = subprocess.Popen([sys.executable, LANE, "lock", "quiet", "--", "echo", "RAN"],
+                                   cwd=self.chart, env=self.env, stdout=subprocess.PIPE,
+                                   stderr=err_f, text=True)
+        deadline = time.monotonic() + 20
+        while "waiting for lock quiet" not in self.read(log):  # past its check, in the wait
+            self.assertLess(time.monotonic(), deadline, self.read(log))
+            time.sleep(0.1)
         self.lane("go", "chart-fix", "quiet", "--revoke")
-        out, err = run.communicate(timeout=60)
-        holder.wait(timeout=30)
+        os.killpg(holder.pid, signal.SIGTERM)  # the sleep and its `lane lock`: the lock goes
+        out, _ = run.communicate(timeout=60)
+        err = self.read(log)
         self.assertEqual(run.returncode, 1, err)
         self.assertIn("was revoked, or ran out and was cleared", err)
+        self.assertNotIn("RAN", out)

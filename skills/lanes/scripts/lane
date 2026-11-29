@@ -536,12 +536,21 @@ def check_ticket(repo: Repo, ticket: dict) -> None:
                         "--ttl that covers the wait")
 
 
-def spend_ticket(repo: Repo, ticket: dict, command: list[str]) -> None:
-    """Spend ticket at the acquire, once: O_EXCL, so a second run of the lane that waited on
-    the same ticket finds it spent. A ticket that ran out (or that `lane go` removed) while its
-    run waited is refused here too: `lane go` may have issued the next one by then, and the two
-    runs would race, out of the lead's order."""
-    check_ticket(repo, ticket)
+def spend_tickets(repo: Repo, tickets: list[dict], command: list[str]) -> None:
+    """Spend tickets at the acquire, each once, all or none: every one is checked before any
+    is marked, under the lanes lock that `lane go` (issue and --revoke) takes, so neither a
+    revoke nor a second run's spend lands between the check and the marks. A ticket that ran
+    out (or that `lane go` removed) while its run waited is refused: `lane go` may have issued
+    the next one by then, and the two runs would race, out of the lead's order."""
+    with lock(repo):
+        for ticket in tickets:
+            check_ticket(repo, ticket)
+        for ticket in tickets:
+            mark_spent(repo, ticket, command)
+
+
+def mark_spent(repo: Repo, ticket: dict, command: list[str]) -> None:
+    """The spent mark, O_EXCL: a run that marks a ticket another run marked first refuses."""
     path = spent_path(repo, ticket)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     try:
@@ -2897,7 +2906,7 @@ def held_lock(repo: Repo, name: str, wait: float | None, command: list[str],
             return
         if ticket is not None:
             if defer is None:
-                spend_ticket(repo, ticket, command)
+                spend_tickets(repo, [ticket], command)
             else:  # the caller spends it once it holds all its locks (`trial`)
                 defer.append(ticket)
         before = os.environ.get(LOCKS_HELD)
@@ -2932,6 +2941,8 @@ def cmd_go(args) -> None:
         raise LaneError(f"lock {args.lock} takes no tickets here (lock-tickets: "
                         f"{', '.join(names) or 'none'}): `lane init --lock-tickets <list>` "
                         "names the locks that do")
+    if args.revoke and args.ttl:
+        raise LaneError("--revoke takes no --ttl: it withdraws a ticket, it issues none")
     ttl = heavyguard.duration(args.ttl) if args.ttl else TICKET_TTL
     if not ttl or ttl <= 0 or ttl > TICKET_TTL_MAX:
         raise LaneError(f"--ttl wants a duration such as 90s, 30m or 2h, up to "
@@ -4330,10 +4341,7 @@ def cmd_trial(args) -> int:
                         warn(f"--wait {args.wait:g}s covers all of the trial's locks "
                              f"({', '.join([*extra, TRIAL_LOCK])}), in that order")
                     return LOCK_BUSY
-            for ticket in tickets:  # all checked first, so a bad one spends none of them
-                check_ticket(repo, ticket)
-            for ticket in tickets:
-                spend_ticket(repo, ticket, command)
+            spend_tickets(repo, tickets, command)  # all or none
             return trial(repo, me, args)
     except KeyboardInterrupt:  # a Ctrl-C while waiting, merging or cleaning up
         return -signal.SIGINT
