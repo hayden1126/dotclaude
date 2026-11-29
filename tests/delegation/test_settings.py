@@ -726,6 +726,21 @@ class Baseline(unittest.TestCase):
         p = run(guard_cmd, git, os.path.join(root, "gtimeout"), GUARD_SLEEP="9")
         self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
 
+    def test_managed_settings_paths_follow_the_platform(self):
+        # code.claude.com/docs/en/managed-settings.md: /etc/claude-code on Linux and WSL,
+        # /Library/Application Support/ClaudeCode on macOS. Both readers load at import.
+        from unittest import mock
+        for platform, want in (("linux", "/etc/claude-code"),
+                               ("darwin", "/Library/Application Support/ClaudeCode")):
+            with self.subTest(platform=platform), mock.patch("sys.platform", platform):
+                self.assertEqual(load_hook("excluded_guard").MANAGED_DIR, want)
+                self.assertEqual(load_script("delegation_common.py").MANAGED_SETTINGS,
+                                 want + "/managed-settings.json")
+        with open(os.path.join(REPO, "skills", "delegation", "scripts", "subagent-policy")) as f:
+            policy = f.read()
+        self.assertIn("dc.read_settings(dc.MANAGED_SETTINGS)", policy)
+        self.assertNotIn("/etc/claude-code", policy)
+
     def test_the_two_fallbacks_block_the_same_heads(self):
         # The settings command's fallback (shim missing or slow) and the shim's (module crashed)
         # name the excluded heads separately; both must name every excluded head.

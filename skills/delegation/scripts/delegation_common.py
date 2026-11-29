@@ -25,12 +25,18 @@ import re
 import secrets
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 SCHEMA_PATH = os.path.join(os.path.dirname(HERE), "report.schema.json")
+# The managed settings file, per code.claude.com/docs/en/managed-settings.md (same table as
+# hooks/excluded_guard.py's MANAGED_DIRS). A macOS configuration profile goes unread.
+MANAGED_SETTINGS = os.path.join(
+    {"darwin": "/Library/Application Support/ClaudeCode"}.get(sys.platform, "/etc/claude-code"),
+    "managed-settings.json")
 
 
 def policy_path():
@@ -131,7 +137,7 @@ def sandbox_paths(home=None):
     lists = {"denyRead": [], "denyWrite": []}
     for path in (os.path.join(config_dir(home), "settings.json"),
                  os.path.join(config_dir(home), "settings.local.json"),
-                 "/etc/claude-code/managed-settings.json"):
+                 MANAGED_SETTINGS):
         settings = read_settings(path)
         try:
             fs = (settings.get("sandbox") or {}).get("filesystem") or {}

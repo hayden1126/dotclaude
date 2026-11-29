@@ -105,7 +105,7 @@ def settings_tiers(project, home):
     extra = os.environ.get("DELEGATION_SETTINGS_EXTRA")
     if extra:
         tiers.append(("user", dc.read_settings(extra)))  # --settings ranks as a trusted tier
-    tiers.append(("managed", dc.read_settings("/etc/claude-code/managed-settings.json")))
+    tiers.append(("managed", dc.read_settings(dc.MANAGED_SETTINGS)))
     return tiers
 
 
