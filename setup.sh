@@ -829,12 +829,13 @@ cat <<'EOF'
  3.  Re-authenticate any MCP servers (context7, chrome-devtools) from
      inside Claude Code with /mcp.
 
- 4.  Windows/WSL only: the Stop + Notification hooks call powershell.exe. The
-     sounds come from hooks/stop-ring.sh and hooks/notify.sh, only for a session
-     you see (hooks/session-pane.sh); the toast goes through hooks/notify.sh
-     (WSL via wslpath, native Windows via cygpath) and renders notify-toast.ps1.
-     On macOS/Linux, swap them for your platform's notifier (osascript /
-     notify-send). For the tmux window indicator, run ./setup-tmux.sh once.
+ 4.  Sounds and toasts: the sounds come from hooks/stop-ring.sh and
+     hooks/notify.sh, only for a session you see (hooks/session-pane.sh); the
+     toast goes through hooks/notify.sh. On Windows/WSL they call powershell.exe
+     (WSL via wslpath, native Windows via cygpath) and render notify-toast.ps1.
+     On macOS they use afplay and osascript: allow notifications for Script
+     Editor once in System Settings. On Linux, swap in notify-send. For the
+     tmux window indicator, run ./setup-tmux.sh once.
 
  5.  The session-title hook (hooks/session-title.sh) needs python3 on PATH;
      if absent it fails open (leaves the title unchanged).
@@ -845,7 +846,9 @@ cat <<'EOF'
  6.  The Bash sandbox is ON in settings.json, with failIfUnavailable, so Claude
      Code refuses to start without bubblewrap and socat (Linux/WSL2):
        sudo apt install bubblewrap socat
-     (setup warns above if either is missing.) The seccomp filter ships inside
+     (setup warns above if either is missing; macOS needs nothing extra, but
+     its sandbox denies writes to any .vscode dir, so run package installs
+     that unpack one in your own terminal.) The seccomp filter ships inside
      the native claude binary. `claude sandbox status` prints the posture.
      The subagent policy hook (hooks/subagent-policy.sh, python3 >= 3.12)
      FAILS CLOSED for delegated agents only; the main thread never runs it.

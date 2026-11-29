@@ -23,6 +23,16 @@ On Linux and WSL2, install `bubblewrap` and `socat` first (`sudo apt install bub
 The baseline turns Claude Code's Bash sandbox on with `failIfUnavailable`, so without them Claude
 Code refuses to start (`setup.sh` warns).
 
+On macOS, install Homebrew's tools first: `brew install bash python coreutils`. Apple ships python
+3.9, bash 3.2 and no GNU `timeout`, while the hooks need python3 3.12 or newer, bash 5 or newer and
+`timeout` (Homebrew names it `gtimeout`). Run `setup.sh`, and start `claude`, from a shell whose
+PATH lists Homebrew's bin first; `setup.sh` stops before changing anything when a tool is missing.
+Create `~/.local/bin` and put it on PATH (in `~/.zprofile`) so the CLIs (`lane`,
+`delegation-ledger`, `handoff-check`) resolve by name. The sandbox needs nothing extra there.
+Two macOS limits: the sandbox denies writes to any `.vscode` directory at any depth and no setting
+lifts it, so run a package install that unpacks one (some npm packages) in your own terminal;
+and lanes, `/pass` and the tmux scripts don't work there yet (they read `/proc`).
+
 `setup.sh` is idempotent. Existing real files in `~/.claude/` are backed up to
 `~/.claude/backups/pre-dotclaude-<timestamp>/`, then replaced with symlinks back to this repo,
 so edits in either place stay in sync. The one exception is `settings.json`: it is **copied**, not
@@ -274,8 +284,8 @@ sees it.
 | `hooks/report-check.sh` | PreToolUse(SubagentHandback)/SubagentStop hook: sends a delegated role's malformed report back, at most twice; fails open | symlink `~/.claude/hooks/report-check.sh` |
 | `hooks/handoff-reminder.sh` | UserPromptSubmit hook: on a wrap-up / handoff / clear-memory signal, reminds me to invoke the `handoff` skill instead of improvising it, or the `pass` skill on a terse "... and pass"; a shim over `hooks/handoff_reminder.py`, which holds the classifier | symlink `~/.claude/hooks/handoff-reminder.sh` and `handoff_reminder.py` |
 | `hooks/session-title.sh` | UserPromptSubmit hook: sets the terminal tab title to `<repo> · <label>` via `sessionTitle`, so tabs are tellable apart (the repo is the one the session launched in, so a Bash `cd` doesn't rename it); the label comes from the Stop-hook Haiku cache (`.title.txt`), falling back to the current prompt's first line | symlink `~/.claude/hooks/session-title.sh` |
-| `hooks/stop-ring.sh` | Stop hook: plays the Windows notify sound when a session you see finishes (a tab, a plain terminal or a mapped background session), not a subagent, an unmapped background session, a `claude -p` run, a turn that ends with an agent or shell still running for it, or one a queued notice or prompt restarts within a second, and not while the device-wide mute holds the sound (`hooks/mute_state.py`); logs each decision to `ring.log`, and writes the session's stop record (`stops/<session>.json`: time, tasks in flight, the transcript path, the replies of the last 5 turns; records older than 7 days go) for `pass-respawn`; also sets the tab glyph for a main session's Stop (busy while a counted agent or shell runs, else idle) and runs `wants_input.py` in the background, which paints the tab green when the reply wants you; a shim over `hooks/stop_ring.py` | symlink `~/.claude/hooks/stop-ring.sh` and `stop_ring.py` |
-| `hooks/notify.sh` | Notification(permission_prompt) hook: pops a Windows toast, resolving the toast path per platform (WSL via `wslpath`, native Windows git-bash via `cygpath`), and rings like `stop-ring.sh`; obeys the device-wide mute: no ring while the sound is muted (the toast then shows with `-Silent`), and no toast while toasts are muted | symlink `~/.claude/hooks/notify.sh` |
+| `hooks/stop-ring.sh` | Stop hook: plays the notify sound (Windows' through `powershell.exe`, macOS's Glass through `afplay`) when a session you see finishes (a tab, a plain terminal or a mapped background session), not a subagent, an unmapped background session, a `claude -p` run, a turn that ends with an agent or shell still running for it, or one a queued notice or prompt restarts within a second, and not while the device-wide mute holds the sound (`hooks/mute_state.py`); logs each decision to `ring.log`, and writes the session's stop record (`stops/<session>.json`: time, tasks in flight, the transcript path, the replies of the last 5 turns; records older than 7 days go) for `pass-respawn`; also sets the tab glyph for a main session's Stop (busy while a counted agent or shell runs, else idle) and runs `wants_input.py` in the background, which paints the tab green when the reply wants you; a shim over `hooks/stop_ring.py` | symlink `~/.claude/hooks/stop-ring.sh` and `stop_ring.py` |
+| `hooks/notify.sh` | Notification(permission_prompt) hook: pops a toast (on Windows, resolving the toast path per platform: WSL via `wslpath`, native Windows git-bash via `cygpath`; on macOS, Notification Center through `osascript`) and rings like `stop-ring.sh`; obeys the device-wide mute: no ring while the sound is muted (the toast then shows without its chime), and no toast while toasts are muted | symlink `~/.claude/hooks/notify.sh` |
 | `hooks/tmux-state.sh` | Prompt, tool, SubagentStop, PermissionRequest, Notification and SessionStart hook: sets `@claude_state` (busy, wait, idle) on the tmux window the session is shown in, for the indicator in `tmux/claude.conf`; keeps a set of who holds a dialog open (`@claude_wait_by`), so the tab stays waiting until every open dialog is answered; the Stop's state is `stop-ring.sh`'s; does nothing outside tmux | symlink `~/.claude/hooks/tmux-state.sh` |
 | `hooks/session-pane.sh` | Sourced by the three hooks above, not a hook: finds the tmux pane a session is shown in, and whether a person sees it; holds the glyph's wait-set helpers and `read_mute`, which reads the device-wide mute for `notify.sh` and `stop-ring.sh` | symlink `~/.claude/hooks/session-pane.sh` |
 | `hooks/wants_input.py` | Not a hook: `stop-ring.sh` runs it, detached, on a main session's Stop; asks Haiku whether the reply's last 2,000 characters want the person (a question, an approval, a step only they can do) and prints `yes`, `no` or `error` with the reason and the time taken | symlink `~/.claude/hooks/wants_input.py` |
@@ -297,6 +307,7 @@ sees it.
 | `hooks/delete-guard.sh` | PreToolUse(Bash) hook, sandbox-off commands only: denies a delete whose path uses a variable the command didn't set, a command substitution that would widen it if empty, or a top-level or home tree; a shim over `hooks/delete_guard.py`, which reads commands with `hooks/bash_words.py`; fails open | symlink `~/.claude/hooks/delete-guard.sh`, `delete_guard.py` and `bash_words.py` |
 | `hooks/excluded-guard.sh` | PreToolUse(Bash) hook, excluded commands only: refuses one whose cwd resolves to another repo or to a broken git dir git would look past, or sits below its repo top, whose git config, legacy remote files, local remote URLs, local repository words (a remote group's members too) or PATH a sandboxed session could write, a default remote (or `lane`'s own `origin`) the config doesn't define, a `url.<base>` rewrite base that isn't a network URL with a host, a fetch, pull or push with submodule recursion on, a `gh` flag before a `pr` or `issue` subcommand, git's dir location variables set, or a `claude` or `codex` call outside the project root; a shim over `hooks/excluded_guard.py`; fails closed for excluded heads | symlink `~/.claude/hooks/excluded-guard.sh` and `excluded_guard.py` |
 | `hooks/excluded-check.sh` | SessionStart hook: shows what the excluded-command guard would refuse from the session's project and PATH, with the Edit deny rule for each dir, once per change in those findings; runs `excluded_guard.py --session`; fails open | symlink `~/.claude/hooks/excluded-check.sh` |
+| `hooks/macos-check.sh` | SessionStart hook, macOS only: puts one line in context (hand a package install that hits the `.vscode` sandbox deny to the user's terminal, never retry it unsandboxed) and warns when the session's PATH lacks python3 3.12 or newer, bash 5 or newer, or `timeout`/`gtimeout`; prints nothing elsewhere; fails open | symlink `~/.claude/hooks/macos-check.sh` |
 | `hooks/memory-git.sh` | SessionStart/Stop hook: commits every project's auto-memory to a local-only git repo (`$XDG_STATE_HOME/dotclaude/memory.git`); never blocks | symlink `~/.claude/hooks/memory-git.sh` |
 | `hooks/blank-display.sh` | SessionStart hook: in a repo that opts in with `git config dotclaude.blankDisplay true` (every worktree of it), sets `DISPLAY` and `WAYLAND_DISPLAY` empty for Bash through `CLAUDE_ENV_FILE`, so a headed browser can't open in front of you; silent elsewhere; a shim over `hooks/blank_display.py`; fails open; see docs/chrome-devtools-wsl.md "Background Windows Chrome for probes" | symlink `~/.claude/hooks/blank-display.sh` and `blank_display.py` |
 | `hooks/sandbox-caches.sh` | SessionStart hook: creates `~/.cache/claude-sandbox/<tool>` dirs and, through `CLAUDE_ENV_FILE`, exports the cache vars of npm, bun, uv, pip, pnpm and node-gyp to them for sandboxed Bash only, so the sandbox keeps the default caches (where plugin MCP servers and unsandboxed installs run from) read-only; silent; fails open, and a sandboxed install then gets a write error | symlink `~/.claude/hooks/sandbox-caches.sh` |
@@ -481,7 +492,7 @@ need nothing extra.
   left out of the dialogue it sends, so they aren't labeled as the user's request. (Until 2026-10 it
   also wrote a 1-2 sentence summary for status lines 2-3; those rows are retired.) Needs python3 on
   PATH.
-- **Stop / Notification sounds**: play a Windows sound and (on permission prompts) a toast. Both
+- **Stop / Notification sounds**: play a sound and (on permission prompts) a toast. Both
   sounds ring only for a session a person sees: a tab, a plain terminal, or a background session
   mapped to its tab (see the tmux indicator). Subagents, unmapped background sessions and
   `claude -p` runs (the delegation canary is one) stay quiet, and so does a Stop while an agent or
@@ -492,8 +503,10 @@ need nothing extra.
   has the rules and the hook env they read. Each decision is a line in
   `$XDG_STATE_HOME/dotclaude/ring.log`. The toast goes through `notify.sh`, which resolves the path
   for both WSL (`wslpath`) and native Windows git-bash (`cygpath`) and renders `notify-toast.ps1`;
-  Windows' Do Not Disturb hides it. Windows-only: on macOS/Linux, swap for your platform's notifier
-  (`osascript` / `notify-send`).
+  Windows' Do Not Disturb hides it. On macOS the toast goes to Notification Center through
+  `osascript` (it shows under Script Editor, which needs notifications allowed once in System
+  Settings) and the sound is Glass through `afplay`. Linux has neither: swap in your notifier
+  (`notify-send`).
 - **The device-wide mute**: one flag silences every Claude session on the machine. It has two
   switches. The sound switch drops the ring from `notify.sh` and `stop-ring.sh`; a toast still
   shows, without its chime (`notify-toast.ps1 -Silent`). The toast switch drops the toasts from
