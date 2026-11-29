@@ -40,7 +40,7 @@
 #
 # Then, in a tab, it hands the same payload to ~/.local/bin/claude-saved (tmux/claude-saved,
 # linked by setup-tmux.sh), which keeps a starred chat's star on its tab across /clear. That call
-# is bounded by `timeout 3`, its output is dropped, and a failure changes nothing here.
+# is bounded by `timeout 3` (or `gtimeout 3`), its output is dropped, and a failure changes nothing here.
 # tests/setup/test_session_registry.py holds the cases. Fail-open: always exits 0.
 set -uo pipefail
 
@@ -178,7 +178,8 @@ elif event == "SessionEnd":
 ' >/dev/null 2>&1
 
 saved="$HOME/.local/bin/claude-saved"
-if [ -n "${TMUX_PANE:-}" ] && [ -x "$saved" ]; then
-  printf '%s' "$input" | timeout 3 "$saved" hook >/dev/null 2>&1
+if [ -n "${TMUX_PANE:-}" ] && [ -x "$saved" ] &&
+   t=$(command -v timeout || command -v gtimeout); then  # gtimeout: Homebrew's, on macOS
+  printf '%s' "$input" | "$t" 3 "$saved" hook >/dev/null 2>&1
 fi
 exit 0

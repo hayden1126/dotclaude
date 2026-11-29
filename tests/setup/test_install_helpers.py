@@ -679,8 +679,9 @@ PYTHON_NON_CALLS = {
 
 PYTHON_WORD = r"\bpython[0-9.]*\b"
 # What may come before `python3 -I` in its own command: env assignments (-I ignores PYTHON*
-# vars), a timeout, exec, if or !.
-CALL_PREFIX = r"(?:\w+=(?:\"[^\"]*\"|'[^']*'|\S*)\s+|timeout\s+\d+\s+|exec\s+|if\s+|!\s+)*"
+# vars), a timeout (or the variable stop-ring.sh holds timeout or gtimeout in), exec, if or !.
+CALL_PREFIX = (r"(?:\w+=(?:\"[^\"]*\"|'[^']*'|\S*)\s+|(?:timeout|\"\$timeout_bin\")\s+\d+\s+|exec\s+"
+               r"|if\s+|!\s+)*")
 
 
 def commands(line):
@@ -954,7 +955,8 @@ class SetupWiring(unittest.TestCase):
         for line in ('printf \'%s\' "$i" | python3 -I "$a"', 'out=$(printf x | timeout 12 python3 -I "$a")',
                      'A="$(age "$t")" B=1 python3 -I -c "$x" 2>/dev/null',
                      'if out=$(python3 -I "$(dirname "$(readlink -f "$0")")/m.py" check) && [[ y ]]; then',
-                     'exec {fd}< <(printf \'%s\' "$i" | timeout 12 python3 -I "$here/w.py" 2>/dev/null)'):
+                     'exec {fd}< <(printf \'%s\' "$i" | timeout 12 python3 -I "$here/w.py" 2>/dev/null)',
+                     'exec {fd}< <(printf x | "$timeout_bin" 12 python3 -I "$here/w.py")'):
             with self.subTest(line):
                 self.assertEqual(python_lines(line + "\n", ()), ([], [line], None))
 
