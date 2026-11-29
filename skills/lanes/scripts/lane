@@ -3,7 +3,8 @@
 
   lane init [--root DIR] [--setup CMD] [--ports A-B] [--block N] [--cap N] [--locks A,B]
             [--autopass | --no-autopass] [--model M] [--effort E] [--trial-link P,Q]
-            [--trial-locks A,B]
+            [--trial-locks A,B] [--heavy LOCK:PATTERNS ...] [--short-run SECS]
+            [--lock-tickets A,B]
   lane new <id> [--branch B] [--reuse-branch] [--claim N ...] [--goal T] [--files T]
                [--overlaps T] [--done-when T] [--constraints T]
   lane adopt <path> [--id SLUG]
@@ -21,16 +22,18 @@
   lane asks
   lane done <id> [--abandon]
   lane park <id>
+  lane go <id> <lock> [--ttl DUR]
 
 Records: CLI data in <common-dir>/lanes/<id>/lane.json, the lane's prose in <lane>/.lane/STATUS.md,
 the config in $XDG_STATE_HOME/dotclaude/lanes/ (why, and what is checked before sandbox-off code
 acts on a sandbox-writable file: docs/lanes.md S3). Every write takes the flock on <common-dir>/lanes/.lock. Board fields (ahead/behind, PR state,
 liveness, flags) are derived on each `ls`, never stored. skills/lanes/SKILL.md is the guide and
-docs/lanes.md the design. Run `init`, `new`, `adopt`, `ls`, `port ls`, `port who`, `open`, `done`, `park`, `sync-main`, `addr` and `lead` bare,
+docs/lanes.md the design. Run `init`, `new`, `adopt`, `ls`, `port ls`, `port who`, `open`, `done`, `park`, `go`, `sync-main`, `addr` and `lead` bare,
 so their excludedCommands entries take them out of the sandbox: `new`, `ls`, `done` and `park` need the
 network and the GitHub credential (`new` refuses without them; `ls` and `done` say what they
-skipped; `ls --check` and `park` refuse), `ls`, `port`, `open`, `done`, `park`, `addr` and `lead` need to see other
-processes, and `lead` writes the lead record in the state dir, as `park` does its flag. Every other subcommand runs sandboxed; `lock` and `trial`
+skipped; `ls --check` and `park` refuse), `ls`, `port`, `open`, `done`, `park`, `go`, `addr` and `lead` need to see other
+processes, and `lead` writes the lead record in the state dir, as `park` does its flag and `go`
+its tickets. Every other subcommand runs sandboxed; `lock` and `trial`
 must, so the commands they run stay sandboxed too. `serve` is the one exception with no
 excludedCommands entry: it refuses in the sandbox (whose own network and pids hide listeners)
 and runs only when its caller turns the sandbox off, so each start meets the usual approval.
@@ -133,6 +136,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import lanelib  # noqa: E402  (beside this script's real path)
+import heavyguard  # noqa: E402  (the guard's pattern parser, for init's checks)
 from lanelib import Repo, git, lock, now_iso, shown, write_json  # noqa: E402
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..",
@@ -328,6 +332,211 @@ def trial_locks(cfg: dict) -> list[str]:
                             "<list>`")
     return list(dict.fromkeys(names))
 
+
+
+def heavy_rules(cfg: dict) -> dict[str, list[list[str]]]:
+    """The config's heavy patterns by lock (`heavy-<lock>` keys, the guard's opt-in), checked as
+    the guard reads them: each lock one of the config's locks, each pattern parsable, and
+    `short-run` a whole number of seconds. Refused at `init`, so the guard never meets one."""
+    locks = parse_locks(str(cfg.get("locks", "")))
+    out = {}
+    for key, value in cfg.items():
+        if not key.startswith(heavyguard.HEAVY_PREFIX):
+            continue
+        name = key[len(heavyguard.HEAVY_PREFIX):]
+        if name not in locks:
+            raise LaneError(f"the lanes config's {key} names lock {name}, which its locks don't "
+                            f"list ({', '.join(locks) or 'none'}): add it with `lane init --locks "
+                            f"<full,list>`, or drop it with `lane init --heavy {name}:`")
+        try:
+            out[name] = heavyguard.parse_patterns(value)
+        except ValueError as e:
+            raise LaneError(f"--heavy {name}: {e}")
+    short = cfg.get(heavyguard.SHORT_RUN, 0)
+    if type(short) is not int or short < 0:
+        raise LaneError(f"--short-run wants a whole number of seconds, at least 0, got {short!r}")
+    return out
+
+
+
+def guard_line(cfg: dict) -> str | None:
+    """The board's line for the heavy-run guard, when the repo opts in."""
+    try:
+        rules = heavy_rules(cfg)
+    except LaneError as e:
+        return f"guard: config refused ({e})"
+    if not rules:
+        return None
+    parts = [f"{lock} for {', '.join(' '.join(p) for p in pats)}" for lock, pats in rules.items()]
+    short = cfg.get(heavyguard.SHORT_RUN, 0)
+    tail = f"; named-file runs under timeout {short} pass" if short else ""
+    return f"guard: heavy runs need lock {'; '.join(parts)}{tail}"
+
+def apply_heavy(cfg: dict, specs: list[str]) -> None:
+    """init's --heavy values, in order, into cfg: `LOCK:PAT|PAT` sets that lock's patterns,
+    `LOCK:` drops them, and an empty value drops every lock's."""
+    for spec in specs:
+        if spec == "":
+            for key in [k for k in cfg if k.startswith(heavyguard.HEAVY_PREFIX)]:
+                del cfg[key]
+            continue
+        name, sep, pats = spec.partition(":")
+        if not sep:
+            raise LaneError(f"--heavy wants LOCK:PATTERNS (patterns split by |), got {spec!r}")
+        names = parse_locks(name)
+        if len(names) != 1:
+            raise LaneError(f"--heavy {spec!r}: name one lock before the colon")
+        name = names[0]
+        key = heavyguard.HEAVY_PREFIX + name
+        if not pats.strip():
+            cfg.pop(key, None)
+            continue
+        try:
+            words = heavyguard.parse_patterns(pats)
+        except ValueError as e:
+            raise LaneError(f"--heavy {name}: {e}")
+        cfg[key] = "|".join(" ".join(w) for w in words)
+
+
+def ticket_locks(cfg: dict) -> list[str]:
+    """The config's lock-tickets: locks a lane takes only with a ticket the lead issued (`lane
+    go`). Each must be one of its locks: refused at `init`."""
+    names = parse_locks(str(cfg.get("lock-tickets", "")))
+    locks = parse_locks(str(cfg.get("locks", "")))
+    for name in names:
+        if name not in locks:
+            raise LaneError(f"the lanes config's lock-tickets names {name}, which its locks don't "
+                            f"list ({', '.join(locks) or 'none'}): add it with `lane init --locks "
+                            "<full,list>`, or drop it with `lane init --lock-tickets <list>`")
+    return list(dict.fromkeys(names))
+
+
+TICKET_TTL = 3600  # seconds a `lane go` ticket stays good unless --ttl says otherwise
+TICKET_TTL_MAX = 86400  # the longest --ttl: a ticket is for the next run, not a standing pass
+TICKET_ID = re.compile(r"[0-9a-f]{16}")
+TICKET_MAX = 1 << 16  # bytes of a ticket file read
+
+
+def read_tickets(repo: Repo) -> list[dict]:
+    """Every well-formed ticket file in the tickets dir, oldest first. One that won't read or
+    check out is skipped: a ticket only ever lets a run through, so a bad one is just none."""
+    out = []
+    for path in glob.glob(os.path.join(repo.tickets_dir, "*.json")):
+        try:
+            t = json.loads(lanelib.read_head(path, TICKET_MAX) or b"null")
+        except ValueError:
+            continue
+        if (isinstance(t, dict) and isinstance(t.get("id"), str) and TICKET_ID.fullmatch(t["id"])
+                and os.path.basename(path) == t["id"] + ".json"
+                and isinstance(t.get("lane"), str) and lanelib.ID_RE.fullmatch(t["lane"])
+                and isinstance(t.get("lock"), str) and isinstance(t.get("created"), str)
+                and all(type(t.get(k)) in (int, float) for k in ("issued", "expires"))):
+            out.append(t)
+    return sorted(out, key=lambda t: t["issued"])
+
+
+def spent_path(repo: Repo, ticket: dict) -> str:
+    """A ticket's spent mark, in its lane's data dir: `lane lock` writes it sandboxed, at the
+    acquire that spends it. A lane that deletes its mark gets the ticket back (an accident
+    stop: Hayden's split, 2026-11-29)."""
+    return os.path.join(repo.lane_dir(ticket["lane"]), "spent", ticket["id"])
+
+
+def ticket_usable(repo: Repo, t: dict, lanes: dict[str, dict], now: float,
+                  expiry: bool = True) -> bool:
+    """t names a registered lane by its created stamp (a later lane of the same id never takes
+    an older one's ticket) whose worktree is there, isn't spent and, with expiry, hasn't run
+    out."""
+    lane = lanes.get(t["lane"])
+    return (lane is not None and lane.get("created") == t["created"] and lanelib.is_live(lane)
+            and not os.path.lexists(spent_path(repo, t)) and (not expiry or t["expires"] > now))
+
+
+def outstanding_tickets(repo: Repo) -> list[dict]:
+    lanes = {x["id"]: x for x in repo.lanes()}
+    now = time.time()
+    return [t for t in read_tickets(repo) if ticket_usable(repo, t, lanes, now)]
+
+
+def clock(epoch: float) -> str:
+    try:  # a hand-edited ticket's far expiry must not break the board
+        return datetime.datetime.fromtimestamp(epoch).strftime("%H:%M")
+    except (ValueError, OverflowError, OSError):
+        return "?"
+
+
+def ticket_lane(repo: Repo) -> dict | None:
+    """The lane a ticketed lock is taken for: the cwd's lane; in a checkout that is no lane (a
+    writer subagent's worktree), the lane whose recorded sessions hold this session's id
+    (Hayden's pick, 2026-11-29: a subagent's Bash carries its parent's CLAUDE_CODE_SESSION_ID);
+    None from the main checkout, which takes no ticket. LaneError when no lane matches."""
+    try:
+        kind, lane = repo.identity()
+    except lanelib.Untrusted:
+        kind, lane = "unregistered", None
+    if kind == "lane":
+        return lane
+    # The session id before the main checkout: a lane session whose Bash has cd'd into main
+    # (to compare a failure there) still takes its lane's ticket.
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    lanes = repo.lanes()
+    hits = [x for x in lanes if sid and lanelib.is_live(x)
+            and any(isinstance(r, dict) and r.get("session_id") == sid
+                    for r in x.get("sessions") or [])]
+    if len(hits) == 1:
+        return hits[0]
+    if kind == "main":
+        return None
+    # A writer of a main-checkout session (the lead's, a side chat's) takes no ticket, as its
+    # session doesn't: its session file's cwd is the main checkout, outside every lane.
+    if not hits and sid and any(
+            s.get("sessionId") == sid and lanelib.cwd_inside(s.get("cwd"), repo.main)
+            and not any(lanelib.cwd_inside(s.get("cwd"), x["path"]) for x in lanes)
+            for s in lanelib.session_files()):
+        return None
+    raise LaneError(f"{repo.toplevel} is no lane, and neither one lane's sessions nor the main "
+                    f"checkout's hold this session ({sid or 'no CLAUDE_CODE_SESSION_ID'}), so "
+                    "no lane's ticket can be spent here: run it from the lane")
+
+
+def ticket_needed(repo: Repo, name: str) -> dict | None:
+    """The unspent ticket a lock of lock-tickets needs, or None where none is needed (an
+    unticketed lock, the main checkout). LaneError when the lane holds none: checked before
+    any wait, so a refused run never queues."""
+    if name not in ticket_locks(repo.config()):
+        return None
+    lane = ticket_lane(repo)
+    if lane is None:
+        return None
+    now = time.time()
+    lanes = {x["id"]: x for x in repo.lanes()}
+    for t in read_tickets(repo):
+        if t["lane"] == lane["id"] and t["lock"] == name and ticket_usable(repo, t, lanes, now):
+            return t
+    raise LaneError(f"lock {name} takes a ticket in this repo, and lane {lane['id']} holds no "
+                    f"unspent one: ask the lead for one (`lane go {lane['id']} {name}`, run from "
+                    "the main checkout), then run this again")
+
+
+def spend_ticket(repo: Repo, ticket: dict, command: list[str]) -> None:
+    """Spend ticket at the acquire, once: O_EXCL, so a second run of the lane that waited on
+    the same ticket finds it spent. A ticket that ran out (or that `lane go` removed) while its
+    run waited is refused here too: `lane go` may have issued the next one by then, and the two
+    runs would race, out of the lead's order."""
+    if not any(t["id"] == ticket["id"] and t["expires"] > time.time()
+               for t in read_tickets(repo)):
+        raise LaneError(f"lane {ticket['lane']}'s ticket for lock {ticket['lock']} ran out while "
+                        "this run waited: ask the lead for another, with a --ttl that covers the "
+                        "wait")
+    path = spent_path(repo, ticket)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except FileExistsError:
+        raise LaneError(f"lane {ticket['lane']}'s ticket for lock {ticket['lock']} was spent by "
+                        "another run while this one waited: ask the lead for another")
+    with os.fdopen(fd, "w") as f:
+        f.write(holder_line(repo, command) + "\n")
 
 def lock_path(repo: Repo, name: str) -> str:
     return os.path.join(repo.lanes_dir, lanelib.LOCKS, name)
@@ -934,6 +1143,22 @@ def cmd_init(args) -> None:
         elif args.trial_locks is not None:
             cfg["trial-locks"] = args.trial_locks
         trial_locks(cfg)  # after --locks too: one that drops a trial lock is refused
+        if args.heavy is not None:
+            apply_heavy(cfg, args.heavy)
+        if args.short_run is not None:
+            if args.short_run < 0:
+                raise LaneError(f"--short-run wants a whole number of seconds, at least 0, got "
+                                f"{args.short_run}")
+            if args.short_run:
+                cfg[heavyguard.SHORT_RUN] = args.short_run
+            else:
+                cfg.pop(heavyguard.SHORT_RUN, None)
+        heavy_rules(cfg)  # after --locks too: one that drops a heavy run's lock is refused
+        if args.lock_tickets == "":
+            cfg.pop("lock-tickets", None)
+        elif args.lock_tickets is not None:
+            cfg["lock-tickets"] = ",".join(parse_locks(args.lock_tickets))
+        ticket_locks(cfg)  # after --locks too: one that drops a ticketed lock is refused
         try:
             write_config(repo, cfg)
         except OSError as e:
@@ -944,6 +1169,14 @@ def cmd_init(args) -> None:
     say(f"lanes config: {repo.config_path}")
     for key, value in cfg.items():
         say(f"  {key} = {toml_value(value) if isinstance(value, bool) else value}")
+    if args.heavy is not None and any(k.startswith(heavyguard.HEAVY_PREFIX) for k in cfg):
+        say("The heavy-run guard reaches a lane session at its start: a lane session already "
+            "running gets it at its next /pass")
+    for name in heavy_rules(cfg):
+        if name not in trial_locks(cfg):
+            warn(f"heavy runs need lock {name}, which `lane trial` doesn't take (trial-locks: "
+                 f"{', '.join(trial_locks(cfg)) or 'none'}): a trial --run of one is refused. "
+                 f"Add it with `lane init --trial-locks <list>` if trials run them")
     # Claude Code asks "trust this folder?" for an untrusted cwd, and a trusted parent covers its
     # subdirs (probed 2026-10-11, 2.1.296): without this, every `lane open` window stops there.
     say(f"Trust the lanes root once, or each `lane open` window waits at Claude Code's trust "
@@ -1915,6 +2148,11 @@ def cmd_ls(args) -> int | None:
     for name in parse_locks(repo.config().get("locks", "")):
         if (holder := lock_holder(repo, name)) is not None:
             say(f"locks: {name} held by {holder}")
+    for t in outstanding_tickets(repo):
+        say(f"tickets: lock {t['lock']} for lane {t['lane']}, unspent, until "
+            f"{clock(t['expires'])}")
+    if line := guard_line(repo.config()):
+        say(line)
     for line in overlap_lines(rows) + main_lines(rows):
         say(line)
     if line := cap_line(repo):
@@ -2611,7 +2849,8 @@ def held_by_caller(repo: Repo, name: str) -> bool:
 
 
 @contextlib.contextmanager
-def held_lock(repo: Repo, name: str, wait: float | None, command: list[str]):
+def held_lock(repo: Repo, name: str, wait: float | None, command: list[str],
+              defer: list | None = None):
     """Hold lock name, one of the config's locks, with its holder line naming command, for the
     body of a `with`: yields True once held, False when wait ran out (nothing held). The holder
     line is cleared and the lock let go however the body ends. `lock` and `trial` both run under
@@ -2628,10 +2867,11 @@ def held_lock(repo: Repo, name: str, wait: float | None, command: list[str]):
                         f"{', '.join(names) or 'none'}): add it with `lane init --locks "
                         "<full,list>` (it replaces the list); an unlisted name would split the "
                         "mutual exclusion")
-    if held_by_caller(repo, name):
+    if held_by_caller(repo, name):  # a re-entrant hold neither needs nor spends a ticket
         warn(f"lock {name} is held by a command this one runs under: running under its hold")
         yield True
         return
+    ticket = ticket_needed(repo, name)
     path = lock_path(repo, name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     # O_CLOEXEC, and Popen's close_fds: the command and anything it backgrounds never inherit the
@@ -2641,6 +2881,11 @@ def held_lock(repo: Repo, name: str, wait: float | None, command: list[str]):
         if not take_lock(fd, name, wait):
             yield False
             return
+        if ticket is not None:
+            if defer is None:
+                spend_ticket(repo, ticket, command)
+            else:  # the caller spends it once it holds all its locks (`trial`)
+                defer.append(ticket)
         before = os.environ.get(LOCKS_HELD)
         try:
             os.ftruncate(fd, 0)
@@ -2660,6 +2905,74 @@ def held_lock(repo: Repo, name: str, wait: float | None, command: list[str]):
     finally:
         os.close(fd)
 
+
+
+def cmd_go(args) -> None:
+    """Issue lane args.id a one-use ticket for lock args.lock (lock-tickets), good for --ttl:
+    the lead's way to say whose run goes next, since `lane lock --wait` is no queue. From the
+    main checkout, bare: the ticket goes beside the config, where no lane can write."""
+    repo = lanes_repo()
+    lane = load_lane(repo, args.id)
+    names = ticket_locks(repo.config())
+    if args.lock not in names:
+        raise LaneError(f"lock {args.lock} takes no tickets here (lock-tickets: "
+                        f"{', '.join(names) or 'none'}): `lane init --lock-tickets <list>` "
+                        "names the locks that do")
+    ttl = heavyguard.duration(args.ttl) if args.ttl else TICKET_TTL
+    if not ttl or ttl <= 0 or ttl > TICKET_TTL_MAX:
+        raise LaneError(f"--ttl wants a duration such as 90s, 30m or 2h, up to "
+                        f"{TICKET_TTL_MAX // 3600}h, got {args.ttl!r}")
+    if not lanelib.is_live(lane):
+        raise LaneError(f"lane {args.id} is stale: its worktree {lane['path']} is gone")
+    lead_only(repo, f"{args.id} {args.lock}", os.path.realpath(lane["path"]), "go")
+    if args.revoke:
+        with lock(repo):
+            gone = revoke_tickets(repo, args.id, args.lock)
+        say(f"revoked {gone} unspent ticket(s) of lane {args.id} for lock {args.lock}")
+        return
+    with lock(repo):  # two `lane go` at once must not both find the lock free of tickets
+        ticket = issue_ticket(repo, lane, args.lock, ttl)
+    say(f"ticket {ticket['id']}: lane {args.id} may take lock {args.lock} once, until "
+        f"{clock(ticket['expires'])}")
+
+
+def revoke_tickets(repo: Repo, lane_id: str, name: str) -> int:
+    """Remove lane lane_id's unspent tickets for lock name (`lane go --revoke`): a ticket issued
+    to the wrong lane, or to one that won't run, would otherwise hold the lock's next ticket
+    back until it runs out."""
+    lanes = {x["id"]: x for x in repo.lanes()}
+    now, gone = time.time(), 0
+    for t in read_tickets(repo):
+        if t["lane"] == lane_id and t["lock"] == name and ticket_usable(repo, t, lanes, now):
+            os.remove(os.path.join(repo.tickets_dir, t["id"] + ".json"))
+            gone += 1
+    return gone
+
+
+def issue_ticket(repo: Repo, lane: dict, name: str, ttl: float) -> dict:
+    """cmd_go's check and write, under the lanes lock."""
+    lanes = {x["id"]: x for x in repo.lanes()}
+    now = time.time()
+    tickets = read_tickets(repo)
+    for t in tickets:
+        if t["lock"] == name and ticket_usable(repo, t, lanes, now):
+            raise LaneError(f"lock {name} already has an unspent ticket, for lane "
+                            f"{t['lane']} until {clock(t['expires'])}: issue the next once it is "
+                            f"spent or runs out (`lane ls` shows it), or withdraw it with `lane go "
+                            f"{t['lane']} {name} --revoke`")
+    for t in tickets:  # spent, run out or of a closed lane: of no further use
+        if not ticket_usable(repo, t, lanes, now):
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(repo.tickets_dir, t["id"] + ".json"))
+    ticket = {"id": secrets.token_hex(8), "lane": lane["id"], "created": lane.get("created"),
+              "lock": name, "issued": now, "expires": now + ttl}
+    try:
+        write_json(os.path.join(repo.tickets_dir, ticket["id"] + ".json"), ticket)
+    except OSError as e:
+        raise LaneError(f"can't write the ticket under {repo.tickets_dir} ({e.strerror}): run it "
+                        f"as a bare `lane go {lane['id']} {name}`, which excludedCommands runs "
+                        "outside the sandbox")
+    return ticket
 
 def cmd_lock(args) -> int:
     repo = lanes_repo()
@@ -3985,6 +4298,9 @@ def cmd_trial(args) -> int:
                         "another trial's suite, or `lane lock suite`): an outer trial's live tree "
                         "would look like a leftover to clear. Run it on its own")
     extra = trial_locks(repo.config())  # refused now, never after a wait for one before it
+    for name in [*extra, TRIAL_LOCK]:  # each ticket too, before the first lock's wait
+        if not held_by_caller(repo, name):
+            ticket_needed(repo, name)
     command = ["lane", "trial", *args.ids, *[x for c in args.run for x in ("--run", c)]]
     # The config's trial-locks first, then `suite`, under one --wait: the order the docs give
     # wherever both are taken, so a gate holding its own lock and then `suite` can't deadlock
@@ -3992,13 +4308,16 @@ def cmd_trial(args) -> int:
     deadline = None if args.wait is None else time.monotonic() + args.wait
     try:
         with contextlib.ExitStack() as held:
+            tickets = []  # spent only once every lock is held: a give-up on `suite` keeps them
             for name in [*extra, TRIAL_LOCK]:
                 left = None if deadline is None else max(0.0, deadline - time.monotonic())
-                if not held.enter_context(held_lock(repo, name, left, command)):
+                if not held.enter_context(held_lock(repo, name, left, command, tickets)):
                     if extra and args.wait:  # its "after Ns" counts only what was left
                         warn(f"--wait {args.wait:g}s covers all of the trial's locks "
                              f"({', '.join([*extra, TRIAL_LOCK])}), in that order")
                     return LOCK_BUSY
+            for ticket in tickets:
+                spend_ticket(repo, ticket, command)
             return trial(repo, me, args)
     except KeyboardInterrupt:  # a Ctrl-C while waiting, merging or cleaning up
         return -signal.SIGINT
@@ -5029,7 +5348,7 @@ def lead_only(repo: Repo, lane_id: str, path: str, verb: str = "done") -> None:
     and when a Claude session above it (a session file's own process, by pid and procStart) is
     a lane's: lane_above. Sandboxed, the processes above it can't be seen, so that refuses
     too."""
-    acts = {"done": "closes lanes", "park": "parks lanes",
+    acts = {"done": "closes lanes", "park": "parks lanes", "go": "issues lock tickets",
             "sync-main": "merges a PR into its checkout"}[verb]
     lead = (f"only the lead (the main checkout) {acts}: run `lane {verb} {lane_id}` from "
             f"{repo.main}")
@@ -7172,6 +7491,16 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--trial-locks", dest="trial_locks", metavar="A,B",
                    help="comma-separated locks (from --locks) each `lane trial` takes before "
                         "`suite`, e.g. quiet ('' for none)")
+    p.add_argument("--heavy", action="append", metavar="LOCK:PATTERNS",
+                   help="opt the repo's lanes into the heavy-run guard: runs matching a pattern "
+                        "(split by |, e.g. 'quiet:npm test|tsc') need `lane lock LOCK`; "
+                        "repeatable, 'LOCK:' drops a lock's, '' drops all")
+    p.add_argument("--lock-tickets", dest="lock_tickets", metavar="A,B",
+                   help="comma-separated locks (from --locks) a lane takes only with a one-use "
+                        "ticket from the lead (`lane go`) ('' for none)")
+    p.add_argument("--short-run", dest="short_run", type=int, metavar="SECS",
+                   help="let a heavy run of named files pass under `timeout SECS` or less "
+                        "(0 for never)")
     p = sub.add_parser("new", help="make a lane: worktree, branch, record, port, setup")
     p.add_argument("id")
     p.add_argument("--branch", help="branch name (default: the id)")
@@ -7221,6 +7550,15 @@ def parser() -> argparse.ArgumentParser:
                    help=f"give up after SECS, exit {LOCK_BUSY} (default: wait as long as it "
                         f"takes); the command's own {LOCK_BUSY} looks the same, but only a "
                         "timeout prints \"gave up on lock\" on stderr")
+    p = sub.add_parser("go", help="issue a lane a one-use ticket for a lock of lock-tickets "
+                                  "(main checkout, bare)")
+    p.add_argument("id")
+    p.add_argument("lock")
+    p.add_argument("--ttl", metavar="DUR",
+                   help=f"how long the ticket stays good, e.g. 90s, 30m, 2h (default "
+                        f"{TICKET_TTL // 60}m)")
+    p.add_argument("--revoke", action="store_true",
+                   help="remove the lane's unspent tickets for the lock instead")
     p = sub.add_parser("serve", help="start a lane's server on one of its ports and prove the "
                                      "port's listener is it; sandbox off",
                        usage="lane serve [--port N] [--ready RE] [--timeout SECS] -- <cmd...> "

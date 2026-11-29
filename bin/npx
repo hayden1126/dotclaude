@@ -16,14 +16,16 @@
 set -uo pipefail
 
 # The real npx: the first on PATH that isn't a copy of this shim (any checkout's link, or a
-# git-bash copy: two would exec each other forever). A relative or empty PATH entry is the cwd,
-# the dir an MCP server starts in, so it is never taken.
+# git-bash copy: two would exec each other forever) or of the lanes heavy-run guard, which sits
+# ahead of this shim on PATH and execs it (skills/lanes/scripts/heavyguard.py's marker; spelled
+# with [d] here, since the guard skips any file holding it). A relative or empty PATH entry is
+# the cwd, the dir an MCP server starts in, so it is never taken.
 # Builtins only: with no grep on PATH, a failed check would take the shim for the real npx.
 is_a_shim() {
   local line n=0
   [[ $1 -ef ${BASH_SOURCE[0]} ]] && return 0
   while ((n++ < 30)) && IFS= read -r line; do
-    [[ $line == *dotclaude-npx-shim* ]] && return 0
+    [[ $line == *dotclaude-npx-shim* || $line == *lane-heavy-guar[d]* ]] && return 0
   done <"$1"
   return 1
 } 2>/dev/null

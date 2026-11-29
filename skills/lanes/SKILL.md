@@ -79,6 +79,12 @@ an unregistered worktree: `lane whoami` tells you which.
    tell that lane (`lane addr <id>`, a nudge), note it in your record, and run
    `lane trial <id> --run "<suite>" ...` early instead of finding out at ready.
 
+   **A refused heavy run or lock.** In a repo that opts in, a `lane guard:` refusal (exit 126)
+   means the run needs its lock: rerun it in the locked form the message prints, never through
+   an absolute path to the program. A `lane lock` refused for want of a ticket means the lead
+   orders those runs: message the lead (what a bare `lane addr lead` prints) to ask for `lane go
+   <your id> <lock>`, and run it once the ticket is issued.
+
    **Start a dev server with `lane serve -- <cmd>`**, never bare: `{port}` in the command (or
    `$PORT`) is the block's first free port, or `--port N`. serve proves the port's listener is
    the server it started, so a server that failed to bind a port another lane holds fails
@@ -446,6 +452,16 @@ inherits the lead from it.
    A gate that needs a quiet machine also keeps trials out with `lane init --trial-locks
    <name>`: every `lane trial` then takes that lock before `suite`. Take your own locks before
    `suite` wherever you take both, as a trial does, or the two can deadlock.
+
+   Two opt-ins, both off by default, keep lanes in that order (docs/lanes.md, "Heavy-run guard
+   and lock tickets"). `lane init --heavy 'quiet:npm test|tsc|node --test'` puts wrappers for
+   `node`, `npm`, `npx`, `tsc` and `systemd-run` first on PATH in every lane session, which
+   refuse a matching run unless a `lane lock quiet` above it holds the lock; `--short-run 30`
+   lets a run of named files pass under `timeout 30`. `lane init --lock-tickets quiet` makes a
+   lane's `lane lock quiet` refuse until you issue it a one-use ticket with a bare `lane go
+   <id> quiet [--ttl 30m]`: its first acquire spends it, and `lane go` refuses a second
+   unspent ticket for the same lock, so the runs go in the order you issue them. `lane ls`
+   shows outstanding tickets. Both are accident stops, not boundaries.
 9. **Bug reports from other repos.** A session outside the repo that hits a bug in its tooling
    sends the report to what `lane addr --repo <main checkout> lead` prints (dotclaude's CLAUDE.md
    says so). Log each as one backlog line in the project STATUS on the lead's branch, naming the
@@ -529,7 +545,8 @@ resend passes.
 | `lane lead` | makes the session that runs it the lead (from the main checkout only; Hayden: `! lane lead` at its prompt). Bare |
 | `lane port ls [<id>]`, `lane port who <port>` | sandbox off (bare, no prompt): what holds each port of the lane's block (from main: every lane's), or any port: free, the lane's serve, or the listener's pid, command and lane |
 | `lane serve -- <cmd>` | from a lane, sandbox off: start `<cmd>` on a port of the lane's block (`{port}` or `$PORT`; `--port N` picks one) in a session of its own, wait for its listener (after `--ready RE`, if given), and fail unless every listener on the port is the serve's; `--stop PORT` ends what a serve started there |
-| `lane lock gate -- <cmd>` | run `<cmd>` under the named lock, waiting while another run holds it; `--wait SECS` gives up with exit 75 (docs/lanes.md: telling it from the command's own 75) |
+| `lane lock gate -- <cmd>` | run `<cmd>` under the named lock, waiting while another run holds it; `--wait SECS` gives up with exit 75 (docs/lanes.md: telling it from the command's own 75); a lock of init's `--lock-tickets` also needs an unspent ticket from `lane go`, spent at the acquire |
+| `lane go <id> <lock>` | the lead issues lane `<id>` a one-use ticket for a lock of `--lock-tickets`, good for `--ttl` (default 60m); refuses while another unspent ticket for that lock stands; `--revoke` withdraws the lane's unspent one. Bare |
 | `lane trial --run "<suite>" ...` | from a lane: merge origin/main and every other live lane's commits (or only the ids given) onto its HEAD in a scratch tree, run each suite there under the `suite` lock (and init's `--trial-locks`), and rerun a failed one on HEAD plus origin/main alone to tell the merge's failures from the location's; with nothing merged, run them once on HEAD plus origin/main; exit 0 clean, 1 on a conflict, a failure of the merge's own or one with no test id to compare (a lane that conflicts with origin/main alone is untried, not a failure), 75 on `--wait`; `--keep` keeps the tree; `--link PATH` symlinks a lane dir into it |
 | `lane new` / `adopt` / `done` | lifecycle, above |
 | `lane park <id>` | the lead ends a finished lane's sessions and frees its cap slot, keeping its worktree, branch, record and claims; `lane open <id>` unparks it (Lifecycle, step 6). Bare |
@@ -555,10 +572,10 @@ and a new lane), `closing` (a `lane done` stopped partway; rerun it), `parked` (
 park` ended its sessions and freed its slot; it never shows `orphan`). With a lane parked or
 the cap passed, a `cap: N of M slots held (K parked)` line follows the board.
 
-Run `lane init`, `new`, `adopt`, `ls`, `port ls`, `port who`, `open`, `done`, `park`, `sync-main`, `addr` and `lead` as bare commands: those are in
+Run `lane init`, `new`, `adopt`, `ls`, `port ls`, `port who`, `open`, `done`, `park`, `go`, `sync-main`, `addr` and `lead` as bare commands: those are in
 `excludedCommands`, so they run outside the sandbox with the network, gh's credential and a view
 of other processes. Piped or sandboxed, `ls` says what it skipped (PR state, sessions and window
-show `?`), and `new`, `port`, `open`, `done`, `park`, `sync-main`, `addr` and `lead` refuse. `lane ls` also names any record it left out (a
+show `?`), and `new`, `port`, `open`, `done`, `park`, `go`, `sync-main`, `addr` and `lead` refuse. `lane ls` also names any record it left out (a
 `lane.json` the CLI didn't write, or two claiming one path): look at it before removing it. While one is left out, `new`, `adopt` and `claim` refuse to hand out claims, ports or cap slots, and `port ls` and `port who` refuse too. A session file that won't read as JSON makes `open` refuse, naming it: one named `<pid>.json` stops counting once that process ends, any other must be removed. `addr lead` refuses beside one whose process runs in the main checkout (or whose cwd can't be read) or is the recorded lead's. `open --print` still prints, but warns that it
 can't see a live session, so its command may start a second one. `lane serve` has no
 excludedCommands entry: it refuses in the sandbox, whose own network and pids hide every
@@ -566,7 +583,7 @@ listener but its own, and runs when you turn the sandbox off, so each start meet
 approval. Every other subcommand runs sandboxed. `lane lock` and `lane trial` must: the commands
 they run inherit their sandbox.
 
-`ls`, `port`, `new`, `adopt`, `open`, `done`, `park`, `sync-main`, `addr` and `lead` have allow rules, so auto mode's classifier never refuses
+`ls`, `port`, `new`, `adopt`, `open`, `done`, `park`, `go`, `sync-main`, `addr` and `lead` have allow rules, so auto mode's classifier never refuses
 them. Each call meets the excluded-command guard first (docs/delegation.md), and the asks on
 `init --setup`, `init --root` and `done --abandon` still win over the allow rules.
 
