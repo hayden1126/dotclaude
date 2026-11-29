@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Notification(permission_prompt) hook. Pops a Windows toast showing the prompt
-# message, on BOTH native Windows (git-bash/MSYS) and WSL, and rings the notify sound when a
+# Notification(permission_prompt) hook. Pops a toast showing the prompt message (Windows, from
+# native git-bash/MSYS or WSL; Notification Center on macOS), and rings the notify sound when a
 # person sees the session (session-pane.sh: a tab, a plain terminal, or a background session
 # mapped to its tab). An unmapped background session blocked on a prompt gets the toast only.
 #
@@ -48,6 +48,20 @@ fi
 msg=$(printf '%s' "$input" | python3 -I -c \
   'import sys,json; print(json.load(sys.stdin).get("message","Input needed"))' 2>/dev/null)
 [[ -z "$msg" ]] && msg="Input needed"
+
+# macOS: Notification Center through osascript. The message goes in as an argument (item 1 of
+# argv), never into the script text. osascript stops reading options at its first non-option
+# argument, so a message starting with a dash gets a leading space: it can't pass as an option
+# such as -e. The chime follows the sound mute, as the Windows toast's -Silent does.
+if [ "$(uname -s)" = Darwin ]; then
+  case $msg in -*) msg=" $msg" ;; esac
+  chime=' sound name "Glass"'
+  [ "$mute_sound" = 1 ] && chime=""
+  ( osascript -e 'on run argv' \
+      -e "display notification (item 1 of argv) with title \"Claude Code\"$chime" \
+      -e 'end run' "$msg" >/dev/null 2>&1 & )
+  exit 0
+fi
 
 # Resolve notify-toast.ps1 to a Windows path powershell.exe understands.
 # WSL ships wslpath; MSYS2/git-bash/Cygwin ship cygpath. No path tool => no
