@@ -95,9 +95,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     2026-11-13 (c060d9f) and is installed from main, lane closed, under Hayden's freeze lift
     ("ignore freeze, finish exam-prep"; #183, round 1, merged 2026-11-10). Round 3's retro starts
     in a new lane from `~/scratch/exam-prep/rounds/2/retro.md`, trials K02, K67, K68 carried in.
-    Next in merge order: stop-check, then inventory (the flag inventory backlog item below),
-    then practices' next turn; demo-av PR 3 goes
-    last (Hayden, 2026-11-17: "park demo-av because not important"). Trial-fix merged 2026-11-17
+    Next in merge order: stop-check, then a new lane for the heavy-run lock guard (Hayden,
+    2026-11-23), then practices' next turn (with the start-note fix), then
+    new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
+    last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
+    as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
+    on main again), installed from main, lane closed; it went ahead of stop-check on Hayden's
+    swap, 2026-11-19, after it installed out of turn. Trial-fix merged 2026-11-17
     as #190 (merge adde9d2: `lane trial` builds its tree as an unregistered checkout, so it runs
     sandboxed again; the CLAUDE.md line on recommended options), installed from main, lane
     closed. Guards merged 2026-11-17 as
@@ -292,8 +296,38 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     confirmed the subcommand in `claude plugin --help`): Claude Code 2.1.325 added
     `claude plugin restore-set-aside`, which gives a plugin back options and secrets set aside
     by a marketplace change, and `tests/delegation/test_settings.py`'s inventory test doesn't
-    classify it. Lead's lean: deny it to delegated agents, since it writes config and handles
-    secrets. In lane inventory (opened 2026-11-19 on Hayden's pick, merges after stop-check).
+    classify it. Fixed in #191 (2026-11-19): the subcommand asks in the main thread.
+  - **A lane can install out of merge-order turn** (lane inventory, 2026-11-19): `lane lock
+    install` and setup.sh check only that no other lane holds the install, and the merge order
+    lives in STATUS prose, so lane inventory installed ahead of stop-check without telling the
+    lead, and stop-check's install was refused. Fix to design: a machine-readable merge order
+    (a `lane` command the lead sets) that the install lock checks. Not picked yet.
+  - **The practices start note reports installed skills as project copies of themselves**
+    (another repo's session, 2026-11-19; the lead read the code): in a session started in `~`,
+    `discover()` in `hooks/practices_check.py` loads `<project>/.claude/skills`, which is
+    `~/.claude/skills`, so each installed practices skill counts as its own copy, and the start
+    note says "this project has its own copy" for all five. Fix shape: skip a project skill folder
+    whose realpath equals the installed one's (also covers a project that links an installed
+    skill). Small; it changes lane practices' file. Picked: rides practices' next turn (Hayden,
+    2026-11-19).
+  - **A macOS port of setup** (Hayden, 2026-11-19: "Remote now, port later"; a new MacBook
+    reaches HAYPC over ssh meanwhile): setup has never run on macOS. Known gaps from the code:
+    lanes, /pass, the delete guard, the session registry and the tmux scripts read /proc; the
+    excluded-command hook in settings.json calls GNU `timeout`, and its fallback blocks git push,
+    gh and lane when that fails; hooks need python 3.11 or 3.12 (macOS ships 3.9); notifications
+    are Windows-only. The macOS sandbox also denies writes to `.vscode` at any depth, so an
+    npm install from Claude fails there (found on another Mac, 2026-11-13). Also the CLAUDE_CONFIG_DIR item below. A lane after stop-check,
+    tested on the Mac.
+  - **The merge step fails where main has a ruleset the merging login bypasses** (another repo's
+    lane, 2026-11-19, sent at Hayden's ask): there `gh pr merge <n> --merge --match-head-commit
+    <sha>` exits 1 ("the base branch policy prohibits the merge"), and the same command with
+    `--admin` merged, using Hayden's bypass of a code-owner approval rule. Fix shape: the merge
+    step in `skills/lanes/SKILL.md` adds `--admin` only for such a repo, only once `gh pr checks
+    <n> --required` shows every required check green (`--admin` skips any check the login can
+    bypass; that it still refuses a red one where it can't is untested), and the merge ask names
+    `--admin`. Hayden's rule: never `--admin` past a red check. `Bash(gh pr merge*)` already
+    asks. stop-check also changes SKILL.md, so a lane after it. Picked: a small lane after
+    stop-check (Hayden, 2026-11-19).
   - **`lane done` closes a lane whose session is still working with Hayden** (fixed: #189, merged 2026-11-17; another repo's
     lead, 2026-11-16, Hayden's screenshot): that lane's record said "Nothing left... the lead runs
     `lane done`", yet its live session kept walking Hayden through a test after that write, and
@@ -387,7 +421,26 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `>>`, `/dev/null` or temp dirs), with tests; a Python `open(p, 'w')` stays uncovered.
     Alternatives: zsh `noclobber` in Claude's shell (unverified that the shell snapshot carries
     options; breaks legit overwrites), or a planning rule to check a new file's path is free. Not
-    picked yet; a lane after Nov 16, Hayden's call.
+    picked yet; a lane after Nov 16, Hayden's call. Picked 2026-11-19 (Hayden): a lane after
+    stop-check, the guard as above.
+  - **Lane sessions run heavy work without the lock their repo requires** (another repo's lead,
+    2026-11-23, approved there by Hayden): that repo's rule is that full suites, typecheck, build,
+    lint and browser runs go under `lane lock quiet`, and two lanes ran them unlocked beside other
+    lanes' gates and a timing run; brief rules didn't stop it. Picked (Hayden, 2026-11-23, over a
+    Bash-text hook, since shell-text guards leak: [[guard-shell-split-facts]]): wrappers for
+    `node`, `npm`, `npx` and `tsc` first on PATH in lane sessions of repos that opt in, which check
+    the real arguments at start and refuse a heavy run unless `LANE_LOCKS_HELD` (set by `lane
+    lock`) names its lock, printing the locked form. `systemd-run --user --scope` keeps the
+    caller's environment and PATH (the lead measured it, 2026-11-23: a marker variable and a PATH
+    entry both reached the scoped command), so the node wrapper catches a scoped run; that gets a
+    test. A `systemd-run` wrapper also checks the command after its options, for the service-unit
+    form, which starts from the manager's environment (that repo's capped suite is a scoped
+    `systemd-run ... node --test`). The heavy patterns, the lock each needs and a
+    short-run allowance (a named-file test under `timeout 30`) live in the lanes config, which only
+    `lane init` writes. Covers `bash -c`, `env`, `setsid`, scripts and writer subagents; misses
+    absolute paths and a hand-set variable (an accident stop,
+    not a boundary). To verify first: how the PATH reaches every lane session's Bash calls, not
+    only `lane open`'s. A lane right after stop-check, which also changes the lane tool.
   - **`lane sync-main` refuses on empty untracked dirs** (seen 2026-11-10, #183's chain): it
     listed 18 dirs that hold no file (`.claude/.cc-writes` pairs Claude Code leaves in any dir a
     session ran from, old empty skill subdirs, a `.tmp`), which `git status` never shows. The lead
