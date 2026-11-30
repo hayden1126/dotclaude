@@ -29,17 +29,14 @@ if sys.platform == "darwin" and sys.version_info < (3, 12):
     sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
 '''
 
-# Scripts that keep the shebang without the block, and why: by file, and by dir for the lane
-# tool and the tmux scripts, which macos-port PR 2 ports with the /proc readers (a dir, so a
-# script another lane adds there, such as lock-guard's heavyguard.py, waits for PR 2 too).
+# Scripts that keep the shebang without the block, and why: by file, or by dir for a tree whose
+# every script waits (a dir also catches a script another lane adds there later).
 EXEMPT = {
     "bin/chrome-bg": "WSL only (powershell.exe, wslpath)",
-    "skills/pass/scripts/pass-respawn": "macos-port PR 2, with the /proc readers",
+    "tmux/paste-inbox": "WSL only (powershell.exe, wslpath)",
+    "skills/lanes/scripts/lane": "macos-port PR 2, after lock-queue PR 2 rewrites it",
 }
-EXEMPT_DIRS = {
-    "skills/lanes/scripts/": "macos-port PR 2, with the /proc readers",
-    "tmux/": "macos-port PR 2, with the tmux scripts",
-}
+EXEMPT_DIRS = {}
 
 
 def exempt(rel):
