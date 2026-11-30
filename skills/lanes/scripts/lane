@@ -3372,10 +3372,12 @@ class LockQueue:
         return ", ".join(filter(None, [who, queued])) \
             or "held by an unknown holder (it has just taken the lock)"
 
-    def take(self, wait: float | None, line: str) -> bool:
+    def take(self, wait: float | None, line: str, total: float | None = None) -> bool:
         """Queue, then try every QUEUE_POLL until admitted (True) or wait runs out (False). A
         wait of 0 tries twice, QUEUE_POLL apart: one `lane ls` probe (lock_state) never reads as
-        a holder. The ticket is the caller's to drop (leave), however this ends."""
+        a holder. The ticket is the caller's to drop (leave), however this ends. total: the
+        run's whole --wait, when wait is only what its earlier locks left of it, for the
+        give-up line."""
         deadline = None if wait is None else time.monotonic() + wait
         self.enqueue(line)
         tries = 0
@@ -3384,7 +3386,9 @@ class LockQueue:
                 return True
             tries += 1
             if deadline is not None and tries >= 2 and time.monotonic() >= deadline:
-                warn(f"gave up on {self.space.noun} {self.name} after {wait:g}s: {self.blocker()}")
+                said = (f"{wait:g}s" if total is None else
+                        f"the {total:g}s --wait it shared with the run's other locks")
+                warn(f"gave up on {self.space.noun} {self.name} after {said}: {self.blocker()}")
                 return False
             if tries == 2 and wait != 0:
                 warn(f"waiting for {self.space.noun} {self.name}: {self.blocker()}")
@@ -3620,7 +3624,8 @@ def held_locks(repo: Repo, names: list[str], wait: float | None, command: list[s
         for i, (space, name, how, cap, text) in enumerate(holds):
             # The first gets wait itself, which its give-up line names; the rest what is left.
             left = wait if i == 0 or deadline is None else max(0.0, deadline - time.monotonic())
-            if not stack.enter_context(space_hold(space, name, how, cap, left, text)):
+            total = None if i == 0 else wait
+            if not stack.enter_context(space_hold(space, name, how, cap, left, text, total)):
                 yield False
                 return
         if tickets:  # spent only once every lock is held: a give-up keeps them
@@ -3630,17 +3635,17 @@ def held_locks(repo: Repo, names: list[str], wait: float | None, command: list[s
 
 @contextlib.contextmanager
 def space_hold(space: LockSpace, name: str, shared: bool, cap: int, wait: float | None,
-               line: str):
+               line: str, total: float | None = None):
     """Hold lock name of space for the body of a `with` (held_locks' work for one lock): yields
     True once held, with this process's entry in LOCKS_HELD (and LOCKS_SHARED for a shared
-    hold), or False when wait ran out (nothing held)."""
+    hold), or False when wait ran out (nothing held). total: LockQueue.take's."""
     queue = LockQueue(space, name, shared, cap)
     # O_CLOEXEC, and Popen's close_fds: the command and anything it backgrounds never inherit the
     # lock, nor a queue file, so they end with this process.
     queue.open()
     try:
         try:
-            got = queue.take(wait, line)
+            got = queue.take(wait, line, total)
         finally:
             queue.leave()
         if not got:

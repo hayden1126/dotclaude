@@ -15,6 +15,7 @@ from unittest import mock
 from _fixture import LanesRepo, LANE
 from test_cli import load_lane_script
 from test_lock_queue import RUN
+import test_cross_lane
 
 import lanelib
 
@@ -244,7 +245,8 @@ class MachineLocks(LanesRepo):
         p = self.run_lane("lock", "suite", "--wait", "1", "--", "echo", "RAN", cwd=self.other)
         self.assertEqual(p.returncode, 75, p.stderr)
         self.assertNotIn("RAN", p.stdout)
-        self.assertIn("gave up on machine lock suite", p.stderr)
+        self.assertIn("gave up on machine lock suite after the 1s --wait it shared with the "
+                      "run's other locks", p.stderr)
         self.assertIn("held by proj main since", p.stderr)
         self.assertEqual(self.queued("suite"), [])
         repo_queue = os.path.join(self.other, ".git", "lanes", "_locks", ".queue", "suite")
@@ -280,6 +282,20 @@ class MachineLocks(LanesRepo):
                 self.assertNotIn("IN", p.stdout)
                 self.assertIn(f"lock {inner} would be waited for under a hold of machine lock",
                               p.stderr)
+
+    def test_an_unmapped_repo_s_lock_is_refused_under_another_repo_s_machine_hold(self):
+        # Review round 2: three repos could deadlock without it. W holds a's suite and its
+        # machine locks while it waits for the unmapped repo's gate; Z holds that gate while
+        # its inner run in b waits for a machine lock W holds.
+        third = self.make_repo("third")
+        self.lane("init", "--locks", "gate", cwd=third)
+        p = self.run_lane("lock", "suite", "--", "sh", "-c",
+                          'cd "$1" && exec "$2" "$3" lock gate -- echo IN', "_", third,
+                          sys.executable, LANE)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertNotIn("IN", p.stdout)
+        self.assertIn("lock gate would be waited for under a hold of machine lock", p.stderr)
+        self.lane("lock", "gate", "--", "true", cwd=third)  # on its own it runs as before
 
     def test_a_trial_s_locks_take_each_machine_lock_once(self):
         # Review round 1: a trial-lock and `suite` both mapped to machine quiet made the
@@ -321,3 +337,42 @@ class MachineLocks(LanesRepo):
         self.lane("init", "--locks", "suite", cwd=third)
         self.lane("lock", "suite", "--", "true", cwd=third)
         self.assertFalse(os.path.exists(self.machine_dir))
+
+
+class MachineTrial(test_cross_lane.LaneWork):
+    """`lane trial` in a repo whose trial-lock and `suite` both map to machine quiet: it takes
+    every repo lock, then each machine lock once (review round 2)."""
+
+    def setUp(self):
+        super().setUp()
+        self.lane("init", "--machine-locks", "quiet,suite", "--machine-shared-locks", "quiet=2")
+        self.lane("init", "--locks", "gate,suite", "--trial-locks", "gate",
+                  "--machine-map", "gate=quiet,suite=quiet:shared+suite")
+        self.scratch = os.path.join(self.tmp, "scratch")
+        os.makedirs(self.scratch)
+        self.env["TMPDIR"] = self.scratch
+        self.env["_LANE_TEST_SANDBOXED"] = "1"  # a trial refuses to run outside the sandbox
+        self.alpha = self.new("alpha")
+        self.commit_files(self.alpha, ["a.txt"])
+        self.machine_dir = os.path.join(self.home, ".cache", "claude-sandbox", "lane-locks")
+
+    def test_a_mapped_trial_takes_each_machine_lock_once(self):
+        held = os.path.join(self.tmp, "held")
+        p = self.run_lane("trial", "--wait", "20", "--run",
+                          f'echo "$LANE_LOCKS_HELD|$LANE_LOCKS_SHARED" > {held}', cwd=self.alpha)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        entries, _, shared = self.read(held).strip().partition("|")
+        names = [e.partition("@")[0] for e in entries.split(",")]
+        machine = [n.split("/", 1)[1] for n in names if n.startswith("machine-")]
+        self.assertEqual(machine, ["quiet", "suite"])  # once each, in nesting order
+        self.assertNotIn("machine-", shared)  # gate takes quiet exclusively: no shared hold
+        for name in ("quiet", "suite"):
+            self.assertEqual(glob.glob(os.path.join(self.machine_dir, ".queue", name, "t-*")),
+                             [])
+
+    def test_a_trial_under_a_mapped_hold_is_refused_before_it_waits(self):
+        p = self.run_lane("lock", "gate", "--", sys.executable, LANE, "trial", "--run", "true",
+                          cwd=self.alpha)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("lock suite would be waited for under a hold of machine lock quiet",
+                      p.stderr)

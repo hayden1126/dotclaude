@@ -1442,7 +1442,9 @@ doesn't share is refused. That is how a trial, an untimed load, sits beside othe
 `quiet` while another repo's timed run takes `quiet` exclusively and waits for it (Hayden picked
 this "map with modes" over a one-to-one map, 2026-11-30). A repo with no map takes no machine
 lock and its `lane init` never reads the machine config; only its `lane ls` reads both, to show
-other repos' holders.
+other repos' holders. One thing does change for it: its `lane lock` run from inside another
+repo's mapped hold is refused (next paragraph), since three repos could otherwise deadlock (review
+round 2, 2026-11-30).
 
 **Taking them.** Every run takes all its repo locks first, then all their machine locks in
 nesting order, each machine lock once, all under one `--wait`, and lets go in the reverse order.
@@ -1454,7 +1456,9 @@ a hold of any machine lock is therefore refused, `lane lock gate -- lane lock su
 mapped included, though the docs' order for repo locks allows it: the outer run would hold
 machine `quiet` while it waited for repo `suite`, which a plain `suite` run could hold while it
 waited for machine `quiet` (review round 1, 2026-11-30). Take the unmapped lock outside, or let a
-trial take both. A take of the same repo lock under an outer hold still runs under it.
+trial take both. The refusal holds across repos too: a `lane lock` in a repo with no map, run
+inside another repo's mapped hold, is refused, or that hold's run could wait on it while a third
+repo's run holds it and waits for the machine lock. A take of the same repo lock under an outer hold still runs under it.
 
 Each hold adds a `machine-<12 hex>/<name>@<pid>:<start>` entry to `LANE_LOCKS_HELD` (and
 `LANE_LOCKS_SHARED`); the hex is the machine dir's hash, so a test under another HOME never
