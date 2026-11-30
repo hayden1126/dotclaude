@@ -456,7 +456,8 @@ inherits the lead from it.
    lists each lock's holders and queue (docs/lanes.md, "Lock queue and shared holds").
    A gate that needs a quiet machine also keeps trials out with `lane init --trial-locks
    <name>`: every `lane trial` then takes that lock before `suite`. Take your own locks before
-   `suite` wherever you take both, as a trial does, or the two can deadlock.
+   `suite` wherever you take both, as a trial does, and nest any two locks in one order,
+   `--shared` or not, or the runs can deadlock.
 
    Two opt-ins, both off by default, keep lanes in that order (docs/lanes.md, "Heavy-run guard
    and lock tickets"). `lane init --heavy 'quiet:npm test|tsc|node --test'` puts wrappers for

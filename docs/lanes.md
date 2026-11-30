@@ -1391,7 +1391,11 @@ holders.
 hold. `LANE_LOCKS_SHARED` names the entries that are shared holds. A take of the same lock under
 an outer hold runs under it, except an exclusive take under a shared hold, which is refused
 because it would wait on itself; a trial under `lane lock quiet --shared` is refused the same
-way. A shared hold of one lock around an exclusive take of another works.
+way. A shared hold of one lock around an exclusive take of another works. Nest locks in one
+fixed order in every mode: two runs holding `gate` and `quiet` shared, each then taking the
+other's lock, deadlock once an exclusive run waits on each, since a shared take queues behind a
+waiting exclusive one (round-2 review, 2026-11-30). Two exclusive runs nested in opposite orders
+deadlock the same way, queue or not.
 
 `lane ls` prints `locks: <name> held by <line>` for an exclusive holder, one `locks: <name>
 shared by <line>` per shared holder (with the cap when set), and `locks: <name> queue: 1.
