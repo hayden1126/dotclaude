@@ -115,7 +115,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     since Haiku can't tell the lead isn't the user: three Vulcan lanes on 2026-11-30, ring.log
     13:44-13:50; fix: `hooks/wants_input.py` reads the reply's wait lines before Haiku, a
     Waiting on you list is yes and only `Waiting on <other>:` lines are no), then lock-queue's
-    PR 2 (the machine-wide lock) and macos-port's PR 2, then practices' next turn (with the start-note fix), then
+    PR 2 (the machine-wide lock), then macos-port's PR 2 (Hayden, 2026-11-30: its step 3b needs
+    lock-queue PR 2's rewrite of `lane`), then practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
     as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
@@ -793,8 +794,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - **Next (lead, main checkout):**
   - 2026-11-30 evening, the lead passed at a full context. Live: glyph-wait (#195, next in
     merge order), lock-queue (PR 2, the machine-wide lock, in review), macos-port (PR 2, the
-    /proc readers; its order against lock-queue PR 2 isn't picked: ask Hayden when the first is
-    ready). Parked: practices, stop-check (reopen 2026-12-06 for its live-data replay), demo-av
+    /proc readers; it merges after lock-queue PR 2, Hayden's pick 2026-11-30). Parked: practices, stop-check (reopen 2026-12-06 for its live-data replay), demo-av
     (last). Machine-load rule (another repo's lead, 2026-11-30): no dotclaude trial or full
     suite until that lead sends "timed queue drained"; after it, trials and full suites run
     inside that repo's heavy-run flock line, fail-fast, with a busy exit coming to the lead,
