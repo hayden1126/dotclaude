@@ -22,7 +22,7 @@ fallback() {
     cmd=${cmd//\\t/ }
     cmd=${cmd//\\r/ }
     read -r -a words <<< "$cmd"
-    for w in "${words[@]}"; do
+    for w in ${words[@]+"${words[@]}"}; do  # bash 3.2 (macOS) calls an empty array unbound
         [[ $w =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && continue
         head=${w%%[;\&|()<>]*}
         break

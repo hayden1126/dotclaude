@@ -31,6 +31,18 @@ hashes of the suites, never command text. The practices hook's parser and transc
 imported, not copied, and FROM_PRACTICES names what a contract test pins. This hook lives in its
 own file so that it stays out of the practices eval's hook fingerprint and its runs.
 """
+
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+
 import hashlib
 import importlib.util
 import json

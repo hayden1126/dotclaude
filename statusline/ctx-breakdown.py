@@ -33,6 +33,18 @@ setup.sh symlinks this file into ~/.config/ccstatusline/, so its real path finds
 hooks/. When autopass_state can't be imported (a copy, or Windows, which lacks fcntl), the
 widget falls back to fixed shares of the window, no cue and no window write.
 """
+
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+
 import sys, json, os, re, signal, tempfile, time
 
 # ccstatusline pipes stdout, where Windows Python defaults to cp1252 and the
