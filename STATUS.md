@@ -99,8 +99,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     only on something it waits for, `Waiting on <who>:` passes, and `lane ls` marks stalled
     lanes), installed from main; the lane keeps open a week for live `stop-check.log` data into
     `replay_stops.py`, parked 2026-11-29 on its "park me": on 2026-12-06 the lead runs `lane open
-    stop-check` for that replay. Next in merge order: lane lock-guard, the heavy-run lock guard plus lock tickets (Hayden,
-    2026-11-23; opened 2026-11-29 from 52aef6e), then practices' next turn (with the start-note fix), then
+    stop-check` for that replay. Lock-guard merged 2026-11-30 as #193 (merge 8a16acb: opt-in
+    PATH wrappers refuse an unlocked heavy run in a lane session, and one-use lock tickets, opt-in
+    per repo with `lane init --lock-tickets`), installed from main; its scoped `systemd-run` test
+    skips on HAYPC, which has no systemd user manager. Lane macos-port (#192 open) has no place in
+    the order yet. Next in merge order: practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
     as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
