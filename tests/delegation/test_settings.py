@@ -101,7 +101,7 @@ class Baseline(unittest.TestCase):
         # runs chrome-bg.ps1 sandbox-off on every start.
         deny = S["sandbox"]["filesystem"]["denyWrite"]
         for p in ("statusline", "notify-toast.ps1", "codex", "setup.sh", "merge-settings.py",
-                  "install-state.py", "setup-chrome-wsl.sh", "sync.sh", "chrome-debug.ps1",
+                  "install-state.py", "marked-block.py", "setup-chrome-wsl.sh", "sync.sh", "chrome-debug.ps1",
                   "chrome-bg.ps1", "git", "plugins", "tools.json", "tmux", "setup-tmux.sh", "bin",
                   "tests"):
             self.assertIn("~/dotclaude/" + p, deny)
