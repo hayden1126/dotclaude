@@ -457,6 +457,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     taker queued ahead blocking later shared ones so it can't starve, and counted slots (`suite`
     with N) built but off. `lane ls` must show shared holders: its brief LOCK_SH probe reads a
     lock held only shared as free. Lane lock-queue, opened 2026-11-30, after macos-port PR 1.
+    Grown the same day (Hayden: "Add to lock-queue"): a machine-wide lock every repo's lanes
+    share, since a dotclaude trial's load failed another repo's 80 ms timing test at 81.9 ms;
+    repos opt in through the lanes config, `lane trial`'s suite hold takes it too, `lane ls`
+    shows holders from every repo. Until it merges, that repo's lead checks dotclaude's locks
+    before its timed runs.
   - **Lane sessions run heavy work without the lock their repo requires** (another repo's lead,
     2026-11-23, approved there by Hayden): that repo's rule is that full suites, typecheck, build,
     lint and browser runs go under `lane lock quiet`, and two lanes ran them unlocked beside other
