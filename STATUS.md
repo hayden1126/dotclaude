@@ -95,8 +95,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     2026-11-13 (c060d9f) and is installed from main, lane closed, under Hayden's freeze lift
     ("ignore freeze, finish exam-prep"; #183, round 1, merged 2026-11-10). Round 3's retro starts
     in a new lane from `~/scratch/exam-prep/rounds/2/retro.md`, trials K02, K67, K68 carried in.
-    Next in merge order: stop-check, then a new lane for the heavy-run lock guard (Hayden,
-    2026-11-23), then practices' next turn (with the start-note fix), then
+    Stop-check merged 2026-11-29 as #182 (merge 52aef6e: a Stop hook so a lane session stops
+    only on something it waits for, `Waiting on <who>:` passes, and `lane ls` marks stalled
+    lanes), installed from main; the lane keeps open a week for live `stop-check.log` data into
+    `replay_stops.py`, parked 2026-11-29 on its "park me": on 2026-12-06 the lead runs `lane open
+    stop-check` for that replay. Next in merge order: lane lock-guard, the heavy-run lock guard plus lock tickets (Hayden,
+    2026-11-23; opened 2026-11-29 from 52aef6e), then practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
     as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
@@ -316,8 +320,16 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     excluded-command hook in settings.json calls GNU `timeout`, and its fallback blocks git push,
     gh and lane when that fails; hooks need python 3.11 or 3.12 (macOS ships 3.9); notifications
     are Windows-only. The macOS sandbox also denies writes to `.vscode` at any depth, so an
-    npm install from Claude fails there (found on another Mac, 2026-11-13). Also the CLAUDE_CONFIG_DIR item below. A lane after stop-check,
-    tested on the Mac.
+    npm install from Claude fails there (found on another Mac, 2026-11-13). Also the CLAUDE_CONFIG_DIR item below.
+    Picked 2026-11-29 (Hayden): the Mac becomes a second workstation (lanes and deploys too, over
+    the lead's objection that it adds clutter and secrets to a travelling device), so the full
+    port, as lane macos-port in two PRs opened now: PR 1 makes setup.sh and the hooks run on macOS
+    (the `timeout` fallback, a Python 3.11+ check, notifications) and leaves the lane tool alone,
+    so it overlaps lock-guard only on README.md; PR 2 ports the /proc readers (lanes, /pass, the
+    delete guard, the session registry, the tmux scripts) after lock-guard merges. Smoke test:
+    Hayden runs `./setup.sh` on the Mac from the lane's branch. Code syncs between the PC and the
+    Mac by git only; per-machine files (the overlay, `.env.local`, hq's gitignored files, Claude
+    memory) never sync.
   - **The merge step fails where main has a ruleset the merging login bypasses** (another repo's
     lane, 2026-11-19, sent at Hayden's ask): there `gh pr merge <n> --merge --match-head-commit
     <sha>` exits 1 ("the base branch policy prohibits the merge"), and the same command with
@@ -327,7 +339,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     bypass; that it still refuses a red one where it can't is untested), and the merge ask names
     `--admin`. Hayden's rule: never `--admin` past a red check. `Bash(gh pr merge*)` already
     asks. stop-check also changes SKILL.md, so a lane after it. Picked: a small lane after
-    stop-check (Hayden, 2026-11-19).
+    stop-check (Hayden, 2026-11-19). The same lane also moves `git push --force-with-lease` (and
+    `--force-if-includes`) from deny to ask, so it prompts in auto mode rather than going to
+    Hayden's terminal (ask rules hold in auto mode, [[dotclaude-danger-guard-retired]]). Bare
+    `--force` and `-f` stay denied, with the deny globs narrowed so `--force*` no longer catches
+    the lease form (Hayden, 2026-11-24: "Lease only", folded here). A machine overlay can't do it:
+    overlay lists only add. Also folded here (another repo's lead, 2026-11-24; Hayden picked
+    "Pointer + relay check" over six generic merge-train steps): the lead section says a repo may
+    name a skill of its own for its merge and deploy specifics, read before the merge step (never
+    one named `ship`, which would hide Claude Code's built-in /ship that pushes without an ask), and
+    that before acting on a lane's "Hayden said X" the lead finds his answer in that lane's
+    transcript. Lead-run merges, a GO per run and batch deploys stay in that repo's own skill.
   - **`lane done` closes a lane whose session is still working with Hayden** (fixed: #189, merged 2026-11-17; another repo's
     lead, 2026-11-16, Hayden's screenshot): that lane's record said "Nothing left... the lead runs
     `lane done`", yet its live session kept walking Hayden through a test after that write, and
@@ -441,6 +463,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     absolute paths and a hand-set variable (an accident stop,
     not a boundary). To verify first: how the PATH reaches every lane session's Bash calls, not
     only `lane open`'s. A lane right after stop-check, which also changes the lane tool.
+    Picked for the same lane (another repo's lead, 2026-11-24, at Hayden's ask there; confirmed
+    by Hayden in the lead's window the same day: in this lane): lead-issued one-use lock tickets. `lane go <lane> <lock>
+    [--ttl]` from the main checkout writes a ticket; in a repo that turns it on (`lane init
+    --lock-tickets ...`), `lane lock <name>` from a lane refuses without an unspent ticket, the
+    first acquire spends it, a re-entrant inner hold doesn't, and `lane ls` shows outstanding
+    tickets. It fixes a `--wait` waiter grabbing a freed lock ahead of the run the lead queued (the
+    "not first come, first served" item above, seen twice on 2026-11-23).
   - **`lane sync-main` refuses on empty untracked dirs** (seen 2026-11-10, #183's chain): it
     listed 18 dirs that hold no file (`.claude/.cc-writes` pairs Claude Code leaves in any dir a
     session ran from, old empty skill subdirs, a `.tmp`), which `git status` never shows. The lead

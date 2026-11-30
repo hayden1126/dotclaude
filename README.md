@@ -164,7 +164,7 @@ handoff skill's own `gh pr ready` as an unrequested commit, so `test_settings.py
 that every `gh pr` or `gh run` step CLAUDE.md, a skill or an agent names has a rule. Also
 allowed, because the classifier once refused a CI watch with no reason given: the read-only
 `gh pr checks`, `view`, `list`, `status` and `diff`, and `gh run list`, `view` and `watch`.
-`lane ls`, `port ls`, `port who`, `new`, `adopt`, `open`, `done`, `park`, `sync-main`, `addr` and `lead` are allowed too, behind the excluded-command guard
+`lane ls`, `port ls`, `port who`, `new`, `adopt`, `open`, `done`, `park`, `go`, `sync-main`, `addr` and `lead` are allowed too, behind the excluded-command guard
 (docs/lanes.md S3).
 Read-only git (`status`, `log`, `diff`, `show`, `rev-parse`; the classifier once refused one as an
 "unrequested commit") is allowed too, with the pipe filters `head`, `tail`, `wc` and `grep`, since
@@ -186,7 +186,7 @@ force-push and a `reset --hard` on a dirty tree when the prompt named them.
 must cover, and `test_settings.py` ties it to `settings.json` in both directions. It holds the
 credential barrier (`git push` to `origin`, `fetch`, `pull`, `ls-remote`, and `gh`'s `pr`, `run`,
 `issue`, `api` and `search` with its read-only `repo`, `release` and `auth status` forms), our
-wrappers (`lane init`, `new`, `adopt`, `ls`, `port ls`, `port who`, `open`, `done`, `park`, `sync-main`, `addr`, `lead`, `pass-respawn`, `delegation-ledger`,
+wrappers (`lane init`, `new`, `adopt`, `ls`, `port ls`, `port who`, `open`, `done`, `park`, `go`, `sync-main`, `addr`, `lead`, `pass-respawn`, `delegation-ledger`,
 `codex-delegate`, `ed-pull`), `claude`, the read-only tmux verbs (`ls`, `list-sessions`, `list-windows`,
 `list-panes`, `list-clients`, `list-keys`, `list-commands`, `capture-pane`, `display`, `show`,
 `show-options`, `show-environment`, `show-messages`, `show-hooks`), read-only codex (`login status`,
@@ -302,7 +302,7 @@ sees it.
 | `hooks/ask-check.sh` | PreToolUse(AskUserQuestion) hook: denies a risky ask once, before the dialog, with a 6-point checklist as the reason, and lets the resend through; a shim over `hooks/ask_check.py`; fails open | symlink `~/.claude/hooks/ask-check.sh` and `ask_check.py` |
 | `hooks/practices-check.sh` | PreToolUse(Edit, Write, MultiEdit, Bash), PostToolUse(Bash) and SessionStart hook: the engine for the practices skills' `events.toml` files. It denies an edit once until its skill is loaded, denies once on a bad pattern, and re-injects the skills' must-hold lines after compaction. At a commit it reports what the new commits add that a rule flags, it denies a `git push` once while unpushed commits hold findings, and it denies `gh pr ready` once until a reviewer ran with the touched skills' lines. It refuses `gh pr ready` and a non-draft `gh pr create` every time until the PR body has a `Skipped:` line (`Skipped: nothing` passes), read with `gh pr view`. It denies a package install once per new package until its install scripts are read or turned off (SEC-64), and it denies once a Bash command whose text a rule flags (L2b). A shim over `hooks/practices_check.py`; the Bash entries sit behind a shell prefilter; fails open but reports errors at session start | symlink `~/.claude/hooks/practices-check.sh`, `practices_check.py` and `bash_words.py` |
 | `hooks/long-runs-check.sh` | PreToolUse(Bash) hook: denies a heavy gate once per session and compaction window until the `long-runs` skill is loaded. Heavy gates are `lane trial`, `lane lock suite` or `gate`, a repo's `[long_runs] gates` in `.claude/practices/config.toml`, and a second different whole test suite. A shim over `hooks/long_runs_check.py`, behind a shell prefilter; fails open | symlink `~/.claude/hooks/long-runs-check.sh` and `long_runs_check.py` |
-| `hooks/lane-identity.sh` | SessionStart/Stop/SessionEnd hook: tells a lane session its identity and registers it, prints one board line in a lanes repo's main checkout and relinks the lead record on a proven resume, /clear or /pass of the lead, mirrors a lane's record; a shim over `hooks/lane_identity.py`; fails open | symlink `~/.claude/hooks/lane-identity.sh` and `lane_identity.py` |
+| `hooks/lane-identity.sh` | SessionStart/Stop/SessionEnd hook: tells a lane session its identity and registers it, puts the heavy-run guard on PATH in a lane of a repo that opts in, prints one board line in a lanes repo's main checkout and relinks the lead record on a proven resume, /clear or /pass of the lead, mirrors a lane's record; a shim over `hooks/lane_identity.py`; fails open | symlink `~/.claude/hooks/lane-identity.sh` and `lane_identity.py` |
 | `hooks/lane-guard.sh` | PreToolUse(Edit/Write/MultiEdit) hook: denies writes to another lane's record or the lanes CLI's data, and relative identity in status files; a shim over `hooks/lane_guard.py`; fails open | symlink `~/.claude/hooks/lane-guard.sh` and `lane_guard.py` |
 | `hooks/delete-guard.sh` | PreToolUse(Bash) hook, sandbox-off commands only: denies a delete whose path uses a variable the command didn't set, a command substitution that would widen it if empty, or a top-level or home tree; a shim over `hooks/delete_guard.py`, which reads commands with `hooks/bash_words.py`; fails open | symlink `~/.claude/hooks/delete-guard.sh`, `delete_guard.py` and `bash_words.py` |
 | `hooks/excluded-guard.sh` | PreToolUse(Bash) hook, excluded commands only: refuses one whose cwd resolves to another repo or to a broken git dir git would look past, or sits below its repo top, whose git config, legacy remote files, local remote URLs, local repository words (a remote group's members too) or PATH a sandboxed session could write, a default remote (or `lane`'s own `origin`) the config doesn't define, a `url.<base>` rewrite base that isn't a network URL with a host, a fetch, pull or push with submodule recursion on, a `gh` flag before a `pr` or `issue` subcommand, git's dir location variables set, or a `claude` or `codex` call outside the project root; a shim over `hooks/excluded_guard.py`; fails closed for excluded heads | symlink `~/.claude/hooks/excluded-guard.sh` and `excluded_guard.py` |
@@ -904,7 +904,9 @@ need nothing extra.
   "re-read your record". In the main checkout of a lanes repo it prints one board line, and on
   SessionStart and Stop it runs `lane lead` when the session proves it continues the recorded lead
   (a resume, a /clear or a /pass successor). On Stop and SessionEnd it mirrors the lane's `.lane/`
-  into the common dir. Silent in a repo with no lanes; fails open (see Lanes, below).
+  into the common dir. In a lane of a repo that opts into the heavy-run guard (`lane init
+  --heavy`), it puts the guard's wrappers first on PATH through `CLAUDE_ENV_FILE`. Silent in a
+  repo with no lanes; fails open (see Lanes, below).
 - **PreToolUse(`Edit|Write|MultiEdit`): `lane-guard.sh`** (in this repo). In a lanes repo it
   denies a write to another lane's record or to the CLI's data under `<common-dir>/lanes/`, and
   relative identity ("another session", "this session") in a lane record or the root STATUS.md.
@@ -1008,6 +1010,11 @@ and status single-writer:
   `lane addr --repo ~/dotclaude lead` prints.
 - `lane lock gate -- npm run e2e` runs a shared gate under a named lock, so a second lane's run
   waits instead of colliding.
+- `lane init --heavy 'quiet:npm test|tsc'` makes every lane session refuse a matching `node`,
+  `npm`, `npx`, `tsc` or `systemd-run` run unless `lane lock quiet` holds it, and `lane init
+  --lock-tickets quiet` makes a lane's `lane lock quiet` refuse until the lead issues it a
+  one-use ticket with `lane go <id> quiet`. Both are off by default and are accident stops, not
+  boundaries (docs/lanes.md, "Heavy-run guard and lock tickets").
 - `lane serve -- npm run dev -- --port {port}` starts a lane's dev server on a port of its
   block (`lane init --block N` gives each lane N ports) and fails unless the port's listener is
   that server. A server that failed to bind a port another lane holds can't leave checks
