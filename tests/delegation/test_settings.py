@@ -697,8 +697,11 @@ class Baseline(unittest.TestCase):
             os.makedirs(d)
             for tool in ("bash", "cat", "grep", "sleep"):
                 os.symlink(shutil.which(tool), os.path.join(d, tool))
-            if timeout_as:
-                os.symlink(shutil.which("timeout"), os.path.join(d, timeout_as))
+            if timeout_as:  # a wrapper, not a renamed link: multi-call coreutils reads argv[0]
+                path = os.path.join(d, timeout_as)
+                with open(path, "w") as f:
+                    f.write(f'#!/bin/sh\nexec {shutil.which("timeout")} "$@"\n')
+                os.chmod(path, 0o755)
             return d
 
         git = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push"}})

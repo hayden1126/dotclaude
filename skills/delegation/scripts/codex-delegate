@@ -210,7 +210,10 @@ def resume_cmd(thread_id, model, workdir, out, network=False, effort=None):
 
 
 def wrap(cmd, timeout_s, mem, scope=True):
-    lim = ["timeout", "--kill-after=30", str(timeout_s)]
+    # GNU timeout; Homebrew's coreutils names it gtimeout on macOS. The bare name wherever
+    # timeout exists (or neither does), so Linux runs as before.
+    tool = "gtimeout" if not shutil.which("timeout") and shutil.which("gtimeout") else "timeout"
+    lim = [tool, "--kill-after=30", str(timeout_s)]
     if scope and shutil.which("systemd-run"):
         return ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={mem}"] + lim + cmd
     if scope:
