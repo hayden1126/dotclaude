@@ -87,7 +87,11 @@ class Readers(DarwinCase):
         self.assertFalse(dc.pid_alive(ZOMBIE, START + 1))
         self.assertEqual(dc.unwatchable(ZOMBIE), "isn't running here")
 
-    def test_pid_1_is_refused(self):
+    def test_pid_1_is_refused_as_init(self):
+        # launchd is root's, so libproc reads it as None on a real Mac (measured 2026-11-30):
+        # the reason must still name init, not "isn't running here"
+        self.assertNotIn(1, self.fake.table)
+        self.assertEqual(dc.unwatchable(1), "is the init process")
         self.fake.table[1] = ("launchd", "S", 0, START - 99_000_000)
         self.assertEqual(dc.unwatchable(1), "is the init process")
 

@@ -1232,11 +1232,13 @@ def unwatchable(pid):
     libproc reads another user's pid as None, so an answer at all means it is this user's."""
     if DARWIN:
         info = _bsd(pid)
+        if str(pid).strip() == "1":  # launchd, root's: libproc reads it as None, so name it first
+            return "is the init process"
         if info is UNREAD:
             return "can't be read here (macOS's process library didn't answer)"
         if info is None or info[1] == "Z":
             return "isn't running here"
-        return "is the init process" if int(pid) == 1 else None
+        return None
     fields = _stat_fields(pid)
     if fields is None or not pid_alive(pid):
         return "isn't running here"
