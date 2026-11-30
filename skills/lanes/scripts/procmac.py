@@ -736,7 +736,9 @@ def self_check() -> bool:
 
 def ctime_start(start_us: int) -> str:
     """A start (integer microseconds since the epoch) as Claude Code's macOS session files write
-    procStart: whole seconds in local time, ps's lstart, e.g. "Mon Nov 30 17:58:45 2026"."""
-    # %e pads a one-digit day with a space ("Nov  3"). That this matches ps's lstart, and so
-    # procStart, is unverified here: the Darwin test compares it with `ps -o lstart=`.
-    return time.strftime("%a %b %e %H:%M:%S %Y", time.localtime(start_us // 1_000_000))
+    procStart: whole seconds in UTC, in ctime's form, e.g. "Mon Nov 30 19:02:03 2026". UTC, not
+    local time, measured on a Mac at UTC-5 (Claude Code 2.1.332, 2026-11-30): a session started
+    14:02:03 local wrote 19:02:03. A one-digit day pads with a space ("Nov  3"), as ctime and
+    ps's lstart do; callers compare with runs of spaces collapsed, since that padding is
+    unmeasured against a session file."""
+    return time.strftime("%a %b %e %H:%M:%S %Y", time.gmtime(start_us // 1_000_000))

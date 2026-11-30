@@ -93,10 +93,11 @@ class ParseProcargs2(unittest.TestCase):
 
 
 class CtimeStart(unittest.TestCase):
+    """procStart is UTC whatever the local zone, so these run under a zone far from it."""
 
     def setUp(self):
         self.tz = os.environ.get("TZ")
-        os.environ["TZ"] = "UTC"
+        os.environ["TZ"] = "Asia/Kolkata"
         time.tzset()
 
     def tearDown(self):
@@ -287,10 +288,11 @@ class DarwinReads(unittest.TestCase):
         self.assertEqual(procmac.tcp_listen_ports(pid), {})
 
     def test_procstart_format_matches_ps(self):
-        # The procStart check: Claude Code's macOS session files write ps's lstart.
+        # The procStart check: Claude Code's macOS session files write ps's lstart form in UTC.
         start = procmac.bsdinfo(self.child.pid)[3]
         ps = subprocess.run(["ps", "-o", "lstart=", "-p", str(self.child.pid)],
-                            capture_output=True, text=True, check=True).stdout.strip()
+                            capture_output=True, text=True, check=True,
+                            env={**os.environ, "TZ": "UTC"}).stdout.strip()
         self.assertEqual(procmac.ctime_start(start), ps)
 
     def test_boot_and_self(self):
