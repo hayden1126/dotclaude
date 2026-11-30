@@ -91,10 +91,10 @@ class Base(unittest.TestCase):
             with open(exe, "w") as f:
                 f.write("#!/bin/sh\n")
             os.chmod(exe, 0o755)
-        # Tools the cases name that a host may lack (a Mac has no wget, uv, tree, watch, setsid):
+        # Tools the cases name that a host may lack (a Mac has no wget, uv, tree, watch, setsid, cargo or zsh5):
         # the policy resolves commands on PATH, so a missing one reads as unknown-command there.
         # Stubbed only where absent, so a Linux host keeps resolving its real ones.
-        for tool in ("wget", "uv", "tree", "watch", "pytest", "codex", "setsid"):
+        for tool in ("wget", "uv", "tree", "watch", "pytest", "codex", "setsid", "cargo", "zsh5"):
             if shutil.which(tool) is None:
                 with open(os.path.join(bindir, tool), "w") as f:
                     f.write("#!/bin/sh\n")

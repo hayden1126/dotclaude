@@ -797,6 +797,18 @@ class Pending(Plain):
     def setUp(self):
         super().setUp()
         self.mod.is_pass_respawn = lambda pid: True  # the waiter is a fork of the test runner
+        if sys.platform == "darwin":
+            # The waiter and cancel are real processes, but Base pins the Linux readers, which
+            # read no /proc here: the start the waiter writes and the one cancel checks would
+            # both be None, which never matches (same_waiter). Read real starts through procmac.
+            linux_start, pm = self.mod.proc_start, self.mod._procmac()
+
+            def proc_start(pid, proc=self.mod.PROC):
+                if proc != self.mod.PROC:
+                    return linux_start(pid, proc)
+                info = pm.bsdinfo(int(pid))
+                return None if info is None or info[1] == "Z" else info[3]
+            self.mod.proc_start = proc_start
 
     def lock(self):
         return os.path.join(self.state, "pass-pending", f"{t.SID}.lock")

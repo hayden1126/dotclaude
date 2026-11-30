@@ -11,6 +11,7 @@ one argument per field; os.getpid() stands in for a live claude pid."""
 import fcntl
 import json
 import os
+import sys
 import shutil
 import signal
 import subprocess
@@ -91,6 +92,8 @@ def sid(n):
     return f"{n:08d}-5e55-4000-8000-000000000000"
 
 
+@unittest.skipIf(sys.platform == "darwin", "fakes panes through /proc; macOS paths are "
+                 "in test_tmux_darwin.py")
 class Saved(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
