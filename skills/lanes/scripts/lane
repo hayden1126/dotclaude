@@ -596,17 +596,28 @@ def mark_spent(repo: Repo, ticket: dict, command: list[str]) -> None:
     with os.fdopen(fd, "w") as f:
         f.write(holder_line(repo, command) + "\n")
 
-def lock_path(repo: Repo, name: str) -> str:
-    return os.path.join(repo.lanes_dir, lanelib.LOCKS, name)
+class LockSpace(NamedTuple):
+    """Where a set of locks lives: a repo's (`<lanes>/_locks`, its own lanes only) or the
+    machine's (MACHINE_LOCKS, every repo's lanes). key prefixes its LOCKS_HELD entries."""
+    base: str  # the dir of lock files, with QUEUE_DIR under it
+    key: str
 
 
-def locks_dir_fd(repo: Repo, *parts: str) -> int | None:
-    """An fd on <lanes>/_locks, or a dir under it, each step opened with O_NOFOLLOW: sandboxed
-    commands can write _locks, and an unsandboxed reader (`ls`, `park`) must never follow a
-    link planted at any step. None when a step is missing or isn't a dir."""
+def repo_space(repo: Repo) -> LockSpace:
+    return LockSpace(os.path.join(repo.lanes_dir, lanelib.LOCKS), repo.key)
+
+
+def lock_path(space: LockSpace, name: str) -> str:
+    return os.path.join(space.base, name)
+
+
+def locks_dir_fd(space: LockSpace, *parts: str) -> int | None:
+    """An fd on the space's lock dir, or a dir under it, each step opened with O_NOFOLLOW:
+    sandboxed commands can write it, and an unsandboxed reader (`ls`, `park`) must never follow
+    a link planted at any step. None when a step is missing or isn't a dir."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
-        fd = os.open(os.path.join(repo.lanes_dir, lanelib.LOCKS), flags)
+        fd = os.open(space.base, flags)
     except OSError:
         return None
     for part in parts:
@@ -659,12 +670,12 @@ class LockState(NamedTuple):
     queue: list[tuple[str, str]]  # each waiter's mode ("ex" or "sh") and line, first first
 
 
-def lock_state(repo: Repo, name: str) -> LockState:
+def lock_state(space: LockSpace, name: str) -> LockState:
     """Who holds lock name and who waits for it, read without touching either: the exclusive
     holder by a shared, non-blocking probe of the lock file, let go at once, and the shared
     holders and the queue from their files (queue_scan)."""
     exclusive = None
-    dfd = locks_dir_fd(repo)
+    dfd = locks_dir_fd(space)
     if dfd is not None:
         try:
             fd = open_regular(name, dfd)
@@ -675,7 +686,7 @@ def lock_state(repo: Repo, name: str) -> LockState:
                 exclusive = exclusive_holder(fd)
             finally:
                 os.close(fd)
-    qfd = locks_dir_fd(repo, QUEUE_DIR, name)
+    qfd = locks_dir_fd(space, QUEUE_DIR, name)
     if qfd is None:
         tickets, holders = [], []
     else:
@@ -687,14 +698,14 @@ def lock_state(repo: Repo, name: str) -> LockState:
                      [(t["mode"], t["line"]) for t in tickets])
 
 
-def lock_lines(repo: Repo, name: str, cap: int = 0) -> list[str]:
+def lock_lines(space: LockSpace, name: str, cap: int = 0, label: str = "locks") -> list[str]:
     """The board's lines for lock name: its holders, then its queue in order."""
-    st = lock_state(repo, name)
-    out = [f"locks: {name} held by {st.exclusive}"] if st.exclusive else []
-    out += [f"locks: {name} shared by {line}" + (f" (cap {cap})" if cap else "")
+    st = lock_state(space, name)
+    out = [f"{label}: {name} held by {st.exclusive}"] if st.exclusive else []
+    out += [f"{label}: {name} shared by {line}" + (f" (cap {cap})" if cap else "")
             for line in st.shared]
     if st.queue:
-        out.append(f"locks: {name} queue: " + "; ".join(
+        out.append(f"{label}: {name} queue: " + "; ".join(
             f"{i}. {'shared' if mode == 'sh' else 'exclusive'} {line}"
             for i, (mode, line) in enumerate(st.queue, 1)))
     return out
@@ -2292,7 +2303,7 @@ def cmd_ls(args) -> int | None:
         warn(str(e))
         caps = {}
     for name in parse_locks(repo.config().get("locks", "")):
-        for line in lock_lines(repo, name, caps.get(name, 0)):
+        for line in lock_lines(repo_space(repo), name, caps.get(name, 0)):
             say(line)
     for t in outstanding_tickets(repo):
         say(f"tickets: lock {t['lock']} for lane {t['lane']}, unspent, until "
@@ -2868,9 +2879,9 @@ def holder_line(repo: Repo, command: list[str]) -> str:
     return f"{who} since {now_iso()}: {cmd}"
 
 
-def queue_path(repo: Repo, name: str) -> str:
+def queue_path(space: LockSpace, name: str) -> str:
     """Lock name's queue dir. Lock names start with a letter or digit, so `.queue` is none."""
-    return os.path.join(repo.lanes_dir, lanelib.LOCKS, QUEUE_DIR, name)
+    return os.path.join(space.base, QUEUE_DIR, name)
 
 
 def queue_idle() -> float:
@@ -2972,12 +2983,12 @@ class LockQueue:
     A waiter bumps its ticket's beat at each try; one whose beat stands still for QUEUE_IDLE
     (stopped with Ctrl+Z) is passed over by the runs behind it, and keeps its place."""
 
-    def __init__(self, repo: Repo, name: str, shared: bool, cap: int):
+    def __init__(self, space: LockSpace, name: str, shared: bool, cap: int):
         self.name, self.shared, self.cap = name, shared, cap
-        self.repo = repo
-        self.dir = queue_path(repo, name)
+        self.space = space
+        self.dir = queue_path(space, name)
         self.dfd: int | None = None  # the queue dir, opened without following a link
-        self.path = lock_path(repo, name)
+        self.path = lock_path(space, name)
         self.fd: int | None = None
         self.ticket: tuple[str, int] | None = None
         self.holder: tuple[str, int] | None = None
@@ -2998,7 +3009,7 @@ class LockQueue:
 
     def enqueue(self, line: str) -> None:
         os.makedirs(self.dir, exist_ok=True)
-        self.dfd = locks_dir_fd(self.repo, QUEUE_DIR, self.name)
+        self.dfd = locks_dir_fd(self.space, QUEUE_DIR, self.name)
         if self.dfd is None:
             raise LaneError(f"lock {self.name}'s queue {self.dir} is no plain directory (a link "
                             "on its path?): remove what is there, and `lane lock` makes it again")
@@ -3076,7 +3087,7 @@ class LockQueue:
 
     def blocker(self) -> str:
         """Who this run waits for, for its waiting and give-up lines."""
-        dfd = locks_dir_fd(self.repo)
+        dfd = locks_dir_fd(self.space)
         probe = open_regular(self.name, dfd) if dfd is not None else None
         if dfd is not None:
             os.close(dfd)
@@ -3227,13 +3238,14 @@ def die_of(sig: int) -> int:
     return 128 + sig
 
 
-def held_mode(repo: Repo, name: str) -> str | None:
-    """How a `lane` process above this one holds lock name of this repo: "ex", "sh" or None. A
-    hold is a LOCKS_HELD entry `<repo key>/<name>@<pid>:<start ticks>` whose process, pid and
+def held_mode(space: str, name: str) -> str | None:
+    """How a `lane` process above this one holds lock name of the lock space keyed space (a
+    repo's key, or MACHINE_KEY): "ex", "sh" or None. A
+    hold is a LOCKS_HELD entry `<space key>/<name>@<pid>:<start ticks>` whose process, pid and
     start alike, is an ancestor, and a shared one when LOCKS_SHARED names the same entry. A
     process the hold leaves running (a `&` job, a daemon) inherits the variables, but once the
     holder exits it is reparented, so it takes the lock as anyone does."""
-    want, holders = f"{repo.key}/{name}@", {}
+    want, holders = f"{space}/{name}@", {}
     shared = set(os.environ.get(LOCKS_SHARED, "").split(","))
     for entry in os.environ.get(LOCKS_HELD, "").split(","):
         pid, _, start = entry.removeprefix(want).partition(":")
@@ -3249,7 +3261,7 @@ def held_mode(repo: Repo, name: str) -> str | None:
 
 def held_by_caller(repo: Repo, name: str) -> bool:
     """Whether a `lane` process above this one holds lock name of this repo (held_mode)."""
-    return held_mode(repo, name) is not None
+    return held_mode(repo.key, name) is not None
 
 
 def push_env(var: str, entry: str) -> str | None:
@@ -3293,7 +3305,7 @@ def held_lock(repo: Repo, name: str, wait: float | None, command: list[str],
         raise LaneError(f"lock {name} can't be taken --shared: the lanes config's shared-locks "
                         f"({', '.join(caps) or 'none'}) doesn't name it. `lane init "
                         "--shared-locks <list>` names the locks whose runs may share them")
-    mode = held_mode(repo, name)
+    mode = held_mode(repo.key, name)
     if mode == "sh" and not shared:
         raise LaneError(f"lock {name} is held shared by a command this one runs under: an "
                         "exclusive take would wait on itself. Run it outside that hold, or take "
@@ -3303,7 +3315,7 @@ def held_lock(repo: Repo, name: str, wait: float | None, command: list[str],
         yield True
         return
     ticket = ticket_needed(repo, name)
-    queue = LockQueue(repo, name, shared, caps.get(name, 0))
+    queue = LockQueue(repo_space(repo), name, shared, caps.get(name, 0))
     # O_CLOEXEC, and Popen's close_fds: the command and anything it backgrounds never inherit the
     # lock, nor a queue file, so they end with this process.
     queue.open()
@@ -4737,7 +4749,7 @@ def cmd_trial(args) -> int:
                         "would look like a leftover to clear. Run it on its own")
     extra = trial_locks(repo.config())  # refused now, never after a wait for one before it
     for name in extra:  # held_lock would refuse it, but only after the locks before it
-        if held_mode(repo, name) == "sh":
+        if held_mode(repo.key, name) == "sh":
             raise LaneError(f"a trial takes lock {name} exclusively, and a command it runs "
                             "under holds it shared: an exclusive take would wait on itself. Run "
                             "it outside that hold")
@@ -6487,7 +6499,7 @@ def park_gates(repo: Repo, lane: dict, path: str, here: list[dict]) -> None:
                         f"from the lane's own session, then rerun `lane park {lane_id}`")
     names = parse_locks(repo.config().get("locks", ""))
     for name in dict.fromkeys([*names, TRIAL_LOCK]):
-        st = lock_state(repo, name)
+        st = lock_state(repo_space(repo), name)
         mine = f"{lane_id} since "
         for holder in filter(None, [st.exclusive, *st.shared]):
             if holder.startswith(mine):
