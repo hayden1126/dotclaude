@@ -449,6 +449,11 @@ inherits the lead from it.
    e2e suite on a fixed port) in `lane lock <name> -- <cmd>`. List the names once with
    `lane init --locks gate,e2e` (it takes the full list and replaces the old one); an unlisted name is refused, since a typo would split the mutual
    exclusion. A second run waits and names the holder; `--wait SECS` gives up with exit 75.
+   Waiters run in the order they came. `lane init --shared-locks quiet=2,gate` lets `lane lock
+   <name> --shared` runs of those locks hold one together (up to the cap after `=`, none
+   without one); an exclusive run waits for them all, and shared runs that come after it wait
+   behind it. Share only runs that tolerate each other (no fixed port, no timing). `lane ls`
+   lists each lock's holders and queue (docs/lanes.md, "Lock queue and shared holds").
    A gate that needs a quiet machine also keeps trials out with `lane init --trial-locks
    <name>`: every `lane trial` then takes that lock before `suite`. Take your own locks before
    `suite` wherever you take both, as a trial does, or the two can deadlock.
@@ -545,7 +550,7 @@ resend passes.
 | `lane lead` | makes the session that runs it the lead (from the main checkout only; Hayden: `! lane lead` at its prompt). Bare |
 | `lane port ls [<id>]`, `lane port who <port>` | sandbox off (bare, no prompt): what holds each port of the lane's block (from main: every lane's), or any port: free, the lane's serve, or the listener's pid, command and lane |
 | `lane serve -- <cmd>` | from a lane, sandbox off: start `<cmd>` on a port of the lane's block (`{port}` or `$PORT`; `--port N` picks one) in a session of its own, wait for its listener (after `--ready RE`, if given), and fail unless every listener on the port is the serve's; `--stop PORT` ends what a serve started there |
-| `lane lock gate -- <cmd>` | run `<cmd>` under the named lock, waiting while another run holds it; `--wait SECS` gives up with exit 75 (docs/lanes.md: telling it from the command's own 75); a lock of init's `--lock-tickets` also needs an unspent ticket from `lane go`, spent at the acquire |
+| `lane lock gate [--shared] -- <cmd>` | run `<cmd>` under the named lock, waiting in arrival order while another run holds it; `--shared` holds it beside other shared runs (a lock of init's `--shared-locks`, up to its cap); `--wait SECS` gives up with exit 75 (docs/lanes.md: telling it from the command's own 75); a lock of init's `--lock-tickets` also needs an unspent ticket from `lane go`, spent at the acquire |
 | `lane go <id> <lock>` | the lead issues lane `<id>` a one-use ticket for a lock of `--lock-tickets`, good for `--ttl` (default 60m); refuses while another unspent ticket for that lock stands; `--revoke` withdraws the lane's unspent one. Bare |
 | `lane trial --run "<suite>" ...` | from a lane: merge origin/main and every other live lane's commits (or only the ids given) onto its HEAD in a scratch tree, run each suite there under the `suite` lock (and init's `--trial-locks`), and rerun a failed one on HEAD plus origin/main alone to tell the merge's failures from the location's; with nothing merged, run them once on HEAD plus origin/main; exit 0 clean, 1 on a conflict, a failure of the merge's own or one with no test id to compare (a lane that conflicts with origin/main alone is untried, not a failure), 75 on `--wait`; `--keep` keeps the tree; `--link PATH` symlinks a lane dir into it |
 | `lane new` / `adopt` / `done` | lifecycle, above |

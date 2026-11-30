@@ -1250,7 +1250,8 @@ system config, and any lane can write a worktree's. Reading those keys takes git
 Another repo's rule is that full suites, typecheck, build, lint and browser runs go under
 `lane lock quiet`. Two of its lanes ran them unlocked beside other lanes' gates and a timing run
 (2026-11-23), and brief rules didn't stop it. Its `--wait` waiters also lost a freed lock to
-commands started later, twice in one day, since `lane lock` polls the flock and keeps no queue.
+commands started later, twice in one day, since `lane lock` polled the flock and kept no queue
+(the next section's queue fixed that).
 Hayden picked two opt-ins (2026-11-23 and 2026-11-24), both off by default. Both are accident
 stops, not boundaries: they catch a session that forgets, not one that means to get past them.
 
@@ -1341,6 +1342,71 @@ has to sit where sandboxed `lane lock` can write, so a lane that deletes its mar
 ticket back (Hayden picked this split, 2026-11-29). `lane ls` prints a `tickets:` line for each
 outstanding ticket.
 
+## Lock queue and shared holds (lane lock-queue, 2026-11-30)
+
+Another repo's `--wait 5400` waiter lost a freed lock three times to runs started after it
+(2026-11-09): `lane lock` polled `flock(LOCK_NB)` every 50 ms, so the fastest poller won. Its
+2-minute gates also waited 30+ minutes behind a 50-minute browser sweep, though run side by side
+the gate passed 4 times of 4 (median 259 s against 219 s alone, 2026-10-30). So runs now queue
+in arrival order, and a lock may opt into shared holds.
+
+`lane init --shared-locks quiet=2,gate` names the locks `lane lock <name> --shared -- <cmd>` may
+take. `=N` caps the shared holders at N; with no `=N` there is no cap, so counted slots stay off
+until a repo sets one. A `--shared` run of any other lock is refused before it queues, so the
+trial's `suite` or the `install` lock never runs twice at once by a wrong flag (Hayden picked the
+per-lock opt-in over letting every caller decide, 2026-11-30). Shared holders run together; an
+exclusive run waits for all of them.
+
+**The queue.** Each run writes a ticket `t-<seq>-<ex|sh>-<token>` in
+`<common-dir>/lanes/_locks/.queue/<name>/` and keeps it until it runs. The sequence number is
+one more than the newest live ticket's, assigned under the queue's `.mutex`; no wall clock is
+involved, since WSL's steps. A run tries every 50 ms, each try under the mutex, which is held
+only for non-blocking steps:
+
+- An exclusive ticket tries the lock once it is the oldest. While the lock is held it stays at
+  the head, so shared runs that came after it wait behind it. That is the turnstile a plain
+  shared flock lacks: without it a stream of shared runs could starve the exclusive one forever.
+- A shared ticket tries once every ticket ahead of it is shared and the shared holders number
+  fewer than the cap. Once in, it writes a holder file `h-<token>` with its holder line and
+  drops its ticket.
+
+The flock on `_locks/<name>` still decides who runs (`LOCK_EX` exclusive, `LOCK_SH` shared), so
+the queue only orders runs. A bug in it can delay or reorder them, never let two exclusive runs
+in at once, and a `lane` from before the queue, or any process holding the file's flock, still
+excludes. Such an old `lane`, still waiting across an install, polls the file directly and can
+jump the queue.
+
+**Nothing wedges it.** Each ticket's and holder file's owner holds `LOCK_EX` on it for its life.
+A run that can take that lock has proved the owner dead (the kernel lets go however a process
+dies), and removes the file under the mutex. There is no pid, since each sandbox's pid namespace
+hides other processes, and no /proc read, so the check works on macOS too. A waiter rewrites a
+beat counter in its ticket at every try. The runs behind it pass over a ticket whose beat has
+stood still for 30 s by their own monotonic clock (one stopped with Ctrl+Z), and it keeps its
+place when it resumes. A `--wait` that runs out, a Ctrl-C and any error drop the ticket. A run
+that finds, after its flock, that the lock file's inode no longer matches its path (someone
+removed it while the run waited) reopens it and tries again, so a removed file never leaves two
+holders.
+
+**Nesting.** `LANE_LOCKS_HELD` keeps its form, so the heavy-run guard counts a shared hold as a
+hold. `LANE_LOCKS_SHARED` names the entries that are shared holds. A take of the same lock under
+an outer hold runs under it, except an exclusive take under a shared hold, which is refused
+because it would wait on itself; a trial under `lane lock quiet --shared` is refused the same
+way. A shared hold of one lock around an exclusive take of another works.
+
+`lane ls` prints `locks: <name> held by <line>` for an exclusive holder, one `locks: <name>
+shared by <line>` per shared holder (with the cap when set), and `locks: <name> queue: 1.
+exclusive <line>; 2. shared <line>` for the waiters in order. `lane park` refuses a lane that
+holds a lock in either mode or waits in a queue. Lock tickets (above) apply to `--shared` as
+they do to an exclusive run: checked before the run queues, spent at the acquire.
+
+Known limits. `_locks/` sits in the common git dir, which sandboxed commands can write, so
+these are accident stops, not boundaries: a sandboxed `rm` of a ticket lets the runs behind it
+pass, and a planted file held open can stall a lock. The unsandboxed board opens these files with
+`O_NOFOLLOW` and `O_NONBLOCK` and reads only regular files, so a planted link can't put another
+file's text on the board and a FIFO can't block it. A waiter stopped inside the queue's mutex
+(a window of microseconds) stalls admission until it continues, and a stopped holder still holds
+its lock, as before.
+
 ## Layout
 
 Claude Code treats every path under `.git/` as a "sensitive file", so Edit/Write there always
@@ -1382,7 +1448,9 @@ $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.served/<id>/<port>.json
 
 <common-dir>/lanes/             CLI-owned; written by `lane` and by hooks, never by the Edit tool
   .lock                         flock for every CLI write (claims are atomic)
-  _locks/<name>                 one flock per shared gate (`lane lock`), holding the holder line
+  _locks/<name>                 one flock per shared gate (`lane lock`), holding the exclusive holder's line
+  _locks/.queue/<name>/         its queue: `.mutex`, a ticket `t-<seq>-<ex|sh>-<token>` per waiter and
+                                an `h-<token>` per shared holder, each flocked by its owner
   <id>/lane.json                id, branch, path, base_sha, port, block, claims[], state, sessions[], created/updated, opened
   <id>/spent/<ticket id>        a ticket's spent mark, made by the `lane lock` that spent it
   <id>/mirror/                  copy of <lane>/.lane/, refreshed by a Stop and SessionEnd hook, so a raw
@@ -1666,7 +1734,8 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   names (a parked lane at its merge turn, and on Hayden's yes a merged lane whose gate fails with
   no session left).
 - **`lane lock <name> -- <cmd>`** serializes shared gates with a flock on
-  `<common-dir>/lanes/_locks/<name>`, apart from the CLI's own `.lock`. The name must be listed in
+  `<common-dir>/lanes/_locks/<name>`, apart from the CLI's own `.lock`, taken in arrival order
+  (`--shared` beside other shared runs; "Lock queue and shared holds"). The name must be listed in
   the config's `locks`, since a typo would split the mutual exclusion. Once it holds the lock, it
   writes a holder line (lane id, `main`, or the checkout's kind and path; start time; command), which a waiting run and the
   `lane ls` footer show. There is no pid: each sandboxed command has its own pid namespace, so a
