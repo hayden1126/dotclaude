@@ -434,14 +434,53 @@ def stat_start(data: bytes | None) -> int | None:
     return int(fields[19])
 
 
+# macOS has no /proc: there proc_start (for the default proc only) asks libproc through
+# skills/lanes/scripts/procmac.py, found from this script's real path (../skills/lanes/scripts,
+# the link in ~/.local/bin resolved), imported on the first call. The tests flip DARWIN and
+# replace _procmac. Linux reads /proc as it always has.
+DARWIN = sys.platform == "darwin"
+MAX_PID = 2 ** 31 - 1   # libproc takes a C int; a larger pid names no process
+_PROCMAC = None
+
+
+def _procmac():
+    """procmac, imported on the first call (only on macOS); None when it won't import."""
+    global _PROCMAC
+    if _PROCMAC is None:
+        here = os.path.dirname(os.path.realpath(__file__))
+        lanes = os.path.join(os.path.dirname(here), "skills", "lanes", "scripts")
+        if lanes not in sys.path:
+            sys.path.insert(0, lanes)
+        try:
+            import procmac
+        except Exception:   # missing, or a python too old for it: no start, so no lead name
+            return None
+        _PROCMAC = procmac
+    return _PROCMAC
+
+
 def proc_start(pid: int, proc: str = PROC) -> int | None:
+    """pid's start as the lead record holds it: on Linux, field 22 of /proc/<pid>/stat (stat_start).
+    On macOS (the default proc), integer microseconds since the epoch, procmac.bsdinfo(pid)[3]:
+    the same procmac call lanelib makes for the server start it records for the lead there, so
+    the two compare equal. None when pid is gone or another user's, and on macOS too when
+    procmac can't tell (Unavailable) or won't import: no lead tab is named then, nothing else."""
+    if DARWIN and proc == PROC:
+        pm = _procmac()
+        if pm is None or not 0 < pid <= MAX_PID:
+            return None
+        try:
+            info = pm.bsdinfo(pid)
+        except pm.Unavailable:   # an OSError: caught before anything reads it as gone
+            return None
+        return info[3] if info else None
     return stat_start(read_small(os.path.join(proc, str(pid), "stat"), STAT_MAX))
 
 
 def this_server(tmux_env: str | None, proc: str = PROC) -> tuple | None:
     """(socket, pid, start) of the server $TMUX names ("<socket>,<pid>,<session>", split as
-    server_key splits it), the start from /proc as the lead record holds it; None when a part
-    can't be had."""
+    server_key splits it), the start from /proc (procmac on macOS: proc_start) as the lead
+    record holds it; None when a part can't be had."""
     parts = (tmux_env or "").rsplit(",", 2)
     if len(parts) != 3 or not DIGITS.match(parts[1]):
         return None

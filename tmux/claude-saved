@@ -77,6 +77,16 @@
 # Messages go to the client's status line (run-shell has no client of its own); nothing is
 # printed, since run-shell shows any output in the pane. tests/setup/test_claude_saved.py holds
 # the cases.
+# macOS has no /proc: there every process read above asks libproc through
+# skills/lanes/scripts/procmac.py (found beside lanelib), and when it can't tell (Unavailable, or
+# no procmac) the command stops with nothing changed: no star, no shelve, no open, no sweep.
+# The tmux scripts are written and tested for bash 4 or newer only, and Apple's /bin/bash is 3.2:
+# refuse it first, in 3.2's syntax, on stderr (run-shell drops it) and exit 0 like every other
+# early stop here.
+if [ "${BASH_VERSINFO:-0}" -lt 4 ]; then
+  echo "claude-saved: needs bash 4 or newer: brew install bash" >&2
+  exit 0
+fi
 set -uo pipefail
 
 # tmux's server PATH is whatever started it and often lacks ~/.local/bin, where claude lives.
@@ -89,6 +99,8 @@ state="${XDG_STATE_HOME:-$HOME/.local/state}/dotclaude"
 real=$(readlink -f "$0" 2>/dev/null)
 lib=""
 [[ "$real" != /* ]] || lib="$(dirname "$(dirname "$real")")/skills/lanes/scripts"
+# GNU timeout, else Homebrew's gtimeout (macOS).
+tmo=$(command -v timeout || command -v gtimeout) || tmo=timeout
 cmd="${1:-}"
 [ $# -gt 0 ] && shift
 client=""
@@ -236,9 +248,55 @@ def alive(pid):
         return False
     return True
 
+# macOS has no /proc: there stat, argv, stopped and the pid scan in clients ask libproc through
+# procmac (skills/lanes/scripts/procmac.py, beside lanelib in LANELIB_DIR), imported on the first
+# call. The tests flip DARWIN. What procmac can't tell (it raises Unavailable, or won't import)
+# raises CantTell, which ends the command with exit 3 and nothing more written: never "gone",
+# "stopped" or "not claude", so no sweep, star, shelve or open acts on it. Linux reads /proc.
+DARWIN = sys.platform == "darwin"
+MAX_PID = 2 ** 31 - 1   # libproc takes a C int; a larger pid names no process
+MAC_FIELDS = {4: ("bsdinfo", 2), 8: ("terminal", 2), 22: ("bsdinfo", 3)}   # stat's, on macOS
+_PROCMAC = None
+
+class CantTell(Exception):
+    """macOS: procmac can't read the processes."""
+
+def _procmac():
+    global _PROCMAC
+    if _PROCMAC is None:
+        if not os.path.isabs(os.environ.get("LANELIB_DIR", "")):   # the top put it on sys.path
+            raise CantTell("no LANELIB_DIR to import procmac from")
+        try:
+            import procmac
+        except Exception as err:   # missing, or a python too old for it: can't tell
+            raise CantTell(err)
+        _PROCMAC = procmac
+    return _PROCMAC
+
+def _mac(read, pid):
+    """macOS: procmac's `read` (bsdinfo, terminal or procargs) of pid; None when pid is gone,
+    another user's or no pid at all. Raises CantTell when procmac can't tell."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if not 0 < pid <= MAX_PID:   # /proc lists no pid 0 either
+        return None
+    pm = _procmac()
+    try:
+        return getattr(pm, read)(pid)
+    except pm.Unavailable as err:   # an OSError: caught here, before anything reads it as gone
+        raise CantTell(err)
+
 def stat(pid, field):
     """A numeric field of /proc/<pid>/stat, counted from 3 (the state) after the parenthesized
-    command name, which may hold spaces: 4 is the parent, 22 the start time."""
+    command name, which may hold spaces: 4 is the parent, 8 the terminal's foreground group, 22
+    the start time. On macOS those three from procmac (MAC_FIELDS): the start there is integer
+    microseconds since the epoch, and the foreground group 0 with no terminal."""
+    if DARWIN:
+        read, i = MAC_FIELDS.get(field, (None, 0))
+        got = _mac(read, pid) if read else None
+        return got[i] if isinstance(got, tuple) else None
     try:
         with open("/proc/%d/stat" % pid) as f:
             return int(f.read().rpartition(")")[2].split()[field - 3])
@@ -262,8 +320,13 @@ def descends(pid, ancestor):
 
 def started(s):
     """False when the file's procStart (an int, or the digit string Claude writes) isn't its
-    pid's start time: the pid was reused after the claude that wrote it died."""
+    pid's start time: the pid was reused after the claude that wrote it died. On macOS Claude
+    writes a ctime string in UTC instead, which procmac.procstart_matches compares with the
+    start procmac reads (as lanes and pass-respawn do)."""
     ps = s.get("procStart")
+    if DARWIN and isinstance(ps, str) and not ps.isdigit():
+        start = stat(s["pid"], 22)
+        return start is not None and _procmac().procstart_matches(ps, start)
     if isinstance(ps, str) and re.fullmatch(r"[0-9]{1,20}", ps):
         ps = int(ps)
     return not isint(ps) or stat(s["pid"], 22) == ps
@@ -278,6 +341,9 @@ def live_sessions(kind="interactive"):
             yield s
 
 def argv(pid):
+    if DARWIN:
+        got = _mac("procargs", pid)
+        return list(got[0]) if got else []
     try:
         with open("/proc/%d/cmdline" % pid, "rb") as f:
             raw = f.read()
@@ -287,6 +353,9 @@ def argv(pid):
 
 def stopped(pid):
     """True for a stopped process (state T or t: an interactive claude after Ctrl+Z), or gone."""
+    if DARWIN:
+        info = _mac("bsdinfo", pid)
+        return info is None or info[1] == "T"
     try:
         with open("/proc/%d/stat" % pid) as f:
             return f.read().rpartition(")")[2].split()[0] in ("T", "t")
@@ -298,14 +367,16 @@ def runs_claude(command, pane_pid):
     argv[0]'s basename, so a claude run by its versioned path reads `2.1.303`: that name counts
     only when the pane tty's foreground process group (field 8 of the pane process's stat, the
     process tmux names) runs from a claude/versions directory, since any program may carry a
-    version name. tmux/tmux-claude-status's is_claude is the same check."""
+    version name. tmux/tmux-claude-status's is_claude is the same check. tmux names a macOS pane
+    by the executable's own name (proc_pidinfo's pbsi_comm), so there every claude pane reads as
+    its version, and a claude its PATH link started (argv[0] `claude`) counts too."""
     if command == "claude":
         return True
     if not re.match(r"[0-9]+\.[0-9]+\.[0-9]+", command) or not isint(pane_pid):
         return False
     fg = stat(pane_pid, 8)
     a = argv(fg) if fg and fg > 0 else []
-    return bool(a) and VERSIONS in a[0]
+    return bool(a) and (VERSIONS in a[0] or DARWIN and os.path.basename(a[0]) == "claude")
 
 def clients():
     """(pid, arg) for each running `claude attach <arg>` process: a tab showing a background
@@ -313,13 +384,20 @@ def clients():
     `claude --resume` of a background chat becomes one), or a versioned path (VERSIONS). A
     stopped one isn't what its pane shows (Claude's own Ctrl+Z exits a client, but a SIGSTOP
     can stop one). "<-" turns a client into `claude agents`, which names no session even after
-    it opens one, so that tab isn't recognized."""
-    for name in os.listdir("/proc"):
-        if name.isdigit():
-            a = argv(int(name))
-            if (len(a) >= 3 and (os.path.basename(a[0]) == "claude" or VERSIONS in a[0])
-                    and a[1] == "attach" and not stopped(int(name))):
-                yield int(name), a[2]
+    it opens one, so that tab isn't recognized. On macOS the pids come from procmac.pids."""
+    if DARWIN:
+        pm = _procmac()
+        try:
+            pids = pm.pids()
+        except pm.Unavailable as err:
+            raise CantTell(err)
+    else:
+        pids = [int(name) for name in os.listdir("/proc") if name.isdigit()]
+    for pid in pids:
+        a = argv(pid)
+        if (len(a) >= 3 and (os.path.basename(a[0]) == "claude" or VERSIONS in a[0])
+                and a[1] == "attach" and not stopped(pid)):
+            yield pid, a[2]
 
 def shown(arg, bgs):
     """The background session `claude attach <arg>` shows: the one whose jobId is arg (a
@@ -825,7 +903,10 @@ def op_hook(pane, start, pid, socket, title):
 OPS = {"resolve": op_resolve, "star": op_star, "shelve": op_shelve, "live": op_live,
        "plan": op_plan, "rm": op_rm, "menu": op_menu, "list": op_list, "hook": op_hook,
        "opening": op_opening, "sync": op_sync, "track": op_track, "run-shell": lambda *a: print(run_shell(*a))}
-OPS[sys.argv[1]](*sys.argv[2:])
+try:
+    OPS[sys.argv[1]](*sys.argv[2:])
+except CantTell:
+    sys.exit(3)   # macOS can't tell (see DARWIN): the op stops here; locate turns 3 into a refusal
 EOF
 
 py() {
@@ -894,10 +975,12 @@ sid_ok() { [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$ ]]; }
 
 # Where sid runs now, into $live: `pane window 1-if-in-the-client's-session` (split by \x1f),
 # `elsewhere`, `background` (no tab shows it), or empty when it isn't running. The command goes last: it may hold a space.
+# Fails when py exits 3: macOS couldn't read the processes, so empty means nothing.
 locate() {
   live=$(tmux list-panes -a \
     -F '#{session_id} #{window_id} #{pane_id} #{pane_pid} #{pane_current_command}' 2>/dev/null |
     py live "$1" "$start" "$pid" "$socket" "$csess")
+  [ $? -ne 3 ]
 }
 
 case "$cmd" in
@@ -950,7 +1033,7 @@ case "$cmd" in
     # shelved chat never runs unseen (Open then resumes it like any other). First: killing a
     # server's last window ends the server, and this run-shell could go with it.
     stuck=0
-    if [ -n "$job" ] && ! timeout 10 claude stop "$job" >/dev/null 2>&1; then
+    if [ -n "$job" ] && ! "$tmo" 10 claude stop "$job" >/dev/null 2>&1; then
       stuck=1
     fi
     if [ "$(tmux display -p -t "$pane" '#{window_panes}' 2>/dev/null)" = 1 ]; then
@@ -998,7 +1081,8 @@ case "$cmd" in
     set_client "${2:-}"
     view
     pane_ok "$cpane" && tab "$cpane" || { msg "no tmux client to open it in"; exit 0; }
-    locate "$sid"
+    # Can't tell where it runs: a resume now could start a second copy of a live chat.
+    locate "$sid" || { msg "can't read the running processes; nothing opened"; exit 0; }
     if [ "$live" = elsewhere ]; then
       msg "that chat is already running elsewhere (outside tmux or in another tmux server)"
       exit 0
