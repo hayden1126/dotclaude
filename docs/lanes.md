@@ -1245,6 +1245,102 @@ in the repo's or a worktree's config never counts: no lane's sandbox can write t
 system config, and any lane can write a worktree's. Reading those keys takes git 2.26 or later
 (`git config --show-scope`); an older git refuses the fetch and says so.
 
+## Heavy-run guard and lock tickets (lane lock-guard, 2026-11-29)
+
+Another repo's rule is that full suites, typecheck, build, lint and browser runs go under
+`lane lock quiet`. Two of its lanes ran them unlocked beside other lanes' gates and a timing run
+(2026-11-23), and brief rules didn't stop it. Its `--wait` waiters also lost a freed lock to
+commands started later, twice in one day, since `lane lock` polls the flock and keeps no queue.
+Hayden picked two opt-ins (2026-11-23 and 2026-11-24), both off by default. Both are accident
+stops, not boundaries: they catch a session that forgets, not one that means to get past them.
+
+### The guard
+
+`lane init --heavy 'quiet:npm test|npm run build|tsc|node --test'` (repeatable, one lock each;
+`quiet:` drops that lock's patterns, `''` drops all) writes `heavy-quiet` into the lanes config.
+Each lock must be one of the config's `locks`; `init` warns when one isn't in `trial-locks`,
+since a `lane trial --run` of a matching suite is then refused. `--short-run 30` writes
+`short-run`. Only a bare
+`lane init` writes the config, which sits in the state dir where sandboxed Bash can't.
+
+In a lane session of a repo with a `heavy-*` key, the lane-identity hook appends one line to
+`CLAUDE_ENV_FILE` at every session start: `export PATH=<scripts>/guard:"$PATH"
+LANE_GUARD=<config>`. Claude Code sources that file before each Bash call. The lane measured how
+far it reaches (2026-11-29, `.lane/artifacts/path-probe.md` in the lock-guard lane's archive):
+sandboxed and sandbox-off calls, a subagent's calls, and a session resumed after `/compact` all
+read it, and the PATH prepend comes after the shell snapshot's PATH, so it wins. The hook has no
+matcher, so a /clear, a fork and a `claude --bg` start get the line too. The main checkout never
+does.
+
+`guard/` holds `node`, `npm`, `npx`, `tsc` and `systemd-run`, all links to
+`skills/lanes/scripts/heavyguard.py`. Each names its run from the real arguments, never from
+shell text, which no guard splits the way the shell does. So `bash -c`, `env`, `setsid`,
+scripts and writer subagents all reach it:
+
+- A pattern matches when its first word is the run's name and its other words appear among the
+  run's arguments in order: `npm test` matches `npm --silent test`, not `npm install test-utils`.
+- `node <script>` also goes by the script's basename, the script being the first word past
+  node's options that names an existing file (node takes a value as the next word for options
+  such as `--disable-warning`). npm puts `node_modules/.bin` ahead of the guard on PATH, and a
+  `#!/usr/bin/env node` script there runs as `node <path>`, so a `tsc` or `playwright test`
+  pattern still catches it.
+- A match passes when a `lane lock` above the run holds the pattern's lock: a `LANE_LOCKS_HELD`
+  entry of this repo's key whose process (pid and start time) is an ancestor, as `lane`'s own
+  re-entrant check reads it. A `&` job that outlives its `lane lock` is reparented and refused.
+- With `short-run` set, a match also passes when the run names an existing file and an ancestor
+  is `timeout N` with 0 < N <= `short-run` (`timeout 0` means no limit).
+- Otherwise it exits 126 and prints the locked form (`lane lock quiet -- npm test`). The guard
+  applies to every Bash call of the session, wherever its cwd: the lock is about the machine's
+  load. Outside the main checkout and the lanes root, where `lane lock` can't find the repo, it
+  prints the form to run from the lane (`lane lock quiet -- sh -c 'cd /tmp/x && npm test'`). It finds the
+  real program as the first PATH entry after the guard that holds no guard copy (the marker line
+  in the docstring), so the npx shim in `~/.local/bin` still runs, and two guards never exec each
+  other. A config that won't parse refuses every guarded run; a config that is gone passes.
+- The `systemd-run` wrapper checks the command after systemd-run's options, with `env`,
+  `setsid`, `nice` and `timeout` prefixes taken off. A `--scope` run keeps the caller's PATH,
+  so the inner `node` is checked again; a service unit starts from the manager's environment,
+  so only that first command is checked there.
+
+It misses an absolute path to the real program, a hand-set `LANE_LOCKS_HELD`, a PATH reset, a
+shell string inside a systemd-run service unit, and any program it has no wrapper for (`bun`,
+`pnpm`, `make`). A locked `systemd-run` service run without `--wait`, `--pipe`, `--pty` or
+`--scope` passes, but systemd-run returns at once, so the lock ends while the unit still runs:
+give it `--wait`. A running lane session gets the guard at its next start (`/pass`), since the
+env file is written then. Each wrapped call costs about 30 ms more (`node -e 1` took 26 ms
+bare and 57 ms through the guard, 2026-11-29, load about 9 on 12 cores). `lane ls` prints a
+`guard:` line naming the locks and patterns.
+
+### Lock tickets
+
+`lane init --lock-tickets quiet` names locks a lane takes only with a ticket. The lead issues
+one with a bare `lane go <lane> quiet [--ttl 30m]` (default 60 minutes) from the main checkout:
+a JSON file under `<config>.tickets/` naming the lane, its `created` stamp (a later lane of the
+same id never takes it), the lock and the expiry. `lane go` refuses while another unspent,
+unexpired ticket for that lock stands (Hayden, 2026-11-29), so the runs go in the order the lead
+issues them; it also removes tickets that are spent, run out or of a closed lane. A ticket of
+a lane whose worktree is gone stops counting, and `lane go <lane> quiet --revoke` withdraws a
+lane's unspent ticket (one issued to the wrong lane, or to one that won't run).
+
+`lane lock quiet` from a lane then checks for an unspent ticket before it waits, so a refused
+run never queues, and spends it at the acquire by creating `<common>/lanes/<id>/spent/<ticket
+id>` with `O_EXCL`: a second run of the lane that waited on the same ticket finds it spent and
+refuses. A ticket that runs out while its run waits is refused at the acquire too, since `lane
+go` may have issued the next one by then and the two runs would race: give `--ttl` room for the
+wait. A re-entrant hold (a command under the lock's own `lane lock`) neither needs nor
+spends one, and `lane trial` takes its locks the same way, checking every ticket it needs
+before it waits on its first lock and spending them only once it holds them all (a give-up on
+`suite` keeps the ticket). `--ttl` runs up to 24 hours. The main checkout takes no ticket, unless the run comes from a lane session whose Bash went
+there (its session id is in a lane's `lane.json`). From a checkout that is no lane, such as a writer subagent's worktree, the ticket is the one of
+the lane whose `lane.json` sessions hold `CLAUDE_CODE_SESSION_ID`: a subagent's Bash carries its
+parent's id (the probe above). A writer of a main-checkout session (the lead's) takes none, as
+its session's file in `~/.claude/sessions/` shows a cwd in the main checkout. Anything else
+refuses. `lane go` checks and writes under the lanes lock, so two at once can't both issue.
+
+Only a bare command writes the tickets dir, so no lane can issue itself a ticket. The spent mark
+has to sit where sandboxed `lane lock` can write, so a lane that deletes its mark gets its
+ticket back (Hayden picked this split, 2026-11-29). `lane ls` prints a `tickets:` line for each
+outstanding ticket.
+
 ## Layout
 
 Claude Code treats every path under `.git/` as a "sensitive file", so Edit/Write there always
@@ -1262,7 +1358,8 @@ stays in the common dir, which sandboxed Bash can write (S1).
 $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.toml
                                 the config: root, setup cmd, port range, block, live-lane cap, base
                                 (<remote>/<branch>, default origin/main), locks, autopass,
-                                model, effort, trial-link, trial-locks; written only
+                                model, effort, trial-link, trial-locks, lock-tickets,
+                                heavy-<lock>, short-run; written only
                                 by a bare `lane init`
 $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.lead.json
                                 the lead record: the main-checkout session that last acted as
@@ -1275,6 +1372,9 @@ $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.closing/<id>.json
 $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.parked/<id>.json
                                 lane <id>'s parked flag ("Parked lanes"), written only by a
                                 bare `lane park`, removed by `lane open` and `lane done`
+$XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.tickets/<ticket id>.json
+                                a one-use lock ticket ("Heavy-run guard and lock tickets"),
+                                written only by a bare `lane go`
 $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.served/<id>/<port>.json
                                 what `lane serve` started on a port ("Ports and `lane serve`"),
                                 written only by a sandbox-off serve, removed by `serve --stop`
@@ -1284,6 +1384,7 @@ $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.served/<id>/<port>.json
   .lock                         flock for every CLI write (claims are atomic)
   _locks/<name>                 one flock per shared gate (`lane lock`), holding the holder line
   <id>/lane.json                id, branch, path, base_sha, port, block, claims[], state, sessions[], created/updated, opened
+  <id>/spent/<ticket id>        a ticket's spent mark, made by the `lane lock` that spent it
   <id>/mirror/                  copy of <lane>/.lane/, refreshed by a Stop and SessionEnd hook, so a raw
                                 `git worktree remove` (which deletes ignored files) loses nothing
   _closed/<id>-<date>/          lane.json + .lane/ archived on `lane done`
@@ -1313,11 +1414,11 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
 - **S3, `excludedCommands`:** `lane new` fetches and `lane ls` asks gh for PR state, and both
   need the credential the sandbox hides; `ls`, `open`, `done`, `addr` and `lead` also need to
   see other processes. PR 1 excluded `lane *`. PR 2 narrowed it to `lane init`, `new`, `adopt`, `ls`,
-  `open` and `done` (lane-addr added `addr`, two-sessions `lead`, park `park`, DA15/DA16 `sync-main` with a PR number, and ports' PR 2 `port ls` and `port who`, which read other processes' sockets), each by name, because `lane lock -- <cmd>` must stay sandboxed: under
+  `open` and `done` (lane-addr added `addr`, two-sessions `lead`, park `park`, lock-guard `go`, DA15/DA16 `sync-main` with a PR number, and ports' PR 2 `port ls` and `port who`, which read other processes' sockets), each by name, because `lane lock -- <cmd>` must stay sandboxed: under
   `lane *`, any command wrapped in it ran sandbox-off without the `dangerouslyDisableSandbox`
   flag the delete guard checks. `whoami`, `claim`, `release`, `who`, `note`, `asks` and `lock`
   touch only `<common-dir>/lanes/` and the lane's `.lane/`, which a lane-rooted sandbox can
-  write (S1). A sandboxed (piped) `ls` says what it skipped; `new`, `port`, `open`, `done`, `park`, `sync-main`, `addr` and `lead` refuse.
+  write (S1). A sandboxed (piped) `ls` says what it skipped; `new`, `port`, `open`, `done`, `park`, `go`, `sync-main`, `addr` and `lead` refuse.
   `serve` has no entry: it refuses in the sandbox and runs only when its caller turns the
   sandbox off, so each start meets the usual approval ("Ports and `lane serve`").
   `park` fetches, asks gh, sees and signals the lane's sessions and writes its flag in the
@@ -1369,7 +1470,7 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   asks: `lane init --setup` names the command each new lane runs, `lane init --root` moves where
   lanes live, and `lane done --abandon` closes unmerged work. The rest of `lane` asks nothing.
   The excluded-command guard (docs/delegation.md) then let `ls`, `port`, `new`, `adopt`, `open`, `done`,
-  `park`, `sync-main`, `addr` and `lead` take allow rules, so the classifier never refuses them: an allow rule skips the
+  `park`, `go`, `sync-main`, `addr` and `lead` take allow rules, so the classifier never refuses them: an allow rule skips the
   classifier, and the guard checks each call's git config, PATH and cwd first. The three asks
   still win.
   A lane that installs from its worktree (`lane lock install -- ./setup.sh`) points the installed
