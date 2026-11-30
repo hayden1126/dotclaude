@@ -471,6 +471,7 @@
         "~/dotclaude/setup.sh",
         "~/dotclaude/merge-settings.py",
         "~/dotclaude/install-state.py",
+        "~/dotclaude/marked-block.py",
         "~/dotclaude/setup-chrome-wsl.sh",
         "~/dotclaude/sync.sh",
         "~/dotclaude/chrome-debug.ps1",

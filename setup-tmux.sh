@@ -132,51 +132,15 @@ elif [ -L "$cheat" ] && [ "$(readlink "$cheat")" = "$REPO_DIR/tmux/cheatsheet.tx
   say "removed $cheat"
 fi
 
-# The new ~/.tmux.conf lands with one rename too, so a tmux server starting mid-run never reads a
-# missing or half-written file. A symlinked ~/.tmux.conf is written through: the temp goes beside
-# the real file and replaces it, and the link stays. The rename needs the real file's directory
-# writable and makes a new inode, so the mode carries over but hard links, the owner, ACLs and
-# xattrs don't; a link to a writable file in a read-only directory, which the old in-place write
-# handled, now fails the run (set -e).
-python3 -I - "$HOME/.tmux.conf" "$REPO_DIR" "$base" "$TS" <<'PY'
-import os, re, stat, sys, tempfile
-path, repo, base, ts = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
-START, END = "# >>> dotclaude tmux (setup-tmux.sh) >>>", "# <<< dotclaude tmux <<<"
-lines = [START]
-if base:
-    lines.append(f'source-file "{repo}/tmux/base.conf"')
-lines += [f'source-file "{repo}/tmux/claude.conf"', END]
-block = "\n".join(lines) + "\n"
-old = open(path).read() if os.path.exists(path) else ""
-rest = re.sub(re.escape(START) + r".*?" + re.escape(END) + r"\n?", "", old, flags=re.S)
-new = (rest.rstrip("\n") + "\n\n" if rest.strip() else "") + block
-if new == old:
-    print(f"==> {path} already up to date")
-    sys.exit(0)
-if old:
-    with open(f"{path}.pre-dotclaude-{ts}", "w") as f:
-        f.write(old)
-    print(f"==> backed up {path} to {path}.pre-dotclaude-{ts}")
-real = os.path.realpath(path)
-if os.path.exists(real):
-    mode = stat.S_IMODE(os.stat(real).st_mode)
-else:  # what a plain open() would have made
-    umask = os.umask(0)
-    os.umask(umask)
-    mode = 0o666 & ~umask
-fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(real)}.dotclaude-", dir=os.path.dirname(real))
-try:
-    with os.fdopen(fd, "w") as f:
-        f.write(new)
-        f.flush()
-        os.fsync(f.fileno())
-    os.chmod(tmp, mode)
-    os.replace(tmp, real)
-except BaseException:  # a Ctrl-C too: no temp is left behind
-    os.unlink(tmp)
-    raise
-print(f"==> wrote the dotclaude block in {path}")
-PY
+# The source-file lines go in ~/.tmux.conf's marked block through marked-block.py, which setup.sh
+# shares for ~/.zprofile: one rename, so a tmux server starting mid-run never reads a missing or
+# half-written file, and a symlinked ~/.tmux.conf is written through (the script says what that
+# costs). Its failure stops the run (set -e).
+{
+  [ "$base" = 1 ] && printf 'source-file "%s/tmux/base.conf"\n' "$REPO_DIR"
+  printf 'source-file "%s/tmux/claude.conf"\n' "$REPO_DIR"
+} | python3 -I "$REPO_DIR/marked-block.py" "$HOME/.tmux.conf" \
+      "# >>> dotclaude tmux (setup-tmux.sh) >>>" "# <<< dotclaude tmux <<<" "$TS"
 
 if tmux info >/dev/null 2>&1; then
   tmux source-file "$HOME/.tmux.conf" && say "reloaded the running tmux server"
