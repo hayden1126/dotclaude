@@ -3617,8 +3617,9 @@ def held_locks(repo: Repo, names: list[str], wait: float | None, command: list[s
         holds = [(repo_space(repo), name, shared, caps.get(name, 0), line) for name in todo]
         holds += [(machine_space(), t.name, t.shared, t.cap,
                    f"{os.path.basename(repo.main)} {line}") for t in takes]
-        for space, name, how, cap, text in holds:
-            left = None if deadline is None else max(0.0, deadline - time.monotonic())
+        for i, (space, name, how, cap, text) in enumerate(holds):
+            # The first gets wait itself, which its give-up line names; the rest what is left.
+            left = wait if i == 0 or deadline is None else max(0.0, deadline - time.monotonic())
             if not stack.enter_context(space_hold(space, name, how, cap, left, text)):
                 yield False
                 return
