@@ -254,6 +254,7 @@
       "Edit(~/.local/share/claude/**)",
       "Edit(~/.local/lib/**)",
       "Edit(~/Library/Python/**)",
+      "Edit(//opt/homebrew/**)",
       "Edit(~/.config/cd4a/**)",
       "Edit(~/chrome/**)",
       "Edit(~/.cache/chrome-devtools-mcp/**)",

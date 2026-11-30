@@ -45,8 +45,16 @@ for arg in "$@"; do
   esac
 done
 
-command -v tmux >/dev/null || die "tmux not found. Install it first (sudo apt install tmux)."
+command -v tmux >/dev/null || die "tmux not found. Install it first (sudo apt install tmux; on macOS, brew install tmux)."
 command -v python3 >/dev/null || die "python3 not found."
+# macOS: the tmux scripts need Homebrew's bash (Apple's 3.2 lacks declare -A and mapfile -d)
+# and its flock (claude-restore's lock); tmux/claude.conf puts Homebrew's bin first on the tmux
+# server's PATH so they find both.
+if [ "$(uname -s)" = Darwin ]; then
+  bash -c '(( BASH_VERSINFO[0] >= 5 ))' 2>/dev/null ||
+    die "macOS: the tmux scripts need bash 5 or newer first on PATH. Run: brew install bash"
+  command -v flock >/dev/null || die "macOS: claude-restore needs flock. Run: brew install flock"
+fi
 
 # Neither flag: keep base.conf if the existing block sources it. (A variable, not sed | grep -q:
 # under pipefail, grep closing the pipe early fails the sed and misreads a match as none.)
