@@ -1,8 +1,10 @@
 """setup.sh's calls into the lane tool on a python without os.O_PATH (macOS has none): the
 DA15/DA16 tamper check (lanelib.py git-tamper), and lane's open_window and demote_marks on the
-stores' dir. Each runs in a child python with O_PATH deleted, so lanelib.open_dir takes its
-O_RDONLY fallback. On the Mac, the missing flag crashed the check, and setup.sh read the crash
-as tampering and stopped."""
+stores' dir. Each runs in a child python with O_PATH deleted. The tamper check and the link
+case walk lanelib.open_dir's O_RDONLY fallback; open_window and demote_marks don't reach it, so
+their case only shows they run without the flag. On the Mac, the missing flag crashed the
+check, and setup.sh read the crash as tampering and stopped."""
+import json
 import os
 import subprocess
 import sys
@@ -67,10 +69,18 @@ class WithoutOPath(unittest.TestCase):
 
     def test_setup_s_window_and_demote_calls_run(self):
         home = os.path.join(self.tmp, "home")
-        os.makedirs(os.path.join(home, ".local", "state", "dotclaude", "verified"), mode=0o700)
+        marks = os.path.join(home, ".local", "state", "dotclaude", "verified", "new-lanes")
+        os.makedirs(marks, mode=0o700)
+        os.chmod(os.path.dirname(marks), 0o700)
+        with open(os.path.join(marks, "x.json"), "w") as f:
+            json.dump({"verified": True, "lane": "x"}, f)
         p = run(LOAD_LANE + "mod.open_window(sys.argv[2])\nprint(mod.demote_marks(sys.argv[2]))\n",
                 LANE, home)
         self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("demoted", p.stdout)
+        self.assertIn("x.json", p.stdout)
+        with open(os.path.join(marks, "x.json")) as f:
+            self.assertEqual(json.load(f), {"verified": False, "lane": "x"})
 
 
 if __name__ == "__main__":
