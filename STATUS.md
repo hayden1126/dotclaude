@@ -791,15 +791,16 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - 2026-11-30, handed off for a WSL restart (another repo's lead, on Hayden's go). After it:
-    `lane ls` bare, then `lane open macos-port` (next in merge order, #192; its suites on the
-    merge of 8a16acb were cut by the restart, so it reruns them, then pushes on Hayden's ok, and
-    goes ready after his Mac smoke test of `./setup.sh` from its branch). Parked: practices (next
-    after macos-port), stop-check (reopen 2026-12-06 for its live-data replay), demo-av (last).
-    Hayden's Mac connects to HAYPC over ssh; his Mac setup list (Homebrew, gh, nvm, clones,
-    hq install, secrets copied over port 2222) is in the lead's 2026-11-29 reply, untested at
-    step 8. The model-routing `/interview` stays paused (`~/scratch/model-router/VISION.md`).
-    A teammate's Claude Code kit (private): memory [[teammate-claude-kit]].
+  - 2026-11-30 evening, the lead passed at a full context. Live: glyph-wait (#195, next in
+    merge order), lock-queue (PR 2, the machine-wide lock, in review), macos-port (PR 2, the
+    /proc readers; its order against lock-queue PR 2 isn't picked: ask Hayden when the first is
+    ready). Parked: practices, stop-check (reopen 2026-12-06 for its live-data replay), demo-av
+    (last). Machine-load rule (another repo's lead, 2026-11-30): no dotclaude trial or full
+    suite until that lead sends "timed queue drained"; after it, trials and full suites run
+    inside that repo's heavy-run flock line, fail-fast, with a busy exit coming to the lead,
+    until lock-queue PR 2 ships. Lock-queue waits on that all-clear for its trial. Hayden's
+    Mac state and open items: memory [[hayden-new-device-goal]]. The model-routing
+    `/interview` stays paused (`~/scratch/model-router/VISION.md`).
   0. Live lanes: `lane ls`; state in their records (2026-11-08: practices and demo-av kept open,
      verify-app parked until practices merges; unpark it then to merge main and rerun its trial; at that merge, after demo-av PR 4, resolve the `skills/` row in README and add `captions.mjs: "// "` to the RECORDERS dict in `tests/setup/test_license_notices.py`, per demo-av 2026-11-08). #178 merged and is installed from main; lanes hackathon,
      merge-record, env-names, license, mocks and speed closed 2026-11-07. Hayden's leftover asks from lane deny-rules
