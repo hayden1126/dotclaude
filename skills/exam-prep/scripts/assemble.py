@@ -86,6 +86,18 @@ PRE_S33, FB-015); one with some rows labelled needs them all. A row's needs list
 cram_check.py's own parser, shows after the row as `· needs §x.y` links; the Read already line stays
 out of the map. The hand-written map may hold no cram block (an
 .ecram, a `Tier N:` group, a Skip or Out of time line) and no open attribute. Stdlib only."""
+
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+
 import argparse
 import base64
 import html

@@ -47,6 +47,18 @@ its text. A line that isn't a JSON record is skipped. Exit 0; 1 when a transcrip
 shard can't be written (the others are still written) or a timestamp can't be read in a window; 2
 on bad usage (a time with no offset, --since not before --until, an option after OUT_DIR), a
 refused or unusable OUT_DIR, or colliding names. Stdlib only."""
+
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+
 import json
 import os
 import sys

@@ -1235,6 +1235,69 @@ class Hooks(unittest.TestCase):
         self.run_hook("stop-ring.sh", TAB)
         self.assertEqual(len(self.ring_log()), 2)
 
+    # --- macOS: osascript's Notification Center toast, afplay's sound ----------------------
+
+    def darwin(self):
+        """Stubs that make this a Mac: uname says Darwin, osascript logs its arguments split by
+        \\x1f, afplay logs, and stat is BSD's (no -c; -f %m prints the mtime)."""
+        stubs = self.env["PATH"].split(os.pathsep)[0]
+        real_stat = shutil.which("stat")
+        for name, body in (
+                ("uname", "#!/bin/sh\necho Darwin\n"),
+                ("osascript", "#!/usr/bin/env bash\n{ printf osascript; printf '\\x1f%s' \"$@\";"
+                              " echo; } >> \"$STUB_LOG\"\n"),
+                ("afplay", STUB),
+                ("stat", f'#!/bin/sh\n[ "$1" = -f ] && [ "$2" = %m ] || exit 1\n'
+                         f'exec {real_stat} -c %Y "$3"\n')):
+            path = os.path.join(stubs, name)
+            with open(path, "w") as f:
+                f.write(body)
+            os.chmod(path, 0o755)
+
+    def osascripts(self, settle=0.3):
+        return [c.split("\x1f")[1:] for c in self.calls(settle) if c.startswith("osascript\x1f")]
+
+    def test_on_macos_a_permission_prompt_toasts_and_rings(self):
+        self.darwin()
+        self.run_hook("notify.sh", TAB, {"message": "Claude needs your permission"})
+        self.assertTrue(self.seen("afplay /System/Library/Sounds/Glass.aiff"))
+        self.assertEqual(self.osascripts(), [[
+            "-e", "on run argv",
+            "-e", 'display notification (item 1 of argv) with title "Claude Code" sound name "Glass"',
+            "-e", "end run", "Claude needs your permission"]])
+        self.assertFalse(self.heard("powershell.exe"))
+        self.assertFalse(self.heard("wslpath"))
+
+    def test_on_macos_the_message_stays_an_argument(self):
+        # A dash-led message would read as an osascript option (-e runs a statement), so it
+        # gets a leading space; quotes and AppleScript text never reach the script itself.
+        self.darwin()
+        for msg, arg in (('-e do shell script "touch x"', ' -e do shell script "touch x"'),
+                         ('"); do shell script "id', '"); do shell script "id'),
+                         ("ünïcode – ok", "ünïcode – ok")):
+            with self.subTest(msg=msg):
+                self.fresh_calls()
+                self.run_hook("notify.sh", TAB, {"message": msg})
+                (args,) = self.osascripts()
+                self.assertEqual(args[:6], ["-e", "on run argv", "-e", args[3], "-e", "end run"])
+                self.assertTrue(args[3].startswith("display notification (item 1 of argv)"))
+                self.assertEqual(args[6:], [arg])
+
+    def test_on_macos_a_sound_mute_drops_the_ring_and_the_chime(self):
+        self.darwin()
+        self.set_mute({"sound": self.ON})
+        self.run_hook("notify.sh", TAB, {"message": "m"})
+        self.assertEqual(self.osascripts(), [[
+            "-e", "on run argv", "-e",
+            'display notification (item 1 of argv) with title "Claude Code"', "-e", "end run", "m"]])
+        self.assertFalse(self.heard("afplay"))
+
+    def test_on_macos_a_mapped_background_session_rings_through_bsd_stat(self):
+        self.darwin()
+        self.map_tabs("server 42\nabcdef12-0000 %9 @9\n")
+        self.run_hook("notify.sh", BG, {"message": "m"})
+        self.assertTrue(self.seen("afplay"))
+
     # --- the device-wide mute (hooks/mute_state.py): notify.sh and stop-ring.sh obey it -----
 
     ON = {"since": 1, "until": None}   # muted until unmuted
