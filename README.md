@@ -29,6 +29,9 @@ On macOS, install Homebrew's tools first: `brew install bash python coreutils`. 
 PATH lists Homebrew's bin first; `setup.sh` stops before changing anything when a tool is missing.
 Create `~/.local/bin` and put it on PATH (in `~/.zprofile`) so the CLIs (`lane`,
 `delegation-ledger`, `handoff-check`) resolve by name. The sandbox needs nothing extra there.
+Homebrew's dirs belong to the user, not root, so setup's deny-coverage report lists `/opt/homebrew`
+among the roots with no Edit deny rule: paste the rules it prints into `settings.machine.json` and
+rerun `setup.sh`.
 Two macOS limits: the sandbox denies writes to any `.vscode` directory at any depth and no setting
 lifts it, so run a package install that unpacks one (some npm packages) in your own terminal;
 and lanes, `/pass` and the tmux scripts don't work there yet (they read `/proc`).
