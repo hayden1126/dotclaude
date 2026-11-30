@@ -102,8 +102,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     stop-check` for that replay. Lock-guard merged 2026-11-30 as #193 (merge 8a16acb: opt-in
     PATH wrappers refuse an unlocked heavy run in a lane session, and one-use lock tickets, opt-in
     per repo with `lane init --lock-tickets`), installed from main; its scoped `systemd-run` test
-    skips on HAYPC, which has no systemd user manager. Next in merge order: lane macos-port's PR 1
-    (#192; Hayden, 2026-11-30, ahead of practices, which hadn't started), then lane lock-queue
+    skips on HAYPC, which has no systemd user manager. Macos-port's PR 1 merged 2026-11-30 as #192
+    (merge b6c1fd3: setup.sh and the hooks run on macOS, smoke-tested on Hayden's Mac), installed
+    from main; the lane stays open for PR 2 (the /proc readers, lane, /pass, tmux), which follows
+    lock-queue. Next in merge order: lane lock-queue
     (Hayden, 2026-11-30: "Open now, merge after macos-port PR 1"), then practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
