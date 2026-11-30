@@ -648,51 +648,32 @@ class MachineTake(NamedTuple):
     cap: int  # its shared cap (0: none)
 
 
-def machine_takes(repo: Repo, name: str, shared: bool,
-                  planned: dict[str, str] | None = None) -> list[MachineTake]:
-    """The machine locks a take of repo lock name (shared or not) also takes, in nesting order,
-    leaving out each one a `lane` above this process holds already in a mode that covers it.
-    Refused before any wait: a mapping the machine config no longer backs, a `--shared` run
-    on a machine lock that can't be shared, an exclusive take under a shared hold of it (it
-    would wait on itself), and a take that breaks the nesting order, which across repos would
-    deadlock as two exclusive runs nested in opposite orders do. Empty when the repo maps none,
-    without reading the machine config. planned: machine locks this process will hold by then
-    ("ex" or "sh" by name), counted as held, and each take returned is added to it: a caller
-    that takes several repo locks checks them all before its first wait (`trial`)."""
-    planned = {} if planned is None else planned
+def machine_plan(repo: Repo, names: list[str], shared: bool) -> list[MachineTake]:
+    """The machine locks a run taking repo locks names (shared or not) also takes, each once,
+    in the machine's nesting order: exclusive when any of names takes it in the run's
+    exclusive mode, shared when every one takes it shared (`:shared`, or a --shared run).
+    Refused before any wait: a mapping the machine config no longer backs, and a --shared run
+    on a machine lock that can't be shared. Empty when the repo maps none, without reading the
+    machine config."""
     cfg = repo.config()
     if not str(cfg.get("machine-map", "")).strip():
         return []
     mcfg = machine_config()
-    targets = machine_map(cfg, mcfg).get(name, [])
+    mapped = machine_map(cfg, mcfg)
     order, caps = machine_locks(mcfg)
-    key = machine_space().key
-    out = []
-    for mname, forced in targets:
-        take_shared = forced or shared
-        if take_shared and mname not in caps:
-            raise LaneError(f"lock {name} --shared also takes machine lock {mname} (the lanes "
-                            f"config's machine-map), which the machine lock config doesn't let "
-                            f"runs share (machine-shared-locks: {', '.join(caps) or 'none'}): "
-                            "map it `:shared`, run it without --shared, or add it with a bare "
-                            "`lane init --machine-shared-locks <list>`")
-        mode = held_mode(key, mname) or planned.get(mname)
-        if mode == "sh" and not take_shared:
-            raise LaneError(f"lock {name} takes machine lock {mname} exclusively, and a command "
-                            "this one runs under holds it shared: an exclusive take would wait "
-                            "on itself. Run it outside that hold")
-        if mode:
-            continue
-        later = [m for m in order[order.index(mname) + 1:]
-                 if m in planned or held_mode(key, m)]
-        if later:
-            raise LaneError(f"lock {name} takes machine lock {mname} under a hold of machine "
-                            f"lock {later[0]}, which comes after it in the machine's nesting "
-                            f"order ({', '.join(order)}): runs nested in two orders can "
-                            "deadlock. Take them in that order")
-        out.append(MachineTake(mname, take_shared, caps.get(mname, 0)))
-        planned[mname] = "sh" if take_shared else "ex"
-    return out
+    want: dict[str, bool] = {}
+    for name in names:
+        for mname, forced in mapped.get(name, []):
+            take_shared = forced or shared
+            if take_shared and mname not in caps:
+                raise LaneError(f"lock {name} --shared also takes machine lock {mname} (the "
+                                "lanes config's machine-map), which the machine lock config "
+                                "doesn't let runs share (machine-shared-locks: "
+                                f"{', '.join(caps) or 'none'}): map it `:shared`, run it without "
+                                "--shared, or add it with a bare `lane init "
+                                "--machine-shared-locks <list>`")
+            want[mname] = want.get(mname, True) and take_shared
+    return [MachineTake(m, want[m], caps.get(m, 0)) for m in order if m in want]
 
 
 TICKET_TTL = 3600  # seconds a `lane go` ticket stays good unless --ttl says otherwise
@@ -3521,25 +3502,35 @@ def die_of(sig: int) -> int:
     return 128 + sig
 
 
-def held_mode(space: str, name: str) -> str | None:
-    """How a `lane` process above this one holds lock name of the lock space keyed space (a
-    repo's key, or machine_space's): "ex", "sh" or None. A
-    hold is a LOCKS_HELD entry `<space key>/<name>@<pid>:<start ticks>` whose process, pid and
-    start alike, is an ancestor, and a shared one when LOCKS_SHARED names the same entry. A
-    process the hold leaves running (a `&` job, a daemon) inherits the variables, but once the
-    holder exits it is reparented, so it takes the lock as anyone does."""
-    want, holders = f"{space}/{name}@", {}
+def held_names(space: str) -> dict[str, str]:
+    """The locks of the lock space keyed space (a repo's key, or machine_space's) that `lane`
+    processes above this one hold, each "ex" or "sh". A hold is a LOCKS_HELD entry
+    `<space key>/<name>@<pid>:<start ticks>` whose process, pid and start alike, is an ancestor,
+    and a shared one when LOCKS_SHARED names the same entry. A process the hold leaves running
+    (a `&` job, a daemon) inherits the variables, but once the holder exits it is reparented,
+    so it takes the lock as anyone does."""
+    want, holders = f"{space}/", {}
     shared = set(os.environ.get(LOCKS_SHARED, "").split(","))
     for entry in os.environ.get(LOCKS_HELD, "").split(","):
-        pid, _, start = entry.removeprefix(want).partition(":")
-        if entry.startswith(want) and pid.isdigit() and start.isdigit():
-            key = (int(pid), int(start))
+        name, at, owner = entry.removeprefix(want).rpartition("@")
+        pid, _, start = owner.partition(":")
+        if entry.startswith(want) and at and name and pid.isdigit() and start.isdigit():
+            key = (name, int(pid), int(start))
             holders[key] = holders.get(key, True) and entry in shared
-    modes = [holders[a] for a in lanelib.ancestry(os.getpid()) if a in holders] \
-        if holders else []
-    if not modes:
-        return None
-    return "sh" if all(modes) else "ex"
+    if not holders:
+        return {}
+    up = set(lanelib.ancestry(os.getpid()))
+    modes: dict[str, list[bool]] = {}
+    for (name, pid, start), is_shared in holders.items():
+        if (pid, start) in up:
+            modes.setdefault(name, []).append(is_shared)
+    return {name: "sh" if all(m) else "ex" for name, m in modes.items()}
+
+
+def held_mode(space: str, name: str) -> str | None:
+    """How a `lane` process above this one holds lock name of the lock space keyed space:
+    "ex", "sh" or None (held_names)."""
+    return held_names(space).get(name)
 
 
 def held_by_caller(repo: Repo, name: str) -> bool:
@@ -3562,73 +3553,84 @@ def pop_env(var: str, before: str | None) -> None:
 
 
 @contextlib.contextmanager
-def held_lock(repo: Repo, name: str, wait: float | None, command: list[str],
-              defer: list | None = None, shared: bool = False):
-    """Hold lock name, one of the config's locks, with its holder line naming command, for the
-    body of a `with`: yields True once held, False when wait ran out (nothing held). The holder
-    line is cleared and the lock let go however the body ends. `lock` and `trial` both run under
-    it; a Ctrl-C while waiting comes out as KeyboardInterrupt. Runs take it in arrival order
-    (LockQueue); shared, beside other shared runs, when the config's shared-locks names it.
+def held_locks(repo: Repo, names: list[str], wait: float | None, command: list[str],
+               shared: bool = False):
+    """Hold each of names, the config's locks, in that order, then the machine locks the lanes
+    config maps them to (machine_plan), with holder lines naming command, for the body of a
+    `with`: yields True once all are held, False when wait, which covers them all, ran out
+    (nothing held). Each is let go, its holder line cleared, however the body ends. `lock` (one
+    name) and `trial` (its trial-locks, then `suite`) both run under it; a Ctrl-C while waiting
+    comes out as KeyboardInterrupt. Runs take each lock in arrival order (LockQueue); shared,
+    beside other shared runs, when shared is set and the config's shared-locks names it.
 
-    Re-entrant for descendants: the body runs with the lock, and this process, named in
+    Re-entrant for descendants: the body runs with each lock, and this process, named in
     LOCKS_HELD (and LOCKS_SHARED for a shared hold), so a command it starts that takes the same
     lock (a `--run` of `lane trial` that wraps a suite in `lane lock suite`) runs under this hold
     instead of waiting on it forever, while this process is its ancestor (held_mode). An
     exclusive take under a shared hold is refused: it would wait on itself. The locks are
-    cooperative and their commands sandboxed, so that proves enough."""
+    cooperative and their commands sandboxed, so that proves enough.
+
+    Every repo lock before any machine lock, in every run: a run that held a machine lock while
+    it waited for a repo lock could deadlock with a run holding that repo lock and waiting for
+    the machine lock. So a take that would wait for a repo lock under a hold of any machine lock
+    is refused, and every refusal comes before the first wait."""
     cfg = repo.config()
-    names = parse_locks(cfg.get("locks", ""))
-    if name not in names:
-        raise LaneError(f"no lock {name!r} in the lanes config (locks:"
-                        f"{', '.join(names) or 'none'}): add it with `lane init --locks "
-                        "<full,list>` (it replaces the list); an unlisted name would split the "
-                        "mutual exclusion")
+    listed = parse_locks(cfg.get("locks", ""))
     caps = shared_locks(cfg)
-    if shared and name not in caps:
-        raise LaneError(f"lock {name} can't be taken --shared: the lanes config's shared-locks "
-                        f"({', '.join(caps) or 'none'}) doesn't name it. `lane init "
-                        "--shared-locks <list>` names the locks whose runs may share them")
-    mode = held_mode(repo.key, name)
-    if mode == "sh" and not shared:
-        raise LaneError(f"lock {name} is held shared by a command this one runs under: an "
-                        "exclusive take would wait on itself. Run it outside that hold, or take "
-                        "this one --shared")
-    if mode:  # a re-entrant hold neither needs nor spends a ticket
-        warn(f"lock {name} is held by a command this one runs under: running under its hold")
+    todo = []
+    for name in names:
+        if name not in listed:
+            raise LaneError(f"no lock {name!r} in the lanes config (locks:"
+                            f"{', '.join(listed) or 'none'}): add it with `lane init --locks "
+                            "<full,list>` (it replaces the list); an unlisted name would split "
+                            "the mutual exclusion")
+        if shared and name not in caps:
+            raise LaneError(f"lock {name} can't be taken --shared: the lanes config's "
+                            f"shared-locks ({', '.join(caps) or 'none'}) doesn't name it. `lane "
+                            "init --shared-locks <list>` names the locks whose runs may share them")
+        mode = held_mode(repo.key, name)
+        if mode == "sh" and not shared:
+            raise LaneError(f"lock {name} is held shared by a command this one runs under: an "
+                            "exclusive take would wait on itself. Run it outside that hold, or "
+                            "take this one --shared")
+        if mode:  # a re-entrant hold neither needs nor spends a ticket
+            warn(f"lock {name} is held by a command this one runs under: running under its "
+                 "hold")
+        else:
+            todo.append(name)
+    if not todo:
         yield True
         return
-    # Each refusal before any wait: the machine locks the lanes config maps name to, then the
-    # ticket.
-    takes = machine_takes(repo, name, shared)
-    ticket = ticket_needed(repo, name)
+    if machine := held_names(machine_space().key):
+        raise LaneError(f"lock {todo[0]} would be waited for under a hold of machine lock "
+                        f"{next(iter(machine))}: a run that holds a machine lock while it waits "
+                        "for a repo lock can deadlock with one that holds the repo lock and "
+                        "waits for the machine lock. Take every repo lock first (`lane trial` "
+                        "does), or run this outside that hold")
+    takes = machine_plan(repo, todo, shared)
+    tickets = [t for t in (ticket_needed(repo, name) for name in todo) if t is not None]
     deadline = None if wait is None else time.monotonic() + wait
     line = holder_line(repo, command)
     with contextlib.ExitStack() as stack:
-        # The repo's lock first, then its machine locks in their nesting order, all inside one
-        # --wait: a repo's runs queue at home before they queue against every other repo's.
-        if not stack.enter_context(space_hold(repo_space(repo), name, shared,
-                                              caps.get(name, 0), wait, line)):
-            yield False
-            return
-        for take in takes:
+        # The repo's locks first, then the machine's, all inside one --wait: a repo's runs queue
+        # at home before they queue against every other repo's.
+        holds = [(repo_space(repo), name, shared, caps.get(name, 0), line) for name in todo]
+        holds += [(machine_space(), t.name, t.shared, t.cap,
+                   f"{os.path.basename(repo.main)} {line}") for t in takes]
+        for space, name, how, cap, text in holds:
             left = None if deadline is None else max(0.0, deadline - time.monotonic())
-            if not stack.enter_context(space_hold(machine_space(), take.name, take.shared,
-                                                  take.cap, left,
-                                                  f"{os.path.basename(repo.main)} {line}")):
+            if not stack.enter_context(space_hold(space, name, how, cap, left, text)):
                 yield False
                 return
-        if ticket is not None:  # spent only once every lock is held
-            if defer is None:
-                spend_tickets(repo, [ticket], command)
-            else:  # the caller spends it once it holds all its locks (`trial`)
-                defer.append(ticket)
+        if tickets:  # spent only once every lock is held: a give-up keeps them
+            spend_tickets(repo, tickets, command)  # all or none
         yield True
 
 
 @contextlib.contextmanager
 def space_hold(space: LockSpace, name: str, shared: bool, cap: int, wait: float | None,
                line: str):
-    """Hold lock name of space for the body of a `with` (held_lock's work for one lock): yields
+    """Hold lock name of space for the body of a `with` (held_locks' work for one lock): yields
     True once held, with this process's entry in LOCKS_HELD (and LOCKS_SHARED for a shared
     hold), or False when wait ran out (nothing held)."""
     queue = LockQueue(space, name, shared, cap)
@@ -3737,7 +3739,8 @@ def issue_ticket(repo: Repo, lane: dict, name: str, ttl: float) -> dict:
 def cmd_lock(args) -> int:
     repo = lanes_repo()
     try:
-        with held_lock(repo, args.name, args.wait, args.command, shared=args.shared) as held:
+        with held_locks(repo, [args.name], args.wait, args.command,
+                        shared=args.shared) as held:
             return run_child(args.command) if held else LOCK_BUSY
     except KeyboardInterrupt:  # a Ctrl-C while waiting, or before or after the command runs
         return -signal.SIGINT
@@ -5053,37 +5056,31 @@ def cmd_trial(args) -> int:
     args.links = trial_links(repo, args.link)  # refused now, never after a wait for the lock
     if why := ref_storage_problem(repo):  # likewise
         raise LaneError(why)
-    if held_by_caller(repo, TRIAL_LOCK):  # held_lock would let it in, and its sweep then clear
+    if held_by_caller(repo, TRIAL_LOCK):  # held_locks would let it in, and its sweep then clear
         raise LaneError(f"a trial can't run under a hold of the {TRIAL_LOCK} lock (inside "
                         "another trial's suite, or `lane lock suite`): an outer trial's live tree "
                         "would look like a leftover to clear. Run it on its own")
     extra = trial_locks(repo.config())  # refused now, never after a wait for one before it
-    for name in extra:  # held_lock would refuse it, but only after the locks before it
+    for name in extra:  # held_locks refuses it too, with a message about a lock, not a trial
         if held_mode(repo.key, name) == "sh":
             raise LaneError(f"a trial takes lock {name} exclusively, and a command it runs "
                             "under holds it shared: an exclusive take would wait on itself. Run "
                             "it outside that hold")
-    planned: dict[str, str] = {}
-    for name in [*extra, TRIAL_LOCK]:  # each ticket and machine lock too, before the first wait
+    for name in [*extra, TRIAL_LOCK]:  # each ticket first, as before machine locks existed
         if not held_by_caller(repo, name):
             ticket_needed(repo, name)
-            machine_takes(repo, name, False, planned)
     command = ["lane", "trial", *args.ids, *[x for c in args.run for x in ("--run", c)]]
-    # The config's trial-locks first, then `suite`, under one --wait: the order the docs give
-    # wherever both are taken, so a gate holding its own lock and then `suite` can't deadlock
-    # with a trial.
-    deadline = None if args.wait is None else time.monotonic() + args.wait
+    # The config's trial-locks first, then `suite`, then their machine locks, under one --wait:
+    # the order the docs give wherever both are taken, so a gate holding its own lock and then
+    # `suite` can't deadlock with a trial. Every refusal (a ticket, a machine lock) comes before
+    # the first wait.
     try:
-        with contextlib.ExitStack() as held:
-            tickets = []  # spent only once every lock is held: a give-up on `suite` keeps them
-            for name in [*extra, TRIAL_LOCK]:
-                left = None if deadline is None else max(0.0, deadline - time.monotonic())
-                if not held.enter_context(held_lock(repo, name, left, command, tickets)):
-                    if extra and args.wait:  # its "after Ns" counts only what was left
-                        warn(f"--wait {args.wait:g}s covers all of the trial's locks "
-                             f"({', '.join([*extra, TRIAL_LOCK])}), in that order")
-                    return LOCK_BUSY
-            spend_tickets(repo, tickets, command)  # all or none
+        with held_locks(repo, [*extra, TRIAL_LOCK], args.wait, command) as held:
+            if not held:
+                if extra and args.wait:  # its "after Ns" counts only what was left
+                    warn(f"--wait {args.wait:g}s covers all of the trial's locks "
+                         f"({', '.join([*extra, TRIAL_LOCK])}), in that order")
+                return LOCK_BUSY
             return trial(repo, me, args)
     except KeyboardInterrupt:  # a Ctrl-C while waiting, merging or cleaning up
         return -signal.SIGINT

@@ -465,8 +465,10 @@ inherits the lead from it.
    machine locks in their nesting order, and the shared ones with caps. Each repo opts in with
    `lane init --machine-map suite=quiet:shared+suite`: every take of its `suite` (a trial's
    too) then also takes machine `quiet` shared and machine `suite` in the run's own mode, after
-   the repo lock, under one `--wait`. A take that would break the nesting order or wait on
-   itself is refused before it waits. `lane ls` lists machine holders from every repo
+   the repo lock, under one `--wait`. Every run takes all its repo locks before any machine
+   lock, so a `lane lock` that would wait for a repo lock under a machine hold (`lane lock gate
+   -- lane lock suite` with `gate` mapped) is refused before it waits: take the unmapped lock
+   outside. `lane ls` lists machine holders from every repo
    (docs/lanes.md, "Machine locks").
 
    Two opt-ins, both off by default, keep lanes in that order (docs/lanes.md, "Heavy-run guard

@@ -1440,18 +1440,27 @@ and machine `suite` in the run's own mode. A target with `:shared` is always tak
 without follows the run, so a `--shared` run of a lock mapped to a machine lock the machine config
 doesn't share is refused. That is how a trial, an untimed load, sits beside other untimed runs on
 `quiet` while another repo's timed run takes `quiet` exclusively and waits for it (Hayden picked
-this "map with modes" over a one-to-one map, 2026-11-30). A repo with no map never reads the
-machine config or touches the machine dir.
+this "map with modes" over a one-to-one map, 2026-11-30). A repo with no map takes no machine
+lock and its `lane init` never reads the machine config; only its `lane ls` reads both, to show
+other repos' holders.
 
-**Taking them.** A run takes its repo lock first, then each machine lock in nesting order, all
-under one `--wait`, and lets go in the reverse order. A run therefore queues among its own repo's
-runs before it queues among every repo's. Each hold adds a `machine-<12 hex>/<name>@<pid>:<start>`
-entry to `LANE_LOCKS_HELD` (and `LANE_LOCKS_SHARED`); the hex is the machine dir's hash, so a test
-under another HOME never mistakes a real hold for its own. Before any wait, a take is refused when
-it would take a machine lock exclusively under its own shared hold (it would wait on itself), when
-it would take a machine lock under a hold of one later in the nesting order (two repos nesting in
-opposite orders would deadlock), or when the machine config no longer backs the map. `lane trial`
-runs those checks across all its locks before its first wait.
+**Taking them.** Every run takes all its repo locks first, then all their machine locks in
+nesting order, each machine lock once, all under one `--wait`, and lets go in the reverse order.
+A trial's trial-locks and `suite` that map to one machine lock take it once: exclusive when either
+takes it in the run's exclusive mode, shared only when both take it shared. Because no run waits
+for a repo lock while it holds a machine lock, no two runs can deadlock across the two kinds, and
+machine locks are only ever taken in nesting order. A take that would wait for a repo lock under
+a hold of any machine lock is therefore refused, `lane lock gate -- lane lock suite` with `gate`
+mapped included, though the docs' order for repo locks allows it: the outer run would hold
+machine `quiet` while it waited for repo `suite`, which a plain `suite` run could hold while it
+waited for machine `quiet` (review round 1, 2026-11-30). Take the unmapped lock outside, or let a
+trial take both. A take of the same repo lock under an outer hold still runs under it.
+
+Each hold adds a `machine-<12 hex>/<name>@<pid>:<start>` entry to `LANE_LOCKS_HELD` (and
+`LANE_LOCKS_SHARED`); the hex is the machine dir's hash, so a test under another HOME never
+mistakes a real hold for its own. Every refusal comes before the first wait: a map the machine
+config no longer backs, a `--shared` run on a machine lock it doesn't share, and a repo lock
+under a machine hold.
 
 **Where they live.** Lock files and queues sit in `~/.cache/claude-sandbox/lane-locks/`, which
 settings.json's sandbox `allowWrite` opens on every platform, so a sandboxed `lane lock` in any
@@ -1463,8 +1472,9 @@ hold: later runs make a new lock file and no longer wait for it, as after removi
 `_locks`.
 
 **Fail closed.** A machine config that won't read or parse makes every mapped take refuse
-("won't parse"), so no mapped run goes ahead without its machine lock. Unmapped repos and their
-`lane init` never read it. `lane init --machine-locks <list>` from any main checkout rewrites it.
+("won't parse"), so no mapped run goes ahead without its machine lock. Unmapped repos take
+their locks and run `lane init` without reading it; their `lane ls` prints `machine: config
+refused`. `lane init --machine-locks <list>` from any main checkout rewrites it.
 
 **The board.** `lane ls` in any repo prints `machine: <name> held by <repo> <holder line>`,
 `shared by` and `queue:` lines for every machine lock the machine config lists, each holder line

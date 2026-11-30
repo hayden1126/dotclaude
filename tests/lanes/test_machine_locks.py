@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import time
+from unittest import mock
 
 from _fixture import LanesRepo, LANE
 from test_cli import load_lane_script
@@ -25,7 +26,7 @@ class MachineLocks(LanesRepo):
         self.lane("init", "--machine-locks", "quiet,suite", "--machine-shared-locks", "quiet=2")
         # Repo a (the fixture's, `proj`): its trial-style `suite` holds machine quiet shared and
         # machine suite; its `quiet` and `gate` take machine quiet in the run's mode.
-        self.lane("init", "--locks", "gate,quiet,suite", "--shared-locks", "quiet",
+        self.lane("init", "--locks", "gate,quiet,suite,plain", "--shared-locks", "quiet",
                   "--machine-map", "suite=quiet:shared+suite,quiet=quiet,gate=quiet")
         # Repo b (`other`): `gate` is an untimed load, always shared on machine quiet.
         self.lane("init", "--locks", "gate,quiet,suite", "--shared-locks", "quiet=2",
@@ -260,33 +261,44 @@ class MachineLocks(LanesRepo):
         p = self.run_lane("lock", "suite", "--", *lane, "suite", "--", "sh", "-c",
                           "echo IN $LANE_LOCKS_HELD")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertRegex(p.stdout, r"IN .*machine-[0-9a-f]{12}/quiet@\d+:\d+.*machine-[0-9a-f]{12}/suite@\d+:\d+")
-        # a's gate takes machine quiet exclusively, under a's suite's shared hold of it.
-        p = self.run_lane("lock", "suite", "--", *lane, "gate", "--", "echo", "IN")
-        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-        self.assertNotIn("IN", p.stdout)
-        self.assertIn("takes machine lock quiet exclusively, and a command this one runs under "
-                      "holds it shared", p.stderr)
-        # b's quiet under b's suite: machine quiet comes before suite in the nesting order.
-        p = self.run_lane("lock", "suite", "--", *lane, "quiet", "--", "echo", "IN",
-                          cwd=self.other)
-        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-        self.assertNotIn("IN", p.stdout)
-        self.assertIn("comes after it in the machine's nesting order", p.stderr)
-        # The right order runs: b's gate (quiet, shared) then, inside it, b's suite.
-        p = self.run_lane("lock", "gate", "--", *lane, "suite", "--", "echo", "IN",
-                          cwd=self.other)
+        self.assertRegex(p.stdout, r"IN .*machine-[0-9a-f]{12}/quiet@\d+:\d+"
+                                   r".*machine-[0-9a-f]{12}/suite@\d+:\d+")
+        # An unmapped outer lock, then a mapped one: every repo lock before any machine lock.
+        p = self.run_lane("lock", "plain", "--", *lane, "suite", "--", "echo", "IN")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("IN", p.stdout)
+        # Any repo lock waited for under a machine hold is refused, in the docs' order too:
+        # review round 1 found a's `gate -- suite` holding machine quiet while it waited for
+        # repo suite, which a plain `suite` run held while it waited for machine quiet.
+        for repo, outer, inner in [(self.main, "suite", "gate"), (self.main, "gate", "suite"),
+                                   (self.other, "suite", "quiet"), (self.other, "gate", "suite"),
+                                   (self.main, "suite", "plain")]:
+            with self.subTest(outer=outer, inner=inner):
+                p = self.run_lane("lock", outer, "--", *lane, inner, "--", "echo", "IN",
+                                  cwd=repo)
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertNotIn("IN", p.stdout)
+                self.assertIn(f"lock {inner} would be waited for under a hold of machine lock",
+                              p.stderr)
 
-    def test_a_trial_s_locks_are_checked_together_before_any_wait(self):
+    def test_a_trial_s_locks_take_each_machine_lock_once(self):
+        # Review round 1: a trial-lock and `suite` both mapped to machine quiet made the
+        # trial's second take wait on its own first one.
         lane = load_lane_script()
-        repo = lanelib.Repo(self.other, os.path.join(self.other, ".git"))
-        planned = {}
-        self.assertEqual(lane.machine_takes(repo, "suite", False, planned),
-                         [lane.MachineTake("suite", False, 0)])
-        with self.assertRaisesRegex(lane.LaneError, "nesting order"):
-            lane.machine_takes(repo, "quiet", False, planned)
+        repo = lanelib.Repo(self.main, self.common)
+        self.assertEqual(lane.machine_plan(repo, ["quiet", "suite"], False),
+                         [lane.MachineTake("quiet", False, 2),
+                          lane.MachineTake("suite", False, 0)])
+        self.assertEqual(lane.machine_plan(repo, ["suite"], False),
+                         [lane.MachineTake("quiet", True, 2),
+                          lane.MachineTake("suite", False, 0)])
+        with mock.patch.dict(os.environ, HOME=self.home):
+            with lane.held_locks(repo, ["quiet", "suite"], 2, ["x"]) as held:
+                self.assertTrue(held)
+                lines = "\n".join(lane.machine_lines())
+                self.assertRegex(lines, r"machine: quiet held by proj main since")
+                self.assertRegex(lines, r"machine: suite held by proj main since")
+            self.assertEqual(lane.machine_lines(), [])
 
     # ---- the board -----------------------------------------------------------------------
 
