@@ -105,12 +105,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     skips on HAYPC, which has no systemd user manager. Macos-port's PR 1 merged 2026-11-30 as #192
     (merge b6c1fd3: setup.sh and the hooks run on macOS, smoke-tested on Hayden's Mac), installed
     from main; the lane stays open for PR 2 (the /proc readers, lane, /pass, tmux), which follows
-    lock-queue. Next in merge order: lane glyph-wait (Hayden, 2026-11-30: "New lane, merge before
-    lock-queue"; the tab turned green on replies ending `Waiting on the lead: the go-ahead ...`,
+    lock-queue. Next in merge order: lane lock-queue's PR 1 (Hayden, 2026-11-30, swapped back
+    ahead of glyph-wait since it was reviewed and near ready), then lane glyph-wait (opened
+    2026-11-30 to merge before lock-queue; the tab turned green on replies ending `Waiting on the lead: the go-ahead ...`,
     since Haiku can't tell the lead isn't the user: three Vulcan lanes on 2026-11-30, ring.log
     13:44-13:50; fix: `hooks/wants_input.py` reads the reply's wait lines before Haiku, a
-    Waiting on you list is yes and only `Waiting on <other>:` lines are no), then lane lock-queue
-    (Hayden, 2026-11-30: "Open now, merge after macos-port PR 1"), then practices' next turn (with the start-note fix), then
+    Waiting on you list is yes and only `Waiting on <other>:` lines are no), then lock-queue's
+    PR 2 (the machine-wide lock) and macos-port's PR 2, then practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
     as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
