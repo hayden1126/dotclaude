@@ -243,7 +243,7 @@ class DarwinReads(unittest.TestCase):
         self.assertIn(state, ("R", "S"))
         self.assertEqual(ppid, os.getpid())
         self.assertGreater(start, 0)
-        self.assertLessEqual(abs(start / 1e6 - time.time()), 60)
+        self.assertLessEqual(abs(start / 1e6 - time.time()), 60)  # wall clock
         self.assertEqual(procmac.cwd(pid), os.path.realpath(self.dir))
         argv, env = procmac.procargs(pid)
         self.assertEqual(argv[-4:], self.argv[-4:])
