@@ -386,6 +386,13 @@ class Repo:
         sandboxed Bash park itself out of the cap, or unpark another."""
         return os.path.join(self.config_path.removesuffix(".toml") + ".parked", lane_id + ".json")
 
+    @property
+    def tickets_dir(self) -> str:
+        """The lead's one-use lock tickets (`lane go`), beside the config: only a bare command
+        may write them, so no lane's sandboxed Bash can issue itself one. Each ticket's spent
+        mark lives in its lane's data dir instead (`lane lock` runs sandboxed)."""
+        return self.config_path.removesuffix(".toml") + ".tickets"
+
     def served_dir(self, lane_id: str) -> str:
         """Lane lane_id's serve records, beside the config: `serve --stop` signals by them, so
         only a sandbox-off `lane serve` may write them, never a lane's sandboxed Bash. `lane
