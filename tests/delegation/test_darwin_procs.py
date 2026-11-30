@@ -73,7 +73,8 @@ class Readers(DarwinCase):
 
     def test_an_unavailable_pid_is_unknown_never_gone(self):
         self.assertTrue(dc.pid_alive(UNREAD))
-        self.assertTrue(dc.pid_alive(UNREAD, START))
+        # with a start, identity can't be checked: not alive, so cancel won't signal it
+        self.assertFalse(dc.pid_alive(UNREAD, START))
         self.assertIsNone(dc.proc_ppid(UNREAD))
         self.assertIsNone(dc.proc_start(UNREAD))
         self.assertIsNone(dc.proc_comm(UNREAD))

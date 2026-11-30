@@ -825,11 +825,13 @@ def pid_alive(pid, start=None):
     counts as running. Given `start` (a session file's procStart), the process must also have
     that start time (start_matches), so a pid the kernel reused for another process reads as
     gone. No `start` means don't check it. On macOS a pid procmac can't read (Unavailable)
-    counts as running, start or no start: can't tell is never gone."""
+    counts as running when no `start` is given (can't tell is never gone), and as not this
+    process when one is, as Linux reads an unreadable stat: a caller about to signal the pid
+    (codex-delegate cancel) must not act on an identity it couldn't check."""
     if DARWIN:
         info = _bsd(pid)
         if info is UNREAD:
-            return True
+            return start is None
         if info is None or info[1] == "Z":  # "Z": a zombie, or a process in exit()
             return False
         return start is None or start_matches(start, info[3])
