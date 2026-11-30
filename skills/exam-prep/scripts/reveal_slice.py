@@ -25,6 +25,18 @@ section is split into slides by reveal's markdown plugin at load time, which raw
 so the script warns that fragments from there on may not match the live deck. Nesting is read
 from section tags alone, so unclosed <p> or <li> tags don't matter. Section tags inside <script>
 or <style> are not slides: the parser skips their content. Stdlib only."""
+
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+
 import argparse
 import html.parser
 import os

@@ -600,8 +600,9 @@ def open_dir(root: str | int, rel: str, create: bool = False) -> int:
     if any(d in (".", "..") for d in names):  # O_NOFOLLOW stops links, never `..`
         raise OSError(errno.EINVAL, f"{rel!r} has a '.' or '..' in it")
     # O_PATH on the way down (an execute-only dir above a lane still opens), O_RDONLY at the end,
-    # where callers list or read.
-    way = os.O_PATH | os.O_DIRECTORY
+    # where callers list or read. Known limit: macOS has no O_PATH, so there the walk opens each
+    # dir O_RDONLY and an execute-only dir on the way fails with EACCES.
+    way = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY
     fd = (os.open(root, way if names else os.O_RDONLY | os.O_DIRECTORY) if isinstance(root, str)
           else os.dup(root) if not names else os.open(".", way, dir_fd=root))
     try:

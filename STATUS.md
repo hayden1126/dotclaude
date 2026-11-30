@@ -99,8 +99,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     only on something it waits for, `Waiting on <who>:` passes, and `lane ls` marks stalled
     lanes), installed from main; the lane keeps open a week for live `stop-check.log` data into
     `replay_stops.py`, parked 2026-11-29 on its "park me": on 2026-12-06 the lead runs `lane open
-    stop-check` for that replay. Next in merge order: lane lock-guard, the heavy-run lock guard plus lock tickets (Hayden,
-    2026-11-23; opened 2026-11-29 from 52aef6e), then practices' next turn (with the start-note fix), then
+    stop-check` for that replay. Lock-guard merged 2026-11-30 as #193 (merge 8a16acb: opt-in
+    PATH wrappers refuse an unlocked heavy run in a lane session, and one-use lock tickets, opt-in
+    per repo with `lane init --lock-tickets`), installed from main; its scoped `systemd-run` test
+    skips on HAYPC, which has no systemd user manager. Next in merge order: lane macos-port's PR 1
+    (#192; Hayden, 2026-11-30, ahead of practices, which hadn't started), then lane lock-queue
+    (Hayden, 2026-11-30: "Open now, merge after macos-port PR 1"), then practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
     as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
@@ -445,6 +449,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     options; breaks legit overwrites), or a planning rule to check a new file's path is free. Not
     picked yet; a lane after Nov 16, Hayden's call. Picked 2026-11-19 (Hayden): a lane after
     stop-check, the guard as above.
+  - **`lane lock` has no queue and no shared mode** (another repo's lead, 2026-11-30, on Hayden's
+    "ask dotclaude now"): one exclusive quiet lock serves 13 lanes in two repos there, and every
+    run, timed or not, waits on a lead go-ahead (about 15 since 17:00Z that day). #193's tickets
+    don't help, since the lead issues each one. Fix to design: a first-come-first-served queue in
+    `lane lock` (flock waiters wake in any order), `--shared` for untimed runs, with an exclusive
+    taker queued ahead blocking later shared ones so it can't starve, and counted slots (`suite`
+    with N) built but off. `lane ls` must show shared holders: its brief LOCK_SH probe reads a
+    lock held only shared as free. Lane lock-queue, opened 2026-11-30, after macos-port PR 1.
   - **Lane sessions run heavy work without the lock their repo requires** (another repo's lead,
     2026-11-23, approved there by Hayden): that repo's rule is that full suites, typecheck, build,
     lint and browser runs go under `lane lock quiet`, and two lanes ran them unlocked beside other
@@ -763,14 +775,15 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - All six lanes are parked (`lane ls`); no lane session runs. Two calls wait on Hayden:
-    reopen demo-av (`lane open demo-av`) before Nov 12 to finish PR 4 (#180; its record's Next:
-    full suite, reinstall on his OK, invideo test, fresh Shodo demo, ready and merge), or leave it
-    for after Nov 15; and reopen exam-prep for its round 2 retro after his 11-12 exam (its PR
-    waits for Nov 16 unless he extends the early-merge exception). The live demo-video and
-    demo-first-scope are main's copies until demo-av reinstalls. The model-routing `/interview`
-    stays paused (`~/scratch/model-router/VISION.md`); only Hayden resumes it. A
-    teammate's Claude Code kit (private) is ready and sent: see memory [[teammate-claude-kit]].
+  - 2026-11-30, handed off for a WSL restart (another repo's lead, on Hayden's go). After it:
+    `lane ls` bare, then `lane open macos-port` (next in merge order, #192; its suites on the
+    merge of 8a16acb were cut by the restart, so it reruns them, then pushes on Hayden's ok, and
+    goes ready after his Mac smoke test of `./setup.sh` from its branch). Parked: practices (next
+    after macos-port), stop-check (reopen 2026-12-06 for its live-data replay), demo-av (last).
+    Hayden's Mac connects to HAYPC over ssh; his Mac setup list (Homebrew, gh, nvm, clones,
+    hq install, secrets copied over port 2222) is in the lead's 2026-11-29 reply, untested at
+    step 8. The model-routing `/interview` stays paused (`~/scratch/model-router/VISION.md`).
+    A teammate's Claude Code kit (private): memory [[teammate-claude-kit]].
   0. Live lanes: `lane ls`; state in their records (2026-11-08: practices and demo-av kept open,
      verify-app parked until practices merges; unpark it then to merge main and rerun its trial; at that merge, after demo-av PR 4, resolve the `skills/` row in README and add `captions.mjs: "// "` to the RECORDERS dict in `tests/setup/test_license_notices.py`, per demo-av 2026-11-08). #178 merged and is installed from main; lanes hackathon,
      merge-record, env-names, license, mocks and speed closed 2026-11-07. Hayden's leftover asks from lane deny-rules

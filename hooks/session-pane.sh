@@ -39,7 +39,8 @@ session_pane() {
   local tabs="${XDG_STATE_HOME:-$HOME/.local/state}/dotclaude/tabs" event_sid sid pane age
   event_sid=$(event_session_id "${1:-}")
   [ -n "$event_sid" ] || return 0
-  age=$(( $(date +%s) - $(stat -c %Y "$tabs" 2>/dev/null || echo 0) ))
+  age=$(( $(date +%s) - $(stat -c %Y "$tabs" 2>/dev/null || stat -f %m "$tabs" 2>/dev/null ||
+                          echo 0) ))  # GNU stat, then BSD's (macOS)
   [ "$age" -lt 90 ] || return 0
   { while read -r sid pane _; do
       if [ "$sid" = "$event_sid" ] && [ -n "$pane" ]; then
@@ -55,8 +56,13 @@ session_in_view() {
   [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" != 0 ] || [ -n "${1:-}" ]
 }
 
-# Play the Windows notify sound, detached. A no-op where powershell.exe is missing.
+# Play the notify sound, detached: afplay's Glass on macOS, else the Windows sound through
+# powershell.exe (a no-op where that is missing).
 play_ring() {
+  if [ "$(uname -s)" = Darwin ]; then
+    ( afplay /System/Library/Sounds/Glass.aiff >/dev/null 2>&1 & )
+    return
+  fi
   ( powershell.exe -c "(New-Object Media.SoundPlayer 'C:\\Windows\\Media\\notify.wav').PlaySync()" \
       >/dev/null 2>&1 & )
 }

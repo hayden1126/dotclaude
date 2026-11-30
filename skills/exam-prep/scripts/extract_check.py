@@ -184,6 +184,18 @@ that isn't (`can't read the hub: <file> isn't UTF-8 text`, as mock_leak.py --hub
 MANIFEST.md it can't read. The main check fails a doc whose .html source isn't UTF-8 with
 `<DOC>: <file> isn't UTF-8 text: save it as UTF-8, then rerun`, never guessing what it holds.
 Stdlib only, plus reveal_slice.py from this directory."""
+
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+
 import argparse
 import contextlib
 import importlib.util

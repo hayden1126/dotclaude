@@ -176,6 +176,16 @@ class Commands(unittest.TestCase):
             self.assertEqual(c[:4], ["systemd-run", "--user", "--scope", "-q"])
             self.assertIn("MemoryMax=8G", c)
 
+    def test_wrap_takes_gtimeout_where_timeout_is_missing(self):
+        # macOS: Homebrew's coreutils names GNU timeout gtimeout. Where timeout exists, or
+        # neither does, the bare name stays, so Linux runs as before.
+        for have, want in (({"timeout", "gtimeout"}, "timeout"), ({"gtimeout"}, "gtimeout"),
+                           (set(), "timeout")):
+            with self.subTest(have=have), mock.patch.object(
+                    cd.shutil, "which", lambda name: f"/bin/{name}" if name in have else None):
+                self.assertEqual(cd.wrap(["codex"], 60, "8G", scope=False)[:3],
+                                 [want, "--kill-after=30", "60"])
+
 
 class Phase(unittest.TestCase):
     def test_a_line_too_deep_for_json_is_skipped(self):

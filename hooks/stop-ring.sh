@@ -58,6 +58,9 @@ input=$(cat 2>/dev/null)
 # (hooks/pass-banner.sh) and Ctrl-b Up (tmux/pass-last). hooks/stop_ring.py, beside this script's
 # real path and run with python3 -I, does all of this and has the details.
 here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+# GNU timeout; Homebrew's coreutils names it gtimeout on macOS. Empty when neither exists, and
+# then the classifier's pipe fails and the verdict reads as an error, as before.
+timeout_bin=$(command -v timeout || command -v gtimeout)
 read -r spawned busy tasks agents prompt size transcript < <(printf '%s' "$input" | \
   python3 -I "$here/stop_ring.py" 2>/dev/null)
 
@@ -112,7 +115,7 @@ stop_glyph() {
 classify_then_paint() {
   local fd verdict reason ms painted=- note="" mine="#{==:#{@claude_turn},$4}"
   local busy_paint="#{?$mine,#{?#{@claude_wait_by},wait,busy},#{@claude_state}}"
-  exec {fd}< <(printf '%s' "$input" | timeout 12 python3 -I "$here/wants_input.py" 2>/dev/null)
+  exec {fd}< <(printf '%s' "$input" | "$timeout_bin" 12 python3 -I "$here/wants_input.py" 2>/dev/null)
   sleep "${DOTCLAUDE_RING_SETTLE:-1}"
   if resumed "$1" "$2"; then
     note=" resumed=1"

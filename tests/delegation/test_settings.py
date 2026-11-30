@@ -171,7 +171,7 @@ class Baseline(unittest.TestCase):
     def test_policy_hook_filters_main_thread_and_fails_closed(self):
         (cmd,) = commands("PreToolUse", "*")
         self.assertIn('"agent_id"', cmd)
-        self.assertIn("timeout 8", cmd)
+        self.assertIn('"$t" 8 bash "$HOME/.claude/hooks/subagent-policy.sh"', cmd)
         self.assertIn("exit 2", cmd)
 
     def test_the_deadline_nudge_runs_for_subagents_only_and_fails_open(self):
@@ -648,7 +648,7 @@ class Baseline(unittest.TestCase):
                     if any("excluded-guard" in h["command"] for h in e["hooks"])]
         self.assertEqual(entry["matcher"], "Bash")
         (h,) = entry["hooks"]
-        self.assertIn('timeout 4 bash "$HOME/.claude/hooks/excluded-guard.sh"', h["command"])
+        self.assertIn('"$t" 4 bash "$HOME/.claude/hooks/excluded-guard.sh"', h["command"])
         self.assertIn("exit 2", h["command"])
         self.assertLessEqual(h["timeout"], 5)
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "excluded-guard.sh"), os.X_OK))
@@ -672,6 +672,77 @@ class Baseline(unittest.TestCase):
                     p = subprocess.run(["sh", "-c", cmd], input=payload, capture_output=True,
                                        text=True, env=env, timeout=10)
                     self.assertEqual(p.returncode, rc, p.stderr)
+
+    def test_the_timed_hooks_find_timeout_or_gtimeout(self):
+        # macOS has no GNU timeout; Homebrew's coreutils installs it as gtimeout. Each timed hook
+        # looks up timeout first (Linux runs as before), then gtimeout, and with neither it
+        # takes its fail-closed branch. A guard that outlives the limit is killed and blocks.
+        guard_cmd, = [h["command"] for e in S["hooks"]["PreToolUse"] for h in e["hooks"]
+                      if "excluded-guard" in h["command"]]
+        policy_cmd, = commands("PreToolUse", "*")
+        for cmd in (guard_cmd, policy_cmd):
+            self.assertIn("t=$(command -v timeout || command -v gtimeout) && ", cmd)
+            self.assertNotRegex(cmd, r"(^|[ |;(])timeout [0-9]")
+        root = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"eg-timeout-{os.getpid()}")
+        self.addCleanup(shutil.rmtree, root, True)
+        hooks = os.path.join(root, "home", ".claude", "hooks")
+        os.makedirs(hooks)
+        for name in ("excluded-guard.sh", "subagent-policy.sh"):
+            with open(os.path.join(hooks, name), "w") as f:
+                f.write('cat >/dev/null; [ -z "${GUARD_SLEEP:-}" ] || sleep "$GUARD_SLEEP"\n'
+                        'echo guard-ran\n')
+
+        def bin_dir(name, timeout_as):
+            d = os.path.join(root, name)
+            os.makedirs(d)
+            for tool in ("bash", "cat", "grep", "sleep"):
+                os.symlink(shutil.which(tool), os.path.join(d, tool))
+            if timeout_as:  # a wrapper, not a renamed link: multi-call coreutils reads argv[0]
+                path = os.path.join(d, timeout_as)
+                with open(path, "w") as f:
+                    f.write(f'#!/bin/sh\nexec {shutil.which("timeout")} "$@"\n')
+                os.chmod(path, 0o755)
+            return d
+
+        git = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push"}})
+        sub = json.dumps({"agent_id": "a1", "tool_name": "Bash", "tool_input": {"command": "ls"}})
+        ls = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
+
+        def run(cmd, payload, path, **extra):
+            env = {"HOME": os.path.join(root, "home"), "PATH": path, **extra}
+            return subprocess.run([shutil.which("sh"), "-c", cmd], input=payload,
+                                  capture_output=True, text=True, env=env, timeout=20)
+
+        for timeout_as in ("timeout", "gtimeout"):
+            path = bin_dir(timeout_as, timeout_as)
+            for cmd, payload in ((guard_cmd, git), (policy_cmd, sub)):
+                with self.subTest(timeout_as=timeout_as, cmd=cmd[:40]):
+                    p = run(cmd, payload, path)
+                    self.assertEqual((p.returncode, p.stdout), (0, "guard-ran\n"), p.stderr)
+        path = bin_dir("neither", None)
+        for cmd, payload, rc in ((guard_cmd, git, 2), (guard_cmd, ls, 0), (policy_cmd, sub, 2)):
+            with self.subTest(neither=cmd[:40], payload=payload):
+                p = run(cmd, payload, path)
+                self.assertEqual((p.returncode, p.stdout), (rc, ""), p.stderr)
+                if rc:
+                    self.assertIn("blocked", p.stderr)
+        p = run(guard_cmd, git, os.path.join(root, "gtimeout"), GUARD_SLEEP="9")
+        self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+
+    def test_managed_settings_paths_follow_the_platform(self):
+        # code.claude.com/docs/en/managed-settings.md: /etc/claude-code on Linux and WSL,
+        # /Library/Application Support/ClaudeCode on macOS. Both readers load at import.
+        from unittest import mock
+        for platform, want in (("linux", "/etc/claude-code"),
+                               ("darwin", "/Library/Application Support/ClaudeCode")):
+            with self.subTest(platform=platform), mock.patch("sys.platform", platform):
+                self.assertEqual(load_hook("excluded_guard").MANAGED_DIR, want)
+                self.assertEqual(load_script("delegation_common.py").MANAGED_SETTINGS,
+                                 want + "/managed-settings.json")
+        with open(os.path.join(REPO, "skills", "delegation", "scripts", "subagent-policy")) as f:
+            policy = f.read()
+        self.assertIn("dc.read_settings(dc.MANAGED_SETTINGS)", policy)
+        self.assertNotIn("/etc/claude-code", policy)
 
     def test_the_two_fallbacks_block_the_same_heads(self):
         # The settings command's fallback (shim missing or slow) and the shim's (module crashed)

@@ -156,7 +156,11 @@ import subprocess
 import sys
 import time
 
-MANAGED_DIR = "/etc/claude-code"
+# Managed settings' system dir, per code.claude.com/docs/en/managed-settings.md. macOS can also
+# deliver them as a configuration profile (com.anthropic.claudecode), which this guard can't
+# read: a policy there goes unseen (known limit).
+MANAGED_DIRS = {"darwin": "/Library/Application Support/ClaudeCode"}
+MANAGED_DIR = MANAGED_DIRS.get(sys.platform, "/etc/claude-code")
 MANAGED_ENV = "EXCLUDED_GUARD_MANAGED_DIR"  # tests point this at a temp dir
 SPLIT = re.compile(r"\n|&&|\|\||;|\||&")
 ASSIGN = re.compile(r"""[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|'[^']*'|\S*)\s*""")

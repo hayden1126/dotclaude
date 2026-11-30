@@ -591,8 +591,16 @@ class GetOnly(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        # The macOS re-launch block (tests/setup/test_python_preamble.py) execs the same script
+        # under Homebrew's python, which opens no new way out; the checks below read the rest.
+        spec = importlib.util.spec_from_file_location(
+            "test_python_preamble", os.path.join(REPO, "tests", "setup", "test_python_preamble.py"))
+        preamble = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(preamble)
         with open(SCRIPT, encoding="utf-8") as f:
-            cls.tree = ast.parse(f.read())
+            src = f.read()
+        assert src.count(preamble.BLOCK) == 1, "ed-pull lost its re-launch block"
+        cls.tree = ast.parse(src.replace(preamble.BLOCK, ""))
 
     def calls(self, pred):
         """[(name of the innermost enclosing function or <module>, call)] for matching calls."""
