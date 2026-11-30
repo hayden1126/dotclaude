@@ -1366,8 +1366,8 @@ only for non-blocking steps:
 - An exclusive ticket tries the lock once it is the oldest. While the lock is held it stays at
   the head, so shared runs that came after it wait behind it. That is the turnstile a plain
   shared flock lacks: without it a stream of shared runs could starve the exclusive one forever.
-- A shared ticket tries once every ticket ahead of it is shared and the shared holders number
-  fewer than the cap. Once in, it writes a holder file `h-<token>` with its holder line and
+- A shared ticket tries once every ticket ahead of it is shared and the shared holders, plus
+  the shared tickets ahead of it, number fewer than the cap: a freed slot goes to the oldest. Once in, it writes a holder file `h-<token>` with its holder line and
   drops its ticket.
 
 The flock on `_locks/<name>` still decides who runs (`LOCK_EX` exclusive, `LOCK_SH` shared), so
@@ -1401,9 +1401,12 @@ they do to an exclusive run: checked before the run queues, spent at the acquire
 
 Known limits. `_locks/` sits in the common git dir, which sandboxed commands can write, so
 these are accident stops, not boundaries: a sandboxed `rm` of a ticket lets the runs behind it
-pass, and a planted file held open can stall a lock. The unsandboxed board opens these files with
-`O_NOFOLLOW` and `O_NONBLOCK` and reads only regular files, so a planted link can't put another
-file's text on the board and a FIFO can't block it. A waiter stopped inside the queue's mutex
+pass, and a planted file held open can stall a lock. The unsandboxed board opens `_locks`, the
+queue dirs and their files one step at a time with `O_NOFOLLOW` (`O_NONBLOCK` for files) and
+reads only regular files, so a planted link at any step can't put another file's text on the
+board and a FIFO can't block it; `lane lock` refuses a queue dir reached through a link. Only a
+scan under the queue's mutex opens a waiter's temp file, so a board read never makes a waiter
+fail to lock its own new file. A waiter stopped inside the queue's mutex
 (a window of microseconds) stalls admission until it continues, and a stopped holder still holds
 its lock, as before.
 

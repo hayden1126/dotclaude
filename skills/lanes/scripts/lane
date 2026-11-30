@@ -600,6 +600,53 @@ def lock_path(repo: Repo, name: str) -> str:
     return os.path.join(repo.lanes_dir, lanelib.LOCKS, name)
 
 
+def locks_dir_fd(repo: Repo, *parts: str) -> int | None:
+    """An fd on <lanes>/_locks, or a dir under it, each step opened with O_NOFOLLOW: sandboxed
+    commands can write _locks, and an unsandboxed reader (`ls`, `park`) must never follow a
+    link planted at any step. None when a step is missing or isn't a dir."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        fd = os.open(os.path.join(repo.lanes_dir, lanelib.LOCKS), flags)
+    except OSError:
+        return None
+    for part in parts:
+        try:
+            nfd = os.open(part, flags, dir_fd=fd)
+        except OSError:
+            nfd = None
+        os.close(fd)
+        if nfd is None:
+            return None
+        fd = nfd
+    return fd
+
+
+def open_regular(name: str, dir_fd: int) -> int | None:
+    """A read fd on dir_fd/name when it is a regular file: no link (whose target's text would
+    be printed), no FIFO (which would block an open or a read)."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK,
+                     dir_fd=dir_fd)
+    except OSError:
+        return None
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None
+    return fd
+
+
+def exclusive_holder(fd: int) -> str | None:
+    """The exclusive holder's line, or None when no exclusive run holds the lock: a shared,
+    non-blocking probe, let go at once. The file's text alone can name a run killed while it
+    held the lock, which nothing cleared after it."""
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return holder_of(fd)
+    fcntl.flock(fd, fcntl.LOCK_UN)
+    return None
+
+
 def holder_of(fd: int) -> str:
     """The holder line a `lane lock` run writes into its lock file once it holds the lock."""
     return (os.pread(fd, 4096, 0).decode(errors="replace").strip()
@@ -617,26 +664,25 @@ def lock_state(repo: Repo, name: str) -> LockState:
     holder by a shared, non-blocking probe of the lock file, let go at once, and the shared
     holders and the queue from their files (queue_scan)."""
     exclusive = None
-    # `ls` runs unsandboxed, and sandboxed commands can write _locks: no link (whose target's
-    # text would be printed), no FIFO (which would block), only a regular file.
-    try:
-        fd = os.open(lock_path(repo, name),
-                     os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
-        fd = None
-    if fd is not None and not stat.S_ISREG(os.fstat(fd).st_mode):
-        os.close(fd)
-        fd = None
-    if fd is not None:
+    dfd = locks_dir_fd(repo)
+    if dfd is not None:
         try:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            except BlockingIOError:
-                exclusive = holder_of(fd)
+            fd = open_regular(name, dfd)
         finally:
-            os.close(fd)
-    tickets, holders = queue_scan(queue_path(repo, name), prune=False)
+            os.close(dfd)
+        if fd is not None:
+            try:
+                exclusive = exclusive_holder(fd)
+            finally:
+                os.close(fd)
+    qfd = locks_dir_fd(repo, QUEUE_DIR, name)
+    if qfd is None:
+        tickets, holders = [], []
+    else:
+        try:
+            tickets, holders = queue_scan(qfd, prune=False)
+        finally:
+            os.close(qfd)
     return LockState(exclusive, [h["line"] for h in holders],
                      [(t["mode"], t["line"]) for t in tickets])
 
@@ -2240,7 +2286,11 @@ def cmd_ls(args) -> int | None:
         print_board(rows)
     else:
         say("no lanes (`lane new <id>` makes one)")
-    caps = shared_locks(repo.config())
+    try:
+        caps = shared_locks(repo.config())
+    except LaneError as e:  # the lock lines still show; `lane lock` refuses until it is fixed
+        warn(str(e))
+        caps = {}
     for name in parse_locks(repo.config().get("locks", "")):
         for line in lock_lines(repo, name, caps.get(name, 0)):
             say(line)
@@ -2843,33 +2893,31 @@ def try_flock(fd: int, how: int) -> bool:
         return False
 
 
-def queue_scan(qdir: str, prune: bool) -> tuple[list[dict], list[dict]]:
-    """The live tickets (oldest first) and shared holders in queue dir qdir. Each file's owner
-    holds LOCK_EX on it for its life, so a file whose lock can be taken has lost its owner (the
-    kernel lets go when a process dies, however it dies): no pid, which each sandbox's namespace
-    hides. With prune (only under the queue's mutex) such a file is removed, with the temp files
-    a waiter writes before it renames one into place; without it, it is only left out."""
+def queue_scan(qfd: int, prune: bool) -> tuple[list[dict], list[dict]]:
+    """The live tickets (oldest first) and shared holders in the queue dir open at qfd. Each
+    file's owner holds LOCK_EX on it for its life, so a file whose lock can be taken has lost its
+    owner (the kernel lets go when a process dies, however it dies): no pid, which each sandbox's
+    namespace hides. With prune (only under the queue's mutex) such a file is removed, with the
+    temp files a waiter writes before it renames one into place. Without it, dead files are only
+    left out and temp files never opened: a scan outside the mutex that locked one would fail
+    its writer's lock (queue_file)."""
     tickets, holders = [], []
     try:
-        names = os.listdir(qdir)
-    except (FileNotFoundError, NotADirectoryError):
+        names = os.listdir(qfd)
+    except OSError:
         return [], []
     for entry in names:
         kind = entry[:2]
-        if kind not in ("t-", "h-") and not entry.startswith(".tmp-"):
+        if kind not in ("t-", "h-") and not (prune and entry.startswith(".tmp-")):
             continue
-        path = os.path.join(qdir, entry)
-        try:
-            fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
-        except OSError:
+        fd = open_regular(entry, qfd)
+        if fd is None:
             continue
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                continue
             if try_flock(fd, fcntl.LOCK_EX):  # its owner is gone
                 if prune:
                     with contextlib.suppress(OSError):
-                        os.unlink(path)
+                        os.unlink(entry, dir_fd=qfd)
                 continue
             if kind == "h-":
                 text = os.pread(fd, QUEUE_READ, 0).decode(errors="replace").strip()
@@ -2888,23 +2936,24 @@ def queue_scan(qdir: str, prune: bool) -> tuple[list[dict], list[dict]]:
     return tickets, holders
 
 
-def queue_file(qdir: str, name: str, text: str) -> tuple[str, int]:
-    """Write qdir/name holding text, with this process's LOCK_EX on it for as long as the fd
-    stays open: written under a temp name, locked, then renamed into place, so no reader ever
-    finds a queue file its owner doesn't hold yet."""
-    tmp = os.path.join(qdir, f".tmp-{secrets.token_hex(8)}")
-    fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW, 0o644)
+def queue_file(qfd: int, name: str, text: str) -> tuple[str, int]:
+    """Write name in the queue dir open at qfd, holding text, with this process's LOCK_EX on it
+    for as long as the fd stays open: written under a temp name, locked, then renamed into
+    place, so no reader ever finds a queue file its owner doesn't hold yet. Only a pruning scan
+    opens temp files, and it runs under the same mutex as this, so the lock can't be taken."""
+    tmp = f".tmp-{secrets.token_hex(8)}"
+    fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW, 0o644,
+                 dir_fd=qfd)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # a new file: never held by another
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         os.pwrite(fd, text.encode(), 0)
-        path = os.path.join(qdir, name)
-        os.rename(tmp, path)
+        os.rename(tmp, name, src_dir_fd=qfd, dst_dir_fd=qfd)
     except BaseException:
         with contextlib.suppress(OSError):
-            os.unlink(tmp)
+            os.unlink(tmp, dir_fd=qfd)
         os.close(fd)
         raise
-    return path, fd
+    return name, fd
 
 
 class LockQueue:
@@ -2925,7 +2974,9 @@ class LockQueue:
 
     def __init__(self, repo: Repo, name: str, shared: bool, cap: int):
         self.name, self.shared, self.cap = name, shared, cap
+        self.repo = repo
         self.dir = queue_path(repo, name)
+        self.dfd: int | None = None  # the queue dir, opened without following a link
         self.path = lock_path(repo, name)
         self.fd: int | None = None
         self.ticket: tuple[str, int] | None = None
@@ -2937,8 +2988,8 @@ class LockQueue:
 
     @contextlib.contextmanager
     def mutex(self):
-        fd = os.open(os.path.join(self.dir, ".mutex"),
-                     os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o644)
+        fd = os.open(".mutex", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o644,
+                     dir_fd=self.dfd)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             yield
@@ -2947,11 +2998,15 @@ class LockQueue:
 
     def enqueue(self, line: str) -> None:
         os.makedirs(self.dir, exist_ok=True)
+        self.dfd = locks_dir_fd(self.repo, QUEUE_DIR, self.name)
+        if self.dfd is None:
+            raise LaneError(f"lock {self.name}'s queue {self.dir} is no plain directory (a link "
+                            "on its path?): remove what is there, and `lane lock` makes it again")
         with self.mutex():
-            tickets, _ = queue_scan(self.dir, prune=True)
+            tickets, _ = queue_scan(self.dfd, prune=True)
             self.seq = max((t["seq"] for t in tickets), default=0) + 1
             mode = "sh" if self.shared else "ex"
-            self.ticket = queue_file(self.dir, f"t-{self.seq:012d}-{mode}-{secrets.token_hex(8)}",
+            self.ticket = queue_file(self.dfd, f"t-{self.seq:012d}-{mode}-{secrets.token_hex(8)}",
                                      f"{0:0{BEAT_WIDTH}d}\n{line}\n")
 
     def beat(self) -> None:
@@ -2968,7 +3023,7 @@ class LockQueue:
 
     def ahead(self) -> tuple[list[dict], list[dict]]:
         """The live, unstalled tickets ahead of this one, and the shared holders."""
-        tickets, holders = queue_scan(self.dir, prune=True)
+        tickets, holders = queue_scan(self.dfd, prune=True)
         now = time.monotonic()
         return [t for t in tickets if t["seq"] < self.seq and not self.stalled(t, now)], holders
 
@@ -2999,8 +3054,9 @@ class LockQueue:
         with self.mutex():
             ahead, holders = self.ahead()
             if self.shared:
+                # Shared tickets ahead take a freed slot before this one: arrival order.
                 if any(t["mode"] == "ex" for t in ahead) \
-                        or (self.cap and len(holders) >= self.cap) \
+                        or (self.cap and len(holders) + len(ahead) >= self.cap) \
                         or not try_flock(self.fd, fcntl.LOCK_SH):
                     return False
             elif ahead or not try_flock(self.fd, fcntl.LOCK_EX):
@@ -3011,7 +3067,7 @@ class LockQueue:
                 return False
             if self.shared:
                 try:
-                    self.holder = queue_file(self.dir, f"h-{secrets.token_hex(8)}", line + "\n")
+                    self.holder = queue_file(self.dfd, f"h-{secrets.token_hex(8)}", line + "\n")
                 except BaseException:
                     fcntl.flock(self.fd, fcntl.LOCK_UN)
                     raise
@@ -3020,10 +3076,18 @@ class LockQueue:
 
     def blocker(self) -> str:
         """Who this run waits for, for its waiting and give-up lines."""
-        text = os.pread(self.fd, QUEUE_READ, 0).decode(errors="replace").strip()
-        tickets, holders = queue_scan(self.dir, prune=False)
-        if text:
-            who = f"held by {text}"
+        dfd = locks_dir_fd(self.repo)
+        probe = open_regular(self.name, dfd) if dfd is not None else None
+        if dfd is not None:
+            os.close(dfd)
+        try:
+            ex = exclusive_holder(probe) if probe is not None else None
+        finally:
+            if probe is not None:
+                os.close(probe)
+        tickets, holders = queue_scan(self.dfd, prune=False)
+        if ex:
+            who = f"held by {ex}"
         elif holders:
             who = "held shared by " + "; ".join(h["line"] for h in holders)
         else:
@@ -3057,7 +3121,7 @@ class LockQueue:
             path, fd = self.ticket
             self.ticket = None
             with contextlib.suppress(OSError):
-                os.unlink(path)
+                os.unlink(path, dir_fd=self.dfd)
             os.close(fd)
 
     def release(self) -> None:
@@ -3071,12 +3135,15 @@ class LockQueue:
                 try:
                     with self.mutex():
                         with contextlib.suppress(OSError):
-                            os.unlink(path)
+                            os.unlink(path, dir_fd=self.dfd)
                         fcntl.flock(self.fd, fcntl.LOCK_UN)
                 finally:
                     os.close(fd)
         finally:
             self.close()
+            if self.dfd is not None:
+                dfd, self.dfd = self.dfd, None
+                os.close(dfd)
 
 
 def tee(stream, on_line) -> None:

@@ -148,6 +148,23 @@ class LockQueue(LanesRepo):
         self.release("S2")
         self.finish(s1, s2, s3)
 
+    def test_under_a_cap_shared_waiters_take_freed_slots_in_arrival_order(self):
+        sa = self.start("Sa", "--shared", name="quiet", until=["Sa"])
+        sb = self.start("Sb", "--shared", name="quiet", until=["Sb"])
+        self.started("Sa")
+        self.started("Sb")
+        s1 = self.start("S1", "--shared", name="quiet", until=["S1"])
+        self.queue_len(1, "quiet")
+        s2 = self.start("S2", "--shared", name="quiet")
+        self.queue_len(2, "quiet")
+        self.release("Sa")  # one slot frees: S1's, though S2 may poll first
+        self.started("S1")
+        time.sleep(0.5)
+        self.assertNotIn("S2 start", self.lines())
+        self.release("Sb")
+        self.release("S1")
+        self.finish(sa, sb, s1, s2)
+
     def test_a_killed_waiter_or_holder_never_wedges_the_queue(self):
         h = self.start("H", until=["H"], group=True)
         self.started("H")
@@ -252,6 +269,61 @@ class LockQueue(LanesRepo):
         self.release("S2")
         self.finish(s1, s2, x, s3)
         self.assertNotIn("locks:", self.lane("ls"))
+
+    def test_a_planted_link_never_reaches_the_board(self):
+        away = os.path.join(self.tmp, "away")
+        files = [os.path.join(away, "gate", f) for f in ("h-x", "t-000000000001-ex-x")]
+        for f in files:
+            self.write(f, "000000000000\nSECRET\n")
+        hold = []  # live owners, so a scan that followed the link would list them
+        for f in files:
+            hold.append(os.open(f, os.O_RDONLY))
+            self.addCleanup(os.close, hold[-1])
+            fcntl.flock(hold[-1], fcntl.LOCK_EX)
+        queue = os.path.join(self.common, "lanes", "_locks", ".queue")
+        os.makedirs(os.path.dirname(queue), exist_ok=True)
+        for link, target in ((queue, away), (os.path.join(queue, "gate"),
+                                              os.path.join(away, "gate"))):
+            with self.subTest(link=link):
+                os.makedirs(os.path.dirname(link), exist_ok=True)
+                os.symlink(target, link)
+                try:
+                    board = self.lane("ls")
+                    self.assertNotIn("SECRET", board)
+                    self.assertNotIn("locks:", board)
+                    p = self.run_lane("lock", "gate", "--wait", "0", "--", "true")
+                    self.assertEqual(p.returncode, 1, p.stderr)  # it refuses, naming the dir
+                    self.assertIn("is no plain directory", p.stderr)
+                finally:
+                    os.unlink(link)
+
+    def test_a_dead_holder_s_line_never_names_the_blocker(self):
+        os.makedirs(os.path.dirname(self.lock_file()), exist_ok=True)
+        self.write(self.lock_file(), "ghost since 2026-11-30T00:00:00+00:00: killed run\n")
+        s1 = self.start("S1", "--shared", until=["S1"])
+        self.started("S1")
+        p = self.run_lane("lock", "gate", "--wait", "0.5", "--", "true")
+        self.assertEqual(p.returncode, 75, p.stderr)
+        self.assertNotIn("ghost", p.stderr)
+        self.assertIn("held shared by main since", p.stderr)
+        self.assertNotIn("ghost", self.lane("ls"))
+        self.release("S1")
+        self.finish(s1)
+
+    def test_a_bad_shared_locks_entry_keeps_the_board_s_lock_lines(self):
+        (cfg,) = self.config_files()
+        text = self.read(cfg)
+        self.write(cfg, text.replace('"gate,quiet=2"', '"gate,quiet=0"'))
+        self.assertIn("quiet=0", self.read(cfg))
+        os.makedirs(os.path.dirname(self.lock_file()), exist_ok=True)
+        fd = os.open(self.lock_file(), os.O_RDWR | os.O_CREAT, 0o644)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.pwrite(fd, b"main since 2026-11-30T00:00:00+00:00: held\n", 0)
+        p = self.run_lane("ls")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("locks: gate held by main", p.stdout)
+        self.assertIn("quiet=0", p.stderr)
 
     def test_shared_takes_only_a_listed_lock(self):
         p = self.run_lane("lock", "suite", "--shared", "--", "true")
