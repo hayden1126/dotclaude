@@ -56,8 +56,9 @@ class Tickets(LanesRepo):
 
     def test_the_first_acquire_spends_the_ticket(self):
         out = self.lane("go", "chart-fix", "quiet")
-        self.assertIn("lane chart-fix may take lock quiet once", out)
-        self.assertIn("tickets: lock quiet for lane chart-fix, unspent", self.lane("ls"))
+        self.assertRegex(out, r"lane chart-fix may take lock quiet once, until \d\d:\d\d\n")
+        self.assertRegex(self.lane("ls"),
+                         r"tickets: lock quiet for lane chart-fix, unspent, until \d\d:\d\d\n")
         p = self.lock(self.chart)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("RAN", p.stdout)

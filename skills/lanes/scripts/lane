@@ -458,7 +458,9 @@ def outstanding_tickets(repo: Repo) -> list[dict]:
     return [t for t in read_tickets(repo) if ticket_usable(repo, t, lanes, now)]
 
 
-def clock(epoch: float) -> str:
+def ticket_clock(epoch: float) -> str:
+    """A ticket's expiry as HH:MM. Not `clock`: that name is park's, defined further down, and
+    a second def of it would replace this one."""
     try:  # a hand-edited ticket's far expiry must not break the board
         return datetime.datetime.fromtimestamp(epoch).strftime("%H:%M")
     except (ValueError, OverflowError, OSError):
@@ -2173,7 +2175,7 @@ def cmd_ls(args) -> int | None:
             say(f"locks: {name} held by {holder}")
     for t in outstanding_tickets(repo):
         say(f"tickets: lock {t['lock']} for lane {t['lane']}, unspent, until "
-            f"{clock(t['expires'])}")
+            f"{ticket_clock(t['expires'])}")
     if line := guard_line(repo.config()):
         say(line)
     for line in overlap_lines(rows) + main_lines(rows):
@@ -2958,7 +2960,7 @@ def cmd_go(args) -> None:
     with lock(repo):  # two `lane go` at once must not both find the lock free of tickets
         ticket = issue_ticket(repo, lane, args.lock, ttl)
     say(f"ticket {ticket['id']}: lane {args.id} may take lock {args.lock} once, until "
-        f"{clock(ticket['expires'])}")
+        f"{ticket_clock(ticket['expires'])}")
 
 
 def revoke_tickets(repo: Repo, lane_id: str, name: str) -> int:
@@ -2982,9 +2984,9 @@ def issue_ticket(repo: Repo, lane: dict, name: str, ttl: float) -> dict:
     for t in tickets:
         if t["lock"] == name and ticket_usable(repo, t, lanes, now):
             raise LaneError(f"lock {name} already has an unspent ticket, for lane "
-                            f"{t['lane']} until {clock(t['expires'])}: issue the next once it is "
-                            f"spent or runs out (`lane ls` shows it), or withdraw it with `lane go "
-                            f"{t['lane']} {name} --revoke`")
+                            f"{t['lane']} until {ticket_clock(t['expires'])}: issue the next once "
+                            f"it is spent or runs out (`lane ls` shows it), or withdraw it with "
+                            f"`lane go {t['lane']} {name} --revoke`")
     for t in tickets:  # spent, run out or of a closed lane: of no further use
         if not ticket_usable(repo, t, lanes, now):
             with contextlib.suppress(OSError):
