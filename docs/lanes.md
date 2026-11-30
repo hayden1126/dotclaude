@@ -1458,7 +1458,8 @@ machine `quiet` while it waited for repo `suite`, which a plain `suite` run coul
 waited for machine `quiet` (review round 1, 2026-11-30). Take the unmapped lock outside, or let a
 trial take both. The refusal holds across repos too: a `lane lock` in a repo with no map, run
 inside another repo's mapped hold, is refused, or that hold's run could wait on it while a third
-repo's run holds it and waits for the machine lock. A take of the same repo lock under an outer hold still runs under it.
+repo's run holds it and waits for the machine lock. A take of the same repo lock under an
+outer hold still runs under it.
 
 Each hold adds a `machine-<12 hex>/<name>@<pid>:<start>` entry to `LANE_LOCKS_HELD` (and
 `LANE_LOCKS_SHARED`); the hex is the machine dir's hash, so a test under another HOME never

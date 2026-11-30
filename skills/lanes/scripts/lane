@@ -5083,7 +5083,7 @@ def cmd_trial(args) -> int:
     try:
         with held_locks(repo, [*extra, TRIAL_LOCK], args.wait, command) as held:
             if not held:
-                if extra and args.wait:  # its "after Ns" counts only what was left
+                if extra and args.wait:  # names the locks the one --wait covered, in order
                     warn(f"--wait {args.wait:g}s covers all of the trial's locks "
                          f"({', '.join([*extra, TRIAL_LOCK])}), in that order")
                 return LOCK_BUSY
