@@ -36,7 +36,8 @@ Homebrew's dirs belong to the user, not root, so the baseline denies Edit under 
 On an Intel Mac, Homebrew lives in `/usr/local`, which setup's deny-coverage report then lists
 among the roots with no Edit deny rule: paste the rules it prints into `settings.machine.json` and
 rerun `setup.sh`. The status line's ccstatusline installs through bun (`brew install
-oven-sh/bun/bun`), and `setup-tmux.sh` also needs `brew install tmux flock`.
+oven-sh/bun/bun`), the Codex plugin's session hook and `npx`-started MCP servers need `brew install
+node`, and `setup-tmux.sh` also needs `brew install tmux flock`.
 Two macOS limits: the sandbox denies writes to any `.vscode` directory at any depth and no setting
 lifts it, so run a package install that unpacks one (some npm packages) in your own terminal;
 and lanes, `/pass` and the tmux scripts don't work there yet (they read `/proc`).
