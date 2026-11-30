@@ -52,8 +52,8 @@
 # and every glyph stay as they are.
 # Apple's /bin/bash is 3.2, which lacks this script's associative arrays: refuse it first, in
 # 3.2's syntax, on stderr only (tmux shows this script's stdout in the bar).
-if [ "${BASH_VERSINFO:-0}" -lt 4 ]; then
-  echo "tmux-claude-status: needs bash 4 or newer: brew install bash" >&2
+if [ "${BASH_VERSINFO:-0}" -lt 5 ]; then
+  echo "tmux-claude-status: needs bash 5 or newer: brew install bash" >&2
   exit 0
 fi
 set -uo pipefail

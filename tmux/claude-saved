@@ -80,11 +80,11 @@
 # macOS has no /proc: there every process read above asks libproc through
 # skills/lanes/scripts/procmac.py (found beside lanelib), and when it can't tell (Unavailable, or
 # no procmac) the command stops with nothing changed: no star, no shelve, no open, no sweep.
-# The tmux scripts are written and tested for bash 4 or newer only, and Apple's /bin/bash is 3.2:
+# The tmux scripts are written and tested for bash 5 or newer only, and Apple's /bin/bash is 3.2:
 # refuse it first, in 3.2's syntax, on stderr (run-shell drops it) and exit 0 like every other
 # early stop here.
-if [ "${BASH_VERSINFO:-0}" -lt 4 ]; then
-  echo "claude-saved: needs bash 4 or newer: brew install bash" >&2
+if [ "${BASH_VERSINFO:-0}" -lt 5 ]; then
+  echo "claude-saved: needs bash 5 or newer: brew install bash" >&2
   exit 0
 fi
 set -uo pipefail

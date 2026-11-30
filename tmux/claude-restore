@@ -60,11 +60,11 @@
 # decision is a line in $XDG_STATE_HOME/dotclaude/restore.log. A flock on open-sessions/.lock
 # keeps a second run (a grouped view of main, a manual run racing the hook) from restoring
 # twice. tests/setup/test_claude_restore.py holds the cases.
-# The tmux scripts are written and tested for bash 4 or newer only, and Apple's /bin/bash is
+# The tmux scripts are written and tested for bash 5 or newer only, and Apple's /bin/bash is
 # 3.2: refuse it first, in 3.2's syntax. tmux's hook sends this script's output to /dev/null;
 # by hand the line says what to install.
-if [ "${BASH_VERSINFO:-0}" -lt 4 ]; then
-  echo "claude-restore: needs bash 4 or newer: brew install bash" >&2
+if [ "${BASH_VERSINFO:-0}" -lt 5 ]; then
+  echo "claude-restore: needs bash 5 or newer: brew install bash" >&2
   exit 1
 fi
 set -uo pipefail

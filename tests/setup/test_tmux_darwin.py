@@ -107,7 +107,7 @@ printf 'stat %s\\n' "$*" >> "$STUB_LOG"
 exec /usr/bin/stat -c %Y "$3"
 """
 
-GATE = "needs bash 4 or newer: brew install bash"
+GATE = "needs bash 5 or newer: brew install bash"
 
 
 def write_exe(path, text):
@@ -554,7 +554,7 @@ class Portable(unittest.TestCase):
                 code = [line for line in f.read().splitlines()[1:]
                         if line.strip() and not line.startswith("#")]
             with self.subTest(name=name):
-                self.assertEqual(code[0], 'if [ "${BASH_VERSINFO:-0}" -lt 4 ]; then')
+                self.assertEqual(code[0], 'if [ "${BASH_VERSINFO:-0}" -lt 5 ]; then')
                 self.assertEqual(code[1], f'  echo "{name}: {GATE}" >&2')
 
     @unittest.skipUnless(shutil.which("dash"), "no dash to stand in for an old shell")
