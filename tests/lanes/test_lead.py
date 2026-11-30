@@ -571,18 +571,21 @@ class Lock(Lead):
     def test_a_probe_is_not_reported_as_a_holder(self):
         # `lane ls` holds LOCK_SH for an instant; a `--wait 0` run that meets it retries once.
         lane_cli = load_lane_script()
-        path = os.path.join(self.tmp, "probed")
-        fd = os.open(path, os.O_RDWR | os.O_CREAT)
-        probe = os.open(path, os.O_RDONLY)
-        self.addCleanup(os.close, fd)
+        queue = lane_cli.LockQueue(lane_cli.lanelib.resolve(self.main), "gate", False, 0)
+        queue.open()
+        self.addCleanup(queue.release)
+        probe = os.open(queue.path, os.O_RDONLY)
         self.addCleanup(os.close, probe)
         fcntl.flock(probe, fcntl.LOCK_SH)
         err = io.StringIO()
         with mock.patch.object(lane_cli.time, "sleep",
                                side_effect=lambda _: fcntl.flock(probe, fcntl.LOCK_UN)) as nap, \
                 contextlib.redirect_stderr(err):
-            self.assertTrue(lane_cli.take_lock(fd, "gate", 0))
-        nap.assert_called_once_with(lane_cli.PROBE_GRACE)
+            try:
+                self.assertTrue(queue.take(0, "main since now: true"))
+            finally:
+                queue.leave()
+        nap.assert_called_once_with(lane_cli.QUEUE_POLL)
         self.assertEqual(err.getvalue(), "")
 
     def test_release_clears_the_holder_line(self):

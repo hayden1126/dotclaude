@@ -1012,7 +1012,9 @@ and status single-writer:
   so a session in any other repo sends a dotclaude bug report to the address
   `lane addr --repo ~/dotclaude lead` prints.
 - `lane lock gate -- npm run e2e` runs a shared gate under a named lock, so a second lane's run
-  waits instead of colliding.
+  waits instead of colliding; waiters run in arrival order. `lane init --shared-locks quiet=2`
+  lets `lane lock quiet --shared` runs hold it together, up to 2, while an exclusive run waits
+  for them and keeps later shared runs behind it.
 - `lane init --heavy 'quiet:npm test|tsc'` makes every lane session refuse a matching `node`,
   `npm`, `npx`, `tsc` or `systemd-run` run unless `lane lock quiet` holds it, and `lane init
   --lock-tickets quiet` makes a lane's `lane lock quiet` refuse until the lead issues it a
