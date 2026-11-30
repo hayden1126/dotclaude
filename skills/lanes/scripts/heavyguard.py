@@ -54,6 +54,7 @@ NODE_VALUE = {"-r", "--require", "--import", "--loader", "--experimental-loader"
 NODE_CODE = {"-e", "--eval", "-p", "--print"}  # node runs code from argv: no script to name
 ENV_VALUE = {"-u", "--unset", "-C", "--chdir"}
 TIMEOUT_VALUE = {"-s", "--signal", "-k", "--kill-after"}
+TIMEOUTS = {"timeout", "gtimeout"}  # coreutils' timeout, and Homebrew's g-prefixed name on macOS
 NICE_VALUE = {"-n", "--adjustment"}
 
 
@@ -168,8 +169,9 @@ def duration(word: str) -> float | None:
 
 
 def parse_timeout(argv: list[str]) -> tuple[float, list[str]] | None:
-    """`timeout [opts] DURATION cmd...` -> (seconds, cmd); None when argv isn't one."""
-    if not argv or os.path.basename(argv[0]) != "timeout":
+    """`timeout [opts] DURATION cmd...` -> (seconds, cmd); None when argv isn't one. GNU
+    coreutils from Homebrew on macOS installs it as `gtimeout`, which reads the same."""
+    if not argv or os.path.basename(argv[0]) not in TIMEOUTS:
         return None
     i = 1
     while i < len(argv) and argv[i].startswith("-") and argv[i] != "-":
@@ -240,10 +242,22 @@ def unwrap(cmd: list[str]) -> tuple[list[str], list[float]]:
     return cmd, timeouts
 
 
-def ancestors() -> list[tuple[int, int]]:
-    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+def _lanelib():
+    if sys.path[:1] != [here := os.path.dirname(os.path.realpath(__file__))]:
+        sys.path.insert(0, here)
     import lanelib
-    return lanelib.ancestry(os.getpid())
+    return lanelib
+
+
+def ancestors() -> list[tuple[int, int]]:
+    """(pid, start) of this process's ancestors (lanelib.ancestry). [] when macOS can't tell
+    (lanelib.CantTell): no lock is then proved held, so a matched run is refused unless its own
+    argv shows a short timeout."""
+    lanelib = _lanelib()
+    try:
+        return lanelib.ancestry(os.getpid())
+    except lanelib.CantTell:
+        return []
 
 
 def held(key: str, lock: str, lineage: list[tuple[int, int]]) -> bool:
@@ -257,12 +271,13 @@ def held(key: str, lock: str, lineage: list[tuple[int, int]]) -> bool:
 
 
 def cmdline(pid: int) -> list[str]:
+    """pid's argv through lanelib.proc_cmdline (procmac on macOS), or [] when it can't be read
+    or macOS can't tell (lanelib.CantTell): no timeout is then found above."""
+    lanelib = _lanelib()
     try:
-        with open(f"/proc/{pid}/cmdline", "rb") as f:
-            raw = f.read()
-    except OSError:
+        return lanelib.proc_cmdline(pid) or []
+    except lanelib.CantTell:
         return []
-    return [w.decode(errors="replace") for w in raw.split(b"\0")[:-1]]
 
 
 def short_run(limit: int, run: list[str], timeouts: list[float],

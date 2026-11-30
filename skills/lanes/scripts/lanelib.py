@@ -1691,11 +1691,22 @@ def sandboxed(proc: str = "/proc") -> bool:
 def pids_visible(proc: str = "/proc") -> bool:
     """False inside the Bash sandbox: each sandboxed command runs in its own pid namespace, so
     other processes, the sessions in a lane among them, have no /proc entry. SANDBOX_RUNTIME=1,
-    set only inside, says so too (as delegation_common.pids_visible reads it)."""
+    set only inside, says so too (as delegation_common.pids_visible reads it), on macOS as on
+    Linux (measured there). On macOS, with no /proc, the default proc is True only when
+    procmac.self_check() passes (it reads this process and its parent and checks they agree):
+    a procmac that won't load, raises or misreads makes every destructive path refuse, as in
+    the sandbox."""
     forced = os.environ.get("_LANE_TEST_SANDBOXED")  # tests/lanes only; they may run sandboxed
     if forced in ("0", "1"):
         return forced == "0"
-    return os.environ.get("SANDBOX_RUNTIME") != "1" and not sandboxed(proc)
+    if os.environ.get("SANDBOX_RUNTIME") == "1":
+        return False
+    if _mac(proc):
+        try:
+            return _procmac().self_check() is True
+        except Exception:  # CantTell (won't load) or anything else: can't vouch for itself
+            return False
+    return not sandboxed(proc)
 
 
 def live_sessions() -> list[dict] | None:
@@ -1745,14 +1756,89 @@ def kernel_cwd_inside(cwd, root: str, resolved: bool = False) -> bool:
 
 PROC = "/proc"
 
+# macOS has no /proc, so there every reader below asks libproc and sysctl through procmac.py
+# (beside this file) for the default proc only: a fake tree a test passes keeps the /proc reader
+# on every OS. The one switch is DARWIN; the tests flip it and replace _procmac with a fake.
+# What procmac can't tell (it raises Unavailable, an OSError, or won't import) raises CantTell,
+# which is no OSError: no handler that reads an OSError as "gone" or "no process" catches it,
+# so the command stops there (a refusal), unless a function's docstring names another choice.
+# pids_visible() is False on macOS until procmac.self_check() passes, so every destructive path
+# refuses there as it does in the sandbox. Linux reads /proc as it always has.
+DARWIN = sys.platform == "darwin"
+HERE = os.path.dirname(os.path.realpath(__file__))
+MAX_PID = 2 ** 31 - 1  # libproc takes a C int; a larger pid names no process
+CANT_READ_FILES = "(its open files can't be read)"
+_PROCMAC = None
+
+
+class CantTell(Exception):
+    """macOS: procmac can't read the processes, so no answer (gone, absent, none) may be given."""
+
+
+def _procmac():
+    """procmac, loaded on the first call (only on macOS): the module already imported under
+    that name (pass-respawn's, or a test's), else procmac.py beside this file by its path, never
+    one found elsewhere on sys.path. Raises CantTell when it won't load (a Python too old)."""
+    global _PROCMAC
+    if _PROCMAC is None:
+        if (mod := sys.modules.get("procmac")) is None:
+            import importlib.util
+            try:
+                spec = importlib.util.spec_from_file_location(
+                    "procmac", os.path.join(HERE, "procmac.py"))
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+            except Exception as e:
+                raise CantTell(f"procmac won't load: {e}") from e
+            sys.modules["procmac"] = mod
+        _PROCMAC = mod
+    return _PROCMAC
+
+
+def _mac(proc: str) -> bool:
+    """Whether a read of proc goes through procmac: on macOS, for the default proc only."""
+    return DARWIN and proc == PROC
+
+
+def _pm(read: str, *args):
+    """procmac's `read` called with args. Raises CantTell for its Unavailable."""
+    pm = _procmac()
+    try:
+        return getattr(pm, read)(*args)
+    except pm.Unavailable as e:  # an OSError: caught here, before anything reads it as gone
+        raise CantTell(str(e)) from e
+
+
+def _mac_pid(pid) -> int | None:
+    """pid as libproc takes it, or None for no pid at all (/proc lists no pid 0 either)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    return pid if 0 < pid <= MAX_PID else None
+
+
+def _mac_read(read: str, pid):
+    """procmac's `read` of pid: None when pid is gone, another user's or no pid. CantTell."""
+    p = _mac_pid(pid)
+    return None if p is None else _pm(read, p)
+
+
+def proc_cwd(pid, proc: str = PROC) -> str | None:
+    """pid's cwd as the kernel resolved it (a readlink of /proc/<pid>/cwd; procmac.cwd on
+    macOS), or None when it can't be read (gone, a zombie, another user's). CantTell on macOS."""
+    if _mac(proc):
+        return _mac_read("cwd", pid)
+    try:
+        return os.readlink(os.path.join(proc, str(pid), "cwd"))
+    except OSError:
+        return None
+
 
 def proc_cwd_inside(pid, root: str, proc: str = PROC, resolved: bool = False) -> bool:
-    """kernel_cwd_inside for pid's cwd; False when it can't be read."""
-    try:
-        cwd = os.readlink(os.path.join(proc, str(pid), "cwd"))
-    except OSError:
-        return False
-    return kernel_cwd_inside(cwd, root, resolved)
+    """kernel_cwd_inside for pid's cwd; False when it can't be read. CantTell on macOS."""
+    cwd = proc_cwd(pid, proc)
+    return cwd is not None and kernel_cwd_inside(cwd, root, resolved)
 EXITED = ("Z", "X")  # /proc/<pid>/stat states of a process that has exited (zombie, dead)
 STOPPED = ("T", "t")  # stopped (Ctrl+Z) and traced: tmux/claude-saved's stopped() reads the same
 TRANSCRIPT_HEAD = 64 * 1024  # bytes of a transcript read for its first recorded cwd
@@ -1762,7 +1848,7 @@ class Proc(NamedTuple):
     """One process as a /proc scan saw it. (pid, start) names it: a pid alone may be reused."""
     pid: int
     ppid: int
-    start: int  # /proc/<pid>/stat field 22, clock ticks since boot
+    start: int  # /proc/<pid>/stat field 22, clock ticks since boot; macOS: epoch microseconds
     state: str  # field 3
     comm: str
     cwd: str | None  # None when unreadable (a zombie has none)
@@ -1771,7 +1857,12 @@ class Proc(NamedTuple):
 
 def proc_stat(pid: int, proc: str = PROC) -> tuple[str, str, int, int] | None:
     """(comm, state, ppid, start) from /proc/<pid>/stat, or None. The comm sits in parentheses
-    and may hold spaces and ')' itself, so the fields are split after the last ')'."""
+    and may hold spaces and ')' itself, so the fields are split after the last ')'. On macOS,
+    procmac.bsdinfo's: start in integer microseconds since the epoch, state "Z" for a zombie or
+    a process in exit(), and the comm of a claude is its version ("2.1.332"), never "claude".
+    None there for a gone or another user's pid; CantTell when procmac can't tell."""
+    if _mac(proc):
+        return _mac_read("bsdinfo", pid)
     try:
         with open(os.path.join(proc, str(pid), "stat"), "rb") as f:
             raw = f.read().decode(errors="replace")
@@ -1788,13 +1879,23 @@ def proc_stat(pid: int, proc: str = PROC) -> tuple[str, str, int, int] | None:
 
 
 def proc_start(pid: int, proc: str = PROC) -> int | None:
+    """pid's start (proc_stat), or None. What lanes records of a live process is this value:
+    `lane lock`'s tickets (LANE_LOCKS_HELD), serve records, the lead record's procStart
+    (lead_record) and its tmux server's start (proc_tmux). On macOS it is procmac's integer
+    microseconds since the epoch (bsdinfo(pid)[3]), the value tmux/tmux-tab-bar's proc_start
+    reads there too; a record made under one OS is never read under the other."""
     st = proc_stat(pid, proc)
     return st[3] if st else None
 
 
 def boot_id(proc: str = PROC) -> str:
     """This boot's id. (pid, start) names a process only within one boot, since pids and clock
-    ticks both start over at each. Raises OSError when it can't be read."""
+    ticks both start over at each. Raises OSError when it can't be read. On macOS, sysctl
+    kern.bootsessionuuid (procmac.boot_id), and CantTell, never an OSError, when it can't be
+    read: callers that take an OSError for "an earlier boot" (this_boot) would end up calling a
+    running serve gone."""
+    if _mac(proc):
+        return _pm("boot_id")
     with open(os.path.join(proc, "sys", "kernel", "random", "boot_id")) as f:
         return f.read().strip()
 
@@ -1807,7 +1908,15 @@ def proc_alive(p: Proc, proc: str = PROC) -> bool:
 
 def proc_env_sid(pid: int, proc: str = PROC) -> str | None:
     """The CLAUDE_CODE_SESSION_ID that pid was started with, when it is a session id (SID), else
-    None. Raises OSError when the environment can't be read (gone, another user's)."""
+    None. Raises OSError when the environment can't be read (gone, another user's). On macOS
+    from procmac.procargs: ProcessLookupError when it reads None (gone, another user's, a
+    zombie, or an environment the kernel withholds), CantTell when procmac can't tell."""
+    if _mac(proc):
+        got = _mac_read("procargs", pid)
+        if got is None:
+            raise ProcessLookupError(errno.ESRCH, f"the environment of {pid} can't be read")
+        sid = got[1].get("CLAUDE_CODE_SESSION_ID")
+        return sid if sid is not None and SID.fullmatch(sid) else None
     with open(os.path.join(proc, str(pid), "environ"), "rb") as f:
         raw = f.read()
     for entry in raw.split(b"\0"):
@@ -1818,7 +1927,12 @@ def proc_env_sid(pid: int, proc: str = PROC) -> str | None:
 
 
 def proc_cmdline(pid: int, proc: str = PROC) -> list[str] | None:
-    """pid's argv (/proc/<pid>/cmdline, NUL-separated), or None when it can't be read."""
+    """pid's argv (/proc/<pid>/cmdline, NUL-separated), or None when it can't be read. On macOS
+    procmac.procargs's argv (None also when the kernel withholds the environment, since procmac
+    reads argv and env as one), and CantTell when procmac can't tell."""
+    if _mac(proc):
+        got = _mac_read("procargs", pid)
+        return list(got[0]) if got else None
     try:
         with open(os.path.join(proc, str(int(pid)), "cmdline"), "rb") as f:
             data = f.read()
@@ -1832,7 +1946,12 @@ def proc_cmdline(pid: int, proc: str = PROC) -> list[str] | None:
 
 def scan(proc: str = PROC, full: bool = True) -> dict[int, Proc]:
     """Every process, from one pass over /proc: pid -> Proc. One that exits mid-scan is left out.
-    full=False reads only each stat (cwd None, argv empty): the process tree, faster."""
+    full=False reads only each stat (cwd None, argv empty): the process tree, faster. On macOS
+    every pid procmac lists, read through bsdinfo, cwd and procargs (argv () when those read
+    None); a pid it can't tell about, or a list it can't read, raises CantTell, never leaves a
+    process out: `lane done` ends what a scan finds in a lane, so a hole would fail open."""
+    if _mac(proc):
+        return _mac_scan(full)
     out = {}
     try:
         names = os.listdir(proc)
@@ -1863,12 +1982,34 @@ def scan(proc: str = PROC, full: bool = True) -> dict[int, Proc]:
     return out
 
 
+def _mac_scan(full: bool) -> dict[int, Proc]:
+    """scan on macOS (see scan)."""
+    out = {}
+    for pid in _pm("pids"):
+        st = _pm("bsdinfo", pid)
+        if st is None:  # gone since the list, or another user's
+            continue
+        if not full:
+            out[pid] = Proc(pid, st[2], st[3], st[1], st[0], None, ())
+            continue
+        got = _pm("procargs", pid)
+        out[pid] = Proc(pid, st[2], st[3], st[1], st[0], _pm("cwd", pid),
+                        tuple(got[0]) if got else ())
+    return out
+
+
 TCP_LISTEN = "0A"  # /proc/net/tcp{,6} `st` of a listening socket
 
 
 def listeners(port: int, proc: str = PROC) -> set[int]:
     """The inodes of the TCP sockets listening on port, IPv4 and IPv6, in this network
-    namespace (the Bash sandbox has its own, so inside it these are only its own)."""
+    namespace (the Bash sandbox has its own, so inside it these are only its own). On macOS,
+    procmac's socket ids (tcp_listen_ports' soi_so, the same for every holder) of the sockets
+    this user's processes hold listening on port: macOS shows no socket table, so a socket held
+    only by another user's process isn't found at all, where Linux finds it and socket_pids
+    maps it to no pid. CantTell when procmac can't tell about the pid list or any pid."""
+    if _mac(proc):
+        return {so for _, so, lport in _mac_listening() if lport == port}
     out = set()
     for name in ("tcp", "tcp6"):
         try:
@@ -1889,9 +2030,16 @@ def listeners(port: int, proc: str = PROC) -> set[int]:
 
 def socket_pids(inodes: set[int], proc: str = PROC) -> dict[int, set[int]]:
     """inode -> the pids with an fd on that socket, for each of inodes; a socket whose holders'
-    fds can't be read (another user's process) maps to no pid."""
+    fds can't be read (another user's process) maps to no pid. On macOS the inodes are
+    listeners' socket ids, and each maps to the pids holding it listening; CantTell when
+    procmac can't tell."""
     out = {i: set() for i in inodes}
     if not inodes:
+        return out
+    if _mac(proc):
+        for pid, so, _ in _mac_listening():
+            if so in out:
+                out[so].add(pid)
         return out
     try:
         names = os.listdir(proc)
@@ -1913,6 +2061,13 @@ def socket_pids(inodes: set[int], proc: str = PROC) -> dict[int, set[int]]:
             if target.startswith("socket:[") and (i := int(target[8:-1])) in out:
                 out[i].add(int(name))
     return out
+
+
+def _mac_listening() -> list[tuple[int, int, int]]:
+    """macOS: (pid, socket id, port) for each listening TCP socket each pid holds
+    (procmac.tcp_listen_ports; a gone or another user's pid holds none). CantTell."""
+    return [(pid, so, lport) for pid in _pm("pids")
+            for so, lport in _pm("tcp_listen_ports", pid).items()]
 
 
 def children(procs: dict[int, Proc]) -> dict[int, list[int]]:
@@ -1939,7 +2094,10 @@ ANCESTRY_MAX = 64  # ppid hops ancestry() walks: a session's hook sits a handful
 
 def ancestry(pid: int, proc: str = PROC, limit: int = ANCESTRY_MAX) -> list[tuple[int, int]]:
     """(pid, start) of pid's ancestors, nearest first, by each one's stat alone: no scan, so a
-    hook can afford it on every turn. It stops at limit hops, init, or a stat it can't read."""
+    hook can afford it on every turn. It stops at limit hops, init, or a stat it can't read
+    (gone, another user's). On macOS a stat procmac can't tell about raises CantTell rather
+    than ending the walk early, so a lock holder above is never taken for absent by mistake;
+    heavyguard and the hooks that call it catch that and refuse or skip."""
     out, seen, st = [], {pid}, proc_stat(pid, proc)
     while st and st[2] > 0 and st[2] not in seen and len(out) < limit:
         pid = st[2]
@@ -1951,7 +2109,11 @@ def ancestry(pid: int, proc: str = PROC, limit: int = ANCESTRY_MAX) -> list[tupl
 
 
 def boot_time(proc: str = PROC) -> int | None:
-    """The boot time in epoch seconds (/proc/stat's btime), or None."""
+    """The boot time in epoch seconds (/proc/stat's btime), or None. On macOS sysctl
+    kern.boottime (procmac.boot_time), None when it answers short; CantTell when procmac
+    won't load."""
+    if _mac(proc):
+        return _pm("boot_time")
     for line in (read_head(os.path.join(proc, "stat"), 1 << 20) or b"").splitlines():
         if line.startswith(b"btime "):
             value = line[6:].strip()
@@ -1961,7 +2123,10 @@ def boot_time(proc: str = PROC) -> int | None:
 
 def proc_epoch(ticks: int, proc: str = PROC) -> float | None:
     """A process's start (stat field 22, clock ticks since boot) in epoch seconds, or None. The
-    boot time is whole seconds, so this runs up to a second early."""
+    boot time is whole seconds, so this runs up to a second early. On macOS a start is already
+    epoch microseconds (proc_start), so it converts exactly and needs no boot time."""
+    if _mac(proc):
+        return ticks / 1_000_000
     boot = boot_time(proc)
     return None if boot is None else boot + ticks / os.sysconf("SC_CLK_TCK")
 
@@ -1980,15 +2145,27 @@ def descendants(pid: int, kids: dict[int, list[int]]) -> list[int]:
 
 def open_under(pid: int, root: str, proc: str = PROC) -> str | None:
     """A file pid holds open under root (by its /proc fd links), "(its open files can't be
-    read)" when they can't be listed while it runs, or None."""
+    read)" when they can't be listed while it runs, or None. On macOS from procmac.open_paths:
+    when it reads None, None if bsdinfo too says the pid is gone, else the can't-be-read text;
+    and the can't-be-read text, not CantTell, when procmac can't tell, so `lane done` names
+    the process it won't end. (bsdinfo can't tell gone from another user's; the processes a
+    lane's scan finds are all this user's.)"""
+    prefix = os.path.realpath(root).rstrip(os.sep) + os.sep
+    if _mac(proc):
+        try:
+            paths = _mac_read("open_paths", pid)
+            if paths is None:
+                return None if _mac_read("bsdinfo", pid) is None else CANT_READ_FILES
+        except CantTell:
+            return CANT_READ_FILES
+        return next((p for p in paths if p.startswith(prefix)), None)
     fd_dir = os.path.join(proc, str(pid), "fd")
     try:
         fds = os.listdir(fd_dir)
     except FileNotFoundError:
         return None
     except OSError:
-        return "(its open files can't be read)"
-    prefix = os.path.realpath(root).rstrip(os.sep) + os.sep
+        return CANT_READ_FILES
     for fd in fds:
         try:
             target = os.readlink(os.path.join(fd_dir, fd))
@@ -2046,7 +2223,8 @@ def session_scan() -> Sessions:
     pids_visible(), an unread file named for a pid that isn't present (file_pid, pid_present)
     hides no live session, so it is ruled out at once: not read again, not listed. Sandboxed,
     every pid looks absent, so none is. A caller that trusts what it finds rules out each unread
-    path that is left (file_pid) or fails closed."""
+    path that is left (file_pid) or fails closed. On macOS, pid_present raising CantTell ends
+    the scan with it, as no pid is ruled out on a read that can't tell."""
     files, unread = [], glob.glob(os.path.join(sessions_dir(), "*.json"))
     for wait in (0, REREAD_WAIT):
         if not unread:
@@ -2080,23 +2258,58 @@ def pid_present(pid: int, proc: str = PROC) -> bool:
     return st is not None and st[1] not in EXITED
 
 
-def proc_start_of(session: dict) -> int | None:
-    """A session file's procStart (an int, or the digit string Claude Code writes), or None."""
+CTIME_MAX = 64  # characters of a macOS procStart ("Mon Nov 30 19:02:03 2026") proc_start_of keeps
+
+
+def proc_start_of(session: dict) -> int | str | None:
+    """A session file's procStart (an int, or the digit string Claude Code writes on Linux), or
+    None. On macOS Claude Code writes it as a ctime string in UTC ("Mon Nov 30 19:02:03 2026"),
+    which is returned as read (printable, at most CTIME_MAX characters): so the type widens to
+    str there, and a str never equals a live start. Compare it with one only through
+    start_matches. A lead record's procStart is always an int (lead_record)."""
     v = session.get("procStart")
     if isinstance(v, str) and re.fullmatch(r"[0-9]{1,20}", v):
         return int(v)
+    if DARWIN and isinstance(v, str) and v.strip() and v.isprintable() and len(v) <= CTIME_MAX:
+        return v
     return v if type(v) is int else None
+
+
+def start_matches(stored, live) -> bool:
+    """Whether a stored start (proc_start_of of a session file or lead record) names the process
+    whose live start (proc_start, Proc.start) is live. Every such compare in lanes goes through
+    here. On macOS a non-digit string is a session file's ctime procStart, matched against the
+    live microseconds by procmac.procstart_matches (whole seconds, UTC, runs of spaces and
+    leading zeros alike); anything else compares as it always has: equal, and never None."""
+    if DARWIN and isinstance(stored, str) and not stored.isdigit():
+        return type(live) is int and _procmac().procstart_matches(stored, live)
+    return stored is not None and stored == live
+
+
+def session_start(session: dict, proc: str = PROC) -> int | None:
+    """The start lanes records for a session's process: its procStart on Linux (stat ticks, as
+    proc_start reads them); on macOS, where the file holds a ctime string, the live start of its
+    pid (proc_start, epoch microseconds) when that procStart matches it, else None."""
+    stored = proc_start_of(session)
+    if not (DARWIN and isinstance(stored, str)):
+        return stored if type(stored) is int else None
+    pid = session.get("pid")
+    live = proc_start(pid, proc) if type(pid) is int and pid > 0 else None
+    return live if start_matches(stored, live) else None
 
 
 def session_state(session: dict, proc: str = PROC) -> str | None:
     """The /proc/<pid>/stat state of a session file's process while it exists: its pid names the
-    same process (procStart is stat field 22, so a reused pid fails) and it hasn't exited; else
-    None. A file without a procStart can't be told from a reused pid, so it counts as gone."""
+    same process (procStart is stat field 22, so a reused pid fails; start_matches) and it
+    hasn't exited; else None. A file without a procStart can't be told from a reused pid, so it
+    counts as gone. On macOS CantTell when procmac can't tell: never None, which reads as
+    "gone"."""
     pid, start = session.get("pid"), proc_start_of(session)
     if type(pid) is not int or pid <= 0 or start is None:
         return None
     st = proc_stat(pid, proc)
-    return st[1] if st is not None and st[3] == start and st[1] not in EXITED else None
+    return (st[1] if st is not None and start_matches(start, st[3]) and st[1] not in EXITED
+            else None)
 
 
 def sessions_above(pid: int | None = None) -> list[tuple[dict, Proc]]:
@@ -2106,7 +2319,9 @@ def sessions_above(pid: int | None = None) -> list[tuple[dict, Proc]]:
     real cwd is read (Proc.cwd, None when it can't be). Sandboxed, no ancestor is in sight: an
     empty list. `done`'s lead_only checks each one; a lead act takes the nearest, and the lead
     heal (lead_relink) times a /pass by it. Untrusted when a session file that won't read
-    (session_scan) may be an ancestor's: one not named for a pid outside the chain."""
+    (session_scan) may be an ancestor's: one not named for a pid outside the chain. On macOS a
+    claude's comm is its version, so this match by session file and procStart (start_matches)
+    is what finds it there; CantTell when procmac can't tell about the scan or a cwd."""
     procs = scan(full=False)
     chain = ancestors(os.getpid() if pid is None else pid, procs)
     files, unread = session_scan()
@@ -2122,13 +2337,9 @@ def sessions_above(pid: int | None = None) -> list[tuple[dict, Proc]]:
     for a in chain:
         p = procs.get(a)
         for s in by_pid.get(a, []):
-            if p is None or proc_start_of(s) != p.start:
+            if p is None or not start_matches(proc_start_of(s), p.start):
                 continue
-            try:
-                cwd = os.readlink(os.path.join(PROC, str(a), "cwd"))
-            except OSError:
-                cwd = None
-            out.append((s, p._replace(cwd=cwd)))
+            out.append((s, p._replace(cwd=proc_cwd(a))))
     return out
 
 
@@ -2435,7 +2646,11 @@ NUMBER = re.compile(r"[0-9]{1,20}")
 
 def proc_env(pid: int, key: str, proc: str = PROC) -> str | None:
     """The value of key in the environment pid started with, or None: unset, or unreadable
-    (gone, another user's). Read bounded, never through a link or waiting on a FIFO."""
+    (gone, another user's). Read bounded, never through a link or waiting on a FIFO. On macOS
+    from procmac.procargs (None also for a withheld environment), CantTell when it can't tell."""
+    if _mac(proc):
+        got = _mac_read("procargs", pid)
+        return got[1].get(key) if got else None
     raw = read_head(os.path.join(proc, str(pid), "environ"), ENVIRON_MAX)
     want = key.encode() + b"="
     for entry in (raw or b"").split(b"\0"):
@@ -2487,12 +2702,14 @@ def serve_state(rec: dict, root: str, deadline: float, proc: str = PROC) -> str 
     token, as `serve`'s own proof has it, so one another lane starts elsewhere with the readable token counts for
     nothing. Each process costs one readlink, and only those in root an environ read; past
     deadline (time.monotonic) it raises TimeoutError, so a lane that starts many can only cost
-    the line its serves part."""
+    the line its serves part. On macOS the pids and each carrier's listening ports come from
+    procmac (tcp_listen_ports), and CantTell when it can't tell: never None, which reads as
+    "nothing runs"."""
     if not this_boot(rec):
         return None
     root = os.path.realpath(root)  # once, not per process
     carriers = []
-    for name in os.listdir(proc):
+    for name in ([str(p) for p in _pm("pids")] if _mac(proc) else os.listdir(proc)):
         if time.monotonic() > deadline:
             raise TimeoutError("the serve scan ran out of time")
         if not (name.isascii() and name.isdigit()):
@@ -2502,6 +2719,13 @@ def serve_state(rec: dict, root: str, deadline: float, proc: str = PROC) -> str 
             carriers.append(name)
     if not carriers:
         return None
+    if _mac(proc):
+        for name in carriers:
+            if time.monotonic() > deadline:
+                raise TimeoutError("the serve scan ran out of time")
+            if rec["port"] in _pm("tcp_listen_ports", int(name)).values():
+                return "listening"
+        return "running"
     sockets = {f"socket:[{inode}]" for inode in listeners(rec["port"], proc)}
     for name in carriers:
         try:  # scandir, not listdir: a carrier with a huge fd table meets the deadline too
@@ -2532,16 +2756,29 @@ def proc_tmux(pid: int, proc: str = PROC) -> tuple[str, int, int, str] | None:
     or None outside tmux or when a part is missing or malformed. TMUX is `socket,pid,session`,
     split from the right as tmux-tab-bar's server_key splits it (a socket path may hold a comma).
     serverStart is the server pid's stat field 22, so a server pid reused after a tmux restart
-    fails a match. Read bounded, never through a link or waiting on a FIFO (read_head)."""
-    raw = read_head(os.path.join(proc, str(pid), "environ"), ENVIRON_MAX)
+    fails a match. Read bounded, never through a link or waiting on a FIFO (read_head). On
+    macOS the environment is procmac.procargs's and serverStart is proc_start's epoch
+    microseconds, as tmux/tmux-tab-bar reads a server's start there; CantTell when procmac
+    can't tell."""
     env = {}
-    for entry in (raw or b"").split(b"\0"):
-        key, sep, value = entry.partition(b"=")
-        if sep and key in (b"TMUX", b"TMUX_PANE"):
-            try:
-                env[key] = value.decode()
-            except UnicodeDecodeError:
-                return None
+    if _mac(proc):
+        got = _mac_read("procargs", pid)
+        for key in ("TMUX", "TMUX_PANE"):
+            if got and key in got[1]:
+                try:  # procmac decodes with surrogateescape: bytes that aren't UTF-8 fail here
+                    got[1][key].encode()
+                except UnicodeEncodeError:
+                    return None
+                env[key.encode()] = got[1][key]
+    else:
+        raw = read_head(os.path.join(proc, str(pid), "environ"), ENVIRON_MAX)
+        for entry in (raw or b"").split(b"\0"):
+            key, sep, value = entry.partition(b"=")
+            if sep and key in (b"TMUX", b"TMUX_PANE"):
+                try:
+                    env[key] = value.decode()
+                except UnicodeDecodeError:
+                    return None
     parts = env.get(b"TMUX", "").rsplit(",", 2)
     pane = env.get(b"TMUX_PANE", "")
     if len(parts) != 3 or not PANE.fullmatch(pane) or not NUMBER.fullmatch(parts[1]):
@@ -2554,8 +2791,15 @@ def proc_tmux(pid: int, proc: str = PROC) -> tuple[str, int, int, str] | None:
 
 
 def lead_record(session: dict, tmux: tuple[str, int, int, str] | None) -> dict:
-    """The record naming a session (a session file whose process runs) with its proc_tmux."""
-    return {"pid": session["pid"], "procStart": proc_start_of(session),
+    """The record naming a session (a session file whose process runs) with its proc_tmux. Its
+    procStart is an int on every OS (session_start): on macOS the live start of the session's
+    pid in procmac's epoch microseconds (bsdinfo(pid)[3]), which start_matches compares with a
+    session file's ctime procStart. CantTell there when that start can't be confirmed (the
+    process ended since it was found), rather than a record that names no process."""
+    start = session_start(session)
+    if DARWIN and start is None:
+        raise CantTell(f"the start of session process {session.get('pid')} can't be confirmed")
+    return {"pid": session["pid"], "procStart": start,
             "sessionId": session.get("sessionId"), "tmux": list(tmux) if tmux else None,
             "at": now_iso()}
 
@@ -2616,18 +2860,20 @@ def lead_unknown(repo: Repo, proc: str = PROC) -> str | None:
     wherever it runs (a Bash `cd` moves a process's cwd out of main, and beside it the one other
     main session would pass for the lead), or whose real cwd is inside repo.main or can't be
     read. Its path, or None. lead_of and lead_relink check it; `lane addr lead` and the board
-    name it."""
+    name it. On macOS a pid procmac can't tell about counts as such a file: its path."""
     rec = read_lead(repo)
     for path in session_scan().unread:
-        if (pid := file_pid(path)) is None or not pid_present(pid, proc):
+        if (pid := file_pid(path)) is None:
             continue
+        try:
+            if not pid_present(pid, proc):
+                continue
+            cwd = proc_cwd(pid, proc)
+        except CantTell:
+            return path
         if rec is not None and pid == rec["pid"]:
             return path
-        try:
-            cwd = os.readlink(os.path.join(proc, str(pid), "cwd"))
-        except OSError:
-            return path
-        if cwd_inside(cwd, repo.main):
+        if cwd is None or cwd_inside(cwd, repo.main):
             return path
     return None
 
@@ -2649,7 +2895,7 @@ def lead_of(repo: Repo, sessions: list[dict]) -> dict | None:
     rec = read_lead(repo)
     if rec is not None:
         for s in sessions:
-            if s["pid"] == rec["pid"] and proc_start_of(s) == rec["procStart"]:
+            if s["pid"] == rec["pid"] and start_matches(proc_start_of(s), rec["procStart"]):
                 return s
         on = {s["pid"]: s for s in continuations(repo, rec, sessions)}
         if len(on) == 1:
@@ -2686,7 +2932,8 @@ def stopped_lead(repo: Repo, rec: dict | None = None) -> dict | None:
     files = session_files()
     if session_stopped(rec):
         return next((s for s in files if type(s.get("pid")) is int and s["pid"] == rec["pid"]
-                     and proc_start_of(s) == rec["procStart"]), {"pid": rec["pid"]})
+                     and start_matches(proc_start_of(s), rec["procStart"])),
+                    {"pid": rec["pid"]})
     if session_state(rec) is not None:
         return None  # the recorded process runs
     return next((s for s in files if s.get("sessionId") == rec["sessionId"]
@@ -2782,7 +3029,7 @@ def lead_relink(repo: Repo, sid: str, pid: int | None = None, proc: str = PROC) 
     # pane), or a session file that may hide one (lead_unknown), none is the lead, so neither
     # heals ahead of the other and Hayden picks.
     others = [s for s in continuations(repo, rec, main_sessions(repo))
-              if (s["pid"], proc_start_of(s)) != nearest]
+              if not (s["pid"] == nearest[0] and start_matches(proc_start_of(s), nearest[1]))]
     return None if others or lead_unknown(repo, proc) else why
 
 
