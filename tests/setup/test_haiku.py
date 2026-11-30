@@ -157,8 +157,9 @@ class WantsInput(Base):
 
     def test_the_answer_is_read_from_its_first_word(self):
         self.token()
-        for text, want in (("YES", ("yes", "-")), ("no.", ("no", "-")),
-                           ("Yes\n\nThe message asks", ("yes", "-")), ("**NO**", ("no", "-")),
+        for text, want in (("YES", ("yes", "haiku")), ("no.", ("no", "haiku")),
+                           ("Yes\n\nThe message asks", ("yes", "haiku")),
+                           ("**NO**", ("no", "haiku")),
                            ("Maybe", ("error", "bad-answer")), ("", ("error", "bad-answer"))):
             with self.subTest(text=text):
                 self.urlopen(reply(text))
@@ -188,9 +189,173 @@ class WantsInput(Base):
     def test_an_empty_reply_is_no_without_a_call(self):
         self.urlopen()
         for message in ("", "   \n", None, 7):
-            self.assertEqual(wants_input.classify(self.event(message)), ("no", "-"))
-        self.assertEqual(wants_input.classify(None), ("no", "-"))
+            self.assertEqual(wants_input.classify(self.event(message)), ("no", "empty"))
+        self.assertEqual(wants_input.classify(None), ("no", "empty"))
         self.assertEqual(self.calls, [])
+
+    # The wait lines are read in code first (the brief: the false green of 2026-11-30, replies
+    # ending "Waiting on the lead: ..."). Each case here decides with no request.
+    def no_call(self, message):
+        self.urlopen()
+        got = wants_input.classify(self.event(message))
+        self.assertEqual(self.calls, [], message)
+        return got
+
+    def test_a_waiting_on_you_list_is_yes_without_haiku(self):
+        for message in (
+                "Done.\n\n**Waiting on you:**\n- Approve the push in this window.",
+                "Done.\n\nWaiting on you:\n- Approve the push.",
+                "Done.\n\nWaiting on Hayden: the merge approval.",
+                "Done.\n\n**Waiting on you:** pick A or B.",
+                "## Push\n**Waiting on you:** approve the push.\n\nWaiting on the lead: the go."
+                "\n\n**Waiting on you:**\n- Approve the push.",
+                "Restored.\n\n**Waiting on you:**\n```\n! git restore x\n```"):
+            with self.subTest(message=message):
+                self.assertEqual(self.no_call(message), ("yes", "wait-you"))
+
+    def test_only_someone_elses_wait_is_no_without_haiku(self):
+        for message in (
+                "Queued.\n\nWaiting on the lead: the go-ahead for X.",
+                "Queued.\n\nWaiting on the lead: the go for X, then for Y.\n",
+                "Waiting on lane api-docs: its merge of #12.",
+                "Waiting on the lead:\n- the go for X\n- the go for Y\n",
+                "Waiting on the lead: A.\nWaiting on lane x: B.",
+                "Once the numbers are in, I'll bring you the choice.\n\n"
+                "Waiting on the lead: the exact GO text.",
+                "Queued.\r\n\r\nWaiting on the lead: the go.\r\n",
+                "Waiting on the lead:\r\n- the go for X\r\n",
+                "**Waiting on the lead:**\r\n\r\n- the go\r\n",
+                "Waiting on the lead (1307): the reinstall after #182.",
+                "Waiting on the hardening lane: its suite run.",
+                "Checked `a?b`.\n```\nfoo?\n```\nWaiting on the lead: the go.",
+                "**Waiting on the lead:** the merge slot for #658."):
+            with self.subTest(message=message):
+                self.assertEqual(self.no_call(message), ("no", "wait-other"))
+
+    def test_a_quoted_or_code_hayden_head_does_not_count(self):
+        for wrapped in ("> Waiting on you: approve.",
+                        "```\nWaiting on you: approve.\n```",
+                        "~~~\n**Waiting on you:**\n- approve\n~~~",
+                        "`Waiting on you:` is the line lanes end with.",
+                        "``Waiting on you:`` is the line lanes end with."):
+            with self.subTest(wrapped=wrapped):
+                self.assertEqual(
+                    self.no_call("Example:\n" + wrapped + "\n\nWaiting on the lead: the go."),
+                    ("no", "wait-other"))
+                self.token()
+                self.urlopen(reply("YES"))
+                self.assertEqual(wants_input.classify(self.event("Example:\n" + wrapped)),
+                                 ("yes", "haiku"))
+                self.assertEqual(len(self.calls), 1)
+
+    def test_an_unsure_wait_goes_to_haiku(self):
+        self.token()
+        for message in (
+                "Shall I push?",
+                "Waiting for your OK: the push.",
+                "Waiting on your call: A or B.",
+                "Waiting on the lead and you: the order.",
+                "Waiting on the lead: the go.\n\nShall I push meanwhile?",
+                "Waiting on the lead: the go.\n\n```\ncmd\n```",
+                "Waiting on the lead for the go.",
+                "Waiting on you\n",
+                "Waiting for Hayden's go: the push.",
+                # A who naming no party (review round 1): approval, a decision, nobody, the user.
+                "Committed.\n\nWaiting for approval: push glyph-wait to origin.",
+                "Waiting on a decision: A (rewrite) or B (patch).",
+                "Waiting on: your OK to push.",
+                "Waiting on the user: the merge.",
+                # An ask after the wait line or in its what.
+                "Waiting on the lead: the merge slot.\n\n- Can you approve X meanwhile?",
+                "Waiting on the lead:\n- the go for X\n- your OK on Y",
+                "Waiting on the lead: the slot.\n\n- deploy the fix meanwhile",
+                "Waiting on the lead: the go, then I bring you the push question.",
+                "Waiting on the lead: is the slot free?",
+                # A wait line a fence FENCE misses (indented under a list item) may hold.
+                "1. Add to CLAUDE.md:\n\n    ```\n    **Waiting on you:**\n    - approve\n"
+                "    ```\n\nWaiting on the lead: the go.",
+                # Review round 2: an ask word beside a party noun, a bulleted wait line, a
+                # bullet after a wait line that has its what.
+                "Committed.\n\nWaiting for approval to run the tests: pytest tests/setup",
+                "Waiting on merge approval: PR #193 is ready.",
+                "Waiting on a decision about the rebase: A or B.",
+                "Status:\n- Waiting on the lead: the merge slot.\n- Approve the push to origin.",
+                "Waiting on the lead: the slot.\n- Approve the push to origin.",
+                "## Waiting on the lead: the slot.",
+                "Waiting on the Sapphire lead and the WSL restart: the next session.",
+                # Review round 3: an ask under or between earlier wait lines; an activity noun
+                # for a step only Hayden does.
+                "Waiting on the lead:\n- the merge slot\n- whether you want the rebase first?"
+                "\n\nWaiting on job b87: the trial.",
+                "Waiting on the lead: the go.\n\nShall I push meanwhile?\n\n"
+                "Waiting on lane x: its rebase.",
+                "Waiting on the lead: the go.\n\nPush it once it lands.\n\n"
+                "Waiting on lane x: its rebase.",
+                "Waiting on the lead:\n- the go\n\n- reload tmux",
+                "Handoff written.\n\nWaiting on a new session: start it with /pass here.",
+                "Waiting on the manual tests: reload tmux with prefix+r and check the glyph.",
+                # Review round 4: wider parties (activities, processes, reviewers) are
+                # Haiku's, and so is a what of more than one sentence.
+                "Done.\n\nWaiting on the manual test run: reload tmux and check the glyph.",
+                "Waiting on the deploy workflow: approve the production environment.",
+                "Waiting on the lead: the go. Meanwhile approve the push in this window.",
+                "Pushed.\n\nWaiting on the reviewer: round 2.",
+                "Running.\n\n**Waiting on the run:** the suite, about 14 minutes.",
+                "Waiting for CI: run 4.",
+                "Waiting on job b87: the trial over 11 test dirs.",
+                "Waiting on the S1 Explore agent: its report.",
+                "Waiting on `lane trial` (buvwe0csh): the run.",
+                # Review round 5: a what opening with a word naming Hayden; prose after a
+                # code-span wait head; a "nothing" item with more words.
+                "Waiting on the lead: your OK to push.",
+                "Waiting on lane x: Hayden to approve the push.",
+                "Waiting on the lead: the merge slot.\n\n`Waiting on you` lists now paint "
+                "green: reload tmux with prefix+r and check a lane tab.",
+                "Done.\n\n**Waiting on you:** nothing right now.",
+                # Review round 6: a question before the wait line; a lane command as the who.
+                "Should I also drop the old flag?\n\nWaiting on the lead: the merge slot for #12.",
+                "Waiting on `lane trial`: the run, then reload tmux and check the glyph.",
+                "Waiting on lane trial: the run.",
+                # Review round 7: a parenthesis that isn't an id; a lane command.
+                "Waiting on the lead (run `./setup.sh` here first): the merge.",
+                "Waiting on the lead (then reload tmux and check the glyph): the merge.",
+                "Waiting on lane serve: the dev server on its port.",
+                "Done.\n\n**Waiting on you:** nothing.",
+                "Done.\n\nWaiting on you:\n- None"):
+            with self.subTest(message=message):
+                self.urlopen(reply("NO"))
+                self.assertEqual(wants_input.classify(self.event(message)), ("no", "haiku"))
+                self.assertEqual(len(self.calls), 1)
+
+    def test_a_failed_read_in_code_still_asks_haiku(self):
+        self.token()
+        self.urlopen(reply("YES"))
+        with mock.patch.object(wants_input, "code_verdict", side_effect=RuntimeError):
+            got = wants_input.classify(self.event("Waiting on the lead: the go."))
+        self.assertEqual(got, ("yes", "haiku"))
+        self.assertEqual(len(self.calls), 1)
+
+    def test_a_failed_import_of_the_parser_still_asks_haiku(self):
+        self.token()
+        self.urlopen(reply("NO"))
+        with mock.patch.dict(sys.modules, {"stop_check": None}):  # import raises ImportError
+            got = wants_input.classify(self.event("Waiting on the lead: the go."))
+        self.assertEqual(got, ("no", "haiku"))
+        self.assertEqual(len(self.calls), 1)
+
+    def test_the_script_decides_a_wait_list_with_no_token(self):
+        # Run as installed too: a symlink in another dir (~/.claude/hooks), where the parser's
+        # imports must still resolve beside the real file.
+        link = os.path.join(self.tmp.name, "wants_input.py")
+        os.symlink(os.path.join(HOOKS, "wants_input.py"), link)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
+        for script in (os.path.join(HOOKS, "wants_input.py"), link):
+            for message, want in (("Waiting on the lead: the go.", ["no", "wait-other"]),
+                                  ("**Waiting on you:**\n- push", ["yes", "wait-you"])):
+                p = subprocess.run([sys.executable, "-I", script],
+                                   input=json.dumps(self.event(message)), capture_output=True,
+                                   text=True, timeout=20, env=env, cwd=self.tmp.name)
+                self.assertEqual(p.stdout.split()[:2], want, p.stderr)
 
     def test_a_failed_call_is_an_error_with_its_reason(self):
         self.assertEqual(wants_input.classify(self.event("Shall I push?")),
@@ -208,7 +373,7 @@ class WantsInput(Base):
         self.assertTrue(ms.isdigit())
         p = subprocess.run([sys.executable, "-I", os.path.join(HOOKS, "wants_input.py")],
                            input="{garbage", capture_output=True, text=True, timeout=20, env=env)
-        self.assertEqual(p.stdout.split()[:2], ["no", "-"])
+        self.assertEqual(p.stdout.split()[:2], ["no", "empty"])
 
 
 if __name__ == "__main__":
