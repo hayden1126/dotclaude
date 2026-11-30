@@ -766,14 +766,15 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - All six lanes are parked (`lane ls`); no lane session runs. Two calls wait on Hayden:
-    reopen demo-av (`lane open demo-av`) before Nov 12 to finish PR 4 (#180; its record's Next:
-    full suite, reinstall on his OK, invideo test, fresh Shodo demo, ready and merge), or leave it
-    for after Nov 15; and reopen exam-prep for its round 2 retro after his 11-12 exam (its PR
-    waits for Nov 16 unless he extends the early-merge exception). The live demo-video and
-    demo-first-scope are main's copies until demo-av reinstalls. The model-routing `/interview`
-    stays paused (`~/scratch/model-router/VISION.md`); only Hayden resumes it. A
-    teammate's Claude Code kit (private) is ready and sent: see memory [[teammate-claude-kit]].
+  - 2026-11-30, handed off for a WSL restart (another repo's lead, on Hayden's go). After it:
+    `lane ls` bare, then `lane open macos-port` (next in merge order, #192; its suites on the
+    merge of 8a16acb were cut by the restart, so it reruns them, then pushes on Hayden's ok, and
+    goes ready after his Mac smoke test of `./setup.sh` from its branch). Parked: practices (next
+    after macos-port), stop-check (reopen 2026-12-06 for its live-data replay), demo-av (last).
+    Hayden's Mac connects to HAYPC over ssh; his Mac setup list (Homebrew, gh, nvm, clones,
+    hq install, secrets copied over port 2222) is in the lead's 2026-11-29 reply, untested at
+    step 8. The model-routing `/interview` stays paused (`~/scratch/model-router/VISION.md`).
+    A teammate's Claude Code kit (private): memory [[teammate-claude-kit]].
   0. Live lanes: `lane ls`; state in their records (2026-11-08: practices and demo-av kept open,
      verify-app parked until practices merges; unpark it then to merge main and rerun its trial; at that merge, after demo-av PR 4, resolve the `skills/` row in README and add `captions.mjs: "// "` to the RECORDERS dict in `tests/setup/test_license_notices.py`, per demo-av 2026-11-08). #178 merged and is installed from main; lanes hackathon,
      merge-record, env-names, license, mocks and speed closed 2026-11-07. Hayden's leftover asks from lane deny-rules
