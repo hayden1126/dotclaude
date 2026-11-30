@@ -4,7 +4,7 @@
   lane init [--root DIR] [--setup CMD] [--ports A-B] [--block N] [--cap N] [--locks A,B]
             [--autopass | --no-autopass] [--model M] [--effort E] [--trial-link P,Q]
             [--trial-locks A,B] [--heavy LOCK:PATTERNS ...] [--short-run SECS]
-            [--lock-tickets A,B]
+            [--lock-tickets A,B] [--shared-locks A[=N],B]
   lane new <id> [--branch B] [--reuse-branch] [--claim N ...] [--goal T] [--files T]
                [--overlaps T] [--done-when T] [--constraints T]
   lane adopt <path> [--id SLUG]
@@ -12,7 +12,7 @@
   lane open <id> [--focus] [--print] [--model M] [--effort E] [prompt]
   lane addr [--repo PATH] <id> | lane addr [--repo PATH] lead
   lane lead
-  lane lock <name> [--wait SECS] -- <cmd...>
+  lane lock <name> [--shared] [--wait SECS] -- <cmd...>
   lane serve [--port N] [--ready RE] [--timeout SECS] -- <cmd...> | lane serve --stop PORT
   lane port ls [<id>] | lane port who <port>
   lane trial [<id> ...] [--wait SECS] [--keep] [--link PATH ...] --run CMD [--run CMD ...]
@@ -148,7 +148,6 @@ STATUS = re.compile(r"[a-z][a-z_-]{0,19}")  # a session file's status word
 CTX_MARK = {"soft": "*", "wrap": "*", "hard": "!"}  # the board's CTX mark per auto-pass tier
 DEFAULT_CAP = 4
 LOCK_BUSY = 75  # EX_TEMPFAIL: `lane lock --wait` gave up on a held lock
-PROBE_GRACE = 0.05  # secs `lane lock` waits out a `lane ls` probe before it reports a holder
 HOLDER_CMD_MAX = 120  # chars of the wrapped command kept in a lock's holder line
 RECORD_READ = 1 << 20  # bytes of a lane's STATUS.md read by `ls` and `done`
 PR_LIMIT = 200  # PRs `ls` lists in its one gh call, newest first
@@ -179,6 +178,17 @@ TRIAL_LOCK = "suite"
 TRIAL_DIR = ".lane-trial"
 # env: the locks `lane` processes above this one hold, `<repo key>/<name>@<pid>:<start ticks>,...`
 LOCKS_HELD = "LANE_LOCKS_HELD"
+# env: which of LOCKS_HELD's entries are shared holds (`lane lock --shared`), in the same form.
+# A separate variable keeps LOCKS_HELD's form, which the heavy guard reads, as it was.
+LOCKS_SHARED = "LANE_LOCKS_SHARED"
+QUEUE_DIR = ".queue"  # under _locks: a dir per lock, its waiters' tickets and shared holders
+QUEUE_POLL = 0.05  # secs between a queued run's tries
+# secs a waiter's beat may stand still before the runs behind it pass it over: it is stopped
+# (Ctrl+Z), and would otherwise hold the whole queue
+QUEUE_IDLE = 30.0
+QUEUE_IDLE_ENV = "_LANE_TEST_QUEUE_IDLE"  # a test hook, not a user setting
+QUEUE_READ = 4096  # bytes of a ticket or holder file read
+BEAT_WIDTH = 12  # digits of a ticket's beat counter, rewritten in place each try
 OVERLAP_WAIT = 10  # secs each git call behind the board's overlap flag may take
 OVERLAP_SHOWN = 5  # files each overlap line under the board names
 # Every git behind the overlap flag: no transport at all, so not even a partial clone's lazy
@@ -411,6 +421,29 @@ def ticket_locks(cfg: dict) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+def shared_locks(cfg: dict) -> dict[str, int]:
+    """The config's shared-locks, "gate,quiet=2" -> {"gate": 0, "quiet": 2}: the locks `lane
+    lock --shared` may take, each with its cap on shared holders (0: no cap). Each must be one
+    of its locks: a lock another lane runs exclusively (a trial's `suite`, the install) is
+    never shared by accident, only by naming it here (Hayden, 2026-11-30)."""
+    locks = parse_locks(str(cfg.get("locks", "")))
+    out: dict[str, int] = {}
+    for item in [x.strip() for x in str(cfg.get("shared-locks", "")).split(",") if x.strip()]:
+        name, eq, cap = (x.strip() for x in item.partition("="))
+        parse_locks(name)
+        if eq and not (re.fullmatch(r"[0-9]{1,6}", cap) and int(cap) >= 1):
+            raise LaneError(f"shared-locks: {item!r} wants a cap of a whole number, at least 1 "
+                            f"(`{name}=2`), or no `=` for no cap")
+        if name in out:
+            raise LaneError(f"shared-locks names {name} twice")
+        if name not in locks:
+            raise LaneError(f"the lanes config's shared-locks names {name}, which its locks don't "
+                            f"({', '.join(locks) or 'none'}): add it with `lane init --locks "
+                            "<full,list>`, or drop it with `lane init --shared-locks <list>`")
+        out[name] = int(cap) if eq else 0
+    return out
+
+
 TICKET_TTL = 3600  # seconds a `lane go` ticket stays good unless --ttl says otherwise
 TICKET_TTL_MAX = 86400  # the longest --ttl: a ticket is for the next run, not a standing pass
 TICKET_ID = re.compile(r"[0-9a-f]{16}")
@@ -573,21 +606,52 @@ def holder_of(fd: int) -> str:
             or "an unknown holder (it has just taken the lock)")
 
 
-def lock_holder(repo: Repo, name: str) -> str | None:
-    """Who holds lock name, or None when it is free: a shared, non-blocking probe, let go at once."""
+class LockState(NamedTuple):
+    exclusive: str | None  # the exclusive holder's line, or None
+    shared: list[str]  # each shared holder's line
+    queue: list[tuple[str, str]]  # each waiter's mode ("ex" or "sh") and line, first first
+
+
+def lock_state(repo: Repo, name: str) -> LockState:
+    """Who holds lock name and who waits for it, read without touching either: the exclusive
+    holder by a shared, non-blocking probe of the lock file, let go at once, and the shared
+    holders and the queue from their files (queue_scan)."""
+    exclusive = None
+    # `ls` runs unsandboxed, and sandboxed commands can write _locks: no link (whose target's
+    # text would be printed), no FIFO (which would block), only a regular file.
     try:
-        fd = os.open(lock_path(repo, name), os.O_RDONLY | os.O_CLOEXEC)
-    except FileNotFoundError:
-        return None
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return holder_of(fd)
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        return None
-    finally:
+        fd = os.open(lock_path(repo, name),
+                     os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        fd = None
+    if fd is not None and not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
+        fd = None
+    if fd is not None:
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except BlockingIOError:
+                exclusive = holder_of(fd)
+        finally:
+            os.close(fd)
+    tickets, holders = queue_scan(queue_path(repo, name), prune=False)
+    return LockState(exclusive, [h["line"] for h in holders],
+                     [(t["mode"], t["line"]) for t in tickets])
+
+
+def lock_lines(repo: Repo, name: str, cap: int = 0) -> list[str]:
+    """The board's lines for lock name: its holders, then its queue in order."""
+    st = lock_state(repo, name)
+    out = [f"locks: {name} held by {st.exclusive}"] if st.exclusive else []
+    out += [f"locks: {name} shared by {line}" + (f" (cap {cap})" if cap else "")
+            for line in st.shared]
+    if st.queue:
+        out.append(f"locks: {name} queue: " + "; ".join(
+            f"{i}. {'shared' if mode == 'sh' else 'exclusive'} {line}"
+            for i, (mode, line) in enumerate(st.queue, 1)))
+    return out
 
 
 def sessions_in(live: list[dict], path: str) -> list[dict]:
@@ -1184,6 +1248,12 @@ def cmd_init(args) -> None:
         elif args.lock_tickets is not None:
             cfg["lock-tickets"] = ",".join(parse_locks(args.lock_tickets))
         ticket_locks(cfg)  # after --locks too: one that drops a ticketed lock is refused
+        if args.shared_locks == "":
+            cfg.pop("shared-locks", None)
+        elif args.shared_locks is not None:
+            cfg["shared-locks"] = args.shared_locks
+        if shared := shared_locks(cfg):  # after --locks too: one that drops a shared lock
+            cfg["shared-locks"] = ",".join(n + (f"={c}" if c else "") for n, c in shared.items())
         try:
             write_config(repo, cfg)
         except OSError as e:
@@ -2170,9 +2240,10 @@ def cmd_ls(args) -> int | None:
         print_board(rows)
     else:
         say("no lanes (`lane new <id>` makes one)")
+    caps = shared_locks(repo.config())
     for name in parse_locks(repo.config().get("locks", "")):
-        if (holder := lock_holder(repo, name)) is not None:
-            say(f"locks: {name} held by {holder}")
+        for line in lock_lines(repo, name, caps.get(name, 0)):
+            say(line)
     for t in outstanding_tickets(repo):
         say(f"tickets: lock {t['lock']} for lane {t['lane']}, unspent, until "
             f"{ticket_clock(t['expires'])}")
@@ -2747,36 +2818,265 @@ def holder_line(repo: Repo, command: list[str]) -> str:
     return f"{who} since {now_iso()}: {cmd}"
 
 
-def try_lock(fd: int) -> bool:
+def queue_path(repo: Repo, name: str) -> str:
+    """Lock name's queue dir. Lock names start with a letter or digit, so `.queue` is none."""
+    return os.path.join(repo.lanes_dir, lanelib.LOCKS, QUEUE_DIR, name)
+
+
+def queue_idle() -> float:
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return float(os.environ.get(QUEUE_IDLE_ENV) or QUEUE_IDLE)
+    except ValueError:
+        return QUEUE_IDLE
+
+
+def try_lock(fd: int) -> bool:
+    """An exclusive flock on fd, without waiting: True once held."""
+    return try_flock(fd, fcntl.LOCK_EX)
+
+
+def try_flock(fd: int, how: int) -> bool:
+    try:
+        fcntl.flock(fd, how | fcntl.LOCK_NB)
         return True
     except BlockingIOError:
         return False
 
 
-def take_lock(fd: int, name: str, wait: float | None) -> bool:
-    """flock fd, saying who holds it while it waits; False when --wait ran out."""
-    deadline = None if wait is None else time.monotonic() + wait
-    # `lane ls` probes a lock by taking LOCK_SH for an instant (lock_holder). One retry after a
-    # short pause keeps a single probe from reading as a holder (a false "waiting", or a
-    # `--wait 0` that gives up on a free lock); two probes PROBE_GRACE apart still can.
-    if try_lock(fd):
+def queue_scan(qdir: str, prune: bool) -> tuple[list[dict], list[dict]]:
+    """The live tickets (oldest first) and shared holders in queue dir qdir. Each file's owner
+    holds LOCK_EX on it for its life, so a file whose lock can be taken has lost its owner (the
+    kernel lets go when a process dies, however it dies): no pid, which each sandbox's namespace
+    hides. With prune (only under the queue's mutex) such a file is removed, with the temp files
+    a waiter writes before it renames one into place; without it, it is only left out."""
+    tickets, holders = [], []
+    try:
+        names = os.listdir(qdir)
+    except (FileNotFoundError, NotADirectoryError):
+        return [], []
+    for entry in names:
+        kind = entry[:2]
+        if kind not in ("t-", "h-") and not entry.startswith(".tmp-"):
+            continue
+        path = os.path.join(qdir, entry)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            continue
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                continue
+            if try_flock(fd, fcntl.LOCK_EX):  # its owner is gone
+                if prune:
+                    with contextlib.suppress(OSError):
+                        os.unlink(path)
+                continue
+            if kind == "h-":
+                text = os.pread(fd, QUEUE_READ, 0).decode(errors="replace").strip()
+                holders.append({"name": entry, "line": text or "an unknown holder"})
+            elif kind == "t-":
+                parts = entry.split("-")  # t-<seq>-<ex|sh>-<token>
+                if len(parts) != 4 or not parts[1].isdigit() or parts[2] not in ("ex", "sh"):
+                    continue
+                beat, _, line = os.pread(fd, QUEUE_READ, 0).decode(errors="replace") \
+                    .partition("\n")
+                tickets.append({"name": entry, "seq": int(parts[1]), "mode": parts[2],
+                                "beat": beat, "line": line.strip() or "an unknown waiter"})
+        finally:
+            os.close(fd)
+    tickets.sort(key=lambda t: t["seq"])
+    return tickets, holders
+
+
+def queue_file(qdir: str, name: str, text: str) -> tuple[str, int]:
+    """Write qdir/name holding text, with this process's LOCK_EX on it for as long as the fd
+    stays open: written under a temp name, locked, then renamed into place, so no reader ever
+    finds a queue file its owner doesn't hold yet."""
+    tmp = os.path.join(qdir, f".tmp-{secrets.token_hex(8)}")
+    fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # a new file: never held by another
+        os.pwrite(fd, text.encode(), 0)
+        path = os.path.join(qdir, name)
+        os.rename(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        os.close(fd)
+        raise
+    return path, fd
+
+
+class LockQueue:
+    """`lane lock`'s first-come, first-served queue for one lock (docs/lanes.md, "Lock queue
+    and shared holds"). The flock on the lock file still decides who runs, LOCK_EX for an
+    exclusive run and LOCK_SH for a shared one, so a bug here can only delay or reorder runs,
+    never let two exclusive runs in; and a `lane` from before the queue still excludes.
+
+    A waiter writes a ticket `t-<seq>-<ex|sh>-<token>` in the lock's queue dir and holds it
+    until it runs. An exclusive ticket tries the lock only once it is the oldest, and stays at
+    the head while the lock is held, which keeps shared runs behind it out (so a stream of
+    shared runs can't starve it). A shared ticket tries once every ticket ahead is shared and
+    the shared holders, one `h-<token>` file each, number fewer than the lock's cap. Every
+    admission runs under the queue's `.mutex`, held only for non-blocking steps.
+
+    A waiter bumps its ticket's beat at each try; one whose beat stands still for QUEUE_IDLE
+    (stopped with Ctrl+Z) is passed over by the runs behind it, and keeps its place."""
+
+    def __init__(self, repo: Repo, name: str, shared: bool, cap: int):
+        self.name, self.shared, self.cap = name, shared, cap
+        self.dir = queue_path(repo, name)
+        self.path = lock_path(repo, name)
+        self.fd: int | None = None
+        self.ticket: tuple[str, int] | None = None
+        self.holder: tuple[str, int] | None = None
+        self.seq = 0
+        self.beats = 0
+        self.seen: dict[str, tuple[str, float]] = {}  # ticket -> (beat, when it last moved)
+        self.idle = queue_idle()
+
+    @contextlib.contextmanager
+    def mutex(self):
+        fd = os.open(os.path.join(self.dir, ".mutex"),
+                     os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)  # lets go of the flock
+
+    def enqueue(self, line: str) -> None:
+        os.makedirs(self.dir, exist_ok=True)
+        with self.mutex():
+            tickets, _ = queue_scan(self.dir, prune=True)
+            self.seq = max((t["seq"] for t in tickets), default=0) + 1
+            mode = "sh" if self.shared else "ex"
+            self.ticket = queue_file(self.dir, f"t-{self.seq:012d}-{mode}-{secrets.token_hex(8)}",
+                                     f"{0:0{BEAT_WIDTH}d}\n{line}\n")
+
+    def beat(self) -> None:
+        self.beats = (self.beats + 1) % 10 ** BEAT_WIDTH
+        os.pwrite(self.ticket[1], f"{self.beats:0{BEAT_WIDTH}d}".encode(), 0)
+
+    def stalled(self, t: dict, now: float) -> bool:
+        """Whether ticket t's beat has stood still for self.idle, by this waiter's own clock."""
+        last = self.seen.get(t["name"])
+        if last is None or last[0] != t["beat"]:
+            self.seen[t["name"]] = (t["beat"], now)
+            return False
+        return now - last[1] > self.idle
+
+    def ahead(self) -> tuple[list[dict], list[dict]]:
+        """The live, unstalled tickets ahead of this one, and the shared holders."""
+        tickets, holders = queue_scan(self.dir, prune=True)
+        now = time.monotonic()
+        return [t for t in tickets if t["seq"] < self.seq and not self.stalled(t, now)], holders
+
+    def open(self) -> int:
+        """Open the lock file (made if missing), never through a link."""
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o644)
+        return self.fd
+
+    def close(self) -> None:
+        if self.fd is not None:
+            fd, self.fd = self.fd, None
+            os.close(fd)
+
+    def current(self) -> bool:
+        """Whether the open lock file is still the one at its path. One removed while this run
+        waited is locked by nobody else, who all open the new file: reopen, or two would hold."""
+        try:
+            here = os.stat(self.path, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        held = os.fstat(self.fd)
+        return (held.st_dev, held.st_ino) == (here.st_dev, here.st_ino)
+
+    def try_admit(self, line: str) -> bool:
+        """One try: True once this run holds the lock file's flock, its ticket gone."""
+        self.beat()
+        with self.mutex():
+            ahead, holders = self.ahead()
+            if self.shared:
+                if any(t["mode"] == "ex" for t in ahead) \
+                        or (self.cap and len(holders) >= self.cap) \
+                        or not try_flock(self.fd, fcntl.LOCK_SH):
+                    return False
+            elif ahead or not try_flock(self.fd, fcntl.LOCK_EX):
+                return False
+            if not self.current():
+                self.close()  # lets go of the stale file's flock
+                self.open()
+                return False
+            if self.shared:
+                try:
+                    self.holder = queue_file(self.dir, f"h-{secrets.token_hex(8)}", line + "\n")
+                except BaseException:
+                    fcntl.flock(self.fd, fcntl.LOCK_UN)
+                    raise
+            self.leave()
         return True
-    time.sleep(PROBE_GRACE)
-    if try_lock(fd):
-        return True
-    if wait != 0:
-        warn(f"waiting for lock {name}: held by {holder_of(fd)}")
-    if deadline is None:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        return True
-    while time.monotonic() < deadline:
-        time.sleep(0.05)
-        if try_lock(fd):
-            return True
-    warn(f"gave up on lock {name} after {wait:g}s: held by {holder_of(fd)}")
-    return False
+
+    def blocker(self) -> str:
+        """Who this run waits for, for its waiting and give-up lines."""
+        text = os.pread(self.fd, QUEUE_READ, 0).decode(errors="replace").strip()
+        tickets, holders = queue_scan(self.dir, prune=False)
+        if text:
+            who = f"held by {text}"
+        elif holders:
+            who = "held shared by " + "; ".join(h["line"] for h in holders)
+        else:
+            who = None
+        n = sum(t["seq"] < self.seq for t in tickets)
+        queued = f"{n} run{'s' if n != 1 else ''} queued ahead" if n else None
+        return ", ".join(filter(None, [who, queued])) \
+            or "held by an unknown holder (it has just taken the lock)"
+
+    def take(self, wait: float | None, line: str) -> bool:
+        """Queue, then try every QUEUE_POLL until admitted (True) or wait runs out (False). A
+        wait of 0 tries twice, QUEUE_POLL apart: one `lane ls` probe (lock_state) never reads as
+        a holder. The ticket is the caller's to drop (leave), however this ends."""
+        deadline = None if wait is None else time.monotonic() + wait
+        self.enqueue(line)
+        tries = 0
+        while True:
+            if self.try_admit(line):
+                return True
+            tries += 1
+            if deadline is not None and tries >= 2 and time.monotonic() >= deadline:
+                warn(f"gave up on lock {self.name} after {wait:g}s: {self.blocker()}")
+                return False
+            if tries == 2 and wait != 0:
+                warn(f"waiting for lock {self.name}: {self.blocker()}")
+            time.sleep(QUEUE_POLL)
+
+    def leave(self) -> None:
+        """Drop the ticket: admitted, given up, or interrupted."""
+        if self.ticket:
+            path, fd = self.ticket
+            self.ticket = None
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+            os.close(fd)
+
+    def release(self) -> None:
+        """The hold's end, and the lock file's close. A shared holder's file goes, under the
+        mutex, before its flock does, so a run that counts holders never counts one that has
+        let go, nor misses one that hasn't."""
+        try:
+            if self.holder:
+                path, fd = self.holder
+                self.holder = None
+                try:
+                    with self.mutex():
+                        with contextlib.suppress(OSError):
+                            os.unlink(path)
+                        fcntl.flock(self.fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(fd)
+        finally:
+            self.close()
 
 
 def tee(stream, on_line) -> None:
@@ -2860,50 +3160,93 @@ def die_of(sig: int) -> int:
     return 128 + sig
 
 
-def held_by_caller(repo: Repo, name: str) -> bool:
-    """Whether a `lane` process above this one holds lock name of this repo: a LOCKS_HELD entry
-    `<repo key>/<name>@<pid>:<start ticks>` whose process, pid and start alike, is an ancestor.
-    A process the hold leaves running (a `&` job, a daemon) inherits the variable, but once the
+def held_mode(repo: Repo, name: str) -> str | None:
+    """How a `lane` process above this one holds lock name of this repo: "ex", "sh" or None. A
+    hold is a LOCKS_HELD entry `<repo key>/<name>@<pid>:<start ticks>` whose process, pid and
+    start alike, is an ancestor, and a shared one when LOCKS_SHARED names the same entry. A
+    process the hold leaves running (a `&` job, a daemon) inherits the variables, but once the
     holder exits it is reparented, so it takes the lock as anyone does."""
-    want, holders = f"{repo.key}/{name}@", set()
+    want, holders = f"{repo.key}/{name}@", {}
+    shared = set(os.environ.get(LOCKS_SHARED, "").split(","))
     for entry in os.environ.get(LOCKS_HELD, "").split(","):
         pid, _, start = entry.removeprefix(want).partition(":")
         if entry.startswith(want) and pid.isdigit() and start.isdigit():
-            holders.add((int(pid), int(start)))
-    return bool(holders) and any(a in holders for a in lanelib.ancestry(os.getpid()))
+            key = (int(pid), int(start))
+            holders[key] = holders.get(key, True) and entry in shared
+    modes = [holders[a] for a in lanelib.ancestry(os.getpid()) if a in holders] \
+        if holders else []
+    if not modes:
+        return None
+    return "sh" if all(modes) else "ex"
+
+
+def held_by_caller(repo: Repo, name: str) -> bool:
+    """Whether a `lane` process above this one holds lock name of this repo (held_mode)."""
+    return held_mode(repo, name) is not None
+
+
+def push_env(var: str, entry: str) -> str | None:
+    """Add entry to the comma list in env var; the old value, for pop_env."""
+    before = os.environ.get(var)
+    os.environ[var] = ",".join(filter(None, [before, entry]))
+    return before
+
+
+def pop_env(var: str, before: str | None) -> None:
+    if before is None:
+        os.environ.pop(var, None)
+    else:
+        os.environ[var] = before
 
 
 @contextlib.contextmanager
 def held_lock(repo: Repo, name: str, wait: float | None, command: list[str],
-              defer: list | None = None):
+              defer: list | None = None, shared: bool = False):
     """Hold lock name, one of the config's locks, with its holder line naming command, for the
     body of a `with`: yields True once held, False when wait ran out (nothing held). The holder
     line is cleared and the lock let go however the body ends. `lock` and `trial` both run under
-    it; a Ctrl-C while waiting comes out as KeyboardInterrupt.
+    it; a Ctrl-C while waiting comes out as KeyboardInterrupt. Runs take it in arrival order
+    (LockQueue); shared, beside other shared runs, when the config's shared-locks names it.
 
     Re-entrant for descendants: the body runs with the lock, and this process, named in
-    LOCKS_HELD, so a command it starts that takes the same lock (a `--run` of `lane trial` that
-    wraps a suite in `lane lock suite`) runs under this hold instead of waiting on it forever,
-    while this process is its ancestor (held_by_caller). The locks are cooperative and their
-    commands sandboxed, so that proves enough."""
-    names = parse_locks(repo.config().get("locks", ""))
+    LOCKS_HELD (and LOCKS_SHARED for a shared hold), so a command it starts that takes the same
+    lock (a `--run` of `lane trial` that wraps a suite in `lane lock suite`) runs under this hold
+    instead of waiting on it forever, while this process is its ancestor (held_mode). An
+    exclusive take under a shared hold is refused: it would wait on itself. The locks are
+    cooperative and their commands sandboxed, so that proves enough."""
+    cfg = repo.config()
+    names = parse_locks(cfg.get("locks", ""))
     if name not in names:
         raise LaneError(f"no lock {name!r} in the lanes config (locks:"
                         f"{', '.join(names) or 'none'}): add it with `lane init --locks "
                         "<full,list>` (it replaces the list); an unlisted name would split the "
                         "mutual exclusion")
-    if held_by_caller(repo, name):  # a re-entrant hold neither needs nor spends a ticket
+    caps = shared_locks(cfg)
+    if shared and name not in caps:
+        raise LaneError(f"lock {name} can't be taken --shared: the lanes config's shared-locks "
+                        f"({', '.join(caps) or 'none'}) doesn't name it. `lane init "
+                        "--shared-locks <list>` names the locks whose runs may share them")
+    mode = held_mode(repo, name)
+    if mode == "sh" and not shared:
+        raise LaneError(f"lock {name} is held shared by a command this one runs under: an "
+                        "exclusive take would wait on itself. Run it outside that hold, or take "
+                        "this one --shared")
+    if mode:  # a re-entrant hold neither needs nor spends a ticket
         warn(f"lock {name} is held by a command this one runs under: running under its hold")
         yield True
         return
     ticket = ticket_needed(repo, name)
-    path = lock_path(repo, name)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    queue = LockQueue(repo, name, shared, caps.get(name, 0))
     # O_CLOEXEC, and Popen's close_fds: the command and anything it backgrounds never inherit the
-    # lock, so it ends with this process.
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+    # lock, nor a queue file, so they end with this process.
+    queue.open()
     try:
-        if not take_lock(fd, name, wait):
+        line = holder_line(repo, command)
+        try:
+            got = queue.take(wait, line)
+        finally:
+            queue.leave()
+        if not got:
             yield False
             return
         if ticket is not None:
@@ -2911,24 +3254,25 @@ def held_lock(repo: Repo, name: str, wait: float | None, command: list[str],
                 spend_tickets(repo, [ticket], command)
             else:  # the caller spends it once it holds all its locks (`trial`)
                 defer.append(ticket)
-        before = os.environ.get(LOCKS_HELD)
+        me = os.getpid()
+        entry = f"{repo.key}/{name}@{me}:{lanelib.proc_start(me) or 0}"
+        held_before = push_env(LOCKS_HELD, entry)
+        shared_before = push_env(LOCKS_SHARED, entry) if shared else None
         try:
-            os.ftruncate(fd, 0)
-            os.pwrite(fd, (holder_line(repo, command) + "\n").encode(), 0)
-            me = os.getpid()
-            os.environ[LOCKS_HELD] = ",".join(filter(None, [
-                before, f"{repo.key}/{name}@{me}:{lanelib.proc_start(me) or 0}"]))
+            if not shared:  # a shared holder's line is its own file's (LockQueue)
+                os.ftruncate(queue.fd, 0)
+                os.pwrite(queue.fd, (line + "\n").encode(), 0)
             yield True
         finally:
-            if before is None:
-                os.environ.pop(LOCKS_HELD, None)
+            pop_env(LOCKS_HELD, held_before)
+            if shared:
+                pop_env(LOCKS_SHARED, shared_before)
             else:
-                os.environ[LOCKS_HELD] = before
-            # Cleared while still held: a waiter that reads between the next holder's acquire and
-            # its write sees "an unknown holder", never this run.
-            os.ftruncate(fd, 0)
+                # Cleared while still held: a waiter that reads between the next holder's
+                # acquire and its write sees "an unknown holder", never this run.
+                os.ftruncate(queue.fd, 0)
     finally:
-        os.close(fd)
+        queue.release()
 
 
 
@@ -3004,7 +3348,7 @@ def issue_ticket(repo: Repo, lane: dict, name: str, ttl: float) -> dict:
 def cmd_lock(args) -> int:
     repo = lanes_repo()
     try:
-        with held_lock(repo, args.name, args.wait, args.command) as held:
+        with held_lock(repo, args.name, args.wait, args.command, shared=args.shared) as held:
             return run_child(args.command) if held else LOCK_BUSY
     except KeyboardInterrupt:  # a Ctrl-C while waiting, or before or after the command runs
         return -signal.SIGINT
@@ -4325,6 +4669,11 @@ def cmd_trial(args) -> int:
                         "another trial's suite, or `lane lock suite`): an outer trial's live tree "
                         "would look like a leftover to clear. Run it on its own")
     extra = trial_locks(repo.config())  # refused now, never after a wait for one before it
+    for name in extra:  # held_lock would refuse it, but only after the locks before it
+        if held_mode(repo, name) == "sh":
+            raise LaneError(f"a trial takes lock {name} exclusively, and a command it runs "
+                            "under holds it shared: an exclusive take would wait on itself. Run "
+                            "it outside that hold")
     for name in [*extra, TRIAL_LOCK]:  # each ticket too, before the first lock's wait
         if not held_by_caller(repo, name):
             ticket_needed(repo, name)
@@ -6071,9 +6420,16 @@ def park_gates(repo: Repo, lane: dict, path: str, here: list[dict]) -> None:
                         f"from the lane's own session, then rerun `lane park {lane_id}`")
     names = parse_locks(repo.config().get("locks", ""))
     for name in dict.fromkeys([*names, TRIAL_LOCK]):
-        if (holder := lock_holder(repo, name)) is not None and holder.startswith(f"{lane_id} since "):
-            raise LaneError(shown(f"lane {lane_id} holds the {name} lock ({holder}): let it "
-                                  f"finish, then rerun `lane park {lane_id}`"))
+        st = lock_state(repo, name)
+        mine = f"{lane_id} since "
+        for holder in filter(None, [st.exclusive, *st.shared]):
+            if holder.startswith(mine):
+                raise LaneError(shown(f"lane {lane_id} holds the {name} lock ({holder}): let "
+                                      f"it finish, then rerun `lane park {lane_id}`"))
+        for _, waiter in st.queue:  # a queued run is one Hayden expects to run
+            if waiter.startswith(mine):
+                raise LaneError(shown(f"lane {lane_id} is queued for the {name} lock ({waiter}):"
+                                      f" let it run, or stop it, then rerun `lane park {lane_id}`"))
     try:
         into = install_state().links_into(path)
     except Exception as e:
@@ -7524,6 +7880,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--lock-tickets", dest="lock_tickets", metavar="A,B",
                    help="comma-separated locks (from --locks) a lane takes only with a one-use "
                         "ticket from the lead (`lane go`) ('' for none)")
+    p.add_argument("--shared-locks", dest="shared_locks", metavar="A[=N],B",
+                   help="comma-separated locks (from --locks) `lane lock --shared` may take, "
+                        "each with an optional cap on shared holders, e.g. quiet=2 ('' for none)")
     p.add_argument("--short-run", dest="short_run", type=int, metavar="SECS",
                    help="let a heavy run of named files pass under `timeout SECS` or less "
                         "(0 for never)")
@@ -7570,8 +7929,12 @@ def parser() -> argparse.ArgumentParser:
                    help="refuse unless that session holds this id (the lane-identity hook's "
                         "relink passes the id it proved)")
     p = sub.add_parser("lock", help="run a command under a named lock (`lane lock <name> -- <cmd>`)",
-                       usage="lane lock <name> [--wait SECS] -- <cmd...>")
+                       usage="lane lock <name> [--shared] [--wait SECS] -- <cmd...>")
     p.add_argument("name")
+    p.add_argument("--shared", action="store_true",
+                   help="hold it beside other --shared runs (a lock of the config's "
+                        "shared-locks, up to its cap); an exclusive run waits for them all, and "
+                        "shared runs that come after it wait for it")
     p.add_argument("--wait", type=float, metavar="SECS",
                    help=f"give up after SECS, exit {LOCK_BUSY} (default: wait as long as it "
                         f"takes); the command's own {LOCK_BUSY} looks the same, but only a "
@@ -7693,7 +8056,8 @@ def main(argv=None) -> int:
         ap.error("unrecognized arguments: " + " ".join(extra))
     if args.cmd == "lock":
         if not command:
-            ap.error("lane lock <name> [--wait SECS] -- <cmd...>: no command after --")
+            ap.error("lane lock <name> [--shared] [--wait SECS] -- <cmd...>: no command "
+                     "after --")
         args.command = command
     if args.cmd == "serve":
         args.command = command
