@@ -120,6 +120,35 @@ class Start(DarwinCase):
                 self.assertIsNone(self.mod.proc_start(pid))
 
 
+class SameWaiter(DarwinCase):
+    """cancel signals only the waiter its lock names: a start read now that equals the one
+    written. A waiter that couldn't read its own start wrote "None"; that must never match."""
+
+    def test_the_written_start_matches(self):
+        self.assertTrue(self.mod.same_waiter(ME, str(START + 3)))
+
+    def test_none_beside_none_never_matches(self):
+        self.fake.unread.add(ME)
+        with mock.patch.object(self.mod, "is_pass_respawn", return_value=True):
+            self.assertFalse(self.mod.same_waiter(ME, "None"))
+            self.assertFalse(self.mod.same_waiter(None, "None"))
+
+
+class SameWaiter(DarwinCase):
+    """cancel signals only the waiter its lock names: a start read now that equals the one
+    written. A waiter that couldn't read its own start wrote "None"; that must never match."""
+
+    def test_the_written_start_matches(self):
+        with mock.patch.object(self.mod, "is_pass_respawn", return_value=True):
+            self.assertTrue(self.mod.same_waiter(ME, str(START + 3)))
+
+    def test_none_beside_none_never_matches(self):
+        self.fake.unread.add(ME)
+        with mock.patch.object(self.mod, "is_pass_respawn", return_value=True):
+            self.assertFalse(self.mod.same_waiter(ME, "None"))
+            self.assertFalse(self.mod.same_waiter(None, "None"))
+
+
 class Foreground(DarwinCase):
     def test_in_front_on_the_panes_terminal(self):
         self.assertTrue(self.mod.foreground(CLAUDE, TTY))

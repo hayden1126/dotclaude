@@ -2646,6 +2646,15 @@ def list_tasks() -> int:
     return 0
 
 
+def same_waiter(pid: int | None, start: str | None) -> bool:
+    """Whether pid is the waiter the pending lock names: a live pass-respawn whose start, read
+    now, is the one written beside it. A start that can't be read (None, written by a waiter
+    whose own start macOS couldn't read, or read now) never matches, so "None" beside "None"
+    can't let cancel signal an unchecked pid."""
+    live = proc_start(pid) if pid is not None else None
+    return live is not None and str(live) == start and is_pass_respawn(pid)
+
+
 def cancel() -> int:
     """End this session's pending waiter: SIGTERM to the pid in its lock, once that pid is a
     live pass-respawn with the start time written beside it (a reused pid is not), then wait
@@ -2680,12 +2689,12 @@ def cancel() -> int:
             fields = lock_fields(fd)
             pid = int(fields[0]) if fields and fields[0].isdigit() else None
             start = fields[1] if len(fields) > 1 else None
-            if pid is not None and str(proc_start(pid)) == start and is_pass_respawn(pid):
+            if same_waiter(pid, start):
                 break
             if wait_free(fd, tries=1):
                 return ended(fd, sid, pane, pid, signalled=False)
             time.sleep(0.1)
-        if pid is None or str(proc_start(pid)) != start or not is_pass_respawn(pid):
+        if not same_waiter(pid, start):
             # It may have acted (or dropped) and exited since the read: a freed lock holds
             # its last word.
             if wait_free(fd, tries=1):
