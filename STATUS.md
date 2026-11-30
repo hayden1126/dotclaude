@@ -103,7 +103,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     PATH wrappers refuse an unlocked heavy run in a lane session, and one-use lock tickets, opt-in
     per repo with `lane init --lock-tickets`), installed from main; its scoped `systemd-run` test
     skips on HAYPC, which has no systemd user manager. Next in merge order: lane macos-port's PR 1
-    (#192; Hayden, 2026-11-30, ahead of practices, which hadn't started), then practices' next turn (with the start-note fix), then
+    (#192; Hayden, 2026-11-30, ahead of practices, which hadn't started), then lane lock-queue
+    (Hayden, 2026-11-30: "Open now, merge after macos-port PR 1"), then practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
     as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
@@ -448,6 +449,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     options; breaks legit overwrites), or a planning rule to check a new file's path is free. Not
     picked yet; a lane after Nov 16, Hayden's call. Picked 2026-11-19 (Hayden): a lane after
     stop-check, the guard as above.
+  - **`lane lock` has no queue and no shared mode** (another repo's lead, 2026-11-30, on Hayden's
+    "ask dotclaude now"): one exclusive quiet lock serves 13 lanes in two repos there, and every
+    run, timed or not, waits on a lead go-ahead (about 15 since 17:00Z that day). #193's tickets
+    don't help, since the lead issues each one. Fix to design: a first-come-first-served queue in
+    `lane lock` (flock waiters wake in any order), `--shared` for untimed runs, with an exclusive
+    taker queued ahead blocking later shared ones so it can't starve, and counted slots (`suite`
+    with N) built but off. `lane ls` must show shared holders: its brief LOCK_SH probe reads a
+    lock held only shared as free. Lane lock-queue, opened 2026-11-30, after macos-port PR 1.
   - **Lane sessions run heavy work without the lock their repo requires** (another repo's lead,
     2026-11-23, approved there by Hayden): that repo's rule is that full suites, typecheck, build,
     lint and browser runs go under `lane lock quiet`, and two lanes ran them unlocked beside other
