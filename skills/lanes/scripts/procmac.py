@@ -2,8 +2,8 @@
 
 macOS has no /proc, so lanelib's readers would see no process at all there and `lane done`
 would fail open. This module reads the same facts from the kernel: the pid list, each pid's
-comm, state, parent, start and terminal, its cwd, argv and environment, its open files and its listening
-TCP sockets, and the boot's id and time. Stdlib only. It runs only under Python 3.12+ on macOS
+comm, state, parent, start and terminal, its cwd, argv and environment, its open files and its
+listening TCP sockets, and the boot's id and time. Stdlib only. It runs only under Python 3.12+ on macOS
 (lane's re-launch picks Homebrew's python there) and imports cleanly anywhere: the library is
 loaded on the first call, never at import.
 

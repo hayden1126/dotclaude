@@ -110,11 +110,12 @@ the tab and the fix (for `busy`, the stop record's tasks, the first two named wi
 description and id and the rest counted: 'monitor "deploy events" (b0fzd27l4) running ... Stop
 it (/tasks, or ask Claude to TaskStop it), or /pass compact keeps it'; pass.log names every one
 whole) on the status line of every client attached to the pane's session,
-held until a key press (`display-message -d 0 -c <client>`), plus the Windows toast notify.sh
-sends (toast_command; best-effort), which obeys the device-wide mute as notify.sh's does, read
-as it goes out (toast): skipped while toasts are muted, sent with -Silent (no chime) while only
-the sound is; the held line shows either way. The drops Hayden caused keep the brief status-line
-message (QUIET): `cancelled`, `resumed` and `gone` (his own /clear or exit). A quiet `resumed`
+held until a key press (`display-message -d 0 -c <client>`), plus the toast notify.sh sends
+(Windows', or Notification Center's on macOS; toast_command; best-effort), which obeys the
+device-wide mute as notify.sh's does, read as it goes out (toast): skipped while toasts are
+muted, sent with -Silent (no chime) while only the sound is; the held line shows either way.
+The drops Hayden caused keep the brief status-line message (QUIET): `cancelled`, `resumed` and
+`gone` (his own /clear or exit). A quiet `resumed`
 is a prompt or a new turn after the call (his prompt, which SKILL.md offers as a way to cancel,
 a queued prompt, a task notice or an agent's message) or a status change after the turn, and
 its line names which. A `resumed` for a transcript it couldn't read is loud: Hayden didn't
@@ -200,17 +201,20 @@ the sandbox can write (docs/lanes.md S3). Every input, and why each is safe:
     PYTHONSTARTUP and the like (the call's environment) and the user site dir out, and puts
     neither the script's dir nor the cwd on sys.path; both scripts add lanelib's dir themselves.
   - This script (as invoked, which may be setup.sh's link, and its target), the handoff-check
-    it runs and the lanelib it imports must sit outside the sandbox-writable dirs, as found
-    and through their links; otherwise it refuses. Those dirs are the checkout, the main
-    checkout, the session's launch dir (its session file's cwd), /tmp, $TMPDIR, and every
+    it runs and the lanelib it imports (and on macOS skills/lanes/scripts/procmac.py, which
+    it imports beside lanelib to read processes) must sit outside the sandbox-writable dirs,
+    as found and through their links; otherwise it refuses. Those dirs are the checkout, the
+    main checkout, the session's launch dir (its session file's cwd), /tmp, $TMPDIR, and every
     settings file's sandbox.filesystem.allowWrite and permissions.additionalDirectories: the
     user's (~/.claude/settings.json), managed (/etc/claude-code/managed-settings.json and
-    managed-settings.d/*.json) and the project's (.claude/settings.json and
-    .claude/settings.local.json at the top level and at the launch dir). A
+    managed-settings.d/*.json; /Library/Application Support/ClaudeCode on macOS) and the
+    project's (.claude/settings.json and .claude/settings.local.json at the top level and at
+    the launch dir). A
     sandbox.filesystem.denyWrite entry from the user or managed tier carves its path back
     out (the user tier denies ~/dotclaude/skills, where this script lives); the project
     tier's is ignored, as a project file could forge it. The session's own launch flags count
-    too, read from its claude's command line (/proc/<pid>/cmdline, the kernel's): every
+    too, read from its claude's command line (/proc/<pid>/cmdline, the kernel's; on macOS
+    sysctl KERN_PROCARGS2 through procmac, and a read it can't make refuses the pass): every
     --add-dir value and each --settings file's (or inline JSON's) allowWrite and
     additionalDirectories. A --settings file the sandbox can write refuses the pass, before
     git or tmux runs (against the early roots, and again once the checkout is known): it may
@@ -282,7 +286,15 @@ the sandbox can write (docs/lanes.md S3). Every input, and why each is safe:
     (shown_literally), so tmux shows it rather than expanding strftime or a format. --tasks
     prints the same text to the caller and changes nothing.
   - tmux's answers come from the tmux server, and /proc (the session's claude, its ancestors
-    and its start time) is the kernel's.
+    and its start time) is the kernel's. On macOS the same facts come from libproc and sysctl
+    through procmac; what it can't read (Unavailable) is never "gone" or "none": the claude
+    isn't found or isn't in front, and the pass is refused or dropped. A macOS session file
+    writes procStart as a UTC ctime string, matched against libproc's start
+    (procmac.procstart_matches).
+  - On macOS the toast is Notification Center through /usr/bin/osascript (toast_command,
+    osascript_argv; checked like tmux), as hooks/notify.sh sends it: the message goes in as
+    item 1 of argv, never into the script text, with a leading space when it starts with a
+    dash. A toast mute skips it and a sound mute drops its chime.
 """
 import argparse
 import contextlib
@@ -312,8 +324,26 @@ import lanelib  # noqa: E402
 HANDOFF_CHECK = os.path.join(HERE, "..", "..", "handoff", "scripts", "handoff-check")
 # The device-wide mute's reader: checked at the call (mute_reader), loaded only to toast.
 MUTE_STATE = os.path.join(HERE, "..", "..", "..", "hooks", "mute_state.py")
-MANAGED_SETTINGS = "/etc/claude-code/managed-settings.json"
-MANAGED_DIR = "/etc/claude-code/managed-settings.d"
+# Managed settings' system dir, per code.claude.com/docs/en/managed-settings.md (the table
+# hooks/excluded_guard.py's MANAGED_DIRS keeps). A macOS configuration profile goes unread.
+MANAGED_ROOT = {"darwin": "/Library/Application Support/ClaudeCode"}.get(sys.platform,
+                                                                      "/etc/claude-code")
+MANAGED_SETTINGS = os.path.join(MANAGED_ROOT, "managed-settings.json")
+MANAGED_DIR = os.path.join(MANAGED_ROOT, "managed-settings.d")
+# macOS has no /proc, so there the process readers (proc_table, proc_start, foreground,
+# stopped_jobs, is_pass_respawn and session_cmdline) ask libproc through
+# skills/lanes/scripts/procmac.py, for the default proc only: a fake tree a test passes keeps
+# the /proc reader on every OS. The one switch is DARWIN; the tests flip it and replace
+# _procmac with a fake. Linux reads /proc as it always has.
+DARWIN = sys.platform == "darwin"
+PROC = "/proc"
+# What `import procmac` loads: the lanes scripts dir is sys.path[0] above, and `-I` keeps the
+# script's dir, the cwd and PYTHONPATH off sys.path. pin checks it on macOS.
+PROCMAC = os.path.join(HERE, "..", "..", "lanes", "scripts", "procmac.py")
+UNREAD = object()  # _mac's "procmac can't tell": never "gone", never "no"
+MAX_PID = 2 ** 31 - 1  # libproc takes a C int; a larger pid names no process
+OSASCRIPT = "/usr/bin/osascript"  # macOS's toast (toast_command), as hooks/notify.sh runs it
+_PROCMAC = None
 POLL = 0.2         # secs between session file reads
 SETTLE = 1.0       # secs idle must hold, so a queued prompt can restart the turn first
 # Secs the settle and the final re-check wait, once the turn's end is known, for a new turn's
@@ -456,8 +486,50 @@ class Plan:
 
 # ---- processes ----
 
-def proc_table(proc: str = "/proc") -> dict[int, tuple[str, int]]:
-    """{pid: (comm, ppid)} for every process /proc shows."""
+def _procmac():
+    """skills/lanes/scripts/procmac.py (PROCMAC), imported on the first call (only on macOS)."""
+    global _PROCMAC
+    if _PROCMAC is None:
+        import procmac
+        _PROCMAC = procmac
+    return _PROCMAC
+
+
+def _mac(read: str, pid):
+    """macOS: procmac's `read` (bsdinfo, terminal or procargs) of pid. None when pid is gone,
+    another user's or no pid at all; UNREAD when procmac raises Unavailable, which means it can't
+    tell. Unavailable is an OSError, so it is caught here, before any OSError handler could read
+    it as gone."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if not 0 < pid <= MAX_PID:  # /proc lists no pid 0 either
+        return None
+    pm = _procmac()
+    try:
+        return getattr(pm, read)(pid)
+    except pm.Unavailable:
+        return UNREAD
+
+
+def proc_table(proc: str = PROC) -> dict[int, tuple[str, int]]:
+    """{pid: (comm, ppid)} for every process /proc shows. On macOS (the default proc), every
+    pid procmac lists and reads: a pid it can't read is left out, which ends any ancestry walk
+    there, and a list it can't read is {}, so the session's claude isn't found and the pass is
+    refused. A claude's comm there is Claude Code's version; nothing matches on it."""
+    if DARWIN and proc == PROC:
+        pm = _procmac()
+        try:
+            pids = pm.pids()
+        except pm.Unavailable:
+            return {}
+        table = {}
+        for pid in pids:
+            info = _mac("bsdinfo", pid)
+            if isinstance(info, tuple):
+                table[pid] = (info[0], info[2])
+        return table
     out = {}
     for name in os.listdir(proc):
         if not name.isdigit():
@@ -474,9 +546,14 @@ def proc_table(proc: str = "/proc") -> dict[int, tuple[str, int]]:
     return out
 
 
-def proc_start(pid: int, proc: str = "/proc") -> int | None:
+def proc_start(pid: int, proc: str = PROC) -> int | None:
     """pid's start time (stat field 22, clock ticks since boot), the procStart Claude Code's
-    session file records; None when the process is gone or a zombie."""
+    session file records; None when the process is gone or a zombie. On macOS (the default
+    proc), the start in integer microseconds since the epoch (procmac.bsdinfo), which a session
+    file's ctime procStart matches through procstart_is; None when procmac can't tell too."""
+    if DARWIN and proc == PROC:
+        info = _mac("bsdinfo", pid)
+        return info[3] if isinstance(info, tuple) and info[1] != "Z" else None
     try:
         with open(os.path.join(proc, str(int(pid)), "stat")) as f:
             fields = f.read().rsplit(")", 1)[1].split()
@@ -485,12 +562,24 @@ def proc_start(pid: int, proc: str = "/proc") -> int | None:
         return None
 
 
-def foreground(pid: int, tty: str, proc: str = "/proc") -> bool:
+def foreground(pid: int, tty: str, proc: str = PROC) -> bool:
     """Whether pid runs in front on tty (the pane's, a /dev path): its terminal is tty (stat field
     7, tty_nr, against the device's st_rdev) and its process group is that terminal's foreground
     group (fields 5 and 8, pgrp and tpgid). False when it is stopped behind another job, runs on
     a terminal a program in the pane hosts, has none (tpgid -1) or can't be read. Its name
-    decides nothing: a second claude in front of a stopped one reads the same."""
+    decides nothing: a second claude in front of a stopped one reads the same. On macOS (the
+    default proc) the same test on procmac.terminal's (tdev, pgid, tpgid): False when it can't
+    tell (Unavailable) or the process has no terminal."""
+    if DARWIN and proc == PROC:
+        term = _mac("terminal", pid)
+        if not isinstance(term, tuple) or term[0] is None:
+            return False
+        tdev, pgid, tpgid = term
+        try:
+            rdev = os.stat(tty).st_rdev & 0xFFFFFFFF  # e_tdev is the dev_t as a uint32
+        except (OSError, ValueError, TypeError):
+            return False
+        return tpgid > 0 and pgid == tpgid and tdev == rdev
     try:
         with open(os.path.join(proc, str(int(pid)), "stat")) as f:
             fields = f.read().rsplit(")", 1)[1].split()
@@ -500,13 +589,17 @@ def foreground(pid: int, tty: str, proc: str = "/proc") -> bool:
         return False
 
 
-def stopped_jobs(pid: int, proc: str = "/proc") -> list[tuple[int, str]]:
+def stopped_jobs(pid: int, proc: str = PROC) -> list[tuple[int, str]]:
     """The stopped (or traced) processes on pid's terminal outside its process group, as (pid,
     comm) in pid order, the comm made printable: the tab's jobs a plain respawn would kill, since
     it hangs up the pane's shell and its jobs with it (probed 2026-10-18 on tmux 3.7c), such as a
     Ctrl+Z'd vim with unsaved edits or a Ctrl+Z'd claude. A background job that runs dies too,
     but a shell keeps helpers running (zsh plugins' workers), so only a stopped one counts. []
-    when pid has no terminal or its stat can't be read."""
+    when pid has no terminal or its stat can't be read. On macOS (the default proc), from procmac
+    (darwin_stopped_jobs), which raises Refuse when it can't tell: an unknown is never "none"."""
+    if DARWIN and proc == PROC:
+        return darwin_stopped_jobs(pid)
+
     def stat(name):  # bytes: the name is unescaped, and the kernel may cut it mid-character
         with open(os.path.join(proc, str(name), "stat"), "rb") as f:
             head, _, rest = f.read().decode(errors="replace").rpartition(")")
@@ -530,6 +623,64 @@ def stopped_jobs(pid: int, proc: str = "/proc") -> list[tuple[int, str]]:
     return sorted(out)
 
 
+def darwin_stopped_jobs(pid: int) -> list[tuple[int, str]]:
+    """stopped_jobs on macOS: every pid procmac lists whose state is "T", on pid's terminal
+    (procmac.terminal's tdev) and outside its process group, as (pid, printable comm) in pid
+    order. [] when pid is gone or has no terminal, as on Linux. Raises Refuse when procmac
+    can't tell (Unavailable) for pid, the pid list or any stopped pid's terminal: a job it
+    couldn't read may be one the respawn would kill. Known limit: libproc reads another user's
+    process as gone, so another user's stopped job on the tab's terminal (a Ctrl+Z'd sudo
+    command) isn't seen."""
+    unread = Refuse(1, "pass-respawn: macOS's process library couldn't read the processes on "
+                    "claude's terminal, so it can't tell whether a stopped job would die",
+                    "processes unreadable")
+    mine = _mac("terminal", pid)
+    if mine is UNREAD:
+        raise unread
+    if mine is None or not mine[0]:
+        return []
+    tdev, group = mine[0], mine[1]
+    pm = _procmac()
+    try:
+        pids = pm.pids()
+    except pm.Unavailable:
+        raise unread from None
+    out = []
+    for other in pids:
+        info = _mac("bsdinfo", other)
+        if info is UNREAD:
+            raise unread
+        if info is None or info[1] != "T":
+            continue
+        term = _mac("terminal", other)
+        if term is UNREAD:
+            raise unread
+        if term is not None and term[0] == tdev and term[1] != group:
+            out.append((other, "".join(c if c.isprintable() else "?" for c in info[0])))
+    return sorted(out)
+
+
+def proc_argv(pid: int, proc: str = PROC):
+    """pid's argv: lanelib.proc_cmdline (/proc/<pid>/cmdline), or on macOS (the default proc)
+    procmac.procargs's argv. None when it can't be read (gone, another user's), and on macOS
+    UNREAD when procmac can't tell."""
+    if DARWIN and proc == PROC:
+        got = _mac("procargs", pid)
+        return got if got is UNREAD else (got[0] if got else None)
+    return lanelib.proc_cmdline(pid, proc)
+
+
+def session_cmdline(pid: int) -> list[str] | None:
+    """The session claude's argv, for its launch flags (prepare): proc_argv. Refuses when macOS
+    can't tell (UNREAD): flags it couldn't see would leave the sandbox-writable roots short."""
+    argv = proc_argv(pid)
+    if argv is UNREAD:
+        raise Refuse(1, f"pass-respawn: macOS's process library couldn't read claude {pid}'s "
+                     "command line, so its launch flags (--settings, --add-dir) can't be "
+                     "checked", "argv unreadable")
+    return argv
+
+
 def ancestry(table: dict, pid: int | None) -> list[int]:
     """pid and its parents, as far as the table goes (a cycle stops it)."""
     chain = []
@@ -546,10 +697,29 @@ def session_claude(table: dict, me: int) -> tuple[int | None, dict | None]:
     exec'd by its versioned path and shows `2.1.302`, and the `claude` above it is the daemon."""
     for pid in ancestry(table, me)[1:]:
         session = load_session(pid)
-        start = lanelib.proc_start_of(session) if session is not None else None
+        if session is None:
+            continue
+        stored = session.get("procStart")
+        if ctime_stamp(stored):
+            if procstart_is(stored, proc_start(pid)):
+                return pid, session
+            continue
+        start = lanelib.proc_start_of(session)
         if start is not None and start == proc_start(pid):
             return pid, session
     return None, None
+
+
+def ctime_stamp(stored) -> bool:
+    """Whether a session file's procStart is macOS's form: on macOS, a string that isn't all
+    digits ("Mon Nov 30 19:02:03 2026", UTC). Anything else compares as on Linux."""
+    return DARWIN and isinstance(stored, str) and not stored.isdigit()
+
+
+def procstart_is(stored: str, live: int | None) -> bool:
+    """macOS: whether a ctime procStart (ctime_stamp) names the process proc_start read as live
+    (integer microseconds), by procmac.procstart_matches. False when live is None."""
+    return live is not None and _procmac().procstart_matches(stored, live)
 
 
 # ---- Claude Code's files ----
@@ -581,7 +751,9 @@ def session_problem(session: dict | None, sid: str, pid: int, start: int | None,
     live = proc_start(pid)
     if live is None:
         return f"claude {pid} has ended"
-    if str(session.get("procStart")) != str(live) or (start is not None and live != start):
+    stored = session.get("procStart")
+    same = procstart_is(stored, live) if ctime_stamp(stored) else str(stored) == str(live)
+    if not same or (start is not None and live != start):
         return f"claude {pid}'s procStart is {live}, not the session file's or the call's"
     m = re.search(r"(%\d+)$", str(session.get("tmux") or ""))
     if not m or m.group(1) != pane:
@@ -1206,11 +1378,15 @@ def safe_path(path: str, roots: list[str], denies: list[str]) -> str:
 
 
 def pin(roots: list[str]) -> str:
-    """Refuse when this script, handoff-check or lanelib is sandbox-writable; then sanitize PATH
-    (safe_path), make it the process's own (lanelib's git inherits it) and return it."""
+    """Refuse when this script, handoff-check or lanelib (and on macOS procmac, PROCMAC) is
+    sandbox-writable; then sanitize PATH (safe_path), make it the process's own (lanelib's git
+    inherits it) and return it."""
     denies = deny_roots()
-    for name, path in (("pass-respawn", INVOKED), ("handoff-check", HANDOFF_CHECK),
-                       ("lanelib", lanelib.__file__)):
+    checked = [("pass-respawn", INVOKED), ("handoff-check", HANDOFF_CHECK),
+               ("lanelib", lanelib.__file__)]
+    if DARWIN:
+        checked.append(("procmac", PROCMAC))
+    for name, path in checked:
         refuse_writable(name, path, roots, denies)
     os.environ["PATH"] = safe_path(os.environ.get("PATH", ""), roots, denies)
     return os.environ["PATH"]
@@ -1234,7 +1410,14 @@ def toast_command(roots: list[str], path: str) -> list[str] | None:
     don't run under git-bash). None when anything is missing or sits where the sandbox can
     write (the same checks as tmux's): the toast is best-effort and never refuses a pass. The
     device-wide mute is read only as the toast goes out (toast), which then skips it or puts
-    -Silent before -Message, as notify.sh does."""
+    -Silent before -Message, as notify.sh does. On macOS it is [OSASCRIPT] (osascript_argv
+    builds the rest as the toast goes out), None when that is missing or sandbox-writable."""
+    if DARWIN:
+        try:
+            refuse_writable("osascript", OSASCRIPT, roots, deny_roots())
+        except (Refuse, OSError):
+            return None
+        return [OSASCRIPT] if os.path.isfile(OSASCRIPT) else None
     ps1 = os.path.join(config_dir(), TOAST_PS1)
     if not os.path.isfile(ps1):
         return None
@@ -1363,9 +1546,9 @@ def parse(argv=None) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
-def prepare(args: argparse.Namespace, procs, cmdline=lanelib.proc_cmdline) -> Plan:
-    """The checks at call time, then the plan; raises Refuse. procs and cmdline read /proc
-    (injected by tests)."""
+def prepare(args: argparse.Namespace, procs, cmdline=session_cmdline) -> Plan:
+    """The checks at call time, then the plan; raises Refuse. procs and cmdline read /proc, or
+    procmac on macOS (injected by tests)."""
     called = time.time()
     mode = "compact" if args.compact else "plain"
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
@@ -1657,24 +1840,43 @@ def muted_now(plan: Plan) -> set[str]:
 
 
 def toast(plan: Plan, text: str) -> None:
-    """The Windows toast (toast_command), detached as notify.sh detaches it (`( cmd & )`): a
-    fixed /bin/sh script backgrounds it and exits, the message passed as an argument, never
-    interpolated. The device-wide mute is read now (muted_now), as notify.sh reads it before
-    its toast: a toast mute skips it, and a sound mute alone puts -Silent before -Message, so
-    Windows' own chime stays off too. Best-effort: no toast command, a failed start or a toast
-    that fails changes nothing."""
+    """The toast (toast_command: Windows', or on macOS osascript_argv's), detached as notify.sh
+    detaches it (`( cmd & )`): a fixed /bin/sh script backgrounds it and exits, the message
+    passed as an argument, never interpolated. The device-wide mute is read now (muted_now), as
+    notify.sh reads it before its toast: a toast mute skips it, and a sound mute alone puts
+    -Silent before -Message, so Windows' own chime stays off too (on macOS it drops the "Glass"
+    sound). Best-effort: no toast command, a failed start or a toast that fails changes
+    nothing."""
     if not plan.toast:
         return
     muted = muted_now(plan)
     if "toast" in muted:
         return
-    # -Message is toast_command's last word; the message follows it.
-    command = [*plan.toast[:-1], "-Silent", plan.toast[-1]] if "sound" in muted else plan.toast
+    if DARWIN:
+        command = osascript_argv(plan.toast[0], text, chime="sound" not in muted)
+    else:
+        # -Message is toast_command's last word; the message follows it.
+        command = [*(plan.toast[:-1] + ["-Silent", plan.toast[-1]] if "sound" in muted
+                     else plan.toast), text]
     with contextlib.suppress(OSError, subprocess.SubprocessError):
         subprocess.run(["/bin/sh", "-c", '"$@" </dev/null >/dev/null 2>&1 &', "toast",
-                        *command, text], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                        *command], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, cwd="/", timeout=5,
                        env=dict(os.environ, PATH=plan.path))
+
+
+def osascript_argv(osascript: str, text: str, chime: bool) -> list[str]:
+    """macOS's toast as hooks/notify.sh sends it: a Notification Center notice through osascript,
+    the message passed as an argument (item 1 of argv), never spliced into the script. osascript
+    stops reading options at its first non-option argument, so a message starting with a dash
+    gets a leading space: it can't pass as an option such as -e. chime False (a sound mute)
+    drops the sound, as -Silent does on Windows."""
+    if text.startswith("-"):
+        text = " " + text
+    line = 'display notification (item 1 of argv) with title "Claude Code"'
+    if chime:
+        line += ' sound name "Glass"'
+    return [osascript, "-e", "on run argv", "-e", line, "-e", "end run", text]
 
 
 def shown_literally(text: str) -> str:
@@ -2146,7 +2348,15 @@ def wait_and_act(plan: Plan, procs) -> str:
                     fix="Run the pass skill again once " + (
                         "the tab is back." if why == "tmux didn't answer"
                         else "Hayden has cleared it."))
-    if plan.mode == "plain" and (jobs := stopped_jobs(plan.claude_pid)):
+    try:
+        jobs = stopped_jobs(plan.claude_pid) if plan.mode == "plain" else []
+    except Refuse as r:  # macOS's process library couldn't tell (darwin_stopped_jobs)
+        why = "the tab's stopped jobs can't be read"
+        return drop(plan, "busy", f"busy: {why} ({r.reason})",
+                    f"pass dropped: {why}, and one would die with the respawn. /pass compact "
+                    "keeps them", cause=f"{why} (macOS's process library didn't answer)",
+                    fix="Run the pass skill again, or pass compact.")
+    if jobs:
         named = [f"{comm} (pid {pid})" for pid, comm in jobs]
         shown = ", ".join(named[:SHOWN]) + (f", +{len(named) - SHOWN} more"
                                              if len(named) > SHOWN else "")
@@ -2370,10 +2580,12 @@ def ended(fd: int, sid: str, pane: str | None, pid: int | None, signalled: bool)
     return 0
 
 
-def is_pass_respawn(pid: int, proc: str = "/proc") -> bool:
+def is_pass_respawn(pid: int, proc: str = PROC) -> bool:
     """Whether pid runs this script: argv[0], or the interpreter's first argument past its own
-    flags (the shebang's `python3 -I <script>`), is pass-respawn. `-c` or `-m` means it isn't."""
-    argv = lanelib.proc_cmdline(pid, proc) or []
+    flags (the shebang's `python3 -I <script>`), is pass-respawn. `-c` or `-m` means it isn't.
+    An argv that can't be read (on macOS, one procmac can't tell too) isn't."""
+    argv = proc_argv(pid, proc)
+    argv = [] if argv is UNREAD or not argv else argv
     if argv and os.path.basename(argv[0]) == "pass-respawn":
         return True
     for arg in argv[1:]:
@@ -2552,7 +2764,7 @@ def detach(plan: Plan, procs, lock: int) -> str:
     return err
 
 
-def main(argv=None, procs=proc_table, cmdline=lanelib.proc_cmdline) -> int:
+def main(argv=None, procs=proc_table, cmdline=session_cmdline) -> int:
     args = parse(argv)
     if args.cancel:
         return cancel()
