@@ -105,8 +105,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     skips on HAYPC, which has no systemd user manager. Macos-port's PR 1 merged 2026-11-30 as #192
     (merge b6c1fd3: setup.sh and the hooks run on macOS, smoke-tested on Hayden's Mac), installed
     from main; the lane stays open for PR 2 (the /proc readers, lane, /pass, tmux), which follows
-    lock-queue. Next in merge order: lane lock-queue's PR 1 (Hayden, 2026-11-30, swapped back
-    ahead of glyph-wait since it was reviewed and near ready), then lane glyph-wait (opened
+    lock-queue. Lock-queue's PR 1 merged 2026-11-30 as #194 (merge 7d26b37: `lane lock` queues
+    first come, first served, `--shared` for untimed runs with an exclusive waiter blocking later
+    shared ones, counted slots built but off, `lane ls` names shared holders), installed from
+    main; the lane stays open for PR 2, the machine-wide lock. Until that ships, dotclaude trials
+    and full suites run under another repo's heavy-run lock line, fail-fast, on that repo's
+    lead's ask (2026-11-30). Next in merge order: lane glyph-wait (#195; opened
     2026-11-30 to merge before lock-queue; the tab turned green on replies ending `Waiting on the lead: the go-ahead ...`,
     since Haiku can't tell the lead isn't the user: three Vulcan lanes on 2026-11-30, ring.log
     13:44-13:50; fix: `hooks/wants_input.py` reads the reply's wait lines before Haiku, a
