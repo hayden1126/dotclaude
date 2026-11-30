@@ -2,7 +2,7 @@
 
 macOS has no /proc, so lanelib's readers would see no process at all there and `lane done`
 would fail open. This module reads the same facts from the kernel: the pid list, each pid's
-comm, state, parent and start, its cwd, argv and environment, its open files and its listening
+comm, state, parent, start and terminal, its cwd, argv and environment, its open files and its listening
 TCP sockets, and the boot's id and time. Stdlib only. It runs only under Python 3.12+ on macOS
 (lane's re-launch picks Homebrew's python there) and imports cleanly anywhere: the library is
 loaded on the first call, never at import.
@@ -509,6 +509,30 @@ def bsdinfo(pid: int) -> tuple[str, str, int, int] | None:
     return comm, state_of(info.pbi_status, info.pbi_flags), info.pbi_ppid, start
 
 
+# NODEV, (dev_t)-1 (bsd/sys/param.h), as the uint32 e_tdev carries it: proc_pidbsdinfo
+# (bsd/kern/proc_info.c) leaves e_tdev at NODEV and e_tpgid at 0 for a process with no
+# controlling terminal.
+NODEV_TDEV = 0xFFFFFFFF
+
+
+def terminal_fields(tdev: int, pgid: int, tpgid: int) -> tuple[int | None, int, int]:
+    """(tdev, pgid, tpgid) as terminal gives them: NODEV (no controlling terminal) maps to None,
+    so a caller can't take it for a device; every other value passes as the kernel gave it."""
+    return (None if tdev == NODEV_TDEV else tdev), pgid, tpgid
+
+
+def terminal(pid: int) -> tuple[int | None, int, int] | None:
+    """(tdev, pgid, tpgid) for pid, from the same PROC_PIDTBSDINFO read as bsdinfo: its
+    controlling terminal's device (e_tdev; None when it has none, see terminal_fields), its
+    process group (pbi_pgid) and that terminal's foreground group (e_tpgid; 0 with no terminal).
+    tdev compares with os.stat(tty).st_rdev & 0xFFFFFFFF. None when pid is gone or another
+    user's. Raises Unavailable."""
+    info = ProcBsdInfo()
+    if not _pidinfo(pid, PROC_PIDTBSDINFO, 1, info):
+        return None
+    return terminal_fields(info.e_tdev, info.pbi_pgid, info.e_tpgid)
+
+
 def cwd(pid: int) -> str | None:
     """pid's current directory (PROC_PIDVNODEPATHINFO pvi_cdir), as the kernel resolved it.
     None when pid is gone (a zombie has none), another user's, or the kernel gives no path.
@@ -742,3 +766,24 @@ def ctime_start(start_us: int) -> str:
     ps's lstart do; callers compare with runs of spaces collapsed, since that padding is
     unmeasured against a session file."""
     return time.strftime("%a %b %e %H:%M:%S %Y", time.gmtime(start_us // 1_000_000))
+
+
+def procstart_matches(stored: str, start_us: int) -> bool:
+    """Whether a session file's procStart, `stored`, names the process that started at start_us
+    (integer microseconds, bsdinfo's start). Claude Code's macOS session files write it in
+    ctime_start's form, so the two compare word by word, runs of spaces collapsed and leading
+    zeros dropped from all-digit words: a one-digit day may be padded "Nov  3" or "Nov 03", and
+    which one Claude Code writes is unmeasured. False when stored isn't a string, start_us isn't
+    an int, or start_us is out of the clock's range."""
+    if not isinstance(stored, str) or not isinstance(start_us, int):
+        return False
+    try:
+        formatted = ctime_start(start_us)
+    except (OverflowError, ValueError, OSError):
+        return False
+    return _ctime_words(stored) == _ctime_words(formatted)
+
+
+def _ctime_words(s: str) -> list[str]:
+    """A ctime string's words, with "03" and "3" alike (procstart_matches)."""
+    return [(w.lstrip("0") or "0") if w.isdigit() else w for w in s.split()]

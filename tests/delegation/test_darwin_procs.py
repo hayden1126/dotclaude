@@ -1,5 +1,5 @@
 """delegation_common's process readers on macOS, driven on any OS: DARWIN flipped on and a
-fake procmac (bsdinfo from a table, the real ctime_start), so each reader's macOS branch runs
+fake procmac (bsdinfo from a table, the real ctime_start and procstart_matches), so each reader's macOS branch runs
 here. Also: Linux reads /proc as before and never loads procmac, and the real loader finds
 skills/lanes/scripts/procmac.py."""
 import calendar
@@ -27,6 +27,7 @@ class FakeProcmac(types.SimpleNamespace):
 
     Unavailable = procmac.Unavailable
     ctime_start = staticmethod(procmac.ctime_start)
+    procstart_matches = staticmethod(procmac.procstart_matches)
 
     def __init__(self, table, unread=()):
         super().__init__(table=table, unread=set(unread), asked=[])

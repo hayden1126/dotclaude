@@ -766,17 +766,13 @@ def start_matches(stored, start):
     proc_start recorded (watches, codex rows) compares as a string, as it always has. On macOS
     a session file's procStart is a ctime string in UTC ("Mon Nov 30 19:02:03 2026") while
     proc_start gives integer microseconds, so there it compares as procmac.ctime_start formats
-    start, word by word with leading zeros dropped from all-digit words: a one-digit day may be
-    padded "Nov  3" or "Nov 03", and which one Claude Code writes is unmeasured."""
+    start (procmac.procstart_matches), word by word with leading zeros dropped from all-digit
+    words: a one-digit day may be padded "Nov  3" or "Nov 03", and which one Claude Code writes
+    is unmeasured."""
     if (DARWIN and isinstance(stored, str) and not stored.isdigit()
             and isinstance(start, int)):
-        return _ctime_words(stored) == _ctime_words(_procmac().ctime_start(start))
+        return _procmac().procstart_matches(stored, start)
     return str(start) == str(stored)
-
-
-def _ctime_words(s):
-    """A ctime string's words, with "03" and "3" alike (start_matches)."""
-    return [w.lstrip("0") or "0" if w.isdigit() else w for w in s.split()]
 
 
 def _stat_fields(pid):

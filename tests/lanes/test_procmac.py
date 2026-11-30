@@ -116,6 +116,46 @@ class CtimeStart(unittest.TestCase):
         self.assertEqual(procmac.ctime_start(1_793_696_707_000_000), "Tue Nov  3 09:05:07 2026")
 
 
+class ProcstartMatches(unittest.TestCase):
+    """A session file's ctime procStart against bsdinfo's start: word by word, padding and
+    leading zeros aside."""
+
+    START = 1_793_696_707_456_789  # 2026-11-03 09:05:07.456789 UTC, a one-digit day
+
+    def test_either_day_padding_and_extra_spaces_match(self):
+        for stored in ("Tue Nov  3 09:05:07 2026", "Tue Nov 03 09:05:07 2026",
+                       "  Tue Nov 3   09:05:07 2026 "):
+            with self.subTest(stored=stored):
+                self.assertTrue(procmac.procstart_matches(stored, self.START))
+
+    def test_another_second_day_year_or_zone_doesnt_match(self):
+        for stored in ("Tue Nov  3 09:05:08 2026", "Tue Nov 13 09:05:07 2026",
+                       "Tue Nov  3 09:05:07 2025", "Tue Nov  3 14:35:07 2026", "junk", ""):
+            with self.subTest(stored=stored):
+                self.assertFalse(procmac.procstart_matches(stored, self.START))
+
+    def test_wrong_types_or_an_out_of_range_start_dont_match(self):
+        self.assertFalse(procmac.procstart_matches(None, self.START))
+        self.assertFalse(procmac.procstart_matches(str(self.START), None))
+        self.assertFalse(procmac.procstart_matches("Tue Nov  3 09:05:07 2026", 10 ** 30))
+
+
+class TerminalFields(unittest.TestCase):
+
+    def test_nodev_is_no_terminal(self):
+        self.assertEqual(procmac.terminal_fields(0xFFFFFFFF, 812, 0), (None, 812, 0))
+
+    def test_a_device_passes_as_given(self):
+        self.assertEqual(procmac.terminal_fields(0x10000003, 812, 812), (0x10000003, 812, 812))
+        self.assertEqual(procmac.terminal_fields(0, 1, 0), (0, 1, 0))
+
+    def test_the_fields_read_are_in_the_struct(self):
+        off = {"pbi_pgid": 100, "e_tdev": 108, "e_tpgid": 112}  # after pbi_nfiles at 96
+        for field, want in off.items():
+            with self.subTest(field=field):
+                self.assertEqual(getattr(procmac.ProcBsdInfo, field).offset, want)
+
+
 class StateOf(unittest.TestCase):
 
     def test_mapping(self):
@@ -185,7 +225,8 @@ class LazyLoad(unittest.TestCase):
 
     @unittest.skipIf(DARWIN, "libSystem loads on Darwin")
     def test_a_read_off_darwin_raises_unavailable(self):
-        for read in (procmac.pids, lambda: procmac.bsdinfo(os.getpid()), procmac.boot_id):
+        for read in (procmac.pids, lambda: procmac.bsdinfo(os.getpid()),
+                     lambda: procmac.terminal(os.getpid()), procmac.boot_id):
             with self.subTest(read=read):
                 with self.assertRaises(procmac.Unavailable):
                     read()
@@ -281,6 +322,7 @@ class DarwinReads(unittest.TestCase):
         self.assertIsNone(procmac.cwd(pid))
         self.child.wait()
         self.assertIsNone(procmac.bsdinfo(pid))
+        self.assertIsNone(procmac.terminal(pid))
         self.assertIsNone(procmac.cwd(pid))
         self.assertIsNone(procmac.procargs(pid))
         self.assertIsNone(procmac.fds(pid))
@@ -294,6 +336,24 @@ class DarwinReads(unittest.TestCase):
                             capture_output=True, text=True, check=True,
                             env={**os.environ, "TZ": "UTC"}).stdout.strip()
         self.assertEqual(procmac.ctime_start(start), ps)
+
+    def test_terminal(self):
+        # The child shares this process's session and group, so its terminal reads the same.
+        mine = procmac.terminal(os.getpid())
+        self.assertIsNotNone(mine)
+        self.assertEqual(procmac.terminal(self.child.pid), mine)
+        self.assertEqual(mine[1], os.getpgrp())
+        ttys = [fd for fd in (0, 1, 2) if os.isatty(fd)]
+        if ttys:
+            want = os.stat(os.ttyname(ttys[0])).st_rdev & 0xFFFFFFFF
+            self.assertEqual(mine[0], want)
+        # A new session has no controlling terminal: NODEV reads None.
+        loner = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"],
+                                 start_new_session=True)
+        self.addCleanup(loner.wait)
+        self.addCleanup(loner.kill)
+        tdev, pgid, _ = procmac.terminal(loner.pid)
+        self.assertEqual((tdev, pgid), (None, loner.pid))
 
     def test_boot_and_self(self):
         first = procmac.boot_id()
