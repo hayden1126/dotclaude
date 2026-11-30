@@ -219,6 +219,11 @@ class Base(LanesRepo):
     def setUp(self):
         super().setUp()
         self.mod = load()
+        # These cases are Linux-shaped (the WSL toast through a fake powershell.exe, fake /proc
+        # trees), so they run the Linux branch on every host: on a Mac, DARWIN would send them
+        # to osascript and procmac. tests/pass/test_darwin_procs.py flips it back for its own.
+        # The waiter's fork (detach) inherits the module, so this covers it too.
+        self.mod.DARWIN = False
         self.mod.POLL, self.mod.SETTLE, self.mod.COMPACT_GAP = 0.01, 0.05, 0.01
         self.mod.SHOW_WAIT, self.mod.SENT_WAIT, self.mod.BOX_POLL = 0.3, 0.2, 0.01
         self.real_roots = self.mod.writable_roots
@@ -2782,6 +2787,7 @@ class Units(unittest.TestCase):
 
     def setUp(self):
         self.mod = load()
+        self.mod.DARWIN = False  # the Linux readers on a fake /proc, as in Base
         self.dir = __import__("tempfile").mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
 

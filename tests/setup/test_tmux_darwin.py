@@ -100,14 +100,37 @@ printf 'ps %s\\n' "$*" >> "$STUB_LOG"
 printf '%s\\n' "$PS_TABLE"
 """
 
-# BSD stat: -c is no option there; -f %m prints the mtime.
+# BSD stat: -c is no option there; -f %m prints the mtime. The answer comes from the host's
+# own stat in its own spelling (GNU's -c %Y on Linux, BSD's -f %m on a real Mac).
 STAT_STUB = """#!/bin/sh
-printf 'stat %s\\n' "$*" >> "$STUB_LOG"
-[ "$1" = -f ] && [ "$2" = %m ] || exit 1
-exec /usr/bin/stat -c %Y "$3"
-"""
+printf 'stat %%s\\n' "$*" >> "$STUB_LOG"
+[ "$1" = -f ] && [ "$2" = %%m ] || exit 1
+exec /usr/bin/stat %s "$3"
+""" % ("-f %m" if sys.platform == "darwin" else "-c %Y")
 
 GATE = "needs bash 5 or newer: brew install bash"
+
+
+def host_bash():
+    """The host's bash 5 or newer, the first on the real PATH: the scripts refuse an older one,
+    and a real Mac's /bin/bash is 3.2 (Homebrew's sits in /opt/homebrew/bin)."""
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        path = os.path.join(d, "bash")
+        if d and os.access(path, os.X_OK):
+            p = subprocess.run([path, "-c", 'echo "${BASH_VERSINFO[0]}"'], capture_output=True,
+                               text=True, timeout=10)
+            if p.stdout.strip().isdigit() and int(p.stdout) >= 5:
+                return path
+    return None
+
+
+def host_timeout():
+    """The host's timeout, else Homebrew's gtimeout (macOS), on the real PATH: /usr/bin:/bin has
+    none on a Mac, and the scripts' bounded calls run only through one."""
+    return shutil.which("timeout") or shutil.which("gtimeout")
+
+
+HOST_BASH, HOST_TIMEOUT = host_bash(), host_timeout()
 
 
 def write_exe(path, text):
@@ -127,7 +150,8 @@ class Mac:
     """The temporary repo layout, the stubs and the fake procmac's table, for one test."""
 
     def mac_setup(self, script):
-        self.tmp = tempfile.mkdtemp()
+        # Resolved: a Mac's temp dir sits under /var, a link to /private/var.
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
         repo = os.path.join(self.tmp, "repo")
         lanes = os.path.join(repo, "skills", "lanes", "scripts")
@@ -143,6 +167,13 @@ class Mac:
         write_exe(os.path.join(self.stubs, "python3"), PYTHON_STUB)
         write_exe(os.path.join(self.stubs, "ps"), PS_STUB)
         write_exe(os.path.join(self.stubs, "stat"), STAT_STUB)
+        # PATH is the stubs then /usr/bin:/bin, which on a real Mac hold bash 3.2 and no
+        # timeout: the stubs dir links the host's bash 5 (`bash SCRIPT` and the stubs'
+        # `#!/usr/bin/env bash` both find it) and its timeout or gtimeout, as `timeout`.
+        if HOST_BASH is None or HOST_TIMEOUT is None:
+            self.skipTest("needs bash 5 or newer and timeout (or gtimeout) on PATH")
+        os.symlink(HOST_BASH, os.path.join(self.stubs, "bash"))
+        os.symlink(HOST_TIMEOUT, os.path.join(self.stubs, "timeout"))
         self.table_path = os.path.join(self.tmp, "procmac.json")
         self.table = {"pids": [], "bsdinfo": {}, "terminal": {}, "procargs": {},
                       "unavailable": []}

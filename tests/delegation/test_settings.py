@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import unittest
 
@@ -1203,6 +1204,10 @@ class Inventory(unittest.TestCase):
         if not shutil.which("tmux"):
             self.skipTest("no tmux on PATH")
         v = subprocess.run(["tmux", "-V"], capture_output=True, text=True, timeout=10)
+        # The snapshot is HAYPC's (Linux) tmux, where an upgrade must fail as above. A Mac's
+        # tmux follows Homebrew, so a different version there skips instead.
+        if sys.platform == "darwin" and v.stdout.strip() != inv.TMUX_VERSION:
+            self.skipTest(f"{v.stdout.strip()} here, the snapshot is {inv.TMUX_VERSION}")
         self.assertEqual(v.stdout.strip(), inv.TMUX_VERSION,
                          "re-snapshot `tmux list-commands` into " + inv.TMUX_SNAPSHOT)
         sock = f"dotclaude-inventory-{os.getpid()}"
