@@ -719,9 +719,69 @@ def agent_role(data, meta=None):
     return meta.get("customAgentType") or data.get("agent_type") or ""
 
 
+# macOS has no /proc, so there the process readers below (proc_ppid, proc_start, pid_alive,
+# proc_comm, unwatchable, and ancestors and the procStart matches built on them) ask libproc
+# through skills/lanes/scripts/procmac.py instead. The one switch is DARWIN; the tests flip it
+# and replace _procmac with a fake. Linux reads /proc as it always has.
+DARWIN = sys.platform == "darwin"
+LANES_SCRIPTS = os.path.join(HERE, "..", "..", "lanes", "scripts")
+UNREAD = object()  # _bsd's "procmac can't tell": never "gone"
+MAX_PID = 2 ** 31 - 1  # proc_pidinfo takes a C int; a larger pid names no process
+_PROCMAC = None
+
+
+def _procmac():
+    """skills/lanes/scripts/procmac.py, imported on the first call (only on macOS). Scripts run
+    under `python3 -I`, which leaves the script's own dir off sys.path, so lanes' scripts dir
+    goes on it here, the way pass-respawn finds lanelib."""
+    global _PROCMAC
+    if _PROCMAC is None:
+        if LANES_SCRIPTS not in sys.path:
+            sys.path.insert(0, LANES_SCRIPTS)
+        import procmac
+        _PROCMAC = procmac
+    return _PROCMAC
+
+
+def _bsd(pid):
+    """macOS: procmac.bsdinfo's (comm, state, ppid, start_us) for pid; None when pid is gone,
+    another user's (libproc answers EPERM for those) or no pid at all; UNREAD when procmac
+    raises Unavailable, which means it can't tell, never that pid is gone. Unavailable is an
+    OSError, so it is caught here, before any caller's OSError handler could read it as gone."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if not 0 < pid <= MAX_PID:  # /proc lists no pid 0 either
+        return None
+    pm = _procmac()
+    try:
+        return pm.bsdinfo(pid)
+    except pm.Unavailable:
+        return UNREAD
+
+
+def start_matches(stored, start):
+    """Whether a recorded start, `stored`, is `start` (proc_start of the live process). What
+    proc_start recorded (watches, codex rows) compares as a string, as it always has. On macOS
+    a session file's procStart is a ctime string in UTC ("Mon Nov 30 19:02:03 2026") while
+    proc_start gives integer microseconds, so there it compares as procmac.ctime_start formats
+    start, word by word with leading zeros dropped from all-digit words: a one-digit day may be
+    padded "Nov  3" or "Nov 03", and which one Claude Code writes is unmeasured."""
+    if (DARWIN and isinstance(stored, str) and not stored.isdigit()
+            and isinstance(start, int)):
+        return _ctime_words(stored) == _ctime_words(_procmac().ctime_start(start))
+    return str(start) == str(stored)
+
+
+def _ctime_words(s):
+    """A ctime string's words, with "03" and "3" alike (start_matches)."""
+    return [w.lstrip("0") or "0" if w.isdigit() else w for w in s.split()]
+
+
 def _stat_fields(pid):
     """The fields of /proc/<pid>/stat from field 3 (state) on, or None. They are split after
-    the last ") ", since the command name may hold spaces."""
+    the last ") ", since the command name may hold spaces. Linux only (see DARWIN)."""
     try:
         with open(f"/proc/{int(pid)}/stat") as f:
             return f.read().rsplit(") ", 1)[1].split()
@@ -730,7 +790,11 @@ def _stat_fields(pid):
 
 
 def proc_ppid(pid):
-    """The parent pid of pid (stat field 4), or None."""
+    """The parent pid of pid (stat field 4), or None. None too when macOS can't tell, which
+    stops ancestors' walk there."""
+    if DARWIN:
+        info = _bsd(pid)
+        return info[2] if isinstance(info, tuple) else None
     fields = _stat_fields(pid)
     try:
         return int(fields[1])
@@ -747,7 +811,11 @@ def _start_of(fields):
 
 
 def proc_start(pid):
-    """Field 22 of /proc/<pid>/stat (starttime, in clock ticks since boot), or None."""
+    """Field 22 of /proc/<pid>/stat (starttime, in clock ticks since boot), or None. On macOS,
+    the start in integer microseconds since the epoch (procmac.bsdinfo), or None."""
+    if DARWIN:
+        info = _bsd(pid)
+        return info[3] if isinstance(info, tuple) else None
     return _start_of(_stat_fields(pid))
 
 
@@ -755,8 +823,16 @@ def pid_alive(pid, start=None):
     """Whether pid is running. A zombie (state Z) or a dead task (X) has exited and only waits
     to be reaped, so it is gone; a pid whose stat can't be read but whose /proc entry exists
     counts as running. Given `start` (a session file's procStart), the process must also have
-    that start time, so a pid the kernel reused for another process reads as gone. No `start`
-    means don't check it."""
+    that start time (start_matches), so a pid the kernel reused for another process reads as
+    gone. No `start` means don't check it. On macOS a pid procmac can't read (Unavailable)
+    counts as running, start or no start: can't tell is never gone."""
+    if DARWIN:
+        info = _bsd(pid)
+        if info is UNREAD:
+            return True
+        if info is None or info[1] == "Z":  # "Z": a zombie, or a process in exit()
+            return False
+        return start is None or start_matches(start, info[3])
     try:
         if pid is None or not os.path.exists(f"/proc/{int(pid)}"):
             return False
@@ -765,7 +841,7 @@ def pid_alive(pid, start=None):
     fields = _stat_fields(pid)
     if fields and fields[0] in ("Z", "X"):
         return False
-    return start is None or str(_start_of(fields)) == str(start)
+    return start is None or start_matches(start, _start_of(fields))
 
 
 SESSION_WALK = 6  # how many parents up claude_ancestor looks for a sessions file
@@ -846,7 +922,7 @@ def _ancestor_walk(chain):
             continue
         d, start = files[0][1], proc_start(pid)
         if d.get("pid") == pid and (d.get("procStart") is None
-                                    or str(d["procStart"]) == str(start)):
+                                    or start_matches(d["procStart"], start)):
             sid = d.get("sessionId")
             return (pid, start, (sid if isinstance(sid, str) and sid else None)), None
     return None, None
@@ -1138,7 +1214,12 @@ class Undecidable(Exception):
 
 
 def proc_comm(pid):
-    """/proc/<pid>/comm, the process's command name, or None."""
+    """/proc/<pid>/comm, the process's command name, or None. On macOS procmac's comm, where
+    Claude Code's is its version (e.g. "2.1.332"), not "claude"; nothing here matches a comm
+    against "claude", it only names a watched pid."""
+    if DARWIN:
+        info = _bsd(pid)
+        return info[0] if isinstance(info, tuple) else None
     try:
         with open(f"/proc/{int(pid)}/comm") as f:
             return f.read().strip()
@@ -1149,7 +1230,15 @@ def proc_comm(pid):
 def unwatchable(pid):
     """Why a pid can't be a watch's job, or None. A sandboxed command's pids start at 1, so a
     pid echoed from one can name, outside, pid 1, a kernel thread or another user's daemon,
-    none of which ends, or nothing at all."""
+    none of which ends, or nothing at all. On macOS user pids hold no kernel threads, and
+    libproc reads another user's pid as None, so an answer at all means it is this user's."""
+    if DARWIN:
+        info = _bsd(pid)
+        if info is UNREAD:
+            return "can't be read here (macOS's process library didn't answer)"
+        if info is None or info[1] == "Z":
+            return "isn't running here"
+        return "is the init process" if int(pid) == 1 else None
     fields = _stat_fields(pid)
     if fields is None or not pid_alive(pid):
         return "isn't running here"
