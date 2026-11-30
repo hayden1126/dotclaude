@@ -303,3 +303,18 @@ class Tickets(LanesRepo):
         self.assertEqual(run.returncode, 1, err)
         self.assertIn("was revoked, or ran out and was cleared", err)
         self.assertNotIn("RAN", out)
+
+    def test_the_spend_waits_for_the_lanes_lock(self):
+        # Check and mark run under the lanes lock `lane go` takes, so a revoke or a second
+        # spend can't land between them: while the test holds that lock, a run whose named lock
+        # is free waits before it spends.
+        self.lane("go", "chart-fix", "quiet")
+        with lanelib.lock(self.repo):
+            run = self.waiter()
+            time.sleep(2)
+            self.assertIsNone(run.poll(), "the run went on without the lanes lock")
+            self.assertEqual(self.spent(), [])
+        out, err = run.communicate(timeout=60)
+        self.assertEqual(run.returncode, 0, err)
+        self.assertIn("RAN", out)
+        self.assertEqual(len(self.spent()), 1)
