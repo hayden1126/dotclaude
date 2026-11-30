@@ -25,6 +25,12 @@
 # ~/.local/bin by setup-tmux.sh; Ctrl-b Up (tmux/claude.conf) opens it in a popup, and the Ctrl-b
 # Enter menu (tmux/base.conf) and the tab's right-click menu (tmux/claude.conf) have an entry.
 # tests/setup/test_pass_last.py holds the cases.
+# The tmux scripts are written and tested for bash 4 or newer only, and Apple's /bin/bash is 3.2:
+# refuse it first, in 3.2's syntax, with exit 1 (a popup's command that fails).
+if [ "${BASH_VERSINFO:-0}" -lt 4 ]; then
+  echo "pass-last: needs bash 4 or newer: brew install bash" >&2
+  exit 1
+fi
 set -uo pipefail
 
 case "${1:-}" in -h|--help) sed -n '2,5p' "$0"; exit 0 ;; esac
