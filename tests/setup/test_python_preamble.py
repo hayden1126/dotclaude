@@ -29,15 +29,21 @@ if sys.platform == "darwin" and sys.version_info < (3, 12):
     sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
 '''
 
-# Scripts that keep the shebang without the block, and why.
+# Scripts that keep the shebang without the block, and why: by file, and by dir for the lane
+# tool and the tmux scripts, which macos-port PR 2 ports with the /proc readers (a dir, so a
+# script another lane adds there, such as lock-guard's heavyguard.py, waits for PR 2 too).
 EXEMPT = {
     "bin/chrome-bg": "WSL only (powershell.exe, wslpath)",
-    "skills/lanes/scripts/lane": "macos-port PR 2, with the /proc readers",
     "skills/pass/scripts/pass-respawn": "macos-port PR 2, with the /proc readers",
-    "tmux/claude-mute": "macos-port PR 2, with the tmux scripts",
-    "tmux/paste-inbox": "macos-port PR 2, with the tmux scripts",
-    "tmux/tmux-tab-bar": "macos-port PR 2, with the tmux scripts",
 }
+EXEMPT_DIRS = {
+    "skills/lanes/scripts/": "macos-port PR 2, with the /proc readers",
+    "tmux/": "macos-port PR 2, with the tmux scripts",
+}
+
+
+def exempt(rel):
+    return rel in EXEMPT or rel.startswith(tuple(EXEMPT_DIRS))
 PATTERNS = ("bin/*", "skills/*/scripts/*", "statusline/*", "hooks/*.py", "codex/*.py", "git/*.py",
             "*.py", "tmux/*")
 
@@ -76,8 +82,10 @@ class Block(unittest.TestCase):
         self.assertGreater(len(scripts), 30)
         for rel in EXEMPT:
             self.assertIn(rel, scripts, "an exempt script moved or lost its shebang")
+        for d in EXEMPT_DIRS:
+            self.assertTrue(any(rel.startswith(d) for rel in scripts), d)
         for rel in scripts:
-            if rel in EXEMPT:
+            if exempt(rel):
                 continue
             with self.subTest(rel), open(os.path.join(REPO, rel), encoding="utf-8") as f:
                 src = f.read()
