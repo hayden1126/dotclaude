@@ -1009,7 +1009,10 @@ class Baseline(unittest.TestCase):
         # 2026-10-05): a refspec-less push with a flag after the branch-less remote is caught,
         # but `git push origin feat -u`-style trailing flags and other remotes are not checked.
         # Also accepted (Hayden, 2026-10-07): deleting a non-main branch with `origin :feat`,
-        # since no rule can catch ` :` without a :* (see the lint test below).
+        # since no rule can catch ` :` without a :* (see the lint test below). A trailing delete
+        # flag asks (Hayden, 2026-12-01): `--de` is the shortest prefix git takes for --delete
+        # (its only other --d option is --dry-run). Accepted: a short bundle with d after another
+        # letter (`feat -ud`), since a glob for it would also match --dry-run.
         denied = ["git push --force origin feat", "git push -f origin feat",
                   "git push origin feat --force", "git push origin feat -f",
                   "git push --force-with-lease origin feat",
@@ -1029,6 +1032,9 @@ class Baseline(unittest.TestCase):
                  "git -C . push", "git -C . push origin feat",
                  # A force the deny rules miss still asks.
                  "git push origin +feat", "git push -uf origin feat",
+                 "git push origin feat --delete", "git push origin feat --de",
+                 "git push origin feat -d", "git push origin feat -du",
+                 "git push origin feat --no-verify --delete",
                  "gh pr merge 5 --squash", "gh api -X PUT repos/o/r/pulls/5/merge",
                  # --output writes a file, which the read-only git allows below must not cover.
                  "git log --output=README.md", "git diff --output=x"]
@@ -1041,7 +1047,10 @@ class Baseline(unittest.TestCase):
         # `git status -sb | head -1` as an unrequested commit. Each part of a pipe needs its
         # own rule (live probe, 2.1.293), hence head, tail, wc and grep.
         allowed = ["git push origin feat/x", "git push origin feat-force-fix",
-                   "git push origin fix/x --follow-tags", "gh pr create --base main --head feat/x",
+                   "git push origin fix/x --follow-tags", "git push origin fix/x --tags",
+                   "git push origin fix/x --dry-run", "git push origin fix-d",
+                   "git push origin feat -ud",  # accepted, see above
+                   "gh pr create --base main --head feat/x",
                    "gh pr ready 5", "gh pr ready 5 --repo o/r", "gh pr edit 5 --body x",
                    "gh pr comment 5 --body x", "gh pr close 5", "gh pr reopen 5",
                    "git push origin :feat",

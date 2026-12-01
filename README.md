@@ -159,7 +159,9 @@ in auto mode too. Denied: force-push, `reset --hard`, `reset --merge` and `git c
 through `git -C`, plus a `bash -c` whose text has `git push` then `--force`, or `git reset` then
 `--hard`. Asked: a push whose text has `main`, `HEAD`, `@`, `--all` or `--mirror`, one that names
 no branch (`git push`, `git push origin`), one starting with a flag (`git push -u ...`,
-`git push origin --no-verify`), a `+` force the deny rules miss, any `git -C <dir> push`, and
+`git push origin --no-verify`), a `+` force the deny rules miss, a delete flag after the branch
+(`git push origin feat --delete`, any prefix down to `--de`, or `-d`; Hayden, 2026-12-01), any
+`git -C <dir> push`, and
 merges (`gh pr merge`, `gh api ...merge`). Allowed without a prompt: `git push origin <branch>`
 and the PR lifecycle short of a merge (`gh pr create`, `ready`, `edit`, `comment`, `close`,
 `reopen`). CLAUDE.md has Claude ask in words before a push or a merge; an approved push also
@@ -179,8 +181,8 @@ every part of a pipe needs its own rule. `git ... --output` writes a file, so it
 && git ...` still goes to the classifier, even with a `Bash(cd *)` rule: Claude Code sends `cd` plus
 `git` there whatever the rules say. `git -C <dir> status` and the other `-C` reads go there too,
 since a `git -C * log*` rule would also match a commit. A rule can't see the current branch, which
-is why every form that could land on `main` without naming it asks. Not checked (accepted): flags
-after the branch, remotes other than `origin`, and deleting a branch other than `main` with `origin
+is why every form that could land on `main` without naming it asks. Not checked (accepted): other flags
+after the branch (a short bundle with `d` after another letter, `-ud`, included), remotes other than `origin`, and deleting a branch other than `main` with `origin
 :branch` (no rule can match ` :` without a `:*`, which Claude Code reads as its legacy prefix form
 or warns about at every start). Everything else goes to auto mode's classifier: other wrappers (any
 other `bash -c`, such as one running `push -f`, and `bash -lc`, `sh -c`, `eval`), git global options
