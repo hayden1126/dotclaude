@@ -161,8 +161,10 @@ through `git -C`, plus a `bash -c` whose text has `git push` then `--force`, or 
 to the pushed branch (not `main`) and a sha, with the flag after the branch (Hayden, 2026-12-01;
 a lane pushes a rebased branch this way, on his chat approval). The deny rules match `-f`, a plain
 `--force` and a bare `--force-with-lease`; `hooks/excluded_guard.py` refuses every other force
-spelling (a lease on another branch, git's prefix spellings such as `--force-w`), so with hooks
-switched off those pass. Asked: a push whose text has `main`, `HEAD`, `@`, `--all` or `--mirror`, one that names
+spelling: a lease on another branch, a tag or `heads/<b>`, a lease with no commit or a commit
+that isn't hex (`--force-with-lease=feat`, `=feat:HEAD~3`), git's prefix spellings such as
+`--force-w`, a short bundle after the branch (`-uf`), and the remote's default branch when it
+isn't `main` or `master`. With hooks switched off, those pass. Asked: a push whose text has `main`, `master`, `HEAD`, `@`, `--all` or `--mirror`, one that names
 no branch (`git push`, `git push origin`), one starting with a flag (`git push -u ...`,
 `git push origin --no-verify`), a `+` force the deny rules miss, a delete flag after the branch
 (`git push origin feat --delete`, any prefix down to `--de`, or `-d`; Hayden, 2026-12-01), any

@@ -31,9 +31,8 @@ substitutions and literal `bash -c` scripts, read with hooks/bash_words.py), thr
    can't read also denies: an expansion, `$((...))` or an ANSI-C `$'...'` word (the endpoint
    is exempt). A `$(...)` or backtick in a publishing call's own words always denies, list or
    not: it runs gh inside the sandbox with no credential (probe 2). A deny never holds the
-   matched word:
-   it names the field, the line in that text, and the list's `<path>:<line>` (or the list's
-   index line, when the list's own path holds an entry).
+   matched word or a list's path: it names the field, the line in that text, the list's line
+   in the index and the entry's line in the list.
 3. GraphQL: `gh api graphql` ASKS when a field value, the --input or a read file holds the
    token `mutation`, or when one can't be read. A deny wins over an ask.
 

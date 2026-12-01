@@ -1049,6 +1049,9 @@ class Baseline(unittest.TestCase):
                  # A leading flag still asks, pinned lease or not.
                  "git push --force-with-lease=feat:0123abcd origin feat",
                  "git push origin main --force-with-lease=main:0123abcd",
+                 # master asks as main does (review round 3): with hooks off the narrowed
+                 # force globs don't stop a pinned lease on it.
+                 "git push origin master", "git push origin master --force-with-lease=master:0123abcd",
                  "gh pr merge 5 --squash", "gh api -X PUT repos/o/r/pulls/5/merge",
                  # --output writes a file, which the read-only git allows below must not cover.
                  "git log --output=README.md", "git diff --output=x"]
