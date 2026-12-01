@@ -717,7 +717,8 @@ class PortCommands(ServeSetup):
 
     def carrier(self, token, cwd=None):
         """A process in the lane (or cwd) carrying a serve's token, listening nowhere."""
-        proc = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep(600)  # {self.tmp}"],
+        proc = subprocess.Popen([_fixture.stand_in_python(), "-c",
+                                 f"import time; time.sleep(600)  # {self.tmp}"],
                                 env=dict(os.environ, LANE_SERVE=token), cwd=cwd or self.path,
                                 start_new_session=True)
         self.addCleanup(proc.wait)
@@ -1032,7 +1033,8 @@ class PortCommands(ServeSetup):
                 self.assertTrue(lanelib.kernel_cwd_inside(cwd, odd))
 
     def sleeper(self, cwd):
-        proc = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep(600)  # {self.tmp}"],
+        proc = subprocess.Popen([_fixture.stand_in_python(), "-c",
+                                 f"import time; time.sleep(600)  # {self.tmp}"],
                                 cwd=cwd, start_new_session=True)
         self.addCleanup(proc.wait)
         self.addCleanup(proc.kill)

@@ -51,12 +51,25 @@ NO_COMM = ("macOS has no /proc/self/comm: a process can't rename its comm, so no
            "as a tmux server")
 
 
+def stand_in_python():
+    """The interpreter a stand-in runs. On macOS, Homebrew's (framework) python is a launcher
+    that re-execs as Python.app's binary, a moment after its environment already reads: a
+    signal or a read in that moment met the launcher (a SIGSTOP was lost there, and the stand-in
+    ran on). So there the stand-in runs that binary itself. Elsewhere, and where it isn't found,
+    sys.executable."""
+    if DARWIN:
+        app = os.path.join(sys.prefix, "Resources", "Python.app", "Contents", "MacOS", "Python")
+        if os.access(app, os.X_OK):
+            return app
+    return sys.executable
+
+
 def sleeper(secs):
     """argv of a stand-in that sleeps secs and whose environment and argv lane reads: `sleep`
     on Linux; on macOS this python, since the kernel there hides the environment of Apple's own
     binaries (/bin/sleep among them) from their own user."""
     if DARWIN:
-        return [sys.executable, "-c", f"import time; time.sleep({secs})"]
+        return [stand_in_python(), "-c", f"import time; time.sleep({secs})"]
     return ["sleep", str(secs)]
 
 

@@ -117,7 +117,7 @@ class Harness(unittest.TestCase):
             self.assertEqual(_fixture.tagged_sleep(600, tag), f"sleep 600; : {tag}")
         with mock.patch.object(_fixture, "DARWIN", True):
             argv = _fixture.sleeper(1)
-            self.assertEqual(argv[0], sys.executable)
+            self.assertEqual(argv[0], _fixture.stand_in_python())
             self.assertEqual(subprocess.run(argv, timeout=30).returncode, 0)  # it runs, and ends
             text = _fixture.tagged_sleep(600, tag)
         # Run as tests run it, inside a shell's own quoting: the shell execs the stand-in, whose
