@@ -245,7 +245,7 @@ an unregistered worktree: `lane whoami` tells you which.
    The lead's `lane done` ends a lane with no `Keep open:` line. A lane with one passes itself,
    with no message from the lead. Just before `merged #N` it starts `lane next wait-release` as
    background Bash, and runs the `pass` skill when that exits 0, in a later turn. Exit 0 means
-   no installed link points into the lane, and, where installed links read the main checkout
+   no installed link points into a lane (this one or another), and, where installed links read the main checkout
    (dotclaude), that checkout holds the merge: the lead's sync-main and reinstall have run, so
    the fresh session starts on the merged files. Where nothing installs from a checkout it
    exits at once. At exit 1 (its timeout, under 2 hours) the lane tells the lead what it still
@@ -594,7 +594,7 @@ resend passes.
 | `lane claim 42` / `lane release 42` | claim or drop a request for your lane |
 | `lane note "<text>"` | append a timestamped line to your record's State |
 | `lane next start <b>` / `check` / `adopt` / `drop` | from a lane, sandboxed, during the merge wait (Lifecycle, step 6): check `<b>` out from the base in `.lane-next/tree` once HEAD is pushed; exit 1 on files the queued PR changes too; after the merge, switch the lane to `<b>`, merge the base and remove `.lane-next`; remove a clean `.lane-next`, keeping `<b>` |
-| `lane next wait-release` | from a lane, sandboxed, in the background: exit 0 once no installed link points into the lane and, where links read the main checkout, it holds the lane's merge (the lead's sync-main and reinstall ran); 1 at `--timeout` (default 7000 s) |
+| `lane next wait-release` | from a lane, sandboxed, in the background: exit 0 once no installed link points into a lane and, where links read the main checkout, it holds the lane's merge (the lead's sync-main and reinstall ran); 1 at `--timeout` (default 7000 s) |
 | `lane asks` | every lane's open "Asks for Hayden", one list, then the Waiting on you list in the last reply of each lane's newest session not marked ended, marked `(chat, session <id>)` (read from the stop-check hook's record; runs sandboxed) |
 | `lane open <id>` | the lane's session in a new tmux window, in plan mode; `--model`/`--effort` override init's defaults for the launch; `--focus` switches to it, or to the live session's window; `--print` shows the tmux command |
 | `lane addr <id>` / `lane addr lead` | `uds:<socket>`, the SendMessage address of the lane's (or the lead's) one live session; refuses on none or several, except that `lead` picks the recorded lead or its resume among several (and refuses with the way to pick when none is). A stopped session (Ctrl+Z) is never an address: the refusal names its window to `fg` it in. `--repo PATH` looks in the lanes repo whose main checkout holds PATH instead of the cwd's, from any dir: a session in another repo reports a dotclaude bug to what `lane addr --repo ~/dotclaude lead` prints. Bare: it must see other processes |

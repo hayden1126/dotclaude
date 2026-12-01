@@ -290,6 +290,21 @@ class WaitRelease(NextBase):
         self.assertEqual(p.returncode, 0, out + err)
         self.assertIn("released", out)
 
+    def test_another_lanes_hold_waits_too(self):
+        # A fresh session would start on lane other's unmerged install; the lead's reinstall from
+        # main releases every hold.
+        self.lane("new", "other")
+        hooks = os.path.join(self.home, ".claude", "hooks")
+        os.makedirs(hooks, exist_ok=True)
+        link = os.path.join(hooks, "lane-identity.sh")
+        os.symlink(os.path.join(self.lane_path("other"), "hooks", "lane-identity.sh"), link)
+        p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("lane other holds the install", p.stderr)
+        os.remove(link)
+        p = self.next("wait-release", "--every", "0.1", "--timeout", "5")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
     def test_it_gives_up_at_the_timeout(self):
         self.hold()
         p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")
@@ -313,9 +328,18 @@ class WaitRelease(NextBase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("the lead's reinstall from main hasn't run since lane chart-fix's merge",
                       p.stderr)
+        # A leftover managed link setup.sh no longer makes keeps its old mtime: no bar.
+        leftover = os.path.join(self.home, ".claude", "skills", "dropped")
+        os.makedirs(os.path.dirname(leftover), exist_ok=True)
+        os.symlink(os.path.join(self.main, "skills", "dropped"), leftover)
+        os.utime(leftover, (old, old), follow_symlinks=False)
         os.remove(link)  # the reinstall: the link made anew
         os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
-        self.commit("STATUS.md", "backlog\n")  # the lead's backlog line, after it
+        # The lead's backlog line, after it and dated well past the link: only the first commit
+        # holding the merge (the sync) dates it, never HEAD's.
+        self.env["GIT_COMMITTER_DATE"] = f"@{int(time.time()) + 60} +0000"
+        self.commit("STATUS.md", "backlog\n")
+        del self.env["GIT_COMMITTER_DATE"]
         p = self.next(*wait)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 

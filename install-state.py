@@ -474,12 +474,21 @@ def links_into(path: str, env=None) -> list[str]:
 
 
 def installed_at(path: str, env=None) -> float | None:
-    """When setup.sh last installed from path, a checkout's root: the oldest mtime among the
-    managed links pointing into it (setup.sh makes every link anew), or None with none. `lane next
-    wait-release` reads it to tell the lead's reinstall from main has run since its sync-main."""
+    """When setup.sh last installed from path, a checkout's root: the newest mtime among the
+    managed links pointing into it (setup.sh makes every one of its links anew in each run), or
+    None with none. The newest, not the oldest: a managed-looking link setup.sh no longer makes
+    (a skill dropped from its list) keeps its old mtime for good. `lane next wait-release` reads
+    it to tell the lead's reinstall from main has run since its sync-main. limit: a link made by
+    hand into the checkout later reads as an install."""
     root = os.path.realpath(path)
-    return oldest_link([link for link in links(places(env)) if inside(link.target, root)
-                        and managed(os.path.relpath(link.target, root))])
+    times = []
+    for link in links(places(env)):
+        if inside(link.target, root) and managed(os.path.relpath(link.target, root)):
+            try:
+                times.append(os.lstat(link.path).st_mtime)
+            except OSError:  # gone since the scan
+                continue
+    return max(times, default=None)
 
 
 def common_dir(checkout: str) -> str | None:

@@ -72,8 +72,8 @@ lane's HEAD is pushed; `check` exits 1 naming the files it changes that the queu
 `adopt`, after the merge (a merge commit, or a squash or rebase whose content the base holds;
 `--merged` skips that check), switches the lane to that branch, merges the base in and removes
 .lane-next; `drop` removes a clean one, keeping the branch; `wait-release` exits 0 once no
-installed link points into the lane and, where links read the main checkout, that checkout
-holds the queued PR's merge; 1 at its timeout. `done` refuses a lane while .lane-next
+installed link points into any lane and, where links read the main checkout, that checkout
+holds the queued PR's merge and setup.sh installed from it since; 1 at its timeout. `done` refuses a lane while .lane-next
 stands.
 
 The lead is the main-checkout session that last acted as lead: a bare `init`, `new`, `adopt`,
@@ -8509,13 +8509,17 @@ def synced_at(repo: Repo, head: str) -> float | None:
 
 
 def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
-    """Why a pass now would start on old files, or None: an installed link still points into the
-    lane (install_state's holders, the board's `install: held by` line); or links read the main
+    """Why a pass now would start on old files, or None: an installed link still points into a
+    lane, this one or another (install_state's holders, the board's `install: held by` line);
+    or links read the main
     checkout, and either its HEAD doesn't hold head (the queued PR's; the lead's sync-main brings
     it) or setup.sh last installed from it before that sync (the lead's reinstall follows)."""
     state = install_state()
-    if any(h["root"] == os.path.realpath(repo.toplevel) for h in state.holders(repo.main)):
-        return f"lane {lane['id']} still holds the install"
+    lanes = {os.path.realpath(x["path"]): x["id"] for x in repo.lanes(shared=True)}
+    for h in state.holders(repo.main):  # this lane's hold, or another's: the reinstall ends both
+        who = lanes.get(h["root"], h["root"])
+        return (f"lane {lane['id']} still holds the install" if h["root"] == os.path.realpath(
+            repo.toplevel) else f"{'lane ' if h['root'] in lanes else ''}{who} holds the install")
     if state.links_into(repo.main):
         synced = synced_at(repo, head)
         if synced is None:
@@ -8723,10 +8727,10 @@ def parser() -> argparse.ArgumentParser:
                    help="skip the check that the base holds the queued PR (a squash merge whose "
                         "lines main changed since; gh shows it MERGED)")
     verbs.add_parser("drop", help="remove a clean .lane-next, keeping its branch")
-    q = verbs.add_parser("wait-release", help="wait until no installed link points into the "
-                                              "lane and, where links read the main checkout, "
-                                              "it holds the lane's merge, installed since; exit "
-                                              "1 at the timeout")
+    q = verbs.add_parser("wait-release", help="wait until no installed link points into a lane "
+                                              "and, where links read the main checkout, it "
+                                              "holds the lane's merge, installed since; exit 1 "
+                                              "at the timeout")
     q.add_argument("--every", type=float, default=NEXT_EVERY, metavar="SECS",
                    help=f"seconds between looks (default {NEXT_EVERY:g})")
     q.add_argument("--timeout", type=float, default=NEXT_TIMEOUT, metavar="SECS",
