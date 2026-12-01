@@ -109,7 +109,8 @@ class Denylist(Base):
             with self.subTest(command=command):
                 reason = self.denied(command)
                 self.assertIn(where, reason)
-                self.assertIn(f"{self.list}:{4 if OTHER in command else 2}", reason)
+                self.assertIn(f"its line {4 if OTHER in command else 2}", reason)
+                self.assertNotIn(self.list, reason)  # a list is named by its index line only
 
     def test_the_new_alias_and_a_repo_flag_first(self):
         for command in (f"gh pr new -t {WORD}", f"gh -R o/r pr create -t {WORD}",
@@ -375,7 +376,9 @@ class Index(Base):
         with mock.patch.object(G, "passwd_home", lambda: self.tmp):
             self.write("lists/b.txt", f"{WORD}\n")
             self.lists("~/lists/b.txt")
-            self.assertIn(f"{self.tmp}/lists/b.txt:1", self.denied(f"gh pr create -t {WORD}"))
+            reason = self.denied(f"gh pr create -t {WORD}")
+            self.assertRegex(reason, r"the list on line \d+ of .*, its line 1")
+            self.assertNotIn("lists/b.txt", reason)
 
 
 class GraphQL(Base):

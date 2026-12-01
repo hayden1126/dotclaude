@@ -197,10 +197,12 @@ class Unusable(Exception):
 
 # --- the sandbox's read denies (after delegation_common.sandbox_paths and path_conflict) ------
 
-def _read_object(path, what):
+def _read_object(path, what, reread_empty=True):
     """The JSON object in a settings file; {} when it is missing or empty (the sandbox mounts
     /dev/null over a protected path a project lacks). One reread after 0.1 s, since Claude Code
-    rewrites settings in place. Unusable for anything else. From delegation_common.read_object."""
+    rewrites settings in place; with reread_empty off, an empty file is {} at once (a project's
+    files, where an empty one is usually that mount's leftover, and the wait would be paid on
+    every call). Unusable for anything else. From delegation_common.read_object."""
     err = None
     for wait in (0, 0.1):
         if wait:
@@ -216,6 +218,8 @@ def _read_object(path, what):
             err = f"unreadable {what} {path} ({type(e).__name__})"
             continue
         if not text.strip():
+            if not reread_empty:
+                return {}
             continue
         try:
             obj = json.loads(text)
@@ -251,8 +255,8 @@ def read_denied():
         files += [os.path.join(project, ".claude", "settings.json"),
                   os.path.join(project, ".claude", "settings.local.json")]
     entries = []
-    for path in files:
-        settings = _read_object(path, "settings file")
+    for n, path in enumerate(files):
+        settings = _read_object(path, "settings file", reread_empty=n < 3)
         try:
             fs = (settings.get("sandbox") or {}).get("filesystem") or {}
             entries += [p for p in fs.get("denyRead") or [] if isinstance(p, str)]
@@ -523,10 +527,9 @@ class Verdict:
         return "(a name that holds a denylist entry)" if holds_entry(s, self.entries) else s
 
     def at(self, e):
-        path, line = e.where
-        if holds_entry(path, self.entries):
-            return f"the list on line {e.index_line} of {self.index}, its line {line}"
-        return f"{path}:{line}"
+        """Where an entry sits: the list's line in the index and the entry's line in the list.
+        Never the list's own path, which is private (the index is the one known path)."""
+        return f"the list on line {e.index_line} of {self.index}, its line {e.where[1]}"
 
 
 def check_text(v, label, text, readable):
@@ -542,8 +545,10 @@ def check_text(v, label, text, readable):
                         "its path")
 
 
-def read_file(v, call, label, path_word):
-    """The text of a file the call reads, or None after recording why it is refused."""
+def read_file(v, call, label, path_word, name_ok=False):
+    """The text of a file the call reads, or None after recording why it is refused. With
+    name_ok (pr create's -T), a value that names no file passes as "": gh may read it as a
+    template name, which it looks up in the repo's own template dirs."""
     if unreadable(path_word):
         v.denies.append(f"{label} names a path built by an expansion: write the path out")
         return None
@@ -560,10 +565,12 @@ def read_file(v, call, label, path_word):
             return None
         path = os.path.join(call.cwd, path)
     shown = v.safe(path)
+    if name_ok and not os.path.lexists(path):
+        return ""
     try:
         root = path_conflict(path, read_denied())
     except Unusable as e:
-        v.denies.append(f"{label}: the sandbox's read denies can't be checked ({e})")
+        v.denies.append(f"{label}: the sandbox's read denies can't be checked ({v.safe(str(e))})")
         return None
     if root:
         v.denies.append(f"{label} ({shown}) lies under the sandbox read deny {v.safe(root)}")
@@ -595,7 +602,7 @@ def file_read(v, call, name, value):
     if target == "-":
         v.denies.append(f"{label}: {STDIN_REASON}")
         return None
-    text = read_file(v, call, label, target)
+    text = read_file(v, call, label, target, name_ok=name == "--template")
     return None if text is None else (f"{label} ({v.safe(target)})", text, True)
 
 

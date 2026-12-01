@@ -896,7 +896,7 @@ need nothing extra.
   spellings zsh leaves alone), or a `claude` or `codex` call outside the project root. Fails closed for excluded heads; denies go to `$XDG_STATE_HOME/dotclaude/excluded-guard.log`.
   docs/delegation.md "The excluded-command guard" has the checks and what they don't cover.
 - **PreToolUse(`Bash`): `gh-publish-check.sh`** (in this repo), for a `gh pr` or `gh issue`
-  call that publishes text (create, edit, comment, review, merge, close) and any `gh api` call.
+  call that publishes text (create, edit, comment, review, merge, close, reopen) and any `gh api` call.
   A file such a call reads (`--body-file`, `--recover`, `pr create -T`, api `--input` or
   `-F key=@path`) passes only when its resolved path sits in the project checkout or the
   sandbox's temp dir (`/tmp/claude-<uid>/`, which holds `$TMPDIR` and the scratchpad), off every
@@ -910,7 +910,7 @@ need nothing extra.
   index file under the passwd entry's home, `~/.config/dotclaude/gh-denylists`, one list path per
   line, so this public repo names no list and no word. No index file: the word check is off and
   the file check still runs. An index naming a list it can't read: every publishing call is
-  denied. A deny names the field and the list's line, never the word. On `gh api graphql` it asks
+  denied. A deny names the field, the list's line in the index and the entry's line, never the word or the list's path. On `gh api graphql` it asks
   when the query holds a `mutation` or can't be read. The practices gate yields to it on a call
   both would deny, so its once-only review message isn't lost. Fails closed: a missing, failing
   or slow shim blocks every call the prefilter passes.
