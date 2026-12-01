@@ -6724,7 +6724,7 @@ def close_lane(args) -> None:
             warn(hidden_note(rec["port"], hidden))
     # A serve started after the last look (a lane with nothing running is never marked
     # closing) keeps its record: one is removed only while nothing carrying its token runs.
-    if live :=[f"port {rec['port']}: {named(sum(served_live(rec, path), []))}"
+    if live := [f"port {rec['port']}: {named(sum(served_live(rec, path), []))}"
                 for rec in lanelib.served_records(repo, args.id) if any(served_live(rec, path))]:
         warn(f"lane {args.id}'s serve records are kept at {repo.served_dir(args.id)}, since "
              f"what they name still runs: {'; '.join(live)}")
