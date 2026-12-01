@@ -13,9 +13,12 @@ import time
 import unittest
 from unittest import mock
 
+import _fixture
 from _fixture import HOOKS, LANE, LanesRepo
 
 import lanelib  # on sys.path through _fixture
+
+NO_PROC_LOCKS = "macOS has no /proc/locks, where the test sees the serve wait on the lock"
 
 
 def load_lane_script():
@@ -185,13 +188,12 @@ class ServeSetup(LanesRepo):
 
     def pids_in_session(self, sid):
         out = []
-        for name in os.listdir("/proc"):
-            if name.isdigit():
-                try:
-                    if os.getsid(int(name)) == sid:
-                        out.append(int(name))
-                except OSError:
-                    pass
+        for pid in lanelib.scan(full=False):
+            try:
+                if os.getsid(pid) == sid:
+                    out.append(pid)
+            except OSError:
+                pass
         return out
 
     def served(self, port):
@@ -230,12 +232,10 @@ class Serve(ServeSetup):
         """Pids whose command line holds pattern and this test's temp dir: never another
         lane's concurrent suite."""
         out = []
-        for name in os.listdir("/proc"):
-            if name.isdigit():
-                argv = lanelib.proc_cmdline(int(name)) or []
-                line = " ".join(argv)
-                if pattern in line and self.tmp in line:
-                    out.append(int(name))
+        for pid in lanelib.scan(full=False):
+            line = " ".join(lanelib.proc_cmdline(pid) or [])
+            if pattern in line and self.tmp in line:
+                out.append(pid)
         return out
 
     def test_a_listener_that_is_not_the_serves_fails_it(self):
@@ -318,9 +318,9 @@ class Serve(ServeSetup):
         self.assertIn(f"nothing listened on port {self.lo} within 1 s", p.stderr)
         pid = int(self.read(os.path.join(self.path, "pid.out")))
         deadline = time.monotonic() + 5
-        while os.path.exists(f"/proc/{pid}") and time.monotonic() < deadline:
+        while lanelib.proc_stat(pid) is not None and time.monotonic() < deadline:
             time.sleep(0.05)
-        self.assertFalse(os.path.exists(f"/proc/{pid}"))
+        self.assertIsNone(lanelib.proc_stat(pid))
 
     def test_serve_refuses_a_port_outside_the_block_the_sandbox_and_main(self):
         p = self.serve("--port", str(self.lo + 3), "--", "true")
@@ -596,6 +596,7 @@ class Serve(ServeSetup):
             time.sleep(0.02)
         return proc
 
+    @unittest.skipIf(_fixture.DARWIN, NO_PROC_LOCKS)
     def test_a_signal_during_the_lock_wait_starts_nothing(self):
         fd = self.hold_lock()
         marker = os.path.join(self.tmp, "started")
@@ -608,6 +609,7 @@ class Serve(ServeSetup):
         self.assertFalse(os.path.exists(marker))
         self.assertIsNone(self.served(self.lo))
 
+    @unittest.skipIf(_fixture.DARWIN, NO_PROC_LOCKS)
     def test_a_lane_marked_closing_during_the_lock_wait_starts_nothing(self):
         fd = self.hold_lock()
         marker = os.path.join(self.tmp, "started")
@@ -723,7 +725,7 @@ class PortCommands(ServeSetup):
         self.assertEqual(lines[0], f"lane web: ports {self.lo}-{self.lo + 2}")
         self.assertRegex(lines[1], rf"^  {self.lo}  lane serve: .*srv\.py 127\.0\.0\.1 {self.lo}$")
         self.assertEqual(lines[2], f"  {self.lo + 1}  free")
-        self.assertRegex(lines[3], rf"^  {self.lo + 2}  held by pid {other.pid} \(python")
+        self.assertRegex(lines[3], rf"^  {self.lo + 2}  held by pid {other.pid} \([Pp]ython")
         self.assertEqual(len(lines), 4)
 
     def test_ls_takes_an_id_and_from_main_lists_every_lane(self):
@@ -756,7 +758,7 @@ class PortCommands(ServeSetup):
         lines = p.stdout.splitlines()
         self.assertEqual(lines[0], f"port {self.lo}: in lane web's ports {self.lo}-{self.lo + 2}")
         self.assertRegex(lines[1], r"^  lane web's serve: .*srv\.py")
-        self.assertRegex(lines[2], r"^  listener: pid \d+ \(python[^,]*, lane web\), lane web's serve$")
+        self.assertRegex(lines[2], r"^  listener: pid \d+ \([Pp]ython[^,]*, lane web\), lane web's serve$")
         other = self.foreign("127.0.0.1", self.lo + 2)
         p = self.port("who", str(self.lo + 2))
         self.assertEqual(p.stdout.splitlines()[1:], [f"  listener: pid {other.pid} ({lanelib.proc_stat(other.pid)[0]})"])
@@ -895,8 +897,8 @@ class PortCommands(ServeSetup):
         deadline = time.monotonic() + 10
         workers = []
         while not workers and time.monotonic() < deadline:
-            workers = [int(n) for n in os.listdir("/proc") if n.isdigit() and f"# worker {self.tmp}"
-                       in " ".join(lanelib.proc_cmdline(int(n)) or [])]
+            workers = [pid for pid in lanelib.scan(full=False) if f"# worker {self.tmp}"
+                       in " ".join(lanelib.proc_cmdline(pid) or [])]
             time.sleep(0.05)
         self.assertTrue(workers)
         self.addCleanup(lambda: [os.kill(w, signal.SIGKILL) for w in workers
@@ -947,6 +949,8 @@ class PortCommands(ServeSetup):
         out = self.port("who", str(self.lo + 1), cwd=self.main).stdout
         self.assertIn(", lanes web, api (their lane.json paths overlap))", out)
 
+    @unittest.skipIf(_fixture.DARWIN, "the ` (deleted)` suffix on a removed cwd is Linux's "
+                     "/proc/<pid>/cwd; macOS reports none")
     def test_a_deleted_cwd_never_counts_as_in_the_lane(self):
         # The kernel reports a removed cwd as `<path> (deleted)`; a symlink planted at that
         # name must not make the process count as in the lane.
@@ -1144,8 +1148,8 @@ class ServedRecords(LanesRepo):
         p = self.run_lane("serve", "--", sys.executable, "-c", script, "{port}", cwd=self.path)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         token = json.loads(self.read(self.repo.served_path("web", self.lo)))["token"]
-        pids = [int(n) for n in os.listdir("/proc") if n.isdigit()
-                and lanelib.proc_env(int(n), "LANE_SERVE") == token]
+        pids = [pid for pid in lanelib.scan(full=False)
+                if lanelib.proc_env(pid, "LANE_SERVE") == token]
         for pid in pids:
             start = lanelib.proc_start(pid)
             self.addCleanup(lambda pid=pid, start=start: lanelib.proc_start(pid) == start
@@ -1184,9 +1188,9 @@ class ServedRecords(LanesRepo):
         self.assertIn("listener runs outside the lane's dir", p.stderr)
         self.assertIn("Run the server in the foreground", p.stderr)
         self.assertIn("never signalled", p.stderr)
-        (daemon,) = [int(n) for n in os.listdir("/proc") if n.isdigit()
-                     and self.tmp in " ".join(lanelib.proc_cmdline(int(n)) or [])
-                     and self.server in " ".join(lanelib.proc_cmdline(int(n)) or [])]
+        (daemon,) = [pid for pid in lanelib.scan(full=False)
+                     if self.tmp in " ".join(lanelib.proc_cmdline(pid) or [])
+                     and self.server in " ".join(lanelib.proc_cmdline(pid) or [])]
         self.addCleanup(os.kill, daemon, signal.SIGKILL)
         self.assertIsNone(lanelib.load_served(self.repo, "web", self.lo))
 
@@ -1268,9 +1272,9 @@ class ServedRecords(LanesRepo):
             f"import os, subprocess, sys; subprocess.Popen(['env', '-i', 'sh', '-c', "
             f"'sleep 600; : {self.tmp}'], cwd='/'); os.execv(sys.executable, [sys.executable, "
             f"{self.server!r}, '127.0.0.1', sys.argv[1]])")
-        (child,) = [int(n) for n in os.listdir("/proc") if n.isdigit()
-                    and self.tmp in " ".join(lanelib.proc_cmdline(int(n)) or [])
-                    and "sleep 600; :" in " ".join(lanelib.proc_cmdline(int(n)) or [])]
+        (child,) = [pid for pid in lanelib.scan(full=False)
+                    if self.tmp in " ".join(lanelib.proc_cmdline(pid) or [])
+                    and "sleep 600; :" in " ".join(lanelib.proc_cmdline(pid) or [])]
         start = lanelib.proc_start(child)
         self.addCleanup(lambda: lanelib.proc_start(child) == start
                         and os.kill(child, signal.SIGKILL))
