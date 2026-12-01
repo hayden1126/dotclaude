@@ -97,7 +97,7 @@ Each layer covers what the others can't.
 
 Where the work plans an independent review, the gate stays closed until one has run. If no
 reviewer can run (a denied spawn, a deadline stop with the diff unread), the lane records
-`BLOCKED: independent review` in its Asks for Hayden and doesn't ask for ready until Hayden waives
+`BLOCKED: independent review` in its Asks for Hayden and doesn't mark the PR ready until Hayden waives
 it. The author's own session doesn't count, and green tests aren't a review: they check what the
 author thought of. A one-sentence fast-track change has no review step, so it is exempt.
 

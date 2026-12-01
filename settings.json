@@ -54,6 +54,7 @@
       "Bash(gh run list*)",
       "Bash(gh run view *)",
       "Bash(gh run watch *)",
+      "Bash(gh api graphql *)",
       "Bash(git status)",
       "Bash(git status *)",
       "Bash(git log)",
@@ -209,10 +210,10 @@
       "Bash(gh auth status *-t*)",
       "Bash(gh auth status *-at*)",
       "Bash(gh run download*)",
-      "Bash(gh *--body-file*)",
       "Bash(gh *--input*)",
-      "Bash(gh * -F*)",
+      "Bash(gh api* -F*)",
       "Bash(gh *--field*)",
+      "Bash(gh api graphql *mutation*)",
       "Bash(lane init *--setup*)",
       "Bash(lane init *--root*)",
       "Bash(lane done *--abandon*)",
@@ -617,6 +618,16 @@
           {
             "type": "command",
             "command": "i=$(cat); t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 4 bash \"$HOME/.claude/hooks/excluded-guard.sh\" || { printf '%s' \"$i\" | grep -Eq '\"command\": ?\"[[:space:]]*(git|gh|lane|claude|codex|codex-delegate|delegation-ledger|pass-respawn|ed-pull|tmux|powershell[.]exe|cmd[.]exe)[ \"]' && { echo \"excluded-guard missing, failed or timed out: this excluded command is blocked\" >&2; exit 2; }; exit 0; }",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "i=$(cat); printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*gh([^\"\\\\]|\\\\.)*(pr|issue|api)' || exit 0; t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 4 bash \"$HOME/.claude/hooks/gh-publish-check.sh\" || { echo \"gh-publish-check missing, failed or timed out: this gh call is blocked\" >&2; exit 2; }",
             "timeout": 5
           }
         ]

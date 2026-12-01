@@ -673,6 +673,33 @@ class Baseline(unittest.TestCase):
                                        text=True, env=env, timeout=10)
                     self.assertEqual(p.returncode, rc, p.stderr)
 
+    def test_the_gh_publish_check_runs_on_gh_calls_and_fails_closed(self):
+        # Hayden, 2026-12-01: its own hook, failing closed, since the --body-file ask it replaces
+        # used to hold even when hooks broke. A missing shim blocks every call its prefilter
+        # passes, and the prefilter starts nothing for any other call.
+        (entry,) = [e for e in S["hooks"]["PreToolUse"]
+                    if any("gh-publish-check" in h["command"] for h in e["hooks"])]
+        self.assertEqual(entry["matcher"], "Bash")
+        (h,) = entry["hooks"]
+        self.assertIn('"$t" 4 bash "$HOME/.claude/hooks/gh-publish-check.sh"', h["command"])
+        self.assertLessEqual(h["timeout"], 5)
+        self.assertTrue(os.access(os.path.join(REPO, "hooks", "gh-publish-check.sh"), os.X_OK))
+        home = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"gpc-home-{os.getpid()}")
+        os.makedirs(home, exist_ok=True)
+        self.addCleanup(shutil.rmtree, home, True)
+        env = dict(os.environ, HOME=home)
+        cases = (("gh pr create --draft -t x --body-file b.md", 2), ("gh issue comment 5 -b x", 2),
+                 ("gh api graphql -f query='{viewer{login}}'", 2), ("cd x && gh pr edit 5 -b y", 2),
+                 ("ls -la", 0), ("git push origin feat/x", 0), ("gh run list", 0))
+        for command, rc in cases:
+            for sep in ((",", ":"), (", ", ": ")):
+                payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}},
+                                     separators=sep)
+                with self.subTest(command=command, sep=sep):
+                    p = subprocess.run(["sh", "-c", h["command"]], input=payload,
+                                       capture_output=True, text=True, env=env, timeout=10)
+                    self.assertEqual(p.returncode, rc, p.stderr)
+
     def test_the_timed_hooks_find_timeout_or_gtimeout(self):
         # macOS has no GNU timeout; Homebrew's coreutils installs it as gtimeout. Each timed hook
         # looks up timeout first (Linux runs as before), then gtimeout, and with neither it
