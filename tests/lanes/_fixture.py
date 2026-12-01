@@ -6,6 +6,13 @@ no PR. A fake `claude` sits there too, for
 `lane open`, and TMUX is unset (a test that opens a window sets it and stubs tmux). HOME,
 XDG_STATE_HOME, TMUX_TMPDIR and the Claude session variables point into the temp dir, so nothing
 reads or writes the real machine's state.
+
+On macOS (DARWIN) the harness runs against real processes, read through lanelib, which asks
+procmac there: spawn waits for a child's environment through lanelib, make_socket binds a real
+AF_UNIX socket where Linux uses mknod (macOS refuses mknod a non-root user), and test_cli's FAKE
+writes procStart as Claude Code writes it there, a UTC ctime string. A test whose point needs
+Linux alone (a process renaming its comm, /proc/locks, a file name that isn't UTF-8) skips
+there with its reason. Each such branch reads DARWIN when it runs, so a test can flip it.
 """
 import glob
 import itertools
@@ -13,6 +20,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -27,6 +35,55 @@ HANDOFF_CHECK = os.path.join(REPO, "skills", "handoff", "scripts", "handoff-chec
 HOOKS = os.path.join(REPO, "hooks")
 sys.path.insert(0, os.path.join(REPO, "skills", "lanes", "scripts"))
 import lanelib  # noqa: E402  (on sys.path from the line above)
+
+DARWIN = sys.platform == "darwin"
+PROCMAC = os.path.join(REPO, "skills", "lanes", "scripts", "procmac.py")
+NO_UTF8_NAMES = "APFS (macOS) refuses a file name that isn't UTF-8"
+NO_COMM = ("macOS has no /proc/self/comm: a process can't rename its comm, so no fake reads "
+           "as a tmux server")
+
+
+def make_socket(path):
+    """A socket file at path, as a session's messagingSocketPath (nothing listens on it). On
+    Linux mknod, which the Bash sandbox allows where socket() is refused. macOS refuses mknod a
+    non-root user, so there a real AF_UNIX socket is bound in a short fresh dir (bind takes at
+    most 104 bytes of path, and a test's temp dir there runs longer), closed, and renamed into
+    place: a rename keeps a socket file a socket."""
+    if not DARWIN:
+        os.mknod(path, stat.S_IFSOCK | 0o600)
+        return
+    base = tempfile.gettempdir()
+    short = tempfile.mkdtemp(dir=base if len(os.fsencode(base)) <= 64 else "/tmp")
+    try:
+        bound = os.path.join(short, "s")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.bind(bound)
+        os.chmod(bound, 0o600)
+        os.rename(bound, path)
+    finally:
+        shutil.rmtree(short, True)
+
+
+def environ_ready(pid):
+    """Whether pid's environment reads yet: /proc/<pid>/environ holds a byte (Linux), or
+    lanelib's macOS read (procmac's KERN_PROCARGS2) gives a non-empty one."""
+    if DARWIN:
+        got = lanelib._mac_read("procargs", pid)
+        return bool(got and got[1])
+    return bool(lanelib.read_head(f"/proc/{pid}/environ", 1))
+
+
+def holds_open(pid, path):
+    """Whether pid holds path open: one of its /proc fd links names it (Linux), or lanelib's
+    macOS read of its open files (procmac.open_paths) lists it. False when they can't be read."""
+    if DARWIN:
+        return path in (lanelib._mac_read("open_paths", pid) or [])
+    fds = os.path.join("/proc", str(pid), "fd")
+    try:
+        return any(os.readlink(os.path.join(fds, f)) == path for f in os.listdir(fds))
+    except OSError:
+        return False
+
 
 STORE_RULES = {"permissions": {"deny": ["Edit(~/.local/state/dotclaude/verified/**)"]},
                "sandbox": {"filesystem": {"denyWrite": ["~/.local/state/dotclaude/verified"]}}}
@@ -199,8 +256,8 @@ class LanesRepo(unittest.TestCase):
 class LiveSessions(LanesRepo):
     """Live sessions for `lane addr` and the board's main-checkout footer. A live session is a
     session file whose pid runs with the procStart the file records (a child `sleep`, started
-    in the session's launch dir) and whose messagingSocketPath is a socket on disk (made with
-    mknod, which the Bash sandbox allows where socket() is refused). Each child runs with this
+    in the session's launch dir) and whose messagingSocketPath is a socket on disk
+    (make_socket). Each child runs with this
     test's own TMUX and TMUX_PANE, never the runner's (lanelib.proc_tmux reads them from its
     environment): TMUX names a stand-in server, another `sleep`, and each child gets a pane of
     its own unless told one."""
@@ -222,7 +279,7 @@ class LiveSessions(LanesRepo):
             p.wait()
             return p.pid
         deadline = time.monotonic() + 10
-        while not lanelib.read_head(f"/proc/{p.pid}/environ", 1) and time.monotonic() < deadline:
+        while not environ_ready(p.pid) and time.monotonic() < deadline:
             time.sleep(0.005)
         return p.pid
 
@@ -253,7 +310,7 @@ class LiveSessions(LanesRepo):
             start = (lanelib.proc_start(pid) or 1) + skew
         path = path or os.path.join(self.socks, f"{pid}.sock")
         if sock == "socket":
-            os.mknod(path, stat.S_IFSOCK | 0o600)
+            make_socket(path)
         elif sock == "file":
             self.write(path, "")
         self.write(os.path.join(self.home, ".claude", "sessions", f"{pid}.json"),
