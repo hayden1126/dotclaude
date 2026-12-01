@@ -1245,10 +1245,13 @@ class Plain(Base):
         code, out = self.run_pass("--foreground")
         self.assertEqual(code, 0, out)
         self.assertEqual(sorted(os.listdir(lasts)), [".pruned", "4.json", "8.json"])
+        # The run stamped .pruned when it pruned, which on a slow machine (a Mac, 2026-11-30)
+        # is over a second after `now`, so the later prunes count from the stamp.
+        stamped = os.path.getmtime(os.path.join(lasts, ".pruned"))
         touch("9.json", 8 * 86400)
-        self.mod.prune(lasts, now + 3600)  # within the day: no pass
+        self.mod.prune(lasts, stamped + 3600)  # within the day: no pass
         self.assertIn("9.json", os.listdir(lasts))
-        self.mod.prune(lasts, now + 86401)  # a day later: 8.json is past 7 days too
+        self.mod.prune(lasts, stamped + 86401)  # a day later: 8.json is past 7 days too
         self.assertEqual(sorted(os.listdir(lasts)), [".pruned", "4.json"])
 
     def test_shell_status_is_at_the_prompt_so_compact_acts(self):
