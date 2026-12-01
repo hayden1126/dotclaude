@@ -157,14 +157,17 @@ restore or shelf Open keeps a session's pick: docs/lanes.md, "Model and effort".
 The baseline's `permissions` deny destructive git and ask before anything that can reach `main`,
 in auto mode too. Denied: force-push, `reset --hard`, `reset --merge` and `git clean -f`, plain or
 through `git -C`, plus a `bash -c` whose text has `git push` then `--force`, or `git reset` then
-`--hard`. One force form runs: `git push origin <b> --force-with-lease=<b>:<sha>`, a lease pinned
-to the pushed branch (not `main`) and a sha, with the flag after the branch (Hayden, 2026-12-01;
-a lane pushes a rebased branch this way, on his chat approval). The deny rules match `-f`, a plain
+`--hard`. One force form runs:
+`git push origin <b>:refs/heads/<b> --force-with-lease=refs/heads/<b>:<sha>`, the remote ref
+spelled out in full so git looks up no short name, and a lease pinned to that ref (not `main`)
+and a sha, with the flag after the refspec (Hayden, 2026-12-01; a lane pushes a rebased branch
+this way, on his chat approval). The deny rules match `-f`, a plain
 `--force` and a bare `--force-with-lease`; `hooks/excluded_guard.py` refuses every other force
-spelling: a lease on another branch, a tag or `heads/<b>`, a lease with no commit or a commit
+spelling: a short refspec (`feat`, `heads/master`, a tag), a lease on another ref, a lease with no commit or a commit
 that isn't hex (`--force-with-lease=feat`, `=feat:HEAD~3`), git's prefix spellings such as
 `--force-w`, a short bundle after the branch (`-uf`), and the remote's default branch when it
-isn't `main` or `master`. With hooks switched off, those pass. Asked: a push whose text has `main`, `master`, `HEAD`, `@`, `--all` or `--mirror`, one that names
+isn't `main` or `master` (or when `refs/remotes/<remote>/HEAD` can't be read: `git remote
+set-head origin main` once per clone sets it). With hooks switched off, those pass. Asked: a push whose text has `main`, `master`, `HEAD`, `@`, `--all` or `--mirror`, one that names
 no branch (`git push`, `git push origin`), one starting with a flag (`git push -u ...`,
 `git push origin --no-verify`), a `+` force the deny rules miss, a delete flag after the branch
 (`git push origin feat --delete`, any prefix down to `--de`, or `-d`; Hayden, 2026-12-01), any

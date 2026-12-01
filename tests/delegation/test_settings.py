@@ -1016,10 +1016,10 @@ class Baseline(unittest.TestCase):
         denied = ["git push --force origin feat", "git push -f origin feat",
                   "git push origin feat --force", "git push origin feat -f",
                   "git push --force-with-lease origin feat",
-                  # Only a lease pinned to the pushed branch and a sha escapes the deny rules
+                  # Only a lease pinned to the pushed ref and a sha escapes the deny rules
                   # (Hayden, 2026-12-01); excluded_guard.py refuses every other force spelling
-                  # these narrow globs can't tell from it (a bare --force-w prefix, a lease on
-                  # another branch). Bare forms stay denied here even with hooks off.
+                  # these narrow globs can't tell from it (a short refspec, a bare --force-w
+                  # prefix, a lease on another ref). Bare forms stay denied here even with hooks off.
                   "git push origin feat --force-with-lease", "git push origin feat --force --no-verify",
                   "git push origin feat --force-with-lease --force-if-includes",
                   "git -C . push origin feat --force-with-lease", "git -C . push --force origin feat",
@@ -1047,11 +1047,12 @@ class Baseline(unittest.TestCase):
                  "git push origin feat -d", "git push origin feat -du",
                  "git push origin feat --no-verify --delete",
                  # A leading flag still asks, pinned lease or not.
-                 "git push --force-with-lease=feat:0123abcd origin feat",
-                 "git push origin main --force-with-lease=main:0123abcd",
+                 "git push --force-with-lease=refs/heads/feat:0123abcd origin feat:refs/heads/feat",
+                 "git push origin main:refs/heads/main --force-with-lease=refs/heads/main:0123abcd",
                  # master asks as main does (review round 3): with hooks off the narrowed
                  # force globs don't stop a pinned lease on it.
-                 "git push origin master", "git push origin master --force-with-lease=master:0123abcd",
+                 "git push origin master",
+                 "git push origin master:refs/heads/master --force-with-lease=refs/heads/master:0123abcd",
                  "gh pr merge 5 --squash", "gh api -X PUT repos/o/r/pulls/5/merge",
                  # --output writes a file, which the read-only git allows below must not cover.
                  "git log --output=README.md", "git diff --output=x"]
@@ -1059,7 +1060,8 @@ class Baseline(unittest.TestCase):
         # approves each in words; 2026-10-09 he extended his "perms for PR requests" to ready,
         # edit, comment, close and reopen, after the classifier refused the handoff skill's own
         # `gh pr ready` as an unrequested commit).
-        # A body read from a file asks (the inventory's gh file rules; Hayden, 2026-10-13).
+        # gh api's file reads ask (the inventory's gh file rules); a pr or issue body file runs,
+        # checked by hooks/gh_publish_check.py instead (Hayden, 2026-12-01).
         # Read-only git and pipe filters skip the classifier, which once refused a
         # `git status -sb | head -1` as an unrequested commit. Each part of a pipe needs its
         # own rule (live probe, 2.1.293), hence head, tail, wc and grep.
@@ -1067,8 +1069,9 @@ class Baseline(unittest.TestCase):
                    "git push origin fix/x --follow-tags", "git push origin fix/x --tags",
                    "git push origin fix/x --dry-run", "git push origin fix-d",
                    "git push origin feat -ud",  # accepted, see above
-                   "git push origin feat --force-with-lease=feat:0123abcd",
-                   "git push origin feat --force-with-lease=feat:0123abcd --force-if-includes",
+                   "git push origin feat:refs/heads/feat --force-with-lease=refs/heads/feat:0123abcd",
+                   "git push origin feat:refs/heads/feat --force-with-lease=refs/heads/feat:0123abcd --force-if-includes",
+                   "git push origin feat/x:refs/heads/feat/x --force-with-lease=refs/heads/feat/x:0123abcd",
                    "gh pr create --base main --head feat/x",
                    "gh pr ready 5", "gh pr ready 5 --repo o/r", "gh pr edit 5 --body x",
                    "gh pr comment 5 --body x", "gh pr close 5", "gh pr reopen 5",
