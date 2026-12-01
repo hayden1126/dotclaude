@@ -604,22 +604,38 @@ def _sysctl_int(mib: list[int]) -> int:
     return value.value
 
 
+PROCARGS_TRIES = 3  # reads procargs makes of a pid the kernel answers EIO for
+PROCARGS_WAIT = 0.01  # seconds between them
+
+
 def procargs(pid: int) -> tuple[list[str], dict[str, str]] | None:
     """(argv, env) of pid from sysctl KERN_PROCARGS2 (parse_procargs2). None when it can't be
     read: the kernel answers EINVAL alike for a pid that is gone, another user's or a zombie,
     so None here never says which; and None when the buffer is malformed or carries no
-    environment. Raises Unavailable on any other error."""
+    environment. EIO is passing (seen twice on a Mac, 2026-12-01, each for a pid that read
+    cleanly a moment on: one starting or ending): read again, and after PROCARGS_TRIES None
+    when bsdinfo then reads the pid gone or exiting. Raises Unavailable on any other error, and
+    on an EIO from a pid that still runs."""
     argmax = _sysctl_int([CTL_KERN, KERN_ARGMAX])
-    buf = ctypes.create_string_buffer(argmax)
-    size = ctypes.c_size_t(argmax)
     name = (ctypes.c_int * 3)(CTL_KERN, KERN_PROCARGS2, int(pid))
-    ctypes.set_errno(0)
-    if _lib().sysctl(name, 3, buf, ctypes.byref(size), None, 0) != 0:
+    for attempt in range(PROCARGS_TRIES):
+        buf = ctypes.create_string_buffer(argmax)
+        size = ctypes.c_size_t(argmax)
+        ctypes.set_errno(0)
+        if _lib().sysctl(name, 3, buf, ctypes.byref(size), None, 0) == 0:
+            return parse_procargs2(buf.raw[:size.value])
         err = ctypes.get_errno()
         if err in (errno.EINVAL, *GONE):
             return None
-        raise _failed(f"sysctl KERN_PROCARGS2 {pid}", err)
-    return parse_procargs2(buf.raw[:size.value])
+        if err != errno.EIO:
+            break
+        if attempt < PROCARGS_TRIES - 1:
+            time.sleep(PROCARGS_WAIT)
+    else:  # EIO each time
+        info = bsdinfo(pid)
+        if info is None or info[1] == "Z":
+            return None
+    raise _failed(f"sysctl KERN_PROCARGS2 {pid}", err)
 
 
 FDS_TRIES = 8  # buffer doublings fds() tries before it gives up

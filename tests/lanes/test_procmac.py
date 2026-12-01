@@ -15,7 +15,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import errno
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.join(REPO, "skills", "lanes", "scripts")
@@ -90,6 +92,45 @@ class ParseProcargs2(unittest.TestCase):
         self.assertEqual(argv, ["x", "caf\udce9"])
         self.assertEqual(env, {"K\udcff": "v\udcfe"})
         self.assertEqual(os.fsencode(argv[1]), b"caf\xe9")
+
+
+class ProcargsEio(unittest.TestCase):
+    """procargs on a sysctl that answers EIO: passing on a Mac (a pid starting or ending), so read
+    again; after PROCARGS_TRIES, None for a pid gone or exiting, Unavailable for one that runs."""
+
+    def run_with(self, errnos, info=("Python", "S", 1, 1)):
+        answers = list(errnos)
+
+        class Lib:
+            def sysctl(self, *a):
+                err = answers.pop(0)
+                ctypes.set_errno(err)
+                return -1 if err else 0
+        with mock.patch.object(procmac, "_lib", Lib), \
+                mock.patch.object(procmac, "_sysctl_int", lambda mib: 64), \
+                mock.patch.object(procmac, "parse_procargs2", lambda b: (["read"], {})), \
+                mock.patch.object(procmac, "bsdinfo", lambda pid: info), \
+                mock.patch.object(procmac, "PROCARGS_WAIT", 0):
+            try:
+                return procmac.procargs(7)
+            finally:
+                self.assertEqual(answers, [])
+
+    def test_an_eio_then_a_read_returns_the_read(self):
+        self.assertEqual(self.run_with([errno.EIO, errno.EIO, 0]), (["read"], {}))
+
+    def test_eio_each_time_from_a_pid_gone_or_exiting_is_none(self):
+        self.assertIsNone(self.run_with([errno.EIO] * 3, info=None))
+        self.assertIsNone(self.run_with([errno.EIO] * 3, info=("Python", "Z", 1, 1)))
+
+    def test_eio_each_time_from_a_running_pid_raises(self):
+        with self.assertRaisesRegex(procmac.Unavailable, "KERN_PROCARGS2 7"):
+            self.run_with([errno.EIO] * 3)
+
+    def test_another_error_raises_at_once_and_einval_reads_none(self):
+        with self.assertRaises(procmac.Unavailable):
+            self.run_with([errno.ENOMEM])
+        self.assertIsNone(self.run_with([errno.EINVAL]))
 
 
 class CtimeStart(unittest.TestCase):
