@@ -113,9 +113,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     lead's ask (2026-11-30). Glyph-wait merged 2026-12-01 as #195 (merge 981cb85:
     `hooks/wants_input.py` reads a reply's wait lines before Haiku, so a Waiting on you list is
     yes and a reply waiting only on the lead or a lane is no; the tab had turned green on
-    `Waiting on the lead:` endings), installed from main; trial 602 s green. Next in merge
-    order: lock-queue's PR 2 (#196, the machine-wide lock; its trial passed, 2 stale tests fixed
-    after), then macos-port's PR 2 (Hayden, 2026-11-30: its step 3b needs
+    `Waiting on the lead:` endings), installed from main; trial 602 s green. Lock-queue's PR 2
+    merged 2026-12-01 as #196 (merge 3bb8fe0: machine locks every repo's lanes share, a repo
+    lock mapped onto them with modes), installed from main, lane closed. Next in merge order: macos-port's PR 2 (Hayden, 2026-11-30: its step 3b needs
     lock-queue PR 2's rewrite of `lane`), then practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
@@ -803,16 +803,16 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **When #196 (lock-queue PR 2) merges**, the usual chain, then the machine config, Hayden's
-    "Leave it to the lead" (lock-queue's ask dialog, 2026-12-01), all bare from ~/dotclaude after
-    the reinstall from main: `lane init --machine-locks quiet,suite --machine-shared-locks
-    quiet=2`, then `lane init --machine-map suite=quiet:shared+suite`. Check: `lane ls` prints
-    the `machine:` lines. Then tell the other repo's lead it can map its locks. Machine locks
-    exclude only mapped repos, and that repo's heavies use plain flock on its own `_locks`, so
-    dotclaude trials stay inside its flock line until its lead confirms its map is live.
-  - 2026-11-30 evening, the lead passed at a full context. Glyph-wait merged as #195 and is
-    installed from main. Live: lock-queue (#196, PR 2, the machine-wide lock, next in merge
-    order), macos-port (PR 2, the
+  - **Machine locks are live for dotclaude** (#196 merged and installed from main,
+    2026-12-01; config written by the lead on Hayden's "Leave it to the lead"):
+    `lanes-machine.toml` has `quiet,suite` with `quiet=2` shared, and dotclaude maps
+    `suite=quiet:shared+suite`; a `lane lock suite` took repo suite, machine quiet shared and
+    machine suite. Machine locks exclude only mapped repos, and the other repo's heavies use
+    plain flock on its own `_locks`, so dotclaude trials stay inside its flock line, slots
+    through the lead, until its lead confirms its map is live.
+  - 2026-11-30 evening, the lead passed at a full context. Glyph-wait (#195) and lock-queue
+    PR 2 (#196) merged and are installed from main; both lanes closed. Live: macos-port (next
+    in merge order) (PR 2, the
     /proc readers; it merges after lock-queue PR 2, Hayden's pick 2026-11-30). Parked: practices, stop-check (reopen 2026-12-06 for its live-data replay), demo-av
     (last). Machine-load rule (another repo's lead, 2026-11-30): that lead's "timed queue
     drained" came 2026-12-01 00:05Z and the lead passed it to all three lanes. Until lock-queue
