@@ -2849,9 +2849,12 @@ class Push(BashBase):
         self.assertIsNone(self.pre(command, session_id="s-chain"))
 
 
-def hook_with_gh(case, event, stdin, paths):
-    """The engine with GH_PATHS replaced, so a test never reaches the real gh or GitHub."""
-    driver = DRIVER.replace("m.passwd_home = lambda: sys.argv[2]", f"m.GH_PATHS = {paths!r}")
+def hook_with_gh(case, event, stdin, paths, gh_yield=True):
+    """The engine with GH_PATHS replaced, so a test never reaches the real gh or GitHub. Without
+    gh_yield, practices never stands down for hooks/gh_publish_check.py (its own tests cover
+    that), so a check whose call that hook would deny can still be tested."""
+    driver = DRIVER.replace("m.passwd_home = lambda: sys.argv[2]", f"m.GH_PATHS = {paths!r}"
+                            + ("" if gh_yield else "\nm.gh_publish_denies = lambda event: False"))
     p = subprocess.run([sys.executable, "-I", "-c", driver, ENGINE, "-"],
                        input=stdin if stdin is not None else json.dumps(event),
                        capture_output=True, text=True, env=case.env, timeout=30)
@@ -3055,7 +3058,9 @@ class SkippedLine(BashBase):
         self.n = iter(range(1, 1 << 30))
 
     def run_hook(self, event, stdin=None):
-        return hook_with_gh(self, event, stdin, (self.gh,))
+        # A `$(cat <<EOF ...)` body or an unreadable --body-file is one the gh publish check
+        # denies, and practices then stands down; this class tests the Skipped-line reading itself.
+        return hook_with_gh(self, event, stdin, (self.gh,), gh_yield=False)
 
     def body(self, text):
         with open(os.path.join(self.stub, "out"), "w") as f:
@@ -5126,6 +5131,39 @@ class BashTextPasses(BashBase):
         self.skill("words", words_rule() + "unless = 'guardword'\n")
         self.assertIsNone(self.pre("pathword badword guardword"))
         self.assertIsNotNone(self.pre("pathword badword"))
+
+    def test_an_l2b_line_in_a_gh_call_the_gh_publish_check_denies_spends_no_key(self):
+        # The yield runs before every Bash check that spends a key, L2b's included.
+        self.skill("words", words_rule())
+        word = "Zorblaxine"  # an invented denylist entry
+        listed = os.path.join(self.tmp, "list.txt")
+        with open(listed, "w") as f:
+            f.write(f"{word}\n")
+        index = os.path.join(self.tmp, "gh-denylists")
+        with open(index, "w") as f:
+            f.write(f"{listed}\n")
+        gh = PC.load_gh_publish()
+        command = f"gh pr comment 5 -b 'pathword badword {word}'"
+        denies = os.path.join(self.state, "dotclaude", "practices", "denies")
+
+        def run(path):
+            gh._LISTS.clear()
+            now = time.monotonic()  # in process: a fresh time budget, as a hook run gets
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    mock.patch.object(PC, "START", now), \
+                    mock.patch.object(PC, "PROCESS_START", now), \
+                    mock.patch.object(gh, "INDEX", path):
+                out = PC.pre_tool_use(self.event(command, "PreToolUse", "b-gh"))
+            gh._LISTS.clear()
+            PC.CRUMB.clear()
+            return out
+
+        self.assertIsNone(run(index))
+        self.assertFalse(os.path.isdir(denies) and os.listdir(denies))
+        self.assertIn("gh-publish-yield", self.log())
+        out = run(os.path.join(self.tmp, "no-index"))  # no list: L2b still has its one deny
+        self.assertIn("[practices:L2:words:W-1:bash]",
+                      out["hookSpecificOutput"]["permissionDecisionReason"])
 
     def test_a_line_scoped_rule_reads_its_allow_on_the_line(self):
         self.skill("words", words_rule() + "scope = 'line'\n")
