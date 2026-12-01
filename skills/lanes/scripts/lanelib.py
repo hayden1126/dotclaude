@@ -2680,7 +2680,7 @@ def env_hidden(pid: int, proc: str = PROC) -> bool:
     return again is not None and again[3] == st[3] and again[1] not in EXITED
 
 
-SERVE_ENV ="LANE_SERVE"  # a serve's token, in the environment of all it starts
+SERVE_ENV = "LANE_SERVE"  # a serve's token, in the environment of all it starts
 SERVED_MAX = 1 << 20  # bytes of a serve record load_served reads
 
 

@@ -16,8 +16,8 @@ there with its reason. Each such branch reads DARWIN when it runs, so a test can
 
 A stand-in process that lane must read (its environment, its argv) is sleeper()'s, or
 tagged_sleep()'s in a shell: `sleep` on Linux, and on macOS python, since the kernel there
-hides the environment and argv of Apple's own binaries (/bin/sleep, /bin/sh) from their own
-user, so lane reads every key unset for them (lanelib.env_hidden). Python's comm there is
+hides the environment of Apple's own binaries (/bin/sleep, /bin/sh) from their own user, and
+procmac the argv with it, so lane reads every key unset for them (lanelib.env_hidden). Python's comm there is
 `Python`, not `sleep`.
 """
 import contextlib

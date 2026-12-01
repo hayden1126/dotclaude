@@ -1515,9 +1515,9 @@ the lead record and `lane lock`'s held entries store procmac's live start in mic
   itself under Homebrew's python, which is newer.
 - Claude's process name on macOS is its version string (`2.1.332`), so a session is known by its
   session file, never by name.
-- macOS hides the environment (and the argv with it) of Apple's own binaries, such as `/bin/sh`
-  and `/bin/sleep`, even from their own user. `lanelib.env_hidden` tells such a process from a
-  gone one. No `LANE_SERVE` token can be read from one, so `lane serve --stop` and `lane done`
+- macOS hides the environment of Apple's own binaries, such as `/bin/sh` and `/bin/sleep`,
+  even from their own user (their argv still reads, but procmac reads the two as one).
+  `lanelib.env_hidden` tells such a process from a gone one. No `LANE_SERVE` token can be read from one, so `lane serve --stop` and `lane done`
   can't prove it a serve's: after ending what they can prove, they name each member of the
   serve's session whose environment is hidden (pid, name, cwd) as left running, never signal it,
   and exit 0, so end it yourself. One in the lane's dir refuses `done` before any signal, as any
