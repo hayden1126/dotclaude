@@ -803,6 +803,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **When #196 (lock-queue PR 2) merges**, the usual chain, then the machine config, Hayden's
+    "Leave it to the lead" (lock-queue's ask dialog, 2026-12-01), all bare from ~/dotclaude after
+    the reinstall from main: `lane init --machine-locks quiet,suite --machine-shared-locks
+    quiet=2`, then `lane init --machine-map suite=quiet:shared+suite`. Check: `lane ls` prints
+    the `machine:` lines. Then tell the other repo's lead it can map its locks. Machine locks
+    exclude only mapped repos, and that repo's heavies use plain flock on its own `_locks`, so
+    dotclaude trials stay inside its flock line until its lead confirms its map is live.
   - 2026-11-30 evening, the lead passed at a full context. Glyph-wait merged as #195 and is
     installed from main. Live: lock-queue (#196, PR 2, the machine-wide lock, next in merge
     order), macos-port (PR 2, the
