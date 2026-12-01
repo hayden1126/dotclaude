@@ -16,6 +16,7 @@
   lane serve [--port N] [--ready RE] [--timeout SECS] -- <cmd...> | lane serve --stop PORT
   lane port ls [<id>] | lane port who <port>
   lane trial [<id> ...] [--wait SECS] [--keep] [--link PATH ...] --run CMD [--run CMD ...]
+  lane next start <branch> | check | adopt | drop | wait-release [--every SECS] [--timeout SECS]
   lane whoami [--json]
   lane claim <req> ... | lane release <req> ... | lane who <req>
   lane note <text>
@@ -62,6 +63,15 @@ with the base alone is untried, which fails nothing. With nothing merged, the su
 on HEAD plus the base. It exits 0 with no other conflict and no failure of the merge's own (or,
 with nothing merged, no failing suite), 1 otherwise, and 75 when `--wait` runs out, as `lock`
 does.
+
+`next`, from inside a lane, sandboxed, uses the merge wait (docs/lanes.md, "Using the merge
+wait"): `start` checks a new branch out from the base in the lane's .lane-next/ (a tree with its
+own git dir naming the common dir, as trial's, so commits land on the shared branch) once the
+lane's HEAD is pushed; `check` exits 1 naming the files it changes that the queued PR changes too;
+`adopt`, after the merge, switches the lane to that branch, merges the base in and removes
+.lane-next; `drop` removes a clean one, keeping the branch; `wait-release` exits 0 once no
+installed link points into the lane, 1 at its timeout. `done` refuses a lane while .lane-next
+stands.
 
 The lead is the main-checkout session that last acted as lead: a bare `init`, `new`, `adopt`,
 `open` (not `--print`), `done` or `park` that succeeds from an interactive session in the main checkout,

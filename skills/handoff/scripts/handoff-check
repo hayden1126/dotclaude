@@ -31,12 +31,15 @@ in a plain repo (the root STATUS.md). Checks:
              misreads it, only a warning
   claims     in a lane, every lane.json claim is named in the record
   pushed     in a lane, unpushed commits are noted in the record (a warning: pushes need Hayden)
+  lane-next  in a lane with a `lane next` checkout (.lane-next), nothing is uncommitted there and
+             the record names its branch: the next session adopts the branch, and `lane done`
+             refuses the lane while the checkout stands
   git        in a lanes repo, the common dir every lane shares has none of the tripwire's
              findings (lanelib.repo_tamper, DA15/DA16); each one fails
 The handoff skill runs it last; a handoff is not done until it passes.
 
 --closing is the check `lane done` runs before it ends a lane's sessions. It keeps clean,
-comments, next, absolute, claims, pushed and git, but fresh compares the status file against HEAD's commit only, not
+comments, next, absolute, claims, pushed, the .lane-next check and git, but fresh compares the status file against HEAD's commit only, not
 against the session's start (after /pass, the idle new session started after the handoff), and
 approval is skipped (no session resumes from that Next block). It adds:
   kept       a `Keep open: <why>` item in the Next block fails, even one inside a comment:

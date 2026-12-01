@@ -71,7 +71,7 @@ an unregistered worktree: `lane whoami` tells you which.
    timestamped State line). End each turn on what it waits for: a Waiting on you list (its
    decision also in Asks for Hayden), a line `Waiting on <who>: <what>` for a lane, the lead, a
    person or a job, a running background job, or `park me` to the lead once the lane only
-   waits its merge turn. The stop-check hook blocks a lane turn that ends with none of these
+   waits its merge turn (a lane with a next item plans it instead: step 6). The stop-check hook blocks a lane turn that ends with none of these
    once, unless Hayden's own prompt started it (docs/lanes.md, "Idle lanes"). Put evidence
    under `.lane/artifacts/` and cite it in Decisions. Copy it in, don't link it: the mirror and the archive keep a symlink as a link, never what
    it points at, so a linked shot is gone once its target is. When `lane ls` flags your lane
@@ -183,6 +183,30 @@ an unregistered worktree: `lane whoami` tells you which.
    lead's `lane open <id>` unparks it to merge main and merge its PR, even at the cap: one lane
    may go over by one.
 
+   **Using the merge wait** (Hayden's design, 2026-12-01). A lane whose Next names a next item
+   (more PRs to come) never sends `park me`. Once its PR is pushed, handed off and only waits
+   its merge turn, it starts its Next with `Keep open: <why>`, enters plan mode and plans that
+   item at once, and Hayden approves during the wait. It keeps its cap slot meanwhile: a park
+   ends the session, and the approval marker must be dated within the session that passes (the
+   handoff skill, step 6). Its turns end on the plan ask, then on `Waiting on lead: merge turn
+   for #N`. A merge turn that comes before the approval leaves the ask open: the lane merges
+   main and its PR as usual, and the plan waits for Hayden's answer. After approval it may build
+   early, in a second checkout, never by switching its folder, so the board, `lane trial` and
+   the install keep reading the queued PR. Every `lane next` verb runs sandboxed:
+   - First a bare `gh pr list --head <b> --state all`: on any PR, pick another name (the board
+     labels a lane by its branch's newest PR). Then `lane next start <b>` checks `<b>` out from
+     the base in `<lane>/.lane-next/tree` and copies the lane's `.worktreeinclude` files. It
+     refuses a HEAD that isn't pushed and a name that is already a branch. A commit there lands
+     on `<b>` in the shared repo.
+   - Build and test there (in a subshell `cd`, or `git -C`). Before each commit, `lane next
+     check` exits 1 naming any file the queued PR changes too: commit what's there and stop
+     building until the merge, since a review fix on the queued PR would conflict.
+   - The record names `<b>` in State or Next: `handoff-check` fails until it does, and on
+     uncommitted work in `.lane-next`. `lane done` refuses the lane while `.lane-next` stands;
+     `lane next drop` removes a clean one and keeps the branch.
+   - A failed merge (the merge queue's run or the checks): the lead tells the lane, which goes
+     back to the PR in its own folder. `.lane-next` waits.
+
    **Waiting your turn.** Only the lane next in merge order merges origin/main. Any other lane
    that has finished its work leaves main alone, whatever `rebase` shows, unless `lane ls` flags
    it `main-touched`: main changed a file the lane changes, so it merges now, while the conflict
@@ -213,15 +237,24 @@ an unregistered worktree: `lane whoami` tells you which.
    with no Waiting on you list. Once nothing is left after a later turn, end it by writing the
    record again (a `lane note` does) and, with no `Keep open:` line, sending `merged #N` again.
    A `Keep open:` lane only writes the record: `lane done` refuses it anyway, and a second
-   `merged #N` would rerun the lead's chain and its pass.
+   `merged #N` would rerun the lead's chain.
    When `lane addr lead` refuses (no lead running, several sessions and none picked, or the
    lead stopped), it tells Hayden once that #N merged, with the refusal's way to pick the lead
    or the stopped lead's window if it gives one.
-   The lead's `lane done` ends a lane with no `Keep open:` line. A lane with one would stop
-   idle, so when the lead's "#N chain done: run /pass" arrives it runs the `pass` skill, and its
-   fresh session starts on the lead's reinstall. If another message drops the pass (a `[pass]`
-   notice), it runs the skill again once that message is dealt with. After a refusal no message
-   will come: it runs the skill straight after telling Hayden.
+   The lead's `lane done` ends a lane with no `Keep open:` line. A lane with one passes itself,
+   with no message from the lead. Where the repo installs from its checkout and `lane ls` shows
+   `install: held by lane <id>` for it, it starts `lane next wait-release` as background Bash
+   just before `merged #N`. That exits 0 once the lead's reinstall from main has released the
+   hold, so the fresh session starts on the new install, and 1 at its timeout (under 2 hours):
+   then it tells the lead the hold stands and starts the wait again. On exit 0 it runs the
+   `pass` skill. A lane holding no install runs the skill right after `merged #N`, and in a
+   repo that deploys, after the deploy check passes. Its after-merge handoff writes the
+   approval marker on the planned item when Hayden approved it in this session (the handoff
+   skill, step 6), so the fresh session resumes in default mode: it runs `lane next adopt`
+   (which switches the lane to `<b>`, merges the base into it and removes `.lane-next`; fetch
+   first, bare) or branches from main when nothing was built, and builds. If another message
+   drops the pass (a `[pass]` notice), it runs the skill again once that message is dealt
+   with.
 7. **Close:** `lane done <id>` refuses an unmerged branch, a lane made by `lane new` with no
    commits past its base, and, while its worktree exists, a lane whose record's Next has a
    `Keep open:` line (one inside a comment counts too) or whose record has an unclosed `<!--` or a stray `-->` (it names the line), live session or not (pass `--abandon` to close any of them anyway; it
@@ -408,12 +441,10 @@ inherits the lead from it.
       - **Any other lane:** "main moved to `<sha>`: leave it until your turn, unless your work
         needs something it gained". A parked one gets no message, and its `rebase` flag waits
         for its turn.
-      - **Merged with `Keep open:` in its Next:** one message, the chain's last to that lane:
-        any line above it gets, then "#N chain done: run /pass". Two messages would race, since
-        one landing during the pass drops it. It goes after step 3's reinstall, so the lane's
-        fresh session starts on the new install. A chain stopped before step 3 names the stall,
-        adds "hold your pass", and sends the pass line once the reinstall has run. A stop after
-        step 3 sends it with the stall named; one citing DA15/DA16 sends nothing.
+      - **Merged with `Keep open:` in its Next:** whatever line above it gets, and nothing
+        about a pass: the lane passes itself once step 3's reinstall releases its install hold
+        (Lifecycle, step 6). A chain stopped before step 3 says so, since the lane's
+        `wait-release` keeps waiting until the reinstall runs.
 
       A pushed branch merges main rather than rebasing, which would need a force push.
    7. `lane done <id>` once the hand-back gate (step 5) passes, unless the lane's Next has a
@@ -522,7 +553,8 @@ what").
 | `lane park` of a lane waiting its merge turn | the lead | on the lane's `park me`, no ask: `lane open` undoes it |
 | `lane open` of a parked lane at its merge turn | the lead | no ask (step 7.6): it opens in plan mode, so Hayden approves its plan first |
 | More PRs to come on the lane | the lane | `Keep open: <why>` at the top of its Next |
-| A `Keep open:` lane's pass after its merge | the lane | on the lead's "#N chain done: run /pass" (The lead, step 7.6), no ask |
+| The next item's plan, during the merge wait | the lane | plan mode once its PR only waits its turn; Hayden approves in its window (Lifecycle, step 6) |
+| A `Keep open:` lane's pass after its merge | the lane | on its own `lane next wait-release` exiting 0, or right after `merged #N` when it holds no install (Lifecycle, step 6), no ask |
 | An act past the lane's worktree (an install from it, a cap slot), or a step the lead must run | the lead | the lane messages the lead first (Lifecycle, step 3); the lead asks Hayden only when it needs his ok |
 
 - A lane never proposes `lane done`: only the lead can run it. The lead never restates a lane's
@@ -557,6 +589,8 @@ resend passes.
 | `lane who 42` | the lane that claims #42, or "unclaimed" (with a warning while a left-out record may hold it) |
 | `lane claim 42` / `lane release 42` | claim or drop a request for your lane |
 | `lane note "<text>"` | append a timestamped line to your record's State |
+| `lane next start <b>` / `check` / `adopt` / `drop` | from a lane, sandboxed, during the merge wait (Lifecycle, step 6): check `<b>` out from the base in `.lane-next/tree` once HEAD is pushed; exit 1 on files the queued PR changes too; after the merge, switch the lane to `<b>`, merge the base and remove `.lane-next`; remove a clean `.lane-next`, keeping `<b>` |
+| `lane next wait-release` | from a lane, sandboxed, in the background: exit 0 once no installed link points into the lane (the lead's reinstall released it), 1 at `--timeout` (default 7000 s) |
 | `lane asks` | every lane's open "Asks for Hayden", one list, then the Waiting on you list in the last reply of each lane's newest session not marked ended, marked `(chat, session <id>)` (read from the stop-check hook's record; runs sandboxed) |
 | `lane open <id>` | the lane's session in a new tmux window, in plan mode; `--model`/`--effort` override init's defaults for the launch; `--focus` switches to it, or to the live session's window; `--print` shows the tmux command |
 | `lane addr <id>` / `lane addr lead` | `uds:<socket>`, the SendMessage address of the lane's (or the lead's) one live session; refuses on none or several, except that `lead` picks the recorded lead or its resume among several (and refuses with the way to pick when none is). A stopped session (Ctrl+Z) is never an address: the refusal names its window to `fg` it in. `--repo PATH` looks in the lanes repo whose main checkout holds PATH instead of the cwd's, from any dir: a session in another repo reports a dotclaude bug to what `lane addr --repo ~/dotclaude lead` prints. Bare: it must see other processes |
