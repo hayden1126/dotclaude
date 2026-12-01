@@ -110,7 +110,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     shared ones, counted slots built but off, `lane ls` names shared holders), installed from
     main; the lane stays open for PR 2, the machine-wide lock. Until that ships, dotclaude trials
     and full suites run under another repo's heavy-run lock line, fail-fast, on that repo's
-    lead's ask (2026-11-30). Glyph-wait merged 2026-12-01 as #195 (merge 981cb85:
+    lead's ask (2026-11-30). **Slot queue (2026-12-01, 22:00Z):** no dotclaude trial or full
+    suite until the other repo's lead says its timed runs and its machine-lock switch are done
+    (it then maps onto the machine locks, and a plain bare `lane trial` needs no flock wrapper).
+    Then one at a time, in merge order, each on the lead's "slot: go": gh-asks (tests/setup and
+    tests/practices, then its trial), plan-wait (base trial at its then-HEAD, driver by absolute
+    path), wait-glyph (`lane trial plan-wait`, which also covers plan-wait plus wait-glyph). Three
+    lanes ran heavies outside the line 21:02-21:52Z: their briefs lacked this rule. Glyph-wait merged 2026-12-01 as #195 (merge 981cb85:
     `hooks/wants_input.py` reads a reply's wait lines before Haiku, so a Waiting on you list is
     yes and a reply waiting only on the lead or a lane is no; the tab had turned green on
     `Waiting on the lead:` endings), installed from main; trial 602 s green. Lock-queue's PR 2
