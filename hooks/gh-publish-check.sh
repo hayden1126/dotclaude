@@ -7,26 +7,20 @@
 #
 # This shim passes the event on stdin to the module beside this script's real path, run by
 # python3 -I. It FAILS CLOSED for gh: if Python exits non-zero or prints output that isn't JSON,
-# it denies when the command's first word (after leading whitespace and VAR=value words) is gh,
-# and allows anything else.
+# it denies when the command's text has the word gh followed later by the word pr, issue or api
+# (anywhere: `cd x && gh pr edit 5` too), and allows anything else.
 set -uo pipefail
 
 input=$(cat)
 
 fallback() {
-    local -a words
-    local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)' cmd="" head="" w
+    local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)' cmd=""
+    local gh='(^|[^[:alnum:]_.-])gh[^[:alnum:]_-](.*[^[:alnum:]_-])?(pr|issue|api)([^[:alnum:]_-]|$)'
     [[ $input =~ $re ]] && cmd=${BASH_REMATCH[1]}
     cmd=${cmd//\\n/ }
     cmd=${cmd//\\t/ }
     cmd=${cmd//\\r/ }
-    read -r -a words <<< "$cmd"
-    for w in ${words[@]+"${words[@]}"}; do  # bash 3.2 (macOS) calls an empty array unbound
-        [[ $w =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && continue
-        head=${w%%[;\&|()<>]*}
-        break
-    done
-    if [[ $head == gh ]]; then
+    if [[ $cmd =~ $gh ]]; then
         printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[gh-publish] The gh publish check could not run, so it refuses gh calls until it can."}}\n'
     fi
     exit 0
