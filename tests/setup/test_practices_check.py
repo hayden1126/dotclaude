@@ -856,6 +856,7 @@ m = importlib.util.module_from_spec(spec)
 sys.modules["practices_check"] = m
 spec.loader.exec_module(m)
 m.passwd_home = lambda: sys.argv[2]
+m.load_gh_publish().INDEX = "/nonexistent/gh-denylists"  # never the real private lists
 m.run()
 """
 GATE_DRIVER = """
@@ -2986,6 +2987,36 @@ class L3r(BashBase):
         self.assertIsNotNone(self.pre("gh pr create -B master --body 'Skipped: nothing'", session_id="s2"))
         self.sh("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/dev")
         self.assertIsNone(self.pre("gh pr ready", session_id="s4"))
+
+    def denies_state(self):
+        d = os.path.join(self.state, "dotclaude", "practices", "denies")
+        out = {}
+        for root, _, names in os.walk(d):
+            for n in names:
+                with open(os.path.join(root, n), encoding="utf-8") as f:
+                    out[os.path.join(root, n)] = f.read()
+        return out
+
+    def test_it_stands_down_where_the_gh_publish_check_denies(self):
+        # Two hooks denying one call show only the last finisher's reason, and L3r denies once,
+        # so a deny key spent here would lose its message for good.
+        command = "gh pr create --title x --body-file body.md"  # body.md is missing: that denies
+        before = self.denies_state()
+        self.assertIsNone(self.pre(command))
+        self.assertEqual(self.denies_state(), before)
+        self.assertIn("gh-publish-yield", self.log())
+        with open(os.path.join(self.proj, "body.md"), "w") as f:
+            f.write("Skipped: nothing\n")
+        reason = self.pre(command)  # now it reads, and L3r still has its one deny
+        self.assertTrue(reason.startswith("[practices:L3r]"), reason)
+        self.assertIsNone(self.pre(command))
+
+    def test_a_broken_gh_publish_check_leaves_the_denies_as_they_were(self):
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "load_gh_publish", side_effect=SyntaxError("x")):
+            self.assertFalse(PC.gh_publish_denies(self.event("gh pr create -F nope.md",
+                                                             "PreToolUse", "b-x")))
+        self.assertIn("gh-publish-skipped", self.log())
 
     def test_line_scoped_rules_run_over_every_commit_in_the_range(self):
         self.skill("keys", KEYS, where="user")
