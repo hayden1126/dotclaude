@@ -1690,8 +1690,15 @@ def observe(plan: Plan, procs=None) -> tuple[str, str, dict | None]:
     if procs is not None:
         # The command may be empty, never spaced (tmux cuts it at a space); the tty is a path.
         pid, cmd, tty = (p.stdout.strip().split(" ") + ["", ""])[:3]
-        if (not cmd or cmd not in ("claude", plan.argv0) or not pid.isdigit()
-                or int(pid) not in ancestry(procs(), plan.claude_pid)):
+        table = procs()
+        names = {"claude", plan.argv0}
+        if DARWIN and plan.claude_pid in table:
+            # macOS names a process after its binary, so a claude run as `claude` through
+            # ~/.local/bin's link reads `2.1.334` there: its comm, beside the name it ran by. The
+            # ancestry and foreground checks below still tie the pane to this claude.
+            names.add(table[plan.claude_pid][0])
+        if (not cmd or cmd not in names or not pid.isdigit()
+                or int(pid) not in ancestry(table, plan.claude_pid)):
             return "gone", f"pane {plan.pane} runs {cmd or '?'} (pid {pid or '?'}), not claude " \
                            f"{plan.claude_pid}", None
         if not foreground(plan.claude_pid, tty):

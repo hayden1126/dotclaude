@@ -1611,6 +1611,23 @@ class Plain(Base):
         self.assertEqual(len(self.calls("tmux", "respawn-pane")), 1)
         self.assertEqual(set(self.fg_ttys), {PANE_TTY})  # asked about the pane's own tty
 
+    def test_on_macos_a_claude_run_as_claude_passes_under_its_binarys_name(self):
+        # macOS names the pane after the binary (2.1.334) though claude ran as `claude` through
+        # ~/.local/bin's link: the claude's own comm matches there (on a Mac, 2026-12-01).
+        os.environ["FAKE_TMUX_PANE"] = f"{PANE_SHELL} 2.1.334 {PANE_TTY}"
+        mac = table()
+        mac[CLAUDE] = ("2.1.334", PANE_SHELL)
+        self.mod.DARWIN = True
+        try:
+            self.assertNotEqual(self.mod.wait_and_act(self.plan(), lambda: mac), "gone")
+            self.reset()
+            mac[CLAUDE] = ("2.1.333", PANE_SHELL)  # another claude's name: still dropped
+            self.assertEqual(self.mod.wait_and_act(self.plan(), lambda: mac), "gone")
+        finally:
+            self.mod.DARWIN = False
+        self.reset()
+        self.assertEqual(self.mod.wait_and_act(self.plan(), lambda: mac), "gone")  # Linux
+
     def test_a_pane_not_running_claude_drops_gone(self):
         versioned = "/home/u/.local/share/claude/versions/2.1.302"
         for argv0, pane in ((None, f"{PANE_SHELL} zsh"), (None, "12345 claude"),
