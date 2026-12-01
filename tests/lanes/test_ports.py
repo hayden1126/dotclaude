@@ -1,5 +1,7 @@
 """Port blocks: `lane init --block N` hands each new lane N ports in a row from `--ports`."""
+import contextlib
 import fcntl
+import glob
 import importlib.machinery
 import importlib.util
 import json
@@ -14,7 +16,7 @@ import unittest
 from unittest import mock
 
 import _fixture
-from _fixture import HOOKS, LANE, LanesRepo
+from _fixture import HOOKS, LANE, LanesRepo, tagged_sleep
 
 import lanelib  # on sys.path through _fixture
 
@@ -152,7 +154,35 @@ def ipv6():
         return False
 
 
-class ServeSetup(LanesRepo):
+class Reaped(LanesRepo):
+    """Ends at cleanup what a serve test started, whatever `lane serve --stop` or a kill by
+    token left (on macOS, a stand-in whose environment is hidden; anywhere, one a test that
+    failed early never reached): _fixture.end_started, by this test's dir in argv and by the
+    session of each serve the test recorded, noted after each lane run."""
+
+    def setUp(self):
+        super().setUp()
+        self.sessions = set()
+        self.addCleanup(lambda: _fixture.end_started(self.tmp, self.sessions))
+
+    def run_lane(self, *args, cwd=None):
+        try:
+            return super().run_lane(*args, cwd=cwd)
+        finally:
+            self.note_serves()
+
+    def note_serves(self):
+        """Add the session (its leader's pid and start) of each serve record now on disk."""
+        if not hasattr(self, "sessions"):
+            return  # LanesRepo.setUp's own runs: nothing served yet
+        base = os.path.dirname(lanelib.Repo(self.main, self.common).served_dir("x"))
+        for path in glob.glob(os.path.join(base, "*", "*.json")):
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+                rec = json.loads(self.read(path))
+                self.sessions.add((rec["pid"], rec["start"]))
+
+
+class ServeSetup(Reaped):
     """`lane serve`: start a lane's server in its own session and prove the port's listener is
     it. The suite's processes share one pid and network namespace even when it runs sandboxed,
     so /proc shows them and their sockets (_LANE_TEST_SANDBOXED=0, from the fixture). The
@@ -356,7 +386,7 @@ class Serve(ServeSetup):
         self.assertIn("is a symlink or no dir", p.stderr)
 
     def test_stop_ends_the_servers_whole_session(self):
-        script = (f"import subprocess, sys; subprocess.Popen(['sleep', '600']); "
+        script = (f"import subprocess, sys; subprocess.Popen({_fixture.sleeper(600)!r}); "
                   f"import os; os.execv(sys.executable, [sys.executable, {self.server!r}, "
                   f"'127.0.0.1', sys.argv[1]])")
         p = self.serve("--", sys.executable, "-c", script, "{port}")
@@ -407,7 +437,7 @@ class Serve(ServeSetup):
     def test_stop_ends_what_carries_the_token_and_leaves_what_cleared_it(self):
         # Only the token proves a process the serve's once serve has returned: a session member
         # that cleared its environment is left by --stop (and refused by name by done and park).
-        member = f'env -i sh -c "sleep 600; : {self.tmp}"'
+        member = f'env -i sh -c "{tagged_sleep(600, self.tmp)}"'
         p = self.serve("--", "sh", "-c", f'{member} & exec "$0" {self.server} 127.0.0.1 "$PORT"',
                        sys.executable)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -429,7 +459,7 @@ class Serve(ServeSetup):
         # serve holds its leader unreaped, so its session stays proof of the serve's members
         # until it has ended them: a timeout leaves nothing behind.
         p = self.serve("--timeout", "1", "--", "sh", "-c",
-                       f'env -i sh -c "sleep 600; : {self.tmp}" & exec sleep 600')
+                       f'env -i sh -c "{tagged_sleep(600, self.tmp)}" & exec sleep 600')
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertEqual(self.mine("sleep 600; :"), [])
 
@@ -486,6 +516,7 @@ class Serve(ServeSetup):
         while self.served(self.lo) is None:
             self.assertLess(time.monotonic(), deadline, "the serve never recorded")
             time.sleep(0.02)
+        self.note_serves()
         return proc
 
     def test_the_log_is_read_through_the_fd_serve_made(self):
@@ -505,7 +536,7 @@ class Serve(ServeSetup):
         self.assertIn("real", err)
 
     def test_an_interrupted_serve_ends_what_it_started(self):
-        proc = self.start_serve("--", "sh", "-c", f"sleep 600; : {self.tmp}")
+        proc = self.start_serve("--", "sh", "-c", tagged_sleep(600, self.tmp))
         (pid,) = [x for x in self.mine("sleep 600") if x != proc.pid]  # not serve's own argv
         proc.send_signal(signal.SIGINT)
         out, err = proc.communicate(timeout=30)
@@ -517,7 +548,7 @@ class Serve(ServeSetup):
     def test_a_second_signal_cannot_cut_the_cleanup_short(self):
         # The server ignores SIGTERM, so the cleanup waits out the grace before its SIGKILL; a
         # SIGTERM to serve meanwhile is only noted, and the cleanup still finishes.
-        proc = self.start_serve("--", "sh", "-c", f'trap "" TERM; sleep 600; : {self.tmp}')
+        proc = self.start_serve("--", "sh", "-c", f'trap "" TERM; {tagged_sleep(600, self.tmp)}')
         proc.send_signal(signal.SIGINT)
         time.sleep(0.3)
         proc.send_signal(signal.SIGTERM)
@@ -534,7 +565,7 @@ class Serve(ServeSetup):
                   "os.execv(sys.executable, [sys.executable, *sys.argv[1:]])")
         p = subprocess.run([sys.executable, "-c", launch, LANE,
                             "serve", "--timeout", "1", "--", "sh", "-c",
-                            f'env -i sh -c "sleep 600; : {self.tmp}" & exit 0'],
+                            f'env -i sh -c "{tagged_sleep(600, self.tmp)}" & exit 0'],
                            cwd=self.path, env=self.env, capture_output=True, text=True,
                            timeout=60)
         self.addCleanup(self.stop_all)
@@ -639,7 +670,7 @@ class Serve(ServeSetup):
             os.chdir(self.path)
             try:
                 rc = mod.main(["serve", "--timeout", "1", "--", "sh", "-c",
-                               f"sleep 600; : {self.tmp}"])
+                               tagged_sleep(600, self.tmp)])
             finally:
                 os.fchdir(cwd)
                 os.close(cwd)
@@ -1037,18 +1068,49 @@ class PortCommands(ServeSetup):
         self.assertEqual(lanelib.serve_state(rec, self.path, time.monotonic() + 30), "running")
         with self.assertRaises(TimeoutError):
             lanelib.serve_state(rec, self.path, time.monotonic() - 1)
-        # Past the deadline in the carriers' fd scan (after listeners() was read), not only in
-        # the process scan: an fd dir error must not swallow it (TimeoutError is an OSError).
+        self.late_in_the_carriers_loop(rec, proc.pid)
+
+    def late_in_the_carriers_loop(self, rec, carrier):
+        """serve_state(rec) raises TimeoutError when the deadline passes in its carriers' loop,
+        after the process scan, not only in that scan: on Linux, in the fd scan (after
+        listeners() was read), where an fd dir error must not swallow it (TimeoutError is an
+        OSError); on macOS, in the tcp_listen_ports loop, which reads no listeners(): there
+        procmac lists carrier last, and reading its environment (its token, the scan's last
+        read) is what makes it late."""
         late = {"now": False}
-        real_listeners, real_monotonic = lanelib.listeners, time.monotonic
+        real_listeners, real_pm, real_monotonic = lanelib.listeners, lanelib._pm, time.monotonic
+
         def listeners(*a):
             late["now"] = True
             return real_listeners(*a)
+
+        def pm(read, *args):
+            got = real_pm(read, *args)
+            if read == "pids":
+                return [p for p in got if p != carrier] + [carrier]
+            if read == "procargs" and args == (carrier,):
+                late["now"] = True
+            return got
         with mock.patch.object(lanelib, "listeners", listeners), \
+                mock.patch.object(lanelib, "_pm", pm), \
                 mock.patch.object(lanelib.time, "monotonic",
                                   lambda: real_monotonic() + (100 if late["now"] else 0)):
             with self.assertRaises(TimeoutError):
                 lanelib.serve_state(rec, self.path, real_monotonic() + 30)
+
+    def test_the_serve_scan_on_macos_raises_past_its_deadline_in_the_carriers_loop(self):
+        # The Mac's branch of late_in_the_carriers_loop, here through a fake procmac.
+        from test_lanelib_darwin import FakeProcmac
+        token, pm = "web:1:x", FakeProcmac()
+        carrier = 5  # below every fake pid: procmac would list it first
+        pm.procs[carrier] = ("Python", "S", 1, 5, os.path.realpath(self.path), ["python"],
+                             {"LANE_SERVE": token}, {}, [])
+        rec = {"boot": "BOOT-UUID", "token": token, "port": self.lo}
+        with mock.patch.object(lanelib, "DARWIN", True), \
+                mock.patch.object(lanelib, "_PROCMAC", pm):
+            self.assertEqual(lanelib.serve_state(rec, self.path, time.monotonic() + 30),
+                             "running")
+            self.late_in_the_carriers_loop(rec, carrier)
 
     def test_the_hooks_clock_starts_at_the_process_not_the_import(self):
         # The 5 s kill counts from the spawn: interpreter start and imports count too.
@@ -1149,7 +1211,7 @@ class PortCommands(ServeSetup):
                 self.assertIn(f", {label} (their lane.json paths overlap))", out)
 
 
-class ServedRecords(LanesRepo):
+class ServedRecords(Reaped):
     """`lane done` (and `park`, through survey) and the processes `lane serve` started."""
 
     def setUp(self):
@@ -1219,7 +1281,7 @@ class ServedRecords(LanesRepo):
         # in the lane, with a child: the record proves both the lane's, where the session-id
         # rule alone refused the close before any signal.
         server, child = self.outside_child(
-            f"subprocess.Popen(['sh', '-c', 'sleep 600; : {self.tmp}'])")
+            f"subprocess.Popen(['sh', '-c', {tagged_sleep(600, self.tmp)!r}])")
         starts = {pid: lanelib.proc_start(pid) for pid in (server, child)}
         self.assertIsNone(lanelib.proc_env(server, "CLAUDE_CODE_SESSION_ID"))
         self.merge()
@@ -1234,17 +1296,19 @@ class ServedRecords(LanesRepo):
         # under the server or was reparented away (a double fork); --stop drops the record,
         # and then done goes on, the daemon left running.
         for form, head in (
-                ("child", f"subprocess.Popen(['sh', '-c', 'sleep 600; : {self.tmp}'], cwd='/')"),
-                ("reparented", f"subprocess.run(['sh', '-c', '(sleep 600; : {self.tmp}) & "
-                               f"exit 0'], cwd='/')")):
+                ("child", f"subprocess.Popen(['sh', '-c', {tagged_sleep(600, self.tmp)!r}], "
+                          f"cwd='/')"),
+                ("reparented", f"subprocess.run(['sh', '-c', "
+                               f"{'(' + tagged_sleep(600, self.tmp) + ') & exit 0'!r}], cwd='/')")):
             with self.subTest(form=form):
                 server, child = self.outside_child(head)
                 starts = {pid: lanelib.proc_start(pid) for pid in (server, child)}
+                comm = lanelib.proc_stat(child)[0]  # sh; on macOS, Python (tagged_sleep)
                 if form == "child":
                     self.merge()
                 p = self.run_lane("done", "web")
                 self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-                self.assertIn(f"{child} sh", p.stderr)
+                self.assertIn(f"{child} {comm}", p.stderr)
                 self.assertIn("outside lane web" if form == "child" else "never signals",
                               p.stderr)
                 self.assertFalse(any(self.gone(pid, start) for pid, start in starts.items()))
@@ -1262,7 +1326,7 @@ class ServedRecords(LanesRepo):
         # refusal is patched out here to stand in for the race; the server in the lane is gone,
         # its child outside the lane (with the token) still runs.
         server, child = self.outside_child(
-            f"subprocess.Popen(['sh', '-c', 'sleep 600; : {self.tmp}'], cwd='/', "
+            f"subprocess.Popen(['sh', '-c', {tagged_sleep(600, self.tmp)!r}], cwd='/', "
             f"start_new_session=True)")
         start = lanelib.proc_start(server)
         os.kill(server, signal.SIGKILL)
@@ -1290,7 +1354,8 @@ class ServedRecords(LanesRepo):
         # lane's dir is refused before any signal, never orphaned with its record removed.
         _, (server,) = self.serve_script(
             f"import os, subprocess, sys; subprocess.Popen(['env', '-i', 'sh', '-c', "
-            f"'sleep 600; : {self.tmp}'], cwd='/'); os.execv(sys.executable, [sys.executable, "
+            f"{tagged_sleep(600, self.tmp)!r}], cwd='/'); os.execv(sys.executable, "
+            f"[sys.executable, "
             f"{self.server!r}, '127.0.0.1', sys.argv[1]])")
         (child,) = [pid for pid in lanelib.scan(full=False)
                     if self.tmp in " ".join(lanelib.proc_cmdline(pid) or [])

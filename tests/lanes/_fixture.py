@@ -13,11 +13,19 @@ AF_UNIX socket where Linux uses mknod (macOS refuses mknod a non-root user), and
 writes procStart as Claude Code writes it there, a UTC ctime string. A test whose point needs
 Linux alone (a process renaming its comm, /proc/locks, a file name that isn't UTF-8) skips
 there with its reason. Each such branch reads DARWIN when it runs, so a test can flip it.
+
+A stand-in process that lane must read (its environment, its argv) is sleeper()'s, or
+tagged_sleep()'s in a shell: `sleep` on Linux, and on macOS python, since the kernel there
+hides the environment and argv of Apple's own binaries (/bin/sleep, /bin/sh) from their own
+user, so lane reads every key unset for them (lanelib.env_hidden). Python's comm there is
+`Python`, not `sleep`.
 """
+import contextlib
 import glob
 import itertools
 import json
 import os
+import shlex
 import shutil
 import signal
 import socket
@@ -41,6 +49,47 @@ PROCMAC = os.path.join(REPO, "skills", "lanes", "scripts", "procmac.py")
 NO_UTF8_NAMES = "APFS (macOS) refuses a file name that isn't UTF-8"
 NO_COMM = ("macOS has no /proc/self/comm: a process can't rename its comm, so no fake reads "
            "as a tmux server")
+
+
+def sleeper(secs):
+    """argv of a stand-in that sleeps secs and whose environment and argv lane reads: `sleep`
+    on Linux; on macOS this python, since the kernel there hides the environment of Apple's own
+    binaries (/bin/sleep among them) from their own user."""
+    if DARWIN:
+        return [sys.executable, "-c", f"import time; time.sleep({secs})"]
+    return ["sleep", str(secs)]
+
+
+def tagged_sleep(secs, tag):
+    """Shell text for a stand-in that sleeps secs with `sleep <secs>; : <tag>` in its argv, for
+    a test that finds it by argv: on Linux that text itself, the sh running it the stand-in; on
+    macOS an exec of sleeper() with that text as its last argument, since the sh's own argv and
+    environment can't be read there (sleeper)."""
+    text = f"sleep {secs}; : {tag}"
+    return "exec " + shlex.join([*sleeper(secs), text]) if DARWIN else text
+
+
+def end_started(tag, sessions=()):
+    """SIGKILL what a test started that its own cleanups left running: each process whose argv
+    holds tag (the test's temp dir, unique to it), and each member of sessions, (session id,
+    start) of a leader the test started, that started no earlier than it. Neither needs the
+    process's environment, which macOS may hide (sleeper). Each is killed only while its pid
+    still names the process scanned (its start), and never this process or its own session.
+    Known limit: a pid reused between that check and the kill is hit."""
+    me, own = os.getpid(), os.getsid(0)
+    for p in lanelib.scan().values():
+        if p.pid == me or p.state in lanelib.EXITED:
+            continue
+        try:
+            sid = os.getsid(p.pid)
+        except OSError:
+            continue
+        if not (tag in " ".join(p.argv)
+                or sid != own and any(sid == s and p.start >= start for s, start in sessions)):
+            continue
+        if lanelib.proc_start(p.pid) == p.start:
+            with contextlib.suppress(OSError):
+                os.kill(p.pid, signal.SIGKILL)
 
 
 def make_socket(path):
@@ -255,11 +304,11 @@ class LanesRepo(unittest.TestCase):
 
 class LiveSessions(LanesRepo):
     """Live sessions for `lane addr` and the board's main-checkout footer. A live session is a
-    session file whose pid runs with the procStart the file records (a child `sleep`, started
+    session file whose pid runs with the procStart the file records (a child sleeper, started
     in the session's launch dir) and whose messagingSocketPath is a socket on disk
     (make_socket). Each child runs with this
     test's own TMUX and TMUX_PANE, never the runner's (lanelib.proc_tmux reads them from its
-    environment): TMUX names a stand-in server, another `sleep`, and each child gets a pane of
+    environment): TMUX names a stand-in server, another sleeper, and each child gets a pane of
     its own unless told one."""
 
     def setUp(self):
@@ -285,18 +334,18 @@ class LiveSessions(LanesRepo):
 
     def tmux_server(self, name="default"):
         """A stand-in tmux server (a running child) and the TMUX value naming it."""
-        pid = self.spawn(["sleep", "60"], cwd=self.tmp)
+        pid = self.spawn(sleeper(60), cwd=self.tmp)
         return f"{os.path.join(self.tmp, 'tmux-sock', name)},{pid},0"
 
     def child(self, cwd=None, done=False, pane="new", server=None):
-        """A process in cwd: running (`sleep`), or exited and reaped (done). pane "new" gives
+        """A process in cwd: running (sleeper), or exited and reaped (done). pane "new" gives
         it a pane of its own on server (this test's by default), a "%N" string that pane, None
         no tmux at all."""
         env = dict(self.env)
         if pane is not None:
             env.update(TMUX=server or self.server,
                        TMUX_PANE=f"%{next(self.panes)}" if pane == "new" else pane)
-        return self.spawn(["sleep", "60"] if not done else ["true"], cwd=cwd, env=env, wait=done)
+        return self.spawn(sleeper(60) if not done else ["true"], cwd=cwd, env=env, wait=done)
 
     def session(self, at, pid=None, start=None, skew=0, sock="socket", path=None, pane="new",
                 server=None, **extra):
