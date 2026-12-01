@@ -244,6 +244,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     af16c38c, 2026-11-08; not reproduced here). `lane sync-main 428` listed gitignored paths and
     empty dirs as untracked and stopped, so that lead used `git merge --ff-only origin/main`,
     after proving the merge with `gh pr view`. Not picked yet; lower priority (`skills/lanes/scripts/lane`).
+    **Reproduced and cause found 2026-12-01** (another repo's lead, session 665e9db8,
+    `lane sync-main 275`): `compare()` (`skills/lanes/scripts/lane`, "def compare(") lists every
+    untracked name in any dir that holds a tracked file and applies no ignore rules. The repo's
+    first tracked `.claude/settings.json` made Claude Code's own `.claude/settings.local.json` and
+    `.claude/.cc-writes` (real files, ignored through `~/.config/git/ignore`) read as checkout
+    damage; the merge commit had landed, the chain stopped. A design fork, since this check
+    guards installs from the checkout: honour only the user's global ignore, skip a fixed list
+    of Claude Code's per-machine files, or refuse only in repos that install from their
+    checkout. Same report: while a lane holds the install, `~/.local/bin/lane` resolves into
+    that lane and the excluded-command guard refuses `lane` in every other repo until the
+    lead's reinstall (expected; one more reason to keep install holds short).
   - **`lane lock --wait` is not first come, first served** (capella-studio session af16c38c,
     2026-11-09; confirmed in the code): `take_lock` polls `flock(LOCK_NB)` every 50 ms, and a new
     `lane lock` tries at once, so a fresh caller can beat a waiter that queued an hour earlier. Seen:
