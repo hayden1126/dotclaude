@@ -809,8 +809,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `suite=quiet:shared+suite`; a `lane lock suite` took repo suite, machine quiet shared and
     machine suite. Machine locks exclude only mapped repos, and the other repo's heavies use
     plain flock on its own `_locks`, so dotclaude trials stay inside its flock line, slots
-    through the lead, until its lead confirms its map is live. That lead declined to map for
-    now (2026-12-01) and takes it to Hayden in its own window: its lanes and a third repo's
+    through the lead, until its lead confirms its map is live. Hayden's pick there (2026-12-01):
+    keep today's locks, no map in that repo for now, revisit once its merge queue settles: its lanes and a third repo's
     take its locks through raw `flock`, so a map would cover only its timed runs; joining
     means moving those recipes to `lane lock` first.
   - 2026-11-30 evening, the lead passed at a full context. Glyph-wait (#195) and lock-queue
