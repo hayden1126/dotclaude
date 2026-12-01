@@ -360,6 +360,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     Hayden runs `./setup.sh` on the Mac from the lane's branch. Code syncs between the PC and the
     Mac by git only; per-machine files (the overlay, `.env.local`, hq's gitignored files, Claude
     memory) never sync.
+    Next after PR 2 (Hayden, 2026-12-01): move other repos' leads and lanes to the Mac (48 GB), to
+    take load off this PC's locks, RAM and CPU. A repo moves whole (its lead and every lane): lane
+    state, the install hold and machine locks are per machine, so no repo runs lanes on both. Per
+    repo, a cutover: its lanes merged or pushed, its lead branch pushed, its memory copied once to
+    the Mac's project dir, its toolchain installed (node and npm are not on the Mac yet). Then the
+    cross-repo slot brokering through this lead ends for that repo. Open: the Mac's dotclaude
+    install isn't in the post-merge chain (each merge needs a pull and `./setup.sh` there), and
+    KC1 (private findings) means a sandboxed command there reaches Keychain items.
   - **The merge step fails where main has a ruleset the merging login bypasses** (another repo's
     lane, 2026-11-19, sent at Hayden's ask): there `gh pr merge <n> --merge --match-head-commit
     <sha>` exits 1 ("the base branch policy prohibits the merge"), and the same command with
