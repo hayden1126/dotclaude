@@ -367,7 +367,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     the Mac's project dir, its toolchain installed (node and npm are not on the Mac yet). Then the
     cross-repo slot brokering through this lead ends for that repo. Open: the Mac's dotclaude
     install isn't in the post-merge chain (each merge needs a pull and `./setup.sh` there), and
-    KC1 (private findings) means a sandboxed command there reaches Keychain items.
+    KC1 (private findings) means a sandboxed command there reaches Keychain items. Hayden's pick
+    (2026-12-01): probe which CLI tokens sandboxed Bash reaches on the Mac, then decide, before any
+    repo moves (probe list private, beside the findings).
   - **The merge step fails where main has a ruleset the merging login bypasses** (another repo's
     lane, 2026-11-19, sent at Hayden's ask): there `gh pr merge <n> --merge --match-head-commit
     <sha>` exits 1 ("the base branch policy prohibits the merge"), and the same command with
