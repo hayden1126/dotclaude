@@ -459,6 +459,18 @@ inherits the lead from it.
    `suite` wherever you take both, as a trial does, and nest any two locks in one order,
    `--shared` or not, or the runs can deadlock.
 
+   **Machine locks** keep runs apart across every repo on the machine (one repo's trial load
+   can fail another's timed test). A bare `lane init --machine-locks quiet,suite
+   --machine-shared-locks quiet=2` from any main checkout writes the machine config: the
+   machine locks in their nesting order, and the shared ones with caps. Each repo opts in with
+   `lane init --machine-map suite=quiet:shared+suite`: every take of its `suite` (a trial's
+   too) then also takes machine `quiet` shared and machine `suite` in the run's own mode, after
+   the repo lock, under one `--wait`. Every run takes all its repo locks before any machine
+   lock, so a `lane lock` that would wait for a repo lock under a machine hold (`lane lock gate
+   -- lane lock suite` with `gate` mapped) is refused before it waits: take the unmapped lock
+   outside. `lane ls` lists machine holders from every repo
+   (docs/lanes.md, "Machine locks").
+
    Two opt-ins, both off by default, keep lanes in that order (docs/lanes.md, "Heavy-run guard
    and lock tickets"). `lane init --heavy 'quiet:npm test|tsc|node --test'` puts wrappers for
    `node`, `npm`, `npx`, `tsc` and `systemd-run` first on PATH in every lane session, which
@@ -551,7 +563,7 @@ resend passes.
 | `lane lead` | makes the session that runs it the lead (from the main checkout only; Hayden: `! lane lead` at its prompt). Bare |
 | `lane port ls [<id>]`, `lane port who <port>` | sandbox off (bare, no prompt): what holds each port of the lane's block (from main: every lane's), or any port: free, the lane's serve, or the listener's pid, command and lane |
 | `lane serve -- <cmd>` | from a lane, sandbox off: start `<cmd>` on a port of the lane's block (`{port}` or `$PORT`; `--port N` picks one) in a session of its own, wait for its listener (after `--ready RE`, if given), and fail unless every listener on the port is the serve's; `--stop PORT` ends what a serve started there |
-| `lane lock gate [--shared] -- <cmd>` | run `<cmd>` under the named lock, waiting in arrival order while another run holds it; `--shared` holds it beside other shared runs (a lock of init's `--shared-locks`, up to its cap); `--wait SECS` gives up with exit 75 (docs/lanes.md: telling it from the command's own 75); a lock of init's `--lock-tickets` also needs an unspent ticket from `lane go`, spent at the acquire |
+| `lane lock gate [--shared] -- <cmd>` | run `<cmd>` under the named lock, waiting in arrival order while another run holds it; `--shared` holds it beside other shared runs (a lock of init's `--shared-locks`, up to its cap); `--wait SECS` gives up with exit 75 (docs/lanes.md: telling it from the command's own 75); a lock of init's `--lock-tickets` also needs an unspent ticket from `lane go`, spent at the acquire; a lock of init's `--machine-map` also takes its machine locks, which every repo's lanes share |
 | `lane go <id> <lock>` | the lead issues lane `<id>` a one-use ticket for a lock of `--lock-tickets`, good for `--ttl` (default 60m); refuses while another unspent ticket for that lock stands; `--revoke` withdraws the lane's unspent one. Bare |
 | `lane trial --run "<suite>" ...` | from a lane: merge origin/main and every other live lane's commits (or only the ids given) onto its HEAD in a scratch tree, run each suite there under the `suite` lock (and init's `--trial-locks`), and rerun a failed one on HEAD plus origin/main alone to tell the merge's failures from the location's; with nothing merged, run them once on HEAD plus origin/main; exit 0 clean, 1 on a conflict, a failure of the merge's own or one with no test id to compare (a lane that conflicts with origin/main alone is untried, not a failure), 75 on `--wait`; `--keep` keeps the tree; `--link PATH` symlinks a lane dir into it |
 | `lane new` / `adopt` / `done` | lifecycle, above |

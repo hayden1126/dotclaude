@@ -96,6 +96,12 @@ class LanesRepo(unittest.TestCase):
         env_patch = mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"])
         env_patch.start()
         self.addCleanup(env_patch.stop)
+        # Drop the lock holds the suite inherits: under a real `lane trial --run "pytest
+        # tests/lanes"`, LANE_LOCKS_HELD names that trial's holds (machine ones keyed by the real
+        # HOME's lock dir), which a test's own runs would count as theirs. The patch restores them.
+        for var in ("LANE_LOCKS_HELD", "LANE_LOCKS_SHARED"):
+            self.env.pop(var, None)
+            os.environ.pop(var, None)
         self.origin = os.path.join(self.tmp, "origin.git")
         self.main = os.path.join(self.tmp, "proj")
         self.root = os.path.join(self.tmp, "proj-lanes")
