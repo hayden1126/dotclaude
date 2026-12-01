@@ -533,9 +533,16 @@ reason:
 - F2: a lease with no value, no `:<expect>`, or an expect that isn't 7-40 lowercase hex;
 - F3: a `+refspec` (with or without a lease), or, with a lease, anything but one plain-branch
   refspec (no `+`, no `src:dst`, no `refs/...`) whose name the lease's ref repeats (`<b>` or
-  `refs/heads/<b>`);
+  `refs/heads/<b>`). The name must be a local branch (`refs/heads/<b>`, a loose ref or a
+  `packed-refs` line, read as text), must not start with `heads/`, `tags/`, `remotes/` or
+  `refs/`, and no other ref may share it (`refs/<b>`, `refs/tags/<b>`, `refs/remotes/<b>`).
+  git resolves a refspec itself: `heads/master` is master and a bare `v1` can be a tag, so
+  without these a lease on a word that merely looks like a feature branch force-updated the
+  remote's master (probed 2026-12-01 against a throwaway bare repo);
 - F4: a lease on `main`, `master`, `HEAD` or the remote's default branch (its
-  `refs/remotes/<remote>/HEAD`, read as text when it is a symbolic ref);
+  `refs/remotes/<remote>/HEAD`, read as text when it is a symbolic ref). When that default
+  can't be read so (missing, not symbolic, a reftable repo), the push is refused too, and the
+  reason says to run `git remote set-head <remote> <branch>`;
 - F5: two leases, or a lease with `--mirror`, `--all`, `--branches`, `--delete` or `--tags`.
 
 git's unique option prefixes count (`--force-w=...` is the lease); an ambiguous one (`--forc`)
