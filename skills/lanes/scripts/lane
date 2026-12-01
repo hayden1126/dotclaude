@@ -3799,10 +3799,7 @@ def holder_text(pids: set[int], lanes: list[dict]) -> str:
     out = []
     for pid in sorted(pids):
         comm = (lanelib.proc_stat(pid) or ("?",))[0]
-        try:
-            cwd = os.readlink(f"{lanelib.PROC}/{pid}/cwd")
-        except OSError:
-            cwd = None
+        cwd = lanelib.proc_cwd(pid)  # None when gone or unreadable; CantTell on macOS
         # Every lane whose path holds the cwd (the kernel's, compared as read). Real lanes never
         # nest, so more than one means a lane.json was rewritten (sandbox-writable): above
         # another lane, inside it or onto it. Then none is picked; all are named, deepest real
@@ -4919,8 +4916,11 @@ def remove_worktree(repo: Repo, lane_id: str, path: str, wt_fd: int) -> None:
                         "removed nothing: `git worktree list` shows what git has")
     # removable checked the lock where the tree exists; git refuses a locked one that is gone
     # too (a drive not mounted, say), and prune keeps it.
+    # O_PATH where there is one, as lanelib.open_dir opens. Known limit: macOS has no O_PATH, so
+    # there the admin dir opens O_RDONLY, and one without read permission refuses the removal.
     try:
-        afd = os.open(own[0], os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=wt_fd)
+        afd = os.open(own[0], getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW,
+                      dir_fd=wt_fd)
     except OSError as e:
         raise LaneError(f"lane {lane_id}'s registration can't be opened ({e.strerror or e}), so "
                         "nothing was removed")
@@ -5436,7 +5436,7 @@ def survey(lane_id: str,
         if pid in hits:
             continue
         named = by_pid.get(pid, [])
-        match = [s for s in named if lanelib.proc_start_of(s) == p.start]
+        match = [s for s in named if lanelib.start_matches(lanelib.proc_start_of(s), p.start)]
         if not match:
             if named:  # a stale file: that pid ran another process when it was written
                 notes[pid] = "a stale session file names its pid"
@@ -5653,19 +5653,23 @@ def closing_check(lane_id: str, path: str, abandon: bool = False) -> None:
 def signal_proc(p: lanelib.Proc, sig: int) -> bool:
     """Send sig to p only while its pid still names that process: through a pidfd, whose start
     time is checked once the pidfd pins the process, so a pid reused since the scan is never
-    hit. Where a seccomp filter refuses pidfds (ENOSYS, EPERM), the start time is checked just
-    before a plain kill. False when p is gone or can't be signalled: whatever survives, the
-    final look in end_lane refuses."""
+    hit. Where a seccomp filter refuses pidfds (ENOSYS, EPERM), or there are none (macOS), the
+    start time is checked just before a plain kill. False when p is gone or can't be signalled,
+    or its start can't be read (lanelib.CantTell, with a warning): whatever survives, the final
+    look in end_lane refuses.
+
+    Known limit: without a pidfd (macOS), a pid reused between that check and the kill is hit."""
     filtered = (errno.ENOSYS, errno.EPERM)
-    try:
-        fd = os.pidfd_open(p.pid)
-    except ProcessLookupError:
-        return False
-    except OSError as e:
-        if e.errno not in filtered:
-            warn(shown(f"can't signal {p.pid} {p.comm}: {e.strerror}"))
+    fd = None
+    if hasattr(os, "pidfd_open"):
+        try:
+            fd = os.pidfd_open(p.pid)
+        except ProcessLookupError:
             return False
-        fd = None
+        except OSError as e:
+            if e.errno not in filtered:
+                warn(shown(f"can't signal {p.pid} {p.comm}: {e.strerror}"))
+                return False
     try:
         if fd is not None:
             if lanelib.proc_start(p.pid) != p.start:
@@ -5680,6 +5684,9 @@ def signal_proc(p: lanelib.Proc, sig: int) -> bool:
             return False
         os.kill(p.pid, sig)
         return True
+    except lanelib.CantTell as e:  # never a kill on a start that couldn't be read
+        warn(shown(f"didn't signal {p.pid} {p.comm}: its start can't be read ({e})"))
+        return False
     except ProcessLookupError:
         return False
     except OSError as e:
@@ -6860,7 +6867,7 @@ def mid_turn(lane_id: str, hits: dict[int, Hit], files: list[dict], verb: str) -
     for h in sorted(hits.values(), key=lambda h: h.proc.pid):
         if h.kind == SESSION:
             s = next((f for f in files if f.get("pid") == h.proc.pid
-                      and lanelib.proc_start_of(f) == h.proc.start), {})
+                      and lanelib.start_matches(lanelib.proc_start_of(f), h.proc.start)), {})
             sessions.append(dict(s, sessionId=h.sid))
     status_gate(lane_id, sessions, verb)
 
