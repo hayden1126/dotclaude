@@ -43,10 +43,15 @@ class Base(unittest.TestCase):
         os.makedirs(self.proj)
         self.index = os.path.join(self.tmp, "gh-denylists")
         self.policy = os.path.join(self.tmp, "policy.toml")
+        # The real temp root holds this test's own dir ($TMPDIR in the sandbox), so a stand-in.
+        self.tmp_root = os.path.join(self.tmp, "tmproot")
+        os.makedirs(self.tmp_root)
         for patch in (mock.patch.object(G, "INDEX", self.index),
                       mock.patch.object(G, "POLICY", self.policy),
                       mock.patch.object(G, "MANAGED_SETTINGS", os.path.join(self.tmp, "managed.json")),
-                      mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.config})):
+                      mock.patch.object(G, "TMP_ROOT", self.tmp_root),
+                      mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.config,
+                                                   "CLAUDE_PROJECT_DIR": self.proj})):
             patch.start()
             self.addCleanup(patch.stop)
         G._LISTS.clear()
@@ -217,6 +222,55 @@ class Files(Base):
         self.assertIn("read deny", self.denied(f"gh pr create -F {self.tmp}/vault/a.md"))
         self.assertIn(os.path.join(home, "no-such-dir-x"), G.read_denied())
 
+    def test_only_the_project_and_the_temp_root_may_hold_a_read_file(self):
+        self.write("proj/b.md", "ok\n")
+        self.write("tmproot/s/b.md", "ok\n")
+        outside = self.write("home/notes/b.md", "ok\n")  # a HOME-like dir outside both
+        os.symlink(outside, os.path.join(self.proj, "link.md"))
+        self.assertIsNone(self.judge("gh pr create -F b.md"))
+        self.assertIsNone(self.judge(f"gh pr create -F {self.tmp_root}/s/b.md"))
+        self.assertIsNone(self.judge(f"gh api repos/o/r/issues --input {self.tmp_root}/s/b.md"))
+        for command in (f"gh pr create -F {outside}", "gh pr create -F link.md",
+                        f"gh api repos/o/r/issues -F body=@{outside}",
+                        f"cd {self.tmp}/home/notes && gh pr comment 3 -F b.md"):
+            with self.subTest(command=command):
+                reason = self.denied(command)
+                self.assertIn("lies outside the project and the session's temp dir", reason)
+                self.assertIn("copy the body into the project or $TMPDIR", reason)
+        self.write(f"home/{WORD}/b.md", "ok\n")
+        self.active()  # the path is masked in the reason, as any other
+        self.assertIn("a name that holds a denylist entry",
+                      self.denied(f"gh pr create -F {self.tmp}/home/{WORD}/b.md"))
+
+    def test_without_a_project_dir_only_the_temp_root_passes(self):
+        self.write("proj/b.md", "ok\n")
+        self.write("tmproot/b.md", "ok\n")
+        for value in (None, "", "/", "proj"):
+            env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+            if value is not None:
+                env["CLAUDE_PROJECT_DIR"] = value
+            with self.subTest(project=value), mock.patch.dict(os.environ, env, clear=True):
+                self.assertIn("lies outside", self.denied("gh pr create -F b.md"))
+                self.assertIsNone(self.judge(f"gh pr create -F {self.tmp_root}/b.md"))
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": home}):
+            self.assertEqual(G.write_roots(), [os.path.realpath(self.tmp_root)])
+
+    def test_the_default_temp_root_is_tmp_claude_uid(self):
+        root = f"/tmp/claude-{os.getuid()}"
+        self.assertEqual(load().TMP_ROOT, root)  # a fresh load: G's is patched
+        with mock.patch.object(G, "TMP_ROOT", root), \
+                mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": self.proj}):
+            self.assertEqual(G.write_roots(), [self.proj, os.path.realpath(root)])
+        if not os.access(root, os.W_OK):
+            return
+        d = tempfile.mkdtemp(dir=root)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        with open(os.path.join(d, "x.md"), "w") as f:
+            f.write("ok\n")
+        with mock.patch.object(G, "TMP_ROOT", root):
+            self.assertIsNone(self.judge(f"gh pr create -F {d}/x.md"))
+
     def test_settings_that_wont_parse_deny(self):
         self.write("proj/b.md", "ok\n")
         self.write("claude/settings.local.json", "{nope")
@@ -384,9 +438,13 @@ class Shim(unittest.TestCase):
                 out = json.loads(self.run_shim("gh pr view 5"))
                 self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
                 self.assertIn("could not run", out["hookSpecificOutput"]["permissionDecisionReason"])
-                self.assertEqual(self.run_shim("GH_X=1 gh api x"), self.run_shim("gh pr view 5"))
-                self.assertEqual(self.run_shim("ls -la"), "")
-                self.assertEqual(self.run_shim("cd x && gh pr view"), "")  # first word only
+                denied = self.run_shim("gh pr view 5")
+                for command in ("GH_X=1 gh api x", "cd x && gh pr edit 5 -b y",
+                                "echo a; gh issue create", "true\ngh  pr create"):
+                    self.assertEqual(self.run_shim(command), denied, command)
+                for command in ("ls", "echo hi", "ls -la", "gh run list", "echo gh",
+                                "ghpr api", "git push origin gh-pr", "gh-pr issue"):
+                    self.assertEqual(self.run_shim(command), "", command)
 
     def test_the_shim_is_executable(self):
         self.assertTrue(os.access(SHIM, os.X_OK))

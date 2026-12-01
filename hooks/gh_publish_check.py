@@ -7,10 +7,16 @@ and literal `bash -c` scripts, read with hooks/bash_words.py), three checks:
 
 1. Files the call reads: `-F/--body-file`, `--recover`, `-T/--template` (pr create only; issue
    create's -T names a template), api `--input`, and api `-F/--field key=@path`. Each resolves
-   against the call's cwd. DENY when its realpath lies under a sandbox read deny (filesystem.
-   denyRead of the user and managed settings, plus policy.toml's [protect] read_denied), when it
-   isn't a regular file or is over FILE_MAX, or when it can't be read. A settings or policy
-   file that won't parse also denies, since skipping it would drop its list. `-` is stdin: the
+   against the call's cwd, and passes only when its realpath lies under a write root and off
+   the sandbox's read denies. The write roots (write_roots) are the realpath of
+   $CLAUDE_PROJECT_DIR (ignored when unset, empty, relative, `/` or the passwd home itself)
+   and of /tmp/claude-<uid> (the sandbox's $TMPDIR and the scratchpad live there; on macOS its
+   realpath is under /private/tmp): gh runs outside the sandbox, so a file the session could
+   never have written, a symlink in the project pointing out of it included, is refused. The
+   read denies are filesystem.denyRead of the user and managed settings plus policy.toml's
+   [protect] read_denied. A file that isn't regular, is over FILE_MAX or can't be read is
+   refused too, and a settings or policy file that won't parse denies, since skipping it would
+   drop its list. `-` is stdin: the
    heredoc or here-string written on the gh call itself is read, anything else (a pipe, a `<
    file`) denies.
 2. Private denylists. The index is <passwd home>/.config/dotclaude/gh-denylists, never moved by
@@ -32,7 +38,9 @@ hooks/practices_check.py stands down where this check denies, since when two Pre
 deny one call Claude Code shows only the reason of the last to finish (2.1.319, measured).
 
 The shim FAILS CLOSED for gh: if this module exits non-zero or prints something that isn't
-JSON, it denies a command whose first word is gh. Stdlib only, and the syntax stays 3.9's.
+JSON, it denies a command whose text has the word gh followed later by the word pr, issue or
+api (`cd x && gh pr edit 5` included), and allows the rest. Stdlib only, and the syntax stays
+3.9's.
 
 Accepted limits (accidents, not an adversary, are the target): what bash_words can't read (a
 gh run by xargs, eval, find -exec, or a `bash -c` script with an expansion is denied only when
@@ -64,6 +72,9 @@ POLICY = os.path.join(os.path.dirname(HERE), "skills", "delegation", "policy.tom
 MANAGED_SETTINGS = os.path.join(
     {"darwin": "/Library/Application Support/ClaudeCode"}.get(sys.platform, "/etc/claude-code"),
     "managed-settings.json")
+# The dir that holds the sandbox's $TMPDIR and the scratchpad; tests patch it, and WRITE_ROOTS.
+TMP_ROOT = f"/tmp/claude-{os.getuid()}"
+WRITE_ROOTS = None  # None: write_roots() computes them
 FILE_MAX = 1 << 20  # a file gh would post; GitHub caps a body at 65536 characters
 LIST_MAX = 1 << 20  # the index, and each list
 CMD_MAX = 64 << 10  # practices_check.py's CMD_MAX: a longer command can outlast the 5 s kill
@@ -245,6 +256,22 @@ def read_denied():
         roots |= {p, os.path.realpath(p)}
     _DENIED.append(sorted(roots))
     return _DENIED[0]
+
+
+def write_roots():
+    """The realpaths a file gh reads may lie under: $CLAUDE_PROJECT_DIR's (unless it is unset,
+    empty, relative, / or the passwd home itself) and TMP_ROOT's."""
+    if WRITE_ROOTS is not None:
+        return WRITE_ROOTS
+    roots = []
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or ""
+    if project.startswith("/"):
+        real = os.path.realpath(project)
+        home = passwd_home()
+        if real != "/" and not (home and real == os.path.realpath(home)):
+            roots.append(real)
+    roots.append(os.path.realpath(TMP_ROOT))
+    return roots
 
 
 def path_conflict(path, roots):
@@ -586,6 +613,10 @@ def read_file(v, call, label, path_word):
         return None
     if root:
         v.denies.append(f"{label} ({shown}) lies under the sandbox read deny {v.safe(root)}")
+        return None
+    if not path_conflict(path, write_roots()):
+        v.denies.append(f"{label} ({shown}) lies outside the project and the session's temp "
+                        "dir: copy the body into the project or $TMPDIR and pass that path")
         return None
     try:
         raw = read_plain(os.path.realpath(path), FILE_MAX + 1)
