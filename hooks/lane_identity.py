@@ -47,8 +47,15 @@ GUARD_DIR = os.path.join(SCRIPTS, "guard")  # heavyguard.py's links: node, npm, 
 def started() -> float:
     """This process's start on time.monotonic()'s clock, from /proc/self/stat (field 22, clock
     ticks since boot, against CLOCK_BOOTTIME): interpreter start and imports count against the
-    5 s kill too. Now, if it can't be read."""
+    5 s kill too. On macOS the start is lanelib's (procmac, epoch microseconds) against the wall
+    clock. Now, if it can't be read."""
     now = time.monotonic()
+    if lanelib.DARWIN:
+        try:
+            epoch = lanelib.proc_epoch(lanelib.proc_start(os.getpid()))
+        except Exception:   # CantTell or a procmac fault: the hook's clock starts here instead
+            epoch = None
+        return now if epoch is None else now - max(0.0, time.time() - epoch)
     try:
         with open("/proc/self/stat") as f:
             ticks = int(f.read().rpartition(")")[2].split()[19])
