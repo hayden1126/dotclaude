@@ -105,13 +105,18 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     skips on HAYPC, which has no systemd user manager. Macos-port's PR 1 merged 2026-11-30 as #192
     (merge b6c1fd3: setup.sh and the hooks run on macOS, smoke-tested on Hayden's Mac), installed
     from main; the lane stays open for PR 2 (the /proc readers, lane, /pass, tmux), which follows
-    lock-queue. Next in merge order: lane lock-queue's PR 1 (Hayden, 2026-11-30, swapped back
-    ahead of glyph-wait since it was reviewed and near ready), then lane glyph-wait (opened
+    lock-queue. Lock-queue's PR 1 merged 2026-11-30 as #194 (merge 7d26b37: `lane lock` queues
+    first come, first served, `--shared` for untimed runs with an exclusive waiter blocking later
+    shared ones, counted slots built but off, `lane ls` names shared holders), installed from
+    main; the lane stays open for PR 2, the machine-wide lock. Until that ships, dotclaude trials
+    and full suites run under another repo's heavy-run lock line, fail-fast, on that repo's
+    lead's ask (2026-11-30). Next in merge order: lane glyph-wait (#195; opened
     2026-11-30 to merge before lock-queue; the tab turned green on replies ending `Waiting on the lead: the go-ahead ...`,
     since Haiku can't tell the lead isn't the user: three Vulcan lanes on 2026-11-30, ring.log
     13:44-13:50; fix: `hooks/wants_input.py` reads the reply's wait lines before Haiku, a
     Waiting on you list is yes and only `Waiting on <other>:` lines are no), then lock-queue's
-    PR 2 (the machine-wide lock) and macos-port's PR 2, then practices' next turn (with the start-note fix), then
+    PR 2 (the machine-wide lock), then macos-port's PR 2 (Hayden, 2026-11-30: its step 3b needs
+    lock-queue PR 2's rewrite of `lane`), then practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
     as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
@@ -787,15 +792,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - 2026-11-30, handed off for a WSL restart (another repo's lead, on Hayden's go). After it:
-    `lane ls` bare, then `lane open macos-port` (next in merge order, #192; its suites on the
-    merge of 8a16acb were cut by the restart, so it reruns them, then pushes on Hayden's ok, and
-    goes ready after his Mac smoke test of `./setup.sh` from its branch). Parked: practices (next
-    after macos-port), stop-check (reopen 2026-12-06 for its live-data replay), demo-av (last).
-    Hayden's Mac connects to HAYPC over ssh; his Mac setup list (Homebrew, gh, nvm, clones,
-    hq install, secrets copied over port 2222) is in the lead's 2026-11-29 reply, untested at
-    step 8. The model-routing `/interview` stays paused (`~/scratch/model-router/VISION.md`).
-    A teammate's Claude Code kit (private): memory [[teammate-claude-kit]].
+  - 2026-11-30 evening, the lead passed at a full context. Live: glyph-wait (#195, next in
+    merge order), lock-queue (PR 2, the machine-wide lock, in review), macos-port (PR 2, the
+    /proc readers; it merges after lock-queue PR 2, Hayden's pick 2026-11-30). Parked: practices, stop-check (reopen 2026-12-06 for its live-data replay), demo-av
+    (last). Machine-load rule (another repo's lead, 2026-11-30): that lead's "timed queue
+    drained" came 2026-12-01 00:05Z and the lead passed it to all three lanes. Until lock-queue
+    PR 2 ships, trials and full suites run inside that repo's heavy-run flock line, fail-fast.
+    One channel: a lane's busy exit comes to the lead, and the lead asks that repo's lead for
+    the slot. Queued there behind its own three heavies: glyph-wait, lock-queue, macos-port,
+    one at a time; that lead messages when glyph-wait's slot is free. Hayden's
+    Mac state and open items: memory [[hayden-new-device-goal]]. The model-routing
+    `/interview` stays paused (`~/scratch/model-router/VISION.md`).
   0. Live lanes: `lane ls`; state in their records (2026-11-08: practices and demo-av kept open,
      verify-app parked until practices merges; unpark it then to merge main and rerun its trial; at that merge, after demo-av PR 4, resolve the `skills/` row in README and add `captions.mjs: "// "` to the RECORDERS dict in `tests/setup/test_license_notices.py`, per demo-av 2026-11-08). #178 merged and is installed from main; lanes hackathon,
      merge-record, env-names, license, mocks and speed closed 2026-11-07. Hayden's leftover asks from lane deny-rules
@@ -844,7 +851,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     lane's suite runs can fail its SandboxReality test once: the rewrite swaps `.git/config`
     under the running sandbox's mount. Wait for `lane ls` to drop the `suite` lock. The other
     way round: while any lane's sandboxed command runs, an empty read-only `.git/config.lock`
-    sits in the main checkout and every config write fails ("could not lock config file"). A
+    sits in the main checkout and every config write fails ("could not lock config file").
+    It can also outlive its command: one from 2026-11-30 11:18 EST stayed about 8 h and blocked
+    every lane's `git push -u` until the lead removed it on Hayden's OK (19:13 EST). To tell
+    a leftover from a live one, `stat` it with the sandbox off (a real host file) and grep every
+    `/proc/*/mountinfo` for it: no match means no live sandbox holds it, and `rm` with the
+    sandbox off, after asking, clears it. A
     lead PR's branch then takes `git branch --no-track <b> origin/main` plus `git worktree add
     <dir> <b>`, neither of which writes config (2026-10-19, #132).
   - A detached job started from a lane's held install keeps running in the lane after the

@@ -29,7 +29,9 @@
 # dequeue, as above) fires no UserPromptSubmit (its hook ran when it was queued, before this
 # Stop), so on a dequeue the child paints busy instead: at the end of the settle window, without
 # waiting on Haiku, or when Haiku answers. Each verdict goes to ring.log as
-# `stop input=<yes|no|error> [reason=...] [resumed=1] ms=<n> painted=<1|0|->`.
+# `stop input=<yes|no|error> [reason=...] [resumed=1] ms=<n> painted=<1|0|->`, the reason
+# naming the path that decided: wait-you, wait-other (the reply's wait lines, read in code),
+# haiku, empty, or an error's word (wants_input.py's docstring).
 #
 # settings.json invokes this as `bash "$HOME/.claude/hooks/stop-ring.sh"`. Event JSON arrives
 # on stdin. Fail-open: any error skips the sound (exit 0), never blocks.
