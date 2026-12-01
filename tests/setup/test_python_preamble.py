@@ -34,7 +34,6 @@ if sys.platform == "darwin" and sys.version_info < (3, 12):
 EXEMPT = {
     "bin/chrome-bg": "WSL only (powershell.exe, wslpath)",
     "tmux/paste-inbox": "WSL only (powershell.exe, wslpath)",
-    "skills/lanes/scripts/lane": "macos-port PR 2, after lock-queue PR 2 rewrites it",
 }
 EXEMPT_DIRS = {}
 
