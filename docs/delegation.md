@@ -522,7 +522,29 @@ Three checks bring a missing rule up before a call hits it:
 - **`lane done`.** After a close, it names each Edit deny rule inside the removed worktree, and
   the file it sits in: it now names nothing.
 
+**Force pushes.** A git push the guard judges (also `git -C . push`) may force only one way:
+`git push origin <b> --force-with-lease=<b>:<sha>`. The lease pins the commit the remote branch
+must still be at, so the push can only overwrite work the session has seen, and only on one
+feature branch. The same form with the flag before the remote passes too, since the `git push
+-*` ask rule prompts for it anyway (Hayden, 2026-12-01: "guard + narrow denies"). Everything
+else that forces is refused, as rule `push-force` with the sub-rule and the pinned form in the
+reason:
+- F1: `-f`, `--force`, or a short bundle holding `f` (`-uf`);
+- F2: a lease with no value, no `:<expect>`, or an expect that isn't 7-40 lowercase hex;
+- F3: a `+refspec` (with or without a lease), or, with a lease, anything but one plain-branch
+  refspec (no `+`, no `src:dst`, no `refs/...`) whose name the lease's ref repeats (`<b>` or
+  `refs/heads/<b>`);
+- F4: a lease on `main`, `master`, `HEAD` or the remote's default branch (its
+  `refs/remotes/<remote>/HEAD`, read as text when it is a symbolic ref);
+- F5: two leases, or a lease with `--mirror`, `--all`, `--branches`, `--delete` or `--tags`.
+
+git's unique option prefixes count (`--force-w=...` is the lease); an ambiguous one (`--forc`)
+is refused as rule 1 refuses any option it can't resolve, and that reason names the pinned form
+too. `--force-if-includes`, `--no-force` and `--no-force-with-lease` are harmless.
+
 Not covered:
+- a forcing refspec git takes from config (`remote.<name>.push` holding `+...`), which the
+  guard doesn't read;
 - a session rooted at an ancestor of a repo (at `$HOME`, say) can write that repo's config; the
   guard trusts Claude Code's protection, which covers only the session's own repo;
 - interpreter module paths (user site-packages, `NODE_PATH`; the Python user site is Edit-denied
