@@ -116,7 +116,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `Waiting on the lead:` endings), installed from main; trial 602 s green. Lock-queue's PR 2
     merged 2026-12-01 as #196 (merge 3bb8fe0: machine locks every repo's lanes share, a repo
     lock mapped onto them with modes), installed from main, lane closed. Next in merge order: macos-port's PR 2 (Hayden, 2026-11-30: its step 3b needs
-    lock-queue PR 2's rewrite of `lane`), then practices' next turn (with the start-note fix), then
+    lock-queue PR 2's rewrite of `lane`), then gh-asks (opened 2026-12-01 on Hayden's "all 3,
+    hook for the denylist": an approved push covers its draft PR, ready without an ask once the
+    gates pass, `gh api graphql` reads allowed with mutations asking, and a hook denying PR text
+    that matches the private denylist; placed here by the lead), then practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
     as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
