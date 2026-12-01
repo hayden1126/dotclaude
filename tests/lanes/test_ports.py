@@ -805,9 +805,11 @@ class PortCommands(ServeSetup):
         self.assertIn(f"port {self.lo + 3}: in no lane's ports", p.stdout)
 
     def test_control_characters_print_masked(self):
-        script = (f"import os, sys; os.execv(sys.executable, [sys.executable, {self.server!r}, "
-                  f"'127.0.0.1', sys.argv[1]])")
-        self.serve_ok(sys.executable, "-c", script, "{port}", "\x1b[31mred")
+        # The masked argument comes before the server's path: lane port cuts a command at
+        # PORT_SHOWN characters, and macOS's temp paths are long.
+        script = ("import os, sys; "
+                  "os.execv(sys.executable, [sys.executable, sys.argv[2], '127.0.0.1', sys.argv[3]])")
+        self.serve_ok(sys.executable, "-c", script, "\x1b[31mred", self.server, "{port}")
         for args in (("ls",), ("who", str(self.lo))):
             out = self.port(*args).stdout
             self.assertNotIn("\x1b", out)
@@ -1057,6 +1059,24 @@ class PortCommands(ServeSetup):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertGreaterEqual(float(p.stdout), 0.45)
         self.assertLess(float(p.stdout), 10)
+
+    def test_the_hooks_clock_on_macos_starts_at_procmacs_start(self):
+        # macOS has no /proc/self/stat: the start is lanelib's epoch microseconds against the
+        # wall clock, and a start that can't be read starts the clock at the call.
+        driver = ("import sys, time; sys.path.insert(0, sys.argv[2]); import lanelib; "
+                  "lanelib.DARWIN = True; "
+                  "lanelib.proc_start = lambda pid, proc=None: int((time.time() - 3) * 1e6); "
+                  "sys.path.insert(0, sys.argv[1]); import lane_identity as m; "
+                  "print(time.monotonic() - m.T0); "
+                  "lanelib.proc_start = lambda *a: (_ for _ in ()).throw(lanelib.CantTell('x')); "
+                  "print(time.monotonic() - m.started())")
+        p = subprocess.run([sys.executable, "-c", driver, HOOKS, os.path.dirname(LANE)],
+                           capture_output=True, text=True, env=self.env, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        known, unread = map(float, p.stdout.split())
+        self.assertGreaterEqual(known, 2.9)
+        self.assertLess(known, 10)
+        self.assertLess(unread, 1)
 
     def test_the_hook_drops_the_serves_part_once_its_time_is_up(self):
         # Run as the hook runs, with its start moved 10 s back: past SERVES_BY, the serves part

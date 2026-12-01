@@ -80,7 +80,8 @@ class Harness(unittest.TestCase):
                              [False, False, True])
 
     def test_fakes_name_procmac_on_macos_and_skip_a_comm(self):
-        cfg = test_cli.Fakes.fake(Stub(), self.tmp, session={"file": "f", "sid": "s"})
+        with mock.patch.object(_fixture, "DARWIN", False):
+            cfg = test_cli.Fakes.fake(Stub(), self.tmp, session={"file": "f", "sid": "s"})
         self.assertNotIn("procmac", cfg)
         with mock.patch.object(_fixture, "DARWIN", True):
             cfg = test_cli.Fakes.fake(Stub(), self.tmp, session={"file": "f", "sid": "s"})

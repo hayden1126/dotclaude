@@ -776,8 +776,9 @@ class RoundTrip(LanesRepo):
                    os.path.relpath(os.path.join(path, ".git"), admin) + "\n")
         repo = lanelib.resolve(self.main)
         self.assertIsNone(lanelib.worktree_problem(repo, path, repo.lanes()))
+        listed = f"worktree {path}\n" in self.git("worktree", "list", "--porcelain")  # git 2.48+
         p = self.run_lane("done", "spike", "--abandon")
-        if path in self.git("worktree", "list", "--porcelain"):
+        if listed:
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertFalse(os.path.lexists(path))
             self.assertFalse(os.path.lexists(admin))
@@ -2713,7 +2714,7 @@ class Close(Fakes):
         self.assertIn(f"ended {claude}", p.stdout, p.stderr)
         self.assertIn("lane chart-fix is closing, and nothing proves these lane chart-fix's",
                       p.stderr)
-        self.assertIn(f"{stray} python", p.stderr)
+        self.assertRegex(p.stderr, rf"\b{stray} [Pp]ython")  # macOS's framework python: Python
         self.assertIn("(no session id in its environment)", p.stderr)
         self.assertTrue(self.alive(stray))
         self.assertEqual(self.signals(), [(claude, "SIGTERM")])
