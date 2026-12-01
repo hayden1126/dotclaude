@@ -183,28 +183,24 @@ an unregistered worktree: `lane whoami` tells you which.
    lead's `lane open <id>` unparks it to merge main and merge its PR, even at the cap: one lane
    may go over by one.
 
-   **Using the merge wait** (Hayden's design, 2026-12-01). A lane whose Next names a next item
-   (more PRs to come) never sends `park me`. Once its PR is pushed, handed off and only waits
-   its merge turn, it starts its Next with `Keep open: <why>`, enters plan mode and plans that
-   item at once, and Hayden approves during the wait. It keeps its cap slot meanwhile: a park
-   ends the session, and the approval marker must be dated within the session that passes (the
-   handoff skill, step 6). Its turns end on the plan ask, then on `Waiting on lead: merge turn
-   for #N`. A merge turn that comes before the approval leaves the ask open: the lane merges
-   main and its PR as usual, and the plan waits for Hayden's answer. After approval it may build
-   early, in a second checkout, never by switching its folder, so the board, `lane trial` and
-   the install keep reading the queued PR. Every `lane next` verb runs sandboxed:
-   - First a bare `gh pr list --head <b> --state all`: on any PR, pick another name (the board
-     labels a lane by its branch's newest PR). Then `lane next start <b>` checks `<b>` out from
-     the base in `<lane>/.lane-next/tree` and copies the lane's `.worktreeinclude` files. It
-     refuses a HEAD that isn't pushed and a name that is already a branch. A commit there lands
-     on `<b>` in the shared repo.
+   **Using the merge wait** (Hayden's design, 2026-12-01; the reasons: docs/lanes.md). A lane
+   whose Next names a next item (more PRs to come) never sends `park me`. Once its PR is pushed,
+   handed off and only waits its merge turn, it starts its Next with `Keep open: <why>`, enters
+   plan mode and plans that item at once, and Hayden approves during the wait. It keeps its cap
+   slot meanwhile. Its turns end on the plan ask, then on `Waiting on lead: merge turn for #N`.
+   A merge turn that comes before the approval leaves the ask open: the lane merges main and its
+   PR as usual. After approval it may build early, in a second checkout, never by switching its
+   folder. Every `lane next` verb runs sandboxed:
+   - First a bare `gh pr list --head <b> --state all`: on any PR, pick another name. Then `lane
+     next start <b>` checks `<b>` out from the base in `<lane>/.lane-next/tree`; a commit there
+     lands on `<b>`.
    - Build and test there (in a subshell `cd`, or `git -C`). Before each commit, `lane next
      check` exits 1 naming any file the queued PR changes too: commit what's there and stop
-     building until the merge, since a review fix on the queued PR would conflict.
-   - The record names `.lane-next` and `<b>` in State or Next: `handoff-check` fails until it
-     does. Commit there before a handoff: `adopt` and `drop` refuse uncommitted work in it, and
-     `lane done` refuses the lane while `.lane-next` stands. `lane next drop` removes a clean one
-     and keeps the branch.
+     building until the merge.
+   - The record names `.lane-next` and `<b>` in State or Next (`handoff-check` fails until it
+     does). Commit there before a handoff: `adopt` and `drop` refuse uncommitted work, and `lane
+     done` refuses the lane while `.lane-next` stands. `lane next drop` removes a clean one and
+     keeps the branch.
    - A failed merge (the merge queue's run or the checks): the lead tells the lane, which goes
      back to the PR in its own folder. `.lane-next` waits.
 
@@ -244,21 +240,16 @@ an unregistered worktree: `lane whoami` tells you which.
    or the stopped lead's window if it gives one.
    The lead's `lane done` ends a lane with no `Keep open:` line. A lane with one passes itself,
    with no message from the lead. Just before `merged #N` it starts `lane next wait-release` as
-   background Bash, and runs the `pass` skill when that exits 0, in a later turn. Exit 0 means
-   no installed link points into a lane (this one or another), and, where installed links read the main checkout
-   (dotclaude), that checkout holds the merge: the lead's sync-main and reinstall have run, so
-   the fresh session starts on the merged files. Where nothing installs from a checkout it
-   exits at once. At exit 1 (its timeout, under 2 hours) the lane tells the lead what it still
-   waits on and starts the wait once more. After a second timeout, or when `lane addr lead`
-   refuses (no lead runs the chain), it tells Hayden once what the pass waits on, puts that in
-   its Asks for Hayden, and stops. In a repo that deploys, it also waits for the deploy check
-   to pass. Its after-merge handoff writes the
-   approval marker on the planned item when Hayden approved it in this session (the handoff
-   skill, step 6), so the fresh session resumes in default mode: it runs `lane next adopt`
-   (which switches the lane to `<b>`, merges the base into it and removes `.lane-next`; fetch
-   first, bare; `--merged` when a squash merge main has changed since reads as unmerged) or branches from main when nothing was built, and builds. If another message
-   drops the pass (a `[pass]` notice), it runs the skill again once that message is dealt
-   with.
+   background Bash, and runs the `pass` skill when that exits 0 (the merged files are
+   installed), in a later turn. At exit 1 (its timeout) it tells the lead what it still waits
+   on and waits once more. After a second timeout, or when `lane addr lead` refuses, it tells
+   Hayden once what the pass waits on, puts that in its Asks for Hayden, and stops. In a repo
+   that deploys, it also waits for the deploy check. Its after-merge handoff puts the approval
+   marker on the planned item when Hayden approved it in this session (the handoff skill, step
+   6). The fresh session, in default mode, runs `lane next adopt` (fetch first, bare; `--merged`
+   after a squash merge main has changed since) or branches from main when nothing was built,
+   and builds. If another message drops the pass (a `[pass]` notice), it runs the skill again
+   once that message is dealt with.
 7. **Close:** `lane done <id>` refuses an unmerged branch, a lane made by `lane new` with no
    commits past its base, and, while its worktree exists, a lane whose record's Next has a
    `Keep open:` line (one inside a comment counts too) or whose record has an unclosed `<!--` or a stray `-->` (it names the line), live session or not (pass `--abandon` to close any of them anyway; it
