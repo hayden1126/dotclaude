@@ -367,8 +367,24 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     take load off this PC's locks, RAM and CPU. The lead proposed one machine per repo's lanes;
     Hayden's pick instead (2026-12-01, relayed by the Mac session): "mac should run lanes, some way
     for both sides to communicate, sometimes only one side will be on". So both machines run lanes,
-    dotclaude's included. Open design, Hayden picks: how the two machines share lane state when
-    either may be offline (each machine's `lane` sees only its own lanes, claims and trial set today). Per
+    dotclaude's included. Hayden's decisions (2026-12-01, relayed by the Mac session; goal: more
+    compute and RAM, less lock contention, not both machines always on, a lane's work sometimes
+    moves between them):
+    1. No lane record leaves its machine (the repo is public; `.lane/` is ignored). Lanes are named
+       `mac-*` / `pc-*` and push their branch at start and at checkpoints. `lane ls` and overlap
+       read the other machine's pushed lane branches and PRs; `lane trial` can opt in to merge them.
+    2. The PC leads when both are on, by choice, not detection: a pushed "lead machine" line in the
+       lead branch's STATUS (default pc); `lane lead` pulls the lead branch, takes the role, pushes.
+    3. Standing OK to push the lead branch only, guarded: refused if its commits touch anything but
+       STATUS.md and the lead's docs.
+    4. Standing OK to push a lane's own `mac-*`/`pc-*` branch only, guarded (never main or another
+       branch). 3 and 4 need CLAUDE.md's push rule amended and the guards built; until they merge,
+       pushes still ask.
+    Proposed, not decided: `lane move <id> <machine>` (commit, push, copy the record over ssh, adopt
+    on the target, park or close the source). Per-machine lock pools stay; merges stay serialized
+    by the lead's merge order. Build: one lane, opened once macos-port PR 2 merges and installs on
+    the Mac (a slot frees then), after gh-asks (its push guard is the same hook) and plan-wait
+    (both change `lane`). Per
     repo, a cutover: its lanes merged or pushed, its lead branch pushed, its memory copied once to
     the Mac's project dir, its toolchain installed (node and npm are not on the Mac yet). Then the
     cross-repo slot brokering through this lead ends for that repo. Open: the Mac's dotclaude
