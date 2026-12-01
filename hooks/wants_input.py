@@ -62,7 +62,6 @@ MODEL = "claude-haiku-4-5"
 TAIL = 2000        # characters of the reply the model reads
 TIMEOUT = 8        # seconds for the API call; stop-ring.sh bounds the whole run at 12
 ELLIPSIS = chr(0x2026)
-QUOTE = re.compile(r"\s{0,3}>")
 # The convention's line, top-level: "Waiting on|for <who>: <what>", bold allowed, no bullet or
 # heading before it. Group 1 the who, group 2 the what. Any other shape goes to Haiku.
 OTHER_WAIT = re.compile(
@@ -133,24 +132,14 @@ def indent(line: str) -> int:
 
 def clean_lines(message: str, stop_check, lanelib):
     """The reply's lines (on \\n alone, as stop_check.hayden_waits splits), each wait line that
-    only quotes one blanked: in a fenced block or a blockquote, or, when its wait head matches
-    only inside a code span, kept with its spans removed. Other lines stay, so a fenced command
-    under a real heading is still that heading's item. None when a wait line is indented 4 or
-    more columns: a fence lanelib.FENCE doesn't see (one under a list item) may hold it, so
-    Haiku decides."""
-    lines = [line.rstrip("\r") for line in message.split("\n")]
-    out = []
-    for line, fenced in zip(lines, lanelib.fenced(lines)):
-        if stop_check.WAITING.match(line):
-            if not fenced and indent(line) >= 4:
-                return None
-            unspanned = lanelib.CODE_SPAN.sub(" ", line)
-            if fenced or QUOTE.match(line):
-                line = ""
-            elif not stop_check.WAITING.match(unspanned):
-                line = unspanned  # the rest of the line still counts: prose sends it to Haiku
-        out.append(line)
-    return out
+    only quotes one blanked or stripped of its code spans (lanelib.unquote_heads, with any wait
+    head). None when a wait line left is indented 4 or more columns: a fence lanelib.FENCE
+    doesn't see (one under a list item) may hold it, so Haiku decides."""
+    lines = lanelib.unquote_heads([line.rstrip("\r") for line in message.split("\n")],
+                                  stop_check.WAITING)
+    if any(stop_check.WAITING.match(line) and indent(line) >= 4 for line in lines):
+        return None
+    return lines
 
 
 def nothing_word(item: str) -> str:

@@ -250,11 +250,13 @@ def hayden_waits(text) -> list[str]:
     """The items of the reply's last Waiting on you (or Waiting on Hayden) list: the text after
     the heading on its own line, then each bullet after it, up to the first other line. A
     heading with neither takes the first plain line under it with a word in it as its one
-    item, past blank lines and markup."""
-    # On \n alone: lanelib's MULTILINE `^` starts a line nowhere else (splitlines() also breaks
-    # on \r, \x85 and the like), and the two must agree on every line.
-    lines = text.split("\n") if isinstance(text, str) else []
+    item, past blank lines and markup. A heading the reply only quotes (in a fence, a
+    blockquote or a code span: lanelib.unquote_heads) is none."""
+    # On \n alone, as lanelib.waits_on_hayden splits (splitlines() also breaks on \r, \x85 and
+    # the like): lane done's gate and this list must agree on every line.
     heading = wait_heading()
+    lines = (lanes_lib().unquote_heads(text.split("\n"), heading)
+             if isinstance(text, str) else [])
     start = next((i for i in range(len(lines) - 1, -1, -1) if heading.match(lines[i])), None)
     if start is None:
         return []

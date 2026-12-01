@@ -149,7 +149,10 @@ class LastTurn(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self.waits(typed(t), assistant(t + 5, text)), t + 5)
         # A wait on the lead is no wait on Hayden, nor is a word that only starts with "you".
-        for text in ("Waiting on the lead: lane done", "waiting on youth sports", "All done."):
+        # Nor is one a reply only quotes: in a fence, a blockquote or a code span.
+        for text in ("Waiting on the lead: lane done", "waiting on youth sports", "All done.",
+                     "Example:\n```\nWaiting on you: approve\n```", "> Waiting on you: x",
+                     "`Waiting on you:` ends a lane's turn."):
             with self.subTest(text):
                 self.assertIsNone(self.waits(typed(t), assistant(t + 5, text)))
 

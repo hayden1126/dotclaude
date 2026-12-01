@@ -209,7 +209,9 @@ class WantsInput(Base):
                 "Done.\n\n**Waiting on you:** pick A or B.",
                 "## Push\n**Waiting on you:** approve the push.\n\nWaiting on the lead: the go."
                 "\n\n**Waiting on you:**\n- Approve the push.",
-                "Restored.\n\n**Waiting on you:**\n```\n! git restore x\n```"):
+                "Restored.\n\n**Waiting on you:**\n```\n! git restore x\n```",
+                # A fence left open quotes nothing: a stray opener can't hide the list.
+                "Run:\n```\nmake\n\n**Waiting on you:**\n- approve"):
             with self.subTest(message=message):
                 self.assertEqual(self.no_call(message), ("yes", "wait-you"))
 
