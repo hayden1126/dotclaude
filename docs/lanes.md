@@ -1414,6 +1414,78 @@ fail to lock its own new file. A waiter stopped inside the queue's mutex
 (a window of microseconds) stalls admission until it continues, and a stopped holder still holds
 its lock, as before.
 
+## Machine locks (lane lock-queue, PR 2, 2026-11-30)
+
+A dotclaude trial's load failed another repo's 80 ms timing test at 81.9 ms (2026-11-30): repo
+locks keep a repo's own lanes apart, not two repos on one machine. Machine locks are a second set
+of locks, shared by every repo's lanes on the machine, with the same queue, shared holds and caps
+as a repo's.
+
+```
+lane init --machine-locks quiet,suite --machine-shared-locks quiet=2   # once, any repo
+lane init --machine-map suite=quiet:shared+suite                       # in each repo that opts in
+```
+
+**The machine config** sits in the state dir (`lanes-machine.toml`), which no sandboxed command
+can write. A bare `lane init` from any repo's main checkout writes it. `--machine-locks` lists the
+machine locks in their nesting order; `--machine-shared-locks` names those runs may hold shared,
+each with an optional cap, as `--shared-locks` does for a repo. One file for the machine, not one
+per repo, because the cap guards the machine's memory (Hayden, 2026-11-30). An init that leaves
+another repo's map unbacked (a machine lock dropped, or one no longer shared) warns with that
+repo's config path.
+
+**The map** sits in each repo's lanes config. `suite=quiet:shared+suite` makes every take of the
+repo's `suite` lock (a `lane lock suite` and each trial's hold) also take machine `quiet` shared
+and machine `suite` in the run's own mode. A target with `:shared` is always taken shared; one
+without follows the run, so a `--shared` run of a lock mapped to a machine lock the machine config
+doesn't share is refused. That is how a trial, an untimed load, sits beside other untimed runs on
+`quiet` while another repo's timed run takes `quiet` exclusively and waits for it (Hayden picked
+this "map with modes" over a one-to-one map, 2026-11-30). A repo with no map takes no machine
+lock and its `lane init` never reads the machine config; only its `lane ls` reads both, to show
+other repos' holders. One thing does change for it: its `lane lock` run from inside another
+repo's mapped hold is refused (next paragraph), since three repos could otherwise deadlock (review
+round 2, 2026-11-30).
+
+**Taking them.** Every run takes all its repo locks first, then all their machine locks in
+nesting order, each machine lock once, all under one `--wait`, and lets go in the reverse order.
+A trial's trial-locks and `suite` that map to one machine lock take it once: exclusive when either
+takes it in the run's exclusive mode, shared only when both take it shared. Because no run waits
+for a repo lock while it holds a machine lock, no two runs can deadlock across the two kinds, and
+machine locks are only ever taken in nesting order. A take that would wait for a repo lock under
+a hold of any machine lock is therefore refused, `lane lock gate -- lane lock suite` with `gate`
+mapped included, though the docs' order for repo locks allows it: the outer run would hold
+machine `quiet` while it waited for repo `suite`, which a plain `suite` run could hold while it
+waited for machine `quiet` (review round 1, 2026-11-30). Take the unmapped lock outside, or let a
+trial take both. The refusal holds across repos too: a `lane lock` in a repo with no map, run
+inside another repo's mapped hold, is refused, or that hold's run could wait on it while a third
+repo's run holds it and waits for the machine lock. A take of the same repo lock under an
+outer hold still runs under it.
+
+Each hold adds a `machine-<12 hex>/<name>@<pid>:<start>` entry to `LANE_LOCKS_HELD` (and
+`LANE_LOCKS_SHARED`); the hex is the machine dir's hash, so a test under another HOME never
+mistakes a real hold for its own. Every refusal comes before the first wait: a map the machine
+config no longer backs, a `--shared` run on a machine lock it doesn't share, and a repo lock
+under a machine hold.
+
+**Where they live.** Lock files and queues sit in `~/.cache/claude-sandbox/lane-locks/`, which
+settings.json's sandbox `allowWrite` opens on every platform, so a sandboxed `lane lock` in any
+repo can take them and no settings change is needed. The board reads it as it reads a repo's
+`_locks`: by directory fd, with `O_NOFOLLOW` at each step, regular files only. The same accident
+stops apply as for a repo's `_locks`, now across repos: any sandboxed command of any repo can
+remove a ticket or plant a file there. A wipe of `~/.cache` while a run holds a lock drops that
+hold: later runs make a new lock file and no longer wait for it, as after removing a repo's
+`_locks`.
+
+**Fail closed.** A machine config that won't read or parse makes every mapped take refuse
+("won't parse"), so no mapped run goes ahead without its machine lock. Unmapped repos take
+their locks and run `lane init` without reading it; their `lane ls` prints `machine: config
+refused`. `lane init --machine-locks <list>` from any main checkout rewrites it.
+
+**The board.** `lane ls` in any repo prints `machine: <name> held by <repo> <holder line>`,
+`shared by` and `queue:` lines for every machine lock the machine config lists, each holder line
+starting with its repo's directory name. `lane park` needs no machine check: a run holds a machine
+lock only while it holds a repo lock, and park already refuses a lane holding or queued for one.
+
 ## Layout
 
 Claude Code treats every path under `.git/` as a "sensitive file", so Edit/Write there always

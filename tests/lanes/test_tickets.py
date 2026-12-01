@@ -1,5 +1,5 @@
 """One-use lock tickets: `lane init --lock-tickets`, `lane go` from the main checkout, and the
-ticket gate in `lane lock` (held_lock) from a lane or a writer's worktree."""
+ticket gate in `lane lock` (held_locks) from a lane or a writer's worktree."""
 import glob
 import json
 import os

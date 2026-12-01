@@ -1590,7 +1590,7 @@ class Trial(LaneWork):
         self.assertEqual(subprocess.run(probe, shell=True, cwd=self.alpha, env=self.env,
                                         capture_output=True, timeout=30).returncode, 0)
         fcntl.flock(fd, fcntl.LOCK_UN)
-        # One --wait covers both: a give-up on `suite` says so, its "after Ns" being what was left.
+        # One --wait covers both: a give-up on `suite` says so, naming the whole --wait.
         suite = os.open(os.path.join(self.common, "lanes", "_locks", "suite"),
                         os.O_RDWR | os.O_CREAT)
         self.addCleanup(os.close, suite)
