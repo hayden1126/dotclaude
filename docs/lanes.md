@@ -1509,8 +1509,8 @@ the lead record and `lane lock`'s held entries store procmac's live start in mic
 **Known limits.**
 - No pidfd: `signal_proc` rechecks the start just before `kill`, so a pid reused in between
   is hit.
-- No `O_PATH`: `done` opens git's admin dir `O_RDONLY`, so one without read permission refuses
-  the removal.
+- No `O_PATH`: dirs that lanes only walk through open `O_SEARCH` there (`lanelib.O_WALK`),
+  which also passes an execute-only dir.
 - `os.waitid` exists only from Python 3.13, and `lane serve` refuses without it. `lane` re-runs
   itself under Homebrew's python, which is newer.
 - Claude's process name on macOS is its version string (`2.1.332`), so a session is known by its

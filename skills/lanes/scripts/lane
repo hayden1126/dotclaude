@@ -4951,10 +4951,9 @@ def remove_worktree(repo: Repo, lane_id: str, path: str, wt_fd: int) -> None:
                         "removed nothing: `git worktree list` shows what git has")
     # removable checked the lock where the tree exists; git refuses a locked one that is gone
     # too (a drive not mounted, say), and prune keeps it.
-    # O_PATH where there is one, as lanelib.open_dir opens. Known limit: macOS has no O_PATH, so
-    # there the admin dir opens O_RDONLY, and one without read permission refuses the removal.
+    # lanelib.O_WALK, as lanelib.open_dir opens: only the lock file is looked up under it.
     try:
-        afd = os.open(own[0], getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW,
+        afd = os.open(own[0], lanelib.O_WALK | os.O_DIRECTORY | os.O_NOFOLLOW,
                       dir_fd=wt_fd)
     except OSError as e:
         raise LaneError(f"lane {lane_id}'s registration can't be opened ({e.strerror or e}), so "

@@ -2,7 +2,7 @@
 fake procmac installed, so lane's own macOS paths run here. Covered: lanelib.CantTell reaching
 lane's top level as a refusal (an exit code and one line, never a traceback or an answer), the
 session-file start compares (survey, mid_turn) with a ctime procStart, holder_text's cwd,
-remove_worktree with no os.O_PATH, signal_proc with no os.pidfd_open, serve refusing with no
+remove_worktree through lanelib.O_WALK, signal_proc with no os.pidfd_open, serve refusing with no
 os.waitid, and take_lead's one-line warning."""
 import contextlib
 import importlib.machinery
@@ -272,7 +272,8 @@ class InRepo(_fixture.LanesRepo):
                 self.assertNotIn("Traceback", said)
                 self.assertEqual(child.wait(timeout=5), -signal.SIGKILL)
 
-    def test_remove_worktree_without_o_path(self):
+    def test_remove_worktree_opens_the_admin_dir_with_o_walk(self):
+        # macOS's O_WALK is O_SEARCH, which this OS may lack: O_RDONLY stands in for it.
         repo = lanelib.resolve(self.main)
         admin = os.listdir(os.path.join(self.common, "worktrees"))
         self.assertEqual(len(admin), 1)
@@ -285,7 +286,8 @@ class InRepo(_fixture.LanesRepo):
 
         wt_fd = lanelib.common_fd(repo, "worktrees")
         try:
-            with without(os, "O_PATH"), mock.patch.object(os, "open", spy):
+            with mock.patch.object(lanelib, "O_WALK", os.O_RDONLY), \
+                    mock.patch.object(os, "open", spy):
                 LANE.remove_worktree(repo, "api", self.path, wt_fd)
         finally:
             os.close(wt_fd)

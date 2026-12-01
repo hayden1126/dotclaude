@@ -591,6 +591,12 @@ def walk_record(src: str, rel: str = ""):
             yield path, sub, "file"
 
 
+# How a dir is opened only to reach what is under it (openat, mkdirat, fstatat by its fd):
+# O_PATH on Linux, O_SEARCH on macOS (which has no O_PATH; checked there on an execute-only
+# dir), so an execute-only dir on the way still opens. O_RDONLY only where neither exists.
+O_WALK = getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY))
+
+
 def open_dir(root: str | int, rel: str, create: bool = False) -> int:
     """fd of the dir root/rel, opening each name below root by fd with O_NOFOLLOW: a symlink
     anywhere on the way, even one swapped in mid-walk, fails the open (ELOOP or ENOTDIR)
@@ -599,10 +605,9 @@ def open_dir(root: str | int, rel: str, create: bool = False) -> int:
     names = [d for d in rel.split("/") if d]
     if any(d in (".", "..") for d in names):  # O_NOFOLLOW stops links, never `..`
         raise OSError(errno.EINVAL, f"{rel!r} has a '.' or '..' in it")
-    # O_PATH on the way down (an execute-only dir above a lane still opens), O_RDONLY at the end,
-    # where callers list or read. Known limit: macOS has no O_PATH, so there the walk opens each
-    # dir O_RDONLY and an execute-only dir on the way fails with EACCES.
-    way = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY
+    # O_WALK on the way down (an execute-only dir above a lane still opens), O_RDONLY at the end,
+    # where callers list or read.
+    way = O_WALK | os.O_DIRECTORY
     fd = (os.open(root, way if names else os.O_RDONLY | os.O_DIRECTORY) if isinstance(root, str)
           else os.dup(root) if not names else os.open(".", way, dir_fd=root))
     try:
