@@ -38,9 +38,10 @@ among the roots with no Edit deny rule: paste the rules it prints into `settings
 rerun `setup.sh`. The status line's ccstatusline installs through bun (`brew install
 oven-sh/bun/bun`), the Codex plugin's session hook and `npx`-started MCP servers need `brew install
 node`, and `setup-tmux.sh` also needs `brew install tmux flock`.
-Two macOS limits: the sandbox denies writes to any `.vscode` directory at any depth and no setting
-lifts it, so run a package install that unpacks one (some npm packages) in your own terminal;
-and lanes, `/pass` and the tmux scripts don't work there yet (they read `/proc`).
+One macOS limit: the sandbox denies writes to any `.vscode` directory at any depth and no setting
+lifts it, so run a package install that unpacks one (some npm packages) in your own terminal.
+Lanes, `/pass` and the tmux scripts read processes through libproc there instead of `/proc`, and
+where it can't answer they refuse rather than guess (`lane done` then removes nothing).
 
 `setup.sh` is idempotent. Existing real files in `~/.claude/` are backed up to
 `~/.claude/backups/pre-dotclaude-<timestamp>/`, then replaced with symlinks back to this repo,
