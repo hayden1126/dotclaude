@@ -267,6 +267,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     checkout. Same report: while a lane holds the install, `~/.local/bin/lane` resolves into
     that lane and the excluded-command guard refuses `lane` in every other repo until the
     lead's reinstall (expected; one more reason to keep install holds short).
+    **Picked 2026-12-01 (Hayden, in another repo's lead's window): C**, the strict check only in
+    repos that install from their checkout, exactly as strict there; elsewhere skip it after a
+    merge or warn. Rejected: A (an ignored file in a linked skill dir would pass), B (a name list
+    goes stale). New path from that repo's #284: an empty, unignored `.claude/worktrees` left by
+    Claude Code's agent-worktree cleanup. The lead's condition: decide "installs from its
+    checkout" by detection, not by repo name, and fail strict when unsure. Today only dotclaude
+    among lane repos does, but two non-lane repos link skills into `~/.claude/skills` from their
+    checkouts and could adopt lanes.
   - **`lane lock --wait` is not first come, first served** (capella-studio session af16c38c,
     2026-11-09; confirmed in the code): `take_lock` polls `flock(LOCK_NB)` every 50 ms, and a new
     `lane lock` tries at once, so a fresh caller can beat a waiter that queued an hour earlier. Seen:
