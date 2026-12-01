@@ -2020,6 +2020,28 @@ def read_head(path: str, limit: int) -> bytes | None:
         os.close(fd)
 
 
+# The dir in a lane that holds `lane next`'s second checkout: tree/ (the files) and git/ (its own
+# HEAD and index, naming the shared common dir in a commondir file, as `lane trial`'s trees do),
+# hidden from the lane's git status by its own .gitignore of `*`.
+NEXT_DIR = ".lane-next"
+
+
+def next_branch(lane_path: str) -> str | None:
+    """The branch `lane next`'s checkout in the lane at lane_path has checked out: '' when the
+    lane has none (no NEXT_DIR), None when NEXT_DIR is there but names no valid branch (a link
+    on the way, or a detached or unreadable HEAD). The lane writes it: read bounded, never
+    through a link."""
+    top = os.path.join(lane_path, NEXT_DIR)
+    if not os.path.lexists(top):
+        return ""
+    if os.path.islink(top) or os.path.islink(os.path.join(top, "git")):
+        return None
+    ref = (read_head(os.path.join(top, "git", "HEAD"), 4096) or b"").decode(
+        errors="replace").strip()
+    name = ref.removeprefix("ref: refs/heads/")
+    return name if name != ref and valid_branch(name) else None
+
+
 SESSION_MAX = 1 << 20  # bytes of a session file
 REREAD_WAIT = 0.1  # seconds before an unread session file is read again: a torn rewrite
 

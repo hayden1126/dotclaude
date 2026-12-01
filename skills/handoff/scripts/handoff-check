@@ -161,6 +161,37 @@ def named(path: str, text: str) -> bool:
                for f in forms)
 
 
+def next_gaps(repo: lanelib.Repo, text: str) -> list[str]:
+    """The gaps a `lane next` checkout in the lane leaves (lanelib.NEXT_DIR): uncommitted work in
+    it (the next session adopts its branch, never its files, and `lane done` deletes it), or a
+    record that doesn't name its branch (the next session wouldn't know to adopt it). Its status
+    runs as leftovers' does, and only when repo_filter passes: `lane done` and `lane park` run
+    this sandbox-off, and the tree's git dir is the lane's to write, as its own admin dir is."""
+    top = os.path.join(repo.toplevel, lanelib.NEXT_DIR)
+    branch = lanelib.next_branch(repo.toplevel)
+    if branch == "":
+        return []
+    tree = os.path.join(top, "tree")
+    if branch is None or os.path.islink(tree) or not os.path.isdir(tree):
+        return [f"{lanelib.NEXT_DIR} names no branch, or its tree is a link or missing: adopt "
+                "or drop it (`lane next adopt`, `lane next drop`), or remove it by hand"]
+    gaps = []
+    if repo_filter(repo) is None:
+        p = git(["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain",
+                 "--untracked-files=all", "--ignore-submodules=dirty"], tree)
+        dirty = [line[3:].split(" -> ")[-1].strip('"') for line in p.stdout.splitlines()]
+        if p.returncode != 0:
+            gaps.append(f"git status failed in {lanelib.NEXT_DIR}/tree: {p.stderr.strip()}")
+        elif dirty:
+            gaps.append(f"uncommitted in {lanelib.NEXT_DIR}/tree: {', '.join(dirty)}: commit "
+                        "them there (the next session adopts the branch, not the files)")
+    if not named(branch, text):
+        gaps.append(f"the record doesn't name branch {branch}, which {lanelib.NEXT_DIR} holds: "
+                    "say in State or Next that the next item is built there, so the next "
+                    "session adopts it (`lane next adopt`)")
+    return gaps
+
+
 def head_carries(repo: lanelib.Repo, path: str) -> bool:
     """Whether HEAD's commit changes the file (the handoff commit carried the status file)."""
     rel = os.path.relpath(path, repo.toplevel)
@@ -295,6 +326,7 @@ def check(cwd: str, closing: bool = False,
                    if not re.search(re.escape(c) + r"(?![\w-])", text)]
         if missing:
             fails.append(f"claims not named in the record: {', '.join(missing)}")
+        fails += next_gaps(repo, text)
         label, n = unpushed(repo, lane)
         if n and not re.search(r"unpushed|not pushed", text, re.I):
             warns.append(f"{label} has {n} unpushed commit(s): note it in the record (pushing "
