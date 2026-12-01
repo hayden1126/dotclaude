@@ -364,8 +364,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     Mac by git only; per-machine files (the overlay, `.env.local`, hq's gitignored files, Claude
     memory) never sync.
     Next after PR 2 (Hayden, 2026-12-01): move other repos' leads and lanes to the Mac (48 GB), to
-    take load off this PC's locks, RAM and CPU. A repo moves whole (its lead and every lane): lane
-    state, the install hold and machine locks are per machine, so no repo runs lanes on both. Per
+    take load off this PC's locks, RAM and CPU. The lead's proposal, put to Hayden 2026-12-01, not
+    yet his pick: a repo moves whole (its lead and every lane), since lane state, claims, the
+    trial's view of live lanes and machine locks are per machine; for dotclaude, Mac lanes only as
+    this lead assigns them, after macos-port PR 2 installs there. Per
     repo, a cutover: its lanes merged or pushed, its lead branch pushed, its memory copied once to
     the Mac's project dir, its toolchain installed (node and npm are not on the Mac yet). Then the
     cross-repo slot brokering through this lead ends for that repo. Open: the Mac's dotclaude
