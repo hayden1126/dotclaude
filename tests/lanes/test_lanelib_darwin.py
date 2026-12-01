@@ -179,6 +179,35 @@ class Dispatch(Darwin):
                          ["/Users/u/.local/bin/claude", "--model", "opus"])
         self.assertIsNone(lanelib.proc_cmdline(ZOMBIE))
 
+    def test_a_hidden_environment_is_told_from_a_gone_pid(self):
+        # macOS withholds the environment (and so procargs) of Apple's own binaries.
+        self.pm.procs[ZOMBIE] = ("sleep", "S") + self.pm.procs[ZOMBIE][2:]  # runs, unreadable
+        self.assertIsNone(lanelib.proc_env(ZOMBIE, "LANE_SERVE"))  # as for a gone pid
+        self.assertTrue(lanelib.env_hidden(ZOMBIE))
+        self.assertFalse(lanelib.env_hidden(SERVER))  # its environment reads
+        self.assertFalse(lanelib.env_hidden(ZSH))  # an empty one reads too
+        self.assertFalse(lanelib.env_hidden(999))  # gone
+        self.pm.procs[ZOMBIE] = ("sleep", "Z") + self.pm.procs[ZOMBIE][2:]
+        self.assertFalse(lanelib.env_hidden(ZOMBIE))  # exited
+        # One that exits, or whose pid is reused, during the procargs read is no hidden one.
+        row = ("sleep", "S") + self.pm.procs[ZOMBIE][2:]
+        for after in (None, row[:3] + (START + 1,) + row[4:], ("sleep", "Z") + row[2:]):
+            with self.subTest(after=after and after[1:4]):
+                self.pm.procs[ZOMBIE] = row
+                real = self.pm.procargs
+
+                def procargs(pid, after=after):
+                    got = real(pid)
+                    if after is None:
+                        del self.pm.procs[ZOMBIE]
+                    else:
+                        self.pm.procs[ZOMBIE] = after
+                    return got
+                with mock.patch.object(self.pm, "procargs", procargs, create=True):
+                    self.assertFalse(lanelib.env_hidden(ZOMBIE))
+        with mock.patch.object(lanelib, "DARWIN", False):  # Linux reads every one
+            self.assertFalse(lanelib.env_hidden(os.getpid()))
+
     def test_scan(self):
         procs = lanelib.scan()
         self.assertEqual(set(procs), set(self.pm.procs))
@@ -299,7 +328,7 @@ class Unavailable(Darwin):
                          (lanelib.proc_cwd, (SERVER,)), (lanelib.proc_cwd_inside, (SERVER, ROOT)),
                          (lanelib.proc_env_sid, (SERVER,)), (lanelib.proc_env, (SERVER, "X")),
                          (lanelib.proc_cmdline, (SERVER,)), (lanelib.proc_tmux, (SERVER,)),
-                         (lanelib.ancestry, (HOLDER,)), (lanelib.scan, ()),
+                         (lanelib.env_hidden, (SERVER,)), (lanelib.ancestry, (HOLDER,)), (lanelib.scan, ()),
                          (lanelib.listeners, (5191,)), (lanelib.socket_pids, ({SOCK},)),
                          (lanelib.session_state, ({"pid": SERVER, "procStart": CTIME},))):
             with self.subTest(fn=fn.__name__):

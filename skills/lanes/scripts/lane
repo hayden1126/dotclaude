@@ -3884,6 +3884,31 @@ def end_serve(token: str, root: str, sid: int | None = None, send=None) -> tuple
     return [f"{p.pid} {p.comm}" for p in ours], named(outside)
 
 
+def hidden_left(rec: dict) -> list[lanelib.Proc]:
+    """macOS: what still runs in the session of rec's serve (the session's id is its leader's
+    pid, which rec holds; a member starts no earlier than the leader) with an environment the
+    kernel hides (lanelib.env_hidden: /bin/sh, /bin/sleep), so no token can prove it the
+    serve's. Once serve has returned, a session id is no proof for a signal (served_by), so
+    these are named, never signalled. [] on Linux, where every same-user environment reads,
+    and for a record from an earlier boot. CantTell when procmac can't tell."""
+    if not lanelib.DARWIN or not lanelib.this_boot(rec):
+        return []
+    me, out = os.getpid(), []
+    for p in lanelib.scan(full=False).values():
+        if p.state in lanelib.EXITED or p.start < rec["start"] or p.pid == me \
+                or session_of(p.pid) != rec["pid"] or not lanelib.env_hidden(p.pid):
+            continue
+        out.append(p._replace(cwd=lanelib.proc_cwd(p.pid)))
+    return out
+
+
+def hidden_note(port: int, procs: list[lanelib.Proc]) -> str:
+    """The warning naming what hidden_left found for port's serve."""
+    return (f"port {port}: left running in the serve's session, never signalled, since macOS "
+            f"hides their environment and with it the serve's token: {named(procs)}. End them "
+            "yourself if they are the serve's")
+
+
 def kill_session(sid: int) -> None:
     """SIGKILL the process group serve started its server in (start_new_session, so the group's
     id is sid), for when its processes can't be read to end them one by one (macOS, CantTell).
@@ -4370,7 +4395,9 @@ def closing_refusal(lane: dict) -> None:
 def serve_stop(repo: Repo, lane: dict, top: str, port: int) -> int:
     """End what a serve of this lane started on port, proved by the record serve wrote in the
     state dir (no lane's sandboxed Bash can write it): the processes carrying its token in the
-    lane's dir. One outside the lane is named, never signalled (it may be a shared daemon)."""
+    lane's dir. One outside the lane is named, never signalled (it may be a shared daemon), and
+    so on macOS is one left in the serve's session whose environment is hidden (hidden_left).
+    Both only warn, exit 0 and drop the record: nothing a rerun could prove has been left."""
     rec = lanelib.load_served(repo, lane["id"], port)
     if rec is None:
         holders = port_holders(port, repo.lanes(shared=True))
@@ -4387,10 +4414,13 @@ def serve_stop(repo: Repo, lane: dict, top: str, port: int) -> int:
     else:
         out = named(outside)
         say(f"port {port}: the server lane serve started (pid {rec['pid']}) is already gone")
+    hidden = hidden_left(rec)  # read before the record goes, like what it names
     remove_served(repo, lane["id"], port, rec["token"])
     if out:
         warn(f"port {port}: left running outside the lane, never signalled (one may be a shared "
              f"daemon, working for other lanes too): {out}")
+    if hidden:
+        warn(hidden_note(port, hidden))
     return 0
 
 
@@ -6686,9 +6716,15 @@ def close_lane(args) -> None:
         warn(f"lane {args.id}'s verification marker is kept in ~/{VERIFIED_REL}/{NEW_MARKS} "
              f"({e.strerror or e}): harmless, since `lane new` removes it before it makes "
              f"another lane {args.id}")
+    # macOS: what a serve left in its session with a hidden environment, named, never signalled.
+    # One in the lane's dir refused the close above ("its environment can't be read"), so these
+    # run elsewhere: nothing a rerun could prove, so the close stands (exit 0) with the warning.
+    for rec in lanelib.served_records(repo, args.id) if lanelib.DARWIN else []:
+        if hidden := hidden_left(rec):
+            warn(hidden_note(rec["port"], hidden))
     # A serve started after the last look (a lane with nothing running is never marked
     # closing) keeps its record: one is removed only while nothing carrying its token runs.
-    if live := [f"port {rec['port']}: {named(sum(served_live(rec, path), []))}"
+    if live :=[f"port {rec['port']}: {named(sum(served_live(rec, path), []))}"
                 for rec in lanelib.served_records(repo, args.id) if any(served_live(rec, path))]:
         warn(f"lane {args.id}'s serve records are kept at {repo.served_dir(args.id)}, since "
              f"what they name still runs: {'; '.join(live)}")
