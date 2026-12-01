@@ -889,8 +889,13 @@ need nothing extra.
   docs/delegation.md "The excluded-command guard" has the checks and what they don't cover.
 - **PreToolUse(`Bash`): `gh-publish-check.sh`** (in this repo), for a `gh pr` or `gh issue`
   call that publishes text (create, edit, comment, review, merge, close) and any `gh api` call.
-  It denies a file such a call reads (`--body-file`, `pr create -T`, api `--input` or
-  `-F key=@path`) that lies under a sandbox denyRead path or isn't a regular file, and any title,
+  A file such a call reads (`--body-file`, `--recover`, `pr create -T`, api `--input` or
+  `-F key=@path`) passes only when its resolved path sits in the project checkout or the
+  sandbox's temp dir (`/tmp/claude-<uid>/`, which holds `$TMPDIR` and the scratchpad), off every
+  denyRead path, and is a regular file (Hayden, 2026-12-01: a body file elsewhere, such as private
+  notes in `~/scratch`, would publish unasked). Write the path out: one built from a variable
+  (`"$TMPDIR/b.md"`) is refused, since excluded commands run with another `$TMPDIR`. Stdin (`-`)
+  is read only from a heredoc on the gh call itself. It also denies any title,
   body, comment, field or file text that matches a private denylist. The lists come from a fixed
   index file under the passwd entry's home, `~/.config/dotclaude/gh-denylists`, one list path per
   line, so this public repo names no list and no word. No index file: the word check is off and
