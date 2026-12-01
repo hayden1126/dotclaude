@@ -109,6 +109,17 @@ on the remote branch nor an open PR's head, a failing plain handoff-check, the b
 handoff?, a lock the lane holds, the install hold, a busy session or one waiting on Hayden,
 or anything in the lane nothing proves its own.
 """
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+
 import argparse
 import contextlib
 import datetime
@@ -3788,10 +3799,7 @@ def holder_text(pids: set[int], lanes: list[dict]) -> str:
     out = []
     for pid in sorted(pids):
         comm = (lanelib.proc_stat(pid) or ("?",))[0]
-        try:
-            cwd = os.readlink(f"{lanelib.PROC}/{pid}/cwd")
-        except OSError:
-            cwd = None
+        cwd = lanelib.proc_cwd(pid)  # None when gone or unreadable; CantTell on macOS
         # Every lane whose path holds the cwd (the kernel's, compared as read). Real lanes never
         # nest, so more than one means a lane.json was rewritten (sandbox-writable): above
         # another lane, inside it or onto it. Then none is picked; all are named, deepest real
@@ -4157,6 +4165,13 @@ def cmd_serve(args) -> int:
     top = usable_path(repo, lane)
     if args.stop is not None:  # in a closing lane too: `done` may say to drop a record with it
         return serve_stop(repo, lane, top, args.stop)
+    # exited() holds the leader unreaped through waitid's WNOWAIT, which macOS Python has only
+    # from 3.13. Never waitpid instead: it reaps the leader, whose freed pid (the session's id)
+    # could be reused while serve still signals that session.
+    if not hasattr(os, "waitid"):
+        raise LaneError(f"lane serve needs os.waitid, which this python ({sys.executable} "
+                        f"{sys.version.split()[0]}) lacks: run lane under Homebrew's python "
+                        "3.13 or newer (brew install python). Nothing was started")
     closing_refusal(lane)
     if not args.command:
         raise LaneError("name the command after --: lane serve [--port N] [--ready RE] -- <cmd...>")
@@ -4908,8 +4923,11 @@ def remove_worktree(repo: Repo, lane_id: str, path: str, wt_fd: int) -> None:
                         "removed nothing: `git worktree list` shows what git has")
     # removable checked the lock where the tree exists; git refuses a locked one that is gone
     # too (a drive not mounted, say), and prune keeps it.
+    # O_PATH where there is one, as lanelib.open_dir opens. Known limit: macOS has no O_PATH, so
+    # there the admin dir opens O_RDONLY, and one without read permission refuses the removal.
     try:
-        afd = os.open(own[0], os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=wt_fd)
+        afd = os.open(own[0], getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW,
+                      dir_fd=wt_fd)
     except OSError as e:
         raise LaneError(f"lane {lane_id}'s registration can't be opened ({e.strerror or e}), so "
                         "nothing was removed")
@@ -5425,7 +5443,7 @@ def survey(lane_id: str,
         if pid in hits:
             continue
         named = by_pid.get(pid, [])
-        match = [s for s in named if lanelib.proc_start_of(s) == p.start]
+        match = [s for s in named if lanelib.start_matches(lanelib.proc_start_of(s), p.start)]
         if not match:
             if named:  # a stale file: that pid ran another process when it was written
                 notes[pid] = "a stale session file names its pid"
@@ -5642,19 +5660,23 @@ def closing_check(lane_id: str, path: str, abandon: bool = False) -> None:
 def signal_proc(p: lanelib.Proc, sig: int) -> bool:
     """Send sig to p only while its pid still names that process: through a pidfd, whose start
     time is checked once the pidfd pins the process, so a pid reused since the scan is never
-    hit. Where a seccomp filter refuses pidfds (ENOSYS, EPERM), the start time is checked just
-    before a plain kill. False when p is gone or can't be signalled: whatever survives, the
-    final look in end_lane refuses."""
+    hit. Where a seccomp filter refuses pidfds (ENOSYS, EPERM), or there are none (macOS), the
+    start time is checked just before a plain kill. False when p is gone or can't be signalled,
+    or its start can't be read (lanelib.CantTell, with a warning): whatever survives, the final
+    look in end_lane refuses.
+
+    Known limit: without a pidfd (macOS), a pid reused between that check and the kill is hit."""
     filtered = (errno.ENOSYS, errno.EPERM)
-    try:
-        fd = os.pidfd_open(p.pid)
-    except ProcessLookupError:
-        return False
-    except OSError as e:
-        if e.errno not in filtered:
-            warn(shown(f"can't signal {p.pid} {p.comm}: {e.strerror}"))
+    fd = None
+    if hasattr(os, "pidfd_open"):
+        try:
+            fd = os.pidfd_open(p.pid)
+        except ProcessLookupError:
             return False
-        fd = None
+        except OSError as e:
+            if e.errno not in filtered:
+                warn(shown(f"can't signal {p.pid} {p.comm}: {e.strerror}"))
+                return False
     try:
         if fd is not None:
             if lanelib.proc_start(p.pid) != p.start:
@@ -5669,6 +5691,9 @@ def signal_proc(p: lanelib.Proc, sig: int) -> bool:
             return False
         os.kill(p.pid, sig)
         return True
+    except lanelib.CantTell as e:  # never a kill on a start that couldn't be read
+        warn(shown(f"didn't signal {p.pid} {p.comm}: its start can't be read ({e})"))
+        return False
     except ProcessLookupError:
         return False
     except OSError as e:
@@ -6208,11 +6233,14 @@ def lead_claim(repo: Repo) -> tuple[dict, dict]:
 def take_lead() -> None:
     """After a lead act (LEAD_ACTS) succeeds: record its session as the lead, or do nothing.
     The act is done either way, so nothing here fails it: from a lane, sandboxed, with no
-    session above, or on any error, the lead stays where it was."""
+    session above, or on any error, the lead stays where it was. Only a macOS process read that
+    can't tell (lanelib.CantTell) says so, in one line."""
     try:
         repo = lanelib.resolve(os.getcwd())
         if repo is not None and repo.has_lanes:
             lanelib.write_lead(repo, lead_claim(repo)[1])
+    except lanelib.CantTell as e:
+        warn(f"the lead stays where it was: this Mac's processes can't be read ({e})")
     # Every Exception, not only LaneError and OSError: the act already succeeded and printed,
     # and the record is a best effort, so a crash here (a RecursionError from a session file
     # nested past json's limit, say) must not turn its exit code into a traceback's.
@@ -6849,7 +6877,7 @@ def mid_turn(lane_id: str, hits: dict[int, Hit], files: list[dict], verb: str) -
     for h in sorted(hits.values(), key=lambda h: h.proc.pid):
         if h.kind == SESSION:
             s = next((f for f in files if f.get("pid") == h.proc.pid
-                      and lanelib.proc_start_of(f) == h.proc.start), {})
+                      and lanelib.start_matches(lanelib.proc_start_of(f), h.proc.start)), {})
             sessions.append(dict(s, sessionId=h.sid))
     status_gate(lane_id, sessions, verb)
 
@@ -8475,6 +8503,10 @@ def main(argv=None) -> int:
         return 1
     except OSError as e:  # shutil.Error included: a clean message, never a traceback
         warn(f"{type(e).__name__}: {e}")
+        return 1
+    except lanelib.CantTell as e:  # macOS: no answer is read as gone, none or free; a refusal
+        warn(f"can't read this Mac's processes ({e}), so lane stopped there: nothing it "
+             "couldn't read was signalled or removed")
         return 1
     # The one place a lead act takes the lead: only once it succeeded, so a refused or failed
     # act never moves it. `open --print` only prints.
