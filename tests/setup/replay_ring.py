@@ -236,6 +236,8 @@ def main():
     ap.add_argument("--synthetic-only", action="store_true",
                     help="only SYNTHETIC, with this checkout's prompt (one call per case)")
     ap.add_argument("--ring-only", action="store_true", help="the full replay without SYNTHETIC")
+    ap.add_argument("--old", action="store_true",
+                    help="with --synthetic-only: use --against's prompt instead")
     ap.add_argument("--config", default=os.path.expanduser("~/.claude"))
     ap.add_argument("--out", default=os.path.expanduser("~/scratch/wait-glyph"))
     args = ap.parse_args()
@@ -244,9 +246,11 @@ def main():
           f" {args.against}'s")
 
     if args.synthetic_only:
+        system = old_system if args.old else None
         with ThreadPoolExecutor(4) as ex:
-            got = list(ex.map(lambda s: classify(s[0], None), SYNTHETIC))
-        print(f"SYNTHETIC ({len(SYNTHETIC)} labelled): this checkout gets "
+            got = list(ex.map(lambda s: classify(s[0], None, system), SYNTHETIC))
+        who = f"{args.against}'s prompt" if args.old else "this checkout"
+        print(f"SYNTHETIC ({len(SYNTHETIC)} labelled): {who} gets "
               f"{sum(g[0] != s[1] for g, s in zip(got, SYNTHETIC))} wrong")
         for s, g in zip(SYNTHETIC, got):
             if g[0] != s[1]:
