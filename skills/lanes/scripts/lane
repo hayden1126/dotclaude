@@ -3273,8 +3273,8 @@ class LockQueue:
 
     @contextlib.contextmanager
     def mutex(self):
-        fd = os.open(".mutex", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o644,
-                     dir_fd=self.dfd)
+        fd = lanelib.create_at(".mutex", os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW, 0o644,
+                               self.dfd)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             yield
@@ -7358,8 +7358,8 @@ def store_guard(name: str, who: str = "lane sync-main", wait: float = 0.0):
         StoreDir(home, dfd, name).own_store()
         # O_NONBLOCK: a FIFO there (planted while the rules were off) refuses, never waits
         try:
-            fd = os.open(".lock", os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
-                         | os.O_NONBLOCK | os.O_CLOEXEC, 0o600, dir_fd=dfd)
+            fd = lanelib.create_at(".lock", os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW
+                                   | os.O_NONBLOCK | os.O_CLOEXEC, 0o600, dfd)
         except OSError as e:
             raise LaneError(f"{verified}/.lock can't be opened ({e.strerror or e}): nothing was "
                             "written. Find out who made it")
@@ -7709,8 +7709,8 @@ def mark_window(top: int) -> None:
     with contextlib.suppress(FileNotFoundError):
         if not stat.S_ISREG(os.stat(WINDOW_FLAG, dir_fd=top, follow_symlinks=False).st_mode):
             remove_entry(top, WINDOW_FLAG)
-    os.close(os.open(WINDOW_FLAG, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
-                     | os.O_CLOEXEC, 0o600, dir_fd=top))
+    os.close(lanelib.create_at(WINDOW_FLAG, os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                               | os.O_CLOEXEC, 0o600, top))
 
 
 def demote_marks(home: str) -> list[str]:
@@ -7831,8 +7831,8 @@ def finishing(parent: int, repo: Repo, lane_id: str, left: str) -> int:
     try:
         fd = marks_fd(parent, create=True)
         try:
-            held = os.open(lock_name(repo, lane_id), os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW
-                           | os.O_NONBLOCK | os.O_CLOEXEC, 0o600, dir_fd=fd)
+            held = lanelib.create_at(lock_name(repo, lane_id), os.O_RDONLY | os.O_NOFOLLOW
+                                     | os.O_NONBLOCK | os.O_CLOEXEC, 0o600, fd)
         finally:
             os.close(fd)
     except OSError as e:

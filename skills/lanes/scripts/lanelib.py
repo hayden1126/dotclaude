@@ -597,6 +597,24 @@ def walk_record(src: str, rel: str = ""):
 O_WALK = getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY))
 
 
+CREATE_TRIES = 3  # opens of a name under a dir fd that create_at makes, on ENOENT
+
+
+def create_at(name: str, flags: int, mode: int, dir_fd: int) -> int:
+    """os.open(name, flags | O_CREAT, mode, dir_fd=dir_fd), without O_EXCL: open name, making it
+    when missing. macOS's openat fails such an open with ENOENT for the loser of a race to make
+    the name (on a Mac, 2026-12-01: the loser of each of 300 two-process races; an open by path
+    never did), so two lane commands making one lock file at once lost one of them. The name
+    exists by the retry, which opens it. An ENOENT every try (the dir itself gone) raises."""
+    for attempt in range(CREATE_TRIES):
+        try:
+            return os.open(name, flags | os.O_CREAT, mode, dir_fd=dir_fd)
+        except FileNotFoundError:
+            if attempt == CREATE_TRIES - 1:
+                raise
+    raise AssertionError("unreachable")
+
+
 def open_dir(root: str | int, rel: str, create: bool = False) -> int:
     """fd of the dir root/rel, opening each name below root by fd with O_NOFOLLOW: a symlink
     anywhere on the way, even one swapped in mid-walk, fails the open (ELOOP or ENOTDIR)
@@ -1088,8 +1106,8 @@ def lock(repo: Repo, timeout: float | None = None):
     # make a file wherever it points.
     lanes = common_fd(repo, LANES, create=True)
     try:  # O_NONBLOCK: a FIFO planted there refuses (ENXIO) instead of hanging every command
-        fd = os.open(".lock", os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
-                     | os.O_NONBLOCK, 0o644, dir_fd=lanes)
+        fd = create_at(".lock", os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644,
+                       lanes)
     finally:
         os.close(lanes)
     with os.fdopen(fd, "a") as f:

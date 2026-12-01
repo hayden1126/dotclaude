@@ -1511,6 +1511,9 @@ the lead record and `lane lock`'s held entries store procmac's live start in mic
   is hit.
 - No `O_PATH`: dirs that lanes only walk through open `O_SEARCH` there (`lanelib.O_WALK`),
   which also passes an execute-only dir.
+- macOS's `openat` with `O_CREAT` and no `O_EXCL` fails with ENOENT for the loser of a race to
+  make the name, so two lane commands making one lock file at once lost one. Every such open
+  goes through `lanelib.create_at`, which retries: the name exists by then.
 - `os.waitid` exists only from Python 3.13, and `lane serve` refuses without it. `lane` re-runs
   itself under Homebrew's python, which is newer.
 - Claude's process name on macOS is its version string (`2.1.332`), so a session is known by its
