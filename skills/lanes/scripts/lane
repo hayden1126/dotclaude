@@ -8490,17 +8490,39 @@ def next_drop(repo: Repo, lane: dict) -> None:
         "deletes it)")
 
 
+def synced_at(repo: Repo, head: str) -> float | None:
+    """The commit time of the first commit on the main checkout's first-parent line that holds
+    head (holds_merge): the lead's sync-main of the merge. None when HEAD doesn't hold it. Later
+    commits there (the lead's backlog line, after its reinstall) don't move it."""
+    main_head = next_git(repo, ["rev-parse", "--verify", "HEAD"], repo.main).stdout.strip()
+    if not holds_merge(repo, main_head, head, repo.main):
+        return None
+    fork = next_git(repo, ["merge-base", main_head, head], repo.main, ok=(0, 1)).stdout.strip()
+    line = next_git(repo, ["rev-list", "--first-parent", "--format=%H %ct", "--no-commit-header",
+                           main_head, *([f"^{fork}"] if fork else [])], repo.main).stdout.split()
+    first = main_head
+    for sha, _ in zip(line[0::2], line[1::2]):  # newest first: stop at the first that doesn't
+        if not holds_merge(repo, sha, head, repo.main):
+            break
+        first = sha
+    return float(next_git(repo, ["show", "-s", "--format=%ct", first], repo.main).stdout.strip())
+
+
 def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
     """Why a pass now would start on old files, or None: an installed link still points into the
-    lane (install_state's holders, the board's `install: held by` line), or links read the main
-    checkout and its HEAD doesn't hold head, the queued PR's (the lead's sync-main moves it)."""
+    lane (install_state's holders, the board's `install: held by` line); or links read the main
+    checkout, and either its HEAD doesn't hold head (the queued PR's; the lead's sync-main brings
+    it) or setup.sh last installed from it before that sync (the lead's reinstall follows)."""
     state = install_state()
     if any(h["root"] == os.path.realpath(repo.toplevel) for h in state.holders(repo.main)):
         return f"lane {lane['id']} still holds the install"
     if state.links_into(repo.main):
-        main_head = next_git(repo, ["rev-parse", "--verify", "HEAD"], repo.main).stdout.strip()
-        if not holds_merge(repo, main_head, head):
+        synced = synced_at(repo, head)
+        if synced is None:
             return f"the main checkout doesn't hold lane {lane['id']}'s merge yet"
+        installed = state.installed_at(repo.main)
+        if installed is None or installed < synced - MERGE_SLACK:
+            return f"the lead's reinstall from main hasn't run since lane {lane['id']}'s merge"
     return None
 
 
@@ -8702,7 +8724,9 @@ def parser() -> argparse.ArgumentParser:
                         "lines main changed since; gh shows it MERGED)")
     verbs.add_parser("drop", help="remove a clean .lane-next, keeping its branch")
     q = verbs.add_parser("wait-release", help="wait until no installed link points into the "
-                                              "lane; exit 1 at the timeout")
+                                              "lane and, where links read the main checkout, "
+                                              "it holds the lane's merge, installed since; exit "
+                                              "1 at the timeout")
     q.add_argument("--every", type=float, default=NEXT_EVERY, metavar="SECS",
                    help=f"seconds between looks (default {NEXT_EVERY:g})")
     q.add_argument("--timeout", type=float, default=NEXT_TIMEOUT, metavar="SECS",

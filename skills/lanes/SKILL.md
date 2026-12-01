@@ -248,8 +248,10 @@ an unregistered worktree: `lane whoami` tells you which.
    (dotclaude), that checkout holds the merge: the lead's sync-main and reinstall have run, so
    the fresh session starts on the merged files. Where nothing installs from a checkout it
    exits at once. At exit 1 (its timeout, under 2 hours) the lane tells the lead what it still
-   waits on and starts the wait again. In a repo that deploys, it also waits for the deploy
-   check to pass. Its after-merge handoff writes the
+   waits on and starts the wait once more. After a second timeout, or when `lane addr lead`
+   refuses (no lead runs the chain), it tells Hayden once what the pass waits on, puts that in
+   its Asks for Hayden, and stops. In a repo that deploys, it also waits for the deploy check
+   to pass. Its after-merge handoff writes the
    approval marker on the planned item when Hayden approved it in this session (the handoff
    skill, step 6), so the fresh session resumes in default mode: it runs `lane next adopt`
    (which switches the lane to `<b>`, merges the base into it and removes `.lane-next`; fetch

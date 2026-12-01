@@ -186,10 +186,17 @@ def next_gaps(repo: lanelib.Repo, text: str) -> list[str]:
     env = {"GIT_DIR": os.path.join(top, "git"), "GIT_COMMON_DIR": repo.common_dir,
            "GIT_WORK_TREE": tree, "GIT_OPTIONAL_LOCKS": "0"}
     # A worktree config would come from the git dir the lane writes: refuse rather than read it.
-    per_tree = git(["config", "--get", "--bool", "extensions.worktreeConfig"], tree, env=env)
-    if per_tree.stdout.strip() == "true":
+    # Whether git reads one is the shared config's call alone, so the extension is read from that
+    # file, never the merged config, where a config.worktree's own `worktreeConfig = false`
+    # would hide it; and a config.worktree there at all refuses too.
+    per_tree = git(["config", "--file", os.path.join(repo.common_dir, "config"), "--get",
+                    "--bool", "extensions.worktreeConfig"], tree, env=env)
+    if per_tree.stdout.strip() != "false" and (
+            per_tree.returncode != 1 or os.path.lexists(os.path.join(top, "git",
+                                                                     "config.worktree"))):
         gaps.append(f"{lanelib.NEXT_DIR}/tree went unchecked: the repo sets "
-                    "extensions.worktreeConfig, so git there would read a config the lane writes")
+                    "extensions.worktreeConfig, or the tree's git dir holds a config.worktree, so "
+                    "git there would read a config the lane writes")
     elif repo_filter(repo) is None:
         p = git(["-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", "status",
                  "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty"], tree,

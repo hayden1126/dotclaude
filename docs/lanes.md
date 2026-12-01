@@ -920,10 +920,15 @@ switches the lane to `<b>`, merges the base into it and removes `.lane-next`.
 **The self-pass.** `lane next wait-release` runs sandboxed (a probe read the install links
 there), as background Bash under its 2-hour cap. It polls until no installed link points into the
 lane (`install-state.py`'s holders, which the board's `install: held by` line reads) and, where
-installed links read the main checkout, that checkout's HEAD holds the queued PR's merge. The
-second condition came from review: a lane holding no install would otherwise pass before the
-lead's sync-main, onto the old files. A look that fails counts as not yet, so a pass never starts
-on old files. "Holds the merge" means an ancestor, or a merge of the lane's HEAD into it that
+installed links read the main checkout, that checkout's HEAD holds the queued PR's merge and
+setup.sh has installed from it since. The last two came from review: a lane holding no install
+would otherwise pass before the lead's sync-main, or between it and the reinstall, onto old files
+(a new hook or skill unlinked, settings.json not merged). setup.sh makes every link anew, so the
+oldest managed link's own mtime (`install-state.py`'s `installed_at`) dates the install; it must
+be no older than the first commit on the main checkout's first-parent line that holds the merge
+(the sync), since the lead commits its backlog line after the reinstall. A look that fails counts
+as not yet. With no lead, nobody runs the chain: after a second timeout, or when no lead answers,
+the lane tells Hayden and stops. "Holds the merge" means an ancestor, or a merge of the lane's HEAD into it that
 changes nothing (a squash or rebase merge); `lane next adopt` uses the same test, and takes
 `--merged` for a squash merge whose lines main has changed since.
 

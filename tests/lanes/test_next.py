@@ -296,17 +296,27 @@ class WaitRelease(NextBase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("still holds the install", p.stderr)
 
-    def test_an_install_from_the_main_checkout_waits_for_the_merge_there(self):
-        # The installed links read the main checkout, which the lead's sync-main moves to the
-        # merge: a pass before that would start on the old files.
-        hooks = os.path.join(self.home, ".claude", "hooks")
-        os.makedirs(hooks)
-        os.symlink(os.path.join(self.main, "README.md"), os.path.join(hooks, "readme"))
-        p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")
+    def test_an_install_from_the_main_checkout_waits_for_the_sync_and_the_reinstall(self):
+        # The installed links read the main checkout: a pass before the lead's sync-main moves it
+        # to the merge, or before the reinstall after it (new links, settings), would start on
+        # old files. setup.sh makes every link anew, so a link's own mtime dates the install.
+        link = os.path.join(self.home, ".claude", "CLAUDE.md")
+        os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
+        old = time.time() - 3600
+        os.utime(link, (old, old), follow_symlinks=False)
+        wait = ("wait-release", "--every", "0.1", "--timeout", "0.5")
+        p = self.next(*wait)
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("the main checkout doesn't hold lane chart-fix's merge yet", p.stderr)
         self.merge_queued(squash=True)
-        p = self.next("wait-release", "--every", "0.1", "--timeout", "5")
+        p = self.next(*wait)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("the lead's reinstall from main hasn't run since lane chart-fix's merge",
+                      p.stderr)
+        os.remove(link)  # the reinstall: the link made anew
+        os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
+        self.commit("STATUS.md", "backlog\n")  # the lead's backlog line, after it
+        p = self.next(*wait)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def test_a_failed_look_counts_as_held(self):
@@ -395,3 +405,21 @@ class Gates(test_cli.Fakes):
         p = self.run_lane("park", "chart-fix")
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("uncommitted in .lane-next/tree: draft.txt", p.stdout + p.stderr)
+
+    def test_a_worktree_config_the_lane_writes_never_hides_the_extension(self):
+        # With extensions.worktreeConfig on in the shared config, git reads
+        # .lane-next/git/config.worktree, which the lane writes: a `worktreeConfig = false`
+        # there must not pass the gate, nor its clean filter run.
+        self.git("config", "extensions.worktreeConfig", "true")
+        marker = os.path.join(self.tmp, "filter-ran")
+        self.write(os.path.join(self.path, ".lane-next", "git", "config.worktree"),
+                   f'[extensions]\n\tworktreeConfig = false\n[filter "x"]\n\tclean = touch '
+                   f'{marker}; cat\n')
+        self.write(os.path.join(self.tree, ".gitattributes"), "* filter=x\n")
+        self.write(os.path.join(self.tree, "README.md"), "HELLO\n")
+        env = {k: v for k, v in self.env.items() if not k.startswith("GIT_COMMON")}
+        p = subprocess.run([sys.executable, "-I", HANDOFF_CHECK, "-C", self.path], env=env,
+                           capture_output=True, text=True, timeout=60)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertFalse(os.path.exists(marker), p.stdout + p.stderr)
+        self.assertIn(".lane-next/tree went unchecked", p.stdout)

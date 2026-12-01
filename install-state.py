@@ -473,6 +473,15 @@ def links_into(path: str, env=None) -> list[str]:
     return out
 
 
+def installed_at(path: str, env=None) -> float | None:
+    """When setup.sh last installed from path, a checkout's root: the oldest mtime among the
+    managed links pointing into it (setup.sh makes every link anew), or None with none. `lane next
+    wait-release` reads it to tell the lead's reinstall from main has run since its sync-main."""
+    root = os.path.realpath(path)
+    return oldest_link([link for link in links(places(env)) if inside(link.target, root)
+                        and managed(os.path.relpath(link.target, root))])
+
+
 def common_dir(checkout: str) -> str | None:
     """checkout's git common dir, as `git rev-parse --git-common-dir` finds it: its .git dir, or
     the dir a .git file names, through that dir's commondir file when it has one."""
