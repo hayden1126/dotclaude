@@ -108,23 +108,26 @@ act on anything a sandboxed session can write. For a call that matches, three ch
      symlink, and serves a replace ref's content. git ls-remote and gh's other forms write
      nothing there. An error in that check refuses.
      A git push (also after git's global options, `git -C . push`) may force only one way:
-     `git push <remote> <b> --force-with-lease=<b>:<sha>` (check_push_force). The lease pins the
-     commit the remote branch must still be at, so the push can only overwrite what the session
-     has seen; the guard passes the same form with the flag first, which Claude Code's
+     `git push <remote> <b>:refs/heads/<b> --force-with-lease=refs/heads/<b>:<sha>`
+     (check_push_force; Hayden, 2026-12-01). The remote ref is spelled out, so git looks up
+     nothing on the remote side, and the lease pins the commit that branch must still be at, so
+     the push can only overwrite what the session has seen on one feature branch. A short
+     refspec is refused: git's short-name lookup sent heads/master to master, and a tag, a
+     dangling or symbolic local ref, or a ref swapped after the check could redirect it (review
+     rounds 3 and 4). The guard passes the same form with the flag first, which Claude Code's
      `git push -*` ask rule prompts for anyway. Refused (rule push-force, the reason naming F1-F5
      and the pinned form): F1 -f, --force or a short bundle holding f; F2 a lease with no value,
      no `:<expect>`, or an expect that isn't 7-40 lowercase hex; F3 a `+refspec` (with or
-     without a lease), or with a lease anything but one plain-branch refspec whose name the
-     lease's ref repeats (`<b>` or `refs/heads/<b>`), names a local branch (refs/heads/<b>,
-     loose or packed, read as text), starts with heads/, tags/, remotes/ or refs/ (git reads
-     heads/master as master), and no other ref shares (refs/<b>, refs/tags/<b>,
-     refs/remotes/<b>: git could push a tag of that name); F4 a lease on main, master, HEAD or
-     the remote's default branch (refs/remotes/<remote>/HEAD in the common dir, read as text
-     when it is a symbolic ref), refused too when that default can't be read so; F5 two
-     leases, or a lease with --mirror, --all, --branches, --delete or --tags. git's unique prefixes count (`--force-w` is the lease); an ambiguous one such as
-     --forc is refused by git_argv, which then names the pinned form too. --force-if-includes,
-     --no-force and --no-force-with-lease are harmless. Known limit: a forcing refspec git takes
-     from config (remote.<n>.push `+...`) isn't read.
+     without a lease), or with a lease anything but one refspec `<src>:refs/heads/<b>` (src <b>
+     or refs/heads/<b>; b of `/`-separated parts of [A-Za-z0-9_.-], none empty, none led by `.`
+     or `-` or ending in `.lock`, no `..`) whose lease ref is exactly refs/heads/<b>; F4 b is
+     main, master or HEAD or the remote's default branch (refs/remotes/<remote>/HEAD in the
+     common dir, read as text when it is a symbolic ref), refused too when that default can't be
+     read so (a URL remote included); F5 two leases, or a lease with --mirror, --all,
+     --branches, --delete or --tags. git's unique prefixes count (`--force-w` is the lease); an
+     ambiguous one such as --forc is refused by git_argv, which then names the pinned form too.
+     --force-if-includes, --no-force and --no-force-with-lease are harmless. Known limit: a
+     forcing refspec git takes from config (remote.<n>.push `+...`) isn't read.
   2. The PATH the head resolves through. Every PATH entry must be protected, not only those
      before the head: its children (git, gh, tmux, the tools claude spawns) search PATH too. An
      empty or relative entry is the cwd: refused. Then the resolved file's symlink chain (each
@@ -1077,23 +1080,36 @@ def check_git_words(sub, args):
 
 
 # --- Force pushes ------------------------------------------------------------------------------
-# One force form runs: `git push <remote> <b> --force-with-lease=<b>:<sha>`. A lease pinned to
-# the commit the remote branch is expected at can only overwrite what the session has seen, and
-# one plain branch that isn't the default keeps it to a feature branch. Claude Code's ask rule
-# `git push -*` prompts for the same form with the flag first, so the guard passes that too.
+# One force form runs: `git push <remote> <b>:refs/heads/<b> --force-with-lease=refs/heads/<b>:<sha>`
+# (Hayden, 2026-12-01). The remote ref is spelled out in full, so git looks up nothing on the
+# remote side: the push can only land on refs/heads/<b>. The lease pins the commit that branch
+# must still be at, so it can only overwrite what the session has seen. A short refspec (`feat`)
+# is refused: git resolves it through its short-name lookup (heads/master is master, v1 can be a
+# tag, a symbolic or dangling local ref redirects it), which review rounds 3 and 4 each found a
+# hole in modelling, and a ref swapped between the check and the run would reopen it. The local
+# src is <b> or refs/heads/<b>; a wrong one only puts another commit on that same feature branch.
+# Claude Code's ask rule `git push -*` prompts for the same form with the flag first, so the
+# guard passes that too.
 
-PINNED_PUSH = "`git push origin <branch> --force-with-lease=<branch>:<sha>`"
+PINNED_PUSH = ("`git push origin <branch>:refs/heads/<branch> "
+               "--force-with-lease=refs/heads/<branch>:<sha>`")
 # git's global options that take the next word as their value, so `git -C . push` finds `push`.
 GIT_GLOBAL_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
                     "--super-prefix", "--exec-path"}
 LEASE_EXPECT = re.compile(r"[0-9a-f]{7,40}")
-# A refspec that is one plain branch name: no `+`, no `src:dst`, no refs/..., no revision syntax.
-PLAIN_BRANCH = re.compile(r"(?!refs/)(?!-)[A-Za-z0-9_][A-Za-z0-9_./-]*")
+# A branch name the pinned form takes: `/`-separated parts of these characters only.
+BRANCH_PART = re.compile(r"[A-Za-z0-9_.-]+")
 PROTECTED_BRANCHES = {"main", "master", "HEAD"}
 # With a lease these push more than the one branch the lease guards (or delete it).
 LEASE_EXCLUSIVE = {"mirror", "all", "branches", "delete", "tags"}
-# A refspec's first path part that makes git read it as a ref namespace (heads/master).
-REF_NAMESPACES = {"heads", "tags", "remotes", "refs"}
+
+
+def branch_name_ok(b):
+    """Whether b is a branch name the pinned form takes: parts of [A-Za-z0-9_.-], none empty,
+    none starting with `.` or `-` or ending in `.lock`, and no `..` anywhere."""
+    return bool(b) and ".." not in b and all(
+        BRANCH_PART.fullmatch(p) and not p.startswith((".", "-")) and not p.endswith(".lock")
+        for p in b.split("/"))
 
 
 def push_args(words):
@@ -1107,62 +1123,36 @@ def push_args(words):
     return words[i + 1:] if i < len(words) and words[i] == "push" else None
 
 
-def common_dir(cwd, env):
-    """The common git dir of the cwd's repo, or None when there is none or it can't be told."""
+def remote_default_branch(cwd, env, remote):
+    """The branch refs/remotes/<remote>/HEAD names in the cwd's repo, read as text (`ref:
+    refs/remotes/<remote>/<b>`), or None when it can't be read so (no repo, missing, not
+    symbolic, a reftable repo, a remote word that isn't a plain nickname such as a URL)."""
+    if not remote or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", remote):
+        return None
     try:
         repo = discover(cwd, env)
-    except (OSError, ValueError, Refusal):
-        return None
-    return repo[1] if repo else None
-
-
-def ref_exists(common, ref):
-    """Whether ref (refs/...) exists in the repo with that common dir, read as text: a loose file
-    there, or a `<oid> <ref>` line in packed-refs. A reftable repo has neither, so its refs read
-    as missing (a refusal, not a pass, wherever a ref must exist)."""
-    if os.path.isfile(os.path.join(common, ref)):
-        return True
-    try:
-        with open(os.path.join(common, "packed-refs"), "rb") as f:
-            for line in f:
-                parts = line.rstrip(b"\r\n").split(b" ", 1)
-                if not line.startswith((b"#", b"^")) and parts[1:] == [os.fsencode(ref)]:
-                    return True
-    except OSError:
-        pass
-    return False
-
-
-def remote_default_branch(common, remote):
-    """The branch refs/remotes/<remote>/HEAD names in the repo with that common dir, read as
-    text (`ref: refs/remotes/<remote>/<b>`), or None when it can't be read so (missing, not
-    symbolic, a reftable repo, a remote name that isn't a plain nickname)."""
-    if not common or not remote or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", remote):
-        return None
-    try:
-        with open(os.path.join(common, "refs", "remotes", remote, "HEAD"), "rb") as f:
+        if not repo:
+            return None
+        with open(os.path.join(repo[1], "refs", "remotes", remote, "HEAD"), "rb") as f:
             text = f.read(4096).decode("utf-8").strip()
-    except (OSError, ValueError):
+    except (OSError, ValueError, Refusal):
         return None
     prefix = f"ref: refs/remotes/{remote}/"
     return text[len(prefix):] or None if text.startswith(prefix) else None
 
 
 def check_push_force(env, cwd, words):
-    """Refuse every force spelling of a git push but the pinned lease (PINNED_PUSH), in either
-    order: F1 -f, --force or a short bundle holding f (git_argv resolves the letters and git's
-    unique prefixes; an ambiguous prefix such as --forc is refused there); F2 a lease with no
-    value, no `:<expect>`, or an expect that isn't 7-40 lowercase hex; F3 a `+refspec` with or
-    without a lease, or with a lease: a refspec other than one plain branch name, one whose
-    first part is heads, tags, remotes or refs (git resolves heads/master to master), a name no
-    local branch has (refs/heads/<b>, a loose file in the common dir or a packed-refs line),
-    a name another ref shares (refs/<b>, refs/tags/<b>, refs/remotes/<b>[/HEAD]: git could
-    take it as that ref, a tag it would force-move), or a lease ref other than `<b>` or
-    `refs/heads/<b>`; F4 main, master, HEAD, the remote's default branch
-    (refs/remotes/<remote>/HEAD, read as text), or a default that can't be read so (missing,
-    not symbolic, a reftable repo): fail closed, `git remote set-head` fixes it; F5 two
-    leases, or a lease with --mirror, --all, --branches, --delete or --tags.
-    --force-if-includes, --no-force and --no-force-with-lease are harmless."""
+    """Refuse every force spelling of a git push but the pinned form (PINNED_PUSH), the flag
+    before or after the remote: F1 -f, --force or a short bundle holding f (git_argv resolves
+    the letters and git's unique prefixes; an ambiguous prefix such as --forc is refused there);
+    F2 a lease with no value, no `:<expect>`, or an expect that isn't 7-40 lowercase hex; F3 a
+    `+refspec` with or without a lease, or with a lease anything but exactly one refspec
+    `<src>:refs/heads/<b>` (src <b> or refs/heads/<b>, b passing branch_name_ok) and the lease
+    ref exactly refs/heads/<b>, so a short refspec (`feat`, `heads/master`, `v1`) is refused;
+    F4 b is main, master or HEAD, or the remote's default branch (refs/remotes/<remote>/HEAD,
+    read as text), or that default can't be read so (fail closed); F5 two leases, or a lease
+    with --mirror, --all, --branches, --delete or --tags. --force-if-includes, --no-force and
+    --no-force-with-lease are harmless."""
     args = push_args(words)
     if args is None:
         return
@@ -1173,9 +1163,9 @@ def check_push_force(env, cwd, words):
 
     def refuse(rule, word, why):
         return Refusal("push-force", word, f"[{rule}] `git push` with {word!r}: {why}. The one "
-                       f"force form that runs is {PINNED_PUSH}: one feature branch, the lease on "
-                       "that same branch, and the full or short commit id (7-40 lowercase hex) "
-                       "the remote branch must still be at.")
+                       f"force form that runs is {PINNED_PUSH}: one feature branch, its remote "
+                       "ref spelled out in full, the lease on that same ref, and the full or "
+                       "short commit id (7-40 lowercase hex) the remote branch must still be at.")
     for name, _ in options:
         if name == "force":
             raise refuse("F1", "--force", "a plain force overwrites whatever the remote holds")
@@ -1198,37 +1188,33 @@ def check_push_force(env, cwd, words):
                      "branch is at now, which a fetch may have moved")
     if not LEASE_EXPECT.fullmatch(expect):
         raise refuse("F2", word, "the expected commit isn't 7-40 lowercase hex")
-    if len(refspecs) != 1 or not PLAIN_BRANCH.fullmatch(refspecs[0]) or any(
-            not part or part.startswith(".") or part.endswith(".lock")
-            for part in refspecs[0].split("/")):  # git's ref-name rules, so no path escapes
-        shown = " ".join(refspecs) or "(none)"
-        raise refuse("F3", shown, "a lease needs exactly one refspec, a plain branch name")
-    branch = refspecs[0]
-    if branch.split("/", 1)[0] in REF_NAMESPACES:
-        raise refuse("F3", branch, "a refspec under heads/, tags/, remotes/ or refs/ names a ref "
-                     "git resolves itself (heads/master is master); push a local branch by its "
-                     "name")
+    if len(refspecs) != 1:
+        raise refuse("F3", " ".join(refspecs) or "(none)", "a lease needs exactly one refspec")
+    spec = refspecs[0]
+    src, sep, dst = spec.partition(":")
+    branch = dst[len("refs/heads/"):] if dst.startswith("refs/heads/") else None
+    if not sep or branch is None:
+        raise refuse("F3", spec, "a short refspec leaves the remote ref to git's short-name "
+                     "lookup (heads/master is master, a name can be a tag); spell the remote ref "
+                     "out as refs/heads/<branch>")
+    if not branch_name_ok(branch):
+        raise refuse("F3", spec, "the branch name isn't one the pinned form takes (parts of "
+                     "letters, digits, _ . -, none empty, none led by `.` or `-` or ending in "
+                     "`.lock`, no `..`)")
+    if src not in (branch, dst):
+        raise refuse("F3", spec, f"the local side isn't {branch!r} or {dst!r}")
+    if ref != dst:
+        raise refuse("F3", word, f"the lease guards {ref!r}, not the pushed ref {dst!r}")
     if branch in PROTECTED_BRANCHES:
-        raise refuse("F4", branch, "a force push to main, master or HEAD")
-    common = common_dir(cwd, env)
-    clash = next((r for r in (f"refs/{branch}", f"refs/tags/{branch}", f"refs/remotes/{branch}",
-                              f"refs/remotes/{branch}/HEAD")
-                  if common and ref_exists(common, r)), None)
-    if clash:
-        raise refuse("F3", branch, f"{clash} exists too, so git could take the name as that ref "
-                     "(a tag it would force-move); push a branch no other ref shares a name with")
-    if not (common and ref_exists(common, f"refs/heads/{branch}")):
-        raise refuse("F3", branch, "no local branch has that name (read as a loose ref or a "
-                     "packed-refs line); push a local branch by its name")
-    if ref not in (branch, f"refs/heads/{branch}"):
-        raise refuse("F3", word, f"the lease guards {ref!r}, not the pushed branch {branch!r}")
+        raise refuse("F4", spec, "a force push to main, master or HEAD")
     remote = repos[0] if len(repos) == 1 else "origin"
-    default = remote_default_branch(common, remote)
+    default = remote_default_branch(cwd, env, remote)
     if default is None:
-        raise refuse("F4", branch, "the remote's default branch can't be read here; set it with "
-                     f"`git remote set-head {remote} <branch>` and resend")
+        raise refuse("F4", spec, "the remote's default branch can't be read here, so the guard "
+                     f"can't tell it from {branch!r}; ask Hayden to run `git remote set-head "
+                     f"{remote} <default branch>` once in this repo")
     if branch == default:
-        raise refuse("F4", branch, f"a force push to the remote's default branch ({default})")
+        raise refuse("F4", spec, f"a force push to the remote's default branch ({default})")
 
 
 def recursion_cli(options):
