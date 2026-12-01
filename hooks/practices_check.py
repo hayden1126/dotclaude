@@ -188,6 +188,11 @@ Each level reads commits, never the index or the working tree:
         shows only the reason of the last to finish (2.1.319, measured), and L3r's fires once.
         It proves the line is there, not that it is true, and a ready on GitHub's site never
         reaches it.
+  yield  Where the push, L3r or skipped check would deny, hooks/gh_publish_check.py judges the
+        call first; when it denies, this hook prints nothing and keeps no deny key, since only
+        one hook's reason would show (above) and a key spent on a call that never ran would
+        lose L3r's one deny for good. If that module fails to load or run, the checks deny as
+        before (logged as gh-publish-skipped); that hook fails closed on its own.
 A scan runs every rule whose `at` has "commit" (L3r: or `scope = "line"`): `when` on each
 commit's added lines (lines its blob has that the parent's doesn't, by count and without a
 trailing \\r: a moved line isn't new, nor is a CRLF rewrite) of regular files matching `paths`,
@@ -3547,11 +3552,50 @@ def bash_pre(event):
     except GitError as e:
         log("git-skipped", f"Bash check: {e}")
         reasons = []
+    skipped = skipped_reasons(checks)
+    if (reasons or skipped) and gh_publish_denies(event):
+        return None  # its deny stands alone, and no deny key is spent on a call that never ran
     # A cut scan's key rides on any deny of this call, so its resend passes that range unscanned.
     if reasons and not state_add(event, keys + cut_keys):  # an unkept key: allow, logged
         reasons = []
-    reasons += skipped_reasons(checks)  # needs no key, so it stands when the others are dropped
+    reasons += skipped  # needs no key, so it stands when the others are dropped
     return deny("\n\n".join(reasons)) if reasons else None
+
+
+_GH_PUBLISH = []
+
+
+def load_gh_publish():
+    """hooks/gh_publish_check.py beside this file, loaded as load_bash_words loads its module."""
+    if not _GH_PUBLISH:
+        import importlib.util  # noqa: PLC0415 (only the Bash levels need it)
+        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "gh_publish_check.py")
+        with open(path, encoding="utf-8") as f:
+            source = f.read()
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_file_location(
+            "gh_publish_check", path))
+        exec(compile(source, path, "exec"), mod.__dict__)  # noqa: S102 (our own module)
+        _GH_PUBLISH.append(mod)
+    return _GH_PUBLISH[0]
+
+
+def gh_publish_denies(event):
+    """Whether hooks/gh_publish_check.py denies this call. When two PreToolUse hooks deny one
+    call Claude Code shows only the reason of the last to finish (2.1.319, measured), so where
+    it denies, the push, L3r and Skipped-line denies stand down: their message would be lost,
+    and L3r's and the push's, kept once, lost for good. A failure here fails open (logged): that
+    hook fails closed on its own."""
+    try:
+        verdict = load_gh_publish().judge(event)
+    except Exception as e:  # noqa: BLE001 (any failure leaves the checks as they were)
+        log("gh-publish-skipped", f"gh_publish_check didn't run ({type(e).__name__}), so the "
+            "PR checks denied as before")
+        return False
+    if verdict and verdict[0] == "deny":
+        log("gh-publish-yield", "the gh publish check denies this call, so the PR checks "
+            "stood down")
+        return True
+    return False
 
 
 def deny(reason):
@@ -3710,10 +3754,12 @@ LABELS = {"skill-disabled": ("skill disabled", "skills disabled"),
           "git-skipped": ("git call skipped", "git calls skipped"),
           "install-skipped": ("package install skipped", "package installs skipped"),
           "scan-truncated": ("scan cut short", "scans cut short"),
+          "gh-publish-skipped": ("gh publish check that didn't run",
+                                 "gh publish checks that didn't run"),
           "project-unknown": ("edit without a project dir", "edits without a project dir")}
 # For debugging, never an engine error: a deliberate choice (a delete push sends nothing to
 # scan), not a check that failed open.
-QUIET = {"fragment-only", "bash-unparsed", "l3r-target", "push-unscanned"}
+QUIET = {"fragment-only", "bash-unparsed", "l3r-target", "push-unscanned", "gh-publish-yield"}
 
 
 def new_errors(d):

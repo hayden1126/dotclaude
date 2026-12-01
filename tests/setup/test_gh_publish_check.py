@@ -1,0 +1,396 @@
+"""hooks/gh_publish_check.py and its shim: gh calls that publish text are checked for the files
+they read, for private denylist entries, and for GraphQL mutations.
+
+Every denylist word here is invented (WORD, OTHER); the index path is patched in process, and
+the shim runs against a copy of the module whose index points into the test's temp dir, so no
+test reads a real list."""
+import importlib.util
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HOOKS = os.path.join(REPO, "hooks")
+MODULE = os.path.join(HOOKS, "gh_publish_check.py")
+SHIM = os.path.join(HOOKS, "gh-publish-check.sh")
+WORD, OTHER = "Zorblaxine", "quuxwerple"  # invented entries
+
+
+def load():
+    spec = importlib.util.spec_from_file_location("gh_publish_check", MODULE)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+G = load()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="gh-publish-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.config = os.path.join(self.tmp, "claude")
+        os.makedirs(self.config)
+        self.proj = os.path.join(self.tmp, "proj")
+        os.makedirs(self.proj)
+        self.index = os.path.join(self.tmp, "gh-denylists")
+        self.policy = os.path.join(self.tmp, "policy.toml")
+        for patch in (mock.patch.object(G, "INDEX", self.index),
+                      mock.patch.object(G, "POLICY", self.policy),
+                      mock.patch.object(G, "MANAGED_SETTINGS", os.path.join(self.tmp, "managed.json")),
+                      mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.config})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        G._LISTS.clear()
+        G._DENIED.clear()
+        self.addCleanup(G._LISTS.clear)
+        self.addCleanup(G._DENIED.clear)
+
+    def write(self, rel, text):
+        path = os.path.join(self.tmp, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def lists(self, *paths):
+        self.write("gh-denylists", "# lists\n\n" + "".join(f"{p}\n" for p in paths))
+
+    def active(self):
+        """An index naming one list: WORD on line 2, OTHER on line 4."""
+        path = self.write("lists/a.txt", f"# entries\n{WORD}\n\n  {OTHER}  \n")
+        self.lists(path)
+        return path
+
+    def judge(self, command, cwd=None):
+        G._LISTS.clear()
+        G._DENIED.clear()
+        return G.judge({"tool_name": "Bash", "tool_input": {"command": command},
+                        "cwd": cwd or self.proj})
+
+    def denied(self, command, cwd=None):
+        got = self.judge(command, cwd)
+        self.assertIsNotNone(got, command)
+        self.assertEqual(got[0], "deny", got)
+        self.assertNotIn(WORD.casefold(), got[1].casefold())
+        self.assertNotIn(OTHER.casefold(), got[1].casefold())
+        return got[1]
+
+
+class Denylist(Base):
+    def setUp(self):
+        super().setUp()
+        self.list = self.active()
+
+    def test_inline_and_equals_forms_name_the_field_line_and_entry(self):
+        cases = {f"gh pr create -t 'about {WORD}' -b ok": "`--title`, line 1",
+                 f"gh pr create --title=ok --body='one\ntwo {WORD.upper()}'": "`--body`, line 2",
+                 f"gh pr create -bx{WORD}": "`--body`, line 1",
+                 f"gh pr create -b={WORD}": "`--body`, line 1",
+                 f"gh pr merge 5 --subject {OTHER}": "`--subject`, line 1",
+                 f"gh pr close 5 -c {OTHER}": "`--comment`, line 1",
+                 f"gh issue comment 5 -b {WORD}": "`--body`, line 1",
+                 f"gh issue create -T {WORD}": "`--template`, line 1",
+                 f"gh pr comment {WORD} -b ok": "argument 1, line 1"}
+        for command, where in cases.items():
+            with self.subTest(command=command):
+                reason = self.denied(command)
+                self.assertIn(where, reason)
+                self.assertIn(f"{self.list}:{4 if OTHER in command else 2}", reason)
+
+    def test_the_new_alias_and_a_repo_flag_first(self):
+        for command in (f"gh pr new -t {WORD}", f"gh -R o/r pr create -t {WORD}",
+                        f"gh --repo=o/r issue new -b {WORD}", f"gh pr --repo o/r edit 3 -t {WORD}",
+                        f"GH_DEBUG=1 time -p gh pr review 4 -b {WORD}"):
+            with self.subTest(command=command):
+                self.denied(command)
+
+    def test_matching_ignores_case(self):
+        self.assertIn("`--title`", self.denied(f"gh pr create -t {WORD.swapcase()}"))
+
+    def test_non_publishing_forms_give_no_output(self):
+        for command in (f"gh pr view {WORD}", "gh run list", f"gh pr ready {WORD}",
+                        f"gh repo view {WORD}", f"echo gh pr create -t {WORD}",
+                        f"grep 'gh pr create -t {WORD}' notes"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.judge(command))
+
+    def test_clean_text_passes(self):
+        self.assertIsNone(self.judge("gh pr create -t 'a fine title' -b 'a fine body' -d"))
+
+    def test_a_body_file_after_cd_and_in_bundles(self):
+        os.makedirs(os.path.join(self.proj, "sub"))
+        self.write("proj/sub/b.md", f"hello\n\nthere {WORD}\n")
+        for command in ("cd sub && gh pr create -dF b.md", "cd sub; gh pr create -dFb.md",
+                        "cd sub && gh pr create -dF=b.md", "(cd sub && gh pr edit 3 --body-file b.md)",
+                        "gh pr create --body-file sub/b.md", "gh pr comment 4 -F ./sub/b.md"):
+            with self.subTest(command=command):
+                reason = self.denied(command)
+                self.assertIn("`--body-file`", reason)
+                self.assertIn("line 3", reason)
+        self.assertIn("can't be read", self.denied("(cd sub) && gh pr create -dF b.md"))
+
+    def test_a_pr_template_file_and_a_recover_file_are_read(self):
+        self.write("proj/t.md", f"{WORD}\n")
+        self.assertIn("`--template` (t.md), line 1", self.denied("gh pr create -T t.md"))
+        self.assertIn("`--recover`", self.denied("gh issue create --recover t.md"))
+
+    def test_heredoc_stdin(self):
+        reason = self.denied(f"gh pr comment 3 --body-file - <<'EOF'\nfine\n{WORD}\nEOF")
+        self.assertIn("`--body-file` (stdin), line 2", reason)
+        self.assertIsNone(self.judge("gh pr comment 3 -F - <<'EOF'\ncosts $5 and `x`\nEOF"))
+        self.assertIn("expansion", self.denied("gh pr comment 3 -F - <<EOF\nhi $USER\nEOF"))
+        self.assertIn("`--body-file` (stdin)", self.denied(f"gh pr comment 3 -F - <<< '{OTHER}'"))
+
+    def test_cat_heredoc_substitution_is_read(self):
+        body = f"gh pr create -t x --body \"$(cat <<'EOF'\nline one\n{OTHER}\nEOF\n)\""
+        self.assertIn("`--body`, line 2", self.denied(body))
+        self.assertIsNone(self.judge(body.replace(OTHER, "clean")))
+
+    def test_an_expansion_denies_while_a_list_is_active(self):
+        for command in ('gh pr create -t x --body "$BODY"', "gh pr create -t \"$(date)\"",
+                        "gh pr create -t $'a\\tb'", 'gh pr comment "$PR" -b ok',
+                        "gh pr create -t x -b \"$(cat notes.md)\""):
+            with self.subTest(command=command):
+                self.assertIn("built by an expansion", self.denied(command))
+
+    def test_the_word_never_shows_through_a_path_or_a_key(self):
+        self.write(f"proj/{WORD}-notes.md", f"{WORD}\n")
+        reason = self.denied(f"gh pr create -F {WORD}-notes.md")
+        self.assertIn("a name that holds a denylist entry", reason)
+        reason = self.denied(f"gh api repos/o/r/issues -f {OTHER}=fine -f body={WORD}")
+        self.assertIn("field `body`", reason)
+        named = self.write(f"{WORD}/list.txt", f"{WORD}\n")
+        self.lists(named)
+        reason = self.denied(f"gh pr create -t {WORD}")
+        self.assertIn(f"the list on line 3 of {self.index}, its line 1", reason)
+
+    def test_api_fields_files_and_endpoint(self):
+        self.write("proj/f.json", '{"x": "%s"}\n' % WORD)
+        self.assertIn("field `title`", self.denied(f"gh api repos/o/r/issues -f title={WORD}"))
+        self.assertIn("`--field body` (f.json), line 1",
+                      self.denied("gh api repos/o/r/issues -F body=@f.json"))
+        self.assertIn("`--input` (f.json)", self.denied("gh api repos/o/r/issues --input f.json"))
+        self.assertIn("the endpoint", self.denied(f"gh api repos/o/{WORD}/issues"))
+        self.assertIsNone(self.judge("gh api repos/{owner}/{repo}/pulls --jq '.[] | $x'"))
+        self.assertIsNone(self.judge("gh api $ENDPOINT"))
+
+    def test_launchers_that_hide_gh_deny(self):
+        for command in ("xargs gh pr create -t x < f", 'bash -c "gh pr create -t $T"',
+                        "eval gh issue create -b hi"):
+            with self.subTest(command=command):
+                self.assertIn("launcher", self.denied(command))
+        self.assertIsNone(self.judge("watch gh pr checks 5"))
+        self.assertIn("`--title`", self.denied(f"bash -c 'gh pr create -t {WORD}'"))
+        self.assertIn("`--title`", self.denied(f"URL=$(gh pr create -t {WORD})"))
+
+
+class Files(Base):
+    """The file checks run with no index too."""
+
+    def test_no_index_is_inert_for_text(self):
+        self.assertIsNone(self.judge(f"gh pr create -t {WORD} -b \"$BODY\""))
+
+    def test_a_sandbox_read_deny_refuses_the_file(self):
+        secret = self.write("secret/key.txt", "x\n")
+        self.write("claude/settings.json", json.dumps(
+            {"sandbox": {"filesystem": {"denyRead": [os.path.dirname(secret)]}}}))
+        os.symlink(secret, os.path.join(self.proj, "link.md"))
+        for command in (f"gh pr create -F {secret}", "gh pr create -F link.md",
+                        f"gh api graphql -F query=@{secret}"):
+            with self.subTest(command=command):
+                self.assertIn("lies under the sandbox read deny", self.denied(command))
+
+    def test_policy_read_denied_counts_and_tilde_is_the_passwd_home(self):
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        with open(self.policy, "w") as f:
+            f.write(f'[protect]\nread_denied = ["{self.tmp}/vault", "~/no-such-dir-x"]\n')
+        self.write("vault/a.md", "x\n")
+        self.assertIn("read deny", self.denied(f"gh pr create -F {self.tmp}/vault/a.md"))
+        self.assertIn(os.path.join(home, "no-such-dir-x"), G.read_denied())
+
+    def test_settings_that_wont_parse_deny(self):
+        self.write("proj/b.md", "ok\n")
+        self.write("claude/settings.local.json", "{nope")
+        self.assertIn("read denies can't be checked", self.denied("gh pr create -F b.md"))
+
+    def test_a_fifo_a_directory_a_missing_file_and_an_oversized_one(self):
+        fifo = os.path.join(self.proj, "pipe")
+        os.mkfifo(fifo)
+        os.makedirs(os.path.join(self.proj, "dir"))
+        self.write("proj/big.md", "x" * 64)
+        for command in ("gh pr create -F pipe", "gh pr create -F dir", "gh pr create -F gone.md"):
+            with self.subTest(command=command):
+                self.assertIn("can't be read", self.denied(command))
+        with mock.patch.object(G, "FILE_MAX", 16):
+            self.assertIn("is over 16 bytes", self.denied("gh pr create -F big.md"))
+
+    def test_stdin_without_a_heredoc_and_unreadable_paths_deny(self):
+        cases = {"gh pr create -F -": "reads stdin", "cat b | gh pr create -F -": "reads stdin",
+                 "gh pr create -F - < b.md": "reads stdin",
+                 'gh pr create -F "$TMPDIR/b.md"': "path built by an expansion",
+                 "gh pr create -F ~other/b.md": "another user's home",
+                 "cd $X && gh pr create -F b.md": "a cd before it can't be followed"}
+        for command, why in cases.items():
+            with self.subTest(command=command):
+                self.assertIn(why, self.denied(command))
+
+    def test_an_unparsable_command_naming_gh_denies(self):
+        self.assertIn("can't be parsed", self.denied("gh pr create -t 'open"))
+        self.assertIsNone(self.judge("echo 'open"))
+
+
+class Index(Base):
+    def test_a_missing_list_denies_every_publishing_call(self):
+        gone = os.path.join(self.tmp, "lists", "gone.txt")
+        self.lists(gone)
+        reason = self.denied("gh pr create -t fine -d")
+        self.assertIn(f"the denylist {gone} is missing", reason)
+        self.assertIsNone(self.judge("gh pr view 3"))
+
+    def test_an_index_that_cant_be_read_or_decoded_denies(self):
+        os.makedirs(self.index)
+        self.assertIn("can't be read", self.denied("gh issue comment 3 -b fine"))
+        os.rmdir(self.index)
+        with open(self.index, "wb") as f:
+            f.write(b"\xff\xfe\n")
+        self.assertIn("isn't UTF-8", self.denied("gh issue comment 3 -b fine"))
+
+    def test_a_relative_list_path_denies(self):
+        self.lists("lists/a.txt")
+        self.assertIn("isn't an absolute path", self.denied("gh pr create -t fine"))
+
+    def test_home_or_xdg_never_moves_the_index(self):
+        want = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".config", "dotclaude",
+                            "gh-denylists")
+        with mock.patch.object(G, "INDEX", None), mock.patch.dict(
+                os.environ, {"HOME": self.tmp, "XDG_CONFIG_HOME": self.tmp}):
+            self.assertEqual(G.index_path(), want)
+
+    def test_tilde_in_the_index_is_the_passwd_home(self):
+        with mock.patch.object(G, "passwd_home", lambda: self.tmp):
+            self.write("lists/b.txt", f"{WORD}\n")
+            self.lists("~/lists/b.txt")
+            self.assertIn(f"{self.tmp}/lists/b.txt:1", self.denied(f"gh pr create -t {WORD}"))
+
+
+class GraphQL(Base):
+    def test_a_read_gives_no_output(self):
+        self.assertIsNone(self.judge("gh api graphql -f query='query { viewer { login } }'"))
+        self.assertIsNone(self.judge("gh api graphql -f query='{ x }' -F n=5 --jq .data"))
+
+    def test_mutations_ask(self):
+        self.write("proj/m.graphql", "mutation { addStar(input: {}) { x } }\n")
+        for command in ("gh api graphql -f query='mutation { addStar { x } }'",
+                        "gh api graphql -f query=\"mut\"'ation { x }'",
+                        "gh api graphql -f query=$'\\x6dutation { x }'",
+                        "gh api graphql -F query=@m.graphql",
+                        "gh api /graphql --input m.graphql",
+                        "gh api graphql -F query=@- <<'EOF'\nmutation { x }\nEOF",
+                        'gh api graphql -f query="$Q"',
+                        "gh api $EP -f query='mutation { x }'"):
+            with self.subTest(command=command):
+                got = self.judge(command)
+                self.assertEqual(got and got[0], "ask", got)
+
+    def test_mutation_is_case_sensitive_and_a_word(self):
+        self.assertIsNone(self.judge("gh api graphql -f query='{ Mutation mutations }'"))
+
+    def test_a_deny_wins_over_an_ask(self):
+        self.active()
+        got = self.judge(f"gh api graphql -f query='mutation {{ {WORD} }}'")
+        self.assertEqual(got[0], "deny")
+
+
+class PinnedToGh(unittest.TestCase):
+    """VALUE_FLAGS matches the installed gh's own help."""
+
+    def test_value_flags_match_gh_help(self):
+        gh = shutil.which("gh")
+        if not gh:
+            self.skipTest("gh is not installed")
+        cfg = tempfile.mkdtemp(prefix="gh-cfg-")
+        self.addCleanup(shutil.rmtree, cfg, ignore_errors=True)
+        env = dict(os.environ, GH_CONFIG_DIR=cfg, GH_NO_UPDATE_NOTIFIER="1", NO_COLOR="1")
+        for form, flags in G.VALUE_FLAGS.items():
+            words = ["help", "api"] if form == ("api",) else ["help", *form]
+            out = subprocess.run([gh, *words], capture_output=True, text=True, env=env,
+                                 timeout=30).stdout
+            found = {}
+            for sec in re.findall(r"^(?:INHERITED )?FLAGS\n(.*?)(?=^\S|\Z)", out, re.M | re.S):
+                for line in sec.splitlines():
+                    m = re.match(r"\s+(?:(-\w), )?(--[\w-]+) (\S+)\s{2,}", line + "  ")
+                    if m and not line.split(m.group(2), 1)[1].startswith("  "):
+                        found[m.group(2)] = m.group(1)
+            with self.subTest(form=form):
+                self.assertTrue(out, "gh help printed nothing")
+                self.assertEqual(found, flags)
+
+
+class Shim(unittest.TestCase):
+    """The shim against a copy of the module whose index lies in the temp dir."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="gh-shim-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.hooks = os.path.join(self.tmp, "hooks")
+        os.makedirs(self.hooks)
+        shutil.copy(SHIM, self.hooks)
+        shutil.copy(os.path.join(HOOKS, "bash_words.py"), self.hooks)
+        lst = os.path.join(self.tmp, "list.txt")
+        with open(lst, "w") as f:
+            f.write(f"{WORD}\n")
+        self.index = os.path.join(self.tmp, "index")
+        with open(self.index, "w") as f:
+            f.write(f"{lst}\n")
+        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=self.tmp)
+
+    def module(self, source):
+        with open(os.path.join(self.hooks, "gh_publish_check.py"), "w") as f:
+            f.write(source)
+
+    def run_shim(self, command):
+        event = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.tmp}
+        p = subprocess.run(["bash", os.path.join(self.hooks, "gh-publish-check.sh")],
+                           input=json.dumps(event), capture_output=True, text=True,
+                           env=self.env, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def test_a_deny_end_to_end_never_holds_the_word(self):
+        with open(MODULE) as f:
+            source = f.read()
+        self.assertEqual(source.count("\nINDEX = None"), 1)
+        self.module(source.replace("\nINDEX = None", f"\nINDEX = {self.index!r}"))
+        out = self.run_shim(f"gh pr create -t 'x {WORD}'")
+        hso = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(hso["permissionDecision"], "deny")
+        self.assertNotIn(WORD.casefold(), out.casefold())
+        self.assertEqual(self.run_shim("gh pr create -t fine -d"), "")
+        self.assertEqual(self.run_shim("ls"), "")
+
+    def test_a_broken_module_fails_closed_for_gh_only(self):
+        for source in ("def broken(:\n", "print('not json')\n", "import sys\nsys.exit(3)\n"):
+            self.module(source)
+            with self.subTest(source=source):
+                out = json.loads(self.run_shim("gh pr view 5"))
+                self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+                self.assertIn("could not run", out["hookSpecificOutput"]["permissionDecisionReason"])
+                self.assertEqual(self.run_shim("GH_X=1 gh api x"), self.run_shim("gh pr view 5"))
+                self.assertEqual(self.run_shim("ls -la"), "")
+                self.assertEqual(self.run_shim("cd x && gh pr view"), "")  # first word only
+
+    def test_the_shim_is_executable(self):
+        self.assertTrue(os.access(SHIM, os.X_OK))
+
+
+if __name__ == "__main__":
+    unittest.main()
