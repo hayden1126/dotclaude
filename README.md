@@ -157,7 +157,12 @@ restore or shelf Open keeps a session's pick: docs/lanes.md, "Model and effort".
 The baseline's `permissions` deny destructive git and ask before anything that can reach `main`,
 in auto mode too. Denied: force-push, `reset --hard`, `reset --merge` and `git clean -f`, plain or
 through `git -C`, plus a `bash -c` whose text has `git push` then `--force`, or `git reset` then
-`--hard`. Asked: a push whose text has `main`, `HEAD`, `@`, `--all` or `--mirror`, one that names
+`--hard`. One force form runs: `git push origin <b> --force-with-lease=<b>:<sha>`, a lease pinned
+to the pushed branch (not `main`) and a sha, with the flag after the branch (Hayden, 2026-12-01;
+a lane pushes a rebased branch this way, on his chat approval). The deny rules match `-f`, a plain
+`--force` and a bare `--force-with-lease`; `hooks/excluded_guard.py` refuses every other force
+spelling (a lease on another branch, git's prefix spellings such as `--force-w`), so with hooks
+switched off those pass. Asked: a push whose text has `main`, `HEAD`, `@`, `--all` or `--mirror`, one that names
 no branch (`git push`, `git push origin`), one starting with a flag (`git push -u ...`,
 `git push origin --no-verify`), a `+` force the deny rules miss, a delete flag after the branch
 (`git push origin feat --delete`, any prefix down to `--de`, or `-d`; Hayden, 2026-12-01), any

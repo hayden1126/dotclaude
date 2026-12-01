@@ -1016,6 +1016,17 @@ class Baseline(unittest.TestCase):
         denied = ["git push --force origin feat", "git push -f origin feat",
                   "git push origin feat --force", "git push origin feat -f",
                   "git push --force-with-lease origin feat",
+                  # Only a lease pinned to the pushed branch and a sha escapes the deny rules
+                  # (Hayden, 2026-12-01); excluded_guard.py refuses every other force spelling
+                  # these narrow globs can't tell from it (a bare --force-w prefix, a lease on
+                  # another branch). Bare forms stay denied here even with hooks off.
+                  "git push origin feat --force-with-lease", "git push origin feat --force --no-verify",
+                  "git push origin feat --force-with-lease --force-if-includes",
+                  "git -C . push origin feat --force-with-lease", "git -C . push --force origin feat",
+                  "git push --force", "git push --force-with-lease", "git -C . push --force",
+                  "git -C . push --force-with-lease", "git -C . push --force-with-lease origin feat",
+                  "git -C . push origin feat --force --no-verify",
+                  "git -C . push origin feat --force-with-lease --no-verify",
                   "git -C . push --force origin feat", "git -C . push -f origin feat",
                   "git -C . push origin feat --force", "git -C . push origin feat -f",
                   "git reset --hard", "git reset HEAD --hard",
@@ -1035,6 +1046,9 @@ class Baseline(unittest.TestCase):
                  "git push origin feat --delete", "git push origin feat --de",
                  "git push origin feat -d", "git push origin feat -du",
                  "git push origin feat --no-verify --delete",
+                 # A leading flag still asks, pinned lease or not.
+                 "git push --force-with-lease=feat:0123abcd origin feat",
+                 "git push origin main --force-with-lease=main:0123abcd",
                  "gh pr merge 5 --squash", "gh api -X PUT repos/o/r/pulls/5/merge",
                  # --output writes a file, which the read-only git allows below must not cover.
                  "git log --output=README.md", "git diff --output=x"]
@@ -1050,6 +1064,8 @@ class Baseline(unittest.TestCase):
                    "git push origin fix/x --follow-tags", "git push origin fix/x --tags",
                    "git push origin fix/x --dry-run", "git push origin fix-d",
                    "git push origin feat -ud",  # accepted, see above
+                   "git push origin feat --force-with-lease=feat:0123abcd",
+                   "git push origin feat --force-with-lease=feat:0123abcd --force-if-includes",
                    "gh pr create --base main --head feat/x",
                    "gh pr ready 5", "gh pr ready 5 --repo o/r", "gh pr edit 5 --body x",
                    "gh pr comment 5 --body x", "gh pr close 5", "gh pr reopen 5",
