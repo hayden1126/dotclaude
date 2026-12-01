@@ -1529,6 +1529,7 @@ class Saved(unittest.TestCase):
         self.assertTrue(os.access(SCRIPT, os.X_OK))
 
 
+@unittest.skipIf(sys.platform == "darwin", "fg_pane confirms the job through /proc")
 class Pane(unittest.TestCase):
     def test_a_job_that_execs_before_the_pane_sets_its_group_still_comes_up(self):
         # setpgid fails with EACCES on a child that has exec'd, the order a loaded machine picks
