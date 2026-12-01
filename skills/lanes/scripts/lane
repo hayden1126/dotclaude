@@ -4165,6 +4165,13 @@ def cmd_serve(args) -> int:
     top = usable_path(repo, lane)
     if args.stop is not None:  # in a closing lane too: `done` may say to drop a record with it
         return serve_stop(repo, lane, top, args.stop)
+    # exited() holds the leader unreaped through waitid's WNOWAIT, which macOS Python has only
+    # from 3.13. Never waitpid instead: it reaps the leader, whose freed pid (the session's id)
+    # could be reused while serve still signals that session.
+    if not hasattr(os, "waitid"):
+        raise LaneError(f"lane serve needs os.waitid, which this python ({sys.executable} "
+                        f"{sys.version.split()[0]}) lacks: run lane under Homebrew's python "
+                        "3.13 or newer (brew install python). Nothing was started")
     closing_refusal(lane)
     if not args.command:
         raise LaneError("name the command after --: lane serve [--port N] [--ready RE] -- <cmd...>")
@@ -6226,11 +6233,14 @@ def lead_claim(repo: Repo) -> tuple[dict, dict]:
 def take_lead() -> None:
     """After a lead act (LEAD_ACTS) succeeds: record its session as the lead, or do nothing.
     The act is done either way, so nothing here fails it: from a lane, sandboxed, with no
-    session above, or on any error, the lead stays where it was."""
+    session above, or on any error, the lead stays where it was. Only a macOS process read that
+    can't tell (lanelib.CantTell) says so, in one line."""
     try:
         repo = lanelib.resolve(os.getcwd())
         if repo is not None and repo.has_lanes:
             lanelib.write_lead(repo, lead_claim(repo)[1])
+    except lanelib.CantTell as e:
+        warn(f"the lead stays where it was: this Mac's processes can't be read ({e})")
     # Every Exception, not only LaneError and OSError: the act already succeeded and printed,
     # and the record is a best effort, so a crash here (a RecursionError from a session file
     # nested past json's limit, say) must not turn its exit code into a traceback's.
@@ -8493,6 +8503,10 @@ def main(argv=None) -> int:
         return 1
     except OSError as e:  # shutil.Error included: a clean message, never a traceback
         warn(f"{type(e).__name__}: {e}")
+        return 1
+    except lanelib.CantTell as e:  # macOS: no answer is read as gone, none or free; a refusal
+        warn(f"can't read this Mac's processes ({e}), so lane stopped there: nothing it "
+             "couldn't read was signalled or removed")
         return 1
     # The one place a lead act takes the lead: only once it succeeded, so a refused or failed
     # act never moves it. `open --print` only prints.
