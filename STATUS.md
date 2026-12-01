@@ -110,10 +110,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     shared ones, counted slots built but off, `lane ls` names shared holders), installed from
     main; the lane stays open for PR 2, the machine-wide lock. Until that ships, dotclaude trials
     and full suites run under another repo's heavy-run lock line, fail-fast, on that repo's
-    lead's ask (2026-11-30). **Slot queue (2026-12-01, 22:00Z):** no dotclaude trial or full
-    suite until the other repo's lead says its timed runs and its machine-lock switch are done
-    (it then maps onto the machine locks, and a plain bare `lane trial` needs no flock wrapper).
-    Then one at a time, in merge order, each on the lead's "slot: go": gh-asks (tests/setup and
+    lead's ask (2026-11-30). **Slot queue (2026-12-01):** the other two repos switched to the
+    machine locks at 22:39Z (smoke passed), so dotclaude heavy runs use plain bare `lane lock suite`
+    / `lane trial`, no flock wrapper. Still one at a time, in merge order, each on the lead's
+    "slot: go" (gh-asks got it 22:45Z): gh-asks (tests/setup and
     tests/practices, then its trial), plan-wait (base trial at its then-HEAD, driver by absolute
     path), wait-glyph (`lane trial plan-wait`, which also covers plan-wait plus wait-glyph). Three
     lanes ran heavies outside the line 21:02-21:52Z: their briefs lacked this rule. Glyph-wait merged 2026-12-01 as #195 (merge 981cb85:
