@@ -341,10 +341,10 @@ Why it works this way:
   A head the reply only quotes doesn't count: in a fenced block, a blockquote or a code span
   (`lanelib.unquote_heads`; when the fences aren't sound, none quotes anything: the text ends
   inside one, or a fence line with an info string falls inside a block, so an earlier opener
-  was stray and a wrong pairing would hide a real list), or followed by "list" and more words
-  ("a Waiting on you list is ..." is prose about the line). No colon is
-  required after the head, since replies ask in prose too ("Waiting on Hayden to upload the
-  files."). The stop-check hook's own pass (rule 4) skips a quoted wait line the same way. **One
+  was stray and a wrong pairing would hide a real list). No colon is required after the head,
+  since replies ask in prose too ("Waiting on Hayden to upload the files."), so unquoted prose
+  about the line ("Waiting on you lists now paint green.") counts: a rule for that hid a real
+  heading in each of three review rounds, and Hayden dropped it (2026-12-01). The stop-check hook's own pass (rule 4) skips a quoted wait line the same way. **One
   reference point** (Hayden's pick, 2026-11-16): inputs and waiting replies are both weighed
   against the record's last write, nothing else. Two earlier rules opened a major gap each.
   Clearing a wait by any later input let the lead's own "lane done refused" message clear the

@@ -441,17 +441,15 @@ class Rules(unittest.TestCase):
         self.assertEqual(len(sc.hayden_waits("Waiting on you:\n" + "- x\n" * 50)), sc.ITEMS_MAX)
 
     def test_a_quoted_wait_heading_is_no_wait(self):
-        # A head in a fenced block, a blockquote or a code span quotes the convention, and a
-        # "Waiting on you list" is prose about it (glyph-wait's review, 2026-12-01).
+        # A head in a fenced block, a blockquote or a code span quotes the convention
+        # (glyph-wait's review, 2026-12-01).
         for text in ("```\nWaiting on you: approve.\n```",
                      "~~~\n**Waiting on you:**\n- approve\n~~~",
                      "> Waiting on you: approve.",
                      "   > **Waiting on you:** approve",
                      "`Waiting on you:` is the line lanes end with.",
                      "``Waiting on you:`` is the line lanes end with.",
-                     "Waiting on the lead: x.\n\n`Waiting on you` lists now paint green: reload.",
-                     "Waiting on you lists now paint green.",
-                     "**Waiting on you** list, or a lead line.\n- x"):
+                     "Waiting on the lead: x.\n\n`Waiting on you` lists now paint green: reload."):
             with self.subTest(text=text):
                 self.assertEqual(sc.hayden_waits(text), [])
                 self.assertFalse(lanelib.waits_on_hayden(text))
@@ -475,9 +473,14 @@ class Rules(unittest.TestCase):
             # was stray, so the fences quote nothing (review round 2).
             "Run:\n```\nmake\n\n**Waiting on you:**\n- approve\n\nThen:\n```bash\nlane done\n```":
                 ["approve"],
-            # "list" with only a colon or markup after it heads a list (review rounds 1, 2).
+            # A "list" word belongs to the heading (review rounds 1-3). Unquoted prose about
+            # the line reads as one, as on main: Hayden dropped the "list" rule, which kept
+            # hiding real headings.
             "**Waiting on you list:**\n- approve the push": ["approve the push"],
             "## Waiting on you list\n- approve the push": ["approve the push"],
+            "**Waiting on you list.**\n- approve the push": ["approve the push"],
+            "**Waiting on you list:** approve the push": ["approve the push"],
+            "Waiting on you lists now paint green.": ["lists now paint green."],
         }
         for text, items in cases.items():
             with self.subTest(text=text):

@@ -328,6 +328,10 @@ class WantsInput(Base):
                 # Review round 2 (branch fix/wait-glyph): fences that don't pair up soundly
                 # may hide a question before the lead's line.
                 "Fixed:\n```\nx = 1\n\nShall I push?\n\nWaiting on the lead: the merge slot.",
+                # Review round 3: a fence opened as a wait line is blanked in the read, which
+                # must not shift which later lines count as code.
+                "```Waiting on x\ncode\n```\nShall I push?\n```\nmore\n```\n\n"
+                "Waiting on the lead: the go.",
                 "Done.\n\n**Waiting on you:** nothing.",
                 "Done.\n\nWaiting on you:\n- None"):
             with self.subTest(message=message):

@@ -2186,13 +2186,13 @@ class TurnUnread(ValueError):
 TURN_BYTES = (b'"user"', b'"queued_command"')
 REPLY_BYTES = re.compile(rb'"text"|"content"\s*:\s*"')
 # A line of a reply that waits on Hayden: the Waiting on you list CLAUDE.md asks for (or
-# "Waiting on Hayden"), after any markup. "Waiting on the lead:" is no wait on him, and "a
-# Waiting on you list" is prose about the convention, unless only markup or a colon follows
-# ("**Waiting on you list:**", "## Waiting on you list" head one). No colon is required after the head: replies ask in prose too ("Waiting
-# on Hayden to upload the files."). The stop-check hook builds its list reader from the same
+# "Waiting on Hayden"), after any markup. "Waiting on the lead:" is no wait on him. No colon is
+# required: replies ask in prose too ("Waiting on Hayden to upload the files."). Prose about the
+# convention ("Waiting on you lists now paint green.") reads as one unless it quotes the line
+# (unquote_heads): three review rounds each found a real heading that a "list" rule hid
+# (Hayden dropped it, 2026-12-01). The stop-check hook builds its list reader from the same
 # head and reads unquote_heads' lines, so the two never disagree on a line.
-HAYDEN_WAIT_HEAD = (r"^[\W_]*waiting on (you|hayden)(?![^\W_])"  # no \b: "_you_" is a heading
-                    r"(?!(?:\*\*|__|[*_`])? lists?(?![^\W_])(?![*_`]*(?::|\s*$)))")
+HAYDEN_WAIT_HEAD = r"^[\W_]*waiting on (you|hayden)(?![^\W_])"  # no \b: "_you_" is a heading
 HAYDEN_WAIT = re.compile(HAYDEN_WAIT_HEAD, re.IGNORECASE | re.MULTILINE)
 BLOCKQUOTE = re.compile(r"\s{0,3}>")
 

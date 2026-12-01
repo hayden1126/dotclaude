@@ -178,16 +178,18 @@ def code_verdict(message: str):
     items = stop_check.hayden_waits(message)  # its own quote read, on the raw lines
     if any(nothing_word(item) not in NOTHING for item in items):
         return "yes", "wait-you"
-    # Fences that don't pair up soundly may hide a question or a wait line: Haiku decides.
-    if not lanelib.fences_ok([line.rstrip("\r") for line in message.split("\n")]):
+    # Fences that don't pair up soundly may hide a question or a wait line: Haiku decides. The
+    # fence flags come from the raw lines: lines may have a fence opener blanked.
+    raw_lines = [line.rstrip("\r") for line in message.split("\n")]
+    if not lanelib.fences_ok(raw_lines):
         return None
+    code = lanelib.fenced(raw_lines)
     waits = [i for i, line in enumerate(lines) if stop_check.WAITING.match(line)]
     if not waits:
         return None
     # A question in the prose before them, outside code, may be one for Hayden: Haiku decides.
-    raw = lines[:waits[0]]
     if any("?" in lanelib.CODE_SPAN.sub(" ", line)
-           for line, fenced in zip(raw, lanelib.fenced(raw)) if not fenced):
+           for line, fenced in zip(lines[:waits[0]], code) if not fenced):
         return None
     # From the first wait line on, only wait lines of another party, each what-less one's own
     # bullets (blank lines before them, as hayden_waits reads a heading) and blank lines; none
