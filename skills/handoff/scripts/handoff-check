@@ -171,6 +171,8 @@ def next_gaps(repo: lanelib.Repo, text: str) -> list[str]:
     its config from a git dir the lane writes (a repointed commondir, a config.worktree; review
     rounds 1 and 2). Nothing needs its status here: `lane done` refuses while it stands at
     all, and adopt and drop, sandboxed, refuse uncommitted work in it."""
+    if lanelib.next_removing(repo.toplevel):
+        return [f"a removal of {lanelib.NEXT_DIR} was cut short: `lane next drop` finishes it"]
     branch = lanelib.next_branch(repo.toplevel)
     if branch == "":
         return []

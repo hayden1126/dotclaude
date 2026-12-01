@@ -5,6 +5,7 @@ handoff-check)."""
 import argparse
 import fcntl
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -264,6 +265,47 @@ class Drop(NextBase):
         self.assertRefused(self.next("drop"), "draft.txt")
         self.assertTrue(os.path.isdir(self.tree))
 
+    def test_a_read_only_dir_in_the_checkout_is_removed_too(self):
+        # A Go module cache is 0555: a plain rmtree fails in it and stops the removal partway.
+        self.started()
+        os.makedirs(os.path.join(self.tree, "cache", "pkg"))
+        self.commit("cache/pkg/mod.txt", "v1\n", cwd=self.tree)
+        ro = os.path.join(self.tree, "cache", "pkg")
+        os.chmod(ro, 0o555)
+        self.addCleanup(lambda: os.path.isdir(ro) and os.chmod(ro, 0o755))
+        p = self.next("drop")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_cut_short_removal_refuses_the_rest_and_drop_finishes_it(self):
+        # The mark goes in before the first delete: a removal killed after its git/ went leaves
+        # a dir naming no branch, which only the mark tells apart from a hand-broken one.
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        top = os.path.join(self.path, ".lane-next")
+        self.write(os.path.join(top, "removing"), "")
+        shutil.rmtree(os.path.join(top, "git"))
+        for verb in (("check",), ("adopt",), ("start", "other-next")):
+            self.assertRefused(self.next(*verb), "cut short: `lane next drop` finishes it")
+        p = self.next("drop")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("cut-short removal of .lane-next finished", p.stdout)
+        self.assertFalse(os.path.lexists(top))
+        self.assertTrue(self.git("rev-parse", "--verify", NEXT).strip())
+
+    def test_an_empty_leftover_dir_is_a_cut_short_removal(self):
+        # The last step removes the mark, then the dir: a kill between them leaves it empty.
+        os.makedirs(os.path.join(self.path, ".lane-next"))
+        p = self.next("drop")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_hand_broken_checkout_with_no_mark_still_refuses(self):
+        self.started()
+        shutil.rmtree(os.path.join(self.path, ".lane-next", "git"))
+        self.assertRefused(self.next("drop"), "names no branch")
+        self.assertTrue(os.path.isdir(self.tree))
+
 
 class WaitRelease(NextBase):
     def hold(self):
@@ -431,6 +473,16 @@ class Gates(test_cli.Fakes):
         self.assertIn("lane next adopt", p.stderr)
         self.assertTrue(os.path.isdir(self.tree))
         self.assertEqual(self.lane_json("chart-fix")["state"], "active")
+
+    def test_a_cut_short_removal_sends_done_and_handoff_check_to_drop(self):
+        self.hand_off()
+        self.write(os.path.join(self.path, ".lane-next", "removing"), "")
+        p = self.run_lane("done", "chart-fix", "--abandon")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("removal of .lane-next cut short", p.stderr)
+        self.assertIn("`lane next drop`", p.stderr)
+        self.assertIn("a removal of .lane-next was cut short: `lane next drop` finishes it",
+                      self.check())
 
     def test_handoff_check_wants_the_checkout_and_its_branch_named(self):
         self.hand_off()

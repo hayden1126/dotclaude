@@ -914,7 +914,12 @@ config from a git dir the lane writes. Review found two ways in (a repointed `co
 `config.worktree` hiding the extension that reads it), and since nothing loses work without the
 check (`done` refuses on presence, `adopt` and `drop` refuse uncommitted work, sandboxed), the
 status went rather than a third guard. `lane next drop` removes a clean one and keeps the
-branch.
+branch. A removal (by `drop` or `adopt`) writes a `removing` mark into `.lane-next` before its
+first delete and takes it out last, and gives itself write on read-only dirs (a Go module cache
+is 0555). A removal cut short anyway (a kill, a file it can't delete) leaves the mark, or an
+empty dir: every other `lane next` verb, `lane done` and `handoff-check` then point to `lane next
+drop`, which finishes it with no clean check, since that check passed before the first delete
+(review round 5, Hayden's pick, 2026-12-01). A dir broken by hand, with no mark, still refuses.
 
 **The overlap rule.** `lane next check` intersects the queued PR's files (the three-dot diff from
 the base) with the next work's (committed, staged, changed and untracked, from the base it

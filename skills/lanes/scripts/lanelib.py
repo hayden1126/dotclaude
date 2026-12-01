@@ -2042,6 +2042,26 @@ def next_branch(lane_path: str) -> str | None:
     return name if name != ref and valid_branch(name) else None
 
 
+# A mark in NEXT_DIR: its removal began, after adopt's or drop's clean check passed, and was cut
+# short (a kill, a dir it couldn't delete in). `lane next drop` finishes it.
+NEXT_REMOVING = "removing"
+
+
+def next_removing(lane_path: str) -> bool:
+    """Whether the lane's NEXT_DIR is a removal cut short: it holds the mark, or nothing at all
+    (the last step's leftover). Never through a link."""
+    top = os.path.join(lane_path, NEXT_DIR)
+    if os.path.islink(top) or not os.path.isdir(top):
+        return False
+    try:
+        names = os.listdir(top)
+    except OSError:
+        return False
+    mark = os.path.join(top, NEXT_REMOVING)
+    return not names or (NEXT_REMOVING in names and not os.path.islink(mark)
+                         and os.path.isfile(mark))
+
+
 SESSION_MAX = 1 << 20  # bytes of a session file
 REREAD_WAIT = 0.1  # seconds before an unread session file is read again: a torn rewrite
 

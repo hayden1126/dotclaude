@@ -5600,6 +5600,9 @@ def removable(lane_id: str, path: str) -> None:
 
     A `lane next` checkout refuses first, by its presence alone (no git runs in it here): its
     .gitignore hides it from the status, so the remove would delete its uncommitted work."""
+    if lanelib.next_removing(path):
+        raise LaneError(f"lane {lane_id} has a removal of {lanelib.NEXT_DIR} cut short: its "
+                        f"session finishes it (`lane next drop`), then rerun `lane done {lane_id}`")
     if os.path.lexists(os.path.join(path, lanelib.NEXT_DIR)):
         branch = lanelib.next_branch(path)
         raise LaneError(f"lane {lane_id} has a second checkout at {lanelib.NEXT_DIR} (branch "
@@ -8323,6 +8326,9 @@ def next_tree(repo: Repo, lane: dict) -> tuple[str, str]:
     top = next_top(repo)
     branch = lanelib.next_branch(repo.toplevel)
     tree = os.path.join(top, "tree")
+    if lanelib.next_removing(repo.toplevel):
+        raise LaneError(f"a removal of {lanelib.NEXT_DIR} was cut short: `lane next drop` "
+                        "finishes it")
     if branch == "":
         raise LaneError(f"lane {lane['id']} has no second checkout (`lane next start <branch>` "
                         "makes one)")
@@ -8369,6 +8375,9 @@ def next_start(repo: Repo, lane: dict, branch: str) -> None:
     if os.path.islink(top):
         raise LaneError(shown(f"{top} is a symlink, and `lane next` keeps its checkout there: "
                               f"`unlink {top}`, then rerun"))
+    if lanelib.next_removing(repo.toplevel):
+        raise LaneError(f"a removal of {top} was cut short: `lane next drop` finishes it, then "
+                        "rerun")
     if os.path.lexists(top):
         have = lanelib.next_branch(repo.toplevel)
         raise LaneError(f"lane {lane['id']} already has a second checkout (branch {have or '?'}) "
@@ -8466,10 +8475,11 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
                         "before adopting either")
     next_git(repo, ["switch", "-q", branch])
     try:
-        shutil.rmtree(next_top(repo))
+        remove_next(repo)
     except OSError as e:
-        warn(shown(f"{next_top(repo)} is kept ({e.strerror or e}): `lane done` and `lane next "
-                   "start` refuse while it stands; `lane next drop` takes it once that is fixed"))
+        warn(shown(f"removing {next_top(repo)} stopped partway ({e.strerror or e}): `lane done` "
+                   "and `lane next start` refuse while it stands; `lane next drop` finishes the "
+                   "removal"))
     sha = rev(repo, base) or ""
     p = next_git(repo, ["merge", "-q", "--no-edit", base], ok=(0, 1, 128))
     if p.returncode != 0:
@@ -8482,12 +8492,53 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
         f"{lanelib.NEXT_DIR} removed")
 
 
+def rmtree_writable(path: str) -> None:
+    """shutil.rmtree, first giving its owner rwx on each dir in it that lacks it (a Go module
+    cache is 0555, and a delete in it fails). Neither the walk nor rmtree follows a link."""
+    st = os.lstat(path)
+    if stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
+        os.chmod(path, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
+    for root, dirs, _ in os.walk(path):  # top-down: a dir is opened before the walk lists it
+        for d in dirs:
+            sub = os.path.join(root, d)
+            st = os.lstat(sub)
+            if stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
+                os.chmod(sub, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
+    shutil.rmtree(path)
+
+
+def remove_next(repo: Repo) -> None:
+    """Remove NEXT_DIR once its clean check passed. The mark goes in first and comes out last,
+    just after the .gitignore that hides the dir from the lane's status, so a removal cut short
+    leaves a marked dir (lanelib.next_removing) that `lane next drop` finishes."""
+    top = next_top(repo)
+    mark = os.path.join(top, lanelib.NEXT_REMOVING)
+    if not os.path.lexists(mark):
+        os.close(os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o644))
+    for name in sorted(os.listdir(top)):
+        if name in (lanelib.NEXT_REMOVING, ".gitignore"):
+            continue
+        path = os.path.join(top, name)
+        if os.path.isdir(path) and not os.path.islink(path):
+            rmtree_writable(path)
+        else:
+            os.unlink(path)
+    for name in (".gitignore", lanelib.NEXT_REMOVING):
+        if os.path.lexists(path := os.path.join(top, name)):
+            os.unlink(path)
+    os.rmdir(top)
+
+
 def next_drop(repo: Repo, lane: dict) -> None:
+    if lanelib.next_removing(repo.toplevel):
+        remove_next(repo)
+        say(f"lane next: a cut-short removal of {lanelib.NEXT_DIR} finished")
+        return
     tree, branch = next_tree(repo, lane)
     if dirty := next_dirty(repo, tree):
         raise LaneError(f"uncommitted in {lanelib.NEXT_DIR}/tree: {some_names(dirty)}: commit "
                         "or clear them there, then rerun")
-    shutil.rmtree(next_top(repo))
+    remove_next(repo)
     say(f"lane next: {lanelib.NEXT_DIR} removed; branch {branch} kept (`git branch -D {branch}` "
         "deletes it)")
 
