@@ -350,6 +350,48 @@ class InRepo(_fixture.LanesRepo):
                       f"since macOS hides their environment and with it the serve's token: "
                       f"{member.pid} sh (cwd /elsewhere)", said)
 
+    def test_a_leader_pid_running_as_another_process_names_nothing(self):
+        # The serve's session ended before its leader's pid was handed on, so a session of that
+        # id now is another's (a new tab's shell, say): nothing in it is the serve's.
+        port, leader, member = self.hidden_serve(self.path)
+        rec = lanelib.load_served(lanelib.Repo(self.main, self.common), "api", port)
+        self.assertEqual([p.pid for p in LANE.hidden_left(rec)], [member.pid])
+        self.assertEqual(LANE.hidden_left(dict(rec, start=rec["start"] - SEC)), [])
+
+    def test_stop_that_cant_end_its_serve_names_the_hidden_members_too(self):
+        # A hidden shell looping its server starts a new one after each SIGKILL: the refusal
+        # names it, as the one likely starting what still runs.
+        port, leader, member = self.hidden_serve(self.path)
+        with self.at(self.path, _LANE_TEST_SANDBOXED="0", _LANE_TEST_GRACE="1"), \
+                mock.patch.object(LANE, "end_serve", return_value=(["999 node"], "")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            rc = LANE.main(["serve", "--stop", str(port)])
+        said = self.err.getvalue()
+        self.assertEqual(rc, 1, said)
+        self.assertIn(f"port {port}: these still run after SIGKILL: 999 node. The record stays",
+                      said)
+        self.assertIn(f". Also port {port}: left running in the serve's session, never "
+                      f"signalled", said)
+        self.assertIn(f"{member.pid} sh (cwd {self.path})", said)
+        self.assertIsNone(member.poll())
+        self.assertIsNotNone(lanelib.load_served(lanelib.Repo(self.main, self.common), "api",
+                                                 port))
+
+    def test_done_that_cant_look_for_hidden_members_still_closes(self):
+        # The lane is archived by the time done looks: a CantTell there is a note, not a stop.
+        port, leader, member = self.hidden_serve("/elsewhere")
+        self.write(self.record("api"), self.read(self.record("api")).replace(
+            "## Next\n", "## Next\n- Nothing left: the lane is done.\n"))
+        out = io.StringIO()
+        with self.at(self.main, _LANE_TEST_GRACE="1"), contextlib.redirect_stdout(out), \
+                mock.patch.object(LANE, "hidden_left", side_effect=lanelib.CantTell("pids")):
+            rc = LANE.main(["done", "api", "--abandon"])
+        said = self.err.getvalue()
+        self.assertIn(rc, (0, None), said)
+        self.assertIn("lane api closed", out.getvalue())
+        self.assertIn(f"port {port}: couldn't look for what its serve left with a hidden "
+                      "environment (pids)", said)
+
     def test_linux_names_nothing(self):
         port, leader, member = self.hidden_serve(self.path)
         rec = lanelib.load_served(lanelib.Repo(self.main, self.common), "api", port)

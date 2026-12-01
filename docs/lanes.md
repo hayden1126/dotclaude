@@ -1520,8 +1520,9 @@ the lead record and `lane lock`'s held entries store procmac's live start in mic
   `lanelib.env_hidden` tells such a process from a gone one. No `LANE_SERVE` token can be read from one, so `lane serve --stop` and `lane done`
   can't prove it a serve's: after ending what they can prove, they name each member of the
   serve's session whose environment is hidden (pid, name, cwd) as left running, never signal it,
-  and exit 0, so end it yourself. One in the lane's dir refuses `done` before any signal, as any
-  process whose environment can't be read does.
+  and exit 0, so end it yourself. A `--stop` that can't end the serve (a hidden shell restarting
+  its server) names them in its refusal. In the lane's dir, one no lane session started refuses
+  `done` before any signal, as any process whose environment can't be read does.
 
 ## Layout
 

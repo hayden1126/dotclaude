@@ -3893,6 +3893,11 @@ def hidden_left(rec: dict) -> list[lanelib.Proc]:
     and for a record from an earlier boot. CantTell when procmac can't tell."""
     if not lanelib.DARWIN or not lanelib.this_boot(rec):
         return []
+    # The leader's pid running as another process: the serve's session ended before that pid
+    # was handed on (no process gets a pid still in use as a session id), so members of a
+    # session of that id now are another's.
+    if lanelib.proc_start(rec["pid"]) not in (None, rec["start"]):
+        return []
     me, out = os.getpid(), []
     for p in lanelib.scan(full=False).values():
         if p.state in lanelib.EXITED or p.start < rec["start"] or p.pid == me \
@@ -4408,8 +4413,12 @@ def serve_stop(repo: Repo, lane: dict, top: str, port: int) -> int:
     if ours:
         left, out = end_serve(rec["token"], top)
         if left:
-            raise LaneError(f"port {port}: these outlived SIGKILL: {', '.join(left)}. The "
-                            f"record stays, so `lane serve --stop {port}` can retry")
+            # One may be started anew by what macOS hides from the token (a shell's loop), so
+            # what hidden_left finds is named here too.
+            hidden = hidden_left(rec)
+            raise LaneError(f"port {port}: these still run after SIGKILL: {', '.join(left)}. The "
+                            f"record stays, so `lane serve --stop {port}` can retry"
+                            + (f". Also {hidden_note(port, hidden)}" if hidden else ""))
         say(f"stopped port {port}: ended what the serve of pid {rec['pid']} started in the lane")
     else:
         out = named(outside)
@@ -6719,8 +6728,15 @@ def close_lane(args) -> None:
     # macOS: what a serve left in its session with a hidden environment, named, never signalled.
     # One in the lane's dir refused the close above ("its environment can't be read"), so these
     # run elsewhere: nothing a rerun could prove, so the close stands (exit 0) with the warning.
+    # Only a note: the lane is archived by now, so a CantTell here must not stop the close.
     for rec in lanelib.served_records(repo, args.id) if lanelib.DARWIN else []:
-        if hidden := hidden_left(rec):
+        try:
+            hidden = hidden_left(rec)
+        except lanelib.CantTell as e:
+            warn(f"port {rec['port']}: couldn't look for what its serve left with a hidden "
+                 f"environment ({e})")
+            continue
+        if hidden:
             warn(hidden_note(rec["port"], hidden))
     # A serve started after the last look (a lane with nothing running is never marked
     # closing) keeps its record: one is removed only while nothing carrying its token runs.
