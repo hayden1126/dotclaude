@@ -382,6 +382,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
        pushes still ask. Other repos (Hayden, 2026-12-01, in the lead's dialog): the mechanism is
        `lane`'s, so every repo gets it; 3 and 4 are a per-repo opt-in, and dotclaude and two other
        repos' lanes opt in.
+    5. Timed runs go to the idle machine (Hayden, 2026-12-01), so the busy one never waits on an
+       exclusive `quiet`; a later step of the same build. Needs: an idle test (plugged in, no
+       lanes or user load there), one baseline machine type per timed suite (macOS and WSL timings
+       and screenshots differ), and results copied back over ssh or pushed, not only messaged.
     Proposed, not decided: `lane move <id> <machine>` (commit, push, copy the record over ssh, adopt
     on the target, park or close the source). Per-machine lock pools stay; merges stay serialized
     by the lead's merge order. Build: one lane, opened once macos-port PR 2 merges and installs on
