@@ -20,23 +20,9 @@ import test_cross_lane
 import lanelib
 
 
-def hermetic(test):
-    """Drop the lock holds this suite inherits: under a real mapped trial (`lane trial --run
-    "pytest tests/lanes"`), LANE_LOCKS_HELD names that trial's machine holds, which a test that
-    reads its runs' holds would count as theirs (review round 3)."""
-    for var in ("LANE_LOCKS_HELD", "LANE_LOCKS_SHARED"):
-        test.env.pop(var, None)
-    patch = mock.patch.dict(os.environ)
-    patch.start()
-    test.addCleanup(patch.stop)
-    for var in ("LANE_LOCKS_HELD", "LANE_LOCKS_SHARED"):
-        os.environ.pop(var, None)
-
-
 class MachineLocks(LanesRepo):
     def setUp(self):
         super().setUp()
-        hermetic(self)
         self.other = self.make_repo("other")
         self.lane("init", "--machine-locks", "quiet,suite", "--machine-shared-locks", "quiet=2")
         # Repo a (the fixture's, `proj`): its trial-style `suite` holds machine quiet shared and
@@ -359,7 +345,6 @@ class MachineTrial(test_cross_lane.LaneWork):
 
     def setUp(self):
         super().setUp()
-        hermetic(self)
         self.lane("init", "--machine-locks", "quiet,suite", "--machine-shared-locks", "quiet=2")
         self.lane("init", "--locks", "gate,suite", "--trial-locks", "gate",
                   "--machine-map", "gate=quiet,suite=quiet:shared+suite")
