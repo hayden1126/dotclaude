@@ -505,6 +505,17 @@ class Hooks(unittest.TestCase):
         self.assertEqual(self.glyph(), ("idle", ""))
         self.assertIn("stop input=no ms=9 painted=- ", line)
 
+    def test_the_path_that_decided_is_logged(self):
+        line = self.stop("no wait-other 3")
+        self.assertEqual(self.glyph(), ("idle", ""))
+        self.assertIn("stop input=no reason=wait-other ms=3 painted=- ", line)
+        line = self.stop("yes wait-you 2")
+        self.assertEqual(self.glyph(), ("wait", "!main!"))
+        self.assertIn("stop input=yes reason=wait-you ms=2 painted=1 ", line)
+        self.tool()
+        line = self.stop("no haiku 640")
+        self.assertIn("stop input=no reason=haiku ms=640 painted=- ", line)
+
     def test_a_failed_classifier_paints_green_and_logs_why(self):
         for answer, logged in (("error http-429 12", "input=error reason=http-429 ms=12"),
                                ("error no-token 3", "input=error reason=no-token ms=3"),

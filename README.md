@@ -291,7 +291,7 @@ sees it.
 | `hooks/notify.sh` | Notification(permission_prompt) hook: pops a toast (on Windows, resolving the toast path per platform: WSL via `wslpath`, native Windows git-bash via `cygpath`; on macOS, Notification Center through `osascript`) and rings like `stop-ring.sh`; obeys the device-wide mute: no ring while the sound is muted (the toast then shows without its chime), and no toast while toasts are muted | symlink `~/.claude/hooks/notify.sh` |
 | `hooks/tmux-state.sh` | Prompt, tool, SubagentStop, PermissionRequest, Notification and SessionStart hook: sets `@claude_state` (busy, wait, idle) on the tmux window the session is shown in, for the indicator in `tmux/claude.conf`; keeps a set of who holds a dialog open (`@claude_wait_by`), so the tab stays waiting until every open dialog is answered; the Stop's state is `stop-ring.sh`'s; does nothing outside tmux | symlink `~/.claude/hooks/tmux-state.sh` |
 | `hooks/session-pane.sh` | Sourced by the three hooks above, not a hook: finds the tmux pane a session is shown in, and whether a person sees it; holds the glyph's wait-set helpers and `read_mute`, which reads the device-wide mute for `notify.sh` and `stop-ring.sh` | symlink `~/.claude/hooks/session-pane.sh` |
-| `hooks/wants_input.py` | Not a hook: `stop-ring.sh` runs it, detached, on a main session's Stop; asks Haiku whether the reply's last 2,000 characters want the person (a question, an approval, a step only they can do) and prints `yes`, `no` or `error` with the reason and the time taken | symlink `~/.claude/hooks/wants_input.py` |
+| `hooks/wants_input.py` | Not a hook: `stop-ring.sh` runs it, detached, on a main session's Stop; reads the reply's wait lines (a Waiting on you list is `yes`; only `Waiting on the lead:` or lane lines ending the reply is `no`), else asks Haiku whether the reply's last 2,000 characters want the person (a question, an approval, a step only they can do); prints `yes`, `no` or `error` with the path that decided (or the error) and the time taken | symlink `~/.claude/hooks/wants_input.py` |
 | `hooks/mute_state.py` | Not a hook: the device-wide mute's flag (`$XDG_STATE_HOME/dotclaude/mute.json`), its reader and its locked writer; `read_mute` runs `mute_state.py check` only when a flag is there, and `tmux/claude-mute` and `pass-respawn` load it; a flag it can't read mutes nothing (see Hooks, "The device-wide mute") | symlink `~/.claude/hooks/mute_state.py` |
 | `hooks/haiku.py` | Not a hook: the direct Haiku Messages-API call (Claude subscription OAuth token, stdlib urllib, no API key) that `session-summary.sh` and `wants_input.py` share | symlink `~/.claude/hooks/haiku.py` |
 | `hooks/context-watch.sh` | Stop, PostToolUse and SessionStart(`compact`) hook: the auto-pass watcher; writes the context size to `ctx/<session>.json` (blank after a compact until a real count lands) and, at 300k, 480k and 520k (derived from `autoCompactWindow`), tells the session to run the pass skill, or with autopass off shows you one line at 520k; a shim over `hooks/context_watch.py`, which shares `hooks/autopass_state.py` (tiers, the tab flag, on or off); fails open, with errors in `context-watch.err` in the state dir | symlink `~/.claude/hooks/context-watch.sh`, `context_watch.py` and `autopass_state.py` |
@@ -534,13 +534,17 @@ need nothing extra.
   open at once keep it waiting until both are. A dialog no hook names an owner for (an MCP
   server's form) keeps it waiting only until the next activity, anyone's. At a Stop, `stop-ring.sh` marks it busy while an agent or shell
   the session started still runs (the rule that keeps the ring quiet), else idle, then asks
-  Haiku (`wants_input.py`) whether the reply wants you: a question, an approval, a step only you
-  can do. A yes paints it waiting, usually within a second or two. A failed call paints it
+  whether the reply wants you. `wants_input.py` reads the reply's wait lines first: a Waiting on
+  you list is a yes, and a reply that ends on top-level `Waiting on the lead: <what>` lines (or
+  a lane's), each what one sentence, with no `?` or word naming you in them and no `?` in the
+  prose before them, is a no, with no model call. Anything
+  else goes to Haiku: a question, an approval, a step only you can do. A yes paints it waiting, usually within a second or two. A failed call paints it
   waiting too, so a broken check shows as green rather than as silence. The paint lands only if
   the main session did nothing newer since that Stop, and each verdict is a
-  `stop input=<yes|no|error> ... painted=<1|0|->` line in `ring.log` (`-` when it painted no
+  `stop input=<yes|no|error> reason=<path> ... painted=<1|0|->` line in `ring.log` (the reason
+  is `wait-you`, `wait-other`, `haiku`, `empty` or an error's word; `-` when it painted no
   green: a no, or a queued prompt that started the next turn, `resumed=1`, which shows busy).
-  Each check is one small Haiku call on your subscription quota. A reply that leaves you a step for later ("run X when
+  Each check that reaches Haiku is one small call on your subscription quota. A reply that leaves you a step for later ("run X when
   you're ready") often reads as a report and stays blank, and one that only announces an ask
   for later ("I'll ask when the probes come up") can still paint it waiting. A new, resumed or cleared session
   starts blank, and `claude -p` runs never set it. A
