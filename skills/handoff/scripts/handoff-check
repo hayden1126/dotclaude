@@ -31,9 +31,9 @@ in a plain repo (the root STATUS.md). Checks:
              misreads it, only a warning
   claims     in a lane, every lane.json claim is named in the record
   pushed     in a lane, unpushed commits are noted in the record (a warning: pushes need Hayden)
-  lane-next  in a lane with a `lane next` checkout (.lane-next), nothing is uncommitted there and
-             the record names its branch: the next session adopts the branch, and `lane done`
-             refuses the lane while the checkout stands
+  lane-next  in a lane with a `lane next` checkout (.lane-next), the record names it and its
+             branch, so the next session adopts it (no git runs in it: its git dir is the lane's
+             to write, and this runs sandbox-off under park and pass)
   git        in a lanes repo, the common dir every lane shares has none of the tripwire's
              findings (lanelib.repo_tamper, DA15/DA16); each one fails
 The handoff skill runs it last; a handoff is not done until it passes.
@@ -165,54 +165,24 @@ def named(path: str, text: str) -> bool:
 
 
 def next_gaps(repo: lanelib.Repo, text: str) -> list[str]:
-    """The gaps a `lane next` checkout in the lane leaves (lanelib.NEXT_DIR): uncommitted work in
-    it (the next session adopts its branch, never its files, and `lane done` deletes it), or a
-    record that doesn't name its branch (the next session wouldn't know to adopt it). Its status
-    runs only when repo_filter passes, with its git dirs named outright (see below): `lane park`
-    and pass-respawn run this sandbox-off, and the tree's git dir is the lane's to write."""
-    top = os.path.join(repo.toplevel, lanelib.NEXT_DIR)
+    """The gap a `lane next` checkout in the lane leaves (lanelib.NEXT_DIR): a record that doesn't
+    name it and its branch, so the next session wouldn't know to adopt it. No git runs in it
+    here: `lane park` and pass-respawn run this sandbox-off, and git in that tree would take
+    its config from a git dir the lane writes (a repointed commondir, a config.worktree; review
+    rounds 1 and 2). Nothing needs its status here: `lane done` refuses while it stands at
+    all, and adopt and drop, sandboxed, refuse uncommitted work in it."""
     branch = lanelib.next_branch(repo.toplevel)
     if branch == "":
         return []
-    tree = os.path.join(top, "tree")
-    if branch is None or os.path.islink(tree) or not os.path.isdir(tree):
-        return [f"{lanelib.NEXT_DIR} names no branch, or its tree is a link or missing: adopt "
-                "or drop it (`lane next adopt`, `lane next drop`), or remove it by hand"]
-    gaps = []
-    # Every git dir and the tree named outright, every inherited GIT_* dropped: git would
-    # otherwise find the common dir through .lane-next/git/commondir, which the lane can repoint
-    # at a config of its own (a clean filter there runs a command), while repo_filter checked
-    # the lane's own chain. pass-respawn runs this sandbox-off with no GIT_COMMON_DIR of its own.
-    env = {"GIT_DIR": os.path.join(top, "git"), "GIT_COMMON_DIR": repo.common_dir,
-           "GIT_WORK_TREE": tree, "GIT_OPTIONAL_LOCKS": "0"}
-    # A worktree config would come from the git dir the lane writes: refuse rather than read it.
-    # Whether git reads one is the shared config's call alone, so the extension is read from that
-    # file, never the merged config, where a config.worktree's own `worktreeConfig = false`
-    # would hide it; and a config.worktree there at all refuses too.
-    per_tree = git(["config", "--file", os.path.join(repo.common_dir, "config"), "--get",
-                    "--bool", "extensions.worktreeConfig"], tree, env=env)
-    if per_tree.stdout.strip() != "false" and (
-            per_tree.returncode != 1 or os.path.lexists(os.path.join(top, "git",
-                                                                     "config.worktree"))):
-        gaps.append(f"{lanelib.NEXT_DIR}/tree went unchecked: the repo sets "
-                    "extensions.worktreeConfig, or the tree's git dir holds a config.worktree, so "
-                    "git there would read a config the lane writes")
-    elif repo_filter(repo) is None:
-        p = git(["-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", "status",
-                 "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty"], tree,
-                env=env)
-        dirty = [line[3:].split(" -> ")[-1].strip('"') for line in p.stdout.splitlines()]
-        if p.returncode != 0:
-            gaps.append(f"git status failed in {lanelib.NEXT_DIR}/tree: {p.stderr.strip()}")
-        elif dirty:
-            gaps.append(f"uncommitted in {lanelib.NEXT_DIR}/tree: {', '.join(dirty)}: commit "
-                        "them there (the next session adopts the branch, not the files)")
+    if branch is None:
+        return [f"{lanelib.NEXT_DIR} names no branch: adopt or drop it (`lane next adopt`, "
+                "`lane next drop`), or remove it by hand"]
     # The branch and the dir both: a short branch name (`fix`) can sit in any record by chance.
-    if not (named(branch, text) and lanelib.NEXT_DIR in text):
-        gaps.append(f"the record doesn't name branch {branch}, which {lanelib.NEXT_DIR} holds: "
-                    "say in State or Next that the next item is built there, so the next "
-                    "session adopts it (`lane next adopt`)")
-    return gaps
+    if named(branch, text) and lanelib.NEXT_DIR in text:
+        return []
+    return [f"the record doesn't name branch {branch}, which {lanelib.NEXT_DIR} holds: say in "
+            "State or Next that the next item is built there, so the next session adopts it "
+            "(`lane next adopt`)"]
 
 
 def head_carries(repo: lanelib.Repo, path: str) -> bool:

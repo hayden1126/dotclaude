@@ -907,9 +907,14 @@ sandbox-off from the shared git dir, which every lane can write: LR7's risk).
 
 **Losing nothing.** `lane done` refuses a lane while `.lane-next` stands, by its presence alone,
 with no git run on lane-written files outside the sandbox: its `.gitignore` hides it from the
-status `done` checks, so the worktree remove would delete it. `handoff-check` fails on uncommitted
-work there and on a record that doesn't name its branch, so a fresh session knows to adopt it.
-`lane next drop` removes a clean one and keeps the branch.
+status `done` checks, so the worktree remove would delete it. `handoff-check` fails on a record
+that doesn't name `.lane-next` and its branch, so a fresh session knows to adopt it. It runs no git
+there: `lane park` and pass-respawn run it outside the sandbox, and git in that tree takes its
+config from a git dir the lane writes. Review found two ways in (a repointed `commondir`, a
+`config.worktree` hiding the extension that reads it), and since nothing loses work without the
+check (`done` refuses on presence, `adopt` and `drop` refuse uncommitted work, sandboxed), the
+status went rather than a third guard. `lane next drop` removes a clean one and keeps the
+branch.
 
 **The overlap rule.** `lane next check` intersects the queued PR's files (the three-dot diff from
 the base) with the next work's (committed, staged, changed and untracked, from the base it

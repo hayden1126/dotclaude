@@ -361,7 +361,7 @@ class Gates(test_cli.Fakes):
         self.assertTrue(os.path.isdir(self.tree))
         self.assertEqual(self.lane_json("chart-fix")["state"], "active")
 
-    def test_handoff_check_wants_the_branch_named_and_the_checkout_clean(self):
+    def test_handoff_check_wants_the_checkout_and_its_branch_named(self):
         self.hand_off()
         out = self.check()
         self.assertIn(f"the record doesn't name branch {NEXT}", out)
@@ -372,8 +372,6 @@ class Gates(test_cli.Fakes):
         self.write(self.record("chart-fix"), self.read(self.record("chart-fix")).replace(
             "## Next\n", f"## Next\n- Adopt {NEXT} from .lane-next after the merge.\n"))
         self.assertNotIn(f"the record doesn't name branch {NEXT}", self.check())
-        self.write(os.path.join(self.tree, "draft.txt"), "x\n")
-        self.assertIn("uncommitted in .lane-next/tree: draft.txt", self.check())
 
     def test_handoff_check_outside_the_sandbox_takes_no_config_from_a_repointed_commondir(self):
         # pass-respawn runs handoff-check sandbox-off with no GIT_COMMON_DIR. The lane can write
@@ -395,16 +393,6 @@ class Gates(test_cli.Fakes):
                            capture_output=True, text=True, timeout=60)
         self.assertNotIn("Traceback", p.stderr)
         self.assertFalse(os.path.exists(marker), p.stdout + p.stderr)
-        self.assertIn("uncommitted in .lane-next/tree", p.stdout)
-
-    def test_park_refuses_a_dirty_next_checkout(self):
-        self.env["FAKE_GH_OUT"] = "[]"
-        self.write(self.record("chart-fix"), self.read(self.record("chart-fix")).replace(
-            "## Next\n", f"## Next\n- Adopt {NEXT} from .lane-next after the merge.\n"))
-        self.write(os.path.join(self.tree, "draft.txt"), "x\n")
-        p = self.run_lane("park", "chart-fix")
-        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-        self.assertIn("uncommitted in .lane-next/tree: draft.txt", p.stdout + p.stderr)
 
     def test_a_worktree_config_the_lane_writes_never_hides_the_extension(self):
         # With extensions.worktreeConfig on in the shared config, git reads
@@ -422,4 +410,3 @@ class Gates(test_cli.Fakes):
                            capture_output=True, text=True, timeout=60)
         self.assertNotIn("Traceback", p.stderr)
         self.assertFalse(os.path.exists(marker), p.stdout + p.stderr)
-        self.assertIn(".lane-next/tree went unchecked", p.stdout)

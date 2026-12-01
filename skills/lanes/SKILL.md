@@ -201,9 +201,10 @@ an unregistered worktree: `lane whoami` tells you which.
    - Build and test there (in a subshell `cd`, or `git -C`). Before each commit, `lane next
      check` exits 1 naming any file the queued PR changes too: commit what's there and stop
      building until the merge, since a review fix on the queued PR would conflict.
-   - The record names `<b>` in State or Next: `handoff-check` fails until it does, and on
-     uncommitted work in `.lane-next`. `lane done` refuses the lane while `.lane-next` stands;
-     `lane next drop` removes a clean one and keeps the branch.
+   - The record names `.lane-next` and `<b>` in State or Next: `handoff-check` fails until it
+     does. Commit there before a handoff: `adopt` and `drop` refuse uncommitted work in it, and
+     `lane done` refuses the lane while `.lane-next` stands. `lane next drop` removes a clean one
+     and keeps the branch.
    - A failed merge (the merge queue's run or the checks): the lead tells the lane, which goes
      back to the PR in its own folder. `.lane-next` waits.
 
