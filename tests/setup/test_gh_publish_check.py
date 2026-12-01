@@ -148,22 +148,14 @@ class Denylist(Base):
         self.assertIn("`--template` (t.md), line 1", self.denied("gh pr create -T t.md"))
         self.assertIn("`--recover`", self.denied("gh issue create --recover t.md"))
 
-    def test_heredoc_stdin(self):
-        reason = self.denied(f"gh pr comment 3 --body-file - <<'EOF'\nfine\n{WORD}\nEOF")
-        self.assertIn("`--body-file` (stdin), line 2", reason)
-        self.assertIsNone(self.judge("gh pr comment 3 -F - <<'EOF'\ncosts $5 and `x`\nEOF"))
-        self.assertIn("expansion", self.denied("gh pr comment 3 -F - <<EOF\nhi $USER\nEOF"))
-        self.assertIn("`--body-file` (stdin)", self.denied(f"gh pr comment 3 -F - <<< '{OTHER}'"))
-
-    def test_cat_heredoc_substitution_is_read(self):
-        body = f"gh pr create -t x --body \"$(cat <<'EOF'\nline one\n{OTHER}\nEOF\n)\""
-        self.assertIn("`--body`, line 2", self.denied(body))
-        self.assertIsNone(self.judge(body.replace(OTHER, "clean")))
+    def test_the_reopen_comment_is_scanned(self):
+        self.assertIn("`--comment`, line 1", self.denied(f"gh pr reopen 5 -c {WORD}"))
+        self.assertIn("`--comment`, line 1", self.denied(f"gh issue reopen 5 --comment={OTHER}"))
+        self.assertIsNone(self.judge("gh issue reopen 5 -c fine"))
 
     def test_an_expansion_denies_while_a_list_is_active(self):
-        for command in ('gh pr create -t x --body "$BODY"', "gh pr create -t \"$(date)\"",
-                        "gh pr create -t $'a\\tb'", 'gh pr comment "$PR" -b ok',
-                        "gh pr create -t x -b \"$(cat notes.md)\""):
+        for command in ('gh pr create -t x --body "$BODY"', "gh pr create -t $'a\\tb'",
+                        'gh pr comment "$PR" -b ok', "gh pr create -t $((1 + 2))"):
             with self.subTest(command=command):
                 self.assertIn("built by an expansion", self.denied(command))
 
@@ -188,12 +180,15 @@ class Denylist(Base):
         self.assertIsNone(self.judge("gh api repos/{owner}/{repo}/pulls --jq '.[] | $x'"))
         self.assertIsNone(self.judge("gh api $ENDPOINT"))
 
-    def test_launchers_that_hide_gh_deny(self):
-        for command in ("xargs gh pr create -t x < f", 'bash -c "gh pr create -t $T"',
-                        "eval gh issue create -b hi"):
+    def test_launchers_and_unread_scripts_are_left_to_the_sandbox(self):
+        # They always run sandboxed, with no gh credential (probe 2), so no deny here.
+        for command in ('git ls-files | xargs grep -n "gh api"',
+                        "find . -exec grep -l 'gh pr create' {} +",
+                        "xargs gh pr create -t x < f", 'bash -c "gh pr create -t $T"',
+                        "eval gh issue create -b hi", "watch gh pr checks 5",
+                        "bash <<'EOF'\ngh pr create -t x\nEOF"):
             with self.subTest(command=command):
-                self.assertIn("launcher", self.denied(command))
-        self.assertIsNone(self.judge("watch gh pr checks 5"))
+                self.assertIsNone(self.judge(command))
         self.assertIn("`--title`", self.denied(f"bash -c 'gh pr create -t {WORD}'"))
         self.assertIn("`--title`", self.denied(f"URL=$(gh pr create -t {WORD})"))
 
@@ -287,10 +282,45 @@ class Files(Base):
         with mock.patch.object(G, "FILE_MAX", 16):
             self.assertIn("is over 16 bytes", self.denied("gh pr create -F big.md"))
 
-    def test_stdin_without_a_heredoc_and_unreadable_paths_deny(self):
-        cases = {"gh pr create -F -": "reads stdin", "cat b | gh pr create -F -": "reads stdin",
-                 "gh pr create -F - < b.md": "reads stdin",
-                 'gh pr create -F "$TMPDIR/b.md"': "path built by an expansion",
+    def test_stdin_always_denies(self):
+        # A redirect or heredoc runs gh sandboxed, with no credential (probe 2).
+        for command in ("gh pr create -F -", "cat b | gh pr create -F -",
+                        "gh pr create -F - < b.md", "gh pr comment 3 --body-file - <<'EOF'\nok\nEOF",
+                        "gh issue comment 3 -F - <<< 'ok'", "gh api repos/o/r/issues --input -",
+                        "gh api graphql -F query=@- <<'EOF'\nmutation { x }\nEOF",
+                        "gh pr edit 3 -dF-"):
+            with self.subTest(command=command):
+                reason = self.denied(command)
+                self.assertIn("gh can't read a body from stdin here", reason)
+                self.assertIn("pass its literal path", reason)
+
+    def test_a_substitution_in_the_call_always_denies(self):
+        for command in ("gh pr create -t x --body \"$(cat <<'EOF'\nfine\nEOF\n)\"",
+                        "gh pr create -t \"$(date)\"", "gh pr comment `cat n` -b ok",
+                        "gh api graphql -f query=\"$(cat q.graphql)\""):
+            with self.subTest(command=command):
+                self.assertIn("runs gh inside the sandbox", self.denied(command))
+        self.assertIsNone(self.judge("echo \"$(date)\" && gh pr create -t fine"))
+
+    def test_project_settings_add_read_denies(self):
+        secret = self.write("proj/private/a.md", "x\n")
+        self.write("proj/open/b.md", "x\n")
+        self.write("proj/.claude/settings.json", json.dumps(
+            {"sandbox": {"filesystem": {"denyRead": ["private"]}}}))
+        self.write("proj/.claude/settings.local.json", json.dumps(
+            {"sandbox": {"filesystem": {"denyRead": [f"{self.tmp_root}/x", "~/no-such-dir-y"]}}}))
+        self.write("tmproot/x/c.md", "x\n")
+        self.assertIn("read deny", self.denied(f"gh pr create -F {secret}"))
+        self.assertIn("read deny", self.denied("cd private && gh pr create -F a.md"))
+        self.assertIn("read deny", self.denied(f"gh pr create -F {self.tmp_root}/x/c.md"))
+        self.assertIsNone(self.judge("gh pr create -F open/b.md"))
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        self.assertIn(os.path.join(home, "no-such-dir-y"), G.read_denied())
+        self.write("proj/.claude/settings.local.json", "[not an object")
+        self.assertIn("read denies can't be checked", self.denied("gh pr create -F open/b.md"))
+
+    def test_unreadable_paths_deny(self):
+        cases = {'gh pr create -F "$TMPDIR/b.md"': "path built by an expansion",
                  "gh pr create -F ~other/b.md": "another user's home",
                  "cd $X && gh pr create -F b.md": "a cd before it can't be followed"}
         for command, why in cases.items():
@@ -307,8 +337,20 @@ class Index(Base):
         gone = os.path.join(self.tmp, "lists", "gone.txt")
         self.lists(gone)
         reason = self.denied("gh pr create -t fine -d")
-        self.assertIn(f"the denylist {gone} is missing", reason)
+        self.assertIn(f"the list on line 3 of {self.index} is missing", reason)
+        self.assertNotIn(gone, reason)
         self.assertIsNone(self.judge("gh pr view 3"))
+
+    def test_a_failing_list_is_named_by_its_index_line_never_its_path(self):
+        first = self.write("lists/a.txt", f"{WORD}\n")
+        gone = os.path.join(self.tmp, WORD, "gone.txt")  # its path holds the other list's entry
+        self.lists(first, gone)
+        reason = self.denied("gh pr create -t fine")
+        self.assertIn(f"the list on line 4 of {self.index} is missing", reason)
+        self.assertNotIn(gone, reason)
+        os.makedirs(gone)
+        self.assertIn(f"the list on line 4 of {self.index} can't be read",
+                      self.denied("gh pr create -t fine"))
 
     def test_an_index_that_cant_be_read_or_decoded_denies(self):
         os.makedirs(self.index)
@@ -348,7 +390,6 @@ class GraphQL(Base):
                         "gh api graphql -f query=$'\\x6dutation { x }'",
                         "gh api graphql -F query=@m.graphql",
                         "gh api /graphql --input m.graphql",
-                        "gh api graphql -F query=@- <<'EOF'\nmutation { x }\nEOF",
                         'gh api graphql -f query="$Q"',
                         "gh api $EP -f query='mutation { x }'"):
             with self.subTest(command=command):
