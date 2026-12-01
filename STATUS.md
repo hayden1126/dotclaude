@@ -372,7 +372,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     install isn't in the post-merge chain (each merge needs a pull and `./setup.sh` there), and
     KC1 (private findings) means a sandboxed command there reaches Keychain items. Hayden's pick
     (2026-12-01): probe which CLI tokens sandboxed Bash reaches on the Mac, then decide, before any
-    repo moves (probe list private, beside the findings).
+    repo moves (probe list private, beside the findings). Probe done 2026-12-01 by a Mac session;
+    results, fixes and the one item still open are in the private findings under KC1.
+  - **ask-check held one AskUserQuestion twice on the Mac** (a Mac session, 2026-12-01): its first
+    refusal says the check won't stop that ask again before the user's next answer, yet the resend
+    was held again. Not seen on this PC; check where and how the once-marker is kept on macOS.
   - **`lane trial` can't name a failing `node --test` test on node 26** (lane macos-port, seen on
     the Mac with node v26.13.1, 2026-12-01; this PC's v22 prints TAP): trial reads failing ids
     only from TAP (`TAP_FAIL` in `skills/lanes/scripts/lane`), and node 26 prints its spec
