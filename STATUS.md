@@ -851,7 +851,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     lane's suite runs can fail its SandboxReality test once: the rewrite swaps `.git/config`
     under the running sandbox's mount. Wait for `lane ls` to drop the `suite` lock. The other
     way round: while any lane's sandboxed command runs, an empty read-only `.git/config.lock`
-    sits in the main checkout and every config write fails ("could not lock config file"). A
+    sits in the main checkout and every config write fails ("could not lock config file").
+    It can also outlive its command: one from 2026-11-30 11:18 stayed about 13 h and blocked
+    every lane's `git push -u` until the lead removed it on Hayden's OK (2026-12-01). To tell
+    a leftover from a live one, `stat` it with the sandbox off (a real host file) and grep every
+    `/proc/*/mountinfo` for it: no match means no live sandbox holds it, and `rm` with the
+    sandbox off, after asking, clears it. A
     lead PR's branch then takes `git branch --no-track <b> origin/main` plus `git worktree add
     <dir> <b>`, neither of which writes config (2026-10-19, #132).
   - A detached job started from a lane's held install keeps running in the lane after the
