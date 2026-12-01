@@ -795,10 +795,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - 2026-11-30 evening, the lead passed at a full context. Live: glyph-wait (#195, next in
     merge order), lock-queue (PR 2, the machine-wide lock, in review), macos-port (PR 2, the
     /proc readers; it merges after lock-queue PR 2, Hayden's pick 2026-11-30). Parked: practices, stop-check (reopen 2026-12-06 for its live-data replay), demo-av
-    (last). Machine-load rule (another repo's lead, 2026-11-30): no dotclaude trial or full
-    suite until that lead sends "timed queue drained"; after it, trials and full suites run
-    inside that repo's heavy-run flock line, fail-fast, with a busy exit coming to the lead,
-    until lock-queue PR 2 ships. Lock-queue waits on that all-clear for its trial. Hayden's
+    (last). Machine-load rule (another repo's lead, 2026-11-30): that lead's "timed queue
+    drained" came 2026-12-01 00:05Z and the lead passed it to all three lanes. Until lock-queue
+    PR 2 ships, trials and full suites run inside that repo's heavy-run flock line, fail-fast.
+    One channel: a lane's busy exit comes to the lead, and the lead asks that repo's lead for
+    the slot. Queued there behind its own three heavies: glyph-wait, lock-queue, macos-port,
+    one at a time; that lead messages when glyph-wait's slot is free. Hayden's
     Mac state and open items: memory [[hayden-new-device-goal]]. The model-routing
     `/interview` stays paused (`~/scratch/model-router/VISION.md`).
   0. Live lanes: `lane ls`; state in their records (2026-11-08: practices and demo-av kept open,
