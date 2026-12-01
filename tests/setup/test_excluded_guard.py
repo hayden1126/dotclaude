@@ -484,7 +484,7 @@ class Rule1PathArguments(Guard):
 
     def test_git_with_remotes_refs_and_urls_passes(self):
         for call in ("git push", "git push origin feat/x", "git push -u origin HEAD:refs/heads/x",
-                     "git push --force-with-lease origin main",
+                     "git push origin feat/x --force-with-lease=feat/x:abc1234",
                      "git fetch origin", "git fetch --prune origin", "git pull --ff-only",
                      "git ls-remote https://github.com/x/y", "git fetch git@github.com:x/y.git",
                      f"git push -q {self.proj}", f"git fetch {self.lane}"):
@@ -853,7 +853,8 @@ class Rule1PathArguments(Guard):
 
     def test_ordinary_calls_pass(self):
         for call in ("git push", "git push origin main", "git push -u origin HEAD",
-                     "git push --force-with-lease origin feat/x", "git push origin --delete feat/x",
+                     "git push origin feat/x --force-with-lease=feat/x:abc1234",
+                     "git push origin --delete feat/x",
                      "git fetch origin", "git fetch --prune", "git pull --ff-only",
                      "git ls-remote --heads origin", "git fetch origin main:refs/remotes/origin/main",
                      "git push origin main 2>&1 | tail -3", "git fetch origin && git merge --ff-only",
@@ -1531,6 +1532,112 @@ class Rule1EnvConfig(Guard):
                          "GIT_CONFIG_PARAMETERS": "'submodule.recurse=false'"})
         self.allowed("git push")
         self.allowed("git fetch origin")
+
+
+SHA = "abc1234"
+LEASE = f"--force-with-lease=feat:{SHA}"
+
+
+class PushForce(Guard):
+    """A git push forces only as `git push origin <b> --force-with-lease=<b>:<sha>`."""
+
+    def write_settings(self, extra=None):
+        # `git push -*` and `git -C *` make the flag-first and -C forms candidates too.
+        super().write_settings({"excludedCommands": EXCLUDED + ["git push -*", "git -C *"],
+                                **(extra or {})})
+
+    def forced(self, call, rule, word=None):
+        reason = self.denied(call, "push-force", word)
+        self.assertIn(f"[{rule}]", reason)
+        self.assertIn("--force-with-lease=<branch>:<sha>", reason)
+        return reason
+
+    def test_the_pinned_form_passes_after_the_remote_and_before_it(self):
+        for call in (f"git push origin feat {LEASE}", f"git push {LEASE} origin feat",
+                     f"git push origin feat/x --force-with-lease=feat/x:{'0' * 40}",
+                     f"git push origin feat --force-with-lease=refs/heads/feat:{SHA}",
+                     f"git push origin feat --force-w=feat:{SHA}",
+                     f"git push -u origin feat {LEASE}",
+                     f"git push origin feat {LEASE} --force-if-includes",
+                     "git push origin feat --force-if-includes",
+                     "git push origin feat --no-force --no-force-with-lease",
+                     "git push origin main", "git push origin feat:other"):
+            with self.subTest(call=call):
+                self.allowed(call)
+
+    def test_plain_force_spellings_are_refused(self):
+        for call, word in (("git push origin feat -f", "--force"),
+                           ("git push -uf origin feat", "--force"),
+                           ("git push origin feat --force", "--force"),
+                           (f"git push origin feat {LEASE} --force", "--force"),
+                           ("git push origin +feat", "+feat"),
+                           (f"git push origin +feat {LEASE}", "+feat")):
+            with self.subTest(call=call):
+                self.forced(call, "F1" if word == "--force" else "F3", word)
+
+    def test_an_ambiguous_force_prefix_is_refused_and_names_the_pinned_form(self):
+        for call in ("git push origin feat --forc", "git push origin feat --fo"):
+            with self.subTest(call=call):
+                reason = self.denied(call, "rule1")
+                self.assertIn("ambiguous prefix", reason)
+                self.assertIn("--force-with-lease=<branch>:<sha>", reason)
+
+    def test_a_lease_without_a_pinned_commit_is_refused(self):
+        for call in ("git push origin feat --force-with-lease",
+                     "git push origin feat --force-with-lease=feat",
+                     "git push origin feat --force-with-lease=feat:",
+                     "git push origin feat --force-w=feat",
+                     "git push origin feat --force-with-lease=feat:ABC1234",
+                     "git push origin feat --force-with-lease=feat:abc12",
+                     "git push origin feat --force-with-lease=feat:xyz1234",
+                     f"git push origin feat --force-with-lease=feat:{'a' * 41}",
+                     "git push origin feat --force-with-lease=feat:HEAD~1"):
+            with self.subTest(call=call):
+                self.forced(call, "F2")
+
+    def test_the_lease_must_guard_the_one_plain_branch_pushed(self):
+        for call in (f"git push origin other {LEASE}",
+                     f"git push origin feat other {LEASE}",
+                     f"git push origin feat:other {LEASE}",
+                     f"git push origin refs/heads/feat {LEASE}",
+                     f"git push origin HEAD:feat {LEASE}",
+                     f"git push origin {LEASE}"):
+            with self.subTest(call=call):
+                self.forced(call, "F3")
+
+    def test_main_master_head_and_the_remote_default_are_refused(self):
+        self.write(os.path.join(self.proj, ".git", "refs", "remotes", "origin", "HEAD"),
+                   "ref: refs/remotes/origin/trunk\n")
+        for branch in ("main", "master", "HEAD", "trunk"):
+            call = f"git push origin {branch} --force-with-lease={branch}:{SHA}"
+            with self.subTest(call=call):
+                self.forced(call, "F4", branch)
+        self.allowed(f"git push origin feat {LEASE}")
+        self.write(os.path.join(self.proj, ".git", "refs", "remotes", "origin", "HEAD"),
+                   "0123456789abcdef0123456789abcdef01234567\n")  # not symbolic: no default read
+        self.allowed(f"git push origin trunk --force-with-lease=trunk:{SHA}")
+
+    def test_two_leases_or_a_lease_with_a_wider_push_are_refused(self):
+        for call in (f"git push origin feat {LEASE} {LEASE}",
+                     f"git push origin feat {LEASE} --tags", f"git push --all origin {LEASE}",
+                     f"git push --mirror origin {LEASE}", f"git push -d origin feat {LEASE}",
+                     f"git push --branches origin {LEASE}"):
+            with self.subTest(call=call):
+                self.forced(call, "F5")
+
+    def test_git_dash_c_push_is_judged_the_same_way(self):
+        self.forced("git -C . push origin feat -f", "F1")
+        self.forced("git -C . push origin feat --force-with-lease=feat", "F2")
+        # The pinned form passes the force check; -C before push is refused as before (rule 1).
+        reason = self.denied(f"git -C . push origin feat {LEASE}", "rule1", "-C")
+        self.assertNotIn("push-force", reason)
+
+    def test_push_args_finds_push_after_gits_global_options(self):
+        args = load_guard().push_args
+        self.assertEqual(args(["git", "-C", ".", "-c", "a=b", "push", "x"]), ["x"])
+        self.assertEqual(args(["git", "--git-dir=.git", "push"]), [])
+        self.assertIsNone(args(["git", "fetch", "push"]))
+        self.assertIsNone(args(["gh", "push"]))
 
 
 class SubmoduleRecursion(Guard):
