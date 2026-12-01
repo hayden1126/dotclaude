@@ -369,8 +369,9 @@ OTHER_RULES = [
 ] + [
     # In the excluded families gh still reads a file by path outside the sandbox, where denyRead
     # doesn't bind it, and sends it to GitHub (Hayden, 2026-10-13). For gh pr and gh issue,
-    # hooks/gh_publish_check.py parses gh's arguments (bundles like `-dF` too) and denies a body
-    # file under a denyRead path, so `--body-file` asks nothing there (Hayden, 2026-12-01). gh
+    # hooks/gh_publish_check.py parses gh's arguments (bundles like `-dF` too) and refuses a file
+    # gh reads unless it is a regular file in the project or the sandbox's temp dir and off
+    # denyRead, so `--body-file` asks nothing there (Hayden, 2026-12-01). gh
     # api keeps its asks: REST stays unallowed, and graphql reads should use -f. A shell
     # redirect needs no rule: it is opened in the sandbox.
     Rule(rule, "reads a local file and sends it to GitHub", samples)

@@ -236,9 +236,10 @@ Asks cover what an excluded command could still be made to run or read:
   read a local file and send it to GitHub (`-F`, `--field`, `--input`), since denyRead doesn't
   bind an excluded command. These asks match anywhere in the command, so a `-f` value whose text
   names one of these flags asks too. For `gh pr` and `gh issue`, `hooks/gh-publish-check.sh`
-  parses gh's arguments instead (bundles like `-dF` too, which a glob misses) and denies a
-  `--body-file` or `pr create -T` template under a denyRead path, or one that isn't a regular
-  file, so a draft's `--body-file` asks nothing (Hayden, 2026-12-01). That check holds only while
+  parses gh's arguments instead (bundles like `-dF` too, which a glob misses) and refuses a file
+  it reads (`--body-file`, `--recover`, a `pr create -T` template) unless it is a regular file in
+  the project checkout or the sandbox's temp dir and off every denyRead path, so a draft's
+  `--body-file` asks nothing (Hayden, 2026-12-01). That check holds only while
   hooks run: a project setting that turns hooks off removes it;
 - `lane init --setup` or `--root`, `lane done --abandon`, `codex-delegate --network` and
   `--no-scope` (these wrappers take no abbreviated flag), and the Windows shells.
@@ -316,7 +317,7 @@ sees it.
 | `hooks/lane-guard.sh` | PreToolUse(Edit/Write/MultiEdit) hook: denies writes to another lane's record or the lanes CLI's data, and relative identity in status files; a shim over `hooks/lane_guard.py`; fails open | symlink `~/.claude/hooks/lane-guard.sh` and `lane_guard.py` |
 | `hooks/delete-guard.sh` | PreToolUse(Bash) hook, sandbox-off commands only: denies a delete whose path uses a variable the command didn't set, a command substitution that would widen it if empty, or a top-level or home tree; a shim over `hooks/delete_guard.py`, which reads commands with `hooks/bash_words.py`; fails open | symlink `~/.claude/hooks/delete-guard.sh`, `delete_guard.py` and `bash_words.py` |
 | `hooks/excluded-guard.sh` | PreToolUse(Bash) hook, excluded commands only: refuses one whose cwd resolves to another repo or to a broken git dir git would look past, or sits below its repo top, whose git config, legacy remote files, local remote URLs, local repository words (a remote group's members too) or PATH a sandboxed session could write, a default remote (or `lane`'s own `origin`) the config doesn't define, a `url.<base>` rewrite base that isn't a network URL with a host, a fetch, pull or push with submodule recursion on, a `gh` flag before a `pr` or `issue` subcommand, git's dir location variables set, or a `claude` or `codex` call outside the project root; a shim over `hooks/excluded_guard.py`; fails closed for excluded heads | symlink `~/.claude/hooks/excluded-guard.sh` and `excluded_guard.py` |
-| `hooks/gh-publish-check.sh` | PreToolUse(Bash) hook on publishing `gh pr`/`gh issue` calls and `gh api`: denies a body or input file under a denyRead path or not a regular file, and text matching the private denylists the fixed index `~/.config/dotclaude/gh-denylists` names; asks on a graphql mutation; a shim over `hooks/gh_publish_check.py`; fails closed | symlink `~/.claude/hooks/gh-publish-check.sh` and `gh_publish_check.py` |
+| `hooks/gh-publish-check.sh` | PreToolUse(Bash) hook on publishing `gh pr`/`gh issue` calls and `gh api`: denies a file gh would read that isn't a regular file in the project or the sandbox's temp dir, off denyRead, and text matching the private denylists the fixed index `~/.config/dotclaude/gh-denylists` names; asks on a graphql mutation; a shim over `hooks/gh_publish_check.py`; fails closed | symlink `~/.claude/hooks/gh-publish-check.sh` and `gh_publish_check.py` |
 | `hooks/excluded-check.sh` | SessionStart hook: shows what the excluded-command guard would refuse from the session's project and PATH, with the Edit deny rule for each dir, once per change in those findings; runs `excluded_guard.py --session`; fails open | symlink `~/.claude/hooks/excluded-check.sh` |
 | `hooks/macos-check.sh` | SessionStart hook, macOS only: puts one line in context (hand a package install that hits the `.vscode` sandbox deny to the user's terminal, never retry it unsandboxed) and warns when the session's PATH lacks python3 3.12 or newer, bash 5 or newer, or `timeout`/`gtimeout`; prints nothing elsewhere; fails open | symlink `~/.claude/hooks/macos-check.sh` |
 | `hooks/memory-git.sh` | SessionStart/Stop hook: commits every project's auto-memory to a local-only git repo (`$XDG_STATE_HOME/dotclaude/memory.git`); never blocks | symlink `~/.claude/hooks/memory-git.sh` |
@@ -895,7 +896,9 @@ need nothing extra.
   denyRead path, and is a regular file (Hayden, 2026-12-01: a body file elsewhere, such as private
   notes in `~/scratch`, would publish unasked). Write the path out: one built from a variable
   (`"$TMPDIR/b.md"`) is refused, since excluded commands run with another `$TMPDIR`. Stdin (`-`)
-  is read only from a heredoc on the gh call itself. It also denies any title,
+  is refused: on 2.1.333 a redirect, heredoc, pipe, chain or substitution runs the whole line in
+  the sandbox, where gh has no credential, so only a line that is one plain gh call publishes
+  (probed 2026-12-01). It also denies any title,
   body, comment, field or file text that matches a private denylist. The lists come from a fixed
   index file under the passwd entry's home, `~/.config/dotclaude/gh-denylists`, one list path per
   line, so this public repo names no list and no word. No index file: the word check is off and
