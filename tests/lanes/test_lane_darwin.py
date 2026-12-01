@@ -220,6 +220,45 @@ class InRepo(_fixture.LanesRepo):
             LANE.main(["serve", "--stop", "5191"])
             self.assertNotIn("waitid", self.err.getvalue())
 
+    def serve_cut_off(self, known: bool):
+        """Run `lane serve -- sleep 60` with procmac losing its pid list once the server starts.
+        known: the fake procmac knows the server (its start reads, so serve's wait is what
+        hits CantTell), else serve's record of it does. The leader's pid and exit code."""
+        # The fake's own listeners would fill the lane's one port.
+        self.pm.procs = {pid: row[:7] + ({},) + row[8:] for pid, row in self.pm.procs.items()}
+        started = []
+        real = subprocess.Popen
+
+        def popen(argv, *args, **kwargs):
+            child = real(argv, *args, **kwargs)
+            if argv != ["sleep", "60"]:  # lane's own git calls
+                return child
+            started.append(child)
+            if known:
+                self.pm.procs[child.pid] = ("sleep", "S", os.getpid(), START + 9 * SEC,
+                                            self.path, ["sleep", "60"], {}, {}, [])
+            self.pm.unread.add("pids")
+            return child
+
+        with self.at(self.path, _LANE_TEST_SANDBOXED="0"), \
+                mock.patch.object(subprocess, "Popen", popen):
+            rc = LANE.main(["serve", "--", "sleep", "60"])
+        self.assertEqual(len(started), 1, self.err.getvalue())
+        return started[0], rc
+
+    def test_a_serve_whose_processes_can_t_be_read_kills_its_own_group(self):
+        # Without the kill, end_serve's scan raises CantTell again and the server runs on,
+        # unrecorded or unwaited. Its group is serve's own (the leader is unreaped).
+        for known in (False, True):
+            with self.subTest(known=known):
+                self.pm.unread.discard("pids")
+                self.err.truncate(0)
+                self.err.seek(0)
+                child, rc = self.serve_cut_off(known)
+                self.assertEqual(rc, 1)
+                self.assertRegex(self.err.getvalue(), r"lane: can't read this Mac's processes")
+                self.assertEqual(child.wait(timeout=5), -signal.SIGKILL)
+
     def test_remove_worktree_without_o_path(self):
         repo = lanelib.resolve(self.main)
         admin = os.listdir(os.path.join(self.common, "worktrees"))

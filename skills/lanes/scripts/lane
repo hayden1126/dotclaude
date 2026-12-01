@@ -3884,6 +3884,15 @@ def end_serve(token: str, root: str, sid: int | None = None, send=None) -> tuple
     return [f"{p.pid} {p.comm}" for p in ours], named(outside)
 
 
+def kill_session(sid: int) -> None:
+    """SIGKILL the process group serve started its server in (start_new_session, so the group's
+    id is sid), for when its processes can't be read to end them one by one (macOS, CantTell).
+    Safe by id: serve holds its leader unreaped, so sid can't name another group yet. Known
+    limit: a member that moved itself to a group of its own isn't hit."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(sid, signal.SIGKILL)
+
+
 def served_live(rec: dict, root: str) -> tuple[list[lanelib.Proc], list[lanelib.Proc]]:
     """What still runs of the serve rec names, (ours, outside) as served_procs sorts them."""
     return served_procs(rec["token"], root) if lanelib.this_boot(rec) else ([], [])
@@ -4227,8 +4236,13 @@ def cmd_serve(args) -> int:
                 "boot": lanelib.boot_id(), "token": token, "argv": argv, "log": log,
                 "started": now_iso()})
         except BaseException as e:
-            end_serve(token, top, sid)
-            os.close(fd)
+            try:
+                end_serve(token, top, sid)
+            except lanelib.CantTell:
+                kill_session(sid)
+                raise
+            finally:
+                os.close(fd)
             if isinstance(e, OSError):
                 raise LaneError(f"can't record the serve at {repo.served_path(lane['id'], port)} "
                                 f"({e.strerror or e}), so `--stop` couldn't reach it: it is "
@@ -4248,7 +4262,11 @@ def cmd_serve(args) -> int:
         if failed:  # once: a second run would match by a session id its wait may have freed
             return 1
         failed.append(why)
-        left, outside = end_serve(token, top, sid)
+        try:
+            left, outside = end_serve(token, top, sid)
+        except lanelib.CantTell:
+            kill_session(sid)
+            raise
         with contextlib.suppress(subprocess.TimeoutExpired):
             child.wait(timeout=1)
         if not left:
