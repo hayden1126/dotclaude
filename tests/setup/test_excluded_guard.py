@@ -1671,8 +1671,50 @@ class PushForce(Guard):
         self.git("symbolic-ref", "refs/remotes/up/HEAD", "refs/remotes/up/dev", cwd=self.proj)
         self.allowed(f"git push up {pinned('feat')}")
         self.forced(f"git push up {pinned('dev')}", "F4")
+        # git pushes to the positional remote, not --repo (review round 5): refuse both at once.
+        self.forced(f"git push --repo=origin up {pinned('dev')}", "F4")
+        self.forced(f"git push --repo=origin up {pinned('feat')}", "F4")
         self.assertIn("can't be read here",
                       self.forced(f"git push https://github.com/x/z {pinned('feat')}", "F4"))
+
+    def judge(self, guard, branch):
+        """The refusal check_push_force raises for the pinned form on branch, in process (so
+        PROTECTED_LIST can be patched), or None when it passes."""
+        try:
+            guard.check_push_force(self.env, self.proj,
+                                   ["git", "push", "origin", *pinned(branch).split()])
+        except guard.Refusal as r:
+            return str(r)
+        return None
+
+    def test_the_protected_branches_list_adds_names_and_fails_closed(self):
+        # origin/HEAD is session-writable, so a list only Hayden writes protects a default even
+        # when origin/HEAD is repointed (review round 5).
+        guard = load_guard()
+        listing = os.path.join(self.tmp, "protected-branches")
+        guard.PROTECTED_LIST = listing
+        self.assertIsNone(self.judge(guard, "feat"))  # no list file: the built-ins only
+        self.write(listing, "# defaults\n\n  release  \ntrunk\n")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feat",
+                 cwd=self.proj)
+        reason = self.judge(guard, "trunk")
+        self.assertIn("[F4]", reason)
+        self.assertIn("protected-branches list", reason)
+        self.assertIn("[F4]", self.judge(guard, "release"))
+        self.assertIn("[F4]", self.judge(guard, "feat"))  # origin/HEAD's target still counts
+        self.assertIsNone(self.judge(guard, "dev"))
+        for bad in (b"\xff\xfe", None):
+            with self.subTest(bad=bad):
+                os.remove(listing) if os.path.isfile(listing) else os.rmdir(listing)
+                if bad is None:
+                    os.mkdir(listing)
+                else:
+                    with open(listing, "wb") as f:
+                        f.write(bad)
+                self.assertIn("can't be read", self.judge(guard, "dev"))
+        guard.PROTECTED_LIST = None
+        guard.passwd_home = lambda: None
+        self.assertIn("can't be read", self.judge(guard, "dev"))
 
     def test_two_leases_or_a_lease_with_a_wider_push_are_refused(self):
         lease = f"--force-with-lease=refs/heads/feat:{SHA}"

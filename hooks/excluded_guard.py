@@ -121,9 +121,11 @@ act on anything a sandboxed session can write. For a call that matches, three ch
      without a lease), or with a lease anything but one refspec `<src>:refs/heads/<b>` (src <b>
      or refs/heads/<b>; b of `/`-separated parts of [A-Za-z0-9_.-], none empty, none led by `.`
      or `-` or ending in `.lock`, no `..`) whose lease ref is exactly refs/heads/<b>; F4 b is
-     main, master or HEAD or the remote's default branch (refs/remotes/<remote>/HEAD in the
-     common dir, read as text when it is a symbolic ref), refused too when that default can't be
-     read so (a URL remote included); F5 two leases, or a lease with --mirror, --all,
+     main, master or HEAD, a name in ~/.config/dotclaude/protected-branches (passwd home; a
+     file the sandbox can't write, since it can write the next one), or the remote's default
+     branch (refs/remotes/<remote>/HEAD in the common dir, read as text when it is a symbolic
+     ref), refused too when that list or default can't be read (a URL remote included), or when
+     more than one remote word is given (git pushes to the positional, not --repo); F5 two leases, or a lease with --mirror, --all,
      --branches, --delete or --tags. git's unique prefixes count (`--force-w` is the lease); an
      ambiguous one such as --forc is refused by git_argv, which then names the pinned form too.
      --force-if-includes, --no-force and --no-force-with-lease are harmless. Known limit: a
@@ -1082,7 +1084,9 @@ def check_git_words(sub, args):
 # --- Force pushes ------------------------------------------------------------------------------
 # One force form runs: `git push <remote> <b>:refs/heads/<b> --force-with-lease=refs/heads/<b>:<sha>`
 # (Hayden, 2026-12-01). The remote ref is spelled out in full, so git looks up nothing on the
-# remote side: the push can only land on refs/heads/<b>. The lease pins the commit that branch
+# remote side: the push lands on refs/heads/<b> (or on a remote tag literally named
+# refs/tags/refs/heads/<b> when no such branch exists there, which git matches too: probed
+# 2026-12-01, harmless since only that oddly named tag moves). The lease pins the commit that branch
 # must still be at, so it can only overwrite what the session has seen. A short refspec (`feat`)
 # is refused: git resolves it through its short-name lookup (heads/master is master, v1 can be a
 # tag, a symbolic or dangling local ref redirects it), which review rounds 3 and 4 each found a
@@ -1100,6 +1104,12 @@ LEASE_EXPECT = re.compile(r"[0-9a-f]{7,40}")
 # A branch name the pinned form takes: `/`-separated parts of these characters only.
 BRANCH_PART = re.compile(r"[A-Za-z0-9_.-]+")
 PROTECTED_BRANCHES = {"main", "master", "HEAD"}
+# More protected names, one per line (`#` comments and blank lines skipped), in a file only Hayden
+# or a prompted sandbox-off command can write: the sandbox can write the repo's
+# refs/remotes/<remote>/HEAD, so a default branch read from there alone could be swapped
+# (review round 5; Hayden, 2026-12-01). Tests patch PROTECTED_LIST in process.
+PROTECTED_LIST = None  # None: <passwd home>/.config/dotclaude/protected-branches
+PROTECTED_LIST_REL = os.path.join(".config", "dotclaude", "protected-branches")
 # With a lease these push more than the one branch the lease guards (or delete it).
 LEASE_EXCLUSIVE = {"mirror", "all", "branches", "delete", "tags"}
 
@@ -1110,6 +1120,56 @@ def branch_name_ok(b):
     return bool(b) and ".." not in b and all(
         BRANCH_PART.fullmatch(p) and not p.startswith((".", "-")) and not p.endswith(".lock")
         for p in b.split("/"))
+
+
+def passwd_home():
+    """The home in the passwd entry, never $HOME (copied from practices_check.py)."""
+    try:
+        import pwd  # noqa: PLC0415 (Unix only)
+    except ImportError:
+        return os.path.expanduser("~")
+    try:
+        return pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        return None
+
+
+def protected_list_path():
+    if PROTECTED_LIST is not None:
+        return PROTECTED_LIST
+    home = passwd_home()
+    return os.path.join(home, PROTECTED_LIST_REL) if home else None
+
+
+def listed_protected_branches():
+    """The branch names the protected-branches list holds: an empty set when the file (or its
+    dir) is missing. ValueError when it exists but isn't a regular file, can't be read or
+    decoded, or no passwd home is known: the caller refuses (fail closed)."""
+    path = protected_list_path()
+    if not path:
+        raise ValueError("no passwd home to find it in")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return set()
+    except OSError as e:
+        raise ValueError(e.strerror or "unreadable") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("not a regular file")
+        data = os.read(fd, 65537)
+    except OSError as e:
+        raise ValueError(e.strerror or "unreadable") from None
+    finally:
+        os.close(fd)
+    if len(data) > 65536:
+        raise ValueError("over 64 KiB")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("not UTF-8") from None
+    return {line.strip() for line in text.splitlines()
+            if line.strip() and not line.strip().startswith("#")}
 
 
 def push_args(words):
@@ -1149,8 +1209,10 @@ def check_push_force(env, cwd, words):
     `+refspec` with or without a lease, or with a lease anything but exactly one refspec
     `<src>:refs/heads/<b>` (src <b> or refs/heads/<b>, b passing branch_name_ok) and the lease
     ref exactly refs/heads/<b>, so a short refspec (`feat`, `heads/master`, `v1`) is refused;
-    F4 b is main, master or HEAD, or the remote's default branch (refs/remotes/<remote>/HEAD,
-    read as text), or that default can't be read so (fail closed); F5 two leases, or a lease
+    F4 b is main, master or HEAD, a name in the protected-branches list
+    (listed_protected_branches), or the remote's default branch (refs/remotes/<remote>/HEAD,
+    read as text), or that list or default can't be read (fail closed), or the push names more
+    than one remote word; F5 two leases, or a lease
     with --mirror, --all, --branches, --delete or --tags. --force-if-includes, --no-force and
     --no-force-with-lease are harmless."""
     args = push_args(words)
@@ -1207,7 +1269,18 @@ def check_push_force(env, cwd, words):
         raise refuse("F3", word, f"the lease guards {ref!r}, not the pushed ref {dst!r}")
     if branch in PROTECTED_BRANCHES:
         raise refuse("F4", spec, "a force push to main, master or HEAD")
-    remote = repos[0] if len(repos) == 1 else "origin"
+    try:
+        listed = listed_protected_branches()
+    except ValueError as e:
+        raise refuse("F4", spec, f"the protected-branches list ({protected_list_path()}) can't "
+                     f"be read: {e}") from None
+    if branch in listed:
+        raise refuse("F4", spec, f"{branch!r} is in the protected-branches list "
+                     f"({protected_list_path()})")
+    if len(repos) != 1:  # git takes the positional over --repo; judge only one remote word
+        raise refuse("F4", " ".join(repos) or "(none)", "a lease needs exactly one remote, "
+                     "named once (no --repo beside it)")
+    remote = repos[0]
     default = remote_default_branch(cwd, env, remote)
     if default is None:
         raise refuse("F4", spec, "the remote's default branch can't be read here, so the guard "
