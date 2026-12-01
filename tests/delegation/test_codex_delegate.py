@@ -194,6 +194,20 @@ class Commands(unittest.TestCase):
             self.assertEqual(c[:4], ["systemd-run", "--user", "--scope", "-q"])
             self.assertIn("MemoryMax=8G", c)
 
+    def test_wrap_without_systemd_run_warns_off_macos_only(self):
+        # No systemd-run: Linux warns that the cap is gone; macOS, which has no VM for the cap
+        # to protect, runs uncapped without a word.
+        for darwin, want in ((False, "codex-delegate: systemd-run not found, running without a "
+                                     "memory cap\n"), (True, "")):
+            err = io.StringIO()
+            with self.subTest(darwin=darwin), mock.patch.object(cd.dc, "DARWIN", darwin), \
+                    mock.patch.object(cd.shutil, "which",
+                                      lambda name: "/bin/timeout" if name == "timeout" else None), \
+                    contextlib.redirect_stderr(err):
+                self.assertEqual(cd.wrap(["codex"], 60, "8G"),
+                                 ["timeout", "--kill-after=30", "60", "codex"])
+            self.assertEqual(err.getvalue(), want)
+
     def test_wrap_takes_gtimeout_where_timeout_is_missing(self):
         # macOS: Homebrew's coreutils names GNU timeout gtimeout. Where timeout exists, or
         # neither does, the bare name stays, so Linux runs as before.
