@@ -70,8 +70,8 @@ an unregistered worktree: `lane whoami` tells you which.
 3. **Work.** Commit on the lane branch. Keep the record current (`lane note "<line>"` adds a
    timestamped State line). End each turn on what it waits for: a Waiting on you list (its
    decision also in Asks for Hayden), a line `Waiting on <who>: <what>` (one party per line,
-   the what one sentence, any status above it: the tab glyph then reads it with no model
-   call) for a lane, the lead, a
+   the what one sentence, status above it and nothing after: the tab glyph can then read it
+   with no model call) for a lane, the lead, a
    person or a job, a running background job, or `park me` to the lead once the lane only
    waits its merge turn. The stop-check hook blocks a lane turn that ends with none of these
    once, unless Hayden's own prompt started it (docs/lanes.md, "Idle lanes"). Put evidence

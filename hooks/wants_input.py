@@ -19,7 +19,8 @@ names the path that decided, and ms is the wall time. yes and error both paint t
   reviewer, an agent, a run or CI is left to Haiku, which answers NO for those: four review
   rounds of wider grammars each let a step only Hayden does read as another party's wait. A wait
   line indented 4 or more columns sends the reply to Haiku: a fence lanelib.FENCE misses may
-  hold it.
+  hold it. So do fences that don't pair up soundly (lanelib.fences_ok): they may hide a question
+  or a wait line.
 - haiku (yes or no): anything else goes to the model, unchanged.
 - an error's one word (haiku.HaikuError, bad-answer for a reply that is neither YES nor NO).
 A wait line in a fenced block, a blockquote or an inline code span quotes one, so it doesn't

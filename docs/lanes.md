@@ -791,8 +791,8 @@ sessions only:
 
 - **The stop-check hook** (`hooks/stop_check.py`, on Stop) blocks a turn's end once when it ends
   with nothing to wait on, in a session launched in a lane (the transcript's first cwd: a
-  Bash `cd` into a lane doesn't make the lead one). A stop passes on a line opening "Waiting on" or "Waiting for" (a
-  Waiting on you list, or `Waiting on <who>: <what>`), a waited-on background task (subagent,
+  Bash `cd` into a lane doesn't make the lead one). A stop passes on a line opening "Waiting on" or "Waiting for" that the reply doesn't only
+  quote (a Waiting on you list, or `Waiting on <who>: <what>`), a waited-on background task (subagent,
   shell, workflow, cloud session, teammate), a message to the lead or a lane (`uds:`), a pass,
   plan mode, or a turn Hayden's own typed prompt started without approving a plan in it (he
   reads that reply first; the prompts pass-respawn and `lane open` type don't count as his).
