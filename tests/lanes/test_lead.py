@@ -549,29 +549,47 @@ class Lock(Lead):
         self.assertEqual(self.run_lane("lock", "gate", "--wait", "0", "--", "true").returncode, 0)
 
     def test_a_ctrl_c_outside_the_command_releases_the_lock_quietly(self):
-        # Between the acquire and the command (here in holder_line): no traceback, the holder
-        # line cleared, the lock let go, then `lane` dies of the SIGINT (os.kill only records).
+        # Between the acquire and the command (here as run_child starts it, with the lock held,
+        # its holder line written and the hold in LANE_LOCKS_HELD): no traceback, the holder
+        # line cleared, the hold dropped, the lock let go, then `lane` dies of the SIGINT
+        # (os.kill only records).
         lane_cli = load_lane_script()
         self.addCleanup(signal.signal, signal.SIGINT, signal.getsignal(signal.SIGINT))
         self.addCleanup(resource.setrlimit, resource.RLIMIT_CORE,
                         resource.getrlimit(resource.RLIMIT_CORE))
         repo = lane_cli.lanelib.resolve(self.main)
+        held_before = os.environ.get(lane_cli.LOCKS_HELD)
+
+        def interrupt_while_held(*_):
+            self.assertIn("true", self.read(self.lock_file))  # the holder line
+            self.assertRegex(os.environ[lane_cli.LOCKS_HELD], r"/gate@\d+:\d+$")
+            probe = os.open(self.lock_file, os.O_RDONLY)
+            try:
+                with self.assertRaises(BlockingIOError):  # held
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(probe)
+            raise KeyboardInterrupt
+
         err = io.StringIO()
         with mock.patch.object(lane_cli, "lanes_repo", return_value=repo), \
-                mock.patch.object(lane_cli, "holder_line", side_effect=KeyboardInterrupt), \
+                mock.patch.object(lane_cli, "run_child", side_effect=interrupt_while_held) as run, \
                 mock.patch.object(lane_cli.os, "kill") as kill, \
                 contextlib.redirect_stderr(err):
             rc = lane_cli.main(["lock", "gate", "--", "true"])
+        run.assert_called_once()
         kill.assert_called_once_with(os.getpid(), signal.SIGINT)
         self.assertEqual(rc, 128 + signal.SIGINT)  # what it returns when it survives the re-raise
         self.assertNotIn("Traceback", err.getvalue())
         self.assertEqual(self.read(self.lock_file), "")
+        self.assertEqual(os.environ.get(lane_cli.LOCKS_HELD), held_before)
         self.assertEqual(self.run_lane("lock", "gate", "--wait", "0", "--", "true").returncode, 0)
 
     def test_a_probe_is_not_reported_as_a_holder(self):
         # `lane ls` holds LOCK_SH for an instant; a `--wait 0` run that meets it retries once.
         lane_cli = load_lane_script()
-        queue = lane_cli.LockQueue(lane_cli.lanelib.resolve(self.main), "gate", False, 0)
+        queue = lane_cli.LockQueue(lane_cli.repo_space(lane_cli.lanelib.resolve(self.main)), "gate",
+                                   False, 0)
         queue.open()
         self.addCleanup(queue.release)
         probe = os.open(queue.path, os.O_RDONLY)
