@@ -370,6 +370,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     KC1 (private findings) means a sandboxed command there reaches Keychain items. Hayden's pick
     (2026-12-01): probe which CLI tokens sandboxed Bash reaches on the Mac, then decide, before any
     repo moves (probe list private, beside the findings).
+  - **`lane trial` can't name a failing `node --test` test on node 26** (lane macos-port, seen on
+    the Mac with node v26.13.1, 2026-12-01; this PC's v22 prints TAP): trial reads failing ids
+    only from TAP (`TAP_FAIL` in `skills/lanes/scripts/lane`), and node 26 prints its spec
+    reporter into a pipe. It fails closed: "no test id on either run", compare by hand. Macos-port
+    skips the two TAP tests in `tests/lanes/test_cross_lane.py` when a probe finds no TAP (Hayden's
+    pick). Fix options: run the trial's commands with `NODE_OPTIONS=--test-reporter=tap` (whether
+    node accepts that flag there is unverified), or parse the spec reporter's failure lines too.
+    Do it before a repo whose suites use `node --test` moves to the Mac.
   - **The merge step fails where main has a ruleset the merging login bypasses** (another repo's
     lane, 2026-11-19, sent at Hayden's ask): there `gh pr merge <n> --merge --match-head-commit
     <sha>` exits 1 ("the base branch policy prohibits the merge"), and the same command with
