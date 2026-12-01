@@ -184,7 +184,8 @@ it too. No doc said which window owns which ask.
 
 **Hayden's call** (design B, 2026-10-14):
 
-- Each ask has one owner. The lane owns its plan, push, draft PR, ready and merge. The lead owns
+- Each ask has one owner. The lane owns its plan, push and merge asks; its draft PR rides on the approved push, and it
+  marks its own PR ready once its gates pass, then reports it. The lead owns
   new-lane tables, the merge order, the post-merge chain and `lane done`. The table is in
   `skills/lanes/SKILL.md`, "Who asks Hayden what", and the chain is "The lead", step 7.
 - The lane that learns of a merge sends the lead `merged #N` and says nothing more about it to

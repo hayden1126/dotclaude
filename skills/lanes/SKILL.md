@@ -120,7 +120,8 @@ an unregistered worktree: `lane whoami` tells you which.
    main checkout.
 6. **PR and merge.** The lane pushes and merges on Hayden's approval. An approved push also
    opens the PR as a draft, with no ask of its own, and the lane marks it ready itself once the
-   gates below pass, then tells Hayden in its window (the ready report, below). Each push ask
+   gates below pass, then tells Hayden in its window: the ready report, which names the commit the last review
+   saw, `git diff --stat <sha>..HEAD` and the checks' last lines (the trial's included, below). Each push ask
    opens with the briefing CLAUDE.md's push rule describes (the goal, what's done, how far
    along) and says when the push will open the draft. Where the project STATUS has a `Lead branch:` line (or the lead's
    message names the branch), the lane next in merge order carries the lead's commits on that
