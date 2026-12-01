@@ -126,8 +126,9 @@ class Harness(unittest.TestCase):
         self.addCleanup(lambda: p.poll() is None and (p.kill(), p.wait()))
         self.addCleanup(_fixture.end_started, tag)
         deadline = time.monotonic() + 10
+        # By its last word, not argv[0]: macOS's framework python re-execs as Python.app's.
         while not (found := [q for q in lanelib.scan().values()
-                             if q.argv[:1] == (sys.executable,) and tag in " ".join(q.argv)]):
+                             if q.argv[-1:] == (f"sleep 600; : {tag}",)]):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.01)
         (q,) = found
@@ -136,14 +137,19 @@ class Harness(unittest.TestCase):
 
     def test_end_started_kills_by_tag_and_session_and_nothing_else(self):
         tag = self.tmp
-        tagged = subprocess.Popen(["sh", "-c", f"sleep 60; : {tag}"])
+        tagged = subprocess.Popen(["sh", "-c", _fixture.tagged_sleep(60, tag)])
         leader = subprocess.Popen(["sh", "-c", "sleep 60 & exec sleep 60"], start_new_session=True)
         other = subprocess.Popen(["sleep", "60"])  # neither, in this test's own session
         for p in (tagged, leader, other):
             self.addCleanup(lambda p=p: p.poll() is None and (p.kill(), p.wait()))
         deadline = time.monotonic() + 10
+        def sid(pid):  # None for one that ended since the scan
+            try:
+                return os.getsid(pid)
+            except OSError:
+                return None
         while len(members := [pid for pid in lanelib.scan(full=False)
-                              if pid != leader.pid and os.getsid(pid) == leader.pid]) < 1 \
+                              if pid != leader.pid and sid(pid) == leader.pid]) < 1 \
                 or not lanelib.proc_cmdline(tagged.pid):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.01)

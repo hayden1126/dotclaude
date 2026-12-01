@@ -722,8 +722,11 @@ class PortCommands(ServeSetup):
                                 start_new_session=True)
         self.addCleanup(proc.wait)
         self.addCleanup(proc.kill)
-        deadline = time.monotonic() + 5
-        while lanelib.proc_env(proc.pid, "LANE_SERVE") != token and time.monotonic() < deadline:
+        # Until its environment reads: a loaded Mac took more than 5 s, and a carrier not yet
+        # readable made the next check read nothing running.
+        deadline = time.monotonic() + 30
+        while lanelib.proc_env(proc.pid, "LANE_SERVE") != token:
+            self.assertLess(time.monotonic(), deadline, "the carrier's environment never read")
             time.sleep(0.02)
         return proc
 
