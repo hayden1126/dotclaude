@@ -23,6 +23,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import _fixture
 from _fixture import HANDOFF_CHECK, LANE, LanesRepo
 from test_cli import load_lane_script
 
@@ -1299,6 +1300,7 @@ class Trial(LaneWork):
         self.assertIn("lane trial: conflict with lane beta: git named no path", out)
         self.assertIn("no other lane's work merged", out)
 
+    @unittest.skipIf(_fixture.DARWIN, _fixture.NO_UTF8_NAMES)
     def test_names_pass_the_lead_status_byte_for_byte(self):
         # The lead's STATUS.md goes in through a temporary index: no name passes through text,
         # so a carriage return or a name that isn't UTF-8 comes out as it went in.
@@ -1337,6 +1339,7 @@ class Trial(LaneWork):
         self.assertIn("lane trial: lane gamma conflicts with lane beta (shared.txt), not with "
                       "this lane", out)
 
+    @unittest.skipIf(_fixture.DARWIN, _fixture.NO_UTF8_NAMES)
     def test_a_conflict_in_a_name_that_isnt_utf8_stops_the_trial_with_no_traceback(self):
         # merge-tree names the conflicted file raw (-z), and a lane names its own files.
         for lane in (self.alpha, self.beta):

@@ -37,7 +37,10 @@ LANE = load_lane()
 @contextlib.contextmanager
 def without(mod, name):
     """mod with no attribute name, as macOS's os has no O_PATH, pidfd_open or (before 3.13)
-    waitid."""
+    waitid. On macOS itself the attribute is already missing, and stays so."""
+    if not hasattr(mod, name):
+        yield
+        return
     saved = getattr(mod, name)
     delattr(mod, name)
     try:
