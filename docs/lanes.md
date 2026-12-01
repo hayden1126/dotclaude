@@ -198,8 +198,8 @@ it too. No doc said which window owns which ask.
   it anyway and stays an ask rule (Hayden, 2026-10-14).
 - A merged lane with `Keep open:` runs the `pass` skill itself, so it doesn't stop idle (Hayden,
   2026-11-08; self-pass since 2026-12-01, "Using the merge wait"). CLAUDE.md loads only at
-  session start, so a lane that holds the install passes only once `lane next wait-release` sees
-  the lead's reinstall release it; one holding none passes right after `merged #N`. The lead's
+  session start, so the lane passes only once `lane next wait-release` sees the merged files
+  installed: no link into the lane, and the main checkout the links read holding the merge. The lead's
   "#N chain done: run /pass" it replaced was lost in another repo when that lead compacted, and
   two lanes waited about 20 hours for it.
 - Lanes report their own state and asks, never the lead's messages.
@@ -917,10 +917,15 @@ started at). A file in both means a review fix on the queued PR would conflict, 
 commits what it has and stops building until the merge. After the merge, `lane next adopt`
 switches the lane to `<b>`, merges the base into it and removes `.lane-next`.
 
-**The self-pass.** `lane next wait-release` polls the install links the board's `install: held
-by` line reads (`install-state.py`'s holders) until none points into the lane, sandboxed (a
-probe read them there), as background Bash under its 2-hour cap. A look that fails counts as held,
-so a pass never starts on the lane's own install.
+**The self-pass.** `lane next wait-release` runs sandboxed (a probe read the install links
+there), as background Bash under its 2-hour cap. It polls until no installed link points into the
+lane (`install-state.py`'s holders, which the board's `install: held by` line reads) and, where
+installed links read the main checkout, that checkout's HEAD holds the queued PR's merge. The
+second condition came from review: a lane holding no install would otherwise pass before the
+lead's sync-main, onto the old files. A look that fails counts as not yet, so a pass never starts
+on old files. "Holds the merge" means an ancestor, or a merge of the lane's HEAD into it that
+changes nothing (a squash or rebase merge); `lane next adopt` uses the same test, and takes
+`--merged` for a squash merge whose lines main has changed since.
 
 ## Bug reports from other repos (lane bug-route, 2026-10-18)
 

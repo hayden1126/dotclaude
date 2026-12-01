@@ -16,7 +16,8 @@
   lane serve [--port N] [--ready RE] [--timeout SECS] -- <cmd...> | lane serve --stop PORT
   lane port ls [<id>] | lane port who <port>
   lane trial [<id> ...] [--wait SECS] [--keep] [--link PATH ...] --run CMD [--run CMD ...]
-  lane next start <branch> | check | adopt | drop | wait-release [--every SECS] [--timeout SECS]
+  lane next start <branch> | check | adopt [--merged] | drop
+  lane next wait-release [--every SECS] [--timeout SECS]
   lane whoami [--json]
   lane claim <req> ... | lane release <req> ... | lane who <req>
   lane note <text>
@@ -68,9 +69,11 @@ does.
 wait"): `start` checks a new branch out from the base in the lane's .lane-next/ (a tree with its
 own git dir naming the common dir, as trial's, so commits land on the shared branch) once the
 lane's HEAD is pushed; `check` exits 1 naming the files it changes that the queued PR changes too;
-`adopt`, after the merge, switches the lane to that branch, merges the base in and removes
+`adopt`, after the merge (a merge commit, or a squash or rebase whose content the base holds;
+`--merged` skips that check), switches the lane to that branch, merges the base in and removes
 .lane-next; `drop` removes a clean one, keeping the branch; `wait-release` exits 0 once no
-installed link points into the lane, 1 at its timeout. `done` refuses a lane while .lane-next
+installed link points into the lane and, where links read the main checkout, that checkout
+holds the queued PR's merge; 1 at its timeout. `done` refuses a lane while .lane-next
 stands.
 
 The lead is the main-checkout session that last acted as lead: a bare `init`, `new`, `adopt`,
@@ -8329,9 +8332,24 @@ def next_tree(repo: Repo, lane: dict) -> tuple[str, str]:
     return tree, branch
 
 
+def holds_merge(repo: Repo, target: str, head: str = "HEAD", cwd: str | None = None) -> bool:
+    """Whether commit target holds head's work: head is its ancestor (a merge commit), or merging
+    head into it changes nothing (a squash or rebase merge brought the same content). Merge
+    drivers are off, as GitHub's merge has none. limit: a squash merge whose lines main has
+    changed since reads as not merged (the merge conflicts), so adopt takes --merged."""
+    if next_git(repo, ["merge-base", "--is-ancestor", head, target], cwd,
+                ok=(0, 1)).returncode == 0:
+        return True
+    p = next_git(repo, [*drivers_off(repo), "merge-tree", "--write-tree", "--no-messages",
+                        "--end-of-options", target, head], cwd, ok=(0, 1))
+    tree = next_git(repo, ["rev-parse", "--verify", "--end-of-options", f"{target}^{{tree}}"],
+                    cwd).stdout.strip()
+    return p.returncode == 0 and p.stdout.split("\n", 1)[0].strip() == tree
+
+
 def merged_base(repo: Repo, base: str) -> bool:
     """Whether the base holds the lane's HEAD: the queued PR merged, as the lane last fetched."""
-    return next_git(repo, ["merge-base", "--is-ancestor", "HEAD", base], ok=(0, 1)).returncode == 0
+    return holds_merge(repo, base)
 
 
 def queued_branch(repo: Repo, lane: dict) -> str:
@@ -8426,7 +8444,7 @@ def next_check(repo: Repo, lane: dict) -> int:
     return 0
 
 
-def next_adopt(repo: Repo, lane: dict) -> None:
+def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
     tree, branch = next_tree(repo, lane)
     if dirty := next_dirty(repo, tree):
         raise LaneError(f"uncommitted in {lanelib.NEXT_DIR}/tree: {some_names(dirty)}: commit "
@@ -8436,9 +8454,11 @@ def next_adopt(repo: Repo, lane: dict) -> None:
                         f"({some_names(dirty)}): commit or clear them, then rerun")
     base = base_ref(repo.config())
     short = base.removeprefix("refs/remotes/")
-    if not merged_base(repo, base):
+    if not merged and not merged_base(repo, base):
         raise LaneError(f"{short} doesn't hold lane {lane['id']}'s HEAD yet: once the queued PR "
-                        f"has merged, fetch (a bare `git fetch {short.split('/')[0]}`), then rerun")
+                        f"has merged, fetch (a bare `git fetch {short.split('/')[0]}`), then rerun. "
+                        "A squash merge whose lines main has changed since reads as unmerged: "
+                        "when `gh pr view` shows it MERGED, rerun with --merged")
     if rev(repo, f"refs/heads/{branch}") != next_git(repo, ["rev-parse", "HEAD"], tree
                                                      ).stdout.strip():
         raise LaneError(f"{lanelib.NEXT_DIR}'s HEAD isn't branch {branch}'s tip: look at both "
@@ -8470,27 +8490,39 @@ def next_drop(repo: Repo, lane: dict) -> None:
         "deletes it)")
 
 
+def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
+    """Why a pass now would start on old files, or None: an installed link still points into the
+    lane (install_state's holders, the board's `install: held by` line), or links read the main
+    checkout and its HEAD doesn't hold head, the queued PR's (the lead's sync-main moves it)."""
+    state = install_state()
+    if any(h["root"] == os.path.realpath(repo.toplevel) for h in state.holders(repo.main)):
+        return f"lane {lane['id']} still holds the install"
+    if state.links_into(repo.main):
+        main_head = next_git(repo, ["rev-parse", "--verify", "HEAD"], repo.main).stdout.strip()
+        if not holds_merge(repo, main_head, head):
+            return f"the main checkout doesn't hold lane {lane['id']}'s merge yet"
+    return None
+
+
 def next_wait(repo: Repo, lane: dict, every: float, timeout: float) -> int:
-    """Wait until no installed link points into the lane (install_state's holders, the board's
-    `install: held by` line): the lead's reinstall from main released it. 0 then, 1 at the
-    timeout. A look that fails counts as held."""
-    me = os.path.realpath(repo.toplevel)
+    """Wait until a pass would start on the merged files (install_wait): the lead's post-merge
+    chain ran. 0 then, 1 at the timeout. A look that fails counts as not yet."""
+    head = next_git(repo, ["rev-parse", "--verify", "HEAD"]).stdout.strip()
     deadline = time.monotonic() + timeout
-    looked, why = False, None
+    looked = False
     while True:
         try:
-            held = any(h["root"] == me for h in install_state().holders(repo.main))
-            why = None
+            why = install_wait(repo, lane, head)
         except Exception as e:  # unknown counts as held: a pass on it would start on this install
-            held, why = True, f"{type(e).__name__}: {e}"
-        if not held:
+            why = (f"can't tell whether lane {lane['id']} still holds the install "
+                   f"({type(e).__name__}: {e})")
+        if why is None:
             say(f"lane next: lane {lane['id']}'s install hold released" if looked
                 else f"lane next: lane {lane['id']} holds no install")
             return 0
         if time.monotonic() >= deadline:
-            what = (f"can't tell whether lane {lane['id']} still holds the install ({why})" if why
-                    else f"lane {lane['id']} still holds the install")
-            warn(f"{what} after {timeout:g} s: the lead's reinstall from main releases it")
+            warn(f"{why} after {timeout:g} s: the lead's post-merge chain (sync-main, then the "
+                 "reinstall from main) clears it")
             return 1
         looked = True
         time.sleep(max(0.0, min(every, deadline - time.monotonic())))
@@ -8504,7 +8536,7 @@ def cmd_next(args) -> int | None:
     if args.verb == "check":
         return next_check(repo, lane)
     if args.verb == "adopt":
-        return next_adopt(repo, lane)
+        return next_adopt(repo, lane, args.merged)
     if args.verb == "drop":
         return next_drop(repo, lane)
     return next_wait(repo, lane, args.every, args.timeout)
@@ -8663,8 +8695,11 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("branch")
     verbs.add_parser("check", help="exit 1 naming the files .lane-next changes that the queued "
                                    "PR changes too")
-    verbs.add_parser("adopt", help="after the merge: switch the lane to .lane-next's branch, "
-                                   "merge the base into it, remove .lane-next")
+    q = verbs.add_parser("adopt", help="after the merge: switch the lane to .lane-next's branch, "
+                                       "merge the base into it, remove .lane-next")
+    q.add_argument("--merged", action="store_true",
+                   help="skip the check that the base holds the queued PR (a squash merge whose "
+                        "lines main changed since; gh shows it MERGED)")
     verbs.add_parser("drop", help="remove a clean .lane-next, keeping its branch")
     q = verbs.add_parser("wait-release", help="wait until no installed link points into the "
                                               "lane; exit 1 at the timeout")
