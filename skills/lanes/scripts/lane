@@ -8474,9 +8474,11 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
         raise LaneError(f"{lanelib.NEXT_DIR}'s HEAD isn't branch {branch}'s tip: look at both "
                         "before adopting either")
     next_git(repo, ["switch", "-q", branch])
+    removed = f"{lanelib.NEXT_DIR} removed"
     try:
         remove_next(repo)
     except OSError as e:
+        removed = f"{lanelib.NEXT_DIR}'s removal cut short"
         warn(shown(f"removing {next_top(repo)} stopped partway ({e.strerror or e}): `lane done` "
                    "and `lane next start` refuse while it stands; `lane next drop` finishes the "
                    "removal"))
@@ -8489,7 +8491,7 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
         raise LaneError(f"lane {lane['id']} is on branch {branch}, and merging {short} "
                         f"({sha[:12]}) into it stopped on {what}: resolve it and commit")
     say(f"lane next: lane {lane['id']} on branch {branch}, {short} ({sha[:12]}) merged in; "
-        f"{lanelib.NEXT_DIR} removed")
+        f"{removed}")
 
 
 def rmtree_writable(path: str) -> None:
@@ -8513,20 +8515,31 @@ def remove_next(repo: Repo) -> None:
     leaves a marked dir (lanelib.next_removing) that `lane next drop` finishes."""
     top = next_top(repo)
     mark = os.path.join(top, lanelib.NEXT_REMOVING)
+    if os.path.lexists(mark) and not regular_file(mark):  # a dir or link there takes no mark
+        delete_entry(mark)
     if not os.path.lexists(mark):
         os.close(os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o644))
     for name in sorted(os.listdir(top)):
-        if name in (lanelib.NEXT_REMOVING, ".gitignore"):
-            continue
         path = os.path.join(top, name)
-        if os.path.isdir(path) and not os.path.islink(path):
-            rmtree_writable(path)
-        else:
-            os.unlink(path)
+        if name == lanelib.NEXT_REMOVING or (name == ".gitignore" and regular_file(path)):
+            continue
+        delete_entry(path)
     for name in (".gitignore", lanelib.NEXT_REMOVING):
         if os.path.lexists(path := os.path.join(top, name)):
             os.unlink(path)
     os.rmdir(top)
+
+
+def regular_file(path: str) -> bool:
+    return stat.S_ISREG(os.lstat(path).st_mode)
+
+
+def delete_entry(path: str) -> None:
+    """Delete one entry of NEXT_DIR: a dir (not a link to one) whole, anything else unlinked."""
+    if stat.S_ISDIR(os.lstat(path).st_mode):
+        rmtree_writable(path)
+    else:
+        os.unlink(path)
 
 
 def next_drop(repo: Repo, lane: dict) -> None:

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import time
+import unittest
 from unittest import mock
 
 import test_cli  # by module: a class imported by name would have its tests collected here too
@@ -49,6 +50,29 @@ class NextBase(LanesRepo):
 
     def branch_of(self, cwd):
         return self.git("symbolic-ref", "--short", "HEAD", cwd=cwd).strip()
+
+    def in_process(self, ns: argparse.Namespace, fail_on: str):
+        """cmd_next run in this process, its removal failing at the delete of fail_on (a name
+        in .lane-next): a removal cut short for real. Returns (rc, say's lines, warn's lines)."""
+        lane_mod = test_cli.load_lane_script()
+        real = lane_mod.rmtree_writable
+
+        def failing(path):
+            if os.path.basename(path) == fail_on:
+                raise PermissionError(13, "Permission denied", path)
+            real(path)
+        cwd = os.getcwd()
+        os.chdir(self.path)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    mock.patch.object(lane_mod, "rmtree_writable", side_effect=failing), \
+                    mock.patch.object(lane_mod, "say") as said, \
+                    mock.patch.object(lane_mod, "warn") as warned:
+                rc = lane_mod.cmd_next(ns)
+        finally:
+            os.chdir(cwd)
+        return (rc, [c.args[0] for c in said.call_args_list],
+                [c.args[0] for c in warned.call_args_list])
 
     def assertRefused(self, p, words):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
@@ -192,6 +216,21 @@ class Adopt(NextBase):
         self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
         self.assertIn(f"on branch {NEXT}", p.stdout)
 
+    def test_a_removal_cut_short_says_so_and_drop_finishes_it(self):
+        self.built()
+        self.merge_queued()
+        rc, said, warned = self.in_process(argparse.Namespace(verb="adopt", merged=False),
+                                           fail_on="tree")
+        self.assertIsNone(rc)
+        self.assertEqual(self.branch_of(self.path), NEXT)
+        self.assertTrue(any("stopped partway" in w and "`lane next drop` finishes" in w
+                            for w in warned), warned)
+        self.assertIn(".lane-next's removal cut short", said[-1])
+        self.assertNotIn(".lane-next removed", said[-1])
+        p = self.next("drop")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
     def test_a_squash_or_rebase_merge_counts_as_merged(self):
         self.built()
         self.merge_queued(squash=True)
@@ -265,6 +304,7 @@ class Drop(NextBase):
         self.assertRefused(self.next("drop"), "draft.txt")
         self.assertTrue(os.path.isdir(self.tree))
 
+    @unittest.skipIf(os.geteuid() == 0, "root deletes in a 0555 dir anyway")
     def test_a_read_only_dir_in_the_checkout_is_removed_too(self):
         # A Go module cache is 0555: a plain rmtree fails in it and stops the removal partway.
         self.started()
@@ -292,6 +332,32 @@ class Drop(NextBase):
         self.assertIn("cut-short removal of .lane-next finished", p.stdout)
         self.assertFalse(os.path.lexists(top))
         self.assertTrue(self.git("rev-parse", "--verify", NEXT).strip())
+
+    def test_a_removal_that_fails_partway_leaves_the_mark_for_drop(self):
+        self.started()
+        top = os.path.join(self.path, ".lane-next")
+        with self.assertRaises(PermissionError):  # drop lets it out: lane's main reports it
+            self.in_process(argparse.Namespace(verb="drop"), fail_on="tree")
+        self.assertTrue(os.path.isfile(os.path.join(top, "removing")))
+        self.assertTrue(os.path.isfile(os.path.join(top, ".gitignore")))  # still hidden
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+        p = self.next("drop")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(os.path.lexists(top))
+
+    def test_a_dir_where_the_mark_or_gitignore_goes_is_removed_too(self):
+        # A dir named `removing` takes no mark, and one named .gitignore would stay for good.
+        for name in ("removing", ".gitignore"):
+            with self.subTest(name):
+                self.started()
+                path = os.path.join(self.path, ".lane-next", name)
+                if os.path.lexists(path):
+                    os.remove(path)
+                os.makedirs(os.path.join(path, "inner"))
+                p = self.next("drop")
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+                self.git("branch", "-q", "-D", NEXT)
 
     def test_an_empty_leftover_dir_is_a_cut_short_removal(self):
         # The last step removes the mark, then the dir: a kill between them leaves it empty.
