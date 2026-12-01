@@ -853,7 +853,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     way round: while any lane's sandboxed command runs, an empty read-only `.git/config.lock`
     sits in the main checkout and every config write fails ("could not lock config file").
     It can also outlive its command: one from 2026-11-30 11:18 EST stayed about 8 h and blocked
-    every lane's `git push -u` until the lead removed it on Hayden's OK (2026-12-01). To tell
+    every lane's `git push -u` until the lead removed it on Hayden's OK (19:13 EST). To tell
     a leftover from a live one, `stat` it with the sandbox off (a real host file) and grep every
     `/proc/*/mountinfo` for it: no match means no live sandbox holds it, and `rm` with the
     sandbox off, after asking, clears it. A
