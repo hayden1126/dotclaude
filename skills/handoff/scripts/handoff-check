@@ -175,8 +175,8 @@ def next_gaps(repo: lanelib.Repo, text: str) -> list[str]:
     if branch == "":
         return []
     if branch is None:
-        return [f"{lanelib.NEXT_DIR} names no branch: adopt or drop it (`lane next adopt`, "
-                "`lane next drop`), or remove it by hand"]
+        return [f"{lanelib.NEXT_DIR} names no branch: fix its git/HEAD, then adopt or drop it "
+                "(`lane next adopt`, `lane next drop`)"]
     # The branch and the dir both: a short branch name (`fix`) can sit in any record by chance.
     if named(branch, text) and lanelib.NEXT_DIR in text:
         return []

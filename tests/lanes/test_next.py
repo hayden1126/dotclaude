@@ -318,7 +318,7 @@ class WaitRelease(NextBase):
         # old files. setup.sh makes every link anew, so a link's own mtime dates the install.
         link = os.path.join(self.home, ".claude", "CLAUDE.md")
         os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
-        old = time.time() - 3600
+        old = time.time() - 3600  # wall clock
         os.utime(link, (old, old), follow_symlinks=False)
         wait = ("wait-release", "--every", "0.1", "--timeout", "0.5")
         p = self.next(*wait)
@@ -338,7 +338,7 @@ class WaitRelease(NextBase):
         os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
         # The lead's backlog line, after it and dated well past the link: only the first commit
         # holding the merge (the sync) dates it, never HEAD's.
-        self.env["GIT_COMMITTER_DATE"] = f"@{int(time.time()) + 60} +0000"
+        self.env["GIT_COMMITTER_DATE"] = f"@{int(time.time()) + 60} +0000"  # wall clock
         self.commit("STATUS.md", "backlog\n")
         del self.env["GIT_COMMITTER_DATE"]
         # Mid-run: setup.sh holds install.lock while it remakes the links one by one.
