@@ -379,7 +379,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
        STATUS.md and the lead's docs.
     4. Standing OK to push a lane's own `mac-*`/`pc-*` branch only, guarded (never main or another
        branch). 3 and 4 need CLAUDE.md's push rule amended and the guards built; until they merge,
-       pushes still ask.
+       pushes still ask. Other repos (Hayden, 2026-12-01, in the lead's dialog): the mechanism is
+       `lane`'s, so every repo gets it; 3 and 4 are a per-repo opt-in, and dotclaude and two other
+       repos' lanes opt in.
     Proposed, not decided: `lane move <id> <machine>` (commit, push, copy the record over ssh, adopt
     on the target, park or close the source). Per-machine lock pools stay; merges stay serialized
     by the lead's merge order. Build: one lane, opened once macos-port PR 2 merges and installs on
