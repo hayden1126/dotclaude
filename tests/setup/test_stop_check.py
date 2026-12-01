@@ -239,6 +239,15 @@ class Rules(unittest.TestCase):
                 self.forget()
                 self.assertIsNone(self.decide(last))
 
+    def test_a_wait_line_the_reply_only_quotes_does_not_end_it_free(self):
+        self.entries(notice(), say())
+        for last in ("The line is:\n```\nWaiting on the lead: the go.\n```",
+                     "> Waiting on lane x: its release.",
+                     "Lanes end with `Waiting on <who>: <what>`."):
+            with self.subTest(last=last):
+                self.forget()
+                self.assertBlocks(self.decide(last))
+
     def test_the_reason_teaches_the_wait_line(self):
         self.entries(notice(), say())
         self.assertIn("`Waiting on <who>: <what>`", self.assertBlocks(self.decide()))
@@ -455,8 +464,15 @@ class Rules(unittest.TestCase):
             "Waiting on Hayden (also in Asks): the merge.": ["also in Asks): the merge."],
             "**Waiting on you:** list the files to keep.": ["list the files to keep."],
             "Waiting on you: lists A and B.": ["lists A and B."],
-            # An unclosed fence quotes nothing: a stray opener can't hide the list after it.
+            # Fences that don't balance quote nothing: a stray opener can't hide the list after
+            # it, nor pair with a later block's fence to hide it (review round 1).
             "Run:\n```\nmake\n\nWaiting on you:\n- approve": ["approve"],
+            "Run:\n```\nmake\n\n**Waiting on you:**\n- approve\n\nThen:\n```\nlane done\n```":
+                ["approve"],
+            # Which fence is stray can't be told, so a quoted head counts then too.
+            "```\nWaiting on you: example\n```\n```\nmake": ["example"],
+            # "list" followed by a colon heads a list (review round 1).
+            "**Waiting on you list:**\n- approve the push": ["approve the push"],
         }
         for text, items in cases.items():
             with self.subTest(text=text):

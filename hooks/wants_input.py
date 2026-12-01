@@ -175,7 +175,7 @@ def code_verdict(message: str):
     lines = clean_lines(message, stop_check, lanelib)
     if lines is None:
         return None
-    items = stop_check.hayden_waits("\n".join(lines))
+    items = stop_check.hayden_waits(message)  # its own quote read, on the raw lines
     if any(nothing_word(item) not in NOTHING for item in items):
         return "yes", "wait-you"
     waits = [i for i, line in enumerate(lines) if stop_check.WAITING.match(line)]

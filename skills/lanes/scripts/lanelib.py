@@ -2187,11 +2187,12 @@ TURN_BYTES = (b'"user"', b'"queued_command"')
 REPLY_BYTES = re.compile(rb'"text"|"content"\s*:\s*"')
 # A line of a reply that waits on Hayden: the Waiting on you list CLAUDE.md asks for (or
 # "Waiting on Hayden"), after any markup. "Waiting on the lead:" is no wait on him, and "a
-# Waiting on you list" is prose about the convention. No colon is required: replies ask in prose
-# too ("Waiting on Hayden to upload the files."). The stop-check hook builds its list reader
-# from the same head and reads unquote_heads' lines, so the two never disagree on a line.
+# Waiting on you list" is prose about the convention, unless a colon follows ("**Waiting on you
+# list:**" heads one). No colon is required after the head: replies ask in prose too ("Waiting
+# on Hayden to upload the files."). The stop-check hook builds its list reader from the same
+# head and reads unquote_heads' lines, so the two never disagree on a line.
 HAYDEN_WAIT_HEAD = (r"^[\W_]*waiting on (you|hayden)(?![^\W_])"  # no \b: "_you_" is a heading
-                    r"(?!(?:\*\*|__|[*_`])? lists?(?![^\W_]))")
+                    r"(?!(?:\*\*|__|[*_`])? lists?(?![^\W_])(?![*_`]*:))")
 HAYDEN_WAIT = re.compile(HAYDEN_WAIT_HEAD, re.IGNORECASE | re.MULTILINE)
 BLOCKQUOTE = re.compile(r"\s{0,3}>")
 
@@ -2200,14 +2201,13 @@ def unquote_heads(lines: list[str], head: re.Pattern) -> list[str]:
     """lines with each one that head matches only as a quote blanked: in a fenced block or a
     blockquote. One it matches only inside a code span (CODE_SPAN) is kept with its spans
     removed, so the rest of the line still counts. Other lines stay: a fenced command under a
-    real heading is still that heading's item. Unlike fenced(), a fence left open at the end
-    quotes nothing, so a stray opener can't hide a wait after it from lane done's gate."""
+    real heading is still that heading's item. Fences that don't balance (the text ends inside
+    one) quote nothing at all: which opener is the stray one can't be told, and pairing it with
+    a later block's fence would hide a real list between them from lane done's gate. A head in
+    such a reply's code counts, which errs toward a question kept open."""
     code = fenced(lines)
-    if fenced(lines + [""])[-1]:  # the text ends inside a fence: open from its opener on
-        start = len(code)
-        while start and code[start - 1]:
-            start -= 1
-        code[start:] = [False] * (len(code) - start)
+    if fenced(lines + [""])[-1]:  # the text ends inside a fence
+        code = [False] * len(lines)
     out = []
     for line, quoted in zip(lines, code):
         if head.match(line):

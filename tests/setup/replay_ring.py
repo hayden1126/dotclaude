@@ -171,29 +171,45 @@ def resolve(stops, config):
     return found
 
 
-def literal(node):
-    """The value of a string literal, a tuple of them, or "sep".join(<one of those>): the
-    shapes SYSTEM is written in. Parsed, never run (the source comes from git)."""
+def literal(node, names):
+    """The string value of node, built from string literals, the module's string constants
+    (names), tuples of them, "%" with a string or tuple on its right, and "sep".join(...):
+    the shapes SYSTEM is written in. Parsed, never run (the source comes from git)."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name) and node.id in names:
+        return names[node.id]
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return tuple(literal(e, names) for e in node.elts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+        left, right = literal(node.left, names), literal(node.right, names)
+        if isinstance(left, str):
+            return left % right
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
             and node.func.attr == "join" and len(node.args) == 1 and not node.keywords:
-        sep, parts = ast.literal_eval(node.func.value), ast.literal_eval(node.args[0])
-        if isinstance(sep, str) and all(isinstance(p, str) for p in parts):
+        sep, parts = literal(node.func.value, names), literal(node.args[0], names)
+        if isinstance(sep, str) and isinstance(parts, tuple):
             return sep.join(parts)
-        raise ValueError("not strings")
-    value = ast.literal_eval(node)
-    if not isinstance(value, str):
-        raise ValueError("not a string")
-    return value
+    raise ValueError("SYSTEM uses a form replay_ring can't read: %s" % ast.dump(node)[:80])
 
 
 def system_at(ref):
     """wants_input.SYSTEM as hooks/wants_input.py has it at ref."""
     src = subprocess.run(["git", "-C", REPO, "show", f"{ref}:hooks/wants_input.py"],
                          capture_output=True, text=True, check=True).stdout
+    names = {}
     for node in ast.parse(src).body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "SYSTEM"
-                                                for t in node.targets):
-            return literal(node.value)
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)):
+            continue
+        if node.targets[0].id == "SYSTEM":
+            return literal(node.value, names)
+        try:
+            value = literal(node.value, names)
+        except ValueError:
+            continue
+        if isinstance(value, str):
+            names[node.targets[0].id] = value
     raise SystemExit(f"replay_ring: no SYSTEM in hooks/wants_input.py at {ref}")
 
 
