@@ -109,8 +109,10 @@ class HolderText(Mac):
         self.assertEqual(LANE.holder_text({999}, lanes), "pid 999 (?)")  # gone: no lane
 
     def test_an_unreadable_holder_refuses(self):
-        self.pm.unread.add(SERVER)
-        with self.assertRaises(lanelib.CantTell):
+        # Its name reads, its cwd doesn't: the cwd read is what refuses.
+        unread = self.pm.Unavailable(5, f"proc_pidinfo({SERVER}): Input/output error")
+        with mock.patch.object(self.pm, "cwd", side_effect=unread), \
+                self.assertRaises(lanelib.CantTell):
             LANE.holder_text({SERVER}, [{"id": "api", "path": ROOT}])
 
 
@@ -237,6 +239,8 @@ class InRepo(_fixture.LanesRepo):
             if known:
                 self.pm.procs[child.pid] = ("sleep", "S", os.getpid(), START + 9 * SEC,
                                             self.path, ["sleep", "60"], {}, {}, [])
+            else:  # a sandbox's small pid space can hand it a pid the fake's table names
+                self.pm.procs.pop(child.pid, None)
             self.pm.unread.add("pids")
             return child
 
@@ -256,7 +260,13 @@ class InRepo(_fixture.LanesRepo):
                 self.err.seek(0)
                 child, rc = self.serve_cut_off(known)
                 self.assertEqual(rc, 1)
-                self.assertRegex(self.err.getvalue(), r"lane: can't read this Mac's processes")
+                said = self.err.getvalue()
+                # Says what it killed, and, on the wait's path, why the serve failed.
+                self.assertIn(f"the serve's process group {child.pid} was SIGKILLed whole; a "
+                              "process that left that group may still run", said)
+                self.assertIn("nothing was recorded" if not known else
+                              "serve failed (CantTell: ", said)
+                self.assertNotIn("Traceback", said)
                 self.assertEqual(child.wait(timeout=5), -signal.SIGKILL)
 
     def test_remove_worktree_without_o_path(self):

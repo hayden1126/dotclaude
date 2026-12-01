@@ -3893,6 +3893,12 @@ def kill_session(sid: int) -> None:
         os.killpg(sid, signal.SIGKILL)
 
 
+def killed_note(sid: int, e: Exception) -> str:
+    """What serve says after kill_session, for its failure line."""
+    return (f"this Mac's processes can't be read ({e}), so the serve's process group {sid} was "
+            "SIGKILLed whole; a process that left that group may still run")
+
+
 def served_live(rec: dict, root: str) -> tuple[list[lanelib.Proc], list[lanelib.Proc]]:
     """What still runs of the serve rec names, (ours, outside) as served_procs sorts them."""
     return served_procs(rec["token"], root) if lanelib.this_boot(rec) else ([], [])
@@ -4238,9 +4244,10 @@ def cmd_serve(args) -> int:
         except BaseException as e:
             try:
                 end_serve(token, top, sid)
-            except lanelib.CantTell:
+            except lanelib.CantTell as ct:
                 kill_session(sid)
-                raise
+                raise LaneError(f"{argv[0]} started, then {killed_note(sid, ct)}; nothing was "
+                                "recorded") from ct
             finally:
                 os.close(fd)
             if isinstance(e, OSError):
@@ -4262,17 +4269,20 @@ def cmd_serve(args) -> int:
         if failed:  # once: a second run would match by a session id its wait may have freed
             return 1
         failed.append(why)
+        note = ""
         try:
             left, outside = end_serve(token, top, sid)
-        except lanelib.CantTell:
+        except lanelib.CantTell as e:  # what still runs is unknown, so the record stays
             kill_session(sid)
-            raise
+            left, outside = None, ""
+            note = f"\n{killed_note(sid, e)}; its record stays for `lane serve --stop {port}`"
         with contextlib.suppress(subprocess.TimeoutExpired):
             child.wait(timeout=1)
-        if not left:
+        if left == []:
             remove_served(repo, lane["id"], port, token)
         tail = shown(log_text(fd, SERVE_TAIL, tail=True)).strip()
-        warn(why + (f"\nleft running: {', '.join(left)}; `lane serve --stop {port}` retries"
+        warn(why + note
+             + (f"\nleft running: {', '.join(left)}; `lane serve --stop {port}` retries"
                     if left else "")
              + (f"\nleft running outside the lane, never signalled (one may be a shared "
                 f"daemon): {outside}" if outside else "")
@@ -8523,8 +8533,7 @@ def main(argv=None) -> int:
         warn(f"{type(e).__name__}: {e}")
         return 1
     except lanelib.CantTell as e:  # macOS: no answer is read as gone, none or free; a refusal
-        warn(f"can't read this Mac's processes ({e}), so lane stopped there: nothing it "
-             "couldn't read was signalled or removed")
+        warn(f"can't read this Mac's processes ({e}), so lane stopped there")
         return 1
     # The one place a lead act takes the lead: only once it succeeded, so a refused or failed
     # act never moves it. `open --print` only prints.
