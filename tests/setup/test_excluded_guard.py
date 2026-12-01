@@ -1703,7 +1703,13 @@ class PushForce(Guard):
         self.assertIn("[F4]", self.judge(guard, "release"))
         self.assertIn("[F4]", self.judge(guard, "feat"))  # origin/HEAD's target still counts
         self.assertIsNone(self.judge(guard, "dev"))
-        for bad in (b"\xff\xfe", None):
+        # A byte-order mark is fine; a line that isn't one name or a comment fails closed, so a
+        # name meant to be protected is never dropped silently (review round 6).
+        with open(listing, "wb") as f:
+            f.write(b"\xef\xbb\xbftrunk\n")
+        self.assertIn("[F4]", self.judge(guard, "trunk"))
+        self.assertIsNone(self.judge(guard, "dev"))
+        for bad in (b"\xff\xfe", b"trunk  # default\n", b"a b\n", None):
             with self.subTest(bad=bad):
                 os.remove(listing) if os.path.isfile(listing) else os.rmdir(listing)
                 if bad is None:
@@ -1714,7 +1720,9 @@ class PushForce(Guard):
                 self.assertIn("can't be read", self.judge(guard, "dev"))
         guard.PROTECTED_LIST = None
         guard.passwd_home = lambda: None
-        self.assertIn("can't be read", self.judge(guard, "dev"))
+        reason = self.judge(guard, "dev")
+        self.assertIn("can't be read", reason)
+        self.assertNotIn("(None)", reason)
 
     def test_two_leases_or_a_lease_with_a_wider_push_are_refused(self):
         lease = f"--force-with-lease=refs/heads/feat:{SHA}"

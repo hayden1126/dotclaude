@@ -122,7 +122,7 @@ act on anything a sandboxed session can write. For a call that matches, three ch
      or refs/heads/<b>; b of `/`-separated parts of [A-Za-z0-9_.-], none empty, none led by `.`
      or `-` or ending in `.lock`, no `..`) whose lease ref is exactly refs/heads/<b>; F4 b is
      main, master or HEAD, a name in ~/.config/dotclaude/protected-branches (passwd home; a
-     file the sandbox can't write, since it can write the next one), or the remote's default
+     file the sandbox can't write, while it can write refs/remotes/<remote>/HEAD), or the remote's default
      branch (refs/remotes/<remote>/HEAD in the common dir, read as text when it is a symbolic
      ref), refused too when that list or default can't be read (a URL remote included), or when
      more than one remote word is given (git pushes to the positional, not --repo); F5 two leases, or a lease with --mirror, --all,
@@ -1144,7 +1144,9 @@ def protected_list_path():
 def listed_protected_branches():
     """The branch names the protected-branches list holds: an empty set when the file (or its
     dir) is missing. ValueError when it exists but isn't a regular file, can't be read or
-    decoded, or no passwd home is known: the caller refuses (fail closed)."""
+    decoded, holds a line that isn't a comment or one branch name (`trunk  # x` included, so a
+    name meant to be protected is never dropped silently), or no passwd home is known: the
+    caller refuses (fail closed). A UTF-8 byte-order mark is allowed."""
     path = protected_list_path()
     if not path:
         raise ValueError("no passwd home to find it in")
@@ -1165,11 +1167,18 @@ def listed_protected_branches():
     if len(data) > 65536:
         raise ValueError("over 64 KiB")
     try:
-        text = data.decode("utf-8")
+        text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise ValueError("not UTF-8") from None
-    return {line.strip() for line in text.splitlines()
-            if line.strip() and not line.strip().startswith("#")}
+    names = set()
+    for n, line in enumerate(text.splitlines(), 1):
+        name = line.strip()
+        if not name or name.startswith("#"):
+            continue
+        if not branch_name_ok(name) and name not in PROTECTED_BRANCHES:
+            raise ValueError(f"line {n} is not one branch name or a `#` comment")
+        names.add(name)
+    return names
 
 
 def push_args(words):
@@ -1272,8 +1281,9 @@ def check_push_force(env, cwd, words):
     try:
         listed = listed_protected_branches()
     except ValueError as e:
-        raise refuse("F4", spec, f"the protected-branches list ({protected_list_path()}) can't "
-                     f"be read: {e}") from None
+        where = protected_list_path() or "~/.config/dotclaude/protected-branches"
+        raise refuse("F4", spec, f"the protected-branches list ({where}) can't be read: {e}"
+                     ) from None
     if branch in listed:
         raise refuse("F4", spec, f"{branch!r} is in the protected-branches list "
                      f"({protected_list_path()})")

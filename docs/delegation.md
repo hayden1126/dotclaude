@@ -558,7 +558,8 @@ form in the reason:
   `refs/remotes/<remote>/HEAD`, read as text when it is a symbolic ref). A sandboxed command can
   rewrite that `HEAD` file, so a default other than `main` or `master` is safe only when the
   list names it too (review round 5; Hayden, 2026-12-01: "trusted list + HEAD"). The sandbox
-  can't write `~/.config`. When the list exists but can't be read, or the default can't be read
+  can't write `~/.config`. When the list exists but can't be read or holds a line that is neither a `#` comment nor one
+  branch name (`trunk  # default` included), when no passwd home is known, or the default can't be read
   so (missing, not symbolic, a reftable repo, a URL for a remote), the push is refused too; for
   the default, the reason asks Hayden to run `git remote set-head <remote> <default branch>`
   once in that repo. A push naming two remote words (`--repo=x y`) is refused, since git
