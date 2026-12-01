@@ -523,26 +523,39 @@ Three checks bring a missing rule up before a call hits it:
   the file it sits in: it now names nothing.
 
 **Force pushes.** A git push the guard judges (also `git -C . push`) may force only one way:
-`git push origin <b> --force-with-lease=<b>:<sha>`. The lease pins the commit the remote branch
-must still be at, so the push can only overwrite work the session has seen, and only on one
-feature branch. The same form with the flag before the remote passes too, since the `git push
--*` ask rule prompts for it anyway (Hayden, 2026-12-01: "guard + narrow denies"). Everything
-else that forces is refused, as rule `push-force` with the sub-rule and the pinned form in the
-reason:
+
+```
+git push origin <b>:refs/heads/<b> --force-with-lease=refs/heads/<b>:<sha>
+```
+
+The remote ref is spelled out in full, so git looks up nothing on the remote side and the push
+can only land on `refs/heads/<b>`. The lease pins the commit that branch must still be at, so
+the push can only overwrite work the session has seen, on one feature branch. The local side
+is `<b>` or `refs/heads/<b>`; a wrong one only puts another commit on that same branch. The
+same form with the flag before the remote passes too, since the `git push -*` ask rule prompts
+for it anyway (Hayden, 2026-12-01: "guard + narrow denies", then the full form).
+
+Why the full form: a short refspec (`feat`) goes through git's short-name lookup, and modelling
+that lookup failed twice in review. `heads/master` resolved to master and force-updated the
+remote's master in a throwaway bare repo; a bare `v1` can be a tag; a dangling or symbolic
+local ref, or a ref swapped between the check and the run, can redirect the push. With the
+remote ref spelled out, `feat:refs/heads/feat` force-updated feat, and `v1:refs/heads/v1` with
+`v1` a tag was refused by git 2.43, the remote tag unchanged (probed 2026-12-01).
+
+Everything else that forces is refused, as rule `push-force` with the sub-rule and the full
+form in the reason:
 - F1: `-f`, `--force`, or a short bundle holding `f` (`-uf`);
 - F2: a lease with no value, no `:<expect>`, or an expect that isn't 7-40 lowercase hex;
-- F3: a `+refspec` (with or without a lease), or, with a lease, anything but one plain-branch
-  refspec (no `+`, no `src:dst`, no `refs/...`) whose name the lease's ref repeats (`<b>` or
-  `refs/heads/<b>`). The name must be a local branch (`refs/heads/<b>`, a loose ref or a
-  `packed-refs` line, read as text), must not start with `heads/`, `tags/`, `remotes/` or
-  `refs/`, and no other ref may share it (`refs/<b>`, `refs/tags/<b>`, `refs/remotes/<b>`).
-  git resolves a refspec itself: `heads/master` is master and a bare `v1` can be a tag, so
-  without these a lease on a word that merely looks like a feature branch force-updated the
-  remote's master (probed 2026-12-01 against a throwaway bare repo);
-- F4: a lease on `main`, `master`, `HEAD` or the remote's default branch (its
+- F3: a `+refspec` (with or without a lease), or, with a lease, anything but one refspec
+  `<src>:refs/heads/<b>` whose lease ref is exactly `refs/heads/<b>`. A short refspec
+  (`feat`, `heads/master`, `v1`) is refused, naming the full form. `<b>` is `/`-separated parts
+  of letters, digits, `_`, `.` and `-`, none empty, none starting with `.` or `-` or ending in
+  `.lock`, and no `..` (so `feat/x` passes, `feat//x` doesn't);
+- F4: `<b>` is `main`, `master`, `HEAD` or the remote's default branch (its
   `refs/remotes/<remote>/HEAD`, read as text when it is a symbolic ref). When that default
-  can't be read so (missing, not symbolic, a reftable repo), the push is refused too, and the
-  reason says to run `git remote set-head <remote> <branch>`;
+  can't be read so (missing, not symbolic, a reftable repo, a URL for a remote), the push is
+  refused too, and the reason asks Hayden to run `git remote set-head <remote> <default
+  branch>` once in that repo;
 - F5: two leases, or a lease with `--mirror`, `--all`, `--branches`, `--delete` or `--tags`.
 
 git's unique option prefixes count (`--force-w=...` is the lease); an ambiguous one (`--forc`)
