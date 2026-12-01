@@ -2664,7 +2664,23 @@ def proc_env(pid: int, key: str, proc: str = PROC) -> str | None:
     return None
 
 
-SERVE_ENV = "LANE_SERVE"  # a serve's token, in the environment of all it starts
+def env_hidden(pid: int, proc: str = PROC) -> bool:
+    """Whether pid runs but the kernel won't show its environment, which proc_env then reads
+    as every key unset, as for a gone pid. macOS's KERN_PROCARGS2 withholds it (and argv with
+    it, as procmac reads them) for Apple's own binaries (/bin/sh, /bin/sleep) even from their
+    own user: True when procmac.bsdinfo reads pid running, not exited, both before and after a
+    procargs that reads None. False on Linux, where /proc shows every same-user environment,
+    and for a pid gone, exited, another user's or restarted meanwhile. CantTell on macOS."""
+    if not _mac(proc):
+        return False
+    st = _mac_read("bsdinfo", pid)
+    if st is None or st[1] in EXITED or _mac_read("procargs", pid) is not None:
+        return False
+    again = _mac_read("bsdinfo", pid)  # one that exited mid-read reads None too
+    return again is not None and again[3] == st[3] and again[1] not in EXITED
+
+
+SERVE_ENV ="LANE_SERVE"  # a serve's token, in the environment of all it starts
 SERVED_MAX = 1 << 20  # bytes of a serve record load_served reads
 
 

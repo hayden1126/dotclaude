@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -108,6 +109,55 @@ class Harness(unittest.TestCase):
             rec = json.load(f)
         self.assertEqual((rec["pid"], rec["procStart"], rec["sessionId"]),
                          (p.pid, CTIME, "sess-1"))
+
+    def test_stand_ins_are_sleep_on_linux_and_python_on_macos(self):
+        tag = os.path.join(self.tmp, "t")
+        with mock.patch.object(_fixture, "DARWIN", False):
+            self.assertEqual(_fixture.sleeper(60), ["sleep", "60"])
+            self.assertEqual(_fixture.tagged_sleep(600, tag), f"sleep 600; : {tag}")
+        with mock.patch.object(_fixture, "DARWIN", True):
+            argv = _fixture.sleeper(1)
+            self.assertEqual(argv[0], sys.executable)
+            self.assertEqual(subprocess.run(argv, timeout=30).returncode, 0)  # it runs, and ends
+            text = _fixture.tagged_sleep(600, tag)
+        # Run as tests run it, inside a shell's own quoting: the shell execs the stand-in, whose
+        # argv carries the words a test finds it by, and whose environment reads.
+        p = subprocess.Popen(["sh", "-c", f'env X=1 sh -c "{text}"'], env={"PATH": "/bin:/usr/bin"})
+        self.addCleanup(lambda: p.poll() is None and (p.kill(), p.wait()))
+        self.addCleanup(_fixture.end_started, tag)
+        deadline = time.monotonic() + 10
+        while not (found := [q for q in lanelib.scan().values()
+                             if q.argv[:1] == (sys.executable,) and tag in " ".join(q.argv)]):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        (q,) = found
+        self.assertEqual(q.argv[-1], f"sleep 600; : {tag}")
+        self.assertEqual(lanelib.proc_env(q.pid, "X"), "1")
+
+    def test_end_started_kills_by_tag_and_session_and_nothing_else(self):
+        tag = self.tmp
+        tagged = subprocess.Popen(["sh", "-c", f"sleep 60; : {tag}"])
+        leader = subprocess.Popen(["sh", "-c", "sleep 60 & exec sleep 60"], start_new_session=True)
+        other = subprocess.Popen(["sleep", "60"])  # neither, in this test's own session
+        for p in (tagged, leader, other):
+            self.addCleanup(lambda p=p: p.poll() is None and (p.kill(), p.wait()))
+        deadline = time.monotonic() + 10
+        while len(members := [pid for pid in lanelib.scan(full=False)
+                              if pid != leader.pid and os.getsid(pid) == leader.pid]) < 1 \
+                or not lanelib.proc_cmdline(tagged.pid):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        start = lanelib.proc_start(leader.pid)
+        # The runner's own session never matches, even named as a serve's.
+        _fixture.end_started(tag, {(leader.pid, start), (os.getsid(0), 0)})
+        self.assertEqual(tagged.wait(10), -signal.SIGKILL)
+        self.assertEqual(leader.wait(10), -signal.SIGKILL)
+        deadline = time.monotonic() + 10
+        while any(lanelib.proc_alive(q) for q in lanelib.scan(full=False).values()
+                  if q.pid in members):
+            self.assertLess(time.monotonic(), deadline, "the session's member survived")
+            time.sleep(0.01)
+        self.assertIsNone(other.poll())
 
     def test_kill_ours_without_pidfds_kills_only_the_start_it_recorded(self):
         p = subprocess.Popen(["sleep", "60"])

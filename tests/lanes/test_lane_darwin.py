@@ -8,6 +8,7 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 import signal
 import subprocess
@@ -271,6 +272,90 @@ class InRepo(_fixture.LanesRepo):
                               "serve failed (CantTell: ", said)
                 self.assertNotIn("Traceback", said)
                 self.assertEqual(child.wait(timeout=5), -signal.SIGKILL)
+
+    def real(self, row):
+        """A real child (`sleep`, killed at cleanup) that the fake procmac shows as row (its
+        pid, ppid and start filled in), and as gone once it has exited: (Popen, start)."""
+        p = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(p.wait, 10)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        start = START + (20 + len(self.kids)) * SEC
+        self.kids[p.pid] = p
+        self.pm.procs[p.pid] = row[:2] + (1, start) + row[2:]
+        return p, start
+
+    def hidden_serve(self, member_cwd):
+        """A serve record for the lane's port whose leader (a token carrier in the lane) and a
+        member of its session with a hidden environment (/bin/sh on a Mac) both run. Each read
+        of the session goes by the leader's pid. (port, leader, member)."""
+        self.kids = {}
+        row = self.pm._row
+        self.pm._row = lambda pid: (None if pid in self.kids and self.kids[pid].poll() is not None
+                                    else row(pid))
+        port = self.lane_json("api")["port"]
+        token = f"api:{port}:{'cd' * 16}"
+        leader, start = self.real(("node", "S", self.path, ["node", "server.js"],
+                                   {"LANE_SERVE": token}, {}, []))
+        member, _ = self.real(("sh", "S", member_cwd, None, None, {}, []))
+        sessions = {leader.pid: leader.pid, member.pid: leader.pid}
+        patch = mock.patch.object(LANE, "session_of", lambda pid: sessions.get(pid))
+        patch.start()
+        self.addCleanup(patch.stop)
+        repo = lanelib.Repo(self.main, self.common)
+        os.makedirs(repo.served_dir("api"), exist_ok=True)
+        with open(repo.served_path("api", port), "w") as f:
+            json.dump({"lane": "api", "port": port, "pid": leader.pid, "start": start,
+                       "boot": "BOOT-UUID", "token": token, "argv": ["npm", "run", "dev"],
+                       "log": "x", "started": "2026-12-01T00:00:00+00:00"}, f)
+        return port, leader, member
+
+    def test_stop_names_a_session_member_whose_environment_is_hidden(self):
+        # The token proves the leader, which is ended; the member's environment can't be read,
+        # so nothing proves it the serve's once serve has returned: named, never signalled.
+        port, leader, member = self.hidden_serve(self.path)
+        out = io.StringIO()
+        with self.at(self.path, _LANE_TEST_SANDBOXED="0", _LANE_TEST_GRACE="1"), \
+                mock.patch.object(LANE, "signal_proc", wraps=LANE.signal_proc) as sent, \
+                contextlib.redirect_stdout(out):
+            rc = LANE.main(["serve", "--stop", str(port)])
+        said = self.err.getvalue()
+        self.assertEqual(rc, 0, said)
+        self.assertIn(f"stopped port {port}", out.getvalue())
+        self.assertEqual(leader.wait(10), -signal.SIGTERM)
+        self.assertEqual({c.args[0].pid for c in sent.call_args_list}, {leader.pid})
+        self.assertIsNone(member.poll())
+        self.assertIn(f"port {port}: left running in the serve's session, never signalled, "
+                      f"since macOS hides their environment and with it the serve's token: "
+                      f"{member.pid} sh (cwd {self.path})", said)
+        self.assertIn("End them yourself", said)
+        self.assertIsNone(lanelib.load_served(lanelib.Repo(self.main, self.common), "api", port))
+
+    def test_done_names_a_session_member_whose_environment_is_hidden(self):
+        # Outside the lane's dir, so the close's own look never sees it: done closes the lane,
+        # names the member and signals nothing (the leader in the lane is the SERVED one).
+        port, leader, member = self.hidden_serve("/elsewhere")
+        self.write(self.record("api"), self.read(self.record("api")).replace(
+            "## Next\n", "## Next\n- Nothing left: the lane is done.\n"))
+        out = io.StringIO()
+        with self.at(self.main, _LANE_TEST_GRACE="1"), contextlib.redirect_stdout(out), \
+                mock.patch.object(LANE, "signal_proc", wraps=LANE.signal_proc) as sent:
+            rc = LANE.main(["done", "api", "--abandon"])
+        said = self.err.getvalue()
+        self.assertIn(rc, (0, None), said)
+        self.assertIn("lane api closed", out.getvalue())
+        self.assertEqual(leader.wait(10), -signal.SIGTERM)
+        self.assertNotIn(member.pid, {c.args[0].pid for c in sent.call_args_list})
+        self.assertIsNone(member.poll())
+        self.assertIn(f"port {port}: left running in the serve's session, never signalled, "
+                      f"since macOS hides their environment and with it the serve's token: "
+                      f"{member.pid} sh (cwd /elsewhere)", said)
+
+    def test_linux_names_nothing(self):
+        port, leader, member = self.hidden_serve(self.path)
+        rec = lanelib.load_served(lanelib.Repo(self.main, self.common), "api", port)
+        self.assertEqual([p.pid for p in LANE.hidden_left(rec)], [member.pid])
+        with mock.patch.object(lanelib, "DARWIN", False):
+            self.assertEqual(LANE.hidden_left(rec), [])
 
     def test_remove_worktree_opens_the_admin_dir_with_o_walk(self):
         # macOS's O_WALK is O_SEARCH, which this OS may lack: O_RDONLY stands in for it.
