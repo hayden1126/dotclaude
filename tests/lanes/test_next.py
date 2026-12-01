@@ -348,9 +348,47 @@ class WaitRelease(NextBase):
             fcntl.flock(lock, fcntl.LOCK_EX)
             p = self.next(*wait)
             self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-            self.assertIn("a setup.sh run is installing now", p.stderr)
+            self.assertIn("install.lock is held: a setup.sh run is installing", p.stderr)
         p = self.next(*wait)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_a_run_that_starts_during_the_reads_holds_the_pass(self):
+        # The lock's first look comes before the link reads: a reinstall that takes it right
+        # after and remakes one link by the time installed_at reads makes the newest mtime new
+        # on a half install. The look after the reads catches it.
+        link = os.path.join(self.home, ".claude", "CLAUDE.md")
+        os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
+        old = time.time() - 3600  # wall clock
+        os.utime(link, (old, old), follow_symlinks=False)
+        self.merge_queued(squash=True)
+        state = os.path.join(self.env["XDG_STATE_HOME"], "dotclaude")
+        os.makedirs(state, exist_ok=True)
+        lane_mod = test_cli.load_lane_script()
+        real = lane_mod.synced_at
+        held = []
+
+        def run_starts(repo, head):  # between the first look and installed_at's read
+            if not held:
+                lock = open(os.path.join(state, "install.lock"), "a")
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                held.append(lock)
+                os.remove(link)
+                os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
+            return real(repo, head)
+        cwd = os.getcwd()
+        os.chdir(self.path)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    mock.patch.object(lane_mod, "synced_at", side_effect=run_starts), \
+                    mock.patch.object(lane_mod, "warn") as warned:
+                rc = lane_mod.cmd_next(argparse.Namespace(verb="wait-release", every=0.05,
+                                                          timeout=0.2))
+        finally:
+            os.chdir(cwd)
+            for lock in held:
+                lock.close()
+        self.assertEqual(rc, 1)
+        self.assertIn("install.lock is held", warned.call_args.args[0])
 
     def test_a_failed_look_counts_as_held(self):
         lane_mod = test_cli.load_lane_script()

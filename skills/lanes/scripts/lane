@@ -8511,10 +8511,13 @@ def synced_at(repo: Repo, head: str) -> float | None:
 
 
 def install_running() -> bool:
-    """Whether a setup.sh run holds <state_dir>/install.lock now (install_lock's flock): its links
-    are half remade, so installed_at's newest link says nothing yet. Read-only and non-blocking,
-    so it runs sandboxed and never holds a run off. limit: a run that stopped partway has let
-    the lock go with some links unmade; the lead's chain stops on that failure and says so."""
+    """Whether anything holds <state_dir>/install.lock now: a setup.sh run, whose links are half
+    remade so installed_at's newest link says nothing yet, or a `lane done` (install_lock)
+    checking the links before it removes a worktree. Read-only and non-blocking, so it runs
+    sandboxed and never holds a run off. limits: a run that stopped partway has let the lock go
+    with some links unmade (the lead's chain stops on that failure and says so); where flock is
+    missing (macOS without Homebrew's, git-bash) setup.sh runs unlocked, so a run is invisible
+    here."""
     try:
         fd = os.open(os.path.join(lanelib.state_dir(), "install.lock"),
                      os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -8541,8 +8544,10 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
         who = lanes.get(h["root"], h["root"])
         return (f"lane {lane['id']} still holds the install" if h["root"] == os.path.realpath(
             repo.toplevel) else f"{'lane ' if h['root'] in lanes else ''}{who} holds the install")
+    running = ("install.lock is held: a setup.sh run is installing, or a `lane done` is checking "
+               "the install")
     if install_running():
-        return "a setup.sh run is installing now"
+        return running
     if state.links_into(repo.main):
         synced = synced_at(repo, head)
         if synced is None:
@@ -8550,6 +8555,11 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
         installed = state.installed_at(repo.main)
         if installed is None or installed < synced - MERGE_SLACK:
             return f"the lead's reinstall from main hasn't run since lane {lane['id']}'s merge"
+    # Again after the reads: a run that took the lock after the first look may have remade only
+    # some links by then, so the newest mtime above passed on a half install. Free now means any
+    # such run has finished every link the reads saw.
+    if install_running():
+        return running
     return None
 
 
