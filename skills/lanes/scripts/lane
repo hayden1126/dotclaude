@@ -8508,6 +8508,25 @@ def synced_at(repo: Repo, head: str) -> float | None:
     return float(next_git(repo, ["show", "-s", "--format=%ct", first], repo.main).stdout.strip())
 
 
+def install_running() -> bool:
+    """Whether a setup.sh run holds <state_dir>/install.lock now (install_lock's flock): its links
+    are half remade, so installed_at's newest link says nothing yet. Read-only and non-blocking,
+    so it runs sandboxed and never holds a run off. limit: a run that stopped partway has let
+    the lock go with some links unmade; the lead's chain stops on that failure and says so."""
+    try:
+        fd = os.open(os.path.join(lanelib.state_dir(), "install.lock"),
+                     os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:  # no run has ever made it
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
 def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
     """Why a pass now would start on old files, or None: an installed link still points into a
     lane, this one or another (install_state's holders, the board's `install: held by` line);
@@ -8520,6 +8539,8 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
         who = lanes.get(h["root"], h["root"])
         return (f"lane {lane['id']} still holds the install" if h["root"] == os.path.realpath(
             repo.toplevel) else f"{'lane ' if h['root'] in lanes else ''}{who} holds the install")
+    if install_running():
+        return "a setup.sh run is installing now"
     if state.links_into(repo.main):
         synced = synced_at(repo, head)
         if synced is None:

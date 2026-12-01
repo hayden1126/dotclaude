@@ -3,6 +3,7 @@ queued PR waits for the merge (start, check, adopt, drop), the install-release w
 runs on, and the gates that keep that checkout's work from being lost (`lane done`,
 handoff-check)."""
 import argparse
+import fcntl
 import os
 import subprocess
 import sys
@@ -340,6 +341,14 @@ class WaitRelease(NextBase):
         self.env["GIT_COMMITTER_DATE"] = f"@{int(time.time()) + 60} +0000"
         self.commit("STATUS.md", "backlog\n")
         del self.env["GIT_COMMITTER_DATE"]
+        # Mid-run: setup.sh holds install.lock while it remakes the links one by one.
+        state = os.path.join(self.env["XDG_STATE_HOME"], "dotclaude")
+        os.makedirs(state, exist_ok=True)
+        with open(os.path.join(state, "install.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = self.next(*wait)
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertIn("a setup.sh run is installing now", p.stderr)
         p = self.next(*wait)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 

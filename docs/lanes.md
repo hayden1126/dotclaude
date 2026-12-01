@@ -932,8 +932,9 @@ would otherwise pass before the lead's sync-main, or between it and the reinstal
 newest managed link's own mtime (`install-state.py`'s `installed_at`) dates the install (the
 newest: a leftover link setup.sh no longer makes keeps its old mtime for good); it must
 be no older than the first commit on the main checkout's first-parent line that holds the merge
-(the sync), since the lead commits its backlog line after the reinstall. A look that fails counts
-as not yet. With no lead, nobody runs the chain: after a second timeout, or when no lead answers,
+(the sync), since the lead commits its backlog line after the reinstall, and no setup.sh run may
+hold `install.lock` (mid-run, the newest link says nothing yet; read with a shared, non-blocking
+flock, which works sandboxed). A look that fails counts as not yet. With no lead, nobody runs the chain: after a second timeout, or when no lead answers,
 the lane tells Hayden and stops. "Holds the merge" means an ancestor, or a merge of the lane's HEAD into it that
 changes nothing (a squash or rebase merge); `lane next adopt` uses the same test, and takes
 `--merged` for a squash merge whose lines main has changed since.
