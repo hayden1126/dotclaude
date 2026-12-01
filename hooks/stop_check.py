@@ -123,9 +123,10 @@ def wait_heading() -> re.Pattern:
     lanelib.HAYDEN_WAIT_HEAD, the line lane done's turn gate reads, so the record `lane asks`
     and `stalled` read never disagrees with the gate on a line. (The gate weighs every reply
     after the record's write; this hook reads the turn's last, by design.)"""
-    # "list" before a colon is the heading's ("**Waiting on you list:**"), not its first item.
-    return re.compile(lanes_lib().HAYDEN_WAIT_HEAD + r"(?:[\W_]*lists?(?=[*_`]*:))?[\W_]*(.*)$",
-                      re.IGNORECASE)
+    # "list" before a colon or the line's end is the heading's ("**Waiting on you list:**"), not
+    # its first item.
+    return re.compile(lanes_lib().HAYDEN_WAIT_HEAD
+                      + r"(?:[\W_]*lists?(?=[*_`]*(?::|\s*$)))?[\W_]*(.*)$", re.IGNORECASE)
 
 
 def lane_of(transcript) -> str | None:

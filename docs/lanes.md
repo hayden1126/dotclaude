@@ -339,9 +339,10 @@ Why it works this way:
   the Waiting on you list CLAUDE.md asks for, read after any markup (`lanelib.waits_on_hayden`:
   `^[\W_]*waiting on (you|hayden)(?![^\W_])`, which `_Waiting on you_` matches too), so a lane's `Waiting on the lead:` passes.
   A head the reply only quotes doesn't count: in a fenced block, a blockquote or a code span
-  (`lanelib.unquote_heads`; when the fences don't balance, none quotes anything, since which
-  opener is stray can't be told and a wrong pairing would hide a real list), or followed by
-  "list" with no colon after it ("a Waiting on you list" is prose about the line). No colon is
+  (`lanelib.unquote_heads`; when the fences aren't sound, none quotes anything: the text ends
+  inside one, or a fence line with an info string falls inside a block, so an earlier opener
+  was stray and a wrong pairing would hide a real list), or followed by "list" and more words
+  ("a Waiting on you list is ..." is prose about the line). No colon is
   required after the head, since replies ask in prose too ("Waiting on Hayden to upload the
   files."). The stop-check hook's own pass (rule 4) skips a quoted wait line the same way. **One
   reference point** (Hayden's pick, 2026-11-16): inputs and waiting replies are both weighed

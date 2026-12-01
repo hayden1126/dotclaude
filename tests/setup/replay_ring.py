@@ -214,15 +214,10 @@ def system_at(ref):
 
 
 def classify(text, transcript, system=None):
-    """This checkout's classify(), with system in place of its prompt when given."""
-    saved = wants_input.SYSTEM
-    if system is not None:
-        wants_input.SYSTEM = system
-    try:
-        return wants_input.classify({"last_assistant_message": text,
-                                     "transcript_path": transcript})
-    finally:
-        wants_input.SYSTEM = saved
+    """This checkout's classify(), with system in place of its prompt when given (passed, not
+    swapped into the module: the calls run on four threads)."""
+    return wants_input.classify({"last_assistant_message": text, "transcript_path": transcript},
+                                system)
 
 
 def flat(text, width=160):

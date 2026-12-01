@@ -178,6 +178,9 @@ def code_verdict(message: str):
     items = stop_check.hayden_waits(message)  # its own quote read, on the raw lines
     if any(nothing_word(item) not in NOTHING for item in items):
         return "yes", "wait-you"
+    # Fences that don't pair up soundly may hide a question or a wait line: Haiku decides.
+    if not lanelib.fences_ok([line.rstrip("\r") for line in message.split("\n")]):
+        return None
     waits = [i for i, line in enumerate(lines) if stop_check.WAITING.match(line)]
     if not waits:
         return None
@@ -207,9 +210,9 @@ def code_verdict(message: str):
     return "no", "wait-other"
 
 
-def classify(event) -> tuple:
+def classify(event, system: str | None = None) -> tuple:
     """(verdict, reason) for a Stop event: ("no", "empty"), a code_verdict, ("yes"|"no",
-    "haiku"), or ("error", <reason>)."""
+    "haiku"), or ("error", <reason>). system replaces SYSTEM (tests/setup/replay_ring.py)."""
     message = event.get("last_assistant_message") if isinstance(event, dict) else None
     if not isinstance(message, str) or not message.strip():
         return "no", "empty"
@@ -220,7 +223,7 @@ def classify(event) -> tuple:
     if decided:
         return decided
     try:
-        text = haiku.ask(SYSTEM, "<message>\n" + tail(message) + "\n</message>", model=MODEL,
+        text = haiku.ask(system or SYSTEM, "<message>\n" + tail(message) + "\n</message>", model=MODEL,
                          max_tokens=16, timeout=TIMEOUT, temperature=0,
                          cfg=haiku.config_dir(event.get("transcript_path")))
     except haiku.HaikuError as e:

@@ -325,6 +325,9 @@ class WantsInput(Base):
                 "Waiting on the lead (run `./setup.sh` here first): the merge.",
                 "Waiting on the lead (then reload tmux and check the glyph): the merge.",
                 "Waiting on lane serve: the dev server on its port.",
+                # Review round 2 (branch fix/wait-glyph): fences that don't pair up soundly
+                # may hide a question before the lead's line.
+                "Fixed:\n```\nx = 1\n\nShall I push?\n\nWaiting on the lead: the merge slot.",
                 "Done.\n\n**Waiting on you:** nothing.",
                 "Done.\n\nWaiting on you:\n- None"):
             with self.subTest(message=message):
@@ -359,6 +362,14 @@ class WantsInput(Base):
         self.assertFalse(wants_input.HAYDEN_WORD.search(name + "s"))
         with open(os.path.join(HOOKS, "wants_input.py")) as f:
             self.assertEqual(f.read().count('"%s"' % name), 1)
+
+    def test_a_prompt_passed_in_replaces_the_shipped_one(self):
+        # replay_ring passes the old prompt per call; swapping the module's SYSTEM raced
+        # across its threads (review round 2).
+        self.token()
+        self.urlopen(reply("NO"))
+        wants_input.classify(self.event("Shall I push?"), "OLD")
+        self.assertEqual(json.loads(self.calls[0][0].data)["system"], "OLD")
 
     def test_a_failed_read_in_code_still_asks_haiku(self):
         self.token()

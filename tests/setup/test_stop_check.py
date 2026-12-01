@@ -243,7 +243,7 @@ class Rules(unittest.TestCase):
         self.entries(notice(), say())
         for last in ("The line is:\n```\nWaiting on the lead: the go.\n```",
                      "> Waiting on lane x: its release.",
-                     "Lanes end with `Waiting on <who>: <what>`."):
+                     "`Waiting on the lead:` is the line lanes end with."):
             with self.subTest(last=last):
                 self.forget()
                 self.assertBlocks(self.decide(last))
@@ -471,8 +471,13 @@ class Rules(unittest.TestCase):
                 ["approve"],
             # Which fence is stray can't be told, so a quoted head counts then too.
             "```\nWaiting on you: example\n```\n```\nmake": ["example"],
-            # "list" followed by a colon heads a list (review round 1).
+            # A fence line with an info string inside an open block means an earlier opener
+            # was stray, so the fences quote nothing (review round 2).
+            "Run:\n```\nmake\n\n**Waiting on you:**\n- approve\n\nThen:\n```bash\nlane done\n```":
+                ["approve"],
+            # "list" with only a colon or markup after it heads a list (review rounds 1, 2).
             "**Waiting on you list:**\n- approve the push": ["approve the push"],
+            "## Waiting on you list\n- approve the push": ["approve the push"],
         }
         for text, items in cases.items():
             with self.subTest(text=text):
