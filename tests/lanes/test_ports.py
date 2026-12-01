@@ -1068,7 +1068,14 @@ class PortCommands(ServeSetup):
         proc = self.carrier(token)
         self.record(self.lo, proc.pid, token)
         rec = lanelib.load_served(lanelib.Repo(self.main, self.common), "web", self.lo)
-        self.assertEqual(lanelib.serve_state(rec, self.path, time.monotonic() + 30), "running")
+        state = lanelib.serve_state(rec, self.path, time.monotonic() + 30)
+        if state != "running":  # it came and went on a Mac: say what the scan would have seen
+            listed = proc.pid in (lanelib._pm("pids") if lanelib.DARWIN else lanelib.scan())
+            self.fail(f"serve_state {state!r}: carrier {proc.pid} listed={listed} "
+                      f"alive={proc.poll() is None} stat={lanelib.proc_stat(proc.pid)} "
+                      f"cwd={lanelib.proc_cwd(proc.pid)!r} root={os.path.realpath(self.path)!r} "
+                      f"token={lanelib.proc_env(proc.pid, 'LANE_SERVE')!r} "
+                      f"boot={lanelib.this_boot(rec)}")
         with self.assertRaises(TimeoutError):
             lanelib.serve_state(rec, self.path, time.monotonic() - 1)
         self.late_in_the_carriers_loop(rec, proc.pid)

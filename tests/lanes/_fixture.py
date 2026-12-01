@@ -289,7 +289,8 @@ class LanesRepo(unittest.TestCase):
         deadline = time.monotonic() + 10
         while ((lanelib.proc_stat(pid) or ("", ""))[1] in lanelib.STOPPED) != stopped:
             if time.monotonic() > deadline:
-                self.fail(f"{pid} never {'stopped' if stopped else 'continued'}")
+                self.fail(f"{pid} never {'stopped' if stopped else 'continued'}: its stat reads "
+                          f"{lanelib.proc_stat(pid)!r}")
             time.sleep(0.01)
 
     def write(self, path, text):
