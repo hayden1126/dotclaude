@@ -467,6 +467,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     like vulcan's Mac pilot; the Mac session opens it from the lead's brief. Goal: a usable Mac
     gate before the two-machine lanes land. Merge order: after compact-check. At its merge turn
     a PC lane takes its pushed branch (`--reuse-branch`) for the Linux trial and the merge.
+    Made 2026-12-02 on the Mac from origin/main 07087b4 (Mac init: root ~/dotclaude-lanes,
+    cap 1, locks install,suite, map `suite=quiet:shared` onto the Mac's quiet,light machine
+    locks); opens on Hayden's folder trust and `lane open` there. The Mac also holds a stray
+    detached worktree `~/dotclaude-macos-port` at ece6541, which is in main: removing it is
+    Hayden's call.
     Also from that session, for the two-machine build lane: (a) from the Mac, SendMessage to
     the PC's Remote Control sessions fails "not reachable" under refs and labels alike; only a
     reply to the PC lead's `bridge:` address gets through, and `lane addr --repo ~/dotclaude
