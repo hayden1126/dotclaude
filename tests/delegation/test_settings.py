@@ -1142,7 +1142,7 @@ class Baseline(unittest.TestCase):
             reads = [line.strip() for line in f if line.strip().startswith("gh api graphql ")]
         self.assertEqual(len(reads), 1, reads)
         read = (reads[0].replace("<owner>", "o").replace("<repo>", "r")
-                .replace("<n>", "5"))
+                .replace("<n>", "5").replace("<sha>", "0123abcd" * 5))
         self.assertNotIn("<", read.split("--jq")[0])  # every placeholder filled
         self.assertNotIn(" -F", read)
         self.assertNotIn("mutation", read)

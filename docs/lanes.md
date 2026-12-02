@@ -463,7 +463,13 @@ red and never-run checks, and a plain merge passes a never-run one. `gh pr check
 can't see a check that never ran: it showed green in C2 and printed "no required checks reported"
 (exit 1) in F. One `gh api graphql` query lists every required check, from rulesets
 (`baseRef.rules`) and classic protection (`baseRef.branchProtectionRule`) alike, and the lanes skill
-pairs it with the head commit's results. Untested: Actions check runs (a running one reads
+pairs it with the results of the approved commit itself (`object(oid:)`; review round 2: the PR's
+newest commit by date need not be its head). Without admin rights the classic list reads empty: on
+cli/cli (read access, 2026-12-02) `branchProtectionRule` was null while three reported checks
+carried GitHub's `isRequired` mark, so the read counts those too. A check that never ran behind a
+classic list the login can't read stays unseen; GitHub holds it there, since only an admin skips a
+classic required check (GitHub's model, not probed). The read also says when the commit has over
+100 results, which it doesn't see (`complete`). Untested: Actions check runs (a running one reads
 `PENDING`), a merge queue (its rule needs an org-owned repo) and org-level rulesets. `queue` reads
 rulesets only: a classic protection merge queue reads `false` (the GraphQL fields that would show it
 are named with "Merge", which could meet the ask rule below). There a plain merge joins the queue
@@ -503,8 +509,11 @@ batch deploys. Hayden picked "Pointer + relay check" over those six steps:
   his words in the lane's transcript first. Hayden picked a recipe in the skill over a `lane said`
   command: it fires only on a relayed claim. The recipe keeps typed prompts (a prompt typed while
   the session works is a `queued_command` attachment, not a user record), question-dialog answers,
-  plan approvals and tool refusals with his note, and drops `isMeta` records (skill bodies, other
-  sessions' messages). `lane open`'s first prompt reads as typed: the skill says it isn't his.
+  plan approvals and tool refusals with his note, whole (review round 2: a cut at 400 characters
+  dropped a dialog's second answer), and drops `isMeta` records (skill bodies, other sessions'
+  messages). `lane open`'s first prompt and what a /pass sends (`/compact ...`, "Read your lane
+  record ..., then continue with the approved next step.") read as typed: the skill says they
+  aren't his.
 
 ## One lead per main checkout (lane two-sessions, 2026-10-14)
 

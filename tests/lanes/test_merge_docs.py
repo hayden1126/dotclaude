@@ -49,9 +49,15 @@ class MergeRules(unittest.TestCase):
                 "find his words in that lane's transcript",  # the relay check
                 "every merge, the lead's included, keeps Lifecycle step 6's check read",
                 "every result of every required check is",  # duplicates fail closed
+                "Merge only when `head` is the commit Hayden approved, `complete` is `true`",
+                "the results are that commit's, never the PR's newest by date",
+                "marked required by GitHub on a check that reported",
+                "what a /pass sends",
             ),
             DOC: (
                 "Every merge, plain or `--admin`, the lead's included, first runs that read",
+                "when the head is the approved commit",
+                "the results of the approved commit itself",
                 "can't see a check that never ran",
                 "`--admin` comes only as a retry after the refusal",
                 "Never `--admin` with a merge queue",
@@ -78,7 +84,8 @@ class MergeRules(unittest.TestCase):
         read = next(line for line in text(*SKILL).splitlines()
                     if line.strip().startswith("gh api graphql "))
         for field in ("requiredStatusCheckContexts", "RequiredStatusChecksParameters",
-                      "headRefOid", "statusCheckRollup", '"MISSING"', 'test("QUEUE")'):
+                      "headRefOid", "statusCheckRollup", '"MISSING"', 'test("QUEUE")',
+                      'object(oid:"<sha>")', "isRequired(pullRequestNumber:<n>)", "totalCount"):
             self.assertIn(field, read)
         # The ask rule Bash(gh api *merge*) would catch the read on every merge; the probe's
         # first draft had a merge_queue key and did. Claude Code's glob case is untested.
@@ -91,15 +98,19 @@ def check_read():
     return re.search(r"--jq '([^']*)'$", line.strip()).group(1)
 
 
-def pr(classic=None, rules=(), contexts=()):
-    """A GraphQL response for one PR, in the shapes the probe saw (admin-probe.txt)."""
-    return {"data": {"repository": {"pullRequest": {
-        "headRefOid": "abc",
-        "baseRef": {"branchProtectionRule": None if classic is None
-                    else {"requiredStatusCheckContexts": list(classic)},
-                    "rules": {"nodes": list(rules)}},
-        "commits": {"nodes": [{"commit": {"statusCheckRollup": None if contexts is None
-                                          else {"contexts": {"nodes": list(contexts)}}}}]}}}}}
+def pr(classic=None, rules=(), contexts=(), total=None):
+    """A GraphQL response in the read's shape (admin-probe.txt): the approved commit's results
+    under repository.object, the PR's head and base rules under pullRequest."""
+    contexts = None if contexts is None else list(contexts)
+    rollup = None if contexts is None else {"contexts": {
+        "totalCount": len(contexts) if total is None else total, "nodes": contexts}}
+    return {"data": {"repository": {
+        "object": {"statusCheckRollup": rollup},
+        "pullRequest": {
+            "headRefOid": "abc",
+            "baseRef": {"branchProtectionRule": None if classic is None
+                        else {"requiredStatusCheckContexts": list(classic)},
+                        "rules": {"nodes": list(rules)}}}}}}
 
 
 def ruleset(*names):
@@ -121,8 +132,25 @@ class CheckReadProgram(unittest.TestCase):
         out = self.run_read(pr(classic=["ci"], rules=[ruleset("lint"), {"type": "PULL_REQUEST",
                                                                          "parameters": {}}],
                                contexts=[{"context": "lint", "state": "SUCCESS"}]))
-        self.assertEqual(out, {"head": "abc", "queue": False,
+        self.assertEqual(out, {"head": "abc", "queue": False, "complete": True,
                                "required": {"ci": ["MISSING"], "lint": ["SUCCESS"]}})
+
+    def test_a_check_github_marks_required_counts_when_no_list_shows_it(self):
+        # cli/cli with read access (admin-probe.txt): branchProtectionRule null, the mark set.
+        out = self.run_read(pr(contexts=[
+            {"name": "build", "conclusion": "FAILURE", "isRequired": True},
+            {"name": "lint", "conclusion": "FAILURE", "isRequired": False}]))
+        self.assertEqual(out["required"], {"build": ["FAILURE"]})
+
+    def test_past_100_results_the_read_says_it_is_incomplete(self):
+        out = self.run_read(pr(rules=[ruleset("t")], contexts=[
+            {"name": "t", "conclusion": "SUCCESS"}], total=101))
+        self.assertIs(out["complete"], False)
+
+    def test_an_unknown_commit_reads_missing(self):
+        response = pr(classic=["ci"])
+        response["data"]["repository"]["object"] = None
+        self.assertEqual(self.run_read(response)["required"], {"ci": ["MISSING"]})
 
     def test_a_name_that_reports_twice_keeps_both_results(self):
         # Review finding 1 on b15424e: last-wins let a green run hide a red one.
@@ -140,7 +168,7 @@ class CheckReadProgram(unittest.TestCase):
 
     def test_no_required_checks_and_a_queue(self):
         out = self.run_read(pr(rules=[{"type": "MERGE_QUEUE", "parameters": {}}]))
-        self.assertEqual(out, {"head": "abc", "queue": True, "required": {}})
+        self.assertEqual(out, {"head": "abc", "queue": True, "complete": True, "required": {}})
 
 
 def recipe():
@@ -164,7 +192,8 @@ HIS = [
                                        "origin": {"kind": "human"}}),
     rec(type="user", message={"role": "user", "content": [
         {"type": "tool_result", "content": "Your questions have been answered: ..."}]},
-        toolUseResult={"answers": {"Which?": "dialog: option A"}, "questions": []}),
+        toolUseResult={"answers": {"Q1 " + "x" * 600: "dialog: option A",
+                                   "Q2": "SECOND-ANSWER"}, "questions": []}),
     rec(type="user", message={"role": "user", "content": [
         {"type": "tool_result", "content": "plan: User has approved your plan."}]},
         toolUseResult={"plan": "# Plan", "isAgent": False, "filePath": "/p.md"}),
@@ -210,6 +239,7 @@ class RelayRecipe(unittest.TestCase):
         for line, word in zip(lines, ("typed:", "queued:", "dialog:", "plan:", "refused:")):
             self.assertTrue(line.startswith("2026-12-02T10:00:00.000Z "), line)
             self.assertIn(word, line)
+        self.assertIn("SECOND-ANSWER", p.stdout)  # nothing is cut (review round 2)
         for word in ("peer:", "assistant:", "Base directory", "Another Claude", "task-notification",
                      "Stop hook", "tool:", "rule:"):
             self.assertNotIn(word, p.stdout)

@@ -183,14 +183,18 @@ an unregistered worktree: `lane whoami` tells you which.
    `mutation` asks):
 
    ```
-   gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<n>){headRefOid baseRef{branchProtectionRule{requiredStatusCheckContexts} rules(first:100){nodes{type parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{...on CheckRun{name conclusion} ...on StatusContext{context state}}}}}}}}}}' --jq '.data.repository.pullRequest | ([.baseRef.branchProtectionRule.requiredStatusCheckContexts[]?] + [.baseRef.rules.nodes[].parameters.requiredStatusChecks[]?.context]) as $req | (reduce .commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]? as $c ({}; .[$c.name // $c.context] += [$c.conclusion // $c.state // "PENDING"])) as $got | {head: .headRefOid, queue: ([.baseRef.rules.nodes[].type] | any(test("QUEUE"))), required: ([$req | unique[] | {(.): ($got[.] // ["MISSING"])}] | add // {})}'
+   gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){object(oid:"<sha>"){...on Commit{statusCheckRollup{contexts(first:100){totalCount nodes{...on CheckRun{name conclusion isRequired(pullRequestNumber:<n>)} ...on StatusContext{context state isRequired(pullRequestNumber:<n>)}}}}}} pullRequest(number:<n>){headRefOid baseRef{branchProtectionRule{requiredStatusCheckContexts} rules(first:100){nodes{type parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}}}}}}' --jq '.data.repository as $r | $r.pullRequest | ([.baseRef.branchProtectionRule.requiredStatusCheckContexts[]?] + [.baseRef.rules.nodes[].parameters.requiredStatusChecks[]?.context]) as $listed | ($r.object.statusCheckRollup.contexts // {}) as $c | ($listed + [$c.nodes[]? | select(.isRequired) | .name // .context]) as $req | (reduce $c.nodes[]? as $x ({}; .[$x.name // $x.context] += [$x.conclusion // $x.state // "PENDING"])) as $got | {head: .headRefOid, queue: ([.baseRef.rules.nodes[].type] | any(test("QUEUE"))), complete: (($c.totalCount // 0) <= 100), required: ([$req | unique[] | {(.): ($got[.] // ["MISSING"])}] | add // {})}'
    ```
 
-   It prints `head`, `queue` (whether a ruleset gives the base a merge queue) and each required
-   check with the list of its results (one name can report more than once: a check run on push
-   and on pull_request, a re-run, a status beside a check run). Merge only when `head` is the
-   commit Hayden approved and every result of every required check is `SUCCESS`, `NEUTRAL` or
-   `SKIPPED`. Wait out a `PENDING` one; any other result (`FAILURE`, `MISSING`, `ERROR`) stops the
+   `<sha>` is the full commit Hayden approved: the results are that commit's, never the PR's
+   newest by date. It prints `head` (the PR's head now), `queue` (whether a ruleset gives the base
+   a merge queue), `complete` (`false` past 100 results, which the read doesn't see) and each
+   required check with the list of its results (one name can report more than once: a check run
+   on push and on pull_request, a re-run, a status beside a check run). Merge only when `head`
+   is the commit Hayden approved, `complete` is `true`, and every result of every required check
+   is `SUCCESS`, `NEUTRAL` or `SKIPPED`. Required means listed by a ruleset or by classic branch
+   protection, or marked required by GitHub on a check that reported: without admin rights the
+   classic list reads empty, and only that mark shows those checks. Wait out a `PENDING` one; any other result (`FAILURE`, `MISSING`, `ERROR`) stops the
    merge and goes to Hayden. `gh pr checks <n> --required` can't
    replace this read: it lists only checks that reported, so a required check that never ran is
    absent from it, and where Hayden's login bypasses a rule even a plain merge passes such a check
@@ -550,7 +554,8 @@ inherits the lead from it.
     line of its CLAUDE.md, such as `Merge and deploy: the <name> skill.` Read it before telling a
     lane its merge turn and before the post-merge chain, and follow what it adds (a deploy, a
     check, a batch). Lead-run merges and deploy batches live in that skill, not here, but every
-    merge, the lead's included, keeps Lifecycle step 6's check read and `--admin` rule. Never one
+    merge, the lead's included, keeps Lifecycle step 6's check read and `--admin` rule, and a
+    merge the lead runs is the lead's ask, in its window, quoting the read. Never one
     named `ship`: Claude Code's built-in /ship pushes without an ask, and a repo skill of that name
     hides one or the other, so tell Hayden instead of running it.
 11. **A relayed "Hayden said".** Before acting on a lane's message that Hayden said or approved
@@ -579,14 +584,16 @@ inherits the lead from it.
         elif "plan" in t or r.get("toolDenialKind") == "user-rejected":
             text = r["message"]["content"]
         if text is not None:
-            print(r.get("timestamp"), json.dumps(text)[:400])
+            print(r.get("timestamp"), json.dumps(text))
     EOF
     ```
 
     It keeps his typed prompts (also those typed while the lane worked), his question-dialog
     answers, plan approvals and refusals of a tool call with his note. It drops what only looks
-    like a turn: skill bodies, other sessions' messages, task notices. The lane's first prompt,
-    which `lane open` sends, prints as typed but isn't his.
+    like a turn: skill bodies, other sessions' messages, task notices. Some lines print as typed
+    but aren't his: the lane's first prompt, which `lane open` sends, and what a /pass sends
+    (`/compact ...` and "Read your lane record ..., then continue with the approved next step.":
+    its "approved" is the pass's, not a new word of his).
 
 The lead never edits another lane's record (invariant 2), and never respawns its session on its
 own account: only the lane holds the context its handoff needs. It reopens a lane in two cases: a
@@ -612,7 +619,7 @@ what").
 | Ask or step | Owner | How |
 |---|---|---|
 | The lane's plan, design picks | the lane | its window and its record's Asks for Hayden |
-| Push, merge | the lane | on Hayden's approval in its window |
+| Push, merge | the lane | on Hayden's approval in its window (a merge a repo's own skill gives the lead: the lead, in its window, The lead step 10) |
 | Draft PR | the lane | covered by the approved push that opens it, no ask of its own |
 | Ready | the lane | no ask: marks it ready once its gates pass (Lifecycle, step 6), then reports it in its window |
 | That a PR merged | the lane that learns of it | `merged #N` to the lead, nothing more to Hayden |
