@@ -2462,10 +2462,62 @@ class TurnUnread(ValueError):
 TURN_BYTES = (b'"user"', b'"queued_command"')
 REPLY_BYTES = re.compile(rb'"text"|"content"\s*:\s*"')
 # A line of a reply that waits on Hayden: the Waiting on you list CLAUDE.md asks for (or
-# "Waiting on Hayden"), after any markup. "Waiting on the lead:" is no wait on him. The
-# stop-check hook builds its list reader from the same head, so the two never disagree on a line.
+# "Waiting on Hayden"), after any markup. "Waiting on the lead:" is no wait on him. No colon is
+# required: replies ask in prose too ("Waiting on Hayden to upload the files."). Prose about the
+# convention ("Waiting on you lists now paint green.") reads as one unless it quotes the line
+# (unquote_heads): three review rounds each found a real heading that a "list" rule hid
+# (Hayden dropped it, 2026-12-01). The stop-check hook builds its list reader from the same
+# head and reads unquote_heads' lines, so the two never disagree on a line.
 HAYDEN_WAIT_HEAD = r"^[\W_]*waiting on (you|hayden)(?![^\W_])"  # no \b: "_you_" is a heading
 HAYDEN_WAIT = re.compile(HAYDEN_WAIT_HEAD, re.IGNORECASE | re.MULTILINE)
+BLOCKQUOTE = re.compile(r"\s{0,3}>")
+
+
+def fences_ok(lines: list[str]) -> bool:
+    """Whether the text's fences pair up soundly: it doesn't end inside one, and no fence line
+    with an info string (```bash) falls inside an open block. Such a line only ever opens one,
+    so meeting it inside a block means an earlier opener was stray (CommonMark would pair that
+    opener with the later block's closing fence)."""
+    fence = None
+    for line in lines:
+        m = FENCE.match(line)
+        if fence is None:
+            if m:
+                fence = m.group(1)
+        elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+            if line[m.end():].strip():
+                return False
+            fence = None
+    return fence is None
+
+
+def unquote_heads(lines: list[str], head: re.Pattern) -> list[str]:
+    """lines with each one that head matches only as a quote blanked: in a fenced block or a
+    blockquote. One it matches only inside a code span (CODE_SPAN) is kept with its spans
+    removed, so the rest of the line still counts. Other lines stay: a fenced command under a
+    real heading is still that heading's item. When the fences aren't sound (fences_ok), none
+    quotes anything: which opener is the stray one can't be told, and pairing it with a later
+    block's fence would hide a real list between them from lane done's gate. A head in such a
+    reply's code counts, which errs toward a question kept open."""
+    code = fenced(lines) if fences_ok(lines) else [False] * len(lines)
+    out = []
+    for line, quoted in zip(lines, code):
+        if head.match(line):
+            if quoted or BLOCKQUOTE.match(line):
+                line = ""
+            else:
+                unspanned = CODE_SPAN.sub(" ", line)
+                if not head.match(unspanned):
+                    line = unspanned
+        out.append(line)
+    return out
+
+
+def waits_on_hayden(text: str) -> bool:
+    """Whether a reply has a Waiting on you (or Waiting on Hayden) line it doesn't only quote,
+    read on \\n-split lines as stop_check.hayden_waits reads them."""
+    return any(HAYDEN_WAIT.match(line)
+               for line in unquote_heads(text.split("\n"), HAYDEN_WAIT))
 
 
 def turn_kind(rec) -> tuple[bool, str | None]:
@@ -2519,7 +2571,7 @@ def reply_text(rec) -> str | None:
 
 class Transcript(NamedTuple):
     """What read_transcript found: the newest turn as (when, origin kind), and when the newest
-    reply that waits on Hayden (HAYDEN_WAIT) was; None for either when there is none."""
+    reply that waits on Hayden (waits_on_hayden) was; None for either when there is none."""
     turn: tuple[float, str | None] | None
     waits: float | None
 
@@ -2565,7 +2617,7 @@ def read_transcript(path: str) -> Transcript:
                 if is_turn:
                     if turn is None or when > turn[0]:
                         turn = (when, kind)
-                elif HAYDEN_WAIT.search(text) and (waits is None or when > waits):
+                elif HAYDEN_WAIT.search(text) and waits_on_hayden(text) and (waits is None or when > waits):
                     waits = when
     except OSError as e:
         raise TurnUnread(f"can't be read ({e.strerror or e})")
