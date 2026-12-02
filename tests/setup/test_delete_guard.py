@@ -6,6 +6,7 @@ command substitution that would widen the path if it came back empty, a top-leve
 or a relative path after a cd into one of those. A sandboxed command and every non-delete pass
 untouched; delete_guard.py's docstring has the full rules. The first case
 is the slip that prompted it: `rm -rf "$TMPDIR"/...` outside the sandbox, where $TMPDIR is /tmp."""
+import importlib.util
 import json
 import os
 import shutil
@@ -182,6 +183,29 @@ class DeleteGuard(unittest.TestCase):
                         "rm -rf ~/.*", "rm -rf ~/**", "rm -rf /tmp/?*", "nice rm -rf ~/*"):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
+
+    def test_macos_roots_are_catastrophic_only_on_darwin(self):
+        # The hook runs the platform it is on, so these call the rule with each platform.
+        spec = importlib.util.spec_from_file_location(
+            "delete_guard_t", os.path.join(REPO, "hooks", "delete_guard.py"))
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        home = os.path.expanduser("~")
+        mac = ["/Users", "/Users/someone", "/Users/Shared/*", "/System", "/Library/*",
+               "/Applications", "/Volumes", "/private/tmp/*", "/private/var", "/private/etc",
+               "/opt/homebrew", f"{home}/Library", f"{home}/Documents/*", "~/Downloads",
+               "~/Desktop/.*"]
+        for target in mac:
+            with self.subTest(target=target):
+                self.assertTrue(guard.is_catastrophic(target, "darwin"))
+                self.assertFalse(guard.is_catastrophic(target, "linux"))
+        for target in ("/", "/tmp/*", "~/.claude", "/mnt/c/Users/x"):  # Linux's list holds there too
+            with self.subTest(target=target):
+                self.assertTrue(guard.is_catastrophic(target, "darwin"))
+        for target in ("/Users/someone/proj/build", "/private/tmp/claude-501/x",
+                       "~/Library/Caches/pip", "~/Documents/notes.md", "/opt/homebrew/var/log/x"):
+            with self.subTest(target=target):
+                self.assertFalse(guard.is_catastrophic(target, "darwin"))
 
     def test_specific_paths_and_other_commands_pass(self):
         for command in ("rm -rf /tmp/claude-1000/foo", "rm -f work/79/out/*.png",

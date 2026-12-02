@@ -219,6 +219,11 @@ class Base(LanesRepo):
     def setUp(self):
         super().setUp()
         self.mod = load()
+        # These cases are Linux-shaped (the WSL toast through a fake powershell.exe, fake /proc
+        # trees), so they run the Linux branch on every host: on a Mac, DARWIN would send them
+        # to osascript and procmac. tests/pass/test_darwin_procs.py flips it back for its own.
+        # The waiter's fork (detach) inherits the module, so this covers it too.
+        self.mod.DARWIN = False
         self.mod.POLL, self.mod.SETTLE, self.mod.COMPACT_GAP = 0.01, 0.05, 0.01
         self.mod.SHOW_WAIT, self.mod.SENT_WAIT, self.mod.BOX_POLL = 0.3, 0.2, 0.01
         self.real_roots = self.mod.writable_roots
@@ -1240,10 +1245,13 @@ class Plain(Base):
         code, out = self.run_pass("--foreground")
         self.assertEqual(code, 0, out)
         self.assertEqual(sorted(os.listdir(lasts)), [".pruned", "4.json", "8.json"])
+        # The run stamped .pruned when it pruned, which on a slow machine (a Mac, 2026-11-30)
+        # is over a second after `now`, so the later prunes count from the stamp.
+        stamped = os.path.getmtime(os.path.join(lasts, ".pruned"))
         touch("9.json", 8 * 86400)
-        self.mod.prune(lasts, now + 3600)  # within the day: no pass
+        self.mod.prune(lasts, stamped + 3600)  # within the day: no pass
         self.assertIn("9.json", os.listdir(lasts))
-        self.mod.prune(lasts, now + 86401)  # a day later: 8.json is past 7 days too
+        self.mod.prune(lasts, stamped + 86401)  # a day later: 8.json is past 7 days too
         self.assertEqual(sorted(os.listdir(lasts)), [".pruned", "4.json"])
 
     def test_shell_status_is_at_the_prompt_so_compact_acts(self):
@@ -1602,6 +1610,23 @@ class Plain(Base):
         self.assertEqual(code, 0, out)
         self.assertEqual(len(self.calls("tmux", "respawn-pane")), 1)
         self.assertEqual(set(self.fg_ttys), {PANE_TTY})  # asked about the pane's own tty
+
+    def test_on_macos_a_claude_run_as_claude_passes_under_its_binarys_name(self):
+        # macOS names the pane after the binary (2.1.334) though claude ran as `claude` through
+        # ~/.local/bin's link: the claude's own comm matches there (on a Mac, 2026-12-01).
+        os.environ["FAKE_TMUX_PANE"] = f"{PANE_SHELL} 2.1.334 {PANE_TTY}"
+        mac = table()
+        mac[CLAUDE] = ("2.1.334", PANE_SHELL)
+        self.mod.DARWIN = True
+        try:
+            self.assertNotEqual(self.mod.wait_and_act(self.plan(), lambda: mac), "gone")
+            self.reset()
+            mac[CLAUDE] = ("2.1.333", PANE_SHELL)  # another claude's name: still dropped
+            self.assertEqual(self.mod.wait_and_act(self.plan(), lambda: mac), "gone")
+        finally:
+            self.mod.DARWIN = False
+        self.reset()
+        self.assertEqual(self.mod.wait_and_act(self.plan(), lambda: mac), "gone")  # Linux
 
     def test_a_pane_not_running_claude_drops_gone(self):
         versioned = "/home/u/.local/share/claude/versions/2.1.302"
@@ -2782,6 +2807,7 @@ class Units(unittest.TestCase):
 
     def setUp(self):
         self.mod = load()
+        self.mod.DARWIN = False  # the Linux readers on a fake /proc, as in Base
         self.dir = __import__("tempfile").mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
 

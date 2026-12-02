@@ -91,6 +91,14 @@ class Base(unittest.TestCase):
             with open(exe, "w") as f:
                 f.write("#!/bin/sh\n")
             os.chmod(exe, 0o755)
+        # Tools the cases name that a host may lack (a Mac has no wget, uv, tree, watch, setsid, cargo or zsh5):
+        # the policy resolves commands on PATH, so a missing one reads as unknown-command there.
+        # Stubbed only where absent, so a Linux host keeps resolving its real ones.
+        for tool in ("wget", "uv", "tree", "watch", "pytest", "codex", "setsid", "cargo", "zsh5"):
+            if shutil.which(tool) is None:
+                with open(os.path.join(bindir, tool), "w") as f:
+                    f.write("#!/bin/sh\n")
+                os.chmod(os.path.join(bindir, tool), 0o755)
         self.old_path = os.environ["PATH"]
         os.environ["PATH"] = bindir + ":" + self.old_path
         self.state = os.path.join(self.home, "state")
@@ -703,6 +711,32 @@ class Git(Base):
             self.assertIsNone(self.bash(cmd), cmd)
         for cmd in ("git restore --stag f", "git switch --cre new"):
             self.assertIsNotNone(self.bash(cmd), cmd)
+
+
+class MacPrivateRoots(unittest.TestCase):
+    """On macOS /tmp, /var and /etc are root-owned links into /private, and resolve() turns a
+    target under them into the /private form: a root under one must cover that form too (seen
+    on a real Mac: rm -r in the agent's /tmp/claude-<uid> was refused). From a fixed list, never
+    realpath, so a planted link can't widen a root."""
+
+    def test_darwin_adds_the_private_form_of_fixed_system_links_only(self):
+        with mock.patch.object(sp.sys, "platform", "darwin"):
+            self.assertEqual(sp.with_private(["/tmp/claude-501", "/var/folders/x", "/home/u/c"]),
+                             ["/tmp/claude-501", "/var/folders/x", "/home/u/c",
+                              "/private/tmp/claude-501", "/private/var/folders/x"])
+            self.assertEqual(sp.with_private(["/tmpx/a", "/etc"]), ["/tmpx/a", "/etc", "/private/etc"])
+
+    def test_linux_keeps_the_roots_as_written(self):
+        with mock.patch.object(sp.sys, "platform", "linux"):
+            self.assertEqual(sp.with_private(["/tmp/claude-1000"]), ["/tmp/claude-1000"])
+
+    def test_a_planted_link_is_not_followed(self):
+        with tempfile.TemporaryDirectory(dir=TEST_TMP) as d:
+            link = os.path.join(d, "claude-501")
+            os.symlink("/", link)
+            with mock.patch.object(sp.sys, "platform", "darwin"):
+                self.assertEqual(sp.with_private([link]), [link] + (
+                    ["/private" + link] if link.startswith(("/tmp/", "/var/")) else []))
 
 
 class Rm(Base):
