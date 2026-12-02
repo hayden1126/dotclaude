@@ -685,8 +685,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     (`skills/lanes/scripts/lane`).
   - **From the Claude Code changelog, 2.1.221 to 2.1.318** (lead's review, 2026-11-05;
     `~/scratch/external-skills/cc-updates-2026-11-05.md`). `onFailure: "block"` on the hooks with no
-    fail-closed wrapper; `notify_when_idle` for lane waits; check idle compaction (2.1.299) against
-    lanes and autopass. Lanes stay: Projects has no install hold, merge order or handoff gate.
+    fail-closed wrapper; `notify_when_idle` for lane waits. Idle compaction (2.1.299) against lanes
+    and autopass: answered 2026-12-01 by lane compact-check (see "Auto-compact analysis"). Lanes stay: Projects has no install hold, merge order or handoff gate.
   - **dotclaude on a Mac** (Hayden, 2026-11-05: he may get a MacBook Pro and may share his setup
     with people on Macs). `setup.sh` has some Darwin branches but has never been run there, and
     hooks and notifiers lean on WSL. Pairs with [[hayden-new-device-goal]]. After lane hackathon.
@@ -973,7 +973,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     cross-lane's `delegation-ledger` about when #123's reinstall ran. Wait for it to exit
     (about 5 min), then rerun `lane done`; the job is blockfix's, so never kill it.
   - **Watch (PR 4, live on HAYPC):** `context-watch.err` in the state dir (a Stop that timed out
-    waiting for its reply, and the watcher's Python errors). Not yet seen live: a refused pass's
+    waiting for its reply, and the watcher's Python errors; once compact-check merges, also a line
+    when a checkout under a lanes root resolves to no lane, so autopass falls back to off). Not yet
+    seen live: a refused pass's
     toast, and Hayden's verdict on the rendered popup.
   - Verify from the main checkout (`test_subagent_policy` refuses to load under
     `.claude/worktrees/`): `tests/setup`, `tests/pass`, `tests/lanes`, `tests/delegation`. The
