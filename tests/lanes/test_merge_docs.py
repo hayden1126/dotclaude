@@ -53,8 +53,12 @@ class MergeRules(unittest.TestCase):
                 "the results are that commit's, never the PR's newest by date",
                 "marked required by GitHub on a check that reported",
                 "what a /pass sends",
-                "Only when the read meets every condition above, `queue` is `false`, and each entry of `rules` is one `--admin` may pass",
+                "Only when the read meets every condition above, `<sha>` holds the base's tip",
+                "`queue` is `false`, and each entry of `rules` is one `--admin` may pass",
                 "never the lead's own `git rev-parse HEAD`",
+                "nor the ready report's reviewed commit",
+                "saying the lane can't see its state",  # "Name them in the ask"
+                "`git merge-base --is-ancestor origin/<base> <sha>`",
             ),
             DOC: (
                 "Every merge, plain or `--admin`, the lead's included, first runs that read",
@@ -66,6 +70,7 @@ class MergeRules(unittest.TestCase):
                 "`Merge and deploy: the <name> skill.`",
                 "Never one named `ship`",
                 "`--admin` goes ahead only when each is a review rule",
+                "Every merge ask names those other gates in plain words",
                 "finds his words in the lane's transcript",
             ),
         }
@@ -206,7 +211,8 @@ HIS = [
     rec(type="user", message={"role": "user", "content": [
         {"type": "tool_result", "content": "Your questions have been answered: ..."}]},
         toolUseResult={"answers": {"Q1 " + "x" * 600: "dialog: option A",
-                                   "Q2": "SECOND-ANSWER"}, "questions": []}),
+                                   "Q2": "SECOND-ANSWER"}, "questions": [],
+                       "annotations": {"Q2": {"notes": "NOTE-not-with-admin"}}}),
     rec(type="user", message={"role": "user", "content": [
         {"type": "tool_result", "content": "plan: User has approved your plan."}]},
         toolUseResult={"plan": "# Plan", "isAgent": False, "filePath": "/p.md"}),
@@ -258,6 +264,7 @@ class RelayRecipe(unittest.TestCase):
             self.assertTrue(line.startswith("2026-12-02T10:00:00.000Z "), line)
             self.assertIn(word, line)
         self.assertIn("SECOND-ANSWER", p.stdout)  # nothing is cut (review round 2)
+        self.assertIn("NOTE-not-with-admin", p.stdout)  # his dialog note (review round 4)
         for word in ("peer:", "assistant:", "Base directory", "Another Claude", "task-notification",
                      "Stop hook", "tool:", "rule:", "agentplan:", "sidechain:"):
             self.assertNotIn(word, p.stdout)

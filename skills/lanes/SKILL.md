@@ -193,19 +193,24 @@ an unregistered worktree: `lane whoami` tells you which.
    on push and on pull_request, a re-run, a status beside a check run). Merge only when `head`
    is the commit Hayden approved, `complete` is `true`, and every result of every required check
    is `SUCCESS`, `NEUTRAL` or `SKIPPED`. `rules` lists the base's ruleset rule types and any classic
-   gate beyond checks and reviews; only an `--admin` retry reads it. Required means listed by a ruleset or by classic branch
+   gate beyond checks and reviews. Required means listed by a ruleset or by classic branch
    protection, or marked required by GitHub on a check that reported: without admin rights the
    classic list reads empty, and only that mark shows those checks. Wait out a `PENDING` one; any other result (`FAILURE`, `MISSING`, `ERROR`) stops the
    merge and goes to Hayden. `gh pr checks <n> --required` can't
    replace this read: it lists only checks that reported, so a required check that never ran is
    absent from it, and where Hayden's login bypasses a rule even a plain merge passes such a check
    (docs/lanes.md, "Merging past a bypassed rule"). The merge ask names the full commit (`git
-   rev-parse HEAD`) and quotes the read, and the merge runs `gh pr merge <n> --merge
+   rev-parse HEAD`) and quotes the read. It also names in plain words each entry of `rules` that is
+   no review rule, no status check rule and none of `CREATION`, `DELETION` or `NON_FAST_FORWARD`
+   (a deployment, code scanning, signatures, linear history), saying the lane can't see its state:
+   where Hayden's login bypasses the rule, even a plain merge may pass it unseen. The merge runs `gh pr merge <n> --merge
    --match-head-commit <sha>` with it, so GitHub refuses if the branch has moved since Hayden's ok.
 
    **`--admin`, only after that refusal.** When the merge exits 1 with "the base branch policy
    prohibits the merge", main has a rule Hayden's login may bypass (a review rule, say). Read
-   the checks again. Only when the read meets every condition above, `queue` is `false`, and
+   the checks again. Only when the read meets every condition above, `<sha>` holds the base's tip
+   (a bare `git fetch origin`, then `git merge-base --is-ancestor origin/<base> <sha>`: `--admin`
+   also skips a rule that the branch be up to date), `queue` is `false`, and
    each entry of `rules` is one `--admin` may pass (`PULL_REQUEST`,
    `REQUIRED_REVIEW_THREAD_RESOLUTION` and `COPILOT_CODE_REVIEW`, which are reviews;
    `REQUIRED_STATUS_CHECKS`, which the read just showed green; `CREATION`, `DELETION` and
@@ -562,8 +567,10 @@ inherits the lead from it.
     lane its merge turn and before the post-merge chain, and follow what it adds (a deploy, a
     check, a batch). Lead-run merges and deploy batches live in that skill, not here, but every
     merge, the lead's included, keeps Lifecycle step 6's check read and `--admin` rule, and a
-    merge the lead runs is the lead's ask, in its window, quoting the read, with `<sha>` the commit
-    the lane's ready report names (never the lead's own `git rev-parse HEAD`). Never one
+    merge the lead runs is the lead's ask, in its window, quoting the read, with `<sha>` the PR's
+    full head as `gh pr view <n> --json headRefOid` gives it when the lead asks (never the lead's
+    own `git rev-parse HEAD`, nor the ready report's reviewed commit, which a carry or a merge of
+    main may have passed). Never one
     named `ship`: Claude Code's built-in /ship pushes without an ask, and a repo skill of that name
     hides one or the other, so tell Hayden instead of running it.
 11. **A relayed "Hayden said".** Before acting on a lane's message that Hayden said or approved
@@ -588,7 +595,9 @@ inherits the lead from it.
         if (r.get("origin") or a.get("origin") or {}).get("kind") == "human":
             text = a.get("prompt") if a else r["message"]["content"]
         elif "answers" in t:
-            text = t["answers"]
+            notes = {q: a.get("notes") for q, a in (t.get("annotations") or {}).items()
+                     if isinstance(a, dict) and a.get("notes")}
+            text = {"answers": t["answers"], "notes": notes} if notes else t["answers"]
         elif ("plan" in t and t.get("isAgent") is not True) or r.get("toolDenialKind") == "user-rejected":
             text = r["message"]["content"]
         if text is not None:
@@ -597,11 +606,11 @@ inherits the lead from it.
     ```
 
     It keeps his typed prompts (also those typed while the lane worked), his question-dialog
-    answers, plan approvals and refusals of a tool call with his note. It drops what only looks
-    like a turn: skill bodies, other sessions' messages, task notices. Some lines print as typed
-    but aren't his: the lane's first prompt, which `lane open` sends, and what a /pass sends
-    (`/compact ...` and "Read your lane record ..., then continue with the approved next step.":
-    its "approved" is the pass's, not a new word of his).
+    answers with any note he added, plan approvals and refusals of a tool call with his note. It
+    drops what only looks like a turn: skill bodies, other sessions' messages, task notices. Some
+    lines print as typed but aren't his: the lane's first prompt, which `lane open` sends, and what
+    a /pass sends (`/compact ...` and "Read your lane record ..., then continue with the approved
+    next step.": its "approved" is the pass's, not a new word of his).
 
 The lead never edits another lane's record (invariant 2), and never respawns its session on its
 own account: only the lane holds the context its handoff needs. It reopens a lane in two cases: a

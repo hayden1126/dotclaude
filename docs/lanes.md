@@ -497,6 +497,14 @@ rather than refusing, so the `--admin` retry is rarely reached.
   `REQUIRED_STATUS_CHECKS` (which the read just showed green) or one no PR merge meets (`CREATION`,
   `DELETION`, `NON_FAST_FORWARD`). Code scanning, deployments, workflows, signatures and the rest go
   to Hayden by name. The type names come from GitHub's `RepositoryRuleType` enum (read 2026-12-02).
+  `--admin` also needs the approved commit to hold the base's tip (`git merge-base --is-ancestor`),
+  since it would skip a rule that the branch be up to date too.
+- Every merge ask names those other gates in plain words, saying the lane can't see their state
+  (Hayden's pick "Name them in the ask", review round 4): under an "always" bypass a plain merge
+  passed a missing review and a never-run check (C2), so it likely passes them too (unprobed).
+  Hayden's merge yes then covers them knowingly, with no extra stop.
+- A lead-run merge takes `<sha>` from the PR's head when the lead asks, not from the ready
+  report, whose reviewed commit a carry or a merge of main may have passed.
 - Untested, accepted: a required check pinned to one app is matched by name, so another app's
   green check of the same name counts (needs a probe with an app-pinned check).
 - `tests/lanes/test_merge_docs.py` ties the skill's wording to these rules, and
@@ -516,12 +524,12 @@ batch deploys. Hayden picked "Pointer + relay check" over those six steps:
 - **The relay check.** That repo's lead had acted on a lane's "Hayden said X". Now the lead finds
   his words in the lane's transcript first. Hayden picked a recipe in the skill over a `lane said`
   command: it fires only on a relayed claim. The recipe keeps typed prompts (a prompt typed while
-  the session works is a `queued_command` attachment, not a user record), question-dialog answers,
-  plan approvals (not an agent's, `isAgent`) and tool refusals with his note, whole (review round 2: a cut at 400 characters
-  dropped a dialog's second answer), and drops `isMeta` records (skill bodies, other sessions'
-  messages). `lane open`'s first prompt and what a /pass sends (`/compact ...`, "Read your lane
-  record ..., then continue with the approved next step.") read as typed: the skill says they
-  aren't his.
+  the session works is a `queued_command` attachment, not a user record), question-dialog answers
+  with his notes, plan approvals (not an agent's, `isAgent`) and tool refusals with his note, whole
+  (review round 2: a cut at 400 characters dropped a dialog's second answer), and drops `isMeta`
+  records (skill bodies, other sessions' messages). `lane open`'s first prompt and what a /pass
+  sends (`/compact ...`, "Read your lane record ..., then continue with the approved next step.")
+  read as typed: the skill says they aren't his.
 
 ## One lead per main checkout (lane two-sessions, 2026-10-14)
 
