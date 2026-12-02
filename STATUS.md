@@ -481,6 +481,15 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     own route. (b) The Mac's sandbox refuses local port binds, so test_procmac (and likely
     tests/lanes) need the sandbox off or `sandbox.network.allowLocalBinding: true` (Hayden's
     call, unweighed) before Mac lanes run suites.
+  - **A tab stays green while an approved command runs** (Hayden, 2026-12-02, security1's tab;
+    the lead read ring.log and the transcript): a Bash loop of about 100 `gh api` calls started
+    16:13:38Z, its permission dialog fired (`permission rang` 16:13:44Z), it was approved, and
+    the command ran until 16:16:10Z with the tab green the whole time. Cause, by design in
+    `hooks/tmux-state.sh`'s header: approving a dialog fires no hook (PreToolUse already ran),
+    so the main token clears only at the tool's PostToolUse, after the command finishes. Fix
+    to design: a backstop that drops the main wait token once the pane no longer shows a
+    permission dialog (`tmux/tmux-claude-status` already polls), or a Claude Code event on
+    approval if one exists. Not picked yet.
   - **ask-check held one AskUserQuestion twice on the Mac** (a Mac session, 2026-12-01): its first
     refusal says the check won't stop that ask again before the user's next answer, yet the resend
     was held again. Not seen on this PC; check where and how the once-marker is kept on macOS.
@@ -943,7 +952,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     reinstalled from main, lanes closed). Mocks-picks has its merge turn (told 2026-12-02): it
     merges origin/main e50a33d, carries the lead's notes, then asks for the trial slot
     (tests/setup plus tests/mocks); its storage probe waits on Hayden reloading the published
-    probe page. Before giving a slot, check `lane ls` for another repo's timing run under
+    probe page. Then #202 (mocks-picks) merged too, chain done, lane closed; next is mac-tests
+    on the Mac (told main moved to f987007), then practices. Before giving a slot, check `lane ls` for another repo's timing run under
     machine `quiet` shared: a trial beside it skews its numbers (seen 04:50Z). A session whose
     cwd moves into a subdir leaves an untracked `.claude/.cc-writes` there that stops
     `lane sync-main` (seen at #198: `rmdir` it). After it: mocks-picks (opened 2026-12-02 on Hayden's "I want the mocks
