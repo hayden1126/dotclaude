@@ -109,6 +109,17 @@ on the remote branch nor an open PR's head, a failing plain handoff-check, the b
 handoff?, a lock the lane holds, the install hold, a busy session or one waiting on Hayden,
 or anything in the lane nothing proves its own.
 """
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+
 import argparse
 import contextlib
 import datetime
@@ -3262,8 +3273,8 @@ class LockQueue:
 
     @contextlib.contextmanager
     def mutex(self):
-        fd = os.open(".mutex", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o644,
-                     dir_fd=self.dfd)
+        fd = lanelib.create_at(".mutex", os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW, 0o644,
+                               self.dfd)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             yield
@@ -3788,10 +3799,7 @@ def holder_text(pids: set[int], lanes: list[dict]) -> str:
     out = []
     for pid in sorted(pids):
         comm = (lanelib.proc_stat(pid) or ("?",))[0]
-        try:
-            cwd = os.readlink(f"{lanelib.PROC}/{pid}/cwd")
-        except OSError:
-            cwd = None
+        cwd = lanelib.proc_cwd(pid)  # None when gone or unreadable; CantTell on macOS
         # Every lane whose path holds the cwd (the kernel's, compared as read). Real lanes never
         # nest, so more than one means a lane.json was rewritten (sandbox-writable): above
         # another lane, inside it or onto it. Then none is picked; all are named, deepest real
@@ -3874,6 +3882,51 @@ def end_serve(token: str, root: str, sid: int | None = None, send=None) -> tuple
             time.sleep(SERVE_POLL)
     ours, outside = served_procs(token, root, sid)
     return [f"{p.pid} {p.comm}" for p in ours], named(outside)
+
+
+def hidden_left(rec: dict) -> list[lanelib.Proc]:
+    """macOS: what still runs in the session of rec's serve (the session's id is its leader's
+    pid, which rec holds; a member starts no earlier than the leader) with an environment the
+    kernel hides (lanelib.env_hidden: /bin/sh, /bin/sleep), so no token can prove it the
+    serve's. Once serve has returned, a session id is no proof for a signal (served_by), so
+    these are named, never signalled. [] on Linux, where every same-user environment reads,
+    and for a record from an earlier boot. CantTell when procmac can't tell."""
+    if not lanelib.DARWIN or not lanelib.this_boot(rec):
+        return []
+    # The leader's pid running as another process: the serve's session ended before that pid
+    # was handed on (no process gets a pid still in use as a session id), so members of a
+    # session of that id now are another's.
+    if lanelib.proc_start(rec["pid"]) not in (None, rec["start"]):
+        return []
+    me, out = os.getpid(), []
+    for p in lanelib.scan(full=False).values():
+        if p.state in lanelib.EXITED or p.start < rec["start"] or p.pid == me \
+                or session_of(p.pid) != rec["pid"] or not lanelib.env_hidden(p.pid):
+            continue
+        out.append(p._replace(cwd=lanelib.proc_cwd(p.pid)))
+    return out
+
+
+def hidden_note(port: int, procs: list[lanelib.Proc]) -> str:
+    """The warning naming what hidden_left found for port's serve."""
+    return (f"port {port}: left running in the serve's session, never signalled, since macOS "
+            f"hides their environment and with it the serve's token: {named(procs)}. End them "
+            "yourself if they are the serve's")
+
+
+def kill_session(sid: int) -> None:
+    """SIGKILL the process group serve started its server in (start_new_session, so the group's
+    id is sid), for when its processes can't be read to end them one by one (macOS, CantTell).
+    Safe by id: serve holds its leader unreaped, so sid can't name another group yet. Known
+    limit: a member that moved itself to a group of its own isn't hit."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(sid, signal.SIGKILL)
+
+
+def killed_note(sid: int, e: Exception) -> str:
+    """What serve says after kill_session, for its failure line."""
+    return (f"this Mac's processes can't be read ({e}), so the serve's process group {sid} was "
+            "SIGKILLed whole; a process that left that group may still run")
 
 
 def served_live(rec: dict, root: str) -> tuple[list[lanelib.Proc], list[lanelib.Proc]]:
@@ -4157,6 +4210,13 @@ def cmd_serve(args) -> int:
     top = usable_path(repo, lane)
     if args.stop is not None:  # in a closing lane too: `done` may say to drop a record with it
         return serve_stop(repo, lane, top, args.stop)
+    # exited() holds the leader unreaped through waitid's WNOWAIT, which macOS Python has only
+    # from 3.13. Never waitpid instead: it reaps the leader, whose freed pid (the session's id)
+    # could be reused while serve still signals that session.
+    if not hasattr(os, "waitid"):
+        raise LaneError(f"lane serve needs os.waitid, which this python ({sys.executable} "
+                        f"{sys.version.split()[0]}) lacks: run lane under Homebrew's python "
+                        "3.13 or newer (brew install python). Nothing was started")
     closing_refusal(lane)
     if not args.command:
         raise LaneError("name the command after --: lane serve [--port N] [--ready RE] -- <cmd...>")
@@ -4212,8 +4272,14 @@ def cmd_serve(args) -> int:
                 "boot": lanelib.boot_id(), "token": token, "argv": argv, "log": log,
                 "started": now_iso()})
         except BaseException as e:
-            end_serve(token, top, sid)
-            os.close(fd)
+            try:
+                end_serve(token, top, sid)
+            except lanelib.CantTell as ct:
+                kill_session(sid)
+                raise LaneError(f"{argv[0]} started, then {killed_note(sid, ct)}; nothing was "
+                                "recorded") from ct
+            finally:
+                os.close(fd)
             if isinstance(e, OSError):
                 raise LaneError(f"can't record the serve at {repo.served_path(lane['id'], port)} "
                                 f"({e.strerror or e}), so `--stop` couldn't reach it: it is "
@@ -4233,13 +4299,20 @@ def cmd_serve(args) -> int:
         if failed:  # once: a second run would match by a session id its wait may have freed
             return 1
         failed.append(why)
-        left, outside = end_serve(token, top, sid)
+        note = ""
+        try:
+            left, outside = end_serve(token, top, sid)
+        except lanelib.CantTell as e:  # what still runs is unknown, so the record stays
+            kill_session(sid)
+            left, outside = None, ""
+            note = f"\n{killed_note(sid, e)}; its record stays for `lane serve --stop {port}`"
         with contextlib.suppress(subprocess.TimeoutExpired):
             child.wait(timeout=1)
-        if not left:
+        if left == []:
             remove_served(repo, lane["id"], port, token)
         tail = shown(log_text(fd, SERVE_TAIL, tail=True)).strip()
-        warn(why + (f"\nleft running: {', '.join(left)}; `lane serve --stop {port}` retries"
+        warn(why + note
+             + (f"\nleft running: {', '.join(left)}; `lane serve --stop {port}` retries"
                     if left else "")
              + (f"\nleft running outside the lane, never signalled (one may be a shared "
                 f"daemon): {outside}" if outside else "")
@@ -4327,7 +4400,9 @@ def closing_refusal(lane: dict) -> None:
 def serve_stop(repo: Repo, lane: dict, top: str, port: int) -> int:
     """End what a serve of this lane started on port, proved by the record serve wrote in the
     state dir (no lane's sandboxed Bash can write it): the processes carrying its token in the
-    lane's dir. One outside the lane is named, never signalled (it may be a shared daemon)."""
+    lane's dir. One outside the lane is named, never signalled (it may be a shared daemon), and
+    so on macOS is one left in the serve's session whose environment is hidden (hidden_left).
+    Both only warn, exit 0 and drop the record: nothing a rerun could prove has been left."""
     rec = lanelib.load_served(repo, lane["id"], port)
     if rec is None:
         holders = port_holders(port, repo.lanes(shared=True))
@@ -4338,16 +4413,23 @@ def serve_stop(repo: Repo, lane: dict, top: str, port: int) -> int:
     if ours:
         left, out = end_serve(rec["token"], top)
         if left:
-            raise LaneError(f"port {port}: these outlived SIGKILL: {', '.join(left)}. The "
-                            f"record stays, so `lane serve --stop {port}` can retry")
+            # One may be started anew by what macOS hides from the token (a shell's loop), so
+            # what hidden_left finds is named here too.
+            hidden = hidden_left(rec)
+            raise LaneError(f"port {port}: these still run after SIGKILL: {', '.join(left)}. The "
+                            f"record stays, so `lane serve --stop {port}` can retry"
+                            + (f". Also {hidden_note(port, hidden)}" if hidden else ""))
         say(f"stopped port {port}: ended what the serve of pid {rec['pid']} started in the lane")
     else:
         out = named(outside)
         say(f"port {port}: the server lane serve started (pid {rec['pid']}) is already gone")
+    hidden = hidden_left(rec)  # read before the record goes, like what it names
     remove_served(repo, lane["id"], port, rec["token"])
     if out:
         warn(f"port {port}: left running outside the lane, never signalled (one may be a shared "
              f"daemon, working for other lanes too): {out}")
+    if hidden:
+        warn(hidden_note(port, hidden))
     return 0
 
 
@@ -4908,8 +4990,10 @@ def remove_worktree(repo: Repo, lane_id: str, path: str, wt_fd: int) -> None:
                         "removed nothing: `git worktree list` shows what git has")
     # removable checked the lock where the tree exists; git refuses a locked one that is gone
     # too (a drive not mounted, say), and prune keeps it.
+    # lanelib.O_WALK, as lanelib.open_dir opens: only the lock file is looked up under it.
     try:
-        afd = os.open(own[0], os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=wt_fd)
+        afd = os.open(own[0], lanelib.O_WALK | os.O_DIRECTORY | os.O_NOFOLLOW,
+                      dir_fd=wt_fd)
     except OSError as e:
         raise LaneError(f"lane {lane_id}'s registration can't be opened ({e.strerror or e}), so "
                         "nothing was removed")
@@ -5425,7 +5509,7 @@ def survey(lane_id: str,
         if pid in hits:
             continue
         named = by_pid.get(pid, [])
-        match = [s for s in named if lanelib.proc_start_of(s) == p.start]
+        match = [s for s in named if lanelib.start_matches(lanelib.proc_start_of(s), p.start)]
         if not match:
             if named:  # a stale file: that pid ran another process when it was written
                 notes[pid] = "a stale session file names its pid"
@@ -5642,19 +5726,23 @@ def closing_check(lane_id: str, path: str, abandon: bool = False) -> None:
 def signal_proc(p: lanelib.Proc, sig: int) -> bool:
     """Send sig to p only while its pid still names that process: through a pidfd, whose start
     time is checked once the pidfd pins the process, so a pid reused since the scan is never
-    hit. Where a seccomp filter refuses pidfds (ENOSYS, EPERM), the start time is checked just
-    before a plain kill. False when p is gone or can't be signalled: whatever survives, the
-    final look in end_lane refuses."""
+    hit. Where a seccomp filter refuses pidfds (ENOSYS, EPERM), or there are none (macOS), the
+    start time is checked just before a plain kill. False when p is gone or can't be signalled,
+    or its start can't be read (lanelib.CantTell, with a warning): whatever survives, the final
+    look in end_lane refuses.
+
+    Known limit: without a pidfd (macOS), a pid reused between that check and the kill is hit."""
     filtered = (errno.ENOSYS, errno.EPERM)
-    try:
-        fd = os.pidfd_open(p.pid)
-    except ProcessLookupError:
-        return False
-    except OSError as e:
-        if e.errno not in filtered:
-            warn(shown(f"can't signal {p.pid} {p.comm}: {e.strerror}"))
+    fd = None
+    if hasattr(os, "pidfd_open"):
+        try:
+            fd = os.pidfd_open(p.pid)
+        except ProcessLookupError:
             return False
-        fd = None
+        except OSError as e:
+            if e.errno not in filtered:
+                warn(shown(f"can't signal {p.pid} {p.comm}: {e.strerror}"))
+                return False
     try:
         if fd is not None:
             if lanelib.proc_start(p.pid) != p.start:
@@ -5669,6 +5757,9 @@ def signal_proc(p: lanelib.Proc, sig: int) -> bool:
             return False
         os.kill(p.pid, sig)
         return True
+    except lanelib.CantTell as e:  # never a kill on a start that couldn't be read
+        warn(shown(f"didn't signal {p.pid} {p.comm}: its start can't be read ({e})"))
+        return False
     except ProcessLookupError:
         return False
     except OSError as e:
@@ -6208,11 +6299,14 @@ def lead_claim(repo: Repo) -> tuple[dict, dict]:
 def take_lead() -> None:
     """After a lead act (LEAD_ACTS) succeeds: record its session as the lead, or do nothing.
     The act is done either way, so nothing here fails it: from a lane, sandboxed, with no
-    session above, or on any error, the lead stays where it was."""
+    session above, or on any error, the lead stays where it was. Only a macOS process read that
+    can't tell (lanelib.CantTell) says so, in one line."""
     try:
         repo = lanelib.resolve(os.getcwd())
         if repo is not None and repo.has_lanes:
             lanelib.write_lead(repo, lead_claim(repo)[1])
+    except lanelib.CantTell as e:
+        warn(f"the lead stays where it was: this Mac's processes can't be read ({e})")
     # Every Exception, not only LaneError and OSError: the act already succeeded and printed,
     # and the record is a best effort, so a crash here (a RecursionError from a session file
     # nested past json's limit, say) must not turn its exit code into a traceback's.
@@ -6631,6 +6725,19 @@ def close_lane(args) -> None:
         warn(f"lane {args.id}'s verification marker is kept in ~/{VERIFIED_REL}/{NEW_MARKS} "
              f"({e.strerror or e}): harmless, since `lane new` removes it before it makes "
              f"another lane {args.id}")
+    # macOS: what a serve left in its session with a hidden environment, named, never signalled.
+    # One in the lane's dir refused the close above ("its environment can't be read"), so these
+    # run elsewhere: nothing a rerun could prove, so the close stands (exit 0) with the warning.
+    # Only a note: the lane is archived by now, so a CantTell here must not stop the close.
+    for rec in lanelib.served_records(repo, args.id) if lanelib.DARWIN else []:
+        try:
+            hidden = hidden_left(rec)
+        except lanelib.CantTell as e:
+            warn(f"port {rec['port']}: couldn't look for what its serve left with a hidden "
+                 f"environment ({e})")
+            continue
+        if hidden:
+            warn(hidden_note(rec["port"], hidden))
     # A serve started after the last look (a lane with nothing running is never marked
     # closing) keeps its record: one is removed only while nothing carrying its token runs.
     if live := [f"port {rec['port']}: {named(sum(served_live(rec, path), []))}"
@@ -6849,7 +6956,7 @@ def mid_turn(lane_id: str, hits: dict[int, Hit], files: list[dict], verb: str) -
     for h in sorted(hits.values(), key=lambda h: h.proc.pid):
         if h.kind == SESSION:
             s = next((f for f in files if f.get("pid") == h.proc.pid
-                      and lanelib.proc_start_of(f) == h.proc.start), {})
+                      and lanelib.start_matches(lanelib.proc_start_of(f), h.proc.start)), {})
             sessions.append(dict(s, sessionId=h.sid))
     status_gate(lane_id, sessions, verb)
 
@@ -7251,8 +7358,8 @@ def store_guard(name: str, who: str = "lane sync-main", wait: float = 0.0):
         StoreDir(home, dfd, name).own_store()
         # O_NONBLOCK: a FIFO there (planted while the rules were off) refuses, never waits
         try:
-            fd = os.open(".lock", os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
-                         | os.O_NONBLOCK | os.O_CLOEXEC, 0o600, dir_fd=dfd)
+            fd = lanelib.create_at(".lock", os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW
+                                   | os.O_NONBLOCK | os.O_CLOEXEC, 0o600, dfd)
         except OSError as e:
             raise LaneError(f"{verified}/.lock can't be opened ({e.strerror or e}): nothing was "
                             "written. Find out who made it")
@@ -7602,8 +7709,8 @@ def mark_window(top: int) -> None:
     with contextlib.suppress(FileNotFoundError):
         if not stat.S_ISREG(os.stat(WINDOW_FLAG, dir_fd=top, follow_symlinks=False).st_mode):
             remove_entry(top, WINDOW_FLAG)
-    os.close(os.open(WINDOW_FLAG, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
-                     | os.O_CLOEXEC, 0o600, dir_fd=top))
+    os.close(lanelib.create_at(WINDOW_FLAG, os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                               | os.O_CLOEXEC, 0o600, top))
 
 
 def demote_marks(home: str) -> list[str]:
@@ -7724,8 +7831,8 @@ def finishing(parent: int, repo: Repo, lane_id: str, left: str) -> int:
     try:
         fd = marks_fd(parent, create=True)
         try:
-            held = os.open(lock_name(repo, lane_id), os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW
-                           | os.O_NONBLOCK | os.O_CLOEXEC, 0o600, dir_fd=fd)
+            held = lanelib.create_at(lock_name(repo, lane_id), os.O_RDONLY | os.O_NOFOLLOW
+                                     | os.O_NONBLOCK | os.O_CLOEXEC, 0o600, fd)
         finally:
             os.close(fd)
     except OSError as e:
@@ -8475,6 +8582,9 @@ def main(argv=None) -> int:
         return 1
     except OSError as e:  # shutil.Error included: a clean message, never a traceback
         warn(f"{type(e).__name__}: {e}")
+        return 1
+    except lanelib.CantTell as e:  # macOS: no answer is read as gone, none or free; a refusal
+        warn(f"can't read this Mac's processes ({e}), so lane stopped there")
         return 1
     # The one place a lead act takes the lead: only once it succeeded, so a refused or failed
     # act never moves it. `open --print` only prints.

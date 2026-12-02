@@ -39,8 +39,8 @@ The contract every run gets, whatever the brief says:
   and the run's own (so astra fails any run that didn't choose it), and on a session_meta
   or turn_context line that won't parse (audit_unreadable), since it may hide either.
 - Sandbox: workspace-write rooted at --dir, network only with --network.
-- Limits: a systemd-run --user --scope memory cap (so an OOM kills Codex, not the WSL VM)
-  and a hard timeout.
+- Limits: a systemd-run --user --scope memory cap (so an OOM kills Codex, not the WSL VM;
+  none on macOS, which has no such VM) and a hard timeout.
 - Report: --output-schema with skills/delegation/report.schema.json, then validated again
   here, because a refusal or a failed turn can leave no valid report.
 - Ledger: a pending row before launch (a run that dies on startup still shows), start
@@ -216,7 +216,9 @@ def wrap(cmd, timeout_s, mem, scope=True):
     lim = [tool, "--kill-after=30", str(timeout_s)]
     if scope and shutil.which("systemd-run"):
         return ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={mem}"] + lim + cmd
-    if scope:
+    # macOS runs uncapped and says nothing: the cap exists so an OOM kills Codex rather than
+    # the WSL VM, and macOS has no VM to lose (it pauses or kills the app hogging memory).
+    if scope and not dc.DARWIN:
         print("codex-delegate: systemd-run not found, running without a memory cap",
               file=sys.stderr)
     return lim + cmd
