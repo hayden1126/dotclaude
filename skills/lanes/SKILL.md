@@ -183,13 +183,15 @@ an unregistered worktree: `lane whoami` tells you which.
    `mutation` asks):
 
    ```
-   gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<n>){headRefOid baseRef{branchProtectionRule{requiredStatusCheckContexts} rules(first:100){nodes{type parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{...on CheckRun{name conclusion} ...on StatusContext{context state}}}}}}}}}}' --jq '.data.repository.pullRequest | ([.baseRef.branchProtectionRule.requiredStatusCheckContexts[]?] + [.baseRef.rules.nodes[].parameters.requiredStatusChecks[]?.context]) as $req | ([.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]? | {key: (.name // .context), value: (.conclusion // .state // "PENDING")}] | from_entries) as $got | {head: .headRefOid, queue: ([.baseRef.rules.nodes[].type] | any(test("QUEUE"))), required: ([$req | unique[] | {(.): ($got[.] // "MISSING")}] | add // {})}'
+   gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<n>){headRefOid baseRef{branchProtectionRule{requiredStatusCheckContexts} rules(first:100){nodes{type parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{...on CheckRun{name conclusion} ...on StatusContext{context state}}}}}}}}}}' --jq '.data.repository.pullRequest | ([.baseRef.branchProtectionRule.requiredStatusCheckContexts[]?] + [.baseRef.rules.nodes[].parameters.requiredStatusChecks[]?.context]) as $req | (reduce .commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]? as $c ({}; .[$c.name // $c.context] += [$c.conclusion // $c.state // "PENDING"])) as $got | {head: .headRefOid, queue: ([.baseRef.rules.nodes[].type] | any(test("QUEUE"))), required: ([$req | unique[] | {(.): ($got[.] // ["MISSING"])}] | add // {})}'
    ```
 
-   It prints `head`, `queue` (whether the base has a merge queue) and each required check with its
-   result. Merge only when `head` is the commit Hayden approved and every required check reads
-   `SUCCESS`, `NEUTRAL` or `SKIPPED`. Wait out a `PENDING` one; any other result (`FAILURE`,
-   `MISSING`, `ERROR`) stops the merge and goes to Hayden. `gh pr checks <n> --required` can't
+   It prints `head`, `queue` (whether a ruleset gives the base a merge queue) and each required
+   check with the list of its results (one name can report more than once: a check run on push
+   and on pull_request, a re-run, a status beside a check run). Merge only when `head` is the
+   commit Hayden approved and every result of every required check is `SUCCESS`, `NEUTRAL` or
+   `SKIPPED`. Wait out a `PENDING` one; any other result (`FAILURE`, `MISSING`, `ERROR`) stops the
+   merge and goes to Hayden. `gh pr checks <n> --required` can't
    replace this read: it lists only checks that reported, so a required check that never ran is
    absent from it, and where Hayden's login bypasses a rule even a plain merge passes such a check
    (docs/lanes.md, "Merging past a bypassed rule"). The merge ask names the full commit (`git
@@ -547,20 +549,24 @@ inherits the lead from it.
 10. **A repo's own merge and deploy steps.** A repo may name a skill of its own for them on a
     line of its CLAUDE.md, such as `Merge and deploy: the <name> skill.` Read it before telling a
     lane its merge turn and before the post-merge chain, and follow what it adds (a deploy, a
-    check, a batch). Lead-run merges and deploy batches live in that skill, not here. Never one
+    check, a batch). Lead-run merges and deploy batches live in that skill, not here, but every
+    merge, the lead's included, keeps Lifecycle step 6's check read and `--admin` rule. Never one
     named `ship`: Claude Code's built-in /ship pushes without an ask, and a repo skill of that name
     hides one or the other, so tell Hayden instead of running it.
 11. **A relayed "Hayden said".** Before acting on a lane's message that Hayden said or approved
     something, find his words in that lane's transcript; when they aren't there, ask the lane for
     where, or ask Hayden. The transcripts are `~/.claude/projects/<dir>/*.jsonl`, where `<dir>` is
-    the lane's path with each `/` and `.` turned into `-`; read the newest (`ls -t`), and the one
+    the lane's path with every character but a letter or digit turned into `-`; read the newest (`ls -t`), and the one
     before it after a /pass or /clear. This prints only his turns, with their times:
 
     ```
     python3 -I - <transcript> <<'EOF'
     import json, sys
     for line in open(sys.argv[1]):
-        r = json.loads(line)
+        try:
+            r = json.loads(line)
+        except ValueError:  # a line the session is still writing
+            continue
         a = r.get("attachment") if isinstance(r.get("attachment"), dict) else {}
         t = r.get("toolUseResult") if isinstance(r.get("toolUseResult"), dict) else {}
         if r.get("isMeta"):

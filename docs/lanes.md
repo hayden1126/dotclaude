@@ -464,11 +464,16 @@ can't see a check that never ran: it showed green in C2 and printed "no required
 (exit 1) in F. One `gh api graphql` query lists every required check, from rulesets
 (`baseRef.rules`) and classic protection (`baseRef.branchProtectionRule`) alike, and the lanes skill
 pairs it with the head commit's results. Untested: Actions check runs (a running one reads
-`PENDING`), a merge queue (its rule needs an org-owned repo) and org-level rulesets.
+`PENDING`), a merge queue (its rule needs an org-owned repo) and org-level rulesets. `queue` reads
+rulesets only: a classic protection merge queue reads `false` (the GraphQL fields that would show it
+are named with "Merge", which could meet the ask rule below). There a plain merge joins the queue
+rather than refusing, so the `--admin` retry is rarely reached.
 
 **The rule** (Hayden's picks, 2026-12-02):
-- Every merge, plain or `--admin`, first runs that read, and goes ahead only when the head is the
-  approved commit and every required check reads `SUCCESS`, `NEUTRAL` or `SKIPPED` ("Every merge":
+- Every merge, plain or `--admin`, the lead's included, first runs that read, and goes ahead only
+  when the head is the approved commit and every result of every required check is `SUCCESS`,
+  `NEUTRAL` or `SKIPPED`. The read keeps every result a name reports (a check run on push and on
+  pull_request, a re-run), so a red one can't hide behind a green one of the same name ("Every merge":
   C2 showed a plain merge can pass a never-run check, so a gate only before `--admin` leaves that
   open). The read is a copy-paste command in the skill, not a script: `gh api graphql` with `-f`
   only runs under an allow rule with no prompt, where a script would need the sandbox off and a

@@ -7,6 +7,7 @@ never-run one, and `gh pr checks --required` can't see a check that never ran.""
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,9 +47,11 @@ class MergeRules(unittest.TestCase):
                 "`Merge and deploy: the <name> skill.`",  # "A line in its CLAUDE.md"
                 "Never run one named `ship`",
                 "find his words in that lane's transcript",  # the relay check
+                "every merge, the lead's included, keeps Lifecycle step 6's check read",
+                "every result of every required check is",  # duplicates fail closed
             ),
             DOC: (
-                "Every merge, plain or `--admin`, first runs that read",
+                "Every merge, plain or `--admin`, the lead's included, first runs that read",
                 "can't see a check that never ran",
                 "`--admin` comes only as a retry after the refusal",
                 "Never `--admin` with a merge queue",
@@ -80,6 +83,64 @@ class MergeRules(unittest.TestCase):
         # The ask rule Bash(gh api *merge*) would catch the read on every merge; the probe's
         # first draft had a merge_queue key and did. Claude Code's glob case is untested.
         self.assertNotIn("merge", read.lower())
+
+
+def check_read():
+    """The --jq program of the skill's check read."""
+    line = next(l for l in text(*SKILL).splitlines() if l.strip().startswith("gh api graphql "))
+    return re.search(r"--jq '([^']*)'$", line.strip()).group(1)
+
+
+def pr(classic=None, rules=(), contexts=()):
+    """A GraphQL response for one PR, in the shapes the probe saw (admin-probe.txt)."""
+    return {"data": {"repository": {"pullRequest": {
+        "headRefOid": "abc",
+        "baseRef": {"branchProtectionRule": None if classic is None
+                    else {"requiredStatusCheckContexts": list(classic)},
+                    "rules": {"nodes": list(rules)}},
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": None if contexts is None
+                                          else {"contexts": {"nodes": list(contexts)}}}}]}}}}}
+
+
+def ruleset(*names):
+    return {"type": "REQUIRED_STATUS_CHECKS",
+            "parameters": {"requiredStatusChecks": [{"context": n} for n in names]}}
+
+
+@unittest.skipUnless(shutil.which("jq"), "no jq here (gh's --jq is built in): the probe ran the "
+                     "read live, admin-probe.txt")
+class CheckReadProgram(unittest.TestCase):
+    def run_read(self, response):
+        p = subprocess.run(["jq", "-c", check_read()], input=json.dumps(response),
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def test_classic_and_ruleset_lists_both_count(self):
+        # Probe case F: only classic protection named the check that never ran.
+        out = self.run_read(pr(classic=["ci"], rules=[ruleset("lint"), {"type": "PULL_REQUEST",
+                                                                         "parameters": {}}],
+                               contexts=[{"context": "lint", "state": "SUCCESS"}]))
+        self.assertEqual(out, {"head": "abc", "queue": False,
+                               "required": {"ci": ["MISSING"], "lint": ["SUCCESS"]}})
+
+    def test_a_name_that_reports_twice_keeps_both_results(self):
+        # Review finding 1 on b15424e: last-wins let a green run hide a red one.
+        out = self.run_read(pr(rules=[ruleset("test")], contexts=[
+            {"name": "test", "conclusion": "FAILURE"}, {"name": "test", "conclusion": "SUCCESS"},
+            {"name": "build", "conclusion": None}]))
+        self.assertEqual(sorted(out["required"]["test"]), ["FAILURE", "SUCCESS"])
+
+    def test_a_running_check_reads_pending_and_no_rollup_reads_missing(self):
+        out = self.run_read(pr(rules=[ruleset("build")], contexts=[
+            {"name": "build", "conclusion": None}]))
+        self.assertEqual(out["required"], {"build": ["PENDING"]})
+        out = self.run_read(pr(classic=["ci"], contexts=None))
+        self.assertEqual(out["required"], {"ci": ["MISSING"]})
+
+    def test_no_required_checks_and_a_queue(self):
+        out = self.run_read(pr(rules=[{"type": "MERGE_QUEUE", "parameters": {}}]))
+        self.assertEqual(out, {"head": "abc", "queue": True, "required": {}})
 
 
 def recipe():
@@ -139,6 +200,8 @@ class RelayRecipe(unittest.TestCase):
             with open(path, "w") as f:
                 for r in NOT_HIS[:4] + HIS + NOT_HIS[4:]:
                     f.write(json.dumps(r) + "\n")
+                # The lane may still be writing its newest transcript: a cut last line is skipped.
+                f.write(json.dumps(HIS[0])[:40])
             p = subprocess.run([sys.executable, "-I", "-", path], input=recipe(),
                                capture_output=True, text=True, timeout=30)
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -152,9 +215,11 @@ class RelayRecipe(unittest.TestCase):
             self.assertNotIn(word, p.stdout)
 
     def test_the_doc_names_the_transcript_dir_as_claude_code_spells_it(self):
-        # Claude Code turns each / and . of the cwd into - (~/.claude/projects holds
-        # -home-hayden-dotclaude--claude-worktrees-... for ~/dotclaude/.claude/worktrees/...).
-        self.assertIn("with each `/` and `.` turned into `-`", flat(text(*SKILL)))
+        # Claude Code turns each character of the cwd but a letter or digit into - (on HAYPC,
+        # ~/.claude/projects holds -home-hayden-dotclaude--claude-worktrees-... for
+        # ~/dotclaude/.claude/worktrees/... and -tmp-deleg-fixture-11-eynck for a tempfile dir
+        # with an _ in it).
+        self.assertIn("with every character but a letter or digit turned into `-`", flat(text(*SKILL)))
 
 
 if __name__ == "__main__":
