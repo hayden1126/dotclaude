@@ -965,9 +965,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     machine `quiet` shared: a trial beside it skews its numbers (seen 04:50Z). A session whose
     cwd moves into a subdir leaves an untracked `.claude/.cc-writes` there that stops
     `lane sync-main` (seen at #198: `rmdir` it).
-    **Merge order (Hayden's pick 2026-12-02, lanes opened that day):** mac-tests (on the Mac),
-    the gh merge-ask lane (opens after mac-tests merges, same file), practices (unparked for
-    its next PR: start-note fix, batch #172, cheaper review), merge-admin (`feat/merge-admin`),
+    **Merge order (Hayden's pick 2026-12-02, lanes opened that day; practices moved first by
+    Hayden the same day, ready but for its install):** practices (#172: batch #172 and the
+    start-note fix), mac-tests (on the Mac), the gh merge-ask lane (opens after mac-tests
+    merges, same file), merge-admin (#203 draft, parked) (`feat/merge-admin`),
     bash-overwrite (`feat/bash-overwrite`), two-machine (`feat/two-machine-lanes`, items 1-5,
     pick B with the security-lane exception, Mac-to-PC lead route, and the sync-main fix pick
     C; several PRs, Keep open), then demo-av. stop-check reopens 2026-12-06. All four PC lanes
