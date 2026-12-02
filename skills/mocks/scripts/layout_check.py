@@ -10,7 +10,9 @@ the check can't judge the page: the browser is missing, never answers or dies (e
 after a FAIL line), the path is no HTML file, or the page lacks a template hook or a
 plain px value, as a page not built from the template does, or one whose script
 failed before the hooks appeared. A WARN line names a control that changed nothing
-in the render; it doesn't fail. Fit is judged at the page's default Zoom. Zoom
+in the render, or a copy of the template that kept the template's MOCK_ID; it doesn't
+fail. Every page opens on empty storage, so a pick saved by one click never reaches
+the next open. Fit is judged at the page's default Zoom. Zoom
 200% must scroll to and paint twice the render's size; a page with no 200% button,
 built from the template before the corner zoom, skips that assertion. Python
 standard library only.
@@ -73,6 +75,18 @@ ERRORS_JS = """(() => {
 })()"""
 
 READ_ERRORS_JS = "window.__mockErrors || []"
+
+# Runs before the page's own script in the top frame only, so every open starts on the
+# defaults a first-time viewer sees and the template's saved picks never carry from one
+# open to the next. A render's srcdoc load shares the page's storage and never clears it.
+CLEAR_STORAGE_JS = "if (window === top) { try { localStorage.clear(); } catch {} }"
+
+# The page's MOCK_ID, or null for a page from before saved picks.
+MOCK_ID_JS = 'typeof MOCK_ID === "string" ? MOCK_ID : null'
+
+# The template this script ships beside: a copy that keeps its MOCK_ID shares saved picks.
+TEMPLATE_PAGE = pathlib.Path(__file__).resolve().parents[1] / "template" / "mock.html"
+TEMPLATE_ID = re.compile(r'^const MOCK_ID = "([^"\\]*)";$', re.M)
 
 LOADED_JS = "location.protocol !== 'about:' && document.readyState === 'complete'"
 
@@ -338,9 +352,11 @@ class Browser:
 
 
 class Page:
-    """A tab attached in flat mode; page commands carry its sessionId."""
+    """A tab attached in flat mode; page commands carry its sessionId. Each page it opens
+    starts on empty localStorage unless keep_storage is set; a render's srcdoc load inside
+    the page leaves it alone."""
 
-    def __init__(self, browser: Browser):
+    def __init__(self, browser: Browser, keep_storage: bool = False):
         self.browser = browser
         self.target = browser.call("Target.createTarget", {"url": "about:blank"})["targetId"]
         self.session = browser.call("Target.attachToTarget",
@@ -348,6 +364,8 @@ class Page:
         self.call("Page.enable")
         self.call("Inspector.enable")
         self.call("Page.addScriptToEvaluateOnNewDocument", {"source": ERRORS_JS})
+        if not keep_storage:
+            self.call("Page.addScriptToEvaluateOnNewDocument", {"source": CLEAR_STORAGE_JS})
 
     def call(self, method: str, params: dict | None = None) -> dict:
         return self.browser.call(method, params, self.session)
@@ -601,25 +619,39 @@ def check_controls(report: Report, browser: Browser, url: str):
               "option or on another screen")
 
 
-def preflight(browser: Browser, url: str) -> tuple[list[str], list[str]]:
-    """The hooks the page lacks, and any script error, which is usually why."""
+def template_id() -> str | None:
+    """The MOCK_ID the shipped template carries, or None when it can't be read."""
+    try:
+        match = TEMPLATE_ID.search(TEMPLATE_PAGE.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    return match and match.group(1)
+
+
+def preflight(browser: Browser, url: str) -> tuple[list[str], list[str], str | None]:
+    """The hooks the page lacks, any script error, which is usually why, and its MOCK_ID."""
     tab = Page(browser)
     tab.load(url, *WIDE[0])
     missing = tab.evaluate(f"{json.dumps(HOOKS)}.filter((s) => !document.querySelector(s))")
     missing += tab.evaluate(f"""{json.dumps(CSS_VARIABLES)}.filter((v) =>
       !/^\\s*[\\d.]+px\\s*$/.test(getComputedStyle(document.documentElement).getPropertyValue(v)))""")
     errors = tab.evaluate(READ_ERRORS_JS)
+    mock_id = tab.evaluate(MOCK_ID_JS)
     tab.close()
-    return missing, errors
+    return missing, errors, mock_id
 
 
-def run(browser: Browser, url: str) -> int:
-    missing, errors = preflight(browser, url)
+def run(browser: Browser, url: str, shared_id: str | None = None) -> int:
+    """shared_id: the template's MOCK_ID when the page is a copy of it, not the template itself."""
+    missing, errors, mock_id = preflight(browser, url)
     if missing:
         print(f"the page lacks required hooks or a plain px value: {', '.join(missing)}", file=sys.stderr)
         for error in errors:
             print(f"its script failed: {error}", file=sys.stderr)
         return 2
+    if shared_id and mock_id == shared_id:
+        print(f'WARN MOCK_ID is the template\'s own "{shared_id}": give this mock a name no other mock '
+              "uses, or its saved picks mix with theirs")
     report = Report()
     for size in WIDE:
         for_each_frame(report, browser, url, "wide", size, check_wide)
@@ -671,7 +703,8 @@ def main() -> int:
             print(INSTALL_HINT, file=sys.stderr)
         return 2
     try:
-        return run(browser, page.resolve().as_uri())
+        shared_id = None if page.resolve() == TEMPLATE_PAGE else template_id()
+        return run(browser, page.resolve().as_uri(), shared_id)
     except BrowserError as exc:
         return verdict(browser, exc)
     finally:

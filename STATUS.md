@@ -134,9 +134,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     dirs, the two later message-only fixes covered by test_next; installed from main, lane
     closed). Wait-glyph merged 2026-12-02 as #198 (merge cef9def: false green tab glyphs on
     replies waiting on the lead or a reviewer; trial at 3ce35f0 green, live check passed),
-    installed from main, lane closed. Next: compact-check
-    (opened 2026-12-01: idle compaction off, a warning when a lane falls back to autopass off;
-    placed here by the lead), then practices' next turn (with the start-note fix), then
+    installed from main, lane closed. Compact-check merged 2026-12-02 as #199 (merge e50a33d:
+    `idleCompaction: false`, a context-watch.err line when a lane falls back to autopass off;
+    trial at da2e17c green), installed from main, lane closed. Next: mocks-picks, then mac-tests
+    (Mac), then practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
     as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
@@ -260,7 +261,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     fixed in #181 (2026-11-17; the kept-open pass gets its first live run at the next Keep open merge). Evidence for the guards, capella-studio session af16c38c's audit:
     `long-runs` triggered in 12 sessions and loaded in 5, `coding-practices` 9 and 2, while
     step-bound `release` loaded 8 of 9 (regex triggers, a rough count).
-  - **Auto-compact analysis: lane compact-check, opened 2026-12-01** when gh-asks parked (draft
+  - **Shipped in #199 (2026-12-02); one check left:** on or after 2026-12-03, the lead reruns
+    `~/scratch/compact-check/compacts.py` and expects no new idle compacts since the install
+    (2026-12-02 ~07:00Z); the result rides in the next PR, never STATUS-only.
+    **Auto-compact analysis: lane compact-check, opened 2026-12-01** when gh-asks parked (draft
     #197, waiting its merge turn after macos-port). **Answered the same day:** 297 of 322 auto
     compacts since 2026-10-14 were Claude Code's idle compaction (about 55 idle minutes, 2.1.299
     and later), not the window; window compacts all still hit 567-576k, so the tiers hold.
@@ -934,11 +938,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **2026-12-02:** #197 (gh-asks), #201 (plan-wait) and #198 (wait-glyph) merged, all three
-    chains done (DA15 pre-check clean, `lane sync-main`, reinstalled from main, lanes closed).
-    Compact-check opened at its merge turn (window main:19, plan mode, so Hayden approves its
-    plan first); it merges origin/main cef9def, carries the lead's notes, then asks the lead for
-    a heavy-run slot. Before giving one, check `lane ls` for another repo's timing run under
+  - **2026-12-02:** #197 (gh-asks), #201 (plan-wait), #198 (wait-glyph) and #199
+    (compact-check) merged, all four chains done (DA15 pre-check clean, `lane sync-main`,
+    reinstalled from main, lanes closed). Mocks-picks has its merge turn (told 2026-12-02): it
+    merges origin/main e50a33d, carries the lead's notes, then asks for the trial slot
+    (tests/setup plus tests/mocks); its storage probe waits on Hayden reloading the published
+    probe page. Before giving a slot, check `lane ls` for another repo's timing run under
     machine `quiet` shared: a trial beside it skews its numbers (seen 04:50Z). A session whose
     cwd moves into a subdir leaves an untracked `.claude/.cc-writes` there that stops
     `lane sync-main` (seen at #198: `rmdir` it). After it: mocks-picks (opened 2026-12-02 on Hayden's "I want the mocks

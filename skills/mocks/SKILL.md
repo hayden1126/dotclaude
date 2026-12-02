@@ -13,6 +13,7 @@ The shell is fixed. Design freedom goes into the render.
 
 1. **Copy** `<skill dir>/template/mock.html` to the project: `.lane/mock/` in a lane, otherwise wherever the project keeps design work.
 2. **Set the `<title>` and fill in the config block** at the top of its script. Leave everything else alone:
+   - `MOCK_ID` is a short name no other mock uses, starting with the project's name, such as `shop-orders-page`: every mock opened from local files shares one browser storage. Keep it across versions: a viewer's picks are saved under it. The check warns when a copy keeps the template's own.
    - `render(state)` returns the full HTML of the screen, built from the project's own tokens, fonts and real screens.
    - `FRAMES` are the device sizes. The render sits in an iframe of that size, so its media queries see the frame's width.
    - `MODES` are the themes `render` honours through `state.mode`. One entry hides the Mode buttons.
@@ -21,13 +22,13 @@ The shell is fixed. Design freedom goes into the render.
    - `CONTROLS` adds a button group to the top row for a choice that applies to the whole render. With `corner: true`, the group sits in the render's corner beside the zoom instead. Its label can't be `frame`, `mode`, `zoom`, `screen` or `answers`: the shell keeps its own state under those names.
    - `ABOUT` is HTML for the intro and any secondary notes, such as swatches.
 
-   The shell adds two pieces to every mock. The corner zoom has Fit, 100%, 200% and 300%; when the zoomed render passes the frame, drag it to pan, and the scroll positions (the render's page and any element in it that scrolls) hold while the frame and screen stay the same. Give an element that scrolls an id, and its position holds even when an answer adds or drops something above it. The "Copy choices" button copies each question's answer as plain text, to paste back in chat.
+   The shell adds these to every mock. The corner zoom has Fit, 100%, 200% and 300%; when the zoomed render passes the frame, drag it to pan, and the scroll positions (the render's page and any element in it that scrolls) hold while the frame and screen stay the same. Give an element that scrolls an id, and its position holds even when an answer adds or drops something above it. The "Copy choices" button copies each question's answer as plain text, to paste back in chat. Each pick is saved in the viewer's browser, so a reload or a new version of the mock opens on it, while that question's title and option still exist; "Reset choices" clears them.
 
    The config can't reach the shell's code: the shell runs in its own scope. Everything a mock needs goes through these fields and `render(state)`.
 3. **Inline everything** the render needs. A published page can't reach localhost. Inside `render`'s string, write `<\/script>`: a plain closing tag ends the page's own script. Screenshots in a mock are lossless (PNG, or lossless WebP): lossy compression smears small UI text, and lossless costs only about 10% more on flat UI.
 4. **Run the check**, and fix what it reports until the last line is `LAYOUT_OK`:
    `python3 <skill dir>/scripts/layout_check.py <page>`
-   It runs inside the sandbox, clicks every control, and needs headless Chromium. Exit 2 means it couldn't judge the page: it says why, and for a missing browser how to install one. If the top row won't fit on one row, move a control to the corner (`corner: true`) or into `QUESTIONS`. A `WARN` line names a control that changed nothing in the render: wire it into `render`, unless it only shows beside another option. It may also mean an option that only shows on another screen: give that question `screens`.
+   It runs inside the sandbox, clicks every control, and needs headless Chromium. Exit 2 means it couldn't judge the page: it says why, and for a missing browser how to install one. If the top row won't fit on one row, move a control to the corner (`corner: true`) or into `QUESTIONS`. A `WARN` line names a control that changed nothing in the render: wire it into `render`, unless it only shows beside another option. It may also mean an option that only shows on another screen: give that question `screens`. A `WARN` about `MOCK_ID` means the copy kept the template's own: give it a name of its own.
 5. **Look at it** at laptop and phone frames before showing it. The check measures layout, not whether the render looks right.
 6. **Publish** it as a plain page: the Artifact tool's quickstart with intent `other`, then publish the file. Skip this only when asked to. The local copy stays either way: it is the source for every change.
 
@@ -47,7 +48,7 @@ Load `artifact-design` before publishing. Its page contract applies, and the tem
 - The layout check runs before every publish, and again after every change, however many times that takes.
 - Its call to avoid templated designs applies to the render, never to the shell.
 
-To save picks across viewers, add the `db` capability through `artifact-capabilities`.
+Saved picks stay in each viewer's own browser. To share picks across viewers, add the `db` capability through `artifact-capabilities`.
 
 ## Known edges
 
@@ -61,3 +62,6 @@ To save picks across viewers, add the `db` capability through `artifact-capabili
 - The check runs Chromium only, expects the page to open at Fit, and can't see published safe-area insets.
 - It clicks each control from the page's defaults, not every combination.
 - `WARN` is a hint: it can't see a canvas redrawn in place.
+- Saved picks never reach another viewer, another device or Claude: Copy choices is how they get to chat.
+- A reworded question, or a renamed option, opens on its first option again.
+- Two questions with options and one title would share a saved pick, so the shell names that as a config mistake.
