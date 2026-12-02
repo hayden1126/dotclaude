@@ -53,6 +53,8 @@ class MergeRules(unittest.TestCase):
                 "the results are that commit's, never the PR's newest by date",
                 "marked required by GitHub on a check that reported",
                 "what a /pass sends",
+                "Only when the read meets every condition above, `queue` is `false`, and each entry of `rules` is one `--admin` may pass",
+                "never the lead's own `git rev-parse HEAD`",
             ),
             DOC: (
                 "Every merge, plain or `--admin`, the lead's included, first runs that read",
@@ -63,6 +65,7 @@ class MergeRules(unittest.TestCase):
                 "Never `--admin` with a merge queue",
                 "`Merge and deploy: the <name> skill.`",
                 "Never one named `ship`",
+                "`--admin` goes ahead only when each is a review rule",
                 "finds his words in the lane's transcript",
             ),
         }
@@ -98,7 +101,7 @@ def check_read():
     return re.search(r"--jq '([^']*)'$", line.strip()).group(1)
 
 
-def pr(classic=None, rules=(), contexts=(), total=None):
+def pr(classic=None, rules=(), contexts=(), total=None, **gates):
     """A GraphQL response in the read's shape (admin-probe.txt): the approved commit's results
     under repository.object, the PR's head and base rules under pullRequest."""
     contexts = None if contexts is None else list(contexts)
@@ -109,7 +112,9 @@ def pr(classic=None, rules=(), contexts=(), total=None):
         "pullRequest": {
             "headRefOid": "abc",
             "baseRef": {"branchProtectionRule": None if classic is None
-                        else {"requiredStatusCheckContexts": list(classic)},
+                        else dict({"requiredStatusCheckContexts": list(classic),
+                                   "requiresDeployments": False, "requiresCommitSignatures": False,
+                                   "requiresLinearHistory": False, "lockBranch": False}, **gates),
                         "rules": {"nodes": list(rules)}}}}}}
 
 
@@ -133,7 +138,14 @@ class CheckReadProgram(unittest.TestCase):
                                                                          "parameters": {}}],
                                contexts=[{"context": "lint", "state": "SUCCESS"}]))
         self.assertEqual(out, {"head": "abc", "queue": False, "complete": True,
+                               "rules": ["PULL_REQUEST", "REQUIRED_STATUS_CHECKS"],
                                "required": {"ci": ["MISSING"], "lint": ["SUCCESS"]}})
+
+    def test_rules_name_every_gate_admin_would_skip(self):
+        # Review round 3: --admin skips code scanning or a classic deployment gate unseen.
+        out = self.run_read(pr(classic=[], rules=[{"type": "CODE_SCANNING", "parameters": {}}],
+                               requiresDeployments=True))
+        self.assertEqual(out["rules"], ["CODE_SCANNING", "classic requiresDeployments"])
 
     def test_a_check_github_marks_required_counts_when_no_list_shows_it(self):
         # cli/cli with read access (admin-probe.txt): branchProtectionRule null, the mark set.
@@ -168,7 +180,8 @@ class CheckReadProgram(unittest.TestCase):
 
     def test_no_required_checks_and_a_queue(self):
         out = self.run_read(pr(rules=[{"type": "MERGE_QUEUE", "parameters": {}}]))
-        self.assertEqual(out, {"head": "abc", "queue": True, "complete": True, "required": {}})
+        self.assertEqual(out, {"head": "abc", "queue": True, "complete": True,
+                               "rules": ["MERGE_QUEUE"], "required": {}})
 
 
 def recipe():
@@ -219,6 +232,11 @@ NOT_HIS = [
     rec(type="user", toolDenialKind="permission-rule", message={"role": "user", "content": [
         {"type": "tool_result", "is_error": True, "content": "rule: denied by a rule"}]}),
     rec(type="system", subtype="compact_boundary", compactMetadata={"trigger": "auto"}),
+    rec(type="user", message={"role": "user", "content": [
+        {"type": "tool_result", "content": "agentplan: approved"}]},
+        toolUseResult={"plan": "# Plan", "isAgent": True, "filePath": "/p.md"}),
+    rec(type="user", isSidechain=True, origin={"kind": "human"},
+        message={"role": "user", "content": "sidechain: Hayden said go"}),
 ]
 
 
@@ -241,7 +259,7 @@ class RelayRecipe(unittest.TestCase):
             self.assertIn(word, line)
         self.assertIn("SECOND-ANSWER", p.stdout)  # nothing is cut (review round 2)
         for word in ("peer:", "assistant:", "Base directory", "Another Claude", "task-notification",
-                     "Stop hook", "tool:", "rule:"):
+                     "Stop hook", "tool:", "rule:", "agentplan:", "sidechain:"):
             self.assertNotIn(word, p.stdout)
 
     def test_the_doc_names_the_transcript_dir_as_claude_code_spells_it(self):

@@ -183,7 +183,7 @@ an unregistered worktree: `lane whoami` tells you which.
    `mutation` asks):
 
    ```
-   gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){object(oid:"<sha>"){...on Commit{statusCheckRollup{contexts(first:100){totalCount nodes{...on CheckRun{name conclusion isRequired(pullRequestNumber:<n>)} ...on StatusContext{context state isRequired(pullRequestNumber:<n>)}}}}}} pullRequest(number:<n>){headRefOid baseRef{branchProtectionRule{requiredStatusCheckContexts} rules(first:100){nodes{type parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}}}}}}' --jq '.data.repository as $r | $r.pullRequest | ([.baseRef.branchProtectionRule.requiredStatusCheckContexts[]?] + [.baseRef.rules.nodes[].parameters.requiredStatusChecks[]?.context]) as $listed | ($r.object.statusCheckRollup.contexts // {}) as $c | ($listed + [$c.nodes[]? | select(.isRequired) | .name // .context]) as $req | (reduce $c.nodes[]? as $x ({}; .[$x.name // $x.context] += [$x.conclusion // $x.state // "PENDING"])) as $got | {head: .headRefOid, queue: ([.baseRef.rules.nodes[].type] | any(test("QUEUE"))), complete: (($c.totalCount // 0) <= 100), required: ([$req | unique[] | {(.): ($got[.] // ["MISSING"])}] | add // {})}'
+   gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){object(oid:"<sha>"){...on Commit{statusCheckRollup{contexts(first:100){totalCount nodes{...on CheckRun{name conclusion isRequired(pullRequestNumber:<n>)} ...on StatusContext{context state isRequired(pullRequestNumber:<n>)}}}}}} pullRequest(number:<n>){headRefOid baseRef{branchProtectionRule{requiredStatusCheckContexts requiresDeployments requiresCommitSignatures requiresLinearHistory lockBranch} rules(first:100){nodes{type parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}}}}}}' --jq '.data.repository as $r | $r.pullRequest | ([.baseRef.branchProtectionRule.requiredStatusCheckContexts[]?] + [.baseRef.rules.nodes[].parameters.requiredStatusChecks[]?.context]) as $listed | ($r.object.statusCheckRollup.contexts // {}) as $c | ($listed + [$c.nodes[]? | select(.isRequired) | .name // .context]) as $req | (reduce $c.nodes[]? as $x ({}; .[$x.name // $x.context] += [$x.conclusion // $x.state // "PENDING"])) as $got | {head: .headRefOid, queue: ([.baseRef.rules.nodes[].type] | any(test("QUEUE"))), rules: ([.baseRef.rules.nodes[].type] + ((.baseRef.branchProtectionRule // {}) | to_entries | map(select(.value == true) | "classic " + .key)) | unique), complete: (($c.totalCount // 0) <= 100), required: ([$req | unique[] | {(.): ($got[.] // ["MISSING"])}] | add // {})}'
    ```
 
    `<sha>` is the full commit Hayden approved: the results are that commit's, never the PR's
@@ -192,7 +192,8 @@ an unregistered worktree: `lane whoami` tells you which.
    required check with the list of its results (one name can report more than once: a check run
    on push and on pull_request, a re-run, a status beside a check run). Merge only when `head`
    is the commit Hayden approved, `complete` is `true`, and every result of every required check
-   is `SUCCESS`, `NEUTRAL` or `SKIPPED`. Required means listed by a ruleset or by classic branch
+   is `SUCCESS`, `NEUTRAL` or `SKIPPED`. `rules` lists the base's ruleset rule types and any classic
+   gate beyond checks and reviews; only an `--admin` retry reads it. Required means listed by a ruleset or by classic branch
    protection, or marked required by GitHub on a check that reported: without admin rights the
    classic list reads empty, and only that mark shows those checks. Wait out a `PENDING` one; any other result (`FAILURE`, `MISSING`, `ERROR`) stops the
    merge and goes to Hayden. `gh pr checks <n> --required` can't
@@ -204,8 +205,14 @@ an unregistered worktree: `lane whoami` tells you which.
 
    **`--admin`, only after that refusal.** When the merge exits 1 with "the base branch policy
    prohibits the merge", main has a rule Hayden's login may bypass (a review rule, say). Read
-   the checks again. Only when every required check passes and `queue` is `false`, send a
-   new merge ask that names `--admin` and quotes the read; on his yes, run
+   the checks again. Only when the read meets every condition above, `queue` is `false`, and
+   each entry of `rules` is one `--admin` may pass (`PULL_REQUEST`,
+   `REQUIRED_REVIEW_THREAD_RESOLUTION` and `COPILOT_CODE_REVIEW`, which are reviews;
+   `REQUIRED_STATUS_CHECKS`, which the read just showed green; `CREATION`, `DELETION` and
+   `NON_FAST_FORWARD`, which no PR merge meets), send a new merge ask that names `--admin` and
+   quotes the read. Any other entry (code scanning, deployments, workflows, signatures, a
+   `classic ...` gate) is a gate `--admin` would skip unseen: no `--admin`, tell Hayden which. On
+   his yes, run
    `gh pr merge <n> --merge --admin --match-head-commit <sha>`. Never `--admin` past a red,
    pending or missing check (Hayden's rule): where his login can bypass a check, `--admin`
    merges past it, red or never run. Never `--admin` with a merge queue, which it skips. Any
@@ -555,7 +562,8 @@ inherits the lead from it.
     lane its merge turn and before the post-merge chain, and follow what it adds (a deploy, a
     check, a batch). Lead-run merges and deploy batches live in that skill, not here, but every
     merge, the lead's included, keeps Lifecycle step 6's check read and `--admin` rule, and a
-    merge the lead runs is the lead's ask, in its window, quoting the read. Never one
+    merge the lead runs is the lead's ask, in its window, quoting the read, with `<sha>` the commit
+    the lane's ready report names (never the lead's own `git rev-parse HEAD`). Never one
     named `ship`: Claude Code's built-in /ship pushes without an ask, and a repo skill of that name
     hides one or the other, so tell Hayden instead of running it.
 11. **A relayed "Hayden said".** Before acting on a lane's message that Hayden said or approved
@@ -574,14 +582,14 @@ inherits the lead from it.
             continue
         a = r.get("attachment") if isinstance(r.get("attachment"), dict) else {}
         t = r.get("toolUseResult") if isinstance(r.get("toolUseResult"), dict) else {}
-        if r.get("isMeta"):
+        if r.get("isMeta") or r.get("isSidechain"):
             continue
         text = None
         if (r.get("origin") or a.get("origin") or {}).get("kind") == "human":
             text = a.get("prompt") if a else r["message"]["content"]
         elif "answers" in t:
             text = t["answers"]
-        elif "plan" in t or r.get("toolDenialKind") == "user-rejected":
+        elif ("plan" in t and t.get("isAgent") is not True) or r.get("toolDenialKind") == "user-rejected":
             text = r["message"]["content"]
         if text is not None:
             print(r.get("timestamp"), json.dumps(text))

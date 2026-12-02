@@ -491,6 +491,14 @@ rather than refusing, so the `--admin` retry is rarely reached.
   with a fresh read, as a new merge ask naming it ("Retry after refusal"). No repo has to declare
   anything, and the second ask costs one click on a merge that asks anyway.
 - Never `--admin` with a merge queue: gh's help says it skips the queue.
+- `--admin` skips every rule the login bypasses, not only the review that made the plain merge
+  refuse (review round 3). The read prints the base's ruleset rule types and the classic gates
+  beyond checks and reviews (`rules`), and `--admin` goes ahead only when each is a review rule,
+  `REQUIRED_STATUS_CHECKS` (which the read just showed green) or one no PR merge meets (`CREATION`,
+  `DELETION`, `NON_FAST_FORWARD`). Code scanning, deployments, workflows, signatures and the rest go
+  to Hayden by name. The type names come from GitHub's `RepositoryRuleType` enum (read 2026-12-02).
+- Untested, accepted: a required check pinned to one app is matched by name, so another app's
+  green check of the same name counts (needs a probe with an app-pinned check).
 - `tests/lanes/test_merge_docs.py` ties the skill's wording to these rules, and
   `tests/delegation/test_settings.py` checks the read runs by rule and `--admin` merges still ask.
 
@@ -509,7 +517,7 @@ batch deploys. Hayden picked "Pointer + relay check" over those six steps:
   his words in the lane's transcript first. Hayden picked a recipe in the skill over a `lane said`
   command: it fires only on a relayed claim. The recipe keeps typed prompts (a prompt typed while
   the session works is a `queued_command` attachment, not a user record), question-dialog answers,
-  plan approvals and tool refusals with his note, whole (review round 2: a cut at 400 characters
+  plan approvals (not an agent's, `isAgent`) and tool refusals with his note, whole (review round 2: a cut at 400 characters
   dropped a dialog's second answer), and drops `isMeta` records (skill bodies, other sessions'
   messages). `lane open`'s first prompt and what a /pass sends (`/compact ...`, "Read your lane
   record ..., then continue with the approved next step.") read as typed: the skill says they
