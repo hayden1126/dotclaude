@@ -761,9 +761,10 @@ def add_copy(installed, copy):
     installed.setdefault("copies", []).append(copy["dir"])
 
 
-def _load_root(root, quiet, cap=None):
-    """[skill] from each folder under root that has an events.toml. A project's folders share cap
-    bytes. Whatever a folder holds, a fault here costs only that skill."""
+def _load_root(root, quiet, cap=None, skip=frozenset()):
+    """[skill] from each folder under root that has an events.toml, but none whose realpath is in
+    skip, which costs no cap. A project's folders share cap bytes. Whatever a folder holds, a fault
+    here costs only that skill."""
     out = []
     try:
         names = sorted(os.listdir(root))
@@ -771,6 +772,8 @@ def _load_root(root, quiet, cap=None):
         return out
     for n in names:
         folder = os.path.join(root, n)
+        if skip and os.path.realpath(folder) in skip:
+            continue
         path = os.path.join(folder, "events.toml")
         try:
             if not os.path.isfile(path):
@@ -797,23 +800,22 @@ def discover(project, quiet=False):
     """{name: skill} in the current SCOPE (a project's none when project is None). In "all", a
     project skill of an installed skill's name adds to it and never replaces it (add_copy). In
     "project", such a copy holds only the ids the installed skill lacks. A project folder that
-    resolves to the installed skill's own folder is that skill, not a copy: in a session started
-    in ~ the project's skills folder is the installed one, and a project may link an installed
-    skill. quiet logs no malformed skill, for a second look in one run."""
+    resolves to an installed skill's folder is that skill, not a copy: in a session started in ~
+    the project's skills folder is the installed one, and a project may link an installed skill.
+    quiet logs no malformed skill, for a second look in one run."""
     scope = SCOPE["now"]
     root = os.path.join(config_home(), "skills")
-    installed = {sk["name"]: sk for sk in _load_root(root, quiet)}
+    found = _load_root(root, quiet)
+    installed = {sk["name"]: sk for sk in found}
     if scope == "installed" or not project:
         return {} if scope == "project" else installed
     own = os.path.join(project, ".claude", "skills")
     real = os.path.realpath
-    copies = [] if real(own) == real(root) else _load_root(own, quiet, PROJECT_SKILLS_MAX)
-    dirs = {real(sk["dir"]) for sk in installed.values()}  # a folder named by another name too
+    dirs = {real(sk["dir"]) for sk in found}  # every folder, a name another one shadows too
+    copies = [] if real(own) == real(root) else _load_root(own, quiet, PROJECT_SKILLS_MAX, dirs)
     skills = {} if scope == "project" else installed
     for copy in copies:
         name = copy["name"]
-        if real(copy["dir"]) in dirs:
-            continue
         if scope == "all" and name in installed:
             add_copy(installed[name], copy)
             continue

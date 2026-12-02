@@ -1288,6 +1288,22 @@ paths = ["nothing/**"]
         self.assertNotIn("other", self.discover_now())
         self.assertNotIn("other", self.discover_now("project"))
 
+    def test_a_linked_skill_s_bytes_never_count_against_the_project_cap(self):
+        installed = self.skill("demo", DEMO, where="user")
+        os.symlink(installed, os.path.join(self.proj, ".claude", "skills", "aaa"))
+        self.skill("zzz", 'skill = "zzz"\n')
+        cap = os.path.getsize(os.path.join(self.proj, ".claude", "skills", "demo", "events.toml")) \
+            + len('skill = "zzz"\n')
+        self.assertIn("zzz", self.discover_now(cap=cap))
+        self.assertNotIn("of project skills", self.log())
+
+    def test_a_link_to_an_installed_folder_another_folder_shadows_is_no_copy(self):
+        self.skill("demo", DEMO, where="user")
+        shadowed = self.skill("aaa", DEMO, where="user")  # sorts first, so "demo" wins the name
+        shutil.rmtree(os.path.join(self.proj, ".claude", "skills", "demo"))
+        os.symlink(shadowed, os.path.join(self.proj, ".claude", "skills", "link"))
+        self.assertNotIn("copies", self.discover_now()["demo"])
+
     def test_a_project_folder_linked_to_the_installed_skill_is_no_copy(self):
         installed = self.skill("demo", DEMO, where="user")
         d = os.path.join(self.proj, ".claude", "skills", "demo")
