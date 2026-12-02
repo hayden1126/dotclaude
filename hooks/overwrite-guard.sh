@@ -16,10 +16,16 @@ event=$(cat)
 # which runs on every Bash call otherwise. The > forms that never truncate a file (appends, fd
 # duplications, /dev/null) are cut first, as overwrite_guard.py's HARMLESS does. A quote inside
 # a JSON string is escaped, so only the real tool_name key matches.
+# bash's ${var//...} rescans the string at each match (a 465 KB command took 67 s), so a larger
+# event goes straight to python, whose cut is linear (0.02 s there).
 case "$event" in
     *'"tool_name":"Bash"'* | *'"tool_name": "Bash"'*)
-        rest=${event//>>/}
-        rest=${rest//>&[0-9-]/}
+        [ "${#event}" -gt 65536 ] && rest='>' || rest=${event//>>/}
+        # An fd copy (>&2, >&-) only where the word ends there: `>&1.log` writes a file. In the
+        # JSON a newline is \n and the command ends at a quote.
+        for end in ' ' ';' '|' '&' ')' '"' '\'; do
+            rest=${rest//">&"[0-9-]"$end"/"$end"}
+        done
         rest=${rest//>\/dev\/null/}
         rest=${rest//> \/dev\/null/}
         case "$rest" in *'>'* | *tee*) ;; *) exit 0 ;; esac ;;

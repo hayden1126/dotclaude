@@ -483,6 +483,38 @@ class BashGuard(Fixture):
         self.write(os.path.join(self.proj, "memory", "old", "karaoke-personal-product.md"), "z")
         self.denied("echo x > memory/$(pick)/karaoke-personal-product.md", "bash-unresolved")
 
+    def test_review_round_1_cases(self):
+        os.makedirs(os.path.join(self.proj, "sub"))
+        self.write(os.path.join(self.proj, "sub", "notes.md"), "z")
+        self.write(os.path.join(self.proj, "notes.md"), "z")
+        self.write(os.path.join(self.proj, "1.log"), "z")
+        sub, top = os.path.join(self.proj, "sub", "notes.md"), os.path.join(self.proj, "notes.md")
+        # Bodies in two pieces: the second one is read, from its own cwd.
+        for command in ("(true); (echo y > notes.md)", "v=$(date); x=$(echo y > notes.md)"):
+            with self.subTest(command=command):
+                self.assertIn(top, self.denied(command))
+        reason = self.denied("(echo y > notes.md); cd sub && (true)")
+        self.assertNotIn(sub, reason)
+        # A body nested in a subshell runs in that subshell's cwd.
+        reason = self.denied("(cd sub && x=$(echo y > notes.md))")
+        self.assertIn(sub, reason)
+        self.assertNotIn(top + " ", reason)
+        # `cd -` goes back; with no cd before it, the cwd is unknown.
+        self.assertIn(top, self.denied("cd sub && cd - && echo y > notes.md"))
+        self.denied("cd - && echo y > notes.md", "bash-unresolved")
+        # `>&` onto a word that isn't an fd writes a file, past both prefilters.
+        self.assertIn("1.log", self.denied("make >&1.log"))
+        # A shell's options before -c.
+        self.assertIn(top, self.denied("bash -o pipefail -c 'echo y > notes.md'"))
+        self.assertIn(top, self.denied("bash -O extglob -e -c 'echo y > notes.md'"))
+
+    def test_a_huge_command_passes_the_shim_fast(self):
+        # bash's ${var//...} is quadratic: 5,000 `>>` in a 465 KB command took the shim 67 s.
+        command = "echo é >> f; " * 5000 + "x" * 400000
+        start = time.monotonic()
+        self.assertIsNone(self.run_bash(command))
+        self.assertLess(time.monotonic() - start, 5)
+
     def test_a_long_script_word_is_judged_fast(self):
         # A 50 KB `python3 -c` script as a command's last word once went to realpath() as a
         # path, component by component, when `$_` was resolved: minutes per call.

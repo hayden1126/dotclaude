@@ -255,6 +255,7 @@ SET = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.S)
 WRAPPERS = {"sudo", "doas", "env", "command", "builtin", "nohup", "time", "stdbuf", "nice",
             "ionice", "timeout", "exec", "noglob", "chronic"}
 SHELLS = {"bash", "sh", "zsh"}
+SHELL_ARG_OPTS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}  # each takes the next word
 DEPTH = 3  # `bash -c` scripts nested this deep are read; deeper is unreadable
 PATH_MAX = 4096  # a longer word is no path (Linux's PATH_MAX)
 GLOB_MAX = 2000  # paths a glob check looks at before it gives up (UNKNOWN)
@@ -273,7 +274,8 @@ RAW_TEE = re.compile(r"(?:^|[\s;&|(])tee\b(?![^;&|\n]*\s(?:-[A-Za-z]*a|--append)
 MARK = "[overwrite-guard bash {}]"
 # The `>` forms that never truncate a file, cut before deciding whether to lex at all: appends,
 # fd duplications and /dev/null. A command left with no `>` and no tee is skipped.
-HARMLESS = re.compile(r"[0-9&]*>>[|!&]?|[0-9]*[<>]&[0-9-]+|[0-9&]*>[|!]?\s*/dev/null\b|<>")
+HARMLESS = re.compile(r"[0-9&]*>>[|!&]?|[0-9]*[<>]&[0-9-]+(?![^\s;&|)])"
+                      r"|[0-9&]*>[|!]?\s*/dev/null\b|<>")  # `>&1.log` writes a file: kept
 
 
 def load_lexer():
@@ -288,23 +290,24 @@ def load_lexer():
     exec(compile(source, path, "exec"), mod.__dict__)  # noqa: S102 (our own module)
 
     class Lexer(mod.ShellLexer):
-        """Also lists, in top_subs, each body a `(` opens at the command's own level (a subshell,
-        $(...), <(...), >(...)), in the order their `(…)` markers appear, so each is read from
-        the cwd in force where it sits. Backtick and heredoc bodies are not among them."""
+        """Also keeps the bodies a `(` opens (a subshell, $(...), <(...), >(...)) as a tree:
+        top_subs at the command's own level and children[id(body)] inside each, in the order
+        their `(…)` markers appear, so each is read from the cwd in force where it sits.
+        Backtick and heredoc bodies are not in the tree."""
 
         def __init__(self, text):
             super().__init__(text)
-            self.level, self.top_subs = 0, []
+            self.stack, self.top_subs, self.children = [], [], {}
 
         def nested(self):
-            self.level += 1
+            self.stack.append([])
             try:
                 sub = self.command(nested=True)
             finally:
-                self.level -= 1
+                kids = self.stack.pop()
             self.subs.append(sub)
-            if not self.level:
-                self.top_subs.append(sub)
+            self.children[id(sub)] = kids
+            (self.stack[-1] if self.stack else self.top_subs).append(sub)
 
         def expansion(self):
             # `${NAME}`, and `${NAME:-word}` and its kin with a plain word, read as $NAME:
@@ -359,6 +362,7 @@ class Writes:
 
     def __init__(self, command, cwd, env, lexer):
         self.raw, self.env, self.lexer, self.out = command, env, lexer, []
+        self.moved = False  # a cd, pushd or popd ran anywhere in the command
         self.read(command, cwd, {}, 0)
 
     def read(self, command, cwd, vars_, depth):
@@ -369,20 +373,21 @@ class Writes:
         except ValueError:
             lex = Lexer(strip_arithmetic(command))
             top = lex.command()
-        # Each top-level body is read where its marker sits, unless the markers and bodies
-        # don't pair up (a $(...) inside ${...} leaves no marker of its own).
-        markers = sum(t.count("(…)") for t in top if not isinstance(t, Op))
-        paired = list(lex.top_subs) if markers == len(lex.top_subs) else None
-        moved = self.stream(top, cwd, vars_, depth, paired)
-        for sub in lex.subs:  # any other body: its cwd is known only if no cd came first
-            if paired is None or not any(sub is t for t in paired):
-                self.stream(sub, None if moved else cwd, dict(vars_), depth)
+        # Each body is read where its marker sits (stream), unless a stream's markers and
+        # bodies don't pair up (a $(...) inside ${...} leaves no marker of its own). A body
+        # left unread is read last, from the cwd only when no cd ran anywhere.
+        seen = set()
+        self.stream(top, cwd, vars_, depth, lex.top_subs, lex.children, seen)
+        for sub in lex.subs:
+            if id(sub) not in seen:
+                self.stream(sub, UNKNOWN if self.moved else cwd, dict(vars_), depth)
 
-    def stream(self, tokens, cwd, vars_, depth, bodies=None):
-        """Walk one token stream piece by piece; True when a cd, pushd or popd ran in it. With
-        bodies, the k-th `(…)` marker's body is read before its piece runs, from the cwd then."""
+    def stream(self, tokens, cwd, vars_, depth, bodies=None, children=None, seen=None):
+        """Walk one token stream piece by piece. With bodies, the b-th `(…)` marker's body is
+        read before its piece runs, from the cwd then, and its own bodies (children) likewise;
+        each body read so is added to seen."""
         _, Op, redirects, command_words = self.lexer
-        moved, words, redirs, i, n = False, [], [], 0, 0
+        prev, words, redirs, i, n = UNKNOWN, [], [], 0, 0  # prev: the cwd `cd -` goes back to
         pieces = []
         while i < len(tokens):
             t = tokens[i]
@@ -399,11 +404,14 @@ class Writes:
                 pieces.append((words, redirs, n))
                 words, redirs, n = [], [], 0
         pieces.append((words, redirs, n))
-        k = 0
+        if bodies is not None and sum(p[2] for p in pieces) != len(bodies):
+            bodies = None  # unpaired: read() reads them last
+        b = 0
         for words, redirs, n in pieces:
-            for body in (bodies or [])[k:k + n]:
-                self.stream(body, cwd, dict(vars_), depth)
-            k += n
+            for body in (bodies or [])[b:b + n]:
+                seen.add(id(body))
+                self.stream(body, cwd, dict(vars_), depth, children.get(id(body)), children, seen)
+            b += n
             for op, target in redirs:  # each redirection opens before the command runs
                 if op in TRUNCATE and not (op.startswith(">&") and FD_TARGET.fullmatch(target)) \
                         and target not in PIPES:
@@ -426,11 +434,14 @@ class Writes:
                 words = words[1:]
             name, args = self.head(words)
             if name == "cd":
-                moved = True
-                dest = next((a for a in args if not a.startswith("-")), "~")
-                cwd = self.resolve(dest, cwd, vars_, new_ok=False)  # TEMP, UNKNOWN carry on
+                self.moved = True
+                dest = next((a for a in args if not a.startswith("-") or a == "-"), "~")
+                if dest == "-":
+                    cwd, prev = prev, cwd
+                else:  # TEMP or UNKNOWN carry on to relative targets
+                    prev, cwd = cwd, self.resolve(dest, cwd, vars_, new_ok=False)
             elif name in ("pushd", "popd"):
-                moved, cwd = True, None
+                self.moved, cwd = True, UNKNOWN
             elif name == "tee":
                 self.tee(args, cwd, vars_)
             elif name in SHELLS:
@@ -441,7 +452,6 @@ class Writes:
                     self.read(script, cwd, dict(vars_), depth + 1)
             if words and "$_" in self.raw:  # the last word before (`mkdir -p d && cd $_`)
                 vars_["_"] = self.resolve(words[-1], cwd, vars_, new_ok=False, pattern=True)
-        return moved
 
     def head(self, words):
         """(command name, its args), through wrappers and their options."""
@@ -472,14 +482,23 @@ class Writes:
 
     @staticmethod
     def script(args):
-        """The script word of `bash -c script` (also `-lc`, `-e -c`), or None."""
-        for k, a in enumerate(args):
-            if a.startswith("-") and not a.startswith("--") and "c" in a[1:]:
-                rest = [w for w in args[k + 1:] if not w.startswith("-")]
-                return rest[0] if rest else None
-            if not a.startswith(("-", "+")):
-                return None
-        return None
+        """The script word of `bash -c script` (also `-lc`, `-e -c`, `-o pipefail -c`): the
+        first word after the options when one of them holds c; None otherwise."""
+        c, i = False, 0
+        while i < len(args):
+            a = args[i]
+            if a == "--":
+                i += 1
+                break
+            if a in SHELL_ARG_OPTS:
+                i += 2
+                continue
+            if a.startswith(("-", "+")) and len(a) > 1:
+                c = c or (a[0] == "-" and not a.startswith("--") and "c" in a[1:])
+                i += 1
+                continue
+            break
+        return args[i] if c and i < len(args) else None
 
     def value(self, name, value, cwd, vars_):
         """What a variable set to value holds: a path (with WILD for each unknown part past its
@@ -507,8 +526,8 @@ class Writes:
         """The absolute path a target word names, TEMP, NEW or UNKNOWN. cwd may be TEMP or
         UNKNOWN too, after a cd this can't follow into a path. A relative word is TEMP in a temp
         cwd whatever its variables hold. A word with an unknown part (a variable, a
-        substitution, a glob) only in its last component is NEW when no existing file in its dir
-        matches it (unseen), else UNKNOWN; anywhere else, or without new_ok, UNKNOWN. With pattern
+        substitution, a glob) after its start is judged by unseen(), each unknown part a `*`;
+        one that starts with an unknown part, or any without new_ok, is UNKNOWN. With pattern
         (a variable's value), such a path comes back as it is, WILD and all."""
         if len(word) > PATH_MAX or "\n" in word:
             return UNKNOWN  # no path: a script or text passed as a word
@@ -688,7 +707,7 @@ def bash(event):
     for k, rule, what in denies:
         if rule == "bash-read-proof":
             word, real, size = what
-            word = word if plain(word) else f"{word} ({real})"
+            word = word if word == real else f"{word} ({real})"
             parts.append(f"{word} exists ({size} bytes) and this session has not read it "
                          f"{MARK.format(k)}")
             notes.append(f"deny {rule} {who} size={size} path={real}")
