@@ -38,6 +38,22 @@ def host_flock():
     return shutil.which("flock")
 
 
+def _can_bind_localhost():
+    """Whether a TCP socket binds 127.0.0.1 here: Claude Code's macOS sandbox refuses it (its
+    local binding is off), so a case that serves on localhost skips there and runs outside."""
+    import socket
+    try:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+    except PermissionError:
+        return False
+    return True
+
+
+LOCAL_BIND = _can_bind_localhost()
+NO_BIND = "this sandbox refuses binding 127.0.0.1 (local binding off); runs outside it"
+
+
 def _system_python_too_old():
     """Whether the python3 that PATH=/usr/bin:/bin finds lacks tomllib (3.11+): Apple's 3.9."""
     py = shutil.which("python3", path="/usr/bin:/bin")
