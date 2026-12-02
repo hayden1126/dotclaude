@@ -240,6 +240,15 @@ class Rules(unittest.TestCase):
                 self.forget()
                 self.assertIsNone(self.decide(last))
 
+    def test_a_wait_line_the_reply_only_quotes_does_not_end_it_free(self):
+        self.entries(notice(), say())
+        for last in ("The line is:\n```\nWaiting on the lead: the go.\n```",
+                     "> Waiting on lane x: its release.",
+                     "`Waiting on the lead:` is the line lanes end with."):
+            with self.subTest(last=last):
+                self.forget()
+                self.assertBlocks(self.decide(last))
+
     def test_the_reason_teaches_the_wait_line(self):
         self.entries(notice(), say())
         self.assertIn("`Waiting on <who>: <what>`", self.assertBlocks(self.decide()))
@@ -432,16 +441,63 @@ class Rules(unittest.TestCase):
                 self.assertEqual(sc.hayden_waits(text), items)
         self.assertEqual(len(sc.hayden_waits("Waiting on you:\n" + "- x\n" * 50)), sc.ITEMS_MAX)
 
+    def test_a_quoted_wait_heading_is_no_wait(self):
+        # A head in a fenced block, a blockquote or a code span quotes the convention
+        # (glyph-wait's review, 2026-12-01).
+        for text in ("```\nWaiting on you: approve.\n```",
+                     "~~~\n**Waiting on you:**\n- approve\n~~~",
+                     "> Waiting on you: approve.",
+                     "   > **Waiting on you:** approve",
+                     "`Waiting on you:` is the line lanes end with.",
+                     "``Waiting on you:`` is the line lanes end with.",
+                     "Waiting on the lead: x.\n\n`Waiting on you` lists now paint green: reload."):
+            with self.subTest(text=text):
+                self.assertEqual(sc.hayden_waits(text), [])
+                self.assertFalse(lanelib.waits_on_hayden(text))
+        # A real list beside a quoted one, a fenced item under a real heading, and prose asks
+        # with no colon after the head (seen in transcripts) still count.
+        cases = {
+            "```\nWaiting on you: example\n```\n\n**Waiting on you:**\n- approve": ["approve"],
+            "**Waiting on you:**\n```\n! git restore x\n```": ["! git restore x"],
+            "Waiting on Hayden to upload the files.": ["to upload the files."],
+            "Waiting on Hayden (also in Asks): the merge.": ["also in Asks): the merge."],
+            "**Waiting on you:** list the files to keep.": ["list the files to keep."],
+            "Waiting on you: lists A and B.": ["lists A and B."],
+            # Fences that don't balance quote nothing: a stray opener can't hide the list after
+            # it, nor pair with a later block's fence to hide it (review round 1).
+            "Run:\n```\nmake\n\nWaiting on you:\n- approve": ["approve"],
+            "Run:\n```\nmake\n\n**Waiting on you:**\n- approve\n\nThen:\n```\nlane done\n```":
+                ["approve"],
+            # Which fence is stray can't be told, so a quoted head counts then too.
+            "```\nWaiting on you: example\n```\n```\nmake": ["example"],
+            # A fence line with an info string inside an open block means an earlier opener
+            # was stray, so the fences quote nothing (review round 2).
+            "Run:\n```\nmake\n\n**Waiting on you:**\n- approve\n\nThen:\n```bash\nlane done\n```":
+                ["approve"],
+            # A "list" word belongs to the heading (review rounds 1-3). Unquoted prose about
+            # the line reads as one, as on main: Hayden dropped the "list" rule, which kept
+            # hiding real headings.
+            "**Waiting on you list:**\n- approve the push": ["approve the push"],
+            "## Waiting on you list\n- approve the push": ["approve the push"],
+            "**Waiting on you list.**\n- approve the push": ["approve the push"],
+            "**Waiting on you list:** approve the push": ["approve the push"],
+            "Waiting on you lists now paint green.": ["lists now paint green."],
+        }
+        for text, items in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(sc.hayden_waits(text), items)
+                self.assertTrue(lanelib.waits_on_hayden(text))
+
     def test_the_wait_heading_is_lane_dones(self):
         # One heading for both readers: `lane asks` and `stalled` read this hook's record, and
-        # lane done's turn gate reads lanelib.HAYDEN_WAIT. They must never disagree on a line.
+        # lane done's turn gate reads lanelib.waits_on_hayden. They must never disagree on a line.
         for line in ("Waiting on you:", "**Waiting on you:** approve", "  - **Waiting on you:** x",
                      "## Waiting on Hayden", "_waiting on HAYDEN_", "Waiting on you",
                      "Waiting on youth sports", "Waiting on the lead: lane done",
                      "Waiting for you", "Nothing is waiting on you now.", "Waiting on yours"):
             with self.subTest(line=line):
                 self.assertEqual(bool(sc.hayden_waits(line + "\n- x")),
-                                 bool(lanelib.HAYDEN_WAIT.search(line)))
+                                 lanelib.waits_on_hayden(line))
         self.assertTrue(sc.wait_heading().pattern.startswith(lanelib.HAYDEN_WAIT_HEAD))
         # A heading in underscore italics is a heading: `\b` between "u" and "_" never matched.
         for line in ("_Waiting on you_", "__Waiting on Hayden__: merge", "_waiting on you:_"):
@@ -454,7 +510,7 @@ class Rules(unittest.TestCase):
         for sep in ("\r", "\x0b", "\x0c", "\x1c", "\x85", " "):
             with self.subTest(sep=repr(sep)):
                 text = "Done." + sep + "Waiting on you: x"
-                self.assertEqual(bool(sc.hayden_waits(text)), bool(lanelib.HAYDEN_WAIT.search(text)))
+                self.assertEqual(bool(sc.hayden_waits(text)), lanelib.waits_on_hayden(text))
 
     # ---- the reason ----
     def test_the_reason_names_the_soft_tier_once_past_it(self):

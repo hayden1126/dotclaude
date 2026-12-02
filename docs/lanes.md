@@ -343,8 +343,15 @@ Why it works this way:
   a lane can write its record and end the same turn on a plain-text question, with no input
   after the write and no dialog open. Any such reply counts, not only the last (a Stop hook's
   block can draw one more line that drops the list while his question stays open). The line is
-  the Waiting on you list CLAUDE.md asks for, read after any markup (`lanelib.HAYDEN_WAIT`:
-  `^[\W_]*waiting on (you|hayden)(?![^\W_])`, which `_Waiting on you_` matches too), so a lane's `Waiting on the lead:` passes. **One
+  the Waiting on you list CLAUDE.md asks for, read after any markup (`lanelib.waits_on_hayden`:
+  `^[\W_]*waiting on (you|hayden)(?![^\W_])`, which `_Waiting on you_` matches too), so a lane's `Waiting on the lead:` passes.
+  A head the reply only quotes doesn't count: in a fenced block, a blockquote or a code span
+  (`lanelib.unquote_heads`; when the fences aren't sound, none quotes anything: the text ends
+  inside one, or a fence line with an info string falls inside a block, so an earlier opener
+  was stray and a wrong pairing would hide a real list). No colon is required after the head,
+  since replies ask in prose too ("Waiting on Hayden to upload the files."), so unquoted prose
+  about the line ("Waiting on you lists now paint green.") counts: a rule for that hid a real
+  heading in each of three review rounds, and Hayden dropped it (2026-12-01). The stop-check hook's own pass (rule 4) skips a quoted wait line the same way. **One
   reference point** (Hayden's pick, 2026-11-16): inputs and waiting replies are both weighed
   against the record's last write, nothing else. Two earlier rules opened a major gap each.
   Clearing a wait by any later input let the lead's own "lane done refused" message clear the
@@ -793,8 +800,8 @@ sessions only:
 
 - **The stop-check hook** (`hooks/stop_check.py`, on Stop) blocks a turn's end once when it ends
   with nothing to wait on, in a session launched in a lane (the transcript's first cwd: a
-  Bash `cd` into a lane doesn't make the lead one). A stop passes on a line opening "Waiting on" or "Waiting for" (a
-  Waiting on you list, or `Waiting on <who>: <what>`), a waited-on background task (subagent,
+  Bash `cd` into a lane doesn't make the lead one). A stop passes on a line opening "Waiting on" or "Waiting for" that the reply doesn't only
+  quote (a Waiting on you list, or `Waiting on <who>: <what>`), a waited-on background task (subagent,
   shell, workflow, cloud session, teammate), a message to the lead or a lane (`uds:`), a pass,
   plan mode, or a turn Hayden's own typed prompt started without approving a plan in it (he
   reads that reply first; the prompts pass-respawn and `lane open` type don't count as his).
@@ -806,8 +813,8 @@ sessions only:
   and dropped (Hayden's pick, 2026-11-17): three review rounds each found a new case its
   wording got wrong, two of them a wait line where `merged #N` was still owed, which deadlocks
   against the lead and hides from `stalled`, where the refusal is loud. Its Waiting on you heading is built on
-  `lanelib.HAYDEN_WAIT_HEAD` and read on `\n`-split lines, as the turn gate's `^` reads them,
-  so the two never disagree on a line. At every lane Stop, a continued
+  `lanelib.HAYDEN_WAIT_HEAD` and read on `\n`-split lines through `lanelib.unquote_heads`, as
+  the turn gate reads them, so the two never disagree on a line. At every lane Stop, a continued
   one too, it writes `stop-check/<session>.json` in the state dir: its verdict (`why`, before
   block-once), the last reply's Waiting on you items and the prompt it last blocked. The next
   two parts read only that record, so the hook, the flag and the list never disagree on what a

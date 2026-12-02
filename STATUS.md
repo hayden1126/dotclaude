@@ -129,9 +129,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     without an ask once the gates pass, `gh api graphql` reads allowed with mutations asking,
     and a fail-closed hook denying gh PR or issue text that matches the private denylists;
     trial at 9caaecf green, smoke 4/4), installed from main, lane closed. Next in merge order:
-    plan-wait (opened
-    2026-12-01 on another repo's lead's request, Hayden's pick there: a Keep-open lane plans its
-    next item while its PR waits on the merge), then wait-glyph (opened 2026-12-01 on Hayden's
+    wait-glyph (plan-wait merged 2026-12-02 as #201, merge 07087b4: a Keep-open lane plans its
+    next item in `.lane-next/` while its PR waits on the merge; trial at ea0c3a8 green over 11
+    dirs, the two later message-only fixes covered by test_next; installed from main, lane
+    closed). Wait-glyph was opened 2026-12-01 on Hayden's
     report: false green glyphs on replies waiting on the lead or a reviewer; PR #198 ready,
     parked; it installed from its branch out of turn at 21:07 local for its live check, and the
     lead's reinstall from main released that hold 2026-12-01), then compact-check
@@ -454,9 +455,22 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     test envs (~122, with claude_restore's new refusal), install_state `preexec_fn` (57),
     chrome-bg `sigtimedwait` (41, WSL-only), paste-inbox under the system python 3.9 (~25).
     #200's own: `macos_path` 2 of 7 (an expected PATH missing the Mac's entries; a stripped PATH
-    loses mkdir). test_procmac needs a 127.0.0.1 bind the Mac's sandbox refuses (35 OK
+    loses mkdir). Per module (failures plus errors, same at 3bb8fe0 unless noted):
+    excluded_guard 320, paste_inbox 90, chrome_bg 71, claude_restore 60 (53 before #200),
+    install_state 57, session_registry 53, tmux_hooks 28, npx_shim 10, install_helpers 8 (10
+    before), practices_check 5, setup_link 2, macos_path 2 (new), claude_mute 1 (2 before),
+    pass_last, copy_mode and cache_unlink 1 each. test_procmac needs a 127.0.0.1 bind the Mac's sandbox refuses (35 OK
     sandbox-off). Not run there yet: tests/lanes, tests/delegation, tests/pass. This is the "eight
-    test dirs never run on the Mac" request; not picked yet, Hayden's call to open a lane.
+    test dirs never run on the Mac" request. **Picked 2026-12-02 (Hayden, in the Mac window,
+    then the route in the lead's dialog):** lane `mac-tests` opens now on the Mac as the one
+    exception to "no dotclaude lanes on the Mac before the two-machine build", tracked by hand
+    like vulcan's Mac pilot; the Mac session opens it from the lead's brief. Goal: a usable Mac
+    gate before the two-machine lanes land. Merge order: after compact-check. At its merge turn
+    a PC lane takes its pushed branch (`--reuse-branch`) for the Linux trial and the merge.
+    Made 2026-12-02 on the Mac from origin/main 07087b4 (Mac init: root ~/dotclaude-lanes,
+    cap 1, locks install,suite, map `suite=quiet:shared` onto the Mac's quiet,light machine
+    locks); opened by Hayden there. Its stray detached worktree `~/dotclaude-macos-port`
+    (ece6541, in main) was removed by Hayden 2026-12-02.
     Also from that session, for the two-machine build lane: (a) from the Mac, SendMessage to
     the PC's Remote Control sessions fails "not reachable" under refs and labels alike; only a
     reply to the PC lead's `bridge:` address gets through, and `lane addr --repo ~/dotclaude
@@ -921,13 +935,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **2026-12-02:** #197 (gh-asks) merged, chain done: DA15 pre-check clean, `lane sync-main
-    197`, reinstalled from main (only gh-asks' install denies left settings.json), lane closed.
-    Plan-wait opened at its merge turn (window main:17, plan mode, so Hayden approves its plan
-    first); it merges origin/main 693fb65, carries the lead's notes, then asks the lead for a
-    heavy-run slot for its trial. Parked after it, in merge order: wait-glyph #198, compact-check
-    #199; then practices, the `--admin` and overwrite-check lanes, demo-av. stop-check reopens
-    2026-12-06.
+  - **2026-12-02:** #197 (gh-asks) and #201 (plan-wait) merged, both chains done (DA15
+    pre-check clean, `lane sync-main`, reinstalled from main, lanes closed). Wait-glyph opened
+    at its merge turn (window main:18, plan mode, so Hayden approves its plan first); it merges
+    origin/main 07087b4 (README conflict expected), carries the lead's notes, then asks the lead
+    for a heavy-run slot. Before giving one, check `lane ls` for another repo's timing run under
+    machine `quiet` shared: a trial beside it skews its numbers (seen 04:50Z). After it:
+    compact-check #199 (parked); mocks-picks (opened 2026-12-02 on Hayden's "I want the mocks
+    skill change": a mock's picks survive a reload and a republish, localStorage keyed per mock,
+    after a probe that a published page has it; window main:18); mac-tests (on the Mac, opened
+    by Hayden there 2026-12-02); then practices, the `--admin` and overwrite-check lanes,
+    demo-av. stop-check reopens 2026-12-06.
   - **Heavy runs:** all three repos share the machine locks since 22:39Z 2026-12-01. dotclaude
     heavies still go one at a time on the lead's "slot: go", and the lead checks `lane ls` for
     other repos' waiting heavies first. Another repo's lead plans a quiet-last reorder of the
