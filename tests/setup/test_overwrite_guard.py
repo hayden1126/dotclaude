@@ -557,18 +557,38 @@ class BashGuard(Fixture):
         os.makedirs(os.path.join(self.proj, "sub"))
         top = os.path.join(self.proj, "notes.md")
         self.write(top, "z")
-        # The write runs whether or not the cd did: unknown cwd.
-        for command in ("[ -d nope ] && cd sub; echo y > notes.md", "true || cd sub; echo y > notes.md",
+        # The write may run in the dir before the cd: judged there too, so the unread top-level
+        # notes.md is denied by name.
+        for command in ("[ -d nope ] && cd sub; echo y > notes.md",
+                        "true || cd sub; echo y > notes.md",
                         "if false; then cd sub; fi; echo y > notes.md",
-                        "while false; do cd sub; done; echo y > notes.md",
                         "cd sub | cat; echo y > notes.md", "false || cd sub && echo y > notes.md",
+                        # round 7: each branch starts where the compound did
+                        "if [ -d sub ]; then cd sub; else echo y > notes.md; fi",
+                        "if cd sub; then :; else echo y > notes.md; fi",
+                        "case $x in a) cd sub;; *) echo y > notes.md;; esac",
+                        "for f in a; do if [ -d sub ]; then cd sub; fi; echo y > notes.md; done",
+                        # a line break after && keeps the list; a background list is a subshell
+                        "[ -d sub ] &&\ncd sub\necho y > notes.md",
+                        "false ||\ncd sub\necho y > notes.md",
+                        "cd sub && sleep 1 & echo y > notes.md"):
+            with self.subTest(command=command):
+                self.assertIn(top, self.denied(command))
+        # Where it goes can't be told: denied once as unresolved.
+        for command in ("while false; do cd sub; done; echo y > notes.md",
                         "cd sub; cd ..; OLDPWD=.; cd -; echo y > notes.md",
                         "cd sub; cd ..; export OLDPWD=.; cd -; echo y > notes.md"):
             with self.subTest(command=command):
                 self.denied(command, "bash-unresolved")
-        # Sure to have run: judged in its dir.
-        self.write(os.path.join(self.proj, "sub", "notes.md"), "z")
+        # A new file in every dir the shell may be in: nothing to empty.
+        for command in ("mkdir -p sub && cd sub; echo y > cmake.log",
+                        "if [ -d sub ]; then cd sub; fi; echo y > other.md"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_bash(command))
+        # Sure to have run: judged in its dir alone.
         sub = os.path.join(self.proj, "sub", "notes.md")
+        self.write(sub, "z")
+        os.remove(top)
         for command in ("cd sub && echo y > notes.md", "cd sub || exit 1; echo y > notes.md",
                         "test -d sub && cd sub && echo y > notes.md",
                         "if true; then cd sub; echo y > notes.md; fi"):

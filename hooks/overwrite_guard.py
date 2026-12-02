@@ -46,9 +46,10 @@ rule: the new size can't be known.
   command holds no cd, pushd or popd. `cd -` goes back to the cwd before (unknown at first, and
   after a chdir, pushd, popd or dir-stack cd, whose outcome can't be seen). A cd is read as if it
   succeeded: `cd missing; echo x > f` writes f in the cwd before it, unseen (known limit), and
-  CDPATH is not followed. A cd that may not run (after && in its and-or list, after ||, in a
-  pipeline, or inside an if, loop or case) leaves the cwd unknown once it may have been skipped;
-  so does setting OLDPWD for a later `cd -`. A variable set in the command is its value
+  CDPATH is not followed. The cwd is a set of the dirs the shell may be in, and a target is
+  judged in each: a cd that may be skipped (after && or || in its list, in a pipeline, in a
+  branch of an if or case, in a loop) leaves both its dir and the one before (Writes.stream says
+  how), a background list's cd stays in its subshell, and setting OLDPWD makes `cd -` unknown. A variable set in the command is its value
   ($HOME, $PWD and `$_` too; `${NAME:-word}` reads as $NAME), a `for` variable over plain words
   each of them, and a relative target in a temp cwd is temp whatever it holds. A path with an
   unknown part (a variable this can't follow, a substitution, a glob) is judged by globbing it,
@@ -264,8 +265,14 @@ WRAPPERS = {"sudo", "doas", "env", "command", "builtin", "nohup", "time", "stdbu
             "ionice", "timeout", "exec", "noglob", "chronic"}
 SHELLS = {"bash", "sh", "zsh"}
 PIPE_OPS = {"|", "|&"}
-OPENERS = {"if", "while", "until", "for", "case", "select"}  # a compound command's first word
+OPENERS = {"if": "if", "case": "case", "while": "loop", "until": "loop", "for": "loop",
+           "select": "loop"}  # a compound command's first word, and its kind
 CLOSERS = {"fi", "done", "esac"}
+CHAIN_OPS = {"&&", "||"}
+BACKGROUND = {"&", "&|", "&!"}
+CASE_ARM_ENDS = {";;", ";&", ";|", ";;&"}
+CWD_MAX = 8  # possible cwds kept; more is unknown
+NOWHERE, ANYWHERE = frozenset(), frozenset([None])  # no cwd yet; the unknown one (UNKNOWN)
 DECLARES = {"export", "declare", "typeset", "local", "readonly", "unset"}
 STACK_ENTRY = re.compile(r"[-+][0-9]+")
 SHELL_ARG_OPTS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}  # each takes the next word
@@ -375,7 +382,7 @@ class Writes:
 
     def __init__(self, command, cwd, env, lexer):
         self.raw, self.env, self.lexer, self.out = command, env, lexer, []
-        self.read(command, cwd, {}, 0)
+        self.read(command, frozenset([cwd]), {}, 0)
 
     def read(self, command, cwd, vars_, depth):
         Lexer, Op, redirects, _ = self.lexer
@@ -393,18 +400,25 @@ class Writes:
         moved = re.search(r"(^|[^\w-])(cd|chdir|pushd|popd)\b", command)
         for sub in lex.subs:
             if id(sub) not in seen:
-                self.stream(sub, UNKNOWN if moved else cwd, dict(vars_), depth)
+                self.stream(sub, ANYWHERE if moved else cwd, dict(vars_), depth)
 
     def stream(self, tokens, cwd, vars_, depth, bodies=None, children=None, seen=None):
-        """Walk one token stream piece by piece. With bodies, the b-th `(…)` marker's body is
-        read before its piece runs, from the cwd then, and its own bodies (children) likewise;
-        each body read so is added to seen. When the markers and bodies don't pair up (a
-        $(...) inside ${...} leaves no marker of its own), the bodies are read after the
-        stream, from its first cwd if no cd, pushd or popd ran in it, else from UNKNOWN."""
+        """Walk one token stream piece by piece. cwd is a frozenset of the dirs the shell may be
+        in (each a path, TEMP or UNKNOWN), and a target is judged in each. With bodies, the b-th
+        `(…)` marker's body is read before its piece runs, from the cwd then, and its own bodies
+        (children) likewise; each body read so is added to seen. When the markers and bodies
+        don't pair up (a $(...) inside ${...} leaves no marker of its own), the bodies are read
+        after the stream, from its first cwd if no cd ran in it, else from UNKNOWN.
+
+        A cd may not run, so where it might be skipped the cwd becomes both dirs: after && in
+        its and-or list it holds for the rest of the list, then the dir before it joins; after
+        || or in a pipeline both at once. Each branch of an if or case starts from the dir the
+        compound began in, and its close (fi, esac) joins every branch's end and that start (no
+        branch may run); a loop's done joins its start too, and UNKNOWN when a cd ran inside it
+        (iterations stack). A list sent to the background (&) runs in a subshell: the cwd after
+        it is the one before. A line break after && || or | continues the list."""
         _, Op, redirects, command_words = self.lexer
-        prev, words, redirs, i, n = UNKNOWN, [], [], 0, 0  # prev: the cwd `cd -` goes back to
-        start, moved = cwd, False
-        pieces = []
+        words, redirs, i, n, pieces = [], [], 0, 0, []
         while i < len(tokens):
             t = tokens[i]
             i += 1
@@ -423,26 +437,38 @@ class Writes:
         unpaired = []
         if bodies is not None and sum(p[2] for p in pieces) != len(bodies):
             unpaired, bodies = bodies, None
-        # A cd may not run: one after && or || in its and-or list, in a pipeline, or inside an
-        # if, loop or case. The cwd is the cd's dir only while it surely ran, and unknown after.
-        b, before, chain, chain_cd, nest, nest_cd = 0, None, [], False, 0, False
+        start, moved, prev = cwd, False, ANYWHERE  # prev: where `cd -` goes (OLDPWD)
+        b, before, chain, alt, at_list = 0, None, [], None, (cwd, prev)
+        stack = []  # one [kind, cwd at its start, branch ends, a cd ran inside] per compound
         for words, redirs, n, end in pieces:
-            if before in ("&&", "||"):
+            if not (words or redirs or n) and end == "\n" and before in CHAIN_OPS | PIPE_OPS:
+                continue  # `a &&⏎b`: the list goes on past the line break
+            if before in CHAIN_OPS:
                 chain.append(before)
             elif before not in PIPE_OPS:  # a new and-or list starts here
-                if chain_cd:
-                    prev = cwd = UNKNOWN
-                chain, chain_cd = [], False
+                if before in BACKGROUND:
+                    cwd, prev = at_list  # that list ran in a subshell
+                elif alt is not None:
+                    cwd, prev = joined(cwd, alt), ANYWHERE
+                chain, alt, at_list = [], None, (cwd, prev)
+                if before in CASE_ARM_ENDS and stack and stack[-1][0] == "case":
+                    stack[-1][2] |= cwd  # the next arm starts where the case did
+                    cwd = stack[-1][1]
             piped = before in PIPE_OPS or end in PIPE_OPS
             before = end
-            while words and words[0] in CLOSERS and nest:  # `fi`, `done`, `esac`
-                words, nest = words[1:], nest - 1
-                if not nest and nest_cd:
-                    prev, cwd, nest_cd = UNKNOWN, UNKNOWN, False
-            for w in words:
+            while words and words[0] in CLOSERS:  # `fi`, `done`, `esac`
+                words = words[1:]
+                if stack:
+                    kind, at, ends, loose = stack.pop()
+                    cwd = joined(cwd, ends, at, ANYWHERE if loose and kind == "loop" else NOWHERE)
+                    prev = ANYWHERE
+            for w in words:  # the compound words before the command
                 if w in OPENERS:
-                    nest += 1
-                elif w not in command_words:
+                    stack.append([OPENERS[w], cwd, NOWHERE, False])
+                elif w in ("else", "elif") and stack and stack[-1][0] == "if":
+                    stack[-1][2] |= cwd
+                    cwd = stack[-1][1]
+                if w not in command_words:
                     break
             for body in (bodies or [])[b:b + n]:
                 seen.add(id(body))
@@ -465,35 +491,25 @@ class Writes:
                 for w in words:
                     name, value = SET.fullmatch(w).groups()
                     vars_[name] = self.value(name, value, cwd, vars_)
-                    prev = UNKNOWN if name == "OLDPWD" else prev  # where `cd -` goes
+                    prev = ANYWHERE if name == "OLDPWD" else prev  # where `cd -` goes
                 continue
             while words and SET.fullmatch(words[0]):  # `A=1 cmd`: for cmd only
                 words = words[1:]
             name, args = self.head(words)
             if name in DECLARES and any(a.split("=")[0] == "OLDPWD" for a in args):
-                prev = UNKNOWN  # `export OLDPWD=x`, `unset OLDPWD`
-            if name == "cd" and (piped or (chain and "||" in chain)):
-                moved, prev, cwd = True, UNKNOWN, UNKNOWN  # may or may not have run
-            elif name == "cd":
+                prev = ANYWHERE  # `export OLDPWD=x`, `unset OLDPWD`
+            if name in ("cd", "pushd", "popd", "chdir"):
                 moved = True
-                chain_cd = chain_cd or bool(chain)  # after &&: sure only for the rest of the list
-                nest_cd = nest_cd or bool(nest)
-                dirs = [a for a in args if not a.startswith("-") or a == "-"
-                        or STACK_ENTRY.fullmatch(a)]
-                dest = dirs[0] if dirs else "~"
-                # zsh's `cd -2`, `cd +1` (a dir-stack entry) and `cd old new` (a substitution
-                # in the cwd): somewhere this can't follow.
-                if STACK_ENTRY.fullmatch(dest) or len(dirs) > 1:
-                    prev, cwd = UNKNOWN, UNKNOWN  # where it went, and whether OLDPWD moved
-                elif dest == "-":
-                    cwd, prev = prev, cwd
-                else:  # TEMP or UNKNOWN carry on to relative targets
-                    prev, cwd = cwd, self.resolve(dest, cwd, vars_, new_ok=False)
-            elif name in ("pushd", "popd", "chdir"):
-                # chdir is zsh's cd but no command in bash or sh (`bash -c 'chdir d'` stays put),
-                # and pushd or popd on an empty stack fails: the cwd and OLDPWD (where `cd -`
-                # goes) are both unknown after any of them.
-                moved, prev, cwd = True, UNKNOWN, UNKNOWN
+                if stack:
+                    stack[-1][3] = True
+                new, new_prev = self.cd(name, args, cwd, prev, vars_)
+                if piped or "||" in chain:  # it may or may not have run
+                    cwd, prev = joined(cwd, new), ANYWHERE
+                elif chain:  # after && alone: sure for the rest of this list
+                    alt = joined(alt or NOWHERE, cwd)
+                    cwd, prev = new, new_prev
+                else:
+                    cwd, prev = new, new_prev
             elif name == "tee":
                 self.tee(args, cwd, vars_)
             elif name in SHELLS:
@@ -503,11 +519,26 @@ class Writes:
                         raise ValueError("bash -c nested too deep")
                     self.read(script, cwd, dict(vars_), depth + 1)
             if words and "$_" in self.raw:  # the last word before (`mkdir -p d && cd $_`)
-                vars_["_"] = self.resolve(words[-1], cwd, vars_, new_ok=False, pattern=True)
+                vars_["_"] = self.value("_", words[-1], cwd, vars_)
         for body in unpaired:
             seen.add(id(body))
-            self.stream(body, UNKNOWN if moved else start, dict(vars_), depth,
+            self.stream(body, ANYWHERE if moved else start, dict(vars_), depth,
                         children.get(id(body)), children, seen)
+
+    def cd(self, name, args, cwd, prev, vars_):
+        """(the cwds after a cd, pushd, popd or chdir that runs, and OLDPWD's). chdir is zsh's cd
+        but no command in bash or sh (`bash -c 'chdir d'` stays put), pushd or popd on an empty
+        stack fails, and zsh's `cd -2`, `cd +1` (a dir-stack entry) and `cd old new` (a
+        substitution in the cwd) go where this can't follow: unknown, OLDPWD too."""
+        if name != "cd":
+            return ANYWHERE, ANYWHERE
+        dirs = [a for a in args if not a.startswith("-") or a == "-" or STACK_ENTRY.fullmatch(a)]
+        dest = dirs[0] if dirs else "~"
+        if STACK_ENTRY.fullmatch(dest) or len(dirs) > 1:
+            return ANYWHERE, ANYWHERE
+        if dest == "-":
+            return prev, cwd
+        return joined(frozenset(self.resolve(dest, c, vars_, new_ok=False) for c in cwd)), cwd
 
     def head(self, words):
         """(command name, its args), through wrappers and their options."""
@@ -557,18 +588,19 @@ class Writes:
             break
         return args[i] if c and i < len(args) else None
 
-    def value(self, name, value, cwd, vars_):
+    def value(self, name, value, cwds, vars_):
         """What a variable set to value holds: a path (with WILD for each unknown part past its
         start, `log=out/run-$(date +%s).log`), TEMP or UNKNOWN."""
         if re.search(r"(^|[\s;&|])" + re.escape(name) + r"=[\"']?\$\(\s*mktemp\b", self.raw):
             return TEMP
         if not value or value == "$(…)":
             return UNKNOWN
-        return self.resolve(value, cwd, vars_, new_ok=False, pattern=True)
+        found = {self.resolve(value, c, vars_, new_ok=False, pattern=True) for c in cwds}
+        return found.pop() if len(found) == 1 else UNKNOWN
 
-    def targets(self, word, cwd, vars_):
-        """What a target word may name: one resolve() answer, or one per value of each `for`
-        variable in it (up to LOOP_MAX combinations; more is UNKNOWN)."""
+    def targets(self, word, cwds, vars_):
+        """What a target word may name: one resolve() answer per dir in cwds, and per value of
+        each `for` variable in it (up to LOOP_MAX combinations; more is UNKNOWN)."""
         loops = [n for n in dict.fromkeys(VAR.findall(word))
                  if isinstance(vars_.get(n), tuple)]
         words = [word]
@@ -576,7 +608,7 @@ class Writes:
             words = [w.replace("$" + n, v) for w in words for v in vars_[n][1]]
             if len(words) > LOOP_MAX:
                 return [UNKNOWN]
-        found = [self.resolve(w, cwd, vars_) for w in words]
+        found = [self.resolve(w, c, vars_) for w in words for c in cwds]
         return [UNKNOWN] if UNKNOWN in found else list(dict.fromkeys(found))
 
     def resolve(self, word, cwd, vars_, new_ok=True, pattern=False):
@@ -641,6 +673,12 @@ class Writes:
             if k >= GLOB_MAX or file_size(match):
                 return UNKNOWN
         return NEW
+
+def joined(*sets):
+    """The union of sets of possible cwds, or ANYWHERE past CWD_MAX of them."""
+    out = frozenset().union(*sets)
+    return ANYWHERE if len(out) > CWD_MAX else out
+
 
 def plain(word):
     """Whether a word holds no expansion: no variable, substitution, backtick or glob."""
