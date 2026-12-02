@@ -45,7 +45,10 @@ rule: the new size can't be known.
   first cwd if no cd ran in it. A backtick or heredoc body starts at the event's cwd only when the
   command holds no cd, pushd or popd. `cd -` goes back to the cwd before (unknown at first, and
   after a chdir, pushd, popd or dir-stack cd, whose outcome can't be seen). A cd is read as if it
-  succeeded: `cd missing; echo x > f` writes f in the cwd before it, unseen (known limit). A variable set in the command is its value
+  succeeded: `cd missing; echo x > f` writes f in the cwd before it, unseen (known limit), and
+  CDPATH is not followed. A cd that may not run (after && in its and-or list, after ||, in a
+  pipeline, or inside an if, loop or case) leaves the cwd unknown once it may have been skipped;
+  so does setting OLDPWD for a later `cd -`. A variable set in the command is its value
   ($HOME, $PWD and `$_` too; `${NAME:-word}` reads as $NAME), a `for` variable over plain words
   each of them, and a relative target in a temp cwd is temp whatever it holds. A path with an
   unknown part (a variable this can't follow, a substitution, a glob) is judged by globbing it,
@@ -260,6 +263,10 @@ SET = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.S)
 WRAPPERS = {"sudo", "doas", "env", "command", "builtin", "nohup", "time", "stdbuf", "nice",
             "ionice", "timeout", "exec", "noglob", "chronic"}
 SHELLS = {"bash", "sh", "zsh"}
+PIPE_OPS = {"|", "|&"}
+OPENERS = {"if", "while", "until", "for", "case", "select"}  # a compound command's first word
+CLOSERS = {"fi", "done", "esac"}
+DECLARES = {"export", "declare", "typeset", "local", "readonly", "unset"}
 STACK_ENTRY = re.compile(r"[-+][0-9]+")
 SHELL_ARG_OPTS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}  # each takes the next word
 DEPTH = 3  # `bash -c` scripts nested this deep are read; deeper is unreadable
@@ -410,14 +417,33 @@ class Writes:
                     n += tokens[i].count("(…)")
                     i += 1
             else:
-                pieces.append((words, redirs, n))
+                pieces.append((words, redirs, n, t))  # t: the operator that ends the piece
                 words, redirs, n = [], [], 0
-        pieces.append((words, redirs, n))
+        pieces.append((words, redirs, n, None))
         unpaired = []
         if bodies is not None and sum(p[2] for p in pieces) != len(bodies):
             unpaired, bodies = bodies, None
-        b = 0
-        for words, redirs, n in pieces:
+        # A cd may not run: one after && or || in its and-or list, in a pipeline, or inside an
+        # if, loop or case. The cwd is the cd's dir only while it surely ran, and unknown after.
+        b, before, chain, chain_cd, nest, nest_cd = 0, None, [], False, 0, False
+        for words, redirs, n, end in pieces:
+            if before in ("&&", "||"):
+                chain.append(before)
+            elif before not in PIPE_OPS:  # a new and-or list starts here
+                if chain_cd:
+                    prev = cwd = UNKNOWN
+                chain, chain_cd = [], False
+            piped = before in PIPE_OPS or end in PIPE_OPS
+            before = end
+            while words and words[0] in CLOSERS and nest:  # `fi`, `done`, `esac`
+                words, nest = words[1:], nest - 1
+                if not nest and nest_cd:
+                    prev, cwd, nest_cd = UNKNOWN, UNKNOWN, False
+            for w in words:
+                if w in OPENERS:
+                    nest += 1
+                elif w not in command_words:
+                    break
             for body in (bodies or [])[b:b + n]:
                 seen.add(id(body))
                 self.stream(body, cwd, dict(vars_), depth, children.get(id(body)), children, seen)
@@ -439,12 +465,19 @@ class Writes:
                 for w in words:
                     name, value = SET.fullmatch(w).groups()
                     vars_[name] = self.value(name, value, cwd, vars_)
+                    prev = UNKNOWN if name == "OLDPWD" else prev  # where `cd -` goes
                 continue
             while words and SET.fullmatch(words[0]):  # `A=1 cmd`: for cmd only
                 words = words[1:]
             name, args = self.head(words)
-            if name == "cd":
+            if name in DECLARES and any(a.split("=")[0] == "OLDPWD" for a in args):
+                prev = UNKNOWN  # `export OLDPWD=x`, `unset OLDPWD`
+            if name == "cd" and (piped or (chain and "||" in chain)):
+                moved, prev, cwd = True, UNKNOWN, UNKNOWN  # may or may not have run
+            elif name == "cd":
                 moved = True
+                chain_cd = chain_cd or bool(chain)  # after &&: sure only for the rest of the list
+                nest_cd = nest_cd or bool(nest)
                 dirs = [a for a in args if not a.startswith("-") or a == "-"
                         or STACK_ENTRY.fullmatch(a)]
                 dest = dirs[0] if dirs else "~"

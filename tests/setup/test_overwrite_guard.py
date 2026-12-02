@@ -553,6 +553,28 @@ class BashGuard(Fixture):
         self.write(os.path.join(self.proj, "1.log"), "z")
         self.denied("echo x >&1\\.log")
 
+    def test_a_cd_that_may_not_run(self):
+        os.makedirs(os.path.join(self.proj, "sub"))
+        top = os.path.join(self.proj, "notes.md")
+        self.write(top, "z")
+        # The write runs whether or not the cd did: unknown cwd.
+        for command in ("[ -d nope ] && cd sub; echo y > notes.md", "true || cd sub; echo y > notes.md",
+                        "if false; then cd sub; fi; echo y > notes.md",
+                        "while false; do cd sub; done; echo y > notes.md",
+                        "cd sub | cat; echo y > notes.md", "false || cd sub && echo y > notes.md",
+                        "cd sub; cd ..; OLDPWD=.; cd -; echo y > notes.md",
+                        "cd sub; cd ..; export OLDPWD=.; cd -; echo y > notes.md"):
+            with self.subTest(command=command):
+                self.denied(command, "bash-unresolved")
+        # Sure to have run: judged in its dir.
+        self.write(os.path.join(self.proj, "sub", "notes.md"), "z")
+        sub = os.path.join(self.proj, "sub", "notes.md")
+        for command in ("cd sub && echo y > notes.md", "cd sub || exit 1; echo y > notes.md",
+                        "test -d sub && cd sub && echo y > notes.md",
+                        "if true; then cd sub; echo y > notes.md; fi"):
+            with self.subTest(command=command):
+                self.assertIn(sub, self.denied(command))
+
     def test_a_long_script_word_is_judged_fast(self):
         # A 50 KB `python3 -c` script as a command's last word once went to realpath() as a
         # path, component by component, when `$_` was resolved: minutes per call.
