@@ -880,6 +880,9 @@ cat <<'EOF'
      claude and the other excluded heads are refused. Setup ends with its
      scan (hooks/excluded_guard.py --scan): rerun it after adding a PATH dir
      or cloning a repo with in-repo git hooks.
+     The gh publish check (hooks/gh-publish-check.sh) needs python3 and
+     timeout (gtimeout on macOS), and FAILS CLOSED for gh pr, issue and api
+     calls.
      The lane hooks (hooks/lane-identity.sh, hooks/lane-guard.sh) need
      python3 >= 3.11 (tomllib) and fail open; see docs/lanes.md.
 

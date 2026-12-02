@@ -164,12 +164,33 @@ restore or shelf Open keeps a session's pick: docs/lanes.md, "Model and effort".
 The baseline's `permissions` deny destructive git and ask before anything that can reach `main`,
 in auto mode too. Denied: force-push, `reset --hard`, `reset --merge` and `git clean -f`, plain or
 through `git -C`, plus a `bash -c` whose text has `git push` then `--force`, or `git reset` then
-`--hard`. Asked: a push whose text has `main`, `HEAD`, `@`, `--all` or `--mirror`, one that names
+`--hard`. One force form runs:
+`git push origin <b>:refs/heads/<b> --force-with-lease=refs/heads/<b>:<sha>`, the remote ref
+spelled out in full so git looks up no short name, and a lease pinned to that ref (not `main`)
+and a sha, with the flag after the refspec (Hayden, 2026-12-01; a lane pushes a rebased branch
+this way, on his chat approval). The deny rules match `-f`, a plain
+`--force` and a bare `--force-with-lease`; `hooks/excluded_guard.py` refuses every other force
+spelling: a short refspec (`feat`, `heads/master`, a tag), a lease on another ref, a lease with no commit or a commit
+that isn't hex (`--force-with-lease=feat`, `=feat:HEAD~3`), git's prefix spellings such as
+`--force-w`, a short bundle after the branch (`-uf`), a branch listed in
+`~/.config/dotclaude/protected-branches` (one name per line; the sandbox can't write it), and
+the remote's default branch when it isn't `main` or `master` (or when
+`refs/remotes/<remote>/HEAD` can't be read: `git remote set-head origin main` once per clone
+sets it). A sandboxed command can rewrite that `HEAD` file, so list any default other than
+`main` or `master`. With hooks switched off, those spellings pass; the deny rules above still
+hold. Asked: a push whose text has `main`, `master`, `HEAD`, `@`, `--all` or `--mirror`, one that names
 no branch (`git push`, `git push origin`), one starting with a flag (`git push -u ...`,
-`git push origin --no-verify`), a `+` force the deny rules miss, any `git -C <dir> push`, and
+`git push origin --no-verify`), a `+` force the deny rules miss, a delete flag after the branch
+(`git push origin feat --delete`, any prefix down to `--de`, or `-d`; Hayden, 2026-12-01), any
+`git -C <dir> push`, and
 merges (`gh pr merge`, `gh api ...merge`). Allowed without a prompt: `git push origin <branch>`
+(the pinned lease form above too)
 and the PR lifecycle short of a merge (`gh pr create`, `ready`, `edit`, `comment`, `close`,
-`reopen`); CLAUDE.md still has Claude ask in words first. The classifier once refused the
+`reopen`). CLAUDE.md has Claude ask in words before a push or a merge; an approved push also
+covers opening that branch's draft, and Claude marks the PR ready itself once its gates pass
+(Hayden, 2026-12-01). `gh api graphql` is allowed for reads; one whose text has `mutation` asks
+(a quote-split `"mut"'ation'` still asks, and Claude Code refuses an `$'\x..'` escape as
+unreadable, probed on 2.1.333). Other `gh api` calls aren't allowed, so they ask. The classifier once refused the
 handoff skill's own `gh pr ready` as an unrequested commit, so `test_settings.py` now checks
 that every `gh pr` or `gh run` step CLAUDE.md, a skill or an agent names has a rule. Also
 allowed, because the classifier once refused a CI watch with no reason given: the read-only
@@ -182,8 +203,8 @@ every part of a pipe needs its own rule. `git ... --output` writes a file, so it
 && git ...` still goes to the classifier, even with a `Bash(cd *)` rule: Claude Code sends `cd` plus
 `git` there whatever the rules say. `git -C <dir> status` and the other `-C` reads go there too,
 since a `git -C * log*` rule would also match a commit. A rule can't see the current branch, which
-is why every form that could land on `main` without naming it asks. Not checked (accepted): flags
-after the branch, remotes other than `origin`, and deleting a branch other than `main` with `origin
+is why every form that could land on `main` without naming it asks. Not checked (accepted): other flags
+after the branch (a short bundle with `d` after another letter, `-ud`, included), remotes other than `origin`, and deleting a branch other than `main` with `origin
 :branch` (no rule can match ` :` without a `:*`, which Claude Code reads as its legacy prefix form
 or warns about at every start). Everything else goes to auto mode's classifier: other wrappers (any
 other `bash -c`, such as one running `push -f`, and `bash -lc`, `sh -c`, `eval`), git global options
@@ -235,11 +256,16 @@ Asks cover what an excluded command could still be made to run or read:
   the install, config, auth or sessions; `plugin test` and `eval` (they run code from a chosen
   path). `claude ultrareview` is denied;
 - git's `--upload-pack`, `--receive-pack` and `--exec`, in every prefix git accepts;
-- `gh auth status -t`; `gh run download`, which writes where it's told; and the flags that read
-  a local file and send it to GitHub (`--body-file`, `-F`, `--field`, `--input`), since denyRead
-  doesn't bind an excluded command. A bundled short flag (`-dF`) gets past a glob, so it is left to
-  the classifier until a guard parses gh's arguments and checks each path. These asks match
-  anywhere in the command, so a `--body` whose text names one of these flags asks too;
+- `gh auth status -t`; `gh run download`, which writes where it's told; and the flags that
+  read a local file and send it to GitHub (`--input` and `--field` on any gh call, `-F` on
+  `gh api`), since denyRead doesn't
+  bind an excluded command. These asks match anywhere in the command, so a `-f` value whose text
+  names one of these flags asks too. For `gh pr` and `gh issue`, `hooks/gh-publish-check.sh`
+  parses gh's arguments instead (bundles like `-dF` too, which a glob misses) and refuses a file
+  it reads (`--body-file`, `--recover`, a `pr create -T` template) unless it is a regular file in
+  the project checkout or the sandbox's temp dir and off every denyRead path, so a draft's
+  `--body-file` asks nothing (Hayden, 2026-12-01). That check holds only while
+  hooks run: a project setting that turns hooks off removes it;
 - `lane init --setup` or `--root`, `lane done --abandon`, `codex-delegate --network` and
   `--no-scope` (these wrappers take no abbreviated flag), and the Windows shells.
 
@@ -316,7 +342,8 @@ sees it.
 | `hooks/lane-identity.sh` | SessionStart/Stop/SessionEnd hook: tells a lane session its identity and registers it, puts the heavy-run guard on PATH in a lane of a repo that opts in, prints one board line in a lanes repo's main checkout and relinks the lead record on a proven resume, /clear or /pass of the lead, mirrors a lane's record; a shim over `hooks/lane_identity.py`; fails open | symlink `~/.claude/hooks/lane-identity.sh` and `lane_identity.py` |
 | `hooks/lane-guard.sh` | PreToolUse(Edit/Write/MultiEdit) hook: denies writes to another lane's record or the lanes CLI's data, and relative identity in status files; a shim over `hooks/lane_guard.py`; fails open | symlink `~/.claude/hooks/lane-guard.sh` and `lane_guard.py` |
 | `hooks/delete-guard.sh` | PreToolUse(Bash) hook, sandbox-off commands only: denies a delete whose path uses a variable the command didn't set, a command substitution that would widen it if empty, or a top-level or home tree; a shim over `hooks/delete_guard.py`, which reads commands with `hooks/bash_words.py`; fails open | symlink `~/.claude/hooks/delete-guard.sh`, `delete_guard.py` and `bash_words.py` |
-| `hooks/excluded-guard.sh` | PreToolUse(Bash) hook, excluded commands only: refuses one whose cwd resolves to another repo or to a broken git dir git would look past, or sits below its repo top, whose git config, legacy remote files, local remote URLs, local repository words (a remote group's members too) or PATH a sandboxed session could write, a default remote (or `lane`'s own `origin`) the config doesn't define, a `url.<base>` rewrite base that isn't a network URL with a host, a fetch, pull or push with submodule recursion on, a `gh` flag before a `pr` or `issue` subcommand, git's dir location variables set, or a `claude` or `codex` call outside the project root; a shim over `hooks/excluded_guard.py`; fails closed for excluded heads | symlink `~/.claude/hooks/excluded-guard.sh` and `excluded_guard.py` |
+| `hooks/excluded-guard.sh` | PreToolUse(Bash) hook, excluded commands only: refuses one whose cwd resolves to another repo or to a broken git dir git would look past, or sits below its repo top, whose git config, legacy remote files, local remote URLs, local repository words (a remote group's members too) or PATH a sandboxed session could write, a default remote (or `lane`'s own `origin`) the config doesn't define, a `url.<base>` rewrite base that isn't a network URL with a host, a fetch, pull or push with submodule recursion on, a `gh` flag before a `pr` or `issue` subcommand, git's dir location variables set, a force push other than the one pinned lease form, or a `claude` or `codex` call outside the project root; a shim over `hooks/excluded_guard.py`; fails closed for excluded heads | symlink `~/.claude/hooks/excluded-guard.sh` and `excluded_guard.py` |
+| `hooks/gh-publish-check.sh` | PreToolUse(Bash) hook on publishing `gh pr`/`gh issue` calls and `gh api`: denies a file gh would read that isn't a regular file in the project or the sandbox's temp dir, off denyRead, and text matching the private denylists the fixed index `~/.config/dotclaude/gh-denylists` names; asks on a graphql mutation; a shim over `hooks/gh_publish_check.py`; fails closed | symlink `~/.claude/hooks/gh-publish-check.sh` and `gh_publish_check.py` |
 | `hooks/excluded-check.sh` | SessionStart hook: shows what the excluded-command guard would refuse from the session's project and PATH, with the Edit deny rule for each dir, once per change in those findings; runs `excluded_guard.py --session`; fails open | symlink `~/.claude/hooks/excluded-check.sh` |
 | `hooks/macos-check.sh` | SessionStart hook, macOS only: puts one line in context (hand a package install that hits the `.vscode` sandbox deny to the user's terminal, never retry it unsandboxed) and warns when the session's PATH lacks python3 3.12 or newer, bash 5 or newer, or `timeout`/`gtimeout`; prints nothing elsewhere; fails open | symlink `~/.claude/hooks/macos-check.sh` |
 | `hooks/memory-git.sh` | SessionStart/Stop hook: commits every project's auto-memory to a local-only git repo (`$XDG_STATE_HOME/dotclaude/memory.git`); never blocks | symlink `~/.claude/hooks/memory-git.sh` |
@@ -885,8 +912,28 @@ need nothing extra.
   submodule recursion on, a `gh` flag other than `-R`/`--repo` before a `pr` or `issue`
   subcommand (put flags after it), a call while `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY` or
   `GIT_ALTERNATE_OBJECT_DIRECTORIES` is set, a word the shell would rewrite (a git refspec may use git's revision
-  spellings zsh leaves alone), or a `claude` or `codex` call outside the project root. Fails closed for excluded heads; denies go to `$XDG_STATE_HOME/dotclaude/excluded-guard.log`.
+  spellings zsh leaves alone), a force push other than the one pinned lease form (above, rule
+  `push-force`), or a `claude` or `codex` call outside the project root. Fails closed for excluded heads; denies go to `$XDG_STATE_HOME/dotclaude/excluded-guard.log`.
   docs/delegation.md "The excluded-command guard" has the checks and what they don't cover.
+- **PreToolUse(`Bash`): `gh-publish-check.sh`** (in this repo), for a `gh pr` or `gh issue`
+  call that publishes text (create, edit, comment, review, merge, close, reopen) and any `gh api` call.
+  A file such a call reads (`--body-file`, `--recover`, `pr create -T`, api `--input` or
+  `-F key=@path`) passes only when its resolved path sits in the project checkout or the
+  sandbox's temp dir (`/tmp/claude-<uid>/`, which holds `$TMPDIR` and the scratchpad), off every
+  denyRead path, and is a regular file (Hayden, 2026-12-01: a body file elsewhere, such as private
+  notes in `~/scratch`, would publish unasked). Write the path out: one built from a variable
+  (`"$TMPDIR/b.md"`) is refused, since excluded commands run with another `$TMPDIR`. Stdin (`-`)
+  is refused: on 2.1.333 a redirect, heredoc, pipe, chain or substitution runs the whole line in
+  the sandbox, where gh has no credential, so only a line that is one plain gh call publishes
+  (probed 2026-12-01). It also denies any title,
+  body, comment, field or file text that matches a private denylist. The lists come from a fixed
+  index file under the passwd entry's home, `~/.config/dotclaude/gh-denylists`, one list path per
+  line, so this public repo names no list and no word. No index file: the word check is off and
+  the file check still runs. An index naming a list it can't read: every publishing call is
+  denied. A deny names the field, the list's line in the index and the entry's line, never the word or the list's path. On `gh api graphql` it asks
+  when the query holds a `mutation` or can't be read. The practices gate yields to it on a call
+  both would deny, so its once-only review message isn't lost. Fails closed: a missing, failing
+  or slow shim blocks every call the prefilter passes.
 - **SessionStart: `excluded-check.sh`** (in this repo). The same guard's view of the session's
   project and PATH, so a missing Edit deny rule shows when a session starts, not when a push gets
   refused. Shown on screen and in the model's context, once per change in its findings. Fails
@@ -1041,7 +1088,7 @@ and status single-writer:
   that server. A server that failed to bind a port another lane holds can't leave checks
   testing the other lane's. It runs only with the sandbox off; `--stop PORT` ends it
   (docs/lanes.md, "Ports and `lane serve`").
-- `lane trial --run "<suite>" ...`, before a lane asks for ready, merges origin/main and every
+- `lane trial --run "<suite>" ...`, before a lane marks its PR ready, merges origin/main and every
   other live lane's commits onto it in a scratch tree and runs each suite there under the
   `suite` lock (after any the config's `trial-locks` names, such as a repo's own quiet-machine
   lock). A failed suite reruns without the other lanes, so only the merge's own failures
