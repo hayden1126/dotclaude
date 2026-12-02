@@ -273,7 +273,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     the same as context_watch's count, or does Claude Code compact some sessions early; how many
     of the 306 had an autopass soft or hard notice first; then fix the tiers or the threshold.
     Hayden keeps auto-compact on at 600k as the net behind autopass (2026-12-01: he declined
-    Claude Code's new 400k default).
+    Claude Code's new 400k default; on the Mac too, 2026-12-02, per a Mac session).
   - **`lane sync-main` refuses on paths `git status` doesn't report** (capella-studio session
     af16c38c, 2026-11-08; not reproduced here). `lane sync-main 428` listed gitignored paths and
     empty dirs as untracked and stopped, so that lead used `git merge --ff-only origin/main`,
