@@ -417,7 +417,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
        branch). 3 and 4 need CLAUDE.md's push rule amended and the guards built; until they merge,
        pushes still ask. Other repos (Hayden, 2026-12-01, in the lead's dialog): the mechanism is
        `lane`'s, so every repo gets it; 3 and 4 are a per-repo opt-in, and dotclaude and two other
-       repos' lanes opt in.
+       repos' lanes opt in. In a public repo (Hayden's pick B, 2026-12-02, relayed by the Mac
+       session, not yet confirmed in the lead's window): lane branches push to the public origin
+       under that OK, and the lane-branch push guard runs the private denylists over the pushed
+       range's diff and commit messages, refusing on a hit. Weighed and not picked: A, a private
+       second repo for lane pushes (the Mac session's pick); C, no unasked pushes. Private repos
+       need no scan. Goes into the build lane's brief when it opens.
     Pilot first (Hayden, 2026-12-02): one light-only `mac-` lane of another repo on the Mac,
     run by that repo's lead and tracked by hand, after #200 installs there; its first item makes
     that repo's bundle-compare script portable to macOS.
