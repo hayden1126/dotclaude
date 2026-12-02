@@ -158,8 +158,10 @@ def lane_context(lane: dict, source: str, where: str, serving: str = "") -> str:
         "which change most turns.",
         "End a turn that leaves nothing running on what it waits for: a Waiting on you list for "
         "Hayden, or a line `Waiting on <who>: <what>` for a lane, the lead, a person or a job. A "
-        "lane pushed and only waiting its merge turn sends the lead `park me` instead. The "
-        "stop-check hook blocks a lane turn that ends with none of these once.",
+        "lane pushed and only waiting its merge turn sends the lead `park me` instead, unless "
+        "its Next names a next item (more PRs to come): then it plans that item now, in plan "
+        "mode, and never parks (the lanes skill, Lifecycle step 6). The stop-check hook blocks "
+        "a lane turn that ends with none of these once.",
     ]
     if source == "compact":
         lines.append("Context was just compacted: re-read your record before acting.")

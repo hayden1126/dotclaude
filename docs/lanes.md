@@ -197,12 +197,12 @@ it too. No doc said which window owns which ask.
 - A lane with more PRs to come starts its Next with `Keep open: <why>`, and `lane done` refuses
   it (a commented-out flag too), as it does a record with an unclosed `<!--`. `--abandon` closes
   it anyway and stays an ask rule (Hayden, 2026-10-14).
-- A merged lane with `Keep open:` runs the `pass` skill on the lead's "#N chain done: run /pass",
-  so it doesn't stop idle (Hayden, 2026-11-08). The message goes after the reinstall: CLAUDE.md
-  loads only at session start, so a pass straight after `merged #N` could start on the old
-  install, and a message landing during a pass's wait would drop the pass, so the lead's lines
-  to that lane go in one message and a dropped pass is run again. With no lead to answer, the
-  lane passes straight after telling Hayden.
+- A merged lane with `Keep open:` runs the `pass` skill itself, so it doesn't stop idle (Hayden,
+  2026-11-08; self-pass since 2026-12-01, "Using the merge wait"). CLAUDE.md loads only at
+  session start, so the lane passes only once `lane next wait-release` sees the merged files
+  installed: no link into the lane, and the main checkout the links read holding the merge. The lead's
+  "#N chain done: run /pass" it replaced was lost in another repo when that lead compacted, and
+  two lanes waited about 20 hours for it.
 - Lanes report their own state and asks, never the lead's messages.
 - Before an act whose effect leaves its worktree (an install from the lane, a cap slot), and
   with anything the lead must run, a lane messages the lead, never Hayden (Hayden, 2026-10-19).
@@ -425,8 +425,8 @@ merge that never needed the reinstall. So a stopped chain still sends step 6's m
 stalled, and arms a wake on the blocker ("The lead", step 7, in `skills/lanes/SKILL.md`). A stop at
 step 1 reports the merge as unproven, since a lane's `merged #N` can be wrong, and a DA15/DA16
 refusal tells no lane to merge until Hayden rules: the shared git dir is the thing in doubt. A merged
-`Keep open:` lane hears "hold your pass" from a chain stopped before the reinstall, and the pass line
-once it has run; after the reinstall, the pass line comes with the stall named.
+`Keep open:` lane passes itself once the reinstall releases its install hold ("Using the merge
+wait"), so a chain stopped before the reinstall holds that pass without a message.
 
 ## One lead per main checkout (lane two-sessions, 2026-10-14)
 
@@ -718,7 +718,8 @@ Finished lanes waited hours for their merge turn (5.4 h and 5.6 h on 2026-10-28)
 a cap slot, a Claude session and its dev servers. `lane park <id>` ends the lane's sessions and
 frees its cap slot, keeping its worktree, branch, record and claims. `lane open <id>` unparks
 it. A lane that only waits its turn sends the lead `park me`, and the lead parks it without
-asking Hayden, since `open` undoes it.
+asking Hayden, since `open` undoes it. A lane with a next item to plan never parks ("Using the
+merge wait").
 
 **Where the flag lives.** In the state dir, beside `done`'s proof:
 `<repo>-<hash>.parked/<id>.json`, holding the lane's id, created stamp, path and when it was
@@ -864,6 +865,96 @@ since a message reaches no session. The lane opens in plan mode, so it stops for
 before it merges. A parked lane flagged `main-touched` but not next stays parked until its turn
 (Hayden's pick, 2026-11-07): reopening it early would take the one over-cap slot another lane's
 turn may need.
+
+## Using the merge wait (lane plan-wait, 2026-12-01)
+
+A `Keep open:` lane that finished its PR sent `park me` and sat idle until its merge turn. Its next
+PR was planned only after the merge, the lead's "#N chain done: run /pass" and a fresh session, so
+Hayden's plan approval and the whole build sat on the critical path. In another repo two lanes
+waited about 20 hours on chain-done messages lost when the lead compacted. Hayden's picks
+(2026-12-01; the first two relayed from that repo's lead through lane gh-asks):
+
+1. Once its PR only waits its merge turn, a lane whose Next names a next item plans it in plan
+   mode at once, and Hayden approves during the wait.
+2. After approval it may also build the item during the wait, but only while the work changes no
+   file the queued PR changes; otherwise it stops until the merge.
+3. It builds in a second checkout inside the lane, never by switching the lane's folder.
+4. It passes itself after the merge: in dotclaude once its install hold is released, elsewhere
+   on the merge (plus the repo's deploy check where it deploys). The lead's chain-done message
+   is gone.
+5. The session-start line and stop-check's reason say so.
+
+Rejected: building the next branch in the lane's own folder during the wait (switch in place).
+`lane ls`, `lane trial`, the overlap and `main-touched` checks, `park` and `done` all read the
+branch the lane's folder has checked out (`lane_head`), and the install links point into that
+folder, so a switch would make the board, trials and the install describe the next item while the
+queued PR still waits. Also rejected: leaving it as it was.
+
+**Costs.** A planning or building lane keeps its cap slot: a park ends the session, and the
+approval marker must be dated within the session that passes (handoff-check's approval check), so
+the session that got the approval is the one that hands off and passes. A merge turn that comes
+before the approval merges as usual, with the plan ask still open.
+
+**The second checkout.** `lane next start <b>` builds `<lane>/.lane-next/` as `lane trial` builds
+its trees: `tree/` holds the files and `git/` its own HEAD and index, naming the shared common dir
+in a `commondir` file (gitrepository-layout(5)). A commit there moves `refs/heads/<b>` in the
+shared repo directly. A nested `git worktree add` can't run sandboxed, since the sandbox mounts
+`.git/worktrees` read-only apart from the session's own entry. The approved plan first used a
+shared clone (`git clone --shared`); a probe (2026-12-01) showed its branch had to be pushed back
+into the repo and the clone couldn't be removed sandboxed (the sandbox mounts a nested repo's
+`.git/config` and `.git/hooks` read-only). The trial's form needs neither: a probe committed there
+and removed it, all sandboxed, and the lane's `git status` and `git worktree list` stayed clean.
+Its own `.gitignore` of `*` hides it from the lane's status.
+
+**No GitHub in start.** Every `lane next` verb runs sandboxed, where gh can't run, so `start`
+can't ask which PRs used a name, as `lane new` does. Hayden's pick (2026-12-01): `start` refuses a
+HEAD that isn't pushed and a name that is already a local or origin branch, and the lane runs a
+bare `gh pr list --head <b> --state all` first. Rejected: a bare `lane next name` that writes a
+stamp in the state dir (a new sandbox-off command), and a bare `start` (it would check out
+sandbox-off from the shared git dir, which every lane can write: LR7's risk).
+
+**Losing nothing.** `lane done` refuses a lane while `.lane-next` stands, by its presence alone,
+with no git run on lane-written files outside the sandbox: its `.gitignore` hides it from the
+status `done` checks, so the worktree remove would delete it. `handoff-check` fails on a record
+that doesn't name `.lane-next` and its branch, so a fresh session knows to adopt it. It runs no git
+there: `lane park` and pass-respawn run it outside the sandbox, and git in that tree takes its
+config from a git dir the lane writes. Review found two ways in (a repointed `commondir`, a
+`config.worktree` hiding the extension that reads it), and since nothing loses work without the
+check (`done` refuses on presence, `adopt` and `drop` refuse uncommitted work, sandboxed), the
+status went rather than a third guard. `lane next drop` removes a clean one and keeps the
+branch. A removal (by `drop` or `adopt`) writes a `removing` mark into `.lane-next` before its
+first delete and takes it out last, and gives itself write on read-only dirs (a Go module cache
+is 0555). A removal cut short anyway (a kill, a file it can't delete) leaves the mark, or an
+empty dir: every other `lane next` verb, `lane done` and `handoff-check` then point to `lane next
+drop`, which finishes it with no clean check, since that check passed before the first delete
+(review round 5, Hayden's pick, 2026-12-01). A dir broken by hand, with no mark, still refuses.
+
+**The overlap rule.** `lane next check` intersects the queued PR's files (the three-dot diff from
+the base) with the next work's (committed, staged, changed and untracked, from the base it
+started at). A file in both means a review fix on the queued PR would conflict, so the lane
+commits what it has and stops building until the merge. After the merge, `lane next adopt`
+switches the lane to `<b>`, merges the base into it and removes `.lane-next`.
+
+**The self-pass.** `lane next wait-release` runs sandboxed (a probe read the install links
+there), as background Bash under its 2-hour cap. It polls until no installed link points into a
+lane, this one or another (`install-state.py`'s holders, which the board's `install: held by` line reads) and, where
+installed links read the main checkout, that checkout's HEAD holds the queued PR's merge and
+setup.sh has installed from it since. The last two came from review: a lane holding no install
+would otherwise pass before the lead's sync-main, or between it and the reinstall, onto old files
+(a new hook or skill unlinked, settings.json not merged). setup.sh makes every link anew, so the
+newest managed link's own mtime (`install-state.py`'s `installed_at`) dates the install (the
+newest: a leftover link setup.sh no longer makes keeps its old mtime for good); it must
+be no older than the first commit on the main checkout's first-parent line that holds the merge
+(the sync), since the lead commits its backlog line after the reinstall, and nothing may hold
+`install.lock` (mid-run, the newest link says nothing yet; a `lane done` checking the links holds
+it too). It looks before the link reads and again after them, since a run that takes the lock in
+between may have remade only some links when the mtime is read; free after the reads means that
+run has finished. The look is a shared, non-blocking flock, which works sandboxed. Limit: where
+`flock` is missing (macOS without Homebrew's, git-bash) setup.sh runs unlocked, so the look can't
+see a run there. A look that fails counts as not yet. With no lead, nobody runs the chain: after a second timeout, or when no lead answers,
+the lane tells Hayden and stops. "Holds the merge" means an ancestor, or a merge of the lane's HEAD into it that
+changes nothing (a squash or rebase merge); `lane next adopt` uses the same test, and takes
+`--merged` for a squash merge whose lines main has changed since.
 
 ## Bug reports from other repos (lane bug-route, 2026-10-18)
 
