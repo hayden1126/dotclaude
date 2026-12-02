@@ -87,6 +87,7 @@ MANAGED_SETTINGS = os.path.join(
 TMP_ROOT = f"/tmp/claude-{os.getuid()}"
 WRITE_ROOTS = None  # None: write_roots() computes them
 FILE_MAX = 1 << 20  # a file gh would post; GitHub caps a body at 65536 characters
+ATTACH_MAX = 10 << 20  # an --attach upload, scanned whole: GitHub's cap for an image
 LIST_MAX = 1 << 20  # the index, and each list
 CMD_MAX = 64 << 10  # practices_check.py's CMD_MAX: a longer command can outlast the 5 s kill
 SHOWN = 8  # problems listed in one deny
@@ -102,32 +103,37 @@ SUBST_REASON = ("a `$(...)` or backtick in a gh call's own words runs gh inside 
                 "no GitHub credential. Write the body to a file in the project or $TMPDIR and "
                 "pass its literal path")
 
-# The value-taking flags of each publishing form, {long: short or None}, as gh 2.89.0's `gh
-# help <form>` lists them (FLAGS and INHERITED FLAGS); every other flag is a boolean. The test
-# pins this to the installed gh. A bundle such as `-dF b.md` reads through it: d is a boolean,
-# so b.md is F's value.
-_PR_CREATE = {"--assignee": "-a", "--base": "-B", "--body": "-b", "--body-file": "-F",
-              "--head": "-H", "--label": "-l", "--milestone": "-m", "--project": "-p",
-              "--recover": None, "--reviewer": "-r", "--template": "-T", "--title": "-t",
-              "--repo": "-R"}
-_EDIT = {"--add-assignee": None, "--add-label": None, "--add-project": None, "--body": "-b",
-         "--body-file": "-F", "--milestone": "-m", "--remove-assignee": None,
+# The flags of each publishing form, as gh 2.106.0's `gh help <form>` lists them (FLAGS and
+# INHERITED FLAGS): VALUE_FLAGS the value-taking ones, BOOL_FLAGS the rest, each {long: short or
+# None}. A flag in neither is refused: gh's next flag may take a file it uploads. The test pins
+# both to the installed gh, each flag it lists in the right table (an older gh lists fewer). A
+# bundle such as `-dF b.md` reads through them: d is a boolean, so b.md is F's value.
+_PR_CREATE = {"--assignee": "-a", "--attach": None, "--base": "-B", "--body": "-b",
+              "--body-file": "-F", "--head": "-H", "--label": "-l", "--milestone": "-m",
+              "--project": "-p", "--recover": None, "--reviewer": "-r", "--template": "-T",
+              "--title": "-t", "--repo": "-R"}
+_EDIT = {"--add-assignee": None, "--add-label": None, "--add-project": None, "--attach": None,
+         "--body": "-b", "--body-file": "-F", "--milestone": "-m", "--remove-assignee": None,
          "--remove-label": None, "--remove-project": None, "--title": "-t", "--repo": "-R"}
-_COMMENT = {"--body": "-b", "--body-file": "-F", "--repo": "-R"}
+_COMMENT = {"--attach": None, "--body": "-b", "--body-file": "-F", "--repo": "-R"}
+_ISSUE_LINKS = {"--blocked-by": None, "--blocking": None, "--parent": None, "--type": None}
 VALUE_FLAGS = {
     ("pr", "create"): _PR_CREATE,
     ("pr", "edit"): dict(_EDIT, **{"--add-reviewer": None, "--base": "-B",
                                    "--remove-reviewer": None}),
     ("pr", "comment"): _COMMENT,
-    ("pr", "review"): _COMMENT,
+    ("pr", "review"): {"--body": "-b", "--body-file": "-F", "--repo": "-R"},
     ("pr", "merge"): {"--author-email": "-A", "--body": "-b", "--body-file": "-F",
                       "--match-head-commit": None, "--subject": "-t", "--repo": "-R"},
     ("pr", "close"): {"--comment": "-c", "--repo": "-R"},
     ("pr", "reopen"): {"--comment": "-c", "--repo": "-R"},
     ("issue", "reopen"): {"--comment": "-c", "--repo": "-R"},
-    ("issue", "create"): {k: v for k, v in _PR_CREATE.items()
-                          if k not in ("--base", "--head", "--reviewer")},
-    ("issue", "edit"): _EDIT,
+    ("issue", "create"): dict({k: v for k, v in _PR_CREATE.items()
+                               if k not in ("--base", "--head", "--reviewer")}, **_ISSUE_LINKS),
+    ("issue", "edit"): dict(_EDIT, **{"--add-blocked-by": None, "--add-blocking": None,
+                                      "--add-sub-issue": None, "--parent": None,
+                                      "--remove-blocked-by": None, "--remove-blocking": None,
+                                      "--remove-sub-issue": None, "--type": None}),
     ("issue", "comment"): _COMMENT,
     ("issue", "close"): {"--comment": "-c", "--duplicate-of": None, "--reason": "-r",
                          "--repo": "-R"},
@@ -135,11 +141,39 @@ VALUE_FLAGS = {
                "--input": None, "--jq": "-q", "--method": "-X", "--preview": "-p",
                "--raw-field": "-f", "--template": "-t"},
 }
+_HELP = {"--help": None}
+_COMMENT_BOOLS = {"--create-if-none": None, "--delete-last": None, "--edit-last": None,
+                  "--editor": "-e", "--web": "-w", "--yes": None, **_HELP}
+BOOL_FLAGS = {
+    ("pr", "create"): {"--draft": "-d", "--dry-run": None, "--editor": "-e", "--fill": "-f",
+                       "--fill-first": None, "--fill-verbose": None,
+                       "--no-maintainer-edit": None, "--web": "-w", **_HELP},
+    ("pr", "edit"): {"--remove-milestone": None, **_HELP},
+    ("pr", "comment"): _COMMENT_BOOLS,
+    ("pr", "review"): {"--approve": "-a", "--comment": "-c", "--request-changes": "-r",
+                       **_HELP},
+    ("pr", "merge"): {"--admin": None, "--auto": None, "--delete-branch": "-d",
+                      "--disable-auto": None, "--merge": "-m", "--rebase": "-r",
+                      "--squash": "-s", **_HELP},
+    ("pr", "close"): {"--delete-branch": "-d", **_HELP},
+    ("pr", "reopen"): _HELP,
+    ("issue", "reopen"): _HELP,
+    ("issue", "create"): {"--editor": "-e", "--web": "-w", **_HELP},
+    ("issue", "edit"): {"--remove-milestone": None, "--remove-parent": None,
+                        "--remove-type": None, **_HELP},
+    ("issue", "comment"): _COMMENT_BOOLS,
+    ("issue", "close"): _HELP,
+    ("api",): {"--allow-escape-sequences": None, "--include": "-i", "--paginate": None,
+               "--silent": None, "--slurp": None, "--verbose": None, **_HELP},
+}
 # The flags whose value is a file gh reads and posts (api's --field reads one only for @path).
 FILE_FLAGS = {form: {"--body-file"} & set(flags) for form, flags in VALUE_FLAGS.items()}
 FILE_FLAGS[("pr", "create")] = {"--body-file", "--template", "--recover"}
 FILE_FLAGS[("issue", "create")] = {"--body-file", "--recover"}
 FILE_FLAGS[("api",)] = {"--input"}
+for _form in (("pr", "create"), ("pr", "edit"), ("pr", "comment"), ("issue", "create"),
+              ("issue", "edit"), ("issue", "comment")):
+    FILE_FLAGS[_form] = FILE_FLAGS[_form] | {"--attach"}
 # Flags that shape the request or its output, never text GitHub shows: scanned for an entry, but
 # an expansion in them (a jq `$var`) doesn't refuse the call.
 UNSENT = {"--jq", "--template", "--cache", "--hostname", "--method", "--preview", "--header",
@@ -475,11 +509,14 @@ def form_of(args):
     return (out[0], sub), list(enumerate(args))[i:]
 
 
-def parse_flags(words, value):
+def parse_flags(words, value, boolean=None):
     """pflag's reading of [(index, word)]: ([(long flag, value, index of the value's word)],
     [(index, positional word)]). --flag value, --flag=value, -f value, -fvalue, -f=value and
-    bundles (-dF x, -dFx, -dF=x) are read through value ({long: short}); `--` ends the flags."""
+    bundles (-dF x, -dFx, -dF=x) are read through value ({long: short}); `--` ends the flags.
+    A short letter neither value nor boolean ({long: short}) lists comes back as ("-x", None,
+    index), for the caller to refuse."""
     shorts = {s[1]: long_ for long_, s in value.items() if s}
+    bools = {s[1] for s in (boolean or {}).values() if s}
     opts, pos, i = [], [], 0
     while i < len(words):
         k, a = words[i]
@@ -505,6 +542,8 @@ def parse_flags(words, value):
                         i += 1
                         opts.append((shorts[c], words[i][1], words[i][0]))
                     break
+                if boolean is not None and c not in bools:
+                    opts.append((f"-{c}", None, k))
                 if a[j + 1:j + 2] == "=":  # -d=true: the rest is the boolean's value
                     break
                 j += 1
@@ -544,7 +583,7 @@ def check_text(v, label, text, readable):
                         "its path")
 
 
-def read_file(v, call, label, path_word, name_ok=False):
+def read_file(v, call, label, path_word, name_ok=False, limit=None):
     """The text of a file the call reads, or None after recording why it is refused. With
     name_ok (pr create's -T), a value that names no file passes as "": gh may read it as a
     template name, which it looks up in the repo's own template dirs."""
@@ -579,12 +618,13 @@ def read_file(v, call, label, path_word, name_ok=False):
                         "dir: copy the body into the project or $TMPDIR and pass that path")
         return None
     try:
-        raw = read_plain(os.path.realpath(path), FILE_MAX + 1)
+        limit = FILE_MAX if limit is None else limit
+        raw = read_plain(os.path.realpath(path), limit + 1)
     except OSError as e:
         v.denies.append(f"{label} ({shown}) can't be read ({e.strerror or e})")
         return None
-    if len(raw) > FILE_MAX:
-        v.denies.append(f"{label} ({shown}) is over {FILE_MAX} bytes")
+    if len(raw) > limit:
+        v.denies.append(f"{label} ({shown}) is over {limit} bytes")
         return None
     return raw.decode("utf-8", "replace")
 
@@ -598,6 +638,8 @@ def file_read(v, call, name, value):
         key, _, target = value.partition("=")
         target = target[1:]
     label = f"`{name} {v.safe(key)}`" if key else f"`{name}`"
+    if name == "--attach":
+        return attach_read(v, call, label, value)
     if target == "-":
         v.denies.append(f"{label}: {STDIN_REASON}")
         return None
@@ -605,12 +647,42 @@ def file_read(v, call, name, value):
     return None if text is None else (f"{label} ({v.safe(target)})", text, True)
 
 
+def attach_read(v, call, label, value):
+    """--attach's `<file>#<alt text>`: the file before the #. With one #, a file named the whole
+    value is read too, since either may be the one gh uploads; with more, which # ends the name
+    is unclear, so it is refused."""
+    if value.count("#") > 1:
+        v.denies.append(f"{label} ({v.safe(value)}) holds more than one #, so the file it names "
+                        "is unclear: rename the file or drop the alt text")
+        return None
+    path = value.partition("#")[0]
+    texts = []
+    for word in dict.fromkeys((path, value)):
+        if word != path and not os.path.lexists(os.path.join(call.cwd or "", word)):
+            continue
+        if word == "-":
+            v.denies.append(f"{label}: {STDIN_REASON}")
+            return None
+        text = read_file(v, call, label, word, limit=ATTACH_MAX)
+        if text is None:
+            return None
+        texts.append(text)
+    return f"{label} ({v.safe(path)})", "\n".join(texts), True
+
+
 def judge_call(v, call, bw):
     if any(bw.SUBST in a for a in call.args):
         v.denies.append(SUBST_REASON)
         return
     form, words = form_of(call.args)
-    opts, pos = parse_flags(words, VALUE_FLAGS[form])
+    opts, pos = parse_flags(words, VALUE_FLAGS[form], BOOL_FLAGS[form])
+    known = VALUE_FLAGS[form].keys() | BOOL_FLAGS[form].keys()
+    unknown = [n for n in dict.fromkeys(n for n, _, _ in opts) if n not in known]
+    for name in unknown:  # a short letter parse_flags couldn't place comes back as "-x"
+        v.denies.append(f"`{v.safe(name)}` is a flag this check doesn't know for "
+                        f"`gh {' '.join(form)}`, so it can't tell what gh reads or posts")
+    if unknown:
+        return
     api = form == ("api",)
     endpoint = pos[0][1] if api and pos else None
     graphql = endpoint is not None and (unreadable(endpoint) or endpoint.lstrip("/") == "graphql"

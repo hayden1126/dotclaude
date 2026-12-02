@@ -262,7 +262,7 @@ Asks cover what an excluded command could still be made to run or read:
   bind an excluded command. These asks match anywhere in the command, so a `-f` value whose text
   names one of these flags asks too. For `gh pr` and `gh issue`, `hooks/gh-publish-check.sh`
   parses gh's arguments instead (bundles like `-dF` too, which a glob misses) and refuses a file
-  it reads (`--body-file`, `--recover`, a `pr create -T` template) unless it is a regular file in
+  it reads (`--body-file`, `--recover`, `--attach`, a `pr create -T` template) unless it is a regular file in
   the project checkout or the sandbox's temp dir and off every denyRead path, so a draft's
   `--body-file` asks nothing (Hayden, 2026-12-01). That check holds only while
   hooks run: a project setting that turns hooks off removes it;
@@ -921,8 +921,8 @@ need nothing extra.
   docs/delegation.md "The excluded-command guard" has the checks and what they don't cover.
 - **PreToolUse(`Bash`): `gh-publish-check.sh`** (in this repo), for a `gh pr` or `gh issue`
   call that publishes text (create, edit, comment, review, merge, close, reopen) and any `gh api` call.
-  A file such a call reads (`--body-file`, `--recover`, `pr create -T`, api `--input` or
-  `-F key=@path`) passes only when its resolved path sits in the project checkout or the
+  A file such a call reads (`--body-file`, `--recover`, `--attach`, `pr create -T`, api
+  `--input` or `-F key=@path`) passes only when its resolved path sits in the project checkout or the
   sandbox's temp dir (`/tmp/claude-<uid>/`, which holds `$TMPDIR` and the scratchpad), off every
   denyRead path, and is a regular file (Hayden, 2026-12-01: a body file elsewhere, such as private
   notes in `~/scratch`, would publish unasked). Write the path out: one built from a variable
@@ -935,7 +935,9 @@ need nothing extra.
   line, so this public repo names no list and no word. No index file: the word check is off and
   the file check still runs. An index naming a list it can't read: every publishing call is
   denied. A deny names the field, the list's line in the index and the entry's line, never the word or the list's path. On `gh api graphql` it asks
-  when the query holds a `mutation` or can't be read. The practices gate yields to it on a call
+  when the query holds a `mutation` or can't be read. A flag its tables (gh 2.106.0's help) don't
+  list is refused, since gh's next flag may name a file it uploads; `--attach`'s `<file>#<alt>`
+  is read as the file before the `#`, and a value with two `#` is refused. The practices gate yields to it on a call
   both would deny, so its once-only review message isn't lost. Fails closed: a missing, failing
   or slow shim blocks every call the prefilter passes.
 - **SessionStart: `excluded-check.sh`** (in this repo). The same guard's view of the session's
