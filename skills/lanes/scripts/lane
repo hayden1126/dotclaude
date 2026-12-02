@@ -8135,41 +8135,46 @@ def disk_differs(top: str, path: str, mode: str, data: bytes) -> str | None:
         os.close(fd)
 
 
+def files_below(root: str | int, rel: str, first: bool = False) -> list[str] | None:
+    """Every path below the dir rel of root (a path, or a dir fd) that isn't a dir: files,
+    links, FIFOs, sockets. One dir is open at a time, each reopened from root by
+    lanelib.open_dir, so no link on the way is followed and a wide tree takes no more fds than
+    a narrow one. first stops at the first one found. None when the walk can't finish: rel isn't
+    a dir (a link, a file), a dir can't be opened or listed, or the walk passes EMPTY_WALK_CAP
+    entries or EMPTY_WALK_DEPTH levels below rel (strict when unsure)."""
+    out, seen, stack = [], 0, [rel]
+    while stack:
+        d = stack.pop()
+        try:
+            fd = lanelib.open_dir(root, d)
+        except OSError:
+            return None
+        try:
+            with os.scandir(fd) as it:
+                for e in it:
+                    seen += 1
+                    if seen > EMPTY_WALK_CAP or d.count("/") - rel.count("/") >= EMPTY_WALK_DEPTH:
+                        return None
+                    path = f"{d}/{e.name}"
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(path)
+                    else:
+                        out.append(path)
+                        if first:
+                            return out
+        except OSError:  # unreadable, or swapped for a link or a file mid-walk
+            return None
+        finally:
+            os.close(fd)
+    return out
+
+
 def holds_nothing(parent: int, name: str) -> bool:
     """name, in the dir open at parent, is a dir with nothing in it at any depth but more such
     dirs: git status never shows one, and it changes nothing an install links (an empty skill
-    dir loads nothing). Each dir opens by fd with O_NOFOLLOW, so a link is never followed: a
-    link, a file, a FIFO or a socket anywhere below means it holds something. So does a dir
-    that can't be opened or listed, or a walk past EMPTY_WALK_CAP entries or EMPTY_WALK_DEPTH
-    levels (strict when unsure)."""
-    seen = 0
-    try:
-        stack = [(os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
-                          dir_fd=parent), 0)]
-    except OSError:  # not a dir (ENOTDIR, ELOOP for a link), or unreadable
-        return False
-    try:
-        while stack:
-            fd, depth = stack.pop()
-            try:
-                with os.scandir(fd) as it:
-                    for e in it:
-                        seen += 1
-                        if seen > EMPTY_WALK_CAP or depth >= EMPTY_WALK_DEPTH:
-                            return False
-                        if not e.is_dir(follow_symlinks=False):
-                            return False
-                        stack.append((os.open(e.name, os.O_RDONLY | os.O_DIRECTORY
-                                              | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd),
-                                      depth + 1))
-            finally:
-                os.close(fd)
-    except OSError:  # unreadable, or swapped for a link or a file mid-walk
-        return False
-    finally:
-        for fd, _ in stack:
-            os.close(fd)
-    return True
+    dir loads nothing). A link, a file, a FIFO or a socket anywhere below means it holds
+    something, as does a walk files_below can't finish (strict when unsure)."""
+    return files_below(parent, name, first=True) == []
 
 
 def linked_by_setup():
@@ -8189,7 +8194,8 @@ def install_mode(repo: Repo) -> tuple[bool, str]:
     untracked file in a dir holding tracked files (Hayden's pick C, 2026-12-01). Decided by what
     is installed, never by the repo's name: a dotclaude checkout (install-state.py and setup.sh
     at the main checkout's root), or a link in setup.sh's managed dirs (or a ~/.tmux.conf block
-    line) pointing into the main checkout or any of its lanes. Strict when that can't be told: a
+    line) pointing into the main checkout, any worktree git lists for it, any lane, or the lanes
+    root. Strict when that can't be told: a
     managed dir that exists but can't be listed, a lane record `lanes` left out (its lane's links
     would go unseen), or install-state.py failing to load or read."""
     try:
@@ -8203,7 +8209,11 @@ def install_mode(repo: Repo) -> tuple[bool, str]:
         if repo.rejected:  # a left-out record's lane may hold the install, unseen
             return True, ("can't tell whether anything is installed from it: lane records left "
                           "out: " + ", ".join(shown(i) for i, _ in repo.rejected))
-        for root in [repo.main] + [x["path"] for x in lanes]:
+        # Every worktree git lists and the lanes root too: `lanes` skips a record it can't
+        # read (a lane.json at mode 000) without a word.
+        roots = [repo.main, *(x["path"] for x in lanes), *state.registered(repo.common_dir),
+                 state.lanes_root(repo.common_dir, state.places())]
+        for root in dict.fromkeys(r for r in roots if r):
             if into := state.links_into(root):
                 return True, f"installed from: {shown(into[0])}"
     except Exception as e:
@@ -8213,21 +8223,25 @@ def install_mode(repo: Repo) -> tuple[bool, str]:
 
 
 def unignored(repo: Repo, top: str, paths: list[str]) -> list[str]:
-    """paths (relative to top, untracked) that git status would show: those no ignore rule
-    covers: the repo's .gitignore files, the shared info/exclude, a core.excludesFile in the
-    shared config, or else git's default global file (~/.config/git/ignore, or
+    """paths (relative to top, untracked) that git status would show: a file no ignore rule
+    covers, or a dir holding one at any depth (files_below; a dir it can't walk shows). The
+    rules come from the repo's .gitignore files, the shared info/exclude, a core.excludesFile in
+    the shared config, or else git's default global file (~/.config/git/ignore, or
     $XDG_CONFIG_HOME's); a core.excludesFile in the global config isn't read (checkout_env has
     none). A lane can write the shared dir, so it can hide a name from this. Only a warning
-    reads it, in a repo that doesn't install from its checkout, and in_the_way never does.
-    A dir is asked with a trailing slash, so a `dir/` pattern matches it."""
-    if not paths:
-        return []
-    asked = [p + "/" if os.path.isdir(os.path.join(top, p)) and not os.path.islink(
-        os.path.join(top, p)) else p for p in paths]
+    reads it, in a repo that doesn't install from its checkout, and in_the_way never does."""
+    below = {}
+    for x in paths:
+        full = os.path.join(top, x)
+        below[x] = (files_below(top, x) if os.path.isdir(full) and not os.path.islink(full)
+                    else [x])
+    asked = sorted({f for found in below.values() if found for f in found})
+    if not asked:
+        return [x for x in paths if below[x] is None]
     p = sgit(["check-ignore", "-z", "--stdin"], top, checkout_env(repo), "the ignore check",
              ok=(0, 1), input="\0".join(asked) + "\0")
     ignored = set(filter(None, p.stdout.split("\0")))
-    return [x for x, a in zip(paths, asked) if a not in ignored and x not in ignored]
+    return [x for x in paths if below[x] is None or any(f not in ignored for f in below[x])]
 
 
 def tree_dirs(entries) -> set[str]:
@@ -8237,73 +8251,77 @@ def tree_dirs(entries) -> set[str]:
 
 def untracked_below(top: str, rel: str, have) -> list[str]:
     """The paths below the dir rel of the checkout at top that have doesn't hold, but for dirs
-    (a dir alone is no loss): what read-tree deletes when the merge puts a file at rel. Opened by
-    fd with O_NOFOLLOW, a link listed and never followed; rel itself when the walk can't finish
-    (an unreadable dir, past EMPTY_WALK_CAP entries or EMPTY_WALK_DEPTH levels)."""
-    out, seen = [], 0
-    try:
-        stack = [(lanelib.open_dir(top, rel), rel, 0)]
-    except OSError:
-        return [rel]
-    try:
-        while stack:
-            fd, d, depth = stack.pop()
-            try:
-                with os.scandir(fd) as it:
-                    for e in it:
-                        seen += 1
-                        if seen > EMPTY_WALK_CAP or depth >= EMPTY_WALK_DEPTH:
-                            return [rel]
-                        path = f"{d}/{e.name}"
-                        if e.is_dir(follow_symlinks=False):
-                            stack.append((os.open(e.name, os.O_RDONLY | os.O_DIRECTORY
-                                                  | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd),
-                                          path, depth + 1))
-                        elif path not in have:
-                            out.append(path)
-            finally:
-                os.close(fd)
-    except OSError:
-        return [rel]
-    finally:
-        for fd, _, _ in stack:
-            os.close(fd)
-    return out
+    (a dir alone is no loss): what read-tree deletes when the merge puts a file at rel. rel
+    itself when files_below can't finish."""
+    found = files_below(top, rel)
+    return [rel] if found is None else [x for x in found if x not in have]
 
 
-def in_the_way(repo: Repo, store: str, have: dict, merge: str, pinned: str) -> list[str]:
-    """Untracked paths in the checkout (have, pinned's entries, doesn't hold them) that the move
-    to merge would write over or delete: one where merge adds a path, a non-dir where merge
-    needs a dir, and anything below a tracked dir that merge turns into a file. read-tree
-    refuses an unignored one but writes over or deletes an ignored one (git 2.35+), at the
-    root too, so sync-main asks first. A tracked file merge turns into a dir is read-tree's to
-    replace. lstat only: no link is followed."""
-    have_dirs = tree_dirs(have)
-    added = [x for x in sgit(["diff-tree", "-r", "-z", "--name-only", "--diff-filter=A", pinned,
-                              merge], store, sync_env(store), "listing what the merge adds")
-             .stdout.split("\0") if x]
+def added_paths(store: str, pinned: str, merge: str) -> list[str]:
+    """The paths merge holds that pinned doesn't (diff-tree does no rename detection, so a
+    rename is a delete and an add)."""
+    return [x for x in sgit(["diff-tree", "-r", "-z", "--name-only", "--diff-filter=A", pinned,
+                             merge], store, sync_env(store), "listing what the merge adds")
+            .stdout.split("\0") if x]
+
+
+def disk_name(top: str, parent: str, name: str) -> str:
+    """The name the dir parent of the checkout at top lists for name: name itself, or on a
+    case-insensitive filesystem (macOS, by default) the one entry that differs from it in case
+    only, which is what an lstat of name found. name when the listing fails or is ambiguous."""
+    try:
+        names = os.listdir(os.path.join(top, parent) if parent else top)
+    except OSError:
+        return name
+    if name in names:
+        return name
+    folded = [n for n in names if n.casefold() == name.casefold()]
+    return folded[0] if len(folded) == 1 else name
+
+
+def in_the_way(top: str, have: dict, added: list[str]) -> list[str]:
+    """Untracked paths in the checkout at top (have, pinned's entries, doesn't hold them) that
+    the move to the merge would write over or delete, for added, the paths the merge adds: a
+    file or link where one is added, a non-dir where the merge needs a dir, and anything but
+    dirs below a dir where a file is added (a tracked dir the merge turns into a file, or an
+    untracked one). read-tree refuses an unignored one but writes over or deletes an ignored one
+    (git 2.35+), at the root too, so sync-main asks first. A tracked file the merge turns into
+    a dir is read-tree's to replace, and an empty dir its to remove. On a case-insensitive
+    filesystem an lstat finds a tracked path that differs in case only: it counts as tracked
+    (disk_name), so a PR that renames by case alone isn't refused. lstat only: no link is
+    followed."""
     hit = set()
     for path in added:
-        parts = path.split("/")
+        parts, real = path.split("/"), ""
         for i in range(1, len(parts) + 1):
             rel, last = "/".join(parts[:i]), i == len(parts)
-            if rel in have:  # a tracked file merge turns into a dir: nothing untracked below it
-                break
-            if rel in have_dirs:
-                if last:  # a tracked dir merge turns into a file
-                    hit.update(untracked_below(repo.toplevel, rel, have))
-                continue
+            if rel in have or real and f"{real}/{parts[i - 1]}" in have:
+                break  # a tracked file the merge turns into a dir: nothing untracked below it
             try:
-                st = os.lstat(os.path.join(repo.toplevel, rel))
+                st = os.lstat(os.path.join(top, rel))
             except (FileNotFoundError, NotADirectoryError):
                 break  # nothing there, nor below it
             except OSError:
                 hit.add(rel)  # can't tell: in the way
                 break
-            if last or not stat.S_ISDIR(st.st_mode):
-                hit.add(rel)
-                break
+            real = f"{real}/{disk_name(top, real, parts[i - 1])}".lstrip("/")
+            if real != rel and real in have:
+                break  # the tracked file of another case, read-tree's to replace
+            if stat.S_ISDIR(st.st_mode):
+                if last:  # the merge puts a file where a dir is: what's below it goes
+                    hit.update(untracked_below(top, real, have))
+                continue
+            hit.add(rel)  # a file, link, FIFO or socket where the merge adds a path or a dir
+            break
     return sorted(hit)
+
+
+def in_the_way_refusal(repo: Repo, have: dict, added: list[str], label: str) -> None:
+    if hit := in_the_way(repo.toplevel, have, added):
+        raise LaneError(f"untracked files in {repo.toplevel} sit where {label} writes or removes "
+                        f"tracked ones (git would write over or delete an ignored one without a "
+                        f"word):{named_paths(hit)}\nNothing was written: move them aside, then "
+                        "rerun")
 
 
 def untracked_lines(untracked: list[str]) -> list[str]:
@@ -8412,7 +8430,8 @@ def publish(repo: Repo, store: str, remote: str, base: str, branch: str, proven:
              f"pointing {ref} at {proven[:12]}")
 
 
-def sync_checkout(repo: Repo, store: str, pinned: str, merge: str) -> None:
+def sync_checkout(repo: Repo, store: str, pinned: str, merge: str, have: dict,
+                  added: list[str], label: str) -> None:
     """Move the checkout's index and files from pinned to merge, the store standing in for the
     common dir: every object, the config and info/attributes come from it, so what the shared
     repo holds (its info/attributes would convert what is written, and no config turns that
@@ -8433,16 +8452,22 @@ def sync_checkout(repo: Repo, store: str, pinned: str, merge: str) -> None:
         raise LaneError(f"the checkout {repo.toplevel} changed meanwhile, no longer "
                         f"{pinned[:12]}'s:{named_paths(stale or ['?'])}\nNothing was written: "
                         "find out what wrote it, then rerun")
+    # Again, as close to read-tree as it gets: the first look came before the publish.
+    in_the_way_refusal(repo, have, added, label)
     p = sgit(["read-tree", "-m", "-u", pinned, merge], repo.toplevel,
              dict(env, GIT_ATTR_SOURCE=merge), f"checking out {merge[:12]}", ok=None)
     if p.returncode:
-        # read-tree checks every path before it writes one: an untracked file where the merge
-        # adds one (at the root, or anywhere where nothing installs) stops it here.
-        line = (p.stderr.strip().splitlines() or ["unknown error"])[-1]
+        # read-tree checks every path before it writes one: an untracked file put where the
+        # merge adds one since the look above stops it here. git lists those paths on lines
+        # of their own, indented with a tab, under its first error line.
+        lines = p.stderr.strip().splitlines() or ["unknown error"]
+        first = next((x for x in lines if x.startswith("error:")), lines[-1])
+        listed = [x.strip() for x in lines if x.startswith("\t")]
         if "would be " in p.stderr or "would lose " in p.stderr:  # refused before it wrote
-            raise LaneError(shown(f"checking out {merge[:12]} failed ({line})") + "\nNothing "
-                            "in the checkout was written and its branch didn't move: move what "
-                            "it names aside, then rerun")
+            raise LaneError(shown(f"checking out {merge[:12]} failed ({first})")
+                            + named_paths(listed) + "\nNothing in the checkout was written and "
+                            "its branch didn't move: move those aside, then rerun")
+        line = lines[-1]
         raise LaneError(shown(f"checking out {merge[:12]} failed ({line})") + f"\nSome of the "
                         f"merge's files may be written: the checkout's branch and index are still "
                         f"{pinned[:12]}'s. Don't commit what `git status` shows there: fix the "
@@ -8553,14 +8578,15 @@ def cmd_sync_main(args) -> None:
         strict, why = install_mode(repo)
         linked = linked_by_setup() if strict else (lambda rel: False)
         problems, untracked = compare(repo, store, pinned, linked=linked)
+        before = untracked
+        if not strict:  # before any refusal, which would leave it unsaid
+            untracked_warning(repo, untracked, why)
         if problems := problems + (untracked_lines(untracked) if strict else []):
             raise LaneError(f"the checkout {repo.toplevel} doesn't match {branch}'s commit "
                             f"{pinned[:12]}:{named_paths(problems)}\nNothing was written: commit "
                             "or remove those, then rerun" + (f"\nUntracked files refuse here: "
-                                                             f"{why}" if untracked else ""))
-        before = untracked
-        if not strict:
-            untracked_warning(repo, untracked, why)
+                                                             f"{why}" if strict and untracked
+                                                             else ""))
         def ancestor(a: str, b: str) -> bool:
             return sgit(["merge-base", "--is-ancestor", a, b], store, env, "the ancestry check",
                         ok=None).returncode == 0
@@ -8579,11 +8605,8 @@ def cmd_sync_main(args) -> None:
             return
         merge = predict(repo, store, branch, pinned, proven, label)
         have = tree_entries(store, pinned)
-        if hit := in_the_way(repo, store, have, merge, pinned):
-            raise LaneError(f"untracked files in {repo.toplevel} sit where {label} writes or "
-                            f"removes tracked ones (git would write over or delete an ignored "
-                            f"one without a word):{named_paths(hit)}\nNothing was written: move "
-                            "them aside, then rerun")
+        added = added_paths(store, pinned, merge)
+        in_the_way_refusal(repo, have, added, label)
         if strict:  # a dir the merge first puts tracked files in is compared after it: now too
             after = tree_entries(store, merge)
             after_dirs = tree_dirs(after)
@@ -8603,7 +8626,7 @@ def cmd_sync_main(args) -> None:
         # The checkout reads the store as its common dir: its config (a filter's smudge) and
         # info/attributes would drive read-tree, so the store must be as this run made it.
         held.intact(config)
-        sync_checkout(repo, store, pinned, merge)
+        sync_checkout(repo, store, pinned, merge, have, added, label)
         move_branch(repo, store, branch, pinned, merge)
         problems, untracked = compare(repo, store, merge, linked=linked)
         if strict:

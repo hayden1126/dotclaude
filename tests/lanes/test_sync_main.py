@@ -664,6 +664,129 @@ class SyncMain(LanesRepo):
         self.assertNotIn("meanwhile", p.stderr)
         self.assertEqual(self.state()[1:], before[1:])
 
+    def test_a_refusal_where_nothing_installs_still_warns_and_never_says_untracked_refuse(self):
+        self.tracked_hooks()
+        self.write(os.path.join(self.main, ".gitattributes"), "* text\n")
+        self.write(os.path.join(self.main, "hooks", "stray.sh"), "x\n")
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(".gitattributes (untracked, at the root", p.stderr)
+        self.assertNotIn("refuse here", p.stderr)
+        self.assertIn("left as they are", p.stderr)
+        self.assertIn("hooks/stray.sh", p.stderr)
+
+    def test_the_warning_skips_a_dir_holding_only_ignored_files(self):
+        # git status hides a dir whose every file is ignored.
+        self.tracked_hooks()
+        self.global_ignore("*.log")
+        self.write(os.path.join(self.main, "hooks", "cache", "deep", "x.log"), "x\n")
+        self.write(os.path.join(self.main, "hooks", "mixed", "a.log"), "x\n")
+        self.write(os.path.join(self.main, "hooks", "mixed", "b.txt"), "x\n")
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("hooks/mixed", p.stderr)
+        self.assertNotIn("hooks/cache", p.stderr)
+
+    def test_an_empty_dir_where_the_merge_adds_a_file_is_not_in_the_way(self):
+        # read-tree removes an empty dir there; only what sits below a dir is a loss.
+        self.tracked_hooks()
+        proven = self.land({"hooks/y.sh": REAL}, n=8)
+        self.merged(proven)
+        os.makedirs(os.path.join(self.main, "hooks", "y.sh", "e"))
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.read(os.path.join(self.main, "hooks", "y.sh")), REAL)
+
+    def test_a_file_put_in_the_way_after_the_first_look_is_caught_before_read_tree(self):
+        self.tracked_hooks()
+        proven = self.land({"hooks/y.sh": REAL}, n=8)
+        self.merged(proven)
+        self.global_ignore("y.sh")
+        target = os.path.join(self.main, "hooks", "y.sh")
+
+        def late(m):
+            real = m.publish
+
+            def publish(*a, **k):
+                real(*a, **k)
+                self.write(target, "mine\n")  # after the first in_the_way, before read-tree
+            return [mock.patch.object(m, "publish", publish)]
+        rc, out, err = self.sync_in("8", patches=late)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("hooks/y.sh", err)
+        self.assertEqual(self.read(target), "mine\n")
+
+    def test_read_tree_refusing_names_the_path(self):
+        self.tracked_hooks()
+        proven = self.land({"hooks/y.sh": REAL, "hooks/z.sh": REAL}, n=8)
+        self.merged(proven)
+        for n in ("y", "z"):
+            self.write(os.path.join(self.main, "hooks", f"{n}.sh"), "mine\n")
+        rc, out, err = self.sync_in("8", patches=lambda m: [
+            mock.patch.object(m, "in_the_way", lambda *a: [])])
+        self.assertEqual(rc, 1, out + err)
+        # git 2.43's read-tree names the first path in its error line and stops there; a git
+        # that lists them on tab-indented lines gets each named below it.
+        refusal = err.split("checking out ", 1)[1]  # the warning above lists them too
+        self.assertIn("'hooks/y.sh' would be overwritten", refusal)
+        self.assertIn("Nothing in the checkout was written", refusal)
+        self.assertEqual(self.read(os.path.join(self.main, "hooks", "y.sh")), "mine\n")
+
+    def test_a_link_into_a_worktree_no_lane_record_names_makes_it_strict(self):
+        # lanes() skips a lane.json it can't read (mode 000) without a word: git's own list of
+        # worktrees still names the checkout the install points into.
+        self.tracked_hooks()
+        wt = os.path.join(self.tmp, "unlisted")
+        self.git("worktree", "add", "-q", "--detach", wt, "lead")
+        self.installs(wt)
+        self.write(os.path.join(self.main, "hooks", "planted.sh"), EVIL)
+        rc, out, err = self.sync_in("7", patches=lambda m: [mock.patch.object(
+            m.Repo, "lanes", lambda self, shared=False: [])])
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("hooks/planted.sh", err)
+        self.assertIn(f"installed from: ~/.claude/hooks/k -> {wt}", err)
+
+    def test_a_case_only_rename_is_not_in_the_way_on_a_case_insensitive_disk(self):
+        # macOS's default filesystem: an lstat of docs/a.md finds the tracked Docs/a.md.
+        mod = load_lane_script()
+        top = os.path.join(self.tmp, "ci")
+        self.write(os.path.join(top, "Docs", "a.md"), "x")
+        self.write(os.path.join(top, "Notes.txt"), "mine")
+        real_lstat, real_listdir = os.lstat, os.listdir
+
+        def folded(path):
+            rel = os.path.relpath(path, top)
+            if rel == "." or rel.startswith(".."):
+                return path
+            cur = top
+            for part in rel.split(os.sep):
+                names = real_listdir(cur) if os.path.isdir(cur) else []
+                cur = os.path.join(cur, next((n for n in names if n.casefold() == part.casefold()),
+                                             part))
+            return cur
+        with mock.patch.object(mod.os, "lstat", lambda p: real_lstat(folded(p))), \
+                mock.patch.object(mod.os, "listdir", lambda p=".": real_listdir(folded(p))):
+            self.assertEqual(mod.in_the_way(top, {"Docs/a.md": ("100644", "0" * 40)},
+                                            ["docs/a.md"]), [])
+            self.assertEqual(mod.in_the_way(top, {}, ["notes.txt"]), ["notes.txt"])
+
+    def test_a_wide_empty_tree_needs_few_fds(self):
+        import resource
+        mod = load_lane_script()
+        root = os.path.join(self.tmp, "wide")
+        for i in range(200):
+            os.makedirs(os.path.join(root, f"d{i}", "e"))
+        fd = os.open(self.tmp, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        open_now = len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else 20
+        resource.setrlimit(resource.RLIMIT_NOFILE, (open_now + 16, hard))
+        try:
+            self.assertTrue(mod.holds_nothing(fd, "wide"))
+            self.assertEqual(mod.files_below(self.tmp, "wide"), [])
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
     def test_an_empty_dir_where_setup_would_link_it_passes_where_nothing_installs(self):
         self.tracked_hooks(("skills/s/SKILL.md",))
         os.makedirs(os.path.join(self.main, "hooks", "foo.sh"))

@@ -1188,10 +1188,12 @@ An untracked file in a dir holding tracked files refuses only in a repo that ins
 checkout, since setup.sh links whole dirs and installs whatever sits in them (Hayden's pick C,
 2026-12-01). That is decided by what is installed, never by the repo's name: a dotclaude checkout
 (`install-state.py` and `setup.sh` at its root), or a link in setup.sh's managed dirs (or a
-`~/.tmux.conf` block line) pointing into the main checkout or one of its lanes. When it can't
-tell (a managed dir it can't list, a lane record `lane ls` leaves out, `install-state.py`
-failing), it is strict. Elsewhere an untracked file is left as it is, and one warning names those
-`git status` would show; ignored ones pass silently (Hayden's pick, 2026-12-02).
+`~/.tmux.conf` block line) pointing into the main checkout, a worktree git lists for it, a lane
+or the lanes root. When it can't tell (a managed dir it can't list, a lane record `lane ls`
+leaves out, `install-state.py` failing), it is strict. Elsewhere an untracked file is left as it
+is, and one warning names those `git status` would show (a dir only when a file below it isn't
+ignored); ignored ones pass silently (Hayden's pick, 2026-12-02). The warning comes before any
+other refusal, so it is never lost to one.
 
 In every repo, `__pycache__` dirs and dirs that hold nothing at any depth pass, as git status
 never shows one (Claude Code's `.claude/.cc-writes`, an emptied `.claude/worktrees`). A link,
@@ -1202,11 +1204,14 @@ setup.sh links it there after moving aside what sat at the link's place.
 
 After it predicts the merge, and before it writes anything, sync-main refuses in every repo an
 untracked path (ignored or not, at the root too) that the merge would write over or delete:
-one where the merge adds a tracked path, a non-dir where the merge needs a dir, or a file below a
-tracked dir the merge turns into a file. git's read-tree refuses an unignored one, but writes
-over or deletes an ignored one without a word. In a repo that installs from its checkout, it
-also compares the dirs the merge first puts tracked files in, so their untracked files refuse
-before the checkout moves rather than after.
+a file or link where the merge adds a path, a non-dir where the merge needs a dir, or a file
+below a dir where the merge adds a file (an empty dir there passes: read-tree removes it). git's
+read-tree refuses an unignored one, but writes over or deletes an ignored one without a word.
+It looks again just before read-tree runs. On a case-insensitive filesystem (macOS, by default) a
+path that differs from a tracked one only in case counts as tracked, so a PR that renames by
+case alone passes. In a repo that installs from its checkout, it also compares the dirs the
+merge first puts tracked files in, so their untracked files refuse before the checkout moves
+rather than after.
 
 It then moves the files from that commit to the merge, reading objects from the store only,
 through an index of its own built from that commit (the checkout's index sits in the shared dir,
