@@ -370,7 +370,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - **setup.sh printed eight `SessionEnd hook [bash "$HOME/.claude/hooks/lane-identity.sh"]
     failed: Hook cancelled` lines** (lane practices' install of #187, 2026-11-16) and exited 0.
     setup.sh itself starts no `claude`, so something it runs does. Not reproduced: the lead's
-    reinstall after #187 (full output kept) printed none. Watch for it on a lane's install.
+    reinstall after #187 (full output kept) printed none. **Reproduced 2026-12-02** (lane
+    practices' install from its branch, its `.lane/artifacts/batch-install.log` lines 129-146):
+    one line after each of setup's 8 `claude plugin install` calls, so each plugin CLI run fires
+    the user SessionEnd hooks as it exits and cancels lane-identity.sh. Why the lead's
+    reinstalls from main show none is unverified (lane practices' guess: from a lane checkout the
+    hook has work to do and loses the exit race). Harmless so far (setup exits 0). Fix shape:
+    run those plugin calls with the hooks off for that process, or make the hook exit at once
+    for a `claude plugin` parent. Not picked yet.
   - **The claude flag inventory test fails on main** (lane verify-app, 2026-11-16; the lead
     confirmed the subcommand in `claude plugin --help`): Claude Code 2.1.325 added
     `claude plugin restore-set-aside`, which gives a plugin back options and secrets set aside
