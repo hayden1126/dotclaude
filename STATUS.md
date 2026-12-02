@@ -476,7 +476,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     (ece6541, in main) was removed by Hayden 2026-12-02. Scope grown by the lead (2026-12-02):
     mac-tests also fixes two private findings its runs surfaced, MT1 and MT2 (sandbox-audit
     FINDINGS), in the gh and excluded-command hook shims; its PR text stays neutral, and
-    PinnedToGh stays strict.
+    PinnedToGh stays strict. The Mac carries an interim deny in its machine overlay (Hayden,
+    2026-12-02): drop it once mac-tests' fix is installed there.
     Also from that session, for the two-machine build lane: (a) from the Mac, SendMessage to
     the PC's Remote Control sessions fails "not reachable" under refs and labels alike; only a
     reply to the PC lead's `bridge:` address gets through, and `lane addr --repo ~/dotclaude
