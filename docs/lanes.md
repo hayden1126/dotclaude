@@ -95,7 +95,7 @@ writer, and every other place links to it.
 | 6 | How will we build it? | Design | the lane's `.lane/PLAN.md`; cross-lane design goes in the project `PLAN.md` or `docs/` | the lane, or the lead for cross-lane | lane / durable |
 | 7 | What was decided, by whom, and on what evidence? | Rulings | the record's "Decisions": `Hayden picked chip row + preview (2026-10-11); evidence: <artifact path>, session <id>`. Promoted at merge into the PR body; also to memory if it constrains future work | the lane | lane, then durable |
 | 8 | Where does it stand, and what's next? | State + handoff | the record's State and Next. A shift-change note in SBAR order: situation, background, assessment, next step | the lane | lane |
-| 9 | What is this lane blocked on Hayden for? | Asks | the record's "Asks for Hayden" (a design pick, push or merge approval), shown by `lane asks` across lanes. Each ask has one owner, and the lead's stay in its window ("Who asks what") | the lane; cleared after Hayden answers | living |
+| 9 | What is this lane blocked on Hayden for? | Asks | the record's "Asks for Hayden" (a design pick, push or merge approval), shown by `lane asks` across lanes, with each lane's chat waits (a Waiting on you list in the last reply of its newest session not marked ended). Each ask has one owner, and the lead's stay in its window ("Who asks what") | the lane; cleared after Hayden answers | living |
 | 10 | What did a delegate produce? | Report (up) | a subagent's report JSON (the delegation contract); a lane's hand-back is a passing `handoff-check` plus a State summary; the PR body to outsiders | the delegate | ephemeral, then PR |
 | 11 | Proof behind a claim | Evidence | `.lane/artifacts/` (mocks, shots, gate logs), mirrored so it survives `worktree remove`; rulings point here | the lane | archived with the record |
 | 12 | Shared machine resources | Env state | `lane.json` port block, `lane serve`'s listener check, live sessions and `lane lock` holders (derived; a hand-kept "machine state" list drifts) | the CLI | live |
@@ -184,7 +184,8 @@ it too. No doc said which window owns which ask.
 
 **Hayden's call** (design B, 2026-10-14):
 
-- Each ask has one owner. The lane owns its plan, push, draft PR, ready and merge. The lead owns
+- Each ask has one owner. The lane owns its plan, push and merge asks; its draft PR rides on the approved push, and it
+  marks its own PR ready once its gates pass, then reports it. The lead owns
   new-lane tables, the merge order, the post-merge chain and `lane done`. The table is in
   `skills/lanes/SKILL.md`, "Who asks Hayden what", and the chain is "The lead", step 7.
 - The lane that learns of a merge sends the lead `merged #N` and says nothing more about it to
@@ -196,13 +197,25 @@ it too. No doc said which window owns which ask.
 - A lane with more PRs to come starts its Next with `Keep open: <why>`, and `lane done` refuses
   it (a commented-out flag too), as it does a record with an unclosed `<!--`. `--abandon` closes
   it anyway and stays an ask rule (Hayden, 2026-10-14).
+- A merged lane with `Keep open:` runs the `pass` skill itself, so it doesn't stop idle (Hayden,
+  2026-11-08; self-pass since 2026-12-01, "Using the merge wait"). CLAUDE.md loads only at
+  session start, so the lane passes only once `lane next wait-release` sees the merged files
+  installed: no link into the lane, and the main checkout the links read holding the merge. The lead's
+  "#N chain done: run /pass" it replaced was lost in another repo when that lead compacted, and
+  two lanes waited about 20 hours for it.
 - Lanes report their own state and asks, never the lead's messages.
 - Before an act whose effect leaves its worktree (an install from the lane, a cap slot), and
   with anything the lead must run, a lane messages the lead, never Hayden (Hayden, 2026-10-19).
   The lead asks him only when the act needs his ok. On 2026-10-19 one lane told Hayden the lead
   had to run `setup.sh` without saying whether to approve it or pass it on, and another
-  installed from its lane without telling the lead. "Draft opened" and "ready asked" need no
+  installed from its lane without telling the lead. "Draft opened" and "marked ready" need no
   message: `lane ls` shows both.
+- **Fewer GitHub asks** (Hayden, 2026-12-01). An approved push also covers opening that branch's
+  draft PR, and the lane marks it ready itself once its gates pass (cleanup, docs, STATUS, the
+  review, `lane trial`, and the install and smoke test where the repo installs from its
+  checkout), then reports it in its window with the pins below. Pushes and merges still need
+  his ok. His merge click is now the one look between the gates and main, so the ready report
+  carries what the ready ask used to.
 
 Why it works this way:
 
@@ -211,7 +224,9 @@ Why it works this way:
   for #99 the tab-bar lane ran `gh pr merge` itself. A merge made on GitHub and told to no
   session waits for the lead's next `lane ls`. With the lane's session gone, the lead runs the
   chain itself, and closes the lane only once the hand-back gate passes: a failing gate is then
-  the lead's ask, since no lane is left to make it. With the session live, the lead
+  the lead's ask, since no lane is left to make it. Hayden's yes lets the lead reopen the lane,
+  so a new session writes its own record, or, when the worktree is gone and the gate can never
+  pass, run a plain `lane done`, which archives the mirror's record (Hayden, 2026-11-07). With the session live, the lead
   asks the lane for its after-merge handoff first, since a lane that merged and is still writing
   `Keep open:` must not be closed under it. A merge watcher lost: one per ready PR has to be
   re-armed every 2 hours, and two that saw the same merge would run the chain twice (two
@@ -246,7 +261,8 @@ Why it works this way:
   lead when asked. The lead takes the flag's current reason to Hayden. Once `handoff-check`
   passes, his yes allows a plain `lane done` with the flag on (2026-11-06): `done` never reads
   the flag, so that half of the gate is the skill's rule, and a flag that can't clear would
-  otherwise hold the lane open for good. It changes nothing for a merge order.
+  otherwise hold the lane open for good. Step 5 of the skill lists the two other cases his yes
+  covers. It changes nothing for a merge order.
 - **What it can't tell.** A write after the merge is taken as the after-merge handoff, so a lane
   that never heard of a GitHub merge, then wrote a routine update and exited, passes; the lead's
   message to a live lane covers that window. Whatever can't be read (gh, a `mergedAt`, a session
@@ -264,9 +280,9 @@ Why it works this way:
   standing approval written here; the lead proves the merge with `gh pr view` before it acts,
   and `lane done` checks it again (a merged PR whose head is the tip, or the tip in the base).
 - **A scoped exception to "confirm before deleting"**, which CLAUDE.md names. `lane done`
-  refuses an unmerged branch, a dirty worktree, links into the lane, a `Keep open:` lane and a
-  record whose comments don't parse,
-  archives the record before the remove, and never passes `--force` or `-D` (a killed trial's
+  refuses an unmerged branch, a dirty worktree, links into the lane, a `Keep open:` lane, a
+  record whose comments don't parse and a lane session still working with Hayden (below),
+  archives the record before the remove, and never passes `--force` or `-D` (an older trial's
   leftover registration goes by its gitdir text, never by path: the `lane trial` section). The approval
   covers `lane done` after a merge only; `--abandon` still asks.
 - **`lane done` reads `Keep open:` itself.** `handoff-check --closing` fails on the line too,
@@ -314,6 +330,64 @@ Why it works this way:
   belongs in `lane.json`, set by a command (`lane keep "<why>"`), with the record's line for
   people and `handoff-check` warning when the two disagree. A lane can only hold itself that
   way, the safe direction. Until then, keep `Keep open:` at the top of Next, in plain text.
+- **`lane done` never cuts off a lane session still working with Hayden** (lane done-gate,
+  2026-11-16). In another repo, a lane wrote "Nothing left, the lead runs lane done" into its
+  record, its live session kept walking Hayden through a test, and the lead's `lane done` ended
+  it mid-conversation. `done` now refuses, before any signal, a lane session that is busy or
+  waiting on Hayden (park's gate, `status_gate`; `--abandon` never overrides it, since he
+  clears it in seconds in the lane's window and a SIGTERM mid-turn can leave half-written files
+  that keep the worktree), and a live one whose transcript holds a turn newer than the record's
+  last write (`turn_gate`, the `handoff?` idea applied to the conversation; `--abandon` skips
+  it). The record is the lane's word that it is finished, so a turn after it means it may not
+  be. `turn_gate` also refuses on a reply holding a Waiting on you line newer than the record:
+  a lane can write its record and end the same turn on a plain-text question, with no input
+  after the write and no dialog open. Any such reply counts, not only the last (a Stop hook's
+  block can draw one more line that drops the list while his question stays open). The line is
+  the Waiting on you list CLAUDE.md asks for, read after any markup (`lanelib.waits_on_hayden`:
+  `^[\W_]*waiting on (you|hayden)(?![^\W_])`, which `_Waiting on you_` matches too), so a lane's `Waiting on the lead:` passes.
+  A head the reply only quotes doesn't count: in a fenced block, a blockquote or a code span
+  (`lanelib.unquote_heads`; when the fences aren't sound, none quotes anything: the text ends
+  inside one, or a fence line with an info string falls inside a block, so an earlier opener
+  was stray and a wrong pairing would hide a real list). No colon is required after the head,
+  since replies ask in prose too ("Waiting on Hayden to upload the files."), so unquoted prose
+  about the line ("Waiting on you lists now paint green.") counts: a rule for that hid a real
+  heading in each of three review rounds, and Hayden dropped it (2026-12-01). The stop-check hook's own pass (rule 4) skips a quoted wait line the same way. **One
+  reference point** (Hayden's pick, 2026-11-16): inputs and waiting replies are both weighed
+  against the record's last write, nothing else. Two earlier rules opened a major gap each.
+  Clearing a wait by any later input let the lead's own "lane done refused" message clear the
+  question it was refused for (review round 3); clearing it only by Hayden's own input then
+  refused every routine close where he merged on GitHub, since a lane's merge ask ends with a
+  Waiting on you list and only the lead's "#N merged" follows it (review round 4). With the
+  record as the reference, a merge ask before the after-merge write passes, and a question after
+  the write holds the close until the lane writes its record again, which the skill says it does
+  only once it is done with him: the record is the lane's word, as for every other check here.
+  Each refusal names who acts: a turn or a waiting reply newer than the record is the lane's to
+  clear (the lead messages it), busy clears by itself, and the rest (a dialog, a stopped
+  session, which keeps its busy or waiting status until `fg`, an unreadable record or
+  transcript, two transcripts) only Hayden can clear, so the lead asks him. Both run once the
+  lane is known closable and not kept open (after the merge check and the `Keep open:` and
+  comment reads, so those say so first: `--abandon`, where a refusal may lead, skips the
+  reads), before the slower gates, and again after
+  `handoff-check --closing`, just before the lane is marked `closing`. A turn is any input
+  (Hayden's pick, 2026-11-16; `lanelib.turn_kind`): every main-chain user record but a tool's
+  result, a compaction summary and an `isMeta` record with no `origin` (a loaded skill's body,
+  Stop-hook feedback), plus each `queued_command` attachment (input that arrived mid-turn). A
+  tool's result is no turn even with an image beside it (10 such records in the local
+  transcripts), except Hayden's answer to a question dialog (`toolUseResult.answers`) and his
+  refusal of a tool call (`toolDenialKind: user-rejected`). A tally of 300 real transcripts
+  gave the shapes: typed prompts carry `origin.kind` `human`, messages `peer`, background
+  notices `task-notification`; `!` commands, slash commands and interrupts carry none. An
+  input of a shape not seen yet counts (`auto-continuation`, a usage limit's reset resuming
+  work, turned up once in 4,231 transcripts), and a turn or reply whose time can't be read
+  refuses. None of the 4,231 local transcripts was unreadable, and the largest (129 MB) reads in
+  0.33 s. The
+  transcripts are Claude Code's own (`<config>/projects/*/<sid>.jsonl`), which sandboxed Bash
+  can't write; a session with none has taken no input. A write within 3 s after a turn reads
+  as older, as a merge's does (`TURN_SLACK`): a lane's after-merge write lands well after the
+  message that started its turn, and its `merged #N` send is a tool call, no turn. It stays out
+  of `handoff?`: a working lane always has turns newer than its record, so the flag would
+  never clear. On a refusal the lead messages the lane, which finishes, writes its record again
+  and resends `merged #N`. `park` keeps only the busy and waiting gate: `lane open` undoes it.
 - **The backlog line moved to the lead.** The lead owns the project STATUS, so the one line at
   merge is a step of its chain, not the lane's.
 
@@ -336,10 +410,11 @@ STATUS.md and README.md, which the rule skips).
 ## Commit pins on ready and merge (lane dev-cycle, 2026-11-04)
 
 An approval attached to a PR number, while the code under that number could still move. A review
-saw commit A, a "small" fix B followed, and the ask for ready only quoted the trial. Fixes are where
+saw commit A, a "small" fix B followed, and the ask for ready only quoted the trial (since
+2026-12-01 a lane marks ready itself and reports it; the pins moved to that report). Fixes are where
 new defects come from, so Hayden picked two pins (2026-11-04):
 
-- **The ready ask names the reviewed commit** and `git diff --stat <sha>..HEAD`. Anything past it
+- **The ready report names the reviewed commit** and `git diff --stat <sha>..HEAD`. Anything past it
   beyond a carry of the lead's notes, a clean merge of main or a version renumber gets reviewed
   again; the trial covers what those merges break. Any other hand-resolved conflict is new code, so
   it counts as a change. pstack's `git patch-id` check is left out: it survives a rebase, and a pushed
@@ -356,7 +431,9 @@ about 8 hours on a blocker fixed in another window 4 minutes later, while lane p
 merge that never needed the reinstall. So a stopped chain still sends step 6's messages, saying what
 stalled, and arms a wake on the blocker ("The lead", step 7, in `skills/lanes/SKILL.md`). A stop at
 step 1 reports the merge as unproven, since a lane's `merged #N` can be wrong, and a DA15/DA16
-refusal tells no lane to merge until Hayden rules: the shared git dir is the thing in doubt.
+refusal tells no lane to merge until Hayden rules: the shared git dir is the thing in doubt. A merged
+`Keep open:` lane passes itself once the reinstall releases its install hold ("Using the merge
+wait"), so a chain stopped before the reinstall holds that pass without a message.
 
 ## One lead per main checkout (lane two-sessions, 2026-10-14)
 
@@ -494,10 +571,10 @@ installed, such as git-lfs) still runs on the files a checkout routes to it: tur
 would make every file it tracks read as modified, so `done` would refuse every LFS lane. `ls`
 alone skips the uncommitted read then, since it can afford to.
 
-**`lane trial`.** Before a lane asks Hayden for ready, it runs
+**`lane trial`.** Before a lane marks its PR ready, it runs
 `lane trial --run "<suite>" --run "<suite>" ...`, sandboxed. It refuses to run anywhere else
-(a plain shell): it removes its scratch trees by path, which is safe only where the sandbox
-bounds what a symlink swapped in for a tree could make git delete, and its suites inherit the
+(a plain shell): it deletes its scratch trees by path, which is safe only where the sandbox
+bounds what a symlink swapped in for a tree could reach, and its suites inherit the
 sandbox. Before it waits for the lock, it also refuses a bad link path, a link under another one,
 and a link the lane lacks (step 3), and a config `trial-locks` entry its `locks` don't list or
 that names `suite`.
@@ -518,6 +595,11 @@ that names `suite`.
 2. It builds the merge with no worktree: from the lane's HEAD, `git merge-tree --write-tree`
    merges the base, then each other live lane's head by id, and `git commit-tree` turns each
    clean result into a dangling commit (a fixed `lane-trial` identity, unsigned; no ref moves).
+   Merge drivers stay off (`--attr-source=<empty tree>`, `core.attributesFile=/dev/null`): a
+   `merge=union` in the lane's `.gitattributes` made a bare merge-tree call clean a merge GitHub
+   refuses, which has no drivers. `<common>/info/attributes` still applies, since git has no
+   switch for it. `--attr-source` needs git 2.43, since `merge-tree` could segfault on it in
+   2.41 and 2.42: on an older git the trial warns that the drivers still apply.
    When the lane's STATUS.md, else the base's (a lane that branched before the line), names the
    lead's branch (its `Lead branch:` line) and that branch holds one, every commit the trial
    merges or tries (this lane's HEAD, the base, each lane's head) first gets the lead branch's
@@ -528,7 +610,7 @@ that names `suite`.
    it is. Merges decide, in order. When the other lane conflicts with the base alone, it needs to
    merge the base before a trial can tell whether it conflicts with this lane: it is untried, not
    a failure, so it never fails the trial, and the report's last line names it (`lane trial: lane
-   X untried (it conflicts with origin/main)`). This lane's ask for ready goes ahead. Every other
+   X untried (it conflicts with origin/main)`). This lane's ready goes ahead. Every other
    conflict fails the trial. Else, with no lane merged before it, or when
    it conflicts with the baseline (this lane's HEAD plus the base, which merges cleanly with
    it), it is this lane's. Else it is between that lane and lanes merged before it: the report
@@ -545,7 +627,20 @@ that names `suite`.
    (SandboxReality, the subagent-policy cases). The first trial makes `.lane-trial/` with a
    `.gitignore` of `*` in it, so neither it nor the trees show in the lane's git status; a
    symlink there is refused. The lead notes' scratch index stays in the temp dir, since no suite
-   runs there. The tree then gets set up as the lane's own tests ran: the lane's gitignored files
+   runs there. The tree is no registered worktree: Claude Code 2.1.326's sandbox mounts
+   `<common>/worktrees` read-only but for the session's own entry, so a sandboxed
+   `git worktree add` fails in every lane (no lane could run a trial from 2026-11-13 until
+   lane trial-fix). Its git dir sits beside it (`.../XXXXXXXX/git`, which `tree/.git` names) and
+   holds its HEAD and index and a `commondir` file naming the shared common dir
+   (gitrepository-layout(5)), so git in the tree sees the repo's objects, refs and config as a
+   linked worktree does, and `lane` there finds the repo and its locks; `git worktree list`
+   never shows it. gc in the repo can't see the tree's HEAD, so a gc that prunes dangling
+   objects (past `gc.pruneExpire`, 2 weeks by default, or at once with `now`) takes the trial's
+   commit: a run fails on a bad object, and a `--keep` tree older than the grace reads
+   `bad object HEAD` (probed on git 2.43, 2026-11-17). A repo whose refs are in reftable
+   (`extensions.refStorage`) keeps a tree's HEAD in a reftable stack, which this git dir lacks, so
+   the trial refuses it up front (not probed: git 2.43 has no reftable). The tree then gets set up as the
+   lane's own tests ran: the lane's gitignored files
    that its `.worktreeinclude` matches are copied in (from the lane, not main, so the suites see
    the lane's copies; git's names are read with `-z`, so a non-ASCII name is never quoted), and
    each path the config's `trial-link` (`lane init --trial-link node_modules,.venv`) or a
@@ -603,11 +698,11 @@ merge's. The number of tests run is never compared, so a fail-fast flag (pytest 
 drops a test package from discovery passes unseen. Node resolves a bare `require` up the parent
 dirs, so a tree in `.lane-trial/` without the link still finds the lane's `node_modules`; the
 link makes it the tree's own path, which tools that read `./node_modules` (its `.bin`) need. And
-a trial killed partway (the Bash cap, a respawn) leaves its tree registered. The sandbox mounts
-each registered worktree's admin dir in every command started after the tree exists, so a later
-sandboxed run can't delete it. The next trial removes the files it can (in `.lane-trial/`, and
-in the temp dir an older `lane` used) and names each registration it can't, which stays,
-harmless, until `lane done` clears it; never a blanket `git worktree prune`. Neither that
+a trial killed partway (the Bash cap, a respawn) leaves its dir behind, which the next trial of
+the lane deletes (in `.lane-trial/`, and in the temp dir an older `lane` used). An older `lane`
+registered its trees as worktrees, and a registration the sandbox mounted can't be removed
+sandboxed, so the next trial deletes such a tree's files and names its registration, which
+stays, harmless, until `lane done` clears it; never a blanket `git worktree prune`. Neither that
 message nor `--keep`'s offers a by-path `git worktree remove --force`: git resolves the path,
 so a symlink swapped in for the tree points it at whatever worktree the link names, and it
 deletes that worktree whole (probed on git 2.43, 2026-10-24). `lane done` clears such a
@@ -621,8 +716,8 @@ lane's files are gone (`done` removes them itself, below), or at once when the l
 by hand. One it can't remove it names as left in place, with no path to remove by hand: run
 sandbox-off, that would follow whatever link made the removal fail. No message of `lane` ever
 offers a by-path removal that can recurse or follow a link (a test pins it); the one removal
-it names, `unlink` for a `.lane-trial` that is a symlink, does neither. The trial adds its trees with `worktree.useRelativePaths=false`, so that text is
-always an absolute path.
+it names, `unlink` for a `.lane-trial` that is a symlink, does neither. The older `lane` added
+its trees with `worktree.useRelativePaths=false`, so that text is always an absolute path.
 
 ## Parked lanes (lane park, 2026-10-29)
 
@@ -630,7 +725,8 @@ Finished lanes waited hours for their merge turn (5.4 h and 5.6 h on 2026-10-28)
 a cap slot, a Claude session and its dev servers. `lane park <id>` ends the lane's sessions and
 frees its cap slot, keeping its worktree, branch, record and claims. `lane open <id>` unparks
 it. A lane that only waits its turn sends the lead `park me`, and the lead parks it without
-asking Hayden, since `open` undoes it.
+asking Hayden, since `open` undoes it. A lane with a next item to plan never parks ("Using the
+merge wait").
 
 **Where the flag lives.** In the state dir, beside `done`'s proof:
 `<repo>-<hash>.parked/<id>.json`, holding the lane's id, created stamp, path and when it was
@@ -646,8 +742,8 @@ the slot again, so the count never trusts the flag alone; with session liveness 
 parked lane holds its slot too. `lane new` refuses at the cap, counted this way.
 
 **The over-cap rule.** `lane open` of a parked lane refuses while the other slot holders already
-pass the cap, and at the cap it opens and says `lane X is over the cap of N by one: for its
-rebase and merge` (Hayden's pick: a parked lane may unpark over a full cap to merge, at most one
+pass the cap, and at the cap it opens and says `lane X is over the cap of N by one: to merge
+main and its PR` (Hayden's pick: a parked lane may unpark over a full cap to merge, at most one
 lane over at a time). It clears the flag only once `tmux new-window` succeeds. `open --print`
 refuses a parked lane, since it would start a session the flag doesn't know of. One hold of
 the lanes lock spans the cap check, `tmux new-window` and the flag's removal, so a second
@@ -688,10 +784,184 @@ keeps every restore entry. On success, under the lanes lock, the flag is written
 removed.
 
 **The board.** A parked lane shows `parked` and never `orphan`; `--json` rows carry `parked`
-(the stamp, or null). With a lane parked or the cap passed, a `cap: N of M slots held (K
-parked)` line follows, with `, X over` past the cap. It counts the same records as `new`, twins included, by the same rule. The lead sends a parked lane no "main
-moved" message: its `rebase` flag carries that to its unpark. `lane trial` keeps merging parked
-lanes, which are live and will merge.
+(the stamp, or null), `base_overlaps` (every file the lane changes that main has changed since
+the lane last merged it, which lights `main-touched`; the `main:` line names up to five) and
+`merges` (the merge times of the lane's merged PRs, or null when gh can't list them; `handoff?`
+and the install line's `overdue` read them). With a lane parked or the cap passed, a `cap: N of
+M slots held (K parked)` line follows, with `, X over` past the cap. It counts the same records
+as `new`, twins included, by the same rule. The lead sends a parked lane no "main moved"
+message, since no session reads it: at the lane's turn the lead runs `lane open <id>` first
+(Merge turns). `lane trial` keeps merging parked lanes, which are live and will merge.
+
+**Idle lanes.** Lane sessions went idle with nothing to wake them (2026-11-08/09): turns ended
+mid-plan after a commit with no question, a finished lane never sent `park me`, and a lane kept
+its waits on Hayden only in chat, so `lane asks` showed none. Three parts answer it, all lane
+sessions only:
+
+- **The stop-check hook** (`hooks/stop_check.py`, on Stop) blocks a turn's end once when it ends
+  with nothing to wait on, in a session launched in a lane (the transcript's first cwd: a
+  Bash `cd` into a lane doesn't make the lead one). A stop passes on a line opening "Waiting on" or "Waiting for" that the reply doesn't only
+  quote (a Waiting on you list, or `Waiting on <who>: <what>`), a waited-on background task (subagent,
+  shell, workflow, cloud session, teammate), a message to the lead or a lane (`uds:`), a pass,
+  plan mode, or a turn Hayden's own typed prompt started without approving a plan in it (he
+  reads that reply first; the prompts pass-respawn and `lane open` type don't count as his).
+  Its rules are in the module's docstring. Two blocking Stop hooks both reach the model, so it
+  sits beside context-watch and watch-guard with no ordering. Its block never holds `lane done`
+  by itself (Stop-hook feedback is no turn to the turn gate), but a reply it draws after a merged
+  lane's record write could, and the gate's refusal path recovers it (the lead messages the
+  lane, which finishes and resends `merged #N`). A post-merge bullet in the reason was tried
+  and dropped (Hayden's pick, 2026-11-17): three review rounds each found a new case its
+  wording got wrong, two of them a wait line where `merged #N` was still owed, which deadlocks
+  against the lead and hides from `stalled`, where the refusal is loud. Its Waiting on you heading is built on
+  `lanelib.HAYDEN_WAIT_HEAD` and read on `\n`-split lines through `lanelib.unquote_heads`, as
+  the turn gate reads them, so the two never disagree on a line. At every lane Stop, a continued
+  one too, it writes `stop-check/<session>.json` in the state dir: its verdict (`why`, before
+  block-once), the last reply's Waiting on you items and the prompt it last blocked. The next
+  two parts read only that record, so the hook, the flag and the list never disagree on what a
+  lane waits for.
+- **The board's `stalled` and `unanswered` flags**: `stalled` is an idle lane whose sessions'
+  last Stops the hook found with nothing to wait on (`why` is `block`), with a Next step, no
+  Asks, and not only waiting its merge turn; no record, or gh down, is not stalled.
+  `unanswered` is an idle session whose transcript ends on an unanswered prompt. A compaction
+  summary at the end is no prompt: Claude Code compacts idle sessions itself ("Compacted while
+  idle").
+- **`lane asks`'s chat waits**: the Waiting on you items the hook recorded for the lane's
+  newest session that `lane.json` doesn't mark ended and that Claude Code's own records place
+  in the lane (`lane.json`'s `sessions[]`, which sandboxed Bash can write, proves nothing). It
+  reads files only, so it runs sandboxed and can't see whether that session still runs: a
+  session killed before its SessionEnd keeps its list showing until a newer one stops. A Stop
+  with no reply text keeps the same prompt's earlier list.
+
+A replay over 30 days of lane transcripts (6463 stops, 143 lanes) would have blocked 4.3% of
+stops. Of 60 sampled blocks, the false ones were fair waits on someone other than Hayden, which no
+phrase match told from a stall, so lanes are taught the `Waiting on <who>:` line at session start
+(the lane-identity text) and in the block's reason. Known limits: a lane that writes a wait line
+instead of working passes; a lead that ran `cd` into a lane and then /clear starts a
+transcript there and reads as that lane (to the lane-identity hook too); the `stalled` check
+reads "waiting its merge turn" from local refs (an open PR whose
+head the remote-tracking ref holds), so a push from elsewhere shows only after a fetch.
+
+## Merge turns (lane lanes-turn, 2026-11-07)
+
+Two failures came from a lane not knowing where it stood in the merge order. Lanes merged main
+after every "main moved" message while they waited (another repo, 2026-10-25), and each merge
+reran their checks and lit `handoff?`. A lane sat idle about 50 minutes because its lead never
+told it its turn had come (another repo, 2026-11-03). So only the lane next in merge order merges
+main, and the lead tells that lane when its turn comes (`skills/lanes/SKILL.md`, The lead, steps 6
+and 7.6).
+
+**The `main-touched` flag.** One case can't wait for the turn: main changed a file the lane
+changes, so a conflict is growing. `lane ls` flags that lane and names the files:
+
+```
+main: changed hooks/stop-ring.sh, which lane lanes-turn changes too: merge origin/main now
+```
+
+The check intersects the lane's changed files (the `overlap` flag's set, uncommitted work
+included) with the three-dot diff from the lane to the base, so only main's commits since the
+lane last merged it count. It runs on each `ls`, and nothing is stored. `rebase` still lights
+whenever a lane is behind, but now means "merge at your turn". STATUS.md is left out, because a
+carry takes the lead's copy whole.
+
+The test is per file, not per conflict. A change elsewhere in the same file flags the lane, which
+costs one merge that wasn't needed. A change in another file that breaks the lane isn't flagged:
+`lane trial`, which merges origin/main onto the lane, finds it before ready.
+
+**A parked lane.** Hayden's pick: the lead runs `lane open <id>` at the lane's turn with no ask,
+since a message reaches no session. The lane opens in plan mode, so it stops for his plan approval
+before it merges. A parked lane flagged `main-touched` but not next stays parked until its turn
+(Hayden's pick, 2026-11-07): reopening it early would take the one over-cap slot another lane's
+turn may need.
+
+## Using the merge wait (lane plan-wait, 2026-12-01)
+
+A `Keep open:` lane that finished its PR sent `park me` and sat idle until its merge turn. Its next
+PR was planned only after the merge, the lead's "#N chain done: run /pass" and a fresh session, so
+Hayden's plan approval and the whole build sat on the critical path. In another repo two lanes
+waited about 20 hours on chain-done messages lost when the lead compacted. Hayden's picks
+(2026-12-01; the first two relayed from that repo's lead through lane gh-asks):
+
+1. Once its PR only waits its merge turn, a lane whose Next names a next item plans it in plan
+   mode at once, and Hayden approves during the wait.
+2. After approval it may also build the item during the wait, but only while the work changes no
+   file the queued PR changes; otherwise it stops until the merge.
+3. It builds in a second checkout inside the lane, never by switching the lane's folder.
+4. It passes itself after the merge: in dotclaude once its install hold is released, elsewhere
+   on the merge (plus the repo's deploy check where it deploys). The lead's chain-done message
+   is gone.
+5. The session-start line and stop-check's reason say so.
+
+Rejected: building the next branch in the lane's own folder during the wait (switch in place).
+`lane ls`, `lane trial`, the overlap and `main-touched` checks, `park` and `done` all read the
+branch the lane's folder has checked out (`lane_head`), and the install links point into that
+folder, so a switch would make the board, trials and the install describe the next item while the
+queued PR still waits. Also rejected: leaving it as it was.
+
+**Costs.** A planning or building lane keeps its cap slot: a park ends the session, and the
+approval marker must be dated within the session that passes (handoff-check's approval check), so
+the session that got the approval is the one that hands off and passes. A merge turn that comes
+before the approval merges as usual, with the plan ask still open.
+
+**The second checkout.** `lane next start <b>` builds `<lane>/.lane-next/` as `lane trial` builds
+its trees: `tree/` holds the files and `git/` its own HEAD and index, naming the shared common dir
+in a `commondir` file (gitrepository-layout(5)). A commit there moves `refs/heads/<b>` in the
+shared repo directly. A nested `git worktree add` can't run sandboxed, since the sandbox mounts
+`.git/worktrees` read-only apart from the session's own entry. The approved plan first used a
+shared clone (`git clone --shared`); a probe (2026-12-01) showed its branch had to be pushed back
+into the repo and the clone couldn't be removed sandboxed (the sandbox mounts a nested repo's
+`.git/config` and `.git/hooks` read-only). The trial's form needs neither: a probe committed there
+and removed it, all sandboxed, and the lane's `git status` and `git worktree list` stayed clean.
+Its own `.gitignore` of `*` hides it from the lane's status.
+
+**No GitHub in start.** Every `lane next` verb runs sandboxed, where gh can't run, so `start`
+can't ask which PRs used a name, as `lane new` does. Hayden's pick (2026-12-01): `start` refuses a
+HEAD that isn't pushed and a name that is already a local or origin branch, and the lane runs a
+bare `gh pr list --head <b> --state all` first. Rejected: a bare `lane next name` that writes a
+stamp in the state dir (a new sandbox-off command), and a bare `start` (it would check out
+sandbox-off from the shared git dir, which every lane can write: LR7's risk).
+
+**Losing nothing.** `lane done` refuses a lane while `.lane-next` stands, by its presence alone,
+with no git run on lane-written files outside the sandbox: its `.gitignore` hides it from the
+status `done` checks, so the worktree remove would delete it. `handoff-check` fails on a record
+that doesn't name `.lane-next` and its branch, so a fresh session knows to adopt it. It runs no git
+there: `lane park` and pass-respawn run it outside the sandbox, and git in that tree takes its
+config from a git dir the lane writes. Review found two ways in (a repointed `commondir`, a
+`config.worktree` hiding the extension that reads it), and since nothing loses work without the
+check (`done` refuses on presence, `adopt` and `drop` refuse uncommitted work, sandboxed), the
+status went rather than a third guard. `lane next drop` removes a clean one and keeps the
+branch. A removal (by `drop` or `adopt`) writes a `removing` mark into `.lane-next` before its
+first delete and takes it out last, and gives itself write on read-only dirs (a Go module cache
+is 0555). A removal cut short anyway (a kill, a file it can't delete) leaves the mark, or an
+empty dir: every other `lane next` verb, `lane done` and `handoff-check` then point to `lane next
+drop`, which finishes it with no clean check, since that check passed before the first delete
+(review round 5, Hayden's pick, 2026-12-01). A dir broken by hand, with no mark, still refuses.
+
+**The overlap rule.** `lane next check` intersects the queued PR's files (the three-dot diff from
+the base) with the next work's (committed, staged, changed and untracked, from the base it
+started at). A file in both means a review fix on the queued PR would conflict, so the lane
+commits what it has and stops building until the merge. After the merge, `lane next adopt`
+switches the lane to `<b>`, merges the base into it and removes `.lane-next`.
+
+**The self-pass.** `lane next wait-release` runs sandboxed (a probe read the install links
+there), as background Bash under its 2-hour cap. It polls until no installed link points into a
+lane, this one or another (`install-state.py`'s holders, which the board's `install: held by` line reads) and, where
+installed links read the main checkout, that checkout's HEAD holds the queued PR's merge and
+setup.sh has installed from it since. The last two came from review: a lane holding no install
+would otherwise pass before the lead's sync-main, or between it and the reinstall, onto old files
+(a new hook or skill unlinked, settings.json not merged). setup.sh makes every link anew, so the
+newest managed link's own mtime (`install-state.py`'s `installed_at`) dates the install (the
+newest: a leftover link setup.sh no longer makes keeps its old mtime for good); it must
+be no older than the first commit on the main checkout's first-parent line that holds the merge
+(the sync), since the lead commits its backlog line after the reinstall, and nothing may hold
+`install.lock` (mid-run, the newest link says nothing yet; a `lane done` checking the links holds
+it too). It looks before the link reads and again after them, since a run that takes the lock in
+between may have remade only some links when the mtime is read; free after the reads means that
+run has finished. The look is a shared, non-blocking flock, which works sandboxed. Limit: where
+`flock` is missing (macOS without Homebrew's, git-bash) setup.sh runs unlocked, so the look can't
+see a run there. A look that fails counts as not yet. With no lead, nobody runs the chain: after a second timeout, or when no lead answers,
+the lane tells Hayden and stops. "Holds the merge" means an ancestor, or a merge of the lane's HEAD into it that
+changes nothing (a squash or rebase merge); `lane next adopt` uses the same test, and takes
+`--merged` for a squash merge whose lines main has changed since.
 
 ## Bug reports from other repos (lane bug-route, 2026-10-18)
 
@@ -1081,6 +1351,288 @@ in the repo's or a worktree's config never counts: no lane's sandbox can write t
 system config, and any lane can write a worktree's. Reading those keys takes git 2.26 or later
 (`git config --show-scope`); an older git refuses the fetch and says so.
 
+## Heavy-run guard and lock tickets (lane lock-guard, 2026-11-29)
+
+Another repo's rule is that full suites, typecheck, build, lint and browser runs go under
+`lane lock quiet`. Two of its lanes ran them unlocked beside other lanes' gates and a timing run
+(2026-11-23), and brief rules didn't stop it. Its `--wait` waiters also lost a freed lock to
+commands started later, twice in one day, since `lane lock` polled the flock and kept no queue
+(the next section's queue fixed that).
+Hayden picked two opt-ins (2026-11-23 and 2026-11-24), both off by default. Both are accident
+stops, not boundaries: they catch a session that forgets, not one that means to get past them.
+
+### The guard
+
+`lane init --heavy 'quiet:npm test|npm run build|tsc|node --test'` (repeatable, one lock each;
+`quiet:` drops that lock's patterns, `''` drops all) writes `heavy-quiet` into the lanes config.
+Each lock must be one of the config's `locks`; `init` warns when one isn't in `trial-locks`,
+since a `lane trial --run` of a matching suite is then refused. `--short-run 30` writes
+`short-run`. Only a bare
+`lane init` writes the config, which sits in the state dir where sandboxed Bash can't.
+
+In a lane session of a repo with a `heavy-*` key, the lane-identity hook appends one line to
+`CLAUDE_ENV_FILE` at every session start: `export PATH=<scripts>/guard:"$PATH"
+LANE_GUARD=<config>`. Claude Code sources that file before each Bash call. The lane measured how
+far it reaches (2026-11-29, `.lane/artifacts/path-probe.md` in the lock-guard lane's archive):
+sandboxed and sandbox-off calls, a subagent's calls, and a session resumed after `/compact` all
+read it, and the PATH prepend comes after the shell snapshot's PATH, so it wins. The hook has no
+matcher, so a /clear, a fork and a `claude --bg` start get the line too. The main checkout never
+does.
+
+`guard/` holds `node`, `npm`, `npx`, `tsc` and `systemd-run`, all links to
+`skills/lanes/scripts/heavyguard.py`. Each names its run from the real arguments, never from
+shell text, which no guard splits the way the shell does. So `bash -c`, `env`, `setsid`,
+scripts and writer subagents all reach it:
+
+- A pattern matches when its first word is the run's name and its other words appear among the
+  run's arguments in order: `npm test` matches `npm --silent test`, not `npm install test-utils`.
+- `node <script>` also goes by the script's basename, the script being the first word past
+  node's options that names an existing file (node takes a value as the next word for options
+  such as `--disable-warning`). npm puts `node_modules/.bin` ahead of the guard on PATH, and a
+  `#!/usr/bin/env node` script there runs as `node <path>`, so a `tsc` or `playwright test`
+  pattern still catches it.
+- A match passes when a `lane lock` above the run holds the pattern's lock: a `LANE_LOCKS_HELD`
+  entry of this repo's key whose process (pid and start time) is an ancestor, as `lane`'s own
+  re-entrant check reads it. A `&` job that outlives its `lane lock` is reparented and refused.
+- With `short-run` set, a match also passes when the run names an existing file and an ancestor
+  is `timeout N` with 0 < N <= `short-run` (`timeout 0` means no limit).
+- Otherwise it exits 126 and prints the locked form (`lane lock quiet -- npm test`). The guard
+  applies to every Bash call of the session, wherever its cwd: the lock is about the machine's
+  load. Outside the main checkout and the lanes root, where `lane lock` can't find the repo, it
+  prints the form to run from the lane (`lane lock quiet -- sh -c 'cd /tmp/x && npm test'`). It finds the
+  real program as the first PATH entry after the guard that holds no guard copy (the marker line
+  in the docstring), so the npx shim in `~/.local/bin` still runs, and two guards never exec each
+  other. A config that won't parse refuses every guarded run; a config that is gone passes.
+- The `systemd-run` wrapper checks the command after systemd-run's options, with `env`,
+  `setsid`, `nice` and `timeout` prefixes taken off. A `--scope` run keeps the caller's PATH,
+  so the inner `node` is checked again; a service unit starts from the manager's environment,
+  so only that first command is checked there.
+
+It misses an absolute path to the real program, a hand-set `LANE_LOCKS_HELD`, a PATH reset, a
+shell string inside a systemd-run service unit, and any program it has no wrapper for (`bun`,
+`pnpm`, `make`). A locked `systemd-run` service run without `--wait`, `--pipe`, `--pty` or
+`--scope` passes, but systemd-run returns at once, so the lock ends while the unit still runs:
+give it `--wait`. A running lane session gets the guard at its next start (`/pass`), since the
+env file is written then. Each wrapped call costs about 30 ms more (`node -e 1` took 26 ms
+bare and 57 ms through the guard, 2026-11-29, load about 9 on 12 cores). `lane ls` prints a
+`guard:` line naming the locks and patterns.
+
+### Lock tickets
+
+`lane init --lock-tickets quiet` names locks a lane takes only with a ticket. The lead issues
+one with a bare `lane go <lane> quiet [--ttl 30m]` (default 60 minutes) from the main checkout:
+a JSON file under `<config>.tickets/` naming the lane, its `created` stamp (a later lane of the
+same id never takes it), the lock and the expiry. `lane go` refuses while another unspent,
+unexpired ticket for that lock stands (Hayden, 2026-11-29), so the runs go in the order the lead
+issues them; it also removes tickets that are spent, run out or of a closed lane. A ticket of
+a lane whose worktree is gone stops counting, and `lane go <lane> quiet --revoke` withdraws a
+lane's unspent ticket (one issued to the wrong lane, or to one that won't run).
+
+`lane lock quiet` from a lane then checks for an unspent ticket before it waits, so a refused
+run never queues, and spends it at the acquire by creating `<common>/lanes/<id>/spent/<ticket
+id>` with `O_EXCL`: a second run of the lane that waited on the same ticket finds it spent and
+refuses. A ticket that runs out while its run waits is refused at the acquire too, since `lane
+go` may have issued the next one by then and the two runs would race: give `--ttl` room for the
+wait. A re-entrant hold (a command under the lock's own `lane lock`) neither needs nor
+spends one, and `lane trial` takes its locks the same way, checking every ticket it needs
+before it waits on its first lock and spending them only once it holds them all (a give-up on
+`suite` keeps the ticket). `--ttl` runs up to 24 hours. The main checkout takes no ticket, unless the run comes from a lane session whose Bash went
+there (its session id is in a lane's `lane.json`). From a checkout that is no lane, such as a writer subagent's worktree, the ticket is the one of
+the lane whose `lane.json` sessions hold `CLAUDE_CODE_SESSION_ID`: a subagent's Bash carries its
+parent's id (the probe above). A writer of a main-checkout session (the lead's) takes none, as
+its session's file in `~/.claude/sessions/` shows a cwd in the main checkout. Anything else
+refuses. `lane go` checks and writes under the lanes lock, so two at once can't both issue.
+
+Only a bare command writes the tickets dir, so no lane can issue itself a ticket. The spent mark
+has to sit where sandboxed `lane lock` can write, so a lane that deletes its mark gets its
+ticket back (Hayden picked this split, 2026-11-29). `lane ls` prints a `tickets:` line for each
+outstanding ticket.
+
+## Lock queue and shared holds (lane lock-queue, 2026-11-30)
+
+Another repo's `--wait 5400` waiter lost a freed lock three times to runs started after it
+(2026-11-09): `lane lock` polled `flock(LOCK_NB)` every 50 ms, so the fastest poller won. Its
+2-minute gates also waited 30+ minutes behind a 50-minute browser sweep, though run side by side
+the gate passed 4 times of 4 (median 259 s against 219 s alone, 2026-10-30). So runs now queue
+in arrival order, and a lock may opt into shared holds.
+
+`lane init --shared-locks quiet=2,gate` names the locks `lane lock <name> --shared -- <cmd>` may
+take. `=N` caps the shared holders at N; with no `=N` there is no cap, so counted slots stay off
+until a repo sets one. A `--shared` run of any other lock is refused before it queues, so the
+trial's `suite` or the `install` lock never runs twice at once by a wrong flag (Hayden picked the
+per-lock opt-in over letting every caller decide, 2026-11-30). Shared holders run together; an
+exclusive run waits for all of them.
+
+**The queue.** Each run writes a ticket `t-<seq>-<ex|sh>-<token>` in
+`<common-dir>/lanes/_locks/.queue/<name>/` and keeps it until it runs. The sequence number is
+one more than the newest live ticket's, assigned under the queue's `.mutex`; no wall clock is
+involved, since WSL's steps. A run tries every 50 ms, each try under the mutex, which is held
+only for non-blocking steps:
+
+- An exclusive ticket tries the lock once it is the oldest. While the lock is held it stays at
+  the head, so shared runs that came after it wait behind it. That is the turnstile a plain
+  shared flock lacks: without it a stream of shared runs could starve the exclusive one forever.
+- A shared ticket tries once every ticket ahead of it is shared and the shared holders, plus
+  the shared tickets ahead of it, number fewer than the cap: a freed slot goes to the oldest. Once in, it writes a holder file `h-<token>` with its holder line and
+  drops its ticket.
+
+The flock on `_locks/<name>` still decides who runs (`LOCK_EX` exclusive, `LOCK_SH` shared), so
+the queue only orders runs. A bug in it can delay or reorder them, never let two exclusive runs
+in at once, and a `lane` from before the queue, or any process holding the file's flock, still
+excludes. Such an old `lane`, still waiting across an install, polls the file directly and can
+jump the queue.
+
+**Nothing wedges it.** Each ticket's and holder file's owner holds `LOCK_EX` on it for its life.
+A run that can take that lock has proved the owner dead (the kernel lets go however a process
+dies), and removes the file under the mutex. There is no pid, since each sandbox's pid namespace
+hides other processes, and no /proc read, so the check works on macOS too. A waiter rewrites a
+beat counter in its ticket at every try. The runs behind it pass over a ticket whose beat has
+stood still for 30 s by their own monotonic clock (one stopped with Ctrl+Z), and it keeps its
+place when it resumes. A `--wait` that runs out, a Ctrl-C and any error drop the ticket. A run
+that finds, after its flock, that the lock file's inode no longer matches its path (someone
+removed it while the run waited) reopens it and tries again, so a removed file never leaves two
+holders.
+
+**Nesting.** `LANE_LOCKS_HELD` keeps its form, so the heavy-run guard counts a shared hold as a
+hold. `LANE_LOCKS_SHARED` names the entries that are shared holds. A take of the same lock under
+an outer hold runs under it, except an exclusive take under a shared hold, which is refused
+because it would wait on itself; a trial under `lane lock quiet --shared` is refused the same
+way. A shared hold of one lock around an exclusive take of another works. Nest locks in one
+fixed order in every mode: two runs holding `gate` and `quiet` shared, each then taking the
+other's lock, deadlock once an exclusive run waits on each, since a shared take queues behind a
+waiting exclusive one (round-2 review, 2026-11-30). Two exclusive runs nested in opposite orders
+deadlock the same way, queue or not.
+
+`lane ls` prints `locks: <name> held by <line>` for an exclusive holder, one `locks: <name>
+shared by <line>` per shared holder (with the cap when set), and `locks: <name> queue: 1.
+exclusive <line>; 2. shared <line>` for the waiters in order. `lane park` refuses a lane that
+holds a lock in either mode or waits in a queue. Lock tickets (above) apply to `--shared` as
+they do to an exclusive run: checked before the run queues, spent at the acquire.
+
+Known limits. `_locks/` sits in the common git dir, which sandboxed commands can write, so
+these are accident stops, not boundaries: a sandboxed `rm` of a ticket lets the runs behind it
+pass, and a planted file held open can stall a lock. The unsandboxed board opens `_locks`, the
+queue dirs and their files one step at a time with `O_NOFOLLOW` (`O_NONBLOCK` for files) and
+reads only regular files, so a planted link at any step can't put another file's text on the
+board and a FIFO can't block it; `lane lock` refuses a queue dir reached through a link. Only a
+scan under the queue's mutex opens a waiter's temp file, so a board read never makes a waiter
+fail to lock its own new file. A waiter stopped inside the queue's mutex
+(a window of microseconds) stalls admission until it continues, and a stopped holder still holds
+its lock, as before.
+
+## Machine locks (lane lock-queue, PR 2, 2026-11-30)
+
+A dotclaude trial's load failed another repo's 80 ms timing test at 81.9 ms (2026-11-30): repo
+locks keep a repo's own lanes apart, not two repos on one machine. Machine locks are a second set
+of locks, shared by every repo's lanes on the machine, with the same queue, shared holds and caps
+as a repo's.
+
+```
+lane init --machine-locks quiet,suite --machine-shared-locks quiet=2   # once, any repo
+lane init --machine-map suite=quiet:shared+suite                       # in each repo that opts in
+```
+
+**The machine config** sits in the state dir (`lanes-machine.toml`), which no sandboxed command
+can write. A bare `lane init` from any repo's main checkout writes it. `--machine-locks` lists the
+machine locks in their nesting order; `--machine-shared-locks` names those runs may hold shared,
+each with an optional cap, as `--shared-locks` does for a repo. One file for the machine, not one
+per repo, because the cap guards the machine's memory (Hayden, 2026-11-30). An init that leaves
+another repo's map unbacked (a machine lock dropped, or one no longer shared) warns with that
+repo's config path.
+
+**The map** sits in each repo's lanes config. `suite=quiet:shared+suite` makes every take of the
+repo's `suite` lock (a `lane lock suite` and each trial's hold) also take machine `quiet` shared
+and machine `suite` in the run's own mode. A target with `:shared` is always taken shared; one
+without follows the run, so a `--shared` run of a lock mapped to a machine lock the machine config
+doesn't share is refused. That is how a trial, an untimed load, sits beside other untimed runs on
+`quiet` while another repo's timed run takes `quiet` exclusively and waits for it (Hayden picked
+this "map with modes" over a one-to-one map, 2026-11-30). A repo with no map takes no machine
+lock and its `lane init` never reads the machine config; only its `lane ls` reads both, to show
+other repos' holders. One thing does change for it: its `lane lock` run from inside another
+repo's mapped hold is refused (next paragraph), since three repos could otherwise deadlock (review
+round 2, 2026-11-30).
+
+**Taking them.** Every run takes all its repo locks first, then all their machine locks in
+nesting order, each machine lock once, all under one `--wait`, and lets go in the reverse order.
+A trial's trial-locks and `suite` that map to one machine lock take it once: exclusive when either
+takes it in the run's exclusive mode, shared only when both take it shared. Because no run waits
+for a repo lock while it holds a machine lock, no two runs can deadlock across the two kinds, and
+machine locks are only ever taken in nesting order. A take that would wait for a repo lock under
+a hold of any machine lock is therefore refused, `lane lock gate -- lane lock suite` with `gate`
+mapped included, though the docs' order for repo locks allows it: the outer run would hold
+machine `quiet` while it waited for repo `suite`, which a plain `suite` run could hold while it
+waited for machine `quiet` (review round 1, 2026-11-30). Take the unmapped lock outside, or let a
+trial take both. The refusal holds across repos too: a `lane lock` in a repo with no map, run
+inside another repo's mapped hold, is refused, or that hold's run could wait on it while a third
+repo's run holds it and waits for the machine lock. A take of the same repo lock under an
+outer hold still runs under it.
+
+Each hold adds a `machine-<12 hex>/<name>@<pid>:<start>` entry to `LANE_LOCKS_HELD` (and
+`LANE_LOCKS_SHARED`); the hex is the machine dir's hash, so a test under another HOME never
+mistakes a real hold for its own. Every refusal comes before the first wait: a map the machine
+config no longer backs, a `--shared` run on a machine lock it doesn't share, and a repo lock
+under a machine hold.
+
+**Where they live.** Lock files and queues sit in `~/.cache/claude-sandbox/lane-locks/`, which
+settings.json's sandbox `allowWrite` opens on every platform, so a sandboxed `lane lock` in any
+repo can take them and no settings change is needed. The board reads it as it reads a repo's
+`_locks`: by directory fd, with `O_NOFOLLOW` at each step, regular files only. The same accident
+stops apply as for a repo's `_locks`, now across repos: any sandboxed command of any repo can
+remove a ticket or plant a file there. A wipe of `~/.cache` while a run holds a lock drops that
+hold: later runs make a new lock file and no longer wait for it, as after removing a repo's
+`_locks`.
+
+**Fail closed.** A machine config that won't read or parse makes every mapped take refuse
+("won't parse"), so no mapped run goes ahead without its machine lock. Unmapped repos take
+their locks and run `lane init` without reading it; their `lane ls` prints `machine: config
+refused`. `lane init --machine-locks <list>` from any main checkout rewrites it.
+
+**The board.** `lane ls` in any repo prints `machine: <name> held by <repo> <holder line>`,
+`shared by` and `queue:` lines for every machine lock the machine config lists, each holder line
+starting with its repo's directory name. `lane park` needs no machine check: a run holds a machine
+lock only while it holds a repo lock, and park already refuses a lane holding or queued for one.
+
+## macOS (lane macos-port, 2026-11-30)
+
+macOS has no `/proc`. There, lanelib reads every process fact this doc says comes from `/proc`
+(pids, start, cwd, argv, environment, listening sockets, open files, boot) from
+`skills/lanes/scripts/procmac.py`, which calls libproc and sysctl through ctypes. Tests that pass a
+fake `/proc` tree keep the Linux reader on both systems.
+
+**Fail closed.** What procmac can't read raises `lanelib.CantTell`, which is not an `OSError`, so
+no handler reads it as "gone". It reaches `lane` as a one-line refusal with exit 1. Three places
+choose otherwise: `take_lead` warns and leaves the lead where it was; a signal whose target's start
+can't be read is not sent; and `lane serve`, when it can't read the server it just started,
+SIGKILLs that server's session group by id (its leader is still unreaped, so the id is still
+serve's). `pids_visible()` is True only once `procmac.self_check()` reads its own process and its
+parent, so `done`, `park` and `go` refuse on a Mac where that fails, as they do in the sandbox.
+`SANDBOX_RUNTIME=1` marks sandboxed Bash there.
+
+**Start times.** A macOS session file's `procStart` is a UTC ctime string with 1 s resolution,
+not clock ticks. `lanelib.start_matches` is the one compare of a stored start with a live one;
+the lead record and `lane lock`'s held entries store procmac's live start in microseconds.
+
+**Known limits.**
+- No pidfd: `signal_proc` rechecks the start just before `kill`, so a pid reused in between
+  is hit.
+- No `O_PATH`: dirs that lanes only walk through open `O_SEARCH` there (`lanelib.O_WALK`),
+  which also passes an execute-only dir.
+- macOS's `openat` with `O_CREAT` and no `O_EXCL` fails with ENOENT for the loser of a race to
+  make the name, so two lane commands making one lock file at once lost one. Every such open
+  goes through `lanelib.create_at`, which retries: the name exists by then.
+- `os.waitid` exists only from Python 3.13, and `lane serve` refuses without it. `lane` re-runs
+  itself under Homebrew's python, which is newer.
+- Claude's process name on macOS is its version string (`2.1.332`), so a session is known by its
+  session file, never by name.
+- macOS hides the environment of Apple's own binaries, such as `/bin/sh` and `/bin/sleep`,
+  even from their own user (their argv still reads, but procmac reads the two as one).
+  `lanelib.env_hidden` tells such a process from a gone one. No `LANE_SERVE` token can be read from one, so `lane serve --stop` and `lane done`
+  can't prove it a serve's: after ending what they can prove, they name each member of the
+  serve's session whose environment is hidden (pid, name, cwd) as left running, never signal it,
+  and exit 0, so end it yourself. A `--stop` that can't end the serve (a hidden shell restarting
+  its server) names them in its refusal. In the lane's dir, one no lane session started refuses
+  `done` before any signal, as any process whose environment can't be read does.
+
 ## Layout
 
 Claude Code treats every path under `.git/` as a "sensitive file", so Edit/Write there always
@@ -1098,7 +1650,8 @@ stays in the common dir, which sandboxed Bash can write (S1).
 $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.toml
                                 the config: root, setup cmd, port range, block, live-lane cap, base
                                 (<remote>/<branch>, default origin/main), locks, autopass,
-                                model, effort, trial-link, trial-locks; written only
+                                model, effort, trial-link, trial-locks, lock-tickets,
+                                heavy-<lock>, short-run; written only
                                 by a bare `lane init`
 $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.lead.json
                                 the lead record: the main-checkout session that last acted as
@@ -1111,6 +1664,9 @@ $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.closing/<id>.json
 $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.parked/<id>.json
                                 lane <id>'s parked flag ("Parked lanes"), written only by a
                                 bare `lane park`, removed by `lane open` and `lane done`
+$XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.tickets/<ticket id>.json
+                                a one-use lock ticket ("Heavy-run guard and lock tickets"),
+                                written only by a bare `lane go`
 $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.served/<id>/<port>.json
                                 what `lane serve` started on a port ("Ports and `lane serve`"),
                                 written only by a sandbox-off serve, removed by `serve --stop`
@@ -1118,8 +1674,11 @@ $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.served/<id>/<port>.json
 
 <common-dir>/lanes/             CLI-owned; written by `lane` and by hooks, never by the Edit tool
   .lock                         flock for every CLI write (claims are atomic)
-  _locks/<name>                 one flock per shared gate (`lane lock`), holding the holder line
+  _locks/<name>                 one flock per shared gate (`lane lock`), holding the exclusive holder's line
+  _locks/.queue/<name>/         its queue: `.mutex`, a ticket `t-<seq>-<ex|sh>-<token>` per waiter and
+                                an `h-<token>` per shared holder, each flocked by its owner
   <id>/lane.json                id, branch, path, base_sha, port, block, claims[], state, sessions[], created/updated, opened
+  <id>/spent/<ticket id>        a ticket's spent mark, made by the `lane lock` that spent it
   <id>/mirror/                  copy of <lane>/.lane/, refreshed by a Stop and SessionEnd hook, so a raw
                                 `git worktree remove` (which deletes ignored files) loses nothing
   _closed/<id>-<date>/          lane.json + .lane/ archived on `lane done`
@@ -1149,11 +1708,11 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
 - **S3, `excludedCommands`:** `lane new` fetches and `lane ls` asks gh for PR state, and both
   need the credential the sandbox hides; `ls`, `open`, `done`, `addr` and `lead` also need to
   see other processes. PR 1 excluded `lane *`. PR 2 narrowed it to `lane init`, `new`, `adopt`, `ls`,
-  `open` and `done` (lane-addr added `addr`, two-sessions `lead`, park `park`, DA15/DA16 `sync-main` with a PR number, and ports' PR 2 `port ls` and `port who`, which read other processes' sockets), each by name, because `lane lock -- <cmd>` must stay sandboxed: under
+  `open` and `done` (lane-addr added `addr`, two-sessions `lead`, park `park`, lock-guard `go`, DA15/DA16 `sync-main` with a PR number, and ports' PR 2 `port ls` and `port who`, which read other processes' sockets), each by name, because `lane lock -- <cmd>` must stay sandboxed: under
   `lane *`, any command wrapped in it ran sandbox-off without the `dangerouslyDisableSandbox`
   flag the delete guard checks. `whoami`, `claim`, `release`, `who`, `note`, `asks` and `lock`
   touch only `<common-dir>/lanes/` and the lane's `.lane/`, which a lane-rooted sandbox can
-  write (S1). A sandboxed (piped) `ls` says what it skipped; `new`, `port`, `open`, `done`, `park`, `sync-main`, `addr` and `lead` refuse.
+  write (S1). A sandboxed (piped) `ls` says what it skipped; `new`, `port`, `open`, `done`, `park`, `go`, `sync-main`, `addr` and `lead` refuse.
   `serve` has no entry: it refuses in the sandbox and runs only when its caller turns the
   sandbox off, so each start meets the usual approval ("Ports and `lane serve`").
   `park` fetches, asks gh, sees and signals the lane's sessions and writes its flag in the
@@ -1205,7 +1764,7 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   asks: `lane init --setup` names the command each new lane runs, `lane init --root` moves where
   lanes live, and `lane done --abandon` closes unmerged work. The rest of `lane` asks nothing.
   The excluded-command guard (docs/delegation.md) then let `ls`, `port`, `new`, `adopt`, `open`, `done`,
-  `park`, `sync-main`, `addr` and `lead` take allow rules, so the classifier never refuses them: an allow rule skips the
+  `park`, `go`, `sync-main`, `addr` and `lead` take allow rules, so the classifier never refuses them: an allow rule skips the
   classifier, and the guard checks each call's git config, PATH and cwd first. The three asks
   still win.
   A lane that installs from its worktree (`lane lock install -- ./setup.sh`) points the installed
@@ -1396,10 +1955,13 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   `idle`, `waiting`, or `shell` while a background shell runs at the prompt), as `states` in
   `--json`. A stopped session (Ctrl+Z) drives none of these columns: its lane gets the `stopped`
   flag (beside `orphan` when no session runs), and `--json` lists it in `stopped_sessions`. The lead messages a lane that sits idle past soft: "context N k, run /pass". It does this by hand for now; no code
-  sends that message. The lead never respawns another lane's pane, since only that lane holds
-  the context its handoff needs.
+  sends that message. The lead never respawns another lane's pane for a pass, since only that
+  lane holds the context its handoff needs; it reopens a lane only in the two cases the skill
+  names (a parked lane at its merge turn, and on Hayden's yes a merged lane whose gate fails with
+  no session left).
 - **`lane lock <name> -- <cmd>`** serializes shared gates with a flock on
-  `<common-dir>/lanes/_locks/<name>`, apart from the CLI's own `.lock`. The name must be listed in
+  `<common-dir>/lanes/_locks/<name>`, apart from the CLI's own `.lock`, taken in arrival order
+  (`--shared` beside other shared runs; "Lock queue and shared holds"). The name must be listed in
   the config's `locks`, since a typo would split the mutual exclusion. Once it holds the lock, it
   writes a holder line (lane id, `main`, or the checkout's kind and path; start time; command), which a waiting run and the
   `lane ls` footer show. There is no pid: each sandboxed command has its own pid namespace, so a
@@ -1662,7 +2224,10 @@ copied as the link), and skips
     whole run, waits up to 5 minutes for another run, then stops before changing anything. It
     runs unlocked only where `flock` is missing or the state dir can't be made (macOS,
     git-bash); a lock file it can't open stops the run.
-  - **Seen elsewhere:** `lane ls` shows `install: held by lane <id>`. `lane done` refuses while
+  - **Seen elsewhere:** `lane ls` shows `install: held by lane <id>`, with `overdue` once a PR of
+    that lane merged after the install, which is when the lead's reinstall should have run. It
+    compares `mergedAt` with the oldest link's mtime, since `setup.sh` remakes every link: a
+    Keep-open lane's earlier PR predates its newer install and stays quiet. `lane done` refuses while
     any link, or setup-tmux.sh's `~/.tmux.conf` block, points into the lane, naming for each the
     installer that relinks it (`setup.sh`, `setup-tmux.sh`, or by hand).
   - **The plugin line:** `setup.sh` prints one line when a mod or plugin changed since the last

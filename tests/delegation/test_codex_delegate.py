@@ -70,20 +70,38 @@ FAKE_CODEX = textwrap.dedent('''\
 ''')
 
 
-def kill_tree(pid):
-    """SIGKILL pid and every descendant, found by walking /proc/*/stat ppids, as Claude Code's
-    time-limit kill does (probed 2026-10-02): only a process reparented out of the tree escapes
-    it. Returns the pids it signalled."""
-    children = {}
+def parents():
+    """{pid: ppid} for every process this user can read: /proc/*/stat on Linux, procmac on macOS
+    (cd.dc's own reader, skills/lanes/scripts/procmac.py), which has no /proc."""
+    if cd.dc.DARWIN:
+        pm, ppids = cd.dc._procmac(), {}
+        for pid in pm.pids():
+            try:
+                info = pm.bsdinfo(pid)
+            except pm.Unavailable:
+                continue
+            if info is not None:
+                ppids[pid] = info[2]
+        return ppids
+    ppids = {}
     for name in os.listdir("/proc"):
         if not name.isdigit():
             continue
         try:
             with open(f"/proc/{name}/stat") as f:
-                ppid = int(f.read().rsplit(")", 1)[1].split()[1])
+                ppids[int(name)] = int(f.read().rsplit(")", 1)[1].split()[1])
         except (OSError, ValueError, IndexError):
             continue
-        children.setdefault(ppid, []).append(int(name))
+    return ppids
+
+
+def kill_tree(pid):
+    """SIGKILL pid and every descendant, found by walking ppids (parents), as Claude Code's
+    time-limit kill does (probed 2026-10-02): only a process reparented out of the tree escapes
+    it. Returns the pids it signalled."""
+    children = {}
+    for child, ppid in parents().items():
+        children.setdefault(ppid, []).append(child)
     tree, todo = [], [pid]
     while todo:
         p = todo.pop()
@@ -176,10 +194,36 @@ class Commands(unittest.TestCase):
             self.assertEqual(c[:4], ["systemd-run", "--user", "--scope", "-q"])
             self.assertIn("MemoryMax=8G", c)
 
+    def test_wrap_without_systemd_run_warns_off_macos_only(self):
+        # No systemd-run: Linux warns that the cap is gone; macOS, which has no VM for the cap
+        # to protect, runs uncapped without a word.
+        for darwin, want in ((False, "codex-delegate: systemd-run not found, running without a "
+                                     "memory cap\n"), (True, "")):
+            err = io.StringIO()
+            with self.subTest(darwin=darwin), mock.patch.object(cd.dc, "DARWIN", darwin), \
+                    mock.patch.object(cd.shutil, "which",
+                                      lambda name: "/bin/timeout" if name == "timeout" else None), \
+                    contextlib.redirect_stderr(err):
+                self.assertEqual(cd.wrap(["codex"], 60, "8G"),
+                                 ["timeout", "--kill-after=30", "60", "codex"])
+            self.assertEqual(err.getvalue(), want)
+
+    def test_wrap_takes_gtimeout_where_timeout_is_missing(self):
+        # macOS: Homebrew's coreutils names GNU timeout gtimeout. Where timeout exists, or
+        # neither does, the bare name stays, so Linux runs as before.
+        for have, want in (({"timeout", "gtimeout"}, "timeout"), ({"gtimeout"}, "gtimeout"),
+                           (set(), "timeout")):
+            with self.subTest(have=have), mock.patch.object(
+                    cd.shutil, "which", lambda name: f"/bin/{name}" if name in have else None):
+                self.assertEqual(cd.wrap(["codex"], 60, "8G", scope=False)[:3],
+                                 [want, "--kill-after=30", "60"])
+
 
 class Phase(unittest.TestCase):
     def test_a_line_too_deep_for_json_is_skipped(self):
-        self.assertRaises(RecursionError, json.loads, "[" * 20000)  # deep enough on this build
+        # Python 3.12 recurses (RecursionError); 3.15 reads to the end and finds it unclosed
+        # (JSONDecodeError, a ValueError). phase catches both.
+        self.assertRaises((ValueError, RecursionError), json.loads, "[" * 20000)
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "events.jsonl")
             with open(path, "w") as f:
@@ -241,9 +285,17 @@ class Audit(unittest.TestCase):
 
     def test_an_unreadable_meta_or_model_line_fails_the_audit(self):
         # A skipped meta line may hide a child thread (in any rollout), a model line its model.
-        deep = "[" * 100000 + "]" * 100000  # RecursionError in json
+        # A nesting too deep for json is unreadable where json recurses (RecursionError, 3.12);
+        # a build that parses it (3.15 does) reads that line as a plain object, so there only
+        # the unclosed line is unreadable.
+        deep = "[" * 100000 + "]" * 100000
+        try:
+            json.loads(deep)
+            lines = ['{"type": "%s", ']
+        except (ValueError, RecursionError):
+            lines = ['{"type": "%s", ', '{"type": "%s", "x": ' + deep + '}']
         for name, marker in (("U", "session_meta"), ("R", "turn_context")):
-            for line in ('{"type": "%s", ' % marker, '{"type": "%s", "x": %s}' % (marker, deep)):
+            for line in (form % marker for form in lines):
                 self.rollout("R", None, "gpt-5.6-sol")
                 self.assertEqual(cd.audit("R", 0)["unreadable"], 0)
                 path = os.path.join(self.day, f"rollout-2026-x-{name}.jsonl")
@@ -450,7 +502,9 @@ class FullRun(unittest.TestCase):
         self.assertIn("gpt-5.6-terra", call["argv"])
         self.assertTrue(call["prompt_head"].startswith("# Delegation contract"))
         out = summary["out"]
-        self.assertTrue(out.startswith(os.path.join(self.work, ".codex-delegate")))
+        # Resolved: a Mac's temp dir is under /var, a link to /private/var.
+        self.assertTrue(os.path.realpath(out).startswith(
+            os.path.join(os.path.realpath(self.work), ".codex-delegate") + os.sep), out)
         self.assertTrue(os.path.exists(os.path.join(out, "events.jsonl")))
 
     def test_invalid_report_exits_4(self):

@@ -76,6 +76,8 @@ EXCLUDED = [
              ["lane done chart-fix"]),
     Excluded("lane park *", "checks the push with gh, sees and signals the lane's sessions, "
              "writes its flag in the state dir", ["lane park chart-fix"]),
+    Excluded("lane go *", "writes a lock ticket in the state dir and sees the session above it",
+             ["lane go chart-fix quiet", "lane go chart-fix quiet --ttl 30m"]),
     Excluded("lane sync-main *", "proves the merge with gh, fetches, builds the merge in a "
              "store under the state dir and checks it out (DA15/DA16)", ["lane sync-main 42"]),
     Excluded("lane addr *", "sees other sessions' processes to tell a live one from a stale file",
@@ -131,7 +133,8 @@ EXCLUDED = [
 SANDBOXED = ["tmux -L x ls", "tmux send-keys -t %1 x", "tmux lsp", "tmux display-message -p x",
              "tmux -V", "FOO=1 tmux ls", "codex exec x", "codex --version", "codex mcp add x",
              "codex login", "lane lock gate -- true", "lane trial --run true", "lane whoami",
-             "lane claim 42", "lane port claim 5191",
+             "lane claim 42", "lane port claim 5191", "lane next start next-item",
+             "lane next adopt", "lane next wait-release",
              "git clone x", "git -C . fetch", "git -c k=v fetch", "claude-alt -p x",
              "git push ../r feat", "git push /tmp/r feat", "git push upstream feat",
              "gh gist create f", "gh gist new f", "gh release download v1 -O x",
@@ -297,8 +300,9 @@ CLAUDE_COMMANDS = {
                "reset-project-choices": "ask", "serve": "ask"},
     ("plugin",): {"configure": "ok", "details": "ok", "disable": "ask", "enable": "ask",
                   "eval": "ask", "help": "ok", "init|new": "ask", "install|i": "ask",
-                  "list": "ok", "marketplace": "ask", "prune|autoremove": "ask", "tag": "ask",
-                  "test": "ask", "uninstall|remove": "ask", "update": "ask", "validate": "ok"},
+                  "list": "ok", "marketplace": "ask", "prune|autoremove": "ask",
+                  "restore-set-aside": "ask", "tag": "ask", "test": "ask",
+                  "uninstall|remove": "ask", "update": "ask", "validate": "ok"},
     ("sandbox",): {"help": "ok", "install": "ask", "status": "ok",  # a hidden group
                    "uninstall": "ask"},
 }
@@ -329,7 +333,7 @@ CLAUDE_RULES = [
     Rule(f"Bash(claude plugin* {sub}*)", "installs, removes or changes plugins",
          [f"claude plugin {sub.strip()} x"])
     for sub in ("disable", "enable", "init", "new", "install", "i ", "marketplace", "prune",
-                "autoremove", "tag", "uninstall", "remove", "update")
+                "autoremove", "restore-set-aside", "tag", "uninstall", "remove", "update")
 ] + [
     # Like --plugin-dir: the path is in the command text, but the code under it is whatever the
     # sandbox wrote there (Hayden, 2026-10-13).
@@ -365,15 +369,24 @@ OTHER_RULES = [
          ["gh run download 5 -D x"]),
 ] + [
     # In the excluded families gh still reads a file by path outside the sandbox, where denyRead
-    # doesn't bind it, and sends it to GitHub, so each such flag asks (Hayden, 2026-10-13). A
-    # bundle like `-dF` slips past a glob; Part 2's guard parses gh's arguments and replaces these
-    # asks. A shell redirect needs no rule: it is opened in the sandbox.
-    Rule(f"Bash(gh {glob})", "reads a local file and sends it to GitHub", [sample])
-    for glob, sample in (
-        ("*--body-file*", "gh pr edit 5 --body-file b.md"),
-        ("*--input*", "gh api repos/o/r --input body.json"),
-        ("* -F*", "gh api repos/o/r -F body=@f"),
-        ("*--field*", "gh api repos/o/r --field body=@f"))
+    # doesn't bind it, and sends it to GitHub (Hayden, 2026-10-13). For gh pr and gh issue,
+    # hooks/gh_publish_check.py parses gh's arguments (bundles like `-dF` too) and refuses a file
+    # gh reads unless it is a regular file in the project or the sandbox's temp dir and off
+    # denyRead, so `--body-file` asks nothing there (Hayden, 2026-12-01). gh
+    # api keeps its asks: REST stays unallowed, and graphql reads should use -f. A shell
+    # redirect needs no rule: it is opened in the sandbox.
+    Rule(rule, "reads a local file and sends it to GitHub", samples)
+    for rule, samples in (
+        ("Bash(gh *--input*)", ["gh api repos/o/r --input body.json"]),
+        ("Bash(gh api* -F*)", ["gh api repos/o/r -F body=@f", "gh api -F body=@f repos/o/r",
+                               "gh api graphql -F query=@q.graphql"]),
+        ("Bash(gh *--field*)", ["gh api repos/o/r --field body=@f"]))
+] + [
+    # graphql reads are allowed (Hayden, 2026-12-01); a mutation writes. Probed on 2.1.333: a
+    # quote-split "mut"'ation' still asks, and $'\x6dutation' is refused as unreadable. The
+    # hook asks on a mutation it reads too.
+    Rule("Bash(gh api graphql *mutation*)", "a GraphQL mutation writes to GitHub",
+         ["gh api graphql -f query='mutation{addStar(input:{starrableId:\"x\"}){clientMutationId}}'"]),
 ] + [
     Rule("Bash(lane init *--setup*)", "names the command each new lane runs",
          ["lane init --setup 'npm ci'"]),
@@ -408,7 +421,7 @@ DENIES = CLAUDE_DENY + PRACTICES_DENY
 # no ask or deny.
 NO_ASK = ["lane ls", "lane ls --json", "lane open chart-fix", "lane open chart-fix --print",
           "lane new chart-fix --claim 42 --goal x", "lane done chart-fix", "lane park chart-fix",
-          "lane sync-main 42",
+          "lane go chart-fix quiet", "lane sync-main 42",
           "lane init --cap 4",
           "lane adopt ../x", "lane lead", "lane addr lead", "lane addr --repo ~/dotclaude lead",
           "pass-respawn -C /x --compact", "pass-respawn -C /x --print",
@@ -427,7 +440,12 @@ NO_ASK = ["lane ls", "lane ls --json", "lane open chart-fix", "lane open chart-f
           "claude -p --no-session-persistence",
           "codex login status", "codex doctor", "gh pr view 5", "gh auth status",
           "gh auth status --hostname github.com", "git push origin feat/x", "git fetch origin",
-          "git ls-remote origin", "git pull --ff-only"]
+          "git ls-remote origin", "git pull --ff-only",
+          # Opening a draft rides on the approved push, and readies are the lane's own call
+          # (Hayden, 2026-12-01); gh_publish_check.py checks the body file instead of an ask.
+          "gh pr create --draft --title t --body-file b.md", "gh pr create -d -t t -F b.md",
+          "gh pr edit 5 --body-file b.md", "gh pr comment 5 --body-file b.md", "gh pr ready 5",
+          "gh api graphql -f query='{viewer{login}}'"]
 
 # Skill commands that ask by design, each rare and run by a person's decision.
 SKILL_ASKS = {"lane init --root": "moves where lanes live; the lead runs it once per repo",

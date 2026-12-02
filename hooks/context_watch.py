@@ -23,7 +23,8 @@ KiB are read, then once 8 MiB when no such entry is in them. Any miss says nothi
 nothing. At a Stop the turn's final reply lands in the transcript about 100 ms into the hook
 (spike A8), so while the last main-chain user or assistant entry is a user's (or none is in
 reach), the watcher re-reads every 25 ms for up to STOP_WAIT (1.5 s); past that it logs a line
-to stderr and uses the last count on disk, if any. The count is merged into ctx/<session>.json
+to stderr and uses the last count on disk, if any. decide() logs to stderr too, when a checkout
+under a lanes root doesn't resolve to a lane (autopass_state.lane_setting). The count is merged into ctx/<session>.json
 as {tokens, time} on every event, firing or not (SessionStart(compact) merges tokens null); a
 `window` there (the model's context window, which the statusline widget writes) lowers the
 tiers' window (autopass_state.window).
@@ -503,7 +504,7 @@ def cached_mode(rec: dict, cwd, pane):
     if (isinstance(m, dict) and isinstance(m.get("on"), bool) and m.get("flag") == gen
             and isinstance(m.get("at"), (int, float)) and 0 <= now - m["at"] < MODE_TTL):
         return m["on"], None
-    on, source = aps.decide(cwd, pane)
+    on, source = aps.decide(cwd, pane, log=sys.stderr.write)
     return on, {"on": on, "source": source, "at": now, "flag": gen}
 
 

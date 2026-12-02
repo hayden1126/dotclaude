@@ -15,6 +15,7 @@ import time
 from unittest import mock
 
 import test_cli  # by module: a class imported by name would have its tests collected here too
+import _fixture
 from _fixture import LANE
 
 import lanelib  # on sys.path through _fixture
@@ -152,6 +153,21 @@ class Park(ParkBase):
         self.flag()
         self.lane("done", "chart-fix", "--abandon")
         self.assertEqual(glob.glob(self.flag_glob()), [])
+
+
+class ParkedBoard(ParkBase):
+    def test_a_parked_lane_still_shows_main_touched(self):
+        # No session reads a message to a parked lane, so the board is what the lead reads.
+        self.commit("chart.txt", "axis\n", cwd=self.path)
+        self.flag()
+        self.commit("chart.txt", "main\n")
+        self.git("push", "-q", "origin", "main")
+        flags = self.row()["flags"]
+        self.assertIn("parked", flags)
+        self.assertIn("main-touched", flags)
+        # It waits for its turn (Hayden's pick), so the line says so.
+        self.assertIn("main: changed chart.txt, which lane chart-fix changes too: merge "
+                      "origin/main at its turn", self.lane("ls").splitlines())
 
 
 class ParkRefusals(ParkBase):
@@ -354,7 +370,7 @@ class Cap(ParkBase):
         self.lane("new", "gamma")  # gamma holds the one slot
         self.tmux()
         out = self.lane("open", "chart-fix")
-        self.assertIn("lane chart-fix is over the cap of 1 by one: for its rebase and merge", out)
+        self.assertIn("lane chart-fix is over the cap of 1 by one: to merge main and its PR", out)
         self.assertEqual(glob.glob(self.flag_glob()), [])
         self.assertIn("cap: 2 of 1 slots held (1 parked), 1 over", self.lane("ls"))
         p = self.run_lane("open", "beta")
@@ -527,13 +543,8 @@ class Round1Cap(ParkBase):
             self.addCleanup(lambda: second.poll() is None and (second.kill(), second.wait()))
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline and second.poll() is None:
-                fds = os.path.join("/proc", str(second.pid), "fd")
-                try:
-                    if any(os.readlink(os.path.join(fds, f)) == lock_file
-                           for f in os.listdir(fds)):
-                        break
-                except OSError:
-                    pass
+                if _fixture.holds_open(second.pid, lock_file):
+                    break
                 time.sleep(0.02)
             time.sleep(0.2)  # from its open to its flock
             # The first open finishing under the lock: its window opened, its flag removed.
@@ -559,12 +570,8 @@ class Round2(ParkBase):
         self.addCleanup(lambda: proc.poll() is None and (proc.kill(), proc.wait()))
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and proc.poll() is None:
-            fds = os.path.join("/proc", str(proc.pid), "fd")
-            try:
-                if any(os.readlink(os.path.join(fds, f)) == lock_file for f in os.listdir(fds)):
-                    break
-            except OSError:
-                pass
+            if _fixture.holds_open(proc.pid, lock_file):
+                break
             time.sleep(0.02)
         time.sleep(0.2)  # from its open to its flock
         return proc

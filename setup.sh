@@ -21,6 +21,29 @@ say()  { printf "\033[1;36m==>\033[0m %s\n" "$*"; }
 warn() { printf "\033[1;33m!!\033[0m  %s\n" "$*" >&2; }
 
 # ---------------------------------------------------------------------------
+# macOS prerequisites
+# ---------------------------------------------------------------------------
+# Apple ships python 3.9, bash 3.2 and no GNU timeout. The hooks start
+# python3, bash and timeout (or Homebrew's gtimeout) from PATH; the subagent policy needs python
+# 3.12 and section 0's tamper check 3.11, so without Homebrew's tools a Mac would get hooks that
+# block every Agent spawn and quietly skip others. So the run stops here, before anything
+# changes. This runs under whatever bash is on PATH, Apple's 3.2 included: keep it to 3.2 syntax.
+if [[ "$(uname -s)" == Darwin ]]; then
+  need=""
+  found="$(python3 -I -c 'import sys; print("%d.%d.%d" % sys.version_info[:3]); sys.exit(sys.version_info < (3, 12))' 2>/dev/null)" ||
+    need+=$'\n'"  - python3 3.12 or newer, first on PATH (found: ${found:-none})"
+  bash -c '(( BASH_VERSINFO[0] >= 5 ))' 2>/dev/null ||
+    need+=$'\n'"  - bash 5 or newer, first on PATH (found: $(command -v bash || echo none))"
+  command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1 ||
+    need+=$'\n'"  - timeout or gtimeout on PATH (GNU coreutils)"
+  if [[ -n $need ]]; then
+    warn "macOS: setup needs Homebrew's tools:$need"
+    warn "Run: brew install bash python coreutils. Then rerun setup.sh from a shell whose PATH lists Homebrew's bin first. setup.sh stopped before changing anything"
+    exit 1
+  fi
+fi
+
+# ---------------------------------------------------------------------------
 # 0. One run at a time, and a lane's install holds until the lead's
 # ---------------------------------------------------------------------------
 # Two runs at once would interleave their links, so a run first takes a flock on install.lock in
@@ -339,6 +362,27 @@ for f in "$REPO_DIR"/agents/*.md; do
   [[ -e "$f" ]] || continue
   link "$f" "$CLAUDE_DIR/agents/$(basename "$f")"
 done
+
+# macOS has no ~/.local/bin, and no shell startup file puts it on PATH, yet the hooks, skills and
+# lanes call these CLIs by name and Claude Code's installer puts `claude` there. So on macOS the dir
+# is made and a marked block at the end of ~/.zprofile (every login zsh: Terminal, iTerm, ssh,
+# tmux's panes) moves it to PATH's front, ahead of Homebrew's bin that `brew shellenv` adds
+# earlier in the file, as the npx shim needs. zsh's ${path:#...} drops an earlier copy first, so a
+# nested login shell doesn't stack copies. This run's PATH gets the same, for the npx check below.
+# Another login shell (bash, fish) reads no ~/.zprofile, so it is told to add the dir itself.
+if [[ "$(uname -s)" == Darwin ]]; then
+  mkdir -p "$HOME/.local/bin"
+  printf '%s\n' 'path=("$HOME/.local/bin" ${path:#"$HOME/.local/bin"})' \
+    | python3 -I "$REPO_DIR/marked-block.py" "$HOME/.zprofile" \
+        "# >>> dotclaude PATH (setup.sh) >>>" "# <<< dotclaude PATH <<<" "$TS"
+  rest=":$PATH:"
+  while [[ $rest == *":$HOME/.local/bin:"* ]]; do rest="${rest//":$HOME/.local/bin:"/:}"; done
+  rest="${rest#:}"
+  rest="${rest%:}"
+  export PATH="$HOME/.local/bin${rest:+:$rest}"
+  [[ "$(basename "${SHELL:-}")" == zsh ]] \
+    || warn "macOS: your login shell is ${SHELL:-unknown}, which reads no ~/.zprofile: put ~/.local/bin first on its PATH so lane, claude and the other CLIs resolve by name"
+fi
 
 # A skill that ships a CLI gets it on PATH, so the invocations printed in its
 # SKILL.md and by its own tools actually resolve; so does each standalone tool in
@@ -801,12 +845,13 @@ cat <<'EOF'
  3.  Re-authenticate any MCP servers (context7, chrome-devtools) from
      inside Claude Code with /mcp.
 
- 4.  Windows/WSL only: the Stop + Notification hooks call powershell.exe. The
-     sounds come from hooks/stop-ring.sh and hooks/notify.sh, only for a session
-     you see (hooks/session-pane.sh); the toast goes through hooks/notify.sh
-     (WSL via wslpath, native Windows via cygpath) and renders notify-toast.ps1.
-     On macOS/Linux, swap them for your platform's notifier (osascript /
-     notify-send). For the tmux window indicator, run ./setup-tmux.sh once.
+ 4.  Sounds and toasts: the sounds come from hooks/stop-ring.sh and
+     hooks/notify.sh, only for a session you see (hooks/session-pane.sh); the
+     toast goes through hooks/notify.sh. On Windows/WSL they call powershell.exe
+     (WSL via wslpath, native Windows via cygpath) and render notify-toast.ps1.
+     On macOS they use afplay and osascript: allow notifications for Script
+     Editor once in System Settings. On Linux, swap in notify-send. For the
+     tmux window indicator, run ./setup-tmux.sh once.
 
  5.  The session-title hook (hooks/session-title.sh) needs python3 on PATH;
      if absent it fails open (leaves the title unchanged).
@@ -817,7 +862,9 @@ cat <<'EOF'
  6.  The Bash sandbox is ON in settings.json, with failIfUnavailable, so Claude
      Code refuses to start without bubblewrap and socat (Linux/WSL2):
        sudo apt install bubblewrap socat
-     (setup warns above if either is missing.) The seccomp filter ships inside
+     (setup warns above if either is missing; macOS needs nothing extra, but
+     its sandbox denies writes to any .vscode dir, so run package installs
+     that unpack one in your own terminal.) The seccomp filter ships inside
      the native claude binary. `claude sandbox status` prints the posture.
      The subagent policy hook (hooks/subagent-policy.sh, python3 >= 3.12)
      FAILS CLOSED for delegated agents only; the main thread never runs it.
@@ -833,6 +880,9 @@ cat <<'EOF'
      claude and the other excluded heads are refused. Setup ends with its
      scan (hooks/excluded_guard.py --scan): rerun it after adding a PATH dir
      or cloning a repo with in-repo git hooks.
+     The gh publish check (hooks/gh-publish-check.sh) needs python3 and
+     timeout (gtimeout on macOS), and FAILS CLOSED for gh pr, issue and api
+     calls.
      The lane hooks (hooks/lane-identity.sh, hooks/lane-guard.sh) need
      python3 >= 3.11 (tomllib) and fail open; see docs/lanes.md.
 

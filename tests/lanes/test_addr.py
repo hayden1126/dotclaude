@@ -10,13 +10,13 @@ import json.scanner
 import os
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import time
 import unittest
 from unittest import mock
 
+import _fixture
 from _fixture import LANE, LiveSessions
 import lanelib  # noqa: E402  (on sys.path once _fixture is imported)
 from test_cli import load_lane_script
@@ -172,7 +172,7 @@ class Addr(LiveSessions):
 
     def test_a_socket_another_user_owns_is_refused(self):
         path = os.path.join(self.socks, "x.sock")
-        os.mknod(path, stat.S_IFSOCK | 0o600)
+        _fixture.make_socket(path)
         self.assertEqual(lanelib.socket_of({"messagingSocketPath": path}), path)
         with mock.patch.object(lanelib.os, "getuid", return_value=os.getuid() + 1):
             self.assertIsNone(lanelib.socket_of({"messagingSocketPath": path}))
@@ -684,6 +684,7 @@ class AddrRepo(LiveSessions):
                 self.refused(path, f"git places it in the repo of {self.home}, but the nearest "
                              ".git above it is not that repo's git dir")
 
+    @unittest.skipIf(_fixture.DARWIN, _fixture.NO_UTF8_NAMES)
     def test_a_git_dir_name_that_is_no_utf8_refuses_cleanly(self):
         # rev-parse prints the name raw; strict decoding would end in a traceback.
         odd = os.path.join(os.fsencode(self.home), b"x\xff")

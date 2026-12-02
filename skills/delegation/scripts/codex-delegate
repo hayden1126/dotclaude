@@ -39,8 +39,8 @@ The contract every run gets, whatever the brief says:
   and the run's own (so astra fails any run that didn't choose it), and on a session_meta
   or turn_context line that won't parse (audit_unreadable), since it may hide either.
 - Sandbox: workspace-write rooted at --dir, network only with --network.
-- Limits: a systemd-run --user --scope memory cap (so an OOM kills Codex, not the WSL VM)
-  and a hard timeout.
+- Limits: a systemd-run --user --scope memory cap (so an OOM kills Codex, not the WSL VM;
+  none on macOS, which has no such VM) and a hard timeout.
 - Report: --output-schema with skills/delegation/report.schema.json, then validated again
   here, because a refusal or a failed turn can leave no valid report.
 - Ledger: a pending row before launch (a run that dies on startup still shows), start
@@ -63,6 +63,18 @@ whose run was cancelled meanwhile exits with the cancel's stop row's exit, 1. `c
 once the run is stopped, and 2 for an unknown run, one that has ended, one whose Codex hasn't
 started or can't be verified, or when the run's finalize lock stays busy.
 """
+
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+
 import argparse
 import contextlib
 import datetime
@@ -198,10 +210,15 @@ def resume_cmd(thread_id, model, workdir, out, network=False, effort=None):
 
 
 def wrap(cmd, timeout_s, mem, scope=True):
-    lim = ["timeout", "--kill-after=30", str(timeout_s)]
+    # GNU timeout; Homebrew's coreutils names it gtimeout on macOS. The bare name wherever
+    # timeout exists (or neither does), so Linux runs as before.
+    tool = "gtimeout" if not shutil.which("timeout") and shutil.which("gtimeout") else "timeout"
+    lim = [tool, "--kill-after=30", str(timeout_s)]
     if scope and shutil.which("systemd-run"):
         return ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={mem}"] + lim + cmd
-    if scope:
+    # macOS runs uncapped and says nothing: the cap exists so an OOM kills Codex rather than
+    # the WSL VM, and macOS has no VM to lose (it pauses or kills the app hogging memory).
+    if scope and not dc.DARWIN:
         print("codex-delegate: systemd-run not found, running without a memory cap",
               file=sys.stderr)
     return lim + cmd

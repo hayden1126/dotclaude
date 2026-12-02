@@ -278,7 +278,8 @@ class TmuxConf(unittest.TestCase):
                 for n in dirs + names if ".dotclaude-" in n]
 
     def test_the_write_is_one_os_replace(self):
-        py = heredoc(read(SCRIPT))
+        self.assertIn('python3 -I "$REPO_DIR/marked-block.py" "$HOME/.tmux.conf"', read(SCRIPT))
+        py = read(os.path.join(REPO, "marked-block.py"))
         self.assertNotIn('open(path, "w")', py)
         self.assertEqual(py.count("os.replace("), 1)
 

@@ -29,7 +29,9 @@
 # dequeue, as above) fires no UserPromptSubmit (its hook ran when it was queued, before this
 # Stop), so on a dequeue the child paints busy instead: at the end of the settle window, without
 # waiting on Haiku, or when Haiku answers. Each verdict goes to ring.log as
-# `stop input=<yes|no|error> [reason=...] [resumed=1] ms=<n> painted=<1|0|->`.
+# `stop input=<yes|no|error> [reason=...] [resumed=1] ms=<n> painted=<1|0|->`, the reason
+# naming the path that decided: wait-you, wait-other (the reply's wait lines, read in code),
+# haiku, empty, or an error's word (wants_input.py's docstring).
 #
 # settings.json invokes this as `bash "$HOME/.claude/hooks/stop-ring.sh"`. Event JSON arrives
 # on stdin. Fail-open: any error skips the sound (exit 0), never blocks.
@@ -58,6 +60,9 @@ input=$(cat 2>/dev/null)
 # (hooks/pass-banner.sh) and Ctrl-b Up (tmux/pass-last). hooks/stop_ring.py, beside this script's
 # real path and run with python3 -I, does all of this and has the details.
 here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+# GNU timeout; Homebrew's coreutils names it gtimeout on macOS. Empty when neither exists, and
+# then the classifier's pipe fails and the verdict reads as an error, as before.
+timeout_bin=$(command -v timeout || command -v gtimeout)
 read -r spawned busy tasks agents prompt size transcript < <(printf '%s' "$input" | \
   python3 -I "$here/stop_ring.py" 2>/dev/null)
 
@@ -112,7 +117,7 @@ stop_glyph() {
 classify_then_paint() {
   local fd verdict reason ms painted=- note="" mine="#{==:#{@claude_turn},$4}"
   local busy_paint="#{?$mine,#{?#{@claude_wait_by},wait,busy},#{@claude_state}}"
-  exec {fd}< <(printf '%s' "$input" | timeout 12 python3 -I "$here/wants_input.py" 2>/dev/null)
+  exec {fd}< <(printf '%s' "$input" | "$timeout_bin" 12 python3 -I "$here/wants_input.py" 2>/dev/null)
   sleep "${DOTCLAUDE_RING_SETTLE:-1}"
   if resumed "$1" "$2"; then
     note=" resumed=1"

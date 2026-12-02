@@ -78,7 +78,7 @@ Each layer covers what the others can't.
 | `writer` | `agents/writer.md` | Enforces: `isolation: worktree`, no Agent tool, and the policy's worktree root |
 | Spawn guard | `hooks/agent-spawn-guard.sh`, `skills/delegation/scripts/agent-spawn-guard` | Enforces: denies a `writer` spawn without `isolation` on the call, and a named spawn without the `team-` prefix. Fails closed |
 | Sandbox | `settings.json` `sandbox` | Enforces (OS): the write roots, `denyRead` (the credential barrier, plus tool tokens and shell history), `denyWrite` (the enforcement sources, and the repo files that run outside the sandbox: `statusline/`, `notify-toast.ps1`, `chrome-debug.ps1`, `chrome-bg.ps1` (`bin/chrome-bg` runs it on every start), `codex/`, `tmux/`, `bin/`, `setup-tmux.sh`, `tests/` (the canary runs it), and `setup.sh` with the scripts and lists it installs from; installed from a lane, that checkout's copies too), and the network allowlist. The home PATH and install dirs an excluded command resolves through are Edit deny rules in `permissions.deny` instead, which Claude Code also merges into the sandbox and which bind the Edit and Write tools too (see "The excluded-command guard"). A sandboxed `git switch` or `merge` that touches a `denyWrite` file fails; `git pull` already runs outside. `failIfUnavailable`, and `autoAllowBashIfSandboxed: false`, so Hayden's prompts stay as they were |
-| Excluded-command guard | `hooks/excluded-guard.sh`, `hooks/excluded_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: an excluded command runs only when its cwd resolves to the project's own repository, the other git config it reads and every PATH dir and file its head resolves through are write-protected, and `claude` or `codex` runs from the project root. See "The excluded-command guard" below. Fails closed for excluded heads |
+| Excluded-command guard | `hooks/excluded-guard.sh`, `hooks/excluded_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: an excluded command runs only when its cwd resolves to the project's own repository, the other git config it reads and every PATH dir and file its head resolves through are write-protected, and `claude` or `codex` runs from the project root, and a git push forces only in the one pinned lease form ("Force pushes" below). See "The excluded-command guard" below. Fails closed for excluded heads |
 | Excluded-command check | `hooks/excluded-check.sh` (`excluded_guard.py --session`), a SessionStart entry in `settings.json` (timeout 5) | Observes: what the guard would refuse from the session's project and PATH, shown once per change in its findings. Fails open |
 | Subagent policy | `hooks/subagent-policy.sh`, `skills/delegation/scripts/subagent-policy`, `skills/delegation/policy.toml` | Enforces: see "Subagent policy" below. Fails closed for the tools it polices |
 | Report check | `hooks/report-check.sh`, `skills/delegation/scripts/report-check` | Enforces acceptance: a schema-invalid report from one of our roles, or any subagent's report while one of its own background commands runs, is sent back twice at most between them; a handback (auto mode) let through while a command runs carries a note naming it. Fails open |
@@ -86,7 +86,7 @@ Each layer covers what the others can't.
 | Canary and due checks | `hooks/delegation-due.sh`, `skills/delegation/scripts/delegation_checks.py`, `skills/delegation/due.toml` | Observes: `delegation-ledger canary` re-verifies enforcement on this Claude Code version; `due` runs the cheap checks at session start (the quick tier includes a run of the installed watch-guard shim) and shows Hayden what needs their attention, including the watch nudges: unresolved watches whose waiter's exit reaches nobody, and watches that ended while no Claude process listened. Fails open |
 | Public GitHub client | `skills/delegation/scripts/gh-public` | GET-only access to api.github.com for delegated agents, optionally with a public-read token |
 | Brief and report | `skills/delegation/BRIEF.md`, `report.schema.json` | Persuades (the brief); checks (the schema) |
-| Codex wrapper | `skills/delegation/scripts/codex-delegate` | Enforces: model gate, sandbox, memory cap (via systemd-run when available, otherwise a warning), timeout, schema, and a recursive model audit. Records its own watch, with itself as the waiter, and exits 75 at `--max-wait`, before the Bash cap. Runs Codex under a detached supervisor, double-forked out of its own process tree, so a killed wrapper leaves Codex running; `cancel` stops a run on purpose |
+| Codex wrapper | `skills/delegation/scripts/codex-delegate` | Enforces: model gate, sandbox, memory cap (via systemd-run when available, otherwise a warning; on macOS none and no warning), timeout, schema, and a recursive model audit. Records its own watch, with itself as the waiter, and exits 75 at `--max-wait`, before the Bash cap. Runs Codex under a detached supervisor, double-forked out of its own process tree, so a killed wrapper leaves Codex running; `cancel` stops a run on purpose |
 | Waiter | `delegation-ledger wait` | Enforces liveness: records a watch, polls it with a heartbeat, and exits before the Bash cap with the exact re-arm line. Refuses to run sandboxed. With `--detached`, the waiter the watch guard starts when it acknowledges a lapse: up to a day, its end said at a later stop |
 | Watch guard | `hooks/watch-guard.sh`, `skills/delegation/scripts/watch-guard`, a `Stop` entry in `settings.json` (timeout 5) | Enforces liveness on the main thread: blocks a stop once per lapsed watch, once per job that ended unnoticed, once per adoption (after a `/clear` or a crash), once per command killed at its time limit, and once for a detached waiter's end or failure. Acknowledging a lapse, it starts that detached waiter. Fails open |
 | Re-arm allow rule | `settings.json` `permissions.allow`: `Bash(delegation-ledger wait *)` | A re-arm never stops at a permission prompt |
@@ -97,7 +97,7 @@ Each layer covers what the others can't.
 
 Where the work plans an independent review, the gate stays closed until one has run. If no
 reviewer can run (a denied spawn, a deadline stop with the diff unread), the lane records
-`BLOCKED: independent review` in its Asks for Hayden and doesn't ask for ready until Hayden waives
+`BLOCKED: independent review` in its Asks for Hayden and doesn't mark the PR ready until Hayden waives
 it. The author's own session doesn't count, and green tests aren't a review: they check what the
 author thought of. A one-sentence fast-track change has no review step, so it is exempt.
 
@@ -108,7 +108,7 @@ it read, so an unread command would give a no-shell role a route to execution. A
 the lines. We didn't make
 a command mandatory: doc reviews and races no quick command triggers would lose real findings
 (Hayden, 2026-11-04). The rule and the gate come from pstack-claude, and the finding format from
-ponytail (both MIT), rewritten here; neither is installed.
+ponytail (github.com/dietrichgebert/ponytail), both MIT, rewritten here; neither is installed.
 
 ### Subagent policy
 
@@ -196,6 +196,41 @@ repo that turns the sandbox off loses subagent Bash; the policy still applies.
 - **rm:** `-r` outside the root, allowWrite and temp is denied; so are a dynamic or glob target of
   `-r`, git metadata, and `/` or home.
 - **MCP:** only the read tools listed in `[mcp]`. A new MCP tool fails closed until it is listed.
+  A machine-local overlay adds reads this public repo must not name, such as a private server's:
+  - It lives at `/etc/dotclaude/policy.local.toml`, outside git. The hook reads it only when a
+    call misses the `[mcp]` list.
+  - It may hold only `[mcp] read_tools`, for example
+    `read_tools = ["mcp__example__get_page", "mcp__example__list_*"]`, matched as fnmatch globs
+    the way `[mcp]` is. Each entry is `mcp__<server>__<tool>`, spelled in letters, digits, `_`,
+    `.`, `-` and the one wildcard `*`, and its tool part starts with a literal character other
+    than `_`, as every `[mcp]` entry does (`get_*`). A tool part that starts with `*` matches
+    every tool on that server, its write tools too, and `mcp__srv___*` is `*` on a server named
+    `srv_`. `?` and bracket sets are refused because fnmatch can read them as a separator or a
+    wildcard that a text check misses: `mcp__example_[__]*` is `mcp__example__*` to fnmatch.
+    A literal start still allows a broad glob such as `g*`, so list exact names where you can.
+  - Known limit: Claude Code joins server and tool with `__` and turns punctuation into `_`, so
+    a server named `a (beta)` has tools named `mcp__a__beta__...`, and `mcp__a__b*` matches all
+    of them. No spelling rule tells the two apart. Glob only a server whose name no other
+    server's name extends, or list exact names.
+  - It counts only when root owns the file and every directory above it, and none of them is
+    writable by group or others. The hook checks the open file's resolved path, so a symlink
+    into a directory someone else owns is ignored. Ownership, not the sandbox, is the guard: a
+    sandbox-off Bash call runs as Hayden, and the kernel refuses it a write to `/etc`.
+  - The path is fixed, with no override: a user can mount a filesystem (FUSE) that reports root
+    as the owner of anything, so only a path a user can't mount over is safe to trust.
+    `$DELEGATION_NO_OVERLAY` switches the overlay off, which only narrows; the tests set it so
+    a subprocess never reads the real file.
+  - Inside the sandbox root shows as uid 65534, so a sandboxed `delegation-ledger audit` (a
+    piped one, say) warns that the file isn't root-owned. The hook and a bare audit run outside.
+  - Anything else makes the whole file add nothing, so it never widens past `policy.toml`: a
+    file root doesn't own, a stray key, a bad entry, TOML that won't parse, a file over 64 KiB
+    or one that isn't a regular file. A missing or empty file is a no-op.
+  - A denial names both lists, and says when the overlay was ignored and why.
+    `delegation-ledger audit` lists its entries (`info`), or says why it was ignored (`WARN`,
+    which exits 1).
+  - Install it from a terminal, not a `!` line in a session, since sudo needs a tty:
+    `sudo install -d -o root -g root -m 755 /etc/dotclaude && sudo install -o root -g root -m
+    644 <file> /etc/dotclaude/policy.local.toml`.
 - **Protected writes:** file tools and literal Bash targets are realpath-resolved, so symlinks count.
   The protected paths are:
   - `~/.claude`, the project's `.claude` (except `.claude/worktrees`) and `.mcp.json`;
@@ -487,7 +522,57 @@ Three checks bring a missing rule up before a call hits it:
 - **`lane done`.** After a close, it names each Edit deny rule inside the removed worktree, and
   the file it sits in: it now names nothing.
 
+**Force pushes.** A git push the guard judges (also `git -C . push`) may force only one way:
+
+```
+git push origin <b>:refs/heads/<b> --force-with-lease=refs/heads/<b>:<sha>
+```
+
+The remote ref is spelled out in full, so git looks up no short name on the remote side and the
+push lands on `refs/heads/<b>`. (git also matches a remote tag literally named
+`refs/tags/refs/heads/<b>` when the remote has no such branch, and would move that tag: probed
+2026-12-01. Only a tag with that odd name can move, so this is accepted.) The lease pins the commit that branch must still be at, so
+the push can only overwrite work the session has seen, on one feature branch. The local side
+is `<b>` or `refs/heads/<b>`; a wrong one only puts another commit on that same branch. The
+same form with the flag before the remote passes too, since the `git push -*` ask rule prompts
+for it anyway (Hayden, 2026-12-01: "guard + narrow denies", then the full form).
+
+Why the full form: a short refspec (`feat`) goes through git's short-name lookup, and modelling
+that lookup failed twice in review. `heads/master` resolved to master and force-updated the
+remote's master in a throwaway bare repo; a bare `v1` can be a tag; a dangling or symbolic
+local ref, or a ref swapped between the check and the run, can redirect the push. With the
+remote ref spelled out, `feat:refs/heads/feat` force-updated feat, and `v1:refs/heads/v1` with
+`v1` a tag was refused by git 2.43, the remote tag unchanged (probed 2026-12-01).
+
+Everything else that forces is refused, as rule `push-force` with the sub-rule and the full
+form in the reason:
+- F1: `-f`, `--force`, or a short bundle holding `f` (`-uf`);
+- F2: a lease with no value, no `:<expect>`, or an expect that isn't 7-40 lowercase hex;
+- F3: a `+refspec` (with or without a lease), or, with a lease, anything but one refspec
+  `<src>:refs/heads/<b>` whose lease ref is exactly `refs/heads/<b>`. A short refspec
+  (`feat`, `heads/master`, `v1`) is refused, naming the full form. `<b>` is `/`-separated parts
+  of letters, digits, `_`, `.` and `-`, none empty, none starting with `.` or `-` or ending in
+  `.lock`, and no `..` (so `feat/x` passes, `feat//x` doesn't);
+- F4: `<b>` is `main`, `master`, `HEAD`, a name listed in `~/.config/dotclaude/protected-branches`
+  (one per line, `#` comments; home from the passwd entry), or the remote's default branch (its
+  `refs/remotes/<remote>/HEAD`, read as text when it is a symbolic ref). A sandboxed command can
+  rewrite that `HEAD` file, so a default other than `main` or `master` is safe only when the
+  list names it too (review round 5; Hayden, 2026-12-01: "trusted list + HEAD"). The sandbox
+  can't write `~/.config`. When the list exists but can't be read or holds a line that is neither a `#` comment nor one
+  branch name (`trunk  # default` included), when no passwd home is known, or the default can't be read
+  so (missing, not symbolic, a reftable repo, a URL for a remote), the push is refused too; for
+  the default, the reason asks Hayden to run `git remote set-head <remote> <default branch>`
+  once in that repo. A push naming two remote words (`--repo=x y`) is refused, since git
+  pushes to the positional one;
+- F5: two leases, or a lease with `--mirror`, `--all`, `--branches`, `--delete` or `--tags`.
+
+git's unique option prefixes count (`--force-w=...` is the lease); an ambiguous one (`--forc`)
+is refused as rule 1 refuses any option it can't resolve, and that reason names the pinned form
+too. `--force-if-includes`, `--no-force` and `--no-force-with-lease` are harmless.
+
 Not covered:
+- a forcing refspec git takes from config (`remote.<name>.push` holding `+...`), which the
+  guard doesn't read;
 - a session rooted at an ancestor of a repo (at `$HOME`, say) can write that repo's config; the
   guard trusts Claude Code's protection, which covers only the session's own repo;
 - interpreter module paths (user site-packages, `NODE_PATH`; the Python user site is Edit-denied
@@ -2013,8 +2098,9 @@ patterns from these:
 | openai/codex-plugin-cc `job-control.mjs` | Apache-2.0 | Phase inference from the event log | `codex-delegate status` |
 | obra/external-subagents | none (idea only) | A pending row before launch; idle minutes | `codex-delegate` |
 
-Apart from Parable, everything is reimplemented. dcg is out: its license rider excludes anyone
-acting for Anthropic or OpenAI.
+Parable is vendored and cc-safety-net's footers are reworded from its text, so both keep their
+licenses beside them (`LICENSE-parable`, `LICENSE-cc-safety-net`). Everything else is reimplemented.
+dcg is out: its license rider excludes anyone acting for Anthropic or OpenAI.
 
 ## Next
 

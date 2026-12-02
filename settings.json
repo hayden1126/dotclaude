@@ -6,6 +6,7 @@
   },
   "effortLevel": "medium",
   "autoCompactWindow": 600000,
+  "idleCompaction": false,
   "skipAutoPermissionPrompt": true,
   "agentPushNotifEnabled": true,
   "attribution": {
@@ -35,6 +36,7 @@
       "Bash(lane open *)",
       "Bash(lane done *)",
       "Bash(lane park *)",
+      "Bash(lane go *)",
       "Bash(lane sync-main *)",
       "Bash(lane addr *)",
       "Bash(lane lead)",
@@ -53,6 +55,7 @@
       "Bash(gh run list*)",
       "Bash(gh run view *)",
       "Bash(gh run watch *)",
+      "Bash(gh api graphql *)",
       "Bash(git status)",
       "Bash(git status *)",
       "Bash(git log)",
@@ -77,11 +80,14 @@
       "Bash(git push -*)",
       "Bash(git push origin -*)",
       "Bash(git push *main*)",
+      "Bash(git push *master*)",
       "Bash(git push *HEAD*)",
       "Bash(git push *@*)",
       "Bash(git push *--all*)",
       "Bash(git push *--mirror*)",
       "Bash(git push *+*)",
+      "Bash(git push origin * --de*)",
+      "Bash(git push origin * -d*)",
       "Bash(git -C * push)",
       "Bash(git -C * push *)",
       "Bash(gh pr merge*)",
@@ -190,6 +196,7 @@
       "Bash(claude plugin* marketplace*)",
       "Bash(claude plugin* prune*)",
       "Bash(claude plugin* autoremove*)",
+      "Bash(claude plugin* restore-set-aside*)",
       "Bash(claude plugin* tag*)",
       "Bash(claude plugin* uninstall*)",
       "Bash(claude plugin* remove*)",
@@ -207,10 +214,10 @@
       "Bash(gh auth status *-t*)",
       "Bash(gh auth status *-at*)",
       "Bash(gh run download*)",
-      "Bash(gh *--body-file*)",
       "Bash(gh *--input*)",
-      "Bash(gh * -F*)",
+      "Bash(gh api* -F*)",
       "Bash(gh *--field*)",
+      "Bash(gh api graphql *mutation*)",
       "Bash(lane init *--setup*)",
       "Bash(lane init *--root*)",
       "Bash(lane done *--abandon*)",
@@ -223,13 +230,25 @@
       "Edit(~/.claude/settings.machine.json)"
     ],
     "deny": [
-      "Bash(git push --force*)",
+      "Bash(git push --force)",
+      "Bash(git push --force *)",
+      "Bash(git push --force-with-lease)",
+      "Bash(git push --force-with-lease *)",
       "Bash(git push -f*)",
-      "Bash(git push * --force*)",
+      "Bash(git push * --force)",
+      "Bash(git push * --force *)",
+      "Bash(git push * --force-with-lease)",
+      "Bash(git push * --force-with-lease *)",
       "Bash(git push * -f*)",
-      "Bash(git -C * push --force*)",
+      "Bash(git -C * push --force)",
+      "Bash(git -C * push --force *)",
+      "Bash(git -C * push --force-with-lease)",
+      "Bash(git -C * push --force-with-lease *)",
       "Bash(git -C * push -f*)",
-      "Bash(git -C * push * --force*)",
+      "Bash(git -C * push * --force)",
+      "Bash(git -C * push * --force *)",
+      "Bash(git -C * push * --force-with-lease)",
+      "Bash(git -C * push * --force-with-lease *)",
       "Bash(git -C * push * -f*)",
       "Bash(git reset --hard*)",
       "Bash(git reset * --hard*)",
@@ -252,6 +271,7 @@
       "Edit(~/.local/share/claude/**)",
       "Edit(~/.local/lib/**)",
       "Edit(~/Library/Python/**)",
+      "Edit(//opt/homebrew/**)",
       "Edit(~/.config/cd4a/**)",
       "Edit(~/chrome/**)",
       "Edit(~/.cache/chrome-devtools-mcp/**)",
@@ -400,6 +420,7 @@
       "lane open *",
       "lane done *",
       "lane park *",
+      "lane go *",
       "lane sync-main *",
       "lane addr *",
       "lane lead",
@@ -468,6 +489,7 @@
         "~/dotclaude/setup.sh",
         "~/dotclaude/merge-settings.py",
         "~/dotclaude/install-state.py",
+        "~/dotclaude/marked-block.py",
         "~/dotclaude/setup-chrome-wsl.sh",
         "~/dotclaude/sync.sh",
         "~/dotclaude/chrome-debug.ps1",
@@ -513,7 +535,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "i=$(cat); case \"$i\" in *'\"agent_id\"'*) printf '%s' \"$i\" | timeout 8 bash \"$HOME/.claude/hooks/subagent-policy.sh\" || { echo \"subagent-policy missing, failed or timed out: this delegated call is blocked\" >&2; exit 2; } ;; esac",
+            "command": "i=$(cat); case \"$i\" in *'\"agent_id\"'*) t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 8 bash \"$HOME/.claude/hooks/subagent-policy.sh\" || { echo \"subagent-policy missing, failed or timed out: this delegated call is blocked\" >&2; exit 2; } ;; esac",
             "timeout": 10
           }
         ]
@@ -573,7 +595,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "i=$(cat); printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*(git([^\"\\\\]|\\\\.)*(commit|push)|gh([^\"\\\\]|\\\\.)*pr([^\"\\\\]|\\\\.)*(ready|create)|(npm|yarn|bun|pip|uv|poetry|cargo|gem|composer)([^\"\\\\]|\\\\.)*(add|ins|isnt|req|([[:space:]]|\\\\t|\\\\n)(\\\\\"|'\\'')?(i|in|it|a|r)(\\\\\"|'\\'')?([[:space:]]|\\\\t|\\\\n|\\\\\\\\\\\\n)))' && [ -f \"$HOME/.claude/hooks/practices-check.sh\" ] && printf '%s' \"$i\" | bash \"$HOME/.claude/hooks/practices-check.sh\"; exit 0",
+            "command": "i=$(cat); printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*(git([^\"\\\\]|\\\\.)*(commit|push)|gh([^\"\\\\]|\\\\.)*pr([^\"\\\\]|\\\\.)*(ready|create)|(npm|yarn|bun|pip|uv|poetry|cargo|gem|composer)([^\"\\\\]|\\\\.)*(add|ins|isnt|req|([[:space:]]|\\\\t|\\\\n)(\\\\\"|'\\'')?(i|in|it|a|r)(\\\\\"|'\\'')?([[:space:]]|\\\\t|\\\\n|\\\\\\\\\\\\n))|([Mm]igrat|MIGRAT|[Aa]lembic|ALEMBIC|[Dd]rizzle|DRIZZLE)([^\"\\\\]|\\\\.)*([Rr]ename|RENAME|[Dd]rop|DROP|[Rr]emove_?[Cc]olumn|RemoveField|DeleteModel|AlterModelTable|new_column_name|remove_(reference|belongs_to|timestamps)|[.]remove)|([Rr]ename|RENAME|[Dd]rop|DROP|[Rr]emove_?[Cc]olumn|RemoveField|DeleteModel|AlterModelTable|new_column_name|remove_(reference|belongs_to|timestamps)|[.]remove)([^\"\\\\]|\\\\.)*([Mm]igrat|MIGRAT|[Aa]lembic|ALEMBIC|[Dd]rizzle|DRIZZLE))' && [ -f \"$HOME/.claude/hooks/practices-check.sh\" ] && printf '%s' \"$i\" | bash \"$HOME/.claude/hooks/practices-check.sh\"; exit 0",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "i=$(cat); { printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*(lane([^\"\\\\]|\\\\.)*(trial|lock)|pytest|unittest|vitest|jest|playwright|tox|nox|rspec|(npm|pnpm|yarn|bun|cargo|go|gradle|gradlew|mvn|make)([^\"\\\\]|\\\\.)*(test|check|[[:space:]]t))' || { c=\"${CLAUDE_PROJECT_DIR:-/nonexistent}/.claude/practices/config.toml\"; [ -f \"$c\" ] && grep -qs '^\\[long_runs\\]' \"$c\"; }; } && [ -f \"$HOME/.claude/hooks/long-runs-check.sh\" ] && printf '%s' \"$i\" | bash \"$HOME/.claude/hooks/long-runs-check.sh\"; exit 0",
             "timeout": 5
           }
         ]
@@ -603,7 +635,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "i=$(cat); printf '%s' \"$i\" | timeout 4 bash \"$HOME/.claude/hooks/excluded-guard.sh\" || { printf '%s' \"$i\" | grep -Eq '\"command\": ?\"[[:space:]]*(git|gh|lane|claude|codex|codex-delegate|delegation-ledger|pass-respawn|ed-pull|tmux|powershell[.]exe|cmd[.]exe)[ \"]' && { echo \"excluded-guard missing, failed or timed out: this excluded command is blocked\" >&2; exit 2; }; exit 0; }",
+            "command": "i=$(cat); t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 4 bash \"$HOME/.claude/hooks/excluded-guard.sh\" || { printf '%s' \"$i\" | grep -Eq '\"command\": ?\"[[:space:]]*(git|gh|lane|claude|codex|codex-delegate|delegation-ledger|pass-respawn|ed-pull|tmux|powershell[.]exe|cmd[.]exe)[ \"]' && { echo \"excluded-guard missing, failed or timed out: this excluded command is blocked\" >&2; exit 2; }; exit 0; }",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "i=$(cat); printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*gh([^\"\\\\]|\\\\.)*(pr|issue|api)' || exit 0; t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 4 bash \"$HOME/.claude/hooks/gh-publish-check.sh\" || { echo \"gh-publish-check missing, failed or timed out: this gh call is blocked\" >&2; exit 2; }",
             "timeout": 5
           }
         ]
@@ -774,6 +816,15 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.claude/hooks/macos-check.sh\"",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "SessionEnd": [
@@ -894,6 +945,15 @@
           {
             "type": "command",
             "command": "bash \"$HOME/.claude/hooks/watch-guard.sh\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.claude/hooks/stop-check.sh\"",
             "timeout": 5
           }
         ]

@@ -35,6 +35,18 @@ readable liveness index there is no clock, so there is no deadline.
 Command parsing uses Parable (vendor/parable.py, MIT, vendored verbatim). The rule set and the
 intent vocabulary follow cc-safety-net (github.com/kenryu42/cc-safety-net, MIT), reimplemented.
 """
+
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+
 import fnmatch
 import json
 import os
@@ -105,7 +117,7 @@ def settings_tiers(project, home):
     extra = os.environ.get("DELEGATION_SETTINGS_EXTRA")
     if extra:
         tiers.append(("user", dc.read_settings(extra)))  # --settings ranks as a trusted tier
-    tiers.append(("managed", dc.read_settings("/etc/claude-code/managed-settings.json")))
+    tiers.append(("managed", dc.read_settings(dc.MANAGED_SETTINGS)))
     return tiers
 
 
@@ -134,6 +146,22 @@ def expand(p, home, tilde=True):
     if tilde and (p == "~" or p.startswith("~/")):
         p = home + p[1:]
     return os.path.normpath(p)
+
+
+# macOS's fixed, root-owned links into /private. resolve() turns a target under one into its
+# /private form, so a root listed under one gets that form too (with_private). A fixed list on
+# purpose, never realpath of the root: a link a session planted (its own /tmp/claude-<uid>
+# swapped for a link into a protected checkout) must not widen what the root covers.
+DARWIN_PRIVATE = ("/tmp", "/var", "/etc")
+
+
+def with_private(paths):
+    """paths, plus on macOS the /private form of each under /tmp, /var or /etc."""
+    out = list(paths)
+    if sys.platform == "darwin":
+        out += ["/private" + p for p in paths
+                if any(p == top or p.startswith(top + "/") for top in DARWIN_PRIVATE)]
+    return out
 
 
 def resolve(p, base):
@@ -968,8 +996,8 @@ class Analyzer:
         self.project = self.main_root or self._project_dir()
         self.root = self.worktree or self.project
         self.sandbox = sandbox_view(settings_tiers(self.project, self.home))
-        self.temp_roots = [expand(t, self.home) for t in self.p["rm"]["temp_roots"]]
-        self.allow_write = [expand(a, self.home) for a in self.sandbox["allowWrite"]]
+        self.temp_roots = with_private([expand(t, self.home) for t in self.p["rm"]["temp_roots"]])
+        self.allow_write = with_private([expand(a, self.home) for a in self.sandbox["allowWrite"]])
         self.is_researcher = self.agent_type in self.p["roles"]["allowlisted_shell"]
         self.is_writer = self.agent_type in self.p["roles"]["worktree_root"]
         # Any isolated agent (a writer, or any type spawned with isolation "worktree") is held
@@ -1054,9 +1082,22 @@ class Analyzer:
         elif tool in READ_TOOLS:
             self.file_read(tool, ti)
         elif tool.startswith("mcp__"):
-            if not any(fnmatch.fnmatchcase(tool, g) for g in self.p["mcp"]["read_tools"]):
-                self.deny("mcp-write", "manual_only",
-                          f"{tool} is not on the read-only MCP list (policy.toml [mcp])")
+            self.mcp_tool(tool)
+
+    def mcp_tool(self, tool):
+        """A read on policy.toml's [mcp] list, or on the machine-local overlay's, which is read
+        only when the base list misses (dc.load_overlay: it can only add reads)."""
+        if any(fnmatch.fnmatchcase(tool, g) for g in self.p["mcp"]["read_tools"]):
+            return
+        extra, status = dc.load_overlay()
+        if any(fnmatch.fnmatchcase(tool, g) for g in extra):
+            return
+        note = ""
+        if status.startswith("ignored: "):
+            note = (f" (the local overlay {dc.OVERLAY_PATH} was "
+                    f"{status.replace(': ', ' as ', 1)})")
+        self.deny("mcp-write", "manual_only", f"{tool} is not on the read-only MCP list "
+                  f"(policy.toml [mcp] or {dc.OVERLAY_PATH}){note}")
 
     def deadline(self, tool):
         """Past the role's stop budget for this activation, deny every tool but [deadline]

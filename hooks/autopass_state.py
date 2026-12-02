@@ -34,10 +34,13 @@ auto-pass" has the design.
   `autopass` when cwd is a lane or the main checkout of a lanes repo (the lead passes itself
   the same way), true by default there ("lanes"), else `autopass` in pass.toml
   ("pass.toml"), else off ("default"). It runs git and maybe tmux, so call it only when a tier
-  would fire.
+  would fire. With `log` (the watcher passes stderr, which context-watch.sh sends to
+  context-watch.err), a cwd under a lanes root that doesn't resolve to a lane logs why it fell
+  back.
 """
 import contextlib
 import fcntl
+import glob
 import json
 import os
 import re
@@ -220,28 +223,61 @@ def lanelib():
     return mod
 
 
-def lane_setting(cwd: str):
+def inside(path: str, root: str) -> bool:
+    path, root = os.path.realpath(path), os.path.realpath(root)
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def lanes_root(cwd: str):
+    """The lanes root (a lanes config's `root`, $XDG_STATE_HOME/dotclaude/lanes/*.toml) that
+    holds cwd, or None. Read only to log a fallback, never to decide."""
+    for path in sorted(glob.glob(os.path.join(state_dir(), "lanes", "*.toml"))):
+        try:
+            with open(path, "rb") as f:
+                root = tomllib.load(f).get("root")
+        except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+            continue
+        if isinstance(root, str) and os.path.isabs(root) and inside(cwd, root):
+            return root
+    return None
+
+
+def lane_setting(cwd: str, log=None):
     """The lanes config's `autopass` (true by default) when cwd is a registered lane or the
-    main checkout of a lanes repo, else None. Any failure (no git, no lanes, a broken config) is None."""
-    lib = lanelib() if isinstance(cwd, str) and os.path.isdir(cwd) else None
-    if lib is None:
+    main checkout of a lanes repo, else None. Any failure (no git, no lanes, a broken config) is
+    None. With log (a callable taking a line), a None for a cwd under a lanes root also says
+    why, since the session then falls back to pass.toml or off without a trace (20 lane
+    segments did, lane compact-check, 2026-12-01)."""
+    if not (isinstance(cwd, str) and os.path.isdir(cwd)):
         return None
+    lib = lanelib()
     try:
-        repo = lib.resolve(cwd)
-        if repo is None or repo.identity()[0] not in ("lane", "main"):
-            return None
-        v = repo.config().get("autopass", True)
-    except Exception:
-        return None
-    return v if isinstance(v, bool) else True
+        if lib is None:
+            why = "lanelib didn't import"
+        else:
+            repo = lib.resolve(cwd)
+            ident = repo.identity()[0] if repo is not None else None
+            if ident in ("lane", "main"):
+                v = repo.config().get("autopass", True)
+                return v if isinstance(v, bool) else True
+            why = ("git found no lanes repo there" if repo is None
+                   else "lanelib calls the checkout %s" % ident)
+    except Exception as e:
+        why = "%s: %s" % (type(e).__name__, " ".join(str(e).split()))  # one log line
+    root = lanes_root(cwd) if log is not None else None
+    if root:
+        log("%s autopass: %s is under lanes root %s, but %s; autopass falls back to pass.toml, "
+            "else off\n" % (time.strftime("%F %T"), cwd, root, why))
+    return None
 
 
-def decide(cwd: str, pane: str | None) -> tuple[bool, str]:
-    """(on, source): the tab flag, then the lanes config in a lane, then pass.toml, then off."""
+def decide(cwd: str, pane: str | None, log=None) -> tuple[bool, str]:
+    """(on, source): the tab flag, then the lanes config in a lane, then pass.toml, then off.
+    log goes to lane_setting()."""
     flag = tab_flag(pane) if pane else None
     if flag is not None:
         return flag, "tab"
-    lane = lane_setting(cwd)
+    lane = lane_setting(cwd, log)
     if lane is not None:
         return lane, "lanes"
     v = pass_toml().get("autopass")

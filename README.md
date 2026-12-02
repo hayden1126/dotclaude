@@ -6,8 +6,7 @@ settings, and the plugins I install. Run `./setup.sh` on a fresh machine and end
 same setup.
 
 This is a deliberately lean, principle-driven config. It vendors only what Hayden and Friends wrote or curated,
-plus one pinned third-party file: Parable, the MIT bash parser the delegation policy uses
-(`skills/delegation/scripts/vendor/`).
+plus the third-party parts listed under [License](#license).
 Plugin-owned content (plugin skills, agents, hooks) is installed from the plugins' own
 marketplaces, not copied here, so it never goes stale.
 
@@ -23,6 +22,26 @@ claude login        # one-time auth
 On Linux and WSL2, install `bubblewrap` and `socat` first (`sudo apt install bubblewrap socat`).
 The baseline turns Claude Code's Bash sandbox on with `failIfUnavailable`, so without them Claude
 Code refuses to start (`setup.sh` warns).
+
+On macOS, install Homebrew's tools first: `brew install bash python coreutils`. Apple ships python
+3.9, bash 3.2 and no GNU `timeout`, while the hooks need python3 3.12 or newer, bash 5 or newer and
+`timeout` (Homebrew names it `gtimeout`). Run `setup.sh`, and start `claude`, from a shell whose
+PATH lists Homebrew's bin first; `setup.sh` stops before changing anything when a tool is missing.
+`setup.sh` makes `~/.local/bin` and keeps a marked block at the end of `~/.zprofile` that puts it
+first on PATH, ahead of Homebrew's bin, so `claude` (Claude Code's installer puts it there) and the
+CLIs (`lane`, `delegation-ledger`, `handoff-check`) resolve by name in every new login shell. A
+login shell other than zsh reads no `~/.zprofile`, and setup says so. The sandbox needs nothing
+extra there.
+Homebrew's dirs belong to the user, not root, so the baseline denies Edit under `/opt/homebrew`.
+On an Intel Mac, Homebrew lives in `/usr/local`, which setup's deny-coverage report then lists
+among the roots with no Edit deny rule: paste the rules it prints into `settings.machine.json` and
+rerun `setup.sh`. The status line's ccstatusline installs through bun (`brew install
+oven-sh/bun/bun`), the Codex plugin's session hook and `npx`-started MCP servers need `brew install
+node`, and `setup-tmux.sh` also needs `brew install tmux flock`.
+One macOS limit: the sandbox denies writes to any `.vscode` directory at any depth and no setting
+lifts it, so run a package install that unpacks one (some npm packages) in your own terminal.
+Lanes, `/pass` and the tmux scripts read processes through libproc there instead of `/proc`, and
+where it can't answer they refuse rather than guess (`lane done` then removes nothing).
 
 `setup.sh` is idempotent. Existing real files in `~/.claude/` are backed up to
 `~/.claude/backups/pre-dotclaude-<timestamp>/`, then replaced with symlinks back to this repo,
@@ -145,17 +164,38 @@ restore or shelf Open keeps a session's pick: docs/lanes.md, "Model and effort".
 The baseline's `permissions` deny destructive git and ask before anything that can reach `main`,
 in auto mode too. Denied: force-push, `reset --hard`, `reset --merge` and `git clean -f`, plain or
 through `git -C`, plus a `bash -c` whose text has `git push` then `--force`, or `git reset` then
-`--hard`. Asked: a push whose text has `main`, `HEAD`, `@`, `--all` or `--mirror`, one that names
+`--hard`. One force form runs:
+`git push origin <b>:refs/heads/<b> --force-with-lease=refs/heads/<b>:<sha>`, the remote ref
+spelled out in full so git looks up no short name, and a lease pinned to that ref (not `main`)
+and a sha, with the flag after the refspec (Hayden, 2026-12-01; a lane pushes a rebased branch
+this way, on his chat approval). The deny rules match `-f`, a plain
+`--force` and a bare `--force-with-lease`; `hooks/excluded_guard.py` refuses every other force
+spelling: a short refspec (`feat`, `heads/master`, a tag), a lease on another ref, a lease with no commit or a commit
+that isn't hex (`--force-with-lease=feat`, `=feat:HEAD~3`), git's prefix spellings such as
+`--force-w`, a short bundle after the branch (`-uf`), a branch listed in
+`~/.config/dotclaude/protected-branches` (one name per line; the sandbox can't write it), and
+the remote's default branch when it isn't `main` or `master` (or when
+`refs/remotes/<remote>/HEAD` can't be read: `git remote set-head origin main` once per clone
+sets it). A sandboxed command can rewrite that `HEAD` file, so list any default other than
+`main` or `master`. With hooks switched off, those spellings pass; the deny rules above still
+hold. Asked: a push whose text has `main`, `master`, `HEAD`, `@`, `--all` or `--mirror`, one that names
 no branch (`git push`, `git push origin`), one starting with a flag (`git push -u ...`,
-`git push origin --no-verify`), a `+` force the deny rules miss, any `git -C <dir> push`, and
+`git push origin --no-verify`), a `+` force the deny rules miss, a delete flag after the branch
+(`git push origin feat --delete`, any prefix down to `--de`, or `-d`; Hayden, 2026-12-01), any
+`git -C <dir> push`, and
 merges (`gh pr merge`, `gh api ...merge`). Allowed without a prompt: `git push origin <branch>`
+(the pinned lease form above too)
 and the PR lifecycle short of a merge (`gh pr create`, `ready`, `edit`, `comment`, `close`,
-`reopen`); CLAUDE.md still has Claude ask in words first. The classifier once refused the
+`reopen`). CLAUDE.md has Claude ask in words before a push or a merge; an approved push also
+covers opening that branch's draft, and Claude marks the PR ready itself once its gates pass
+(Hayden, 2026-12-01). `gh api graphql` is allowed for reads; one whose text has `mutation` asks
+(a quote-split `"mut"'ation'` still asks, and Claude Code refuses an `$'\x..'` escape as
+unreadable, probed on 2.1.333). Other `gh api` calls aren't allowed, so they ask. The classifier once refused the
 handoff skill's own `gh pr ready` as an unrequested commit, so `test_settings.py` now checks
 that every `gh pr` or `gh run` step CLAUDE.md, a skill or an agent names has a rule. Also
 allowed, because the classifier once refused a CI watch with no reason given: the read-only
 `gh pr checks`, `view`, `list`, `status` and `diff`, and `gh run list`, `view` and `watch`.
-`lane ls`, `port ls`, `port who`, `new`, `adopt`, `open`, `done`, `park`, `sync-main`, `addr` and `lead` are allowed too, behind the excluded-command guard
+`lane ls`, `port ls`, `port who`, `new`, `adopt`, `open`, `done`, `park`, `go`, `sync-main`, `addr` and `lead` are allowed too, behind the excluded-command guard
 (docs/lanes.md S3).
 Read-only git (`status`, `log`, `diff`, `show`, `rev-parse`; the classifier once refused one as an
 "unrequested commit") is allowed too, with the pipe filters `head`, `tail`, `wc` and `grep`, since
@@ -163,8 +203,8 @@ every part of a pipe needs its own rule. `git ... --output` writes a file, so it
 && git ...` still goes to the classifier, even with a `Bash(cd *)` rule: Claude Code sends `cd` plus
 `git` there whatever the rules say. `git -C <dir> status` and the other `-C` reads go there too,
 since a `git -C * log*` rule would also match a commit. A rule can't see the current branch, which
-is why every form that could land on `main` without naming it asks. Not checked (accepted): flags
-after the branch, remotes other than `origin`, and deleting a branch other than `main` with `origin
+is why every form that could land on `main` without naming it asks. Not checked (accepted): other flags
+after the branch (a short bundle with `d` after another letter, `-ud`, included), remotes other than `origin`, and deleting a branch other than `main` with `origin
 :branch` (no rule can match ` :` without a `:*`, which Claude Code reads as its legacy prefix form
 or warns about at every start). Everything else goes to auto mode's classifier: other wrappers (any
 other `bash -c`, such as one running `push -f`, and `bash -lc`, `sh -c`, `eval`), git global options
@@ -177,7 +217,7 @@ force-push and a `reset --hard` on a dirty tree when the prompt named them.
 must cover, and `test_settings.py` ties it to `settings.json` in both directions. It holds the
 credential barrier (`git push` to `origin`, `fetch`, `pull`, `ls-remote`, and `gh`'s `pr`, `run`,
 `issue`, `api` and `search` with its read-only `repo`, `release` and `auth status` forms), our
-wrappers (`lane init`, `new`, `adopt`, `ls`, `port ls`, `port who`, `open`, `done`, `park`, `sync-main`, `addr`, `lead`, `pass-respawn`, `delegation-ledger`,
+wrappers (`lane init`, `new`, `adopt`, `ls`, `port ls`, `port who`, `open`, `done`, `park`, `go`, `sync-main`, `addr`, `lead`, `pass-respawn`, `delegation-ledger`,
 `codex-delegate`, `ed-pull`), `claude`, the read-only tmux verbs (`ls`, `list-sessions`, `list-windows`,
 `list-panes`, `list-clients`, `list-keys`, `list-commands`, `capture-pane`, `display`, `show`,
 `show-options`, `show-environment`, `show-messages`, `show-hooks`), read-only codex (`login status`,
@@ -216,11 +256,16 @@ Asks cover what an excluded command could still be made to run or read:
   the install, config, auth or sessions; `plugin test` and `eval` (they run code from a chosen
   path). `claude ultrareview` is denied;
 - git's `--upload-pack`, `--receive-pack` and `--exec`, in every prefix git accepts;
-- `gh auth status -t`; `gh run download`, which writes where it's told; and the flags that read
-  a local file and send it to GitHub (`--body-file`, `-F`, `--field`, `--input`), since denyRead
-  doesn't bind an excluded command. A bundled short flag (`-dF`) gets past a glob, so it is left to
-  the classifier until a guard parses gh's arguments and checks each path. These asks match
-  anywhere in the command, so a `--body` whose text names one of these flags asks too;
+- `gh auth status -t`; `gh run download`, which writes where it's told; and the flags that
+  read a local file and send it to GitHub (`--input` and `--field` on any gh call, `-F` on
+  `gh api`), since denyRead doesn't
+  bind an excluded command. These asks match anywhere in the command, so a `-f` value whose text
+  names one of these flags asks too. For `gh pr` and `gh issue`, `hooks/gh-publish-check.sh`
+  parses gh's arguments instead (bundles like `-dF` too, which a glob misses) and refuses a file
+  it reads (`--body-file`, `--recover`, a `pr create -T` template) unless it is a regular file in
+  the project checkout or the sandbox's temp dir and off every denyRead path, so a draft's
+  `--body-file` asks nothing (Hayden, 2026-12-01). That check holds only while
+  hooks run: a project setting that turns hooks off removes it;
 - `lane init --setup` or `--root`, `lane done --abandon`, `codex-delegate --network` and
   `--no-scope` (these wrappers take no abbreviated flag), and the Windows shells.
 
@@ -263,25 +308,27 @@ sees it.
 | `CLAUDE.md` | Global instructions: working partnership, boundaries, voice, the explore -> spec -> plan -> execute -> verify -> review workflow | symlink `~/.claude/CLAUDE.md` |
 | `settings.json` | Hooks, status line, env vars, enabled plugins, permission rules, and the Bash sandbox (curated baseline; see docs/delegation.md for the sandbox) | **copy** to `~/.claude/settings.json` (runtime-managed, not symlinked), merged with `~/.claude/settings.machine.json` when present |
 | `merge-settings.py` | Merges the machine overlay into the baseline and keeps the live file's own top-level keys, for `setup.sh` | run by `setup.sh` |
+| `marked-block.py` | Keeps one marked block at the end of a text file, written with one rename and backed up first: `setup-tmux.sh`'s `source-file` lines in `~/.tmux.conf`, and on macOS `setup.sh`'s `~/.local/bin` PATH line in `~/.zprofile` | run by `setup.sh` and `setup-tmux.sh` |
 | `git/sandbox-stubs.ignore` | Git ignore patterns for the `/dev/null` mounts the Bash sandbox puts over protected dotfiles a repo lacks (they break `git add -A`) | upserted by `git/install-ignore.py` between markers in the global git excludes file (`core.excludesFile`, else `~/.config/git/ignore`); Linux only |
-| `skills/` | The skills I authored: `coding-practices`, `research-discipline`, `research-sourcing`, `technical-writing`, `formal-voice`, `casual-voice`, `staged-reader-review`, `ebook-extract`, `deck-production`, `vetting-sources`, `handoff`, `frontend-ui-discipline`, `ui-alignment`, `delegation`, `lanes`, `pass`, `server-code`, `auth-secrets` and `dependencies` (the practices skills: safe defaults for server handlers, for auth, sessions and secrets, and for adding a package, enforced by `hooks/practices-check.sh`), `exam-prep` (study notes, cheat sheets, mock exams and tutoring for a course exam, staged from intake to a retro), `quality-lens` (a maintainability review that runs only on its slash command, with findings capped at medium), `interview` (a long product-vision chat with researched suggestions, kept in `VISION.md`, in any repo; typed, and only the user ends it), `frontend-motion` (motion and surface polish values, adapted from two MIT skills, see its `NOTICE`), the hackathon mode's typed skills `hackathon`, `demo-first-scope`, `demo-video`, `pitch` and `public-ready`, each a plain folder that works copied to another machine; and `autopass`, a mod (a folder with `.claude-plugin/`, which Claude Code loads from `~/.claude/skills` as `autopass@skills-dir`), not a skill | symlink per dir into `~/.claude/skills/`; a skill's `scripts/` CLI also symlinks into `~/.local/bin` when that dir exists (`deck-production` ships `deckkit`; `delegation` ships `codex-delegate`, `delegation-ledger` and `gh-public`; `lanes` ships `lane`; `handoff` ships `handoff-check`; `pass` ships `pass-respawn`; `exam-prep` ships `ed-pull`, which reads Ed Discussion, GET only); the portable ones (`CODEX_SKILLS` in `setup.sh`) also link into `~/.codex/skills/` |
+| `skills/` | The skills I authored: `coding-practices`, `research-discipline`, `research-sourcing`, `technical-writing`, `formal-voice`, `casual-voice`, `staged-reader-review`, `ebook-extract`, `deck-production`, `vetting-sources`, `handoff`, `frontend-ui-discipline`, `ui-alignment`, `delegation`, `lanes`, `pass`, `server-code`, `auth-secrets`, `dependencies`, `data-layer` and `client-code` (the practices skills: safe defaults for server handlers, for auth, sessions and secrets, for adding a package, for migrations and SQL, and for trackers and destructive actions in a UI, enforced by `hooks/practices-check.sh`), `exam-prep` (study notes, cheat sheets, mock exams and tutoring for a course exam, staged from intake to a retro), `quality-lens` (a maintainability review that runs only on its slash command, with findings capped at medium), `interview` (a long product-vision chat with researched suggestions, kept in `VISION.md`, in any repo; typed, and only the user ends it), `frontend-motion` (motion and surface polish values, adapted from two MIT skills, see its `NOTICE`), `mocks` (one layout for every clickable design mock in any project: a template page with a corner zoom, optional screens and picks kept in the viewer's browser, a layout check that runs in headless Chromium, and a reference for comparing typefaces in place), `long-runs` (planning a long or multi-part job, what can be skipped and how a skip is written down; `CLAUDE.md` holds its one always-loaded line), `verify-app` (writes an app repo its own `verify` skill: one command that launches the app, health-checks it, drives it like a user, saves evidence and cleans up, with closed exit codes; its `template/` harness is copied with one `cp` into the app repo's `scripts/verify/` or `tools/verify/`, and only a short recipe goes in `.claude/skills/verify/`), the hackathon mode's skills `hackathon`, `demo-first-scope`, `pitch` and `public-ready`, which load when typed, and `demo-video`, which also loads on a plain request, each a plain folder that works copied to another machine; and `autopass`, a mod (a folder with `.claude-plugin/`, which Claude Code loads from `~/.claude/skills` as `autopass@skills-dir`), not a skill | symlink per dir into `~/.claude/skills/`; a skill's `scripts/` CLI also symlinks into `~/.local/bin` when that dir exists (`deck-production` ships `deckkit`; `delegation` ships `codex-delegate`, `delegation-ledger` and `gh-public`; `lanes` ships `lane`; `handoff` ships `handoff-check`; `pass` ships `pass-respawn`; `exam-prep` ships `ed-pull`, which reads Ed Discussion, GET only); the portable ones (`CODEX_SKILLS` in `setup.sh`) also link into `~/.codex/skills/` |
 | `agents/` | Delegation roles: `Explore` (overrides the built-in with a no-shell reader), `researcher`, `reviewer`, `writer`; see docs/delegation.md | symlink per file into `~/.claude/agents/` |
 | `hooks/agent-spawn-guard.sh` | PreToolUse(Agent) guard: denies a `writer` spawn that doesn't pass `isolation` on the call, and a named spawn without the `team-` prefix; fails closed | symlink `~/.claude/hooks/agent-spawn-guard.sh` |
 | `hooks/delegation-ledger.sh` | SubagentStart/SubagentStop hook: appends a pointer row per delegated agent to the delegation ledger; as a PostToolUse hook, sends a delegated agent its deadline nudge; never blocks | symlink `~/.claude/hooks/delegation-ledger.sh` |
 | `hooks/delegation-due.sh` | SessionStart hook: runs the cheap delegation checks in the background (the quick canary on a new Claude Code version, a daily audit) and shows a line only when something is due, or when a watch needs Hayden: one whose waiter's exit reaches nobody, or one that ended while no Claude process listened; fails open | symlink `~/.claude/hooks/delegation-due.sh` |
 | `hooks/subagent-policy.sh` | PreToolUse(*) policy for delegated agents only (rules in `skills/delegation/policy.toml`): no leaving the sandbox, no destructive git, no MCP writes, protected paths, the researcher allowlist, writers held to their worktree; fails closed | symlink `~/.claude/hooks/subagent-policy.sh` |
 | `hooks/watch-guard.sh` | Stop hook (main thread): blocks a stop once when a `delegation-ledger wait` watch has lapsed or a background command was killed at its time limit, with the re-arm command (`skills/delegation/scripts/watch-guard`); fails open | symlink `~/.claude/hooks/watch-guard.sh` |
+| `hooks/stop-check.sh` | Stop hook (lane sessions only): blocks a turn's end once when it ends with nothing to wait on (no Waiting on you or `Waiting on <who>:` line, no background job, no message to the lead or a lane, no pass) and Hayden's own prompt didn't start it; a shim over `hooks/stop_check.py`; fails open, with errors in `stop-check.err` and each block in `stop-check.log` in the state dir | symlink `~/.claude/hooks/stop-check.sh` and `stop_check.py` |
 | `hooks/report-check.sh` | PreToolUse(SubagentHandback)/SubagentStop hook: sends a delegated role's malformed report back, at most twice; fails open | symlink `~/.claude/hooks/report-check.sh` |
 | `hooks/handoff-reminder.sh` | UserPromptSubmit hook: on a wrap-up / handoff / clear-memory signal, reminds me to invoke the `handoff` skill instead of improvising it, or the `pass` skill on a terse "... and pass"; a shim over `hooks/handoff_reminder.py`, which holds the classifier | symlink `~/.claude/hooks/handoff-reminder.sh` and `handoff_reminder.py` |
 | `hooks/session-title.sh` | UserPromptSubmit hook: sets the terminal tab title to `<repo> · <label>` via `sessionTitle`, so tabs are tellable apart (the repo is the one the session launched in, so a Bash `cd` doesn't rename it); the label comes from the Stop-hook Haiku cache (`.title.txt`), falling back to the current prompt's first line | symlink `~/.claude/hooks/session-title.sh` |
-| `hooks/stop-ring.sh` | Stop hook: plays the Windows notify sound when a session you see finishes (a tab, a plain terminal or a mapped background session), not a subagent, an unmapped background session, a `claude -p` run, a turn that ends with an agent or shell still running for it, or one a queued notice or prompt restarts within a second, and not while the device-wide mute holds the sound (`hooks/mute_state.py`); logs each decision to `ring.log`, and writes the session's stop record (`stops/<session>.json`: time, tasks in flight, the transcript path, the replies of the last 5 turns; records older than 7 days go) for `pass-respawn`; also sets the tab glyph for a main session's Stop (busy while a counted agent or shell runs, else idle) and runs `wants_input.py` in the background, which paints the tab green when the reply wants you; a shim over `hooks/stop_ring.py` | symlink `~/.claude/hooks/stop-ring.sh` and `stop_ring.py` |
-| `hooks/notify.sh` | Notification(permission_prompt) hook: pops a Windows toast, resolving the toast path per platform (WSL via `wslpath`, native Windows git-bash via `cygpath`), and rings like `stop-ring.sh`; obeys the device-wide mute: no ring while the sound is muted (the toast then shows with `-Silent`), and no toast while toasts are muted | symlink `~/.claude/hooks/notify.sh` |
+| `hooks/stop-ring.sh` | Stop hook: plays the notify sound (Windows' through `powershell.exe`, macOS's Glass through `afplay`) when a session you see finishes (a tab, a plain terminal or a mapped background session), not a subagent, an unmapped background session, a `claude -p` run, a turn that ends with an agent or shell still running for it, or one a queued notice or prompt restarts within a second, and not while the device-wide mute holds the sound (`hooks/mute_state.py`); logs each decision to `ring.log`, and writes the session's stop record (`stops/<session>.json`: time, tasks in flight, the transcript path, the replies of the last 5 turns; records older than 7 days go) for `pass-respawn`; also sets the tab glyph for a main session's Stop (busy while a counted agent or shell runs, else idle) and runs `wants_input.py` in the background, which paints the tab green when the reply wants you; a shim over `hooks/stop_ring.py` | symlink `~/.claude/hooks/stop-ring.sh` and `stop_ring.py` |
+| `hooks/notify.sh` | Notification(permission_prompt) hook: pops a toast (on Windows, resolving the toast path per platform: WSL via `wslpath`, native Windows git-bash via `cygpath`; on macOS, Notification Center through `osascript`) and rings like `stop-ring.sh`; obeys the device-wide mute: no ring while the sound is muted (the toast then shows without its chime), and no toast while toasts are muted | symlink `~/.claude/hooks/notify.sh` |
 | `hooks/tmux-state.sh` | Prompt, tool, SubagentStop, PermissionRequest, Notification and SessionStart hook: sets `@claude_state` (busy, wait, idle) on the tmux window the session is shown in, for the indicator in `tmux/claude.conf`; keeps a set of who holds a dialog open (`@claude_wait_by`), so the tab stays waiting until every open dialog is answered; the Stop's state is `stop-ring.sh`'s; does nothing outside tmux | symlink `~/.claude/hooks/tmux-state.sh` |
 | `hooks/session-pane.sh` | Sourced by the three hooks above, not a hook: finds the tmux pane a session is shown in, and whether a person sees it; holds the glyph's wait-set helpers and `read_mute`, which reads the device-wide mute for `notify.sh` and `stop-ring.sh` | symlink `~/.claude/hooks/session-pane.sh` |
-| `hooks/wants_input.py` | Not a hook: `stop-ring.sh` runs it, detached, on a main session's Stop; asks Haiku whether the reply's last 2,000 characters want the person (a question, an approval, a step only they can do) and prints `yes`, `no` or `error` with the reason and the time taken | symlink `~/.claude/hooks/wants_input.py` |
+| `hooks/wants_input.py` | Not a hook: `stop-ring.sh` runs it, detached, on a main session's Stop; reads the reply's wait lines (a Waiting on you list is `yes`; only `Waiting on the lead:` or lane lines ending the reply is `no`), else asks Haiku whether the reply's last 2,000 characters want the person (a question, an approval, a step only they can do); prints `yes`, `no` or `error` with the path that decided (or the error) and the time taken | symlink `~/.claude/hooks/wants_input.py` |
 | `hooks/mute_state.py` | Not a hook: the device-wide mute's flag (`$XDG_STATE_HOME/dotclaude/mute.json`), its reader and its locked writer; `read_mute` runs `mute_state.py check` only when a flag is there, and `tmux/claude-mute` and `pass-respawn` load it; a flag it can't read mutes nothing (see Hooks, "The device-wide mute") | symlink `~/.claude/hooks/mute_state.py` |
 | `hooks/haiku.py` | Not a hook: the direct Haiku Messages-API call (Claude subscription OAuth token, stdlib urllib, no API key) that `session-summary.sh` and `wants_input.py` share | symlink `~/.claude/hooks/haiku.py` |
-| `hooks/context-watch.sh` | Stop, PostToolUse and SessionStart(`compact`) hook: the auto-pass watcher; writes the context size to `ctx/<session>.json` (blank after a compact until a real count lands) and, at 300k, 480k and 520k (derived from `autoCompactWindow`), tells the session to run the pass skill, or with autopass off shows you one line at 520k; a shim over `hooks/context_watch.py`, which shares `hooks/autopass_state.py` (tiers, the tab flag, on or off); fails open, with errors in `context-watch.err` in the state dir | symlink `~/.claude/hooks/context-watch.sh`, `context_watch.py` and `autopass_state.py` |
+| `hooks/context-watch.sh` | Stop, PostToolUse and SessionStart(`compact`) hook: the auto-pass watcher; writes the context size to `ctx/<session>.json` (blank after a compact until a real count lands) and, at 300k, 480k and 520k (derived from `autoCompactWindow`), tells the session to run the pass skill, or with autopass off shows you one line at 520k; a shim over `hooks/context_watch.py`, which shares `hooks/autopass_state.py` (tiers, the tab flag, on or off); fails open, with errors (and why a checkout under a lanes root fell back to off) in `context-watch.err` in the state dir | symlink `~/.claude/hooks/context-watch.sh`, `context_watch.py` and `autopass_state.py` |
 | `hooks/autopass_toggle.py` | Not a hook: the `skills/autopass` mod runs it for `/autopass on\|off\|status` (`autopass_toggle.py SESSION_ID CWD ARGS`), and it prints the one reply | symlink `~/.claude/hooks/autopass_toggle.py` |
 | `hooks/pass-banner.sh` | SessionStart (`startup`) hook: after a plain `/pass` respawned the tab, shows what the old session said in its last turn, once, as a banner you see and the model doesn't (its format and caps: the shim's header); a shim over `hooks/pass_banner.py`; fails open | symlink `~/.claude/hooks/pass-banner.sh` and `pass_banner.py` |
 | `hooks/pass-notice.sh` | UserPromptSubmit and PostToolUse (main thread) hook: when `pass-respawn`'s waiter dropped a `/pass`, adds its notice (`pass-notice/<session>.json` in the state dir) once as context to the session's next prompt or tool call, so the session stops waiting and says why; exits before Python when no notice is there; a shim over `hooks/pass_notice.py`; fails open, with errors in `pass-notice.err` in the state dir | symlink `~/.claude/hooks/pass-notice.sh` and `pass_notice.py` |
@@ -290,12 +337,15 @@ sees it.
 | `hooks/session-summary.sh` | Stop hook: regenerates the session's short (`<=32`-char) tab label via a direct Haiku Messages-API call (`hooks/haiku.py`: Claude subscription OAuth token, stdlib urllib, no API key/jq), detached so it never blocks; caches it to `<config-dir>/session-summaries/<session_id>.title.txt` for `session-title.sh` | symlink `~/.claude/hooks/session-summary.sh` |
 | `hooks/overwrite-guard.sh` | PreToolUse(Write) hook: denies a Write over a file this session hasn't read, or one that cuts a file of 1 KB or more to under a fifth; a shim over `hooks/overwrite_guard.py`; fails open | symlink `~/.claude/hooks/overwrite-guard.sh` and `overwrite_guard.py` |
 | `hooks/ask-check.sh` | PreToolUse(AskUserQuestion) hook: denies a risky ask once, before the dialog, with a 6-point checklist as the reason, and lets the resend through; a shim over `hooks/ask_check.py`; fails open | symlink `~/.claude/hooks/ask-check.sh` and `ask_check.py` |
-| `hooks/practices-check.sh` | PreToolUse(Edit, Write, MultiEdit, Bash), PostToolUse(Bash) and SessionStart hook: the engine for the practices skills' `events.toml` files. It denies an edit once until its skill is loaded, denies once on a bad pattern, and re-injects the skills' must-hold lines after compaction. At a commit it reports what the new commits add that a rule flags, it denies a `git push` once while unpushed commits hold findings, and it denies `gh pr ready` once until a reviewer ran with the touched skills' lines. It denies a package install once per new package until its install scripts are read or turned off (SEC-64). A shim over `hooks/practices_check.py`; the Bash entries sit behind a shell prefilter; fails open but reports errors at session start | symlink `~/.claude/hooks/practices-check.sh`, `practices_check.py` and `bash_words.py` |
-| `hooks/lane-identity.sh` | SessionStart/Stop/SessionEnd hook: tells a lane session its identity and registers it, prints one board line in a lanes repo's main checkout and relinks the lead record on a proven resume, /clear or /pass of the lead, mirrors a lane's record; a shim over `hooks/lane_identity.py`; fails open | symlink `~/.claude/hooks/lane-identity.sh` and `lane_identity.py` |
+| `hooks/practices-check.sh` | PreToolUse(Edit, Write, MultiEdit, Bash), PostToolUse(Bash) and SessionStart hook: the engine for the practices skills' `events.toml` files. It denies an edit once until its skill is loaded, denies once on a bad pattern, and re-injects the skills' must-hold lines after compaction. At a commit it reports what the new commits add that a rule flags, it denies a `git push` once while unpushed commits hold findings, and it denies `gh pr ready` once until a reviewer ran with the touched skills' lines. It refuses `gh pr ready` and a non-draft `gh pr create` every time until the PR body has a `Skipped:` line (`Skipped: nothing` passes), read with `gh pr view`. It denies a package install once per new package until its install scripts are read or turned off (SEC-64), and it denies once a Bash command whose text a rule flags (L2b). A shim over `hooks/practices_check.py`; the Bash entries sit behind a shell prefilter; fails open but reports errors at session start | symlink `~/.claude/hooks/practices-check.sh`, `practices_check.py` and `bash_words.py` |
+| `hooks/long-runs-check.sh` | PreToolUse(Bash) hook: denies a heavy gate once per session and compaction window until the `long-runs` skill is loaded. Heavy gates are `lane trial`, `lane lock suite` or `gate`, a repo's `[long_runs] gates` in `.claude/practices/config.toml`, and a second different whole test suite. A shim over `hooks/long_runs_check.py`, behind a shell prefilter; fails open | symlink `~/.claude/hooks/long-runs-check.sh` and `long_runs_check.py` |
+| `hooks/lane-identity.sh` | SessionStart/Stop/SessionEnd hook: tells a lane session its identity and registers it, puts the heavy-run guard on PATH in a lane of a repo that opts in, prints one board line in a lanes repo's main checkout and relinks the lead record on a proven resume, /clear or /pass of the lead, mirrors a lane's record; a shim over `hooks/lane_identity.py`; fails open | symlink `~/.claude/hooks/lane-identity.sh` and `lane_identity.py` |
 | `hooks/lane-guard.sh` | PreToolUse(Edit/Write/MultiEdit) hook: denies writes to another lane's record or the lanes CLI's data, and relative identity in status files; a shim over `hooks/lane_guard.py`; fails open | symlink `~/.claude/hooks/lane-guard.sh` and `lane_guard.py` |
 | `hooks/delete-guard.sh` | PreToolUse(Bash) hook, sandbox-off commands only: denies a delete whose path uses a variable the command didn't set, a command substitution that would widen it if empty, or a top-level or home tree; a shim over `hooks/delete_guard.py`, which reads commands with `hooks/bash_words.py`; fails open | symlink `~/.claude/hooks/delete-guard.sh`, `delete_guard.py` and `bash_words.py` |
-| `hooks/excluded-guard.sh` | PreToolUse(Bash) hook, excluded commands only: refuses one whose cwd resolves to another repo or to a broken git dir git would look past, or sits below its repo top, whose git config, legacy remote files, local remote URLs, local repository words (a remote group's members too) or PATH a sandboxed session could write, a default remote (or `lane`'s own `origin`) the config doesn't define, a `url.<base>` rewrite base that isn't a network URL with a host, a fetch, pull or push with submodule recursion on, a `gh` flag before a `pr` or `issue` subcommand, git's dir location variables set, or a `claude` or `codex` call outside the project root; a shim over `hooks/excluded_guard.py`; fails closed for excluded heads | symlink `~/.claude/hooks/excluded-guard.sh` and `excluded_guard.py` |
+| `hooks/excluded-guard.sh` | PreToolUse(Bash) hook, excluded commands only: refuses one whose cwd resolves to another repo or to a broken git dir git would look past, or sits below its repo top, whose git config, legacy remote files, local remote URLs, local repository words (a remote group's members too) or PATH a sandboxed session could write, a default remote (or `lane`'s own `origin`) the config doesn't define, a `url.<base>` rewrite base that isn't a network URL with a host, a fetch, pull or push with submodule recursion on, a `gh` flag before a `pr` or `issue` subcommand, git's dir location variables set, a force push other than the one pinned lease form, or a `claude` or `codex` call outside the project root; a shim over `hooks/excluded_guard.py`; fails closed for excluded heads | symlink `~/.claude/hooks/excluded-guard.sh` and `excluded_guard.py` |
+| `hooks/gh-publish-check.sh` | PreToolUse(Bash) hook on publishing `gh pr`/`gh issue` calls and `gh api`: denies a file gh would read that isn't a regular file in the project or the sandbox's temp dir, off denyRead, and text matching the private denylists the fixed index `~/.config/dotclaude/gh-denylists` names; asks on a graphql mutation; a shim over `hooks/gh_publish_check.py`; fails closed | symlink `~/.claude/hooks/gh-publish-check.sh` and `gh_publish_check.py` |
 | `hooks/excluded-check.sh` | SessionStart hook: shows what the excluded-command guard would refuse from the session's project and PATH, with the Edit deny rule for each dir, once per change in those findings; runs `excluded_guard.py --session`; fails open | symlink `~/.claude/hooks/excluded-check.sh` |
+| `hooks/macos-check.sh` | SessionStart hook, macOS only: puts one line in context (hand a package install that hits the `.vscode` sandbox deny to the user's terminal, never retry it unsandboxed) and warns when the session's PATH lacks python3 3.12 or newer, bash 5 or newer, or `timeout`/`gtimeout`; prints nothing elsewhere; fails open | symlink `~/.claude/hooks/macos-check.sh` |
 | `hooks/memory-git.sh` | SessionStart/Stop hook: commits every project's auto-memory to a local-only git repo (`$XDG_STATE_HOME/dotclaude/memory.git`); never blocks | symlink `~/.claude/hooks/memory-git.sh` |
 | `hooks/blank-display.sh` | SessionStart hook: in a repo that opts in with `git config dotclaude.blankDisplay true` (every worktree of it), sets `DISPLAY` and `WAYLAND_DISPLAY` empty for Bash through `CLAUDE_ENV_FILE`, so a headed browser can't open in front of you; silent elsewhere; a shim over `hooks/blank_display.py`; fails open; see docs/chrome-devtools-wsl.md "Background Windows Chrome for probes" | symlink `~/.claude/hooks/blank-display.sh` and `blank_display.py` |
 | `hooks/sandbox-caches.sh` | SessionStart hook: creates `~/.cache/claude-sandbox/<tool>` dirs and, through `CLAUDE_ENV_FILE`, exports the cache vars of npm, bun, uv, pip, pnpm and node-gyp to them for sandboxed Bash only, so the sandbox keeps the default caches (where plugin MCP servers and unsandboxed installs run from) read-only; silent; fails open, and a sandboxed install then gets a write error | symlink `~/.claude/hooks/sandbox-caches.sh` |
@@ -318,11 +368,14 @@ sees it.
 | `docs/prose-is-not-a-permission.md` | Blog post on the delegation work: why a prompt can't limit an agent's authority, and the layers that can | reference |
 | `docs/images/` | The post's diagram: `delegation-layers.svg` (source) and `delegation-layers.png` (2x render) | reference |
 | `tests/delegation/` | Unit tests for the delegation pieces (no model calls) and `run.py`, a live harness that spends model calls | run from the repo root |
-| `tests/practices/` | The practices skills' eval (`server-code`, `auth-secrets` and `dependencies`; each case names its owner): `run.py` runs live `claude -p` sessions on planted-bug tasks in a small Next-shaped app and grades each with a hidden oracle under bwrap (spends model calls, runs sandbox-off), and `test_oracles.py` proves each oracle offline against good and bad overlays (no model calls) | `python3 -m unittest discover -s tests/practices -t tests/practices`; `run.py` by hand from the repo root |
-| `tests/setup/` | Unit tests for `merge-settings.py`, `git/install-ignore.py`, and the prompt and session hooks (`handoff_reminder.py`, `session-title.sh`, `session-summary.sh`), the tmux and sound hooks (`test_tmux_hooks.py`), the device-wide mute's flag (`test_mute_state.py`), its CLI, bar mark and menu (`test_claude_mute.py`) and the toast's `-Silent` (`test_notify_toast_ps1.py`, reading `notify-toast.ps1` statically), `tmux/tmux-claude-status` (`test_tmux_claude_status.py`), the restore after tmux dies (`test_session_registry.py`, `test_claude_restore.py`), Star and Shelve (`test_claude_saved.py`), the grouped tab bar (`test_tmux_tab_bar.py`), the replies across a pass (`test_pass_banner.py`, `test_pass_last.py`, `test_md_render.py`), the drop notice (`test_pass_notice.py`), the auto-pass watcher and `/autopass` (`test_context_watch.py`), the ctx widget's tiers, cue and window write (`test_ctx_breakdown.py`), `setup-tmux.sh` (`test_setup_tmux.py`; its one-rename links and `~/.tmux.conf` write in `test_setup_tmux_link.py`), the overwrite and delete guards, the ask check (`test_ask_check.py`), the practices check (`test_practices_check.py`, which also runs every `practices_samples/*.toml` sample against its skill's `events.toml`), `memory-git.sh`, `claude-file-history`, Alt+V's inbox and the laptop scripts (`test_paste_inbox.py`; its real tmux and Windows PowerShell cases run only outside the sandbox), the display hook (`test_blank_display.py`), the sandbox caches hook (`test_sandbox_caches.py`), `chrome-bg` with its supervisor (`test_chrome_bg.py` on a fake supervisor and CDP server, `test_chrome_bg_ps1.py` reading `chrome-bg.ps1` statically; nothing launches Chrome; see docs/chrome-devtools-wsl.md), and the clock guard (`test_clock_use.py`: tests time durations with `time.monotonic()`, and a real epoch stamp keeps `time.time()` with `# wall clock` ending its line); `replay_history.py` is a local-only replay tool, not a unit test | `python3 -m unittest discover -s tests/setup -t tests/setup` |
+| `tests/practices/` | The practices skills' eval (`server-code`, `auth-secrets`, `dependencies`, `data-layer` and `client-code`; each case names its owner): `run.py` runs live `claude -p` sessions on planted-bug tasks in a small Next-shaped app and grades each with a hidden oracle under bwrap (spends model calls, runs sandbox-off), and `test_oracles.py` proves each oracle offline against good and bad overlays (no model calls). The Supabase cases grade on PGlite, a Postgres in WebAssembly pinned in `oracle_pg/`, and their tests skip until it's installed. The client-code cases render the agent's components in headless Chrome with real React, pinned in `oracle_dom/`; they need a `chrome-headless-shell`, found through `ORACLE_CHROME_DIR` or Playwright's cache, and their tests skip without the install or a Chrome | `npm ci --ignore-scripts` in `tests/practices/oracle_pg/` and `tests/practices/oracle_dom/` once, then `python3 -m unittest discover -s tests/practices -t tests/practices`; `run.py` by hand from the repo root |
+| `tests/setup/` | Unit tests for `merge-settings.py`, `git/install-ignore.py`, and the prompt and session hooks (`handoff_reminder.py`, `session-title.sh`, `session-summary.sh`), the tmux and sound hooks (`test_tmux_hooks.py`), the device-wide mute's flag (`test_mute_state.py`), its CLI, bar mark and menu (`test_claude_mute.py`) and the toast's `-Silent` (`test_notify_toast_ps1.py`, reading `notify-toast.ps1` statically), `tmux/tmux-claude-status` (`test_tmux_claude_status.py`), the tmux scripts' macOS paths (`test_tmux_darwin.py`, on a fake procmac, `ps` and `stat`), the restore after tmux dies (`test_session_registry.py`, `test_claude_restore.py`), Star and Shelve (`test_claude_saved.py`), the grouped tab bar (`test_tmux_tab_bar.py`), the replies across a pass (`test_pass_banner.py`, `test_pass_last.py`, `test_md_render.py`), the drop notice (`test_pass_notice.py`), the auto-pass watcher and `/autopass` (`test_context_watch.py`), the ctx widget's tiers, cue and window write (`test_ctx_breakdown.py`), `setup-tmux.sh` (`test_setup_tmux.py`; its one-rename links and `~/.tmux.conf` write in `test_setup_tmux_link.py`), the macOS prerequisite check and `~/.zprofile` PATH block (`test_macos_prereqs.py`, `test_macos_path.py`), the overwrite and delete guards, the ask check (`test_ask_check.py`), the practices check (`test_practices_check.py`, which also runs every `practices_samples/*.toml` sample against its skill's `events.toml`), `memory-git.sh`, `claude-file-history`, Alt+V's inbox and the laptop scripts (`test_paste_inbox.py`; its real tmux and Windows PowerShell cases run only outside the sandbox), the display hook (`test_blank_display.py`), the sandbox caches hook (`test_sandbox_caches.py`), `chrome-bg` with its supervisor (`test_chrome_bg.py` on a fake supervisor and CDP server, `test_chrome_bg_ps1.py` reading `chrome-bg.ps1` statically; nothing launches Chrome; see docs/chrome-devtools-wsl.md), and the clock guard (`test_clock_use.py`: tests time durations with `time.monotonic()`, and a real epoch stamp keeps `time.time()` with `# wall clock` ending its line); `replay_history.py` and `replay_ring.py` are local-only replay tools, not unit tests | `python3 -m unittest discover -s tests/setup -t tests/setup` |
 | `tests/deck_production/` | Unit tests for `deck-production`'s `deckkit geometry` gate (rule matrix on canned probe output, plus an end-to-end run over the synthetic `fixtures/geodeck` that skips without a headless Chrome) `deckkit regress`'s geometry facts, and `deckkit doctor`'s exit codes | `python3 -m unittest discover -s tests/deck_production -t tests/deck_production` |
 | `tests/lanes/` | Unit tests for the `lane` CLI, the lane hooks and `handoff-check`, on a throwaway bare origin plus clone (no network) | `python3 -m unittest discover -s tests/lanes -t tests/lanes` |
-| `tests/hackathon/` | The hackathon mode's skill files: how each triggers, that each folder stands alone, attribution, and no private name (`test_skill_files.py`, with a private denylist when it exists); `secret-scan` against planted secrets in temp repos; the `demo-video` template, with real recorded takes only when `HACKATHON_PLAYWRIGHT` names a dir holding `node_modules/playwright` | `python3 -m unittest discover -s tests/hackathon -t tests/hackathon` |
+| `tests/hackathon/` | The hackathon mode's skill files: how each triggers, that each folder stands alone, attribution, and no private name (`test_skill_files.py`, with a private denylist when it exists); `secret-scan` against planted secrets in temp repos; the `demo-video` template, its voiceover step on stand-in takes (needs Node and ffmpeg), and real recorded takes only when `HACKATHON_PLAYWRIGHT` names a dir holding `node_modules/playwright` | `python3 -m unittest discover -s tests/hackathon -t tests/hackathon` |
+| `tests/mocks/` | Tests for `mocks`: `test_layout_check.py` runs the layout check on the template and on copies with one planted break each, so every assertion is shown to fail, and on the two previous templates (`fixtures/`), which must keep passing; `test_template.py` drives the template's own behaviour in headless Chromium (screen jumps, Shows on, pan, corner controls, Copy choices, kept scroll, picks kept across a reload and a new version, Reset); `test_skill_files.py` checks the skill's trigger, that its folder stands alone, and no string from a private denylist; the browser cases need a chrome-headless-shell and skip without one | `python3 -m unittest discover -s tests/mocks -t tests/mocks` |
+| `tests/long_runs/` | The `long-runs` skill: `test_long_runs.py` pins its text and the eval harness (no model calls); `run.py` is the manual live eval, which spends model calls and needs the sandbox off | `python3 -m unittest discover -s tests/long_runs -t tests/long_runs`; `python3 tests/long_runs/run.py --out DIR` for the live eval |
+| `tests/verify_app/` | The `verify-app` skill: `test_harness.py` runs the template's `verify.py` against a stdlib fixture app in a temp repo laid out as the generator leaves one, one planted break per promise (a filled template clearing the marker scan and `click_text` included) (browser cases skip, with the reason on stderr, when no `chrome-headless-shell` is found); `test_skill_files.py` pins the skill's text, the harness layout and run command, `CHECKSUMS` and the tier and exit-code tables | `python3 -m unittest discover -s tests/verify_app -t tests/verify_app` |
 | `tests/exam_prep/` | Unit tests for `exam-prep`'s scripts (the notes build, page and print checks, the mock key and leak checks, coverage and extract checks, `ed-pull` on a fake Ed API) on synthetic fixtures, plus checks on the skill's own files (`test_skill_files.py`: no em dashes, cited ids defined, and no string from the private denylist `~/scratch/exam-prep/denylist.txt` when that file exists); no model calls, no network; the headless-browser cases run only with `EXAM_PREP_PLAYWRIGHT` set | `python3 -m unittest discover -s tests/exam_prep -t tests/exam_prep` |
 | `tests/pass/` | Unit tests for `pass-respawn` on fakes for tmux, the session file and the transcript (`test_pass_respawn.py`), plus its guards and checks on the pass docs (`test_pass_guards.py`); nothing reaches the live tmux server | `python3 -m unittest discover -s tests/pass -t tests/pass` |
 | `skills/autopass/tests/` | The `/autopass` mod's tests: registration, the args reaching the script, the reply as a notice mid-turn (from Enter) and as output when idle, a prompt that starts no turn (dropped, failed or a built-in), a subagent's or an interrupted turn's end, unreadable state, and a failing script (the test stands for the engine; nothing runs on the host) | `claude plugin test skills/autopass` |
@@ -340,10 +393,10 @@ sees it.
 
 ### The hackathon skills on another machine
 
-The hackathon mode's skills (`hackathon`, `interview`, `demo-first-scope`, `demo-video`, `pitch`, `public-ready`) and `frontend-motion` are plain folders with no installer. To use them on another machine, copy all seven into the same skills folder, either `~/.claude/skills/` (every project) or a project's `.claude/skills/` (that project only), and start a new session. They sit side by side because `public-ready` runs `hackathon`'s scanner by a relative path. In a project, add `.claude/` to the file `git rev-parse --git-path info/exclude` prints, so a commit doesn't publish them. All but `frontend-motion` load only when typed, as `/hackathon` and so on.
+The hackathon mode's skills (`hackathon`, `interview`, `demo-first-scope`, `demo-video`, `pitch`, `public-ready`) and `frontend-motion` are plain folders with no installer. To use them on another machine, copy all seven into the same skills folder, either `~/.claude/skills/` (every project) or a project's `.claude/skills/` (that project only), and start a new session. They sit side by side because `public-ready` runs `hackathon`'s scanner by a relative path. In a project, add `.claude/` to the file `git rev-parse --git-path info/exclude` prints, so a commit doesn't publish them. All but `frontend-motion` and `demo-video` load only when typed, as `/hackathon` and so on; `demo-video` also loads on a plain request for a demo video.
 
 - `secret-scan` in `hackathon` needs git and python3 with its standard library.
-- `demo-video` needs Node, ffmpeg 5.1 or later with libx264 (ffprobe comes with it), a pinned Playwright installed inside the project's `demo/` folder, and its Chromium build. Its `SKILL.md` gives the install commands. macOS is untested.
+- `demo-video` needs Node, ffmpeg 5.1 or later with libx264 (ffprobe comes with it), a pinned Playwright installed inside the project's `demo/` folder, and its Chromium build. Its `SKILL.md` gives the install commands. Captions need ffmpeg built with libass (on a Mac, Homebrew's `ffmpeg-full`, not its plain `ffmpeg`) and fonts that fontconfig can find on the machine. A voiceover takes a recording from any app (measured on ffmpeg 6.1 only). The easiest is an editor that records over the playing take, such as Clipchamp on Windows, whose export keeps its timing; recording under WSLg uses `RDPSource`, from the user's own prompt, since a command sandbox can't reach the microphone. Editing the take in invideo needs an invideo account, its claude.ai connector, and the allow rules its `SKILL.md` lists, added on each machine before any install freeze; outside auto mode, its upload and download hosts also go on the project's allowed list. macOS is untested.
 - Steps that name a dotclaude piece (the practices gate, lanes, a review skill) fall back to a plain step, or are skipped, when it isn't there.
 - `interview` and `frontend-motion` carry the licences of the work they adapt.
 
@@ -420,6 +473,12 @@ need nothing extra.
   (`docs/delegation.md`, "Long waits"). Needs python3 3.11 or newer (it imports `tomllib`
   through `delegation_checks`); with an older one the guard is off, and the error shows in
   `delegation-ledger.err` and the quick canary.
+- **Stop: `stop-check.sh`** (in this repo), lane sessions only. A lane turn that ends with
+  nothing to wait on (no Waiting on you list or `Waiting on <who>: <what>` line, no waited-on
+  background task, no message to the lead or a lane, no pass, not plan mode) is blocked once,
+  with its ways out: continue the record's Next, pass, put the decision in Asks for Hayden, or
+  send the lead `park me`. A turn Hayden's own typed prompt started passes unless he approved a
+  plan in it. `docs/lanes.md` ("Idle lanes") has the why and the replay numbers. Fails open.
 - **PreToolUse(`SubagentHandback`) and SubagentStop: `report-check.sh`** (in this repo). It sends a
   report from `Explore`, `researcher`, `reviewer` or `writer` back when it doesn't match
   `report.schema.json`, at most twice. **Fails open**: a broken checker never swallows a report.
@@ -471,7 +530,7 @@ need nothing extra.
   left out of the dialogue it sends, so they aren't labeled as the user's request. (Until 2026-10 it
   also wrote a 1-2 sentence summary for status lines 2-3; those rows are retired.) Needs python3 on
   PATH.
-- **Stop / Notification sounds**: play a Windows sound and (on permission prompts) a toast. Both
+- **Stop / Notification sounds**: play a sound and (on permission prompts) a toast. Both
   sounds ring only for a session a person sees: a tab, a plain terminal, or a background session
   mapped to its tab (see the tmux indicator). Subagents, unmapped background sessions and
   `claude -p` runs (the delegation canary is one) stay quiet, and so does a Stop while an agent or
@@ -482,8 +541,10 @@ need nothing extra.
   has the rules and the hook env they read. Each decision is a line in
   `$XDG_STATE_HOME/dotclaude/ring.log`. The toast goes through `notify.sh`, which resolves the path
   for both WSL (`wslpath`) and native Windows git-bash (`cygpath`) and renders `notify-toast.ps1`;
-  Windows' Do Not Disturb hides it. Windows-only: on macOS/Linux, swap for your platform's notifier
-  (`osascript` / `notify-send`).
+  Windows' Do Not Disturb hides it. On macOS the toast goes to Notification Center through
+  `osascript` (it shows under Script Editor, which needs notifications allowed once in System
+  Settings) and the sound is Glass through `afplay`. Linux has neither: swap in your notifier
+  (`notify-send`).
 - **The device-wide mute**: one flag silences every Claude session on the machine. It has two
   switches. The sound switch drops the ring from `notify.sh` and `stop-ring.sh`; a toast still
   shows, without its chime (`notify-toast.ps1 -Silent`). The toast switch drops the toasts from
@@ -508,13 +569,21 @@ need nothing extra.
   open at once keep it waiting until both are. A dialog no hook names an owner for (an MCP
   server's form) keeps it waiting only until the next activity, anyone's. At a Stop, `stop-ring.sh` marks it busy while an agent or shell
   the session started still runs (the rule that keeps the ring quiet), else idle, then asks
-  Haiku (`wants_input.py`) whether the reply wants you: a question, an approval, a step only you
-  can do. A yes paints it waiting, usually within a second or two. A failed call paints it
+  whether the reply wants you. `wants_input.py` reads the reply's wait lines first: a Waiting on
+  you list is a yes, and a reply that ends on top-level `Waiting on the lead: <what>` lines (or
+  a lane's), each what one sentence, with no `?` or word naming you in them and no `?` in the
+  prose before them, is a no, with no model call. Anything
+  else goes to Haiku: a question, an approval, a step only you can do. Its prompt names you
+  (`USER_NAME` in `wants_input.py`) and says the lead and lanes are other AI sessions, so a
+  wait on their GO is a no; after changing it, replay `ring.log`'s Haiku verdicts with
+  `python3 -I tests/setup/replay_ring.py` (outside the sandbox: it reads the OAuth token;
+  local only: the transcripts hold private text). A yes paints it waiting, usually within a second or two. A failed call paints it
   waiting too, so a broken check shows as green rather than as silence. The paint lands only if
   the main session did nothing newer since that Stop, and each verdict is a
-  `stop input=<yes|no|error> ... painted=<1|0|->` line in `ring.log` (`-` when it painted no
+  `stop input=<yes|no|error> reason=<path> ... painted=<1|0|->` line in `ring.log` (the reason
+  is `wait-you`, `wait-other`, `haiku`, `empty` or an error's word; `-` when it painted no
   green: a no, or a queued prompt that started the next turn, `resumed=1`, which shows busy).
-  Each check is one small Haiku call on your subscription quota. A reply that leaves you a step for later ("run X when
+  Each check that reaches Haiku is one small call on your subscription quota. A reply that leaves you a step for later ("run X when
   you're ready") often reads as a report and stays blank, and one that only announces an ask
   for later ("I'll ask when the probes come up") can still paint it waiting. A new, resumed or cleared session
   starts blank, and `claude -p` runs never set it. A
@@ -731,18 +800,23 @@ need nothing extra.
   `$XDG_STATE_HOME/dotclaude/ask-check.log`.
 - **PreToolUse(`Edit|Write|MultiEdit|Bash`), PostToolUse(`Bash`) and SessionStart:
   `practices-check.sh`** (in this repo).
-  The shared engine for the practices skills (`server-code`, `auth-secrets` and `dependencies`).
-  Each skill ships an
+  The shared engine for the practices skills (`server-code`, `auth-secrets`, `dependencies`,
+  `data-layer` and `client-code`). Each skill ships an
   `events.toml` naming the edits that are its event (a route handler, a server action, a data
   export) and a few high-precision bad patterns. The engine reads every installed skill's file,
   installed skills first and a project's after them, so a project's file can only add rules. It acts at
-  five levels, plus one rule of its own on installs:
+  six levels, plus two rules of its own, on installs and on PR bodies:
   - **L1:** an edit that is a skill's event is denied once until the skill is loaded in this
     context (a Skill call, or a Read of its SKILL.md since the last compaction). The deny carries
     the event's lines, and the resend passes.
   - **L2:** a new bad pattern (a request body spread into a write, a CSV built with no formula
     guard) is denied once per file and rule. A `practices-allow: <id> <reason>` comment in the file
     suppresses it.
+  - **L2b:** a rule can opt in to reading a Bash command's text, so a file written through Bash
+    is seen before the commit. A rename or drop in a migration (`data-layer`'s REL-31) is denied
+    once per matched line, and the resend passes. The check reads command text only and is blunt
+    on purpose: the levels below read what was committed. A rule's words must also be in the
+    `settings.json` filter, or its commands never reach the hook.
   - **L3s:** after a Bash call that made a commit, it scans what the new commits add against every
     rule tagged for commits (by default all of them), a set of key shapes and SEC-60 (a lockfile
     changed with no audit run), and tells Claude the findings so it can amend. At `git push` it
@@ -754,6 +828,12 @@ need nothing extra.
     lines of every skill whose events the branch touched, ready to paste into that brief. A review
     of an ancestor commit carries over: a later head with no change to a watched file keeps the
     clearance, and a watched change asks for a review of that delta alone, which git works out.
+  - **SKIPPED-LINE:** the same two calls are refused every time, not once, until the PR body has a
+    `Skipped:` line (`Skipped: nothing` passes), the block the `long-runs` skill describes. A
+    `ready` reads the body with `gh pr view`, run from `/` with a bare environment; a create reads
+    its own `--body` or `--body-file`. A body it can't read (an expansion, `--web`, gh failing or
+    taking over 3 s) passes, logged. It shares L3r's one deny, because when two hooks deny one call
+    Claude Code shows only the reason of the last to finish, and L3r's fires once.
   - **L4:** after a compaction, it re-injects the loaded skills' must-hold lines and asks Claude
     Code to reload the skill listing (`reloadSkills`).
   - **SEC-64:** a Bash call that adds a named package (`npm`, `pnpm`, `yarn` or `bun` add or
@@ -769,13 +849,14 @@ need nothing extra.
     its dependencies. The rule reads the common spellings and is a prompt to check, not a boundary.
 
   Events match on the path or on the file as it will read after the edit. L1 and L2 don't judge a
-  file written through Bash; L3s sees its content at commit and push. The git levels read git
+  file written through Bash, which only L2b reads, from the command; L3s sees its content at commit
+  and push. The git levels read git
   objects only (no index, no working tree, no program a repo's config names) and never echo a
   matched value; SEC-64 names the package and, when it is plain, the version spec, and no other
   command text. All of them sit behind a shell prefilter, so Python starts only for a command
   that names git
-  with commit or push, gh with pr ready or create, or a package manager with an add verb. The
-  Bash reader follows the usual shell forms (chains, common wrappers, `cd`, command
+  with commit or push, gh with pr ready or create, a package manager with an add verb, or a
+  migration path word beside a rename or drop word. The Bash reader follows the usual shell forms (chains, common wrappers, `cd`, command
   substitutions, a literal `bash -c` script). A call it can't read passes and is logged, with no
   command text, when it names a commit, push, PR or install; the private sandbox audit tracks
   the detail as PG8. Like SEC-64, the git levels are a prompt to check, not a boundary.
@@ -794,6 +875,16 @@ need nothing extra.
   session start names the error, and a deny whose resend couldn't pass (its state write failed,
   with no transcript to fall back on) is dropped and logged rather than repeated.
   Errors go to `$XDG_STATE_HOME/dotclaude/practices/errors.log`.
+- **PreToolUse(`Bash`): `long-runs-check.sh`** (in this repo). Sessions skip the `long-runs` skill
+  before heavy runs, so this denies once per session and compaction window until it is loaded, on
+  `lane trial`, `lane lock suite` or `gate`, a repo's own `[long_runs] gates` (argv prefixes, never
+  patterns) in `.claude/practices/config.toml`, or a second different whole test suite. A rerun
+  never counts, nor does a narrowed run (one file, `::`, `-k`, a name filter) or a look at the
+  runner (`--version`, `--collect-only`). `lane lock install` and subagents never fire it. A
+  replay over 45 days of real sessions put it at 36% of sessions that ran a gate or PR command.
+  It yields on any call the practices hook could deny, for the same two-denies reason.
+  `practices-gate off` covers it (rule id LONG-RUNS), it fails open, and its state sits beside the
+  practices engine's.
 - **PreToolUse(`Bash`): `delete-guard.sh`** (in this repo), for commands run with
   `dangerouslyDisableSandbox` only (the settings command skips Python for every other call).
   Inside the sandbox a delete reaches only the working directory and `$TMPDIR`; outside it reaches
@@ -827,8 +918,28 @@ need nothing extra.
   submodule recursion on, a `gh` flag other than `-R`/`--repo` before a `pr` or `issue`
   subcommand (put flags after it), a call while `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY` or
   `GIT_ALTERNATE_OBJECT_DIRECTORIES` is set, a word the shell would rewrite (a git refspec may use git's revision
-  spellings zsh leaves alone), or a `claude` or `codex` call outside the project root. Fails closed for excluded heads; denies go to `$XDG_STATE_HOME/dotclaude/excluded-guard.log`.
+  spellings zsh leaves alone), a force push other than the one pinned lease form (above, rule
+  `push-force`), or a `claude` or `codex` call outside the project root. Fails closed for excluded heads; denies go to `$XDG_STATE_HOME/dotclaude/excluded-guard.log`.
   docs/delegation.md "The excluded-command guard" has the checks and what they don't cover.
+- **PreToolUse(`Bash`): `gh-publish-check.sh`** (in this repo), for a `gh pr` or `gh issue`
+  call that publishes text (create, edit, comment, review, merge, close, reopen) and any `gh api` call.
+  A file such a call reads (`--body-file`, `--recover`, `pr create -T`, api `--input` or
+  `-F key=@path`) passes only when its resolved path sits in the project checkout or the
+  sandbox's temp dir (`/tmp/claude-<uid>/`, which holds `$TMPDIR` and the scratchpad), off every
+  denyRead path, and is a regular file (Hayden, 2026-12-01: a body file elsewhere, such as private
+  notes in `~/scratch`, would publish unasked). Write the path out: one built from a variable
+  (`"$TMPDIR/b.md"`) is refused, since excluded commands run with another `$TMPDIR`. Stdin (`-`)
+  is refused: on 2.1.333 a redirect, heredoc, pipe, chain or substitution runs the whole line in
+  the sandbox, where gh has no credential, so only a line that is one plain gh call publishes
+  (probed 2026-12-01). It also denies any title,
+  body, comment, field or file text that matches a private denylist. The lists come from a fixed
+  index file under the passwd entry's home, `~/.config/dotclaude/gh-denylists`, one list path per
+  line, so this public repo names no list and no word. No index file: the word check is off and
+  the file check still runs. An index naming a list it can't read: every publishing call is
+  denied. A deny names the field, the list's line in the index and the entry's line, never the word or the list's path. On `gh api graphql` it asks
+  when the query holds a `mutation` or can't be read. The practices gate yields to it on a call
+  both would deny, so its once-only review message isn't lost. Fails closed: a missing, failing
+  or slow shim blocks every call the prefilter passes.
 - **SessionStart: `excluded-check.sh`** (in this repo). The same guard's view of the session's
   project and PATH, so a missing Edit deny rule shows when a session starts, not when a push gets
   refused. Shown on screen and in the model's context, once per change in its findings. Fails
@@ -861,7 +972,9 @@ need nothing extra.
   "re-read your record". In the main checkout of a lanes repo it prints one board line, and on
   SessionStart and Stop it runs `lane lead` when the session proves it continues the recorded lead
   (a resume, a /clear or a /pass successor). On Stop and SessionEnd it mirrors the lane's `.lane/`
-  into the common dir. Silent in a repo with no lanes; fails open (see Lanes, below).
+  into the common dir. In a lane of a repo that opts into the heavy-run guard (`lane init
+  --heavy`), it puts the guard's wrappers first on PATH through `CLAUDE_ENV_FILE`. Silent in a
+  repo with no lanes; fails open (see Lanes, below).
 - **PreToolUse(`Edit|Write|MultiEdit`): `lane-guard.sh`** (in this repo). In a lanes repo it
   denies a write to another lane's record or to the CLI's data under `<common-dir>/lanes/`, and
   relative identity ("another session", "this session") in a lane record or the root STATUS.md.
@@ -950,7 +1063,8 @@ and status single-writer:
 - `lane ls` is the board, derived live from git, gh and the session files, down to each lane's
   tmux window, context (CTX: `312k*` past the auto-pass soft tier, `523k!` past hard) and
   state (STATE: busy, idle, waiting or shell). Its `overlap` flag marks two live lanes that
-  change the same file, committed or not, and the lines under the board name the files.
+  change the same file, committed or not, and the lines under the board name the files. Its
+  `main-touched` flag marks a lane that must merge main before its merge turn.
   `lane who 42` is the only answer to who owns #42.
 - `lane addr chart-fix` (or `lane addr lead`) prints `uds:<socket>`, the SendMessage address of
   that lane's live session. A session's ListAgents name is its tab title, which changes most
@@ -963,13 +1077,24 @@ and status single-writer:
   so a session in any other repo sends a dotclaude bug report to the address
   `lane addr --repo ~/dotclaude lead` prints.
 - `lane lock gate -- npm run e2e` runs a shared gate under a named lock, so a second lane's run
-  waits instead of colliding.
+  waits instead of colliding; waiters run in arrival order. `lane init --shared-locks quiet=2`
+  lets `lane lock quiet --shared` runs hold it together, up to 2, while an exclusive run waits
+  for them and keeps later shared runs behind it.
+  `lane init --machine-map suite=quiet:shared+suite` has the repo's `suite` runs (trials
+  included) also take machine locks every repo's lanes share, so one repo's load can't fail
+  another's timed test; `lane init --machine-locks` sets which exist (docs/lanes.md, "Machine
+  locks").
+- `lane init --heavy 'quiet:npm test|tsc'` makes every lane session refuse a matching `node`,
+  `npm`, `npx`, `tsc` or `systemd-run` run unless `lane lock quiet` holds it, and `lane init
+  --lock-tickets quiet` makes a lane's `lane lock quiet` refuse until the lead issues it a
+  one-use ticket with `lane go <id> quiet`. Both are off by default and are accident stops, not
+  boundaries (docs/lanes.md, "Heavy-run guard and lock tickets").
 - `lane serve -- npm run dev -- --port {port}` starts a lane's dev server on a port of its
   block (`lane init --block N` gives each lane N ports) and fails unless the port's listener is
   that server. A server that failed to bind a port another lane holds can't leave checks
   testing the other lane's. It runs only with the sandbox off; `--stop PORT` ends it
   (docs/lanes.md, "Ports and `lane serve`").
-- `lane trial --run "<suite>" ...`, before a lane asks for ready, merges origin/main and every
+- `lane trial --run "<suite>" ...`, before a lane marks its PR ready, merges origin/main and every
   other live lane's commits onto it in a scratch tree and runs each suite there under the
   `suite` lock (after any the config's `trial-locks` names, such as a repo's own quiet-machine
   lock). A failed suite reruns without the other lanes, so only the merge's own failures
@@ -983,14 +1108,17 @@ and status single-writer:
 - `lane done chart-fix` closes a merged lane in one run. It ends the lane's own sessions and
   what runs under them, proven from /proc and Claude Code's session files and never chosen by
   name or tmux window, and it refuses anything else by name. Then it archives the record and
-  removes the worktree, with the registration of any tree a killed `lane trial` left in it.
+  removes the worktree, with the registration of any tree an older `lane trial` left in it.
   While the worktree exists, it refuses a lane whose record's Next has a
   `Keep open:` line (more PRs to come; one inside a comment counts too), or whose record has an
-  unclosed `<!--` or a stray `-->`, unless given `--abandon`.
+  unclosed `<!--` or a stray `-->`, unless given `--abandon`. It never cuts off a lane session
+  still working with Hayden as far as its transcript shows: it refuses one that is busy or has a
+  dialog open, and, unless given `--abandon`, an idle one whose transcript holds input newer
+  than the record's last write, or a reply holding a Waiting on you list newer than it.
 - `lane park chart-fix` frees a finished lane's cap slot while it waits its merge turn. It ends
   the lane's sessions the way `done` does and keeps the worktree, branch, record and claims. It
   refuses unless the work is pushed and handed off. `lane open chart-fix` unparks it, at most
-  one lane over the cap, for its rebase and merge.
+  one lane over the cap, to merge main and its PR.
 - An optional lead session triages requests into lanes, opens them on Hayden's approval and sets
   the merge order (the skill's "The lead"). After a lane's PR merges, the lane sends it
   `merged #N`, and the lead reinstalls and runs `lane done` on Hayden's standing approval. Each
@@ -1135,6 +1263,15 @@ before that (at most 47k), wrap-up 7% before hard (at most 40k), soft at half th
   `XDG_CONFIG_HOME` so the override reaches only that session.
 - Nothing fires for a subagent, a `claude -p` or `--bg` session (no pane to respawn), or while
   a pass is already pending.
+- `settings.json` sets `"idleCompaction": false`. Claude Code (2.1.299 and later) otherwise
+  compacts a conversation of 200k or more after about 55 idle minutes, under every tier, and an
+  idle session runs no hook for the watcher to speak from: 297 of 322 auto compacts from
+  2026-10-14 to 2026-12-01 were these. The cost is a full uncached re-read when a session
+  resumes after the prompt cache (about an hour) expires.
+- When a checkout under a lanes root (a lanes config's `root`) doesn't resolve to a lane, the
+  watcher writes why to `context-watch.err` and falls back to `pass.toml`, else off, as before.
+  The line comes only when a tier is due, no tab flag is set and the 60 s cache of the on or off
+  answer has run out, so at most one a minute per session.
 - `skills/autopass` is dotclaude's first mod, on Claude Code 2.1.296's early-access mod API: it
   registers `/autopass` with `immediate`, answers `command.run`, tracks the turn from
   `prompt.submit` (Enter) through `turn.start` to `turn.complete`, and runs `hooks/autopass_toggle.py` through
@@ -1181,5 +1318,23 @@ never touches it. The status line is one row: the session summary that once fill
 
 ## License
 
-MIT for the configuration and scripts in this repo. Plugin licenses are governed by their
-upstream projects.
+dotclaude is MIT licensed: see [LICENSE](LICENSE). Plugins are installed from their marketplaces
+and keep their upstream licenses.
+
+These parts come from other projects, and their license texts stay beside them:
+
+| Part | Source | License | Text |
+|---|---|---|---|
+| Parable bash parser, vendored verbatim | [ldayton/Parable](https://github.com/ldayton/Parable) | MIT | `skills/delegation/scripts/vendor/LICENSE-parable` |
+| Subagent policy intents, footers and rule table | [kenryu42/cc-safety-net](https://github.com/kenryu42/cc-safety-net) | MIT | `skills/delegation/LICENSE-cc-safety-net` |
+| `technical-writing` literal-prose rules | [michael-denyer/pstack-claude](https://github.com/michael-denyer/pstack-claude) | MIT | `skills/technical-writing/LICENSE-pstack-claude` |
+| `verify-app` skill, adapted from pstack's verification skills | [cursor/plugins](https://github.com/cursor/plugins) via [michael-denyer/pstack-claude](https://github.com/michael-denyer/pstack-claude) | MIT | `skills/verify-app/template/LICENSE-pstack-claude` |
+| `quality-lens` skill | [cursor/plugins](https://github.com/cursor/plugins) | MIT | `skills/quality-lens/LICENSE-cursor` |
+| `frontend-motion` skill | [emilkowalski/skills](https://github.com/emilkowalski/skills), [jakubkrehel/skills](https://github.com/jakubkrehel/skills) | MIT | `skills/frontend-motion/NOTICE`, `skills/frontend-motion/LICENSE-animate`, `skills/frontend-motion/LICENSE-better-ui` |
+| `interview` skill | [23jmo/jmo-skills](https://github.com/23jmo/jmo-skills) | MIT | `skills/interview/LICENSE` |
+| reveal.js, in a test fixture | [hakimel/reveal.js](https://github.com/hakimel/reveal.js) | MIT | `tests/deck_production/fixtures/geodeck/vendor/reveal/LICENSE` |
+| TeX Gyre fonts, used by a deck theme (no font file ships here) | [GUST](https://www.gust.org.pl/projects/e-foundry/tex-gyre) | GUST Font License | `skills/deck-production/themes/_licences/GUST-FONT-LICENSE.txt` |
+| Noto Sans CJK fonts, used by a deck theme (no font file ships here) | [notofonts/noto-cjk](https://github.com/notofonts/noto-cjk) | SIL OFL 1.1 | `skills/deck-production/themes/_licences/OFL-1.1.txt` |
+
+Some code reimplements ideas from other projects without their text. `docs/delegation.md` lists the
+sources of the delegation tooling.

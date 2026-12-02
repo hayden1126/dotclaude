@@ -23,12 +23,34 @@ import tempfile
 import unittest
 from unittest import mock
 
+import _fixture
 from _fixture import HANDOFF_CHECK, LANE, LanesRepo
 from test_cli import load_lane_script
 
 import lanelib  # on sys.path through _fixture
 
+OLD_GIT = (load_lane_script().git_version(subprocess.run(["git", "version"], capture_output=True,
+                                                         text=True).stdout) or (0,)) < (2, 43)
+
 OLD = 1577836800  # 2020-01-01: an mtime that leaves a tracked file stat-dirty in the index
+
+def node_prints_tap():
+    """Whether a piped `node --test` prints TAP, the only output lane trial reads test ids from.
+    Node 26 prints its spec reporter piped too, so lane trial names no failure there and leaves
+    both runs to compare by hand: a gap in lane trial, not in these tests."""
+    if not shutil.which("node"):
+        return False
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "t.test.js"), "w") as f:
+            f.write("require('node:test')('ok', () => {});\n")
+        p = subprocess.run(["node", "--test", "t.test.js"], cwd=d, capture_output=True,
+                           text=True, timeout=60)
+    return p.stdout.startswith("TAP version")
+
+
+NODE_TAP = node_prints_tap()
+NODE_TAP_WHY = "no node, or a piped `node --test` here prints no TAP (node 26: spec)"
+
 SUB = "vendored-mod"  # the planted submodule: a name no record names by accident
 
 
@@ -173,6 +195,131 @@ class Overlap(LaneWork):
         self.assertEqual(rows["beta"]["overlaps"], {})  # all its work is in origin/main
         self.assertEqual(rows["alpha"]["overlaps"], {})  # never touched later.txt
         self.assertEqual(rows["gamma"]["overlaps"], {})
+
+
+class MainTouched(LaneWork):
+    """The board's main-touched flag: a lane behind the base whose files main changed since it
+    branched, the one reason a lane waiting its merge turn merges main before that turn."""
+
+    def setUp(self):
+        super().setUp()
+        self.alpha = self.new("alpha")
+        self.commit_files(self.alpha, ["a.txt", "STATUS.md"])
+
+    def main_moves(self, names):
+        self.commit_files(self.main, names)
+        self.git("push", "-q", "origin", "main")
+
+    def board_lines(self):
+        p = self.run_lane("ls")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return [line for line in p.stdout.splitlines() if line.startswith("main: ")]
+
+    def assertUntouched(self):
+        row = self.rows()[0]["alpha"]
+        self.assertNotIn("main-touched", row["flags"])
+        self.assertEqual(row["base_overlaps"], [])
+        self.assertEqual(self.board_lines(), [])
+
+    def test_a_file_main_and_the_lane_both_changed_flags_it_and_the_line_names_it(self):
+        self.main_moves(["a.txt", "other.txt"])
+        row = self.rows()[0]["alpha"]
+        self.assertIn("main-touched", row["flags"])
+        self.assertIn("rebase", row["flags"])
+        self.assertEqual(row["base_overlaps"], ["a.txt"])
+        self.assertEqual(self.board_lines(), ["main: changed a.txt, which lane alpha changes too: "
+                                              "merge origin/main now"])
+
+    def test_main_moving_elsewhere_leaves_only_rebase(self):
+        self.main_moves(["other.txt"])
+        self.assertUntouched()
+        self.assertIn("rebase", self.rows()[0]["alpha"]["flags"])
+
+    def test_a_lane_not_behind_main_is_never_flagged(self):
+        self.assertUntouched()
+
+    def test_status_alone_doesnt_count_since_a_carry_overwrites_it(self):
+        self.main_moves(["STATUS.md"])
+        self.assertUntouched()
+
+    def test_an_uncommitted_file_counts(self):
+        self.write(os.path.join(self.alpha, "wip.txt"), "wip\n")
+        self.main_moves(["wip.txt"])
+        self.assertEqual(self.rows()[0]["alpha"]["base_overlaps"], ["wip.txt"])
+
+    def test_a_merge_of_main_clears_it(self):
+        self.main_moves(["a.txt"])
+        self.git("fetch", "-q", "origin", cwd=self.alpha)
+        self.git("merge", "-q", "-X", "ours", "--no-edit", "origin/main", cwd=self.alpha)
+        self.assertUntouched()
+
+    def test_only_commits_since_the_lanes_last_merge_of_main_count(self):
+        self.main_moves(["a.txt"])
+        self.git("merge", "-q", "-X", "ours", "--no-edit", "origin/main", cwd=self.alpha)
+        self.main_moves(["other.txt"])
+        self.assertUntouched()
+
+    def test_the_line_stops_at_the_overlap_limit(self):
+        names = [f"f{i}.txt" for i in range(7)]
+        self.commit_files(self.alpha, names)
+        self.main_moves(names)
+        self.assertEqual(self.board_lines(), ["main: changed f0.txt, f1.txt, f2.txt, f3.txt, "
+                                              "f4.txt (and 2 more), which lane alpha changes too: "
+                                              "merge origin/main now"])
+
+    def test_a_stale_lane_is_left_out(self):
+        self.main_moves(["a.txt"])
+        self.git("worktree", "remove", "--force", self.alpha)
+        self.assertEqual(self.rows()[0]["alpha"]["base_overlaps"], [])
+
+    def test_a_file_name_cant_steer_the_terminal(self):
+        name = "evil\x1b[2J.txt"
+        self.commit_files(self.alpha, [name])
+        self.main_moves([name])
+        (line,) = self.board_lines()
+        self.assertNotIn("\x1b", line)
+
+
+class DriversOff(unittest.TestCase):
+    """merge_tree's switch for merge drivers, by git version: --attr-source came in 2.41, and
+    merge-tree could segfault on it until 2.43."""
+
+    def setUp(self):
+        self.mod = load_lane_script()
+
+    def opts(self, version):
+        repo = mock.Mock(toplevel=f"/r/{version}")
+        calls = []
+
+        def git(_repo, args, **_):
+            calls.append(args)
+            out = version if args == ["version"] else "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n"
+            return subprocess.CompletedProcess(args, 0, out, "")
+
+        err = io.StringIO()
+        with mock.patch.object(self.mod, "trial_git", git), contextlib.redirect_stderr(err):
+            first = self.mod.drivers_off(repo)
+            self.assertEqual(self.mod.drivers_off(repo), first)  # read once per repo
+        self.assertEqual(calls.count(["version"]), 1)
+        return first, err.getvalue()
+
+    def test_git_243_turns_every_driver_source_off(self):
+        opts, err = self.opts("git version 2.43.0\n")
+        self.assertEqual(opts, ["-c", f"core.attributesFile={os.devnull}",
+                                "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904"])
+        self.assertEqual(err, "")
+
+    def test_an_older_or_unreadable_git_keeps_them_and_says_so_once(self):
+        for version in ("git version 2.42.1\n", "git version 2.39.5 (Apple Git-154)\n", "huh\n"):
+            with self.subTest(version=version):
+                opts, err = self.opts(version)
+                self.assertEqual(opts, ["-c", f"core.attributesFile={os.devnull}"])
+                self.assertEqual(err.count("git is older than 2.43"), 1)
+
+    def test_git_version_reads_the_numbers(self):
+        self.assertEqual(self.mod.git_version("git version 2.43.0"), (2, 43, 0))
+        self.assertEqual(self.mod.git_version("git version 2.50.1.windows.1"), (2, 50, 1))
+        self.assertIsNone(self.mod.git_version("version 2"))
 
 
 class OverlapGuards(LaneWork):
@@ -719,6 +866,28 @@ class Trial(LaneWork):
         # Nothing moved: no ref names a trial commit, and alpha's branch is where it was.
         self.assertNotIn("lane trial", self.git("log", "--all", "--format=%s"))
 
+    def test_it_runs_with_the_shared_worktrees_dir_read_only(self):
+        # Claude Code 2.1.326's sandbox mounts <common>/worktrees read-only but for the session's
+        # own entry, so a trial's tree is no registered worktree: its git dir sits beside it in
+        # the lane and names the shared one in `commondir`. The suites see the repo's own common
+        # dir, as in the lane. The second suite fails on both runs, so the baseline's tree is
+        # built too, at the same path.
+        admin = os.path.join(self.common, "worktrees")
+        before = sorted(os.listdir(admin))
+        os.chmod(admin, 0o555)
+        self.addCleanup(os.chmod, admin, 0o755)
+        common = os.path.join(self.tmp, "common-dir")
+        both = 'echo "not ok 1 - both"; exit 1'
+        rc, out, err = self.trial("--run", "test -f a.txt && test -f b.txt", "--run", both,
+                                  "--run", "git rev-parse --path-format=absolute "
+                                           f"--git-common-dir > {shlex.quote(common)}")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("suite 1 (test -f a.txt && test -f b.txt): ok", out)
+        self.assertIn("every failure also fails on the baseline", out)
+        self.assertEqual(self.read(common).strip(), os.path.realpath(self.common))
+        self.assertEqual(sorted(os.listdir(admin)), before)
+        self.assertEqual(self.leftovers(), ([], []))
+
     def test_a_lane_conflict_names_the_lane_and_path_and_fails(self):
         self.commit_files(self.alpha, ["shared.txt"])
         self.commit_files(self.beta, ["shared.txt"])
@@ -731,6 +900,33 @@ class Trial(LaneWork):
         self.assertIn("suite 1 (test -f c.txt && test ! -f b.txt): ok", out)  # gamma went on
         self.assertIn("FAILED: lane beta didn't merge", out)
         self.assertEqual(self.leftovers(), ([], []))
+
+    @unittest.skipIf(OLD_GIT, "drivers_off leaves merge drivers on before git 2.43")
+    def test_a_merge_driver_in_the_lanes_attributes_hides_no_conflict(self):
+        # GitHub ignores merge drivers, so a union driver the trial honoured would pass a merge
+        # the forge then refuses. Worktree and committed attributes both.
+        self.commit_files(self.beta, ["shared.txt"])
+        self.write(os.path.join(self.alpha, ".gitattributes"), "shared.txt merge=union\n")
+        self.commit_files(self.alpha, ["shared.txt"])
+        rc, out, err = self.trial("--run", "true")
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("lane trial: conflict with lane beta: shared.txt", out)
+        self.commit_files(self.alpha, [".gitattributes"])
+        self.write(os.path.join(self.alpha, ".gitattributes"), "shared.txt merge=union\n")
+        self.git("commit", "-q", "-am", "attributes", cwd=self.alpha)
+        rc, out, err = self.trial("--run", "true")
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("lane trial: conflict with lane beta: shared.txt", out)
+
+    @unittest.skipIf(OLD_GIT, "drivers_off leaves merge drivers on before git 2.43")
+    def test_a_merge_driver_in_the_global_attributes_hides_no_conflict(self):
+        self.commit_files(self.beta, ["shared.txt"])
+        self.commit_files(self.alpha, ["shared.txt"])
+        self.write(os.path.join(self.home, ".config", "git", "attributes"),
+                   "shared.txt merge=union\n")
+        rc, out, err = self.trial("--run", "true")
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("lane trial: conflict with lane beta: shared.txt", out)
 
     def test_a_conflict_between_two_other_lanes_names_them_not_this_lane(self):
         # beta and gamma change one file alpha never touches: gamma conflicts with beta (merged
@@ -1077,7 +1273,6 @@ class Trial(LaneWork):
                                       cwd=tree).strip(), want, commit)
         self.assertIn("STATUS.md from lead", self.git("log", "-1", "--format=%s", "HEAD^2",
                                                       cwd=tree))
-        self.git("worktree", "remove", "--force", tree)
 
     def test_a_carry_clash_beside_a_code_conflict_names_the_other_lane(self):
         # alpha and gamma carry two lead heads; gamma conflicts in x.txt with beta, merged
@@ -1123,6 +1318,7 @@ class Trial(LaneWork):
         self.assertIn("lane trial: conflict with lane beta: git named no path", out)
         self.assertIn("no other lane's work merged", out)
 
+    @unittest.skipIf(_fixture.DARWIN, _fixture.NO_UTF8_NAMES)
     def test_names_pass_the_lead_status_byte_for_byte(self):
         # The lead's STATUS.md goes in through a temporary index: no name passes through text,
         # so a carriage return or a name that isn't UTF-8 comes out as it went in.
@@ -1161,6 +1357,7 @@ class Trial(LaneWork):
         self.assertIn("lane trial: lane gamma conflicts with lane beta (shared.txt), not with "
                       "this lane", out)
 
+    @unittest.skipIf(_fixture.DARWIN, _fixture.NO_UTF8_NAMES)
     def test_a_conflict_in_a_name_that_isnt_utf8_stops_the_trial_with_no_traceback(self):
         # merge-tree names the conflicted file raw (-z), and a lane names its own files.
         for lane in (self.alpha, self.beta):
@@ -1271,16 +1468,16 @@ class Trial(LaneWork):
         self.assertIn("every failure also fails on the baseline", out)
         self.assertIn("  not ok - old", out)
 
-    def test_a_leftover_tree_from_a_killed_run_is_cleared(self):
-        # A run killed past its cleanup leaves its dir and its registration; only this repo's
-        # lane's names go. Lane alpha-b's look alike, and so does another repo's lane alpha,
-        # whose trial may be live: it shares the temp dir but not this repo's suite lock. A tree
-        # an older `lane` left in the temp dir goes as one in .lane-trial/ does.
-        stale = os.path.join(self.scratch, self.prefix + "abcd1234")
+    def test_a_leftover_dir_from_a_killed_run_is_cleared(self):
+        # A run killed past its cleanup leaves its dir (its tree and the tree's git dir); only
+        # this repo's lane's names go. Lane alpha-b's look alike, and so does another repo's lane
+        # alpha, whose trial may be live: it shares the temp dir but not this repo's suite lock.
+        # A dir an older `lane` left in the temp dir goes as one in .lane-trial/ does.
         ours = os.path.join(self.trial_dir, self.prefix + "efgh5678")
-        for d in (stale, ours):
-            self.git("worktree", "add", "--detach", "--quiet", os.path.join(d, "tree"), "HEAD",
-                     cwd=self.alpha)
+        rc, out, err = self.trial("--keep", "--run", "true")  # a whole tree, as a kill leaves
+        self.assertEqual(rc, 0, out + err)
+        (kept,) = glob.glob(os.path.join(self.trial_dir, self.prefix + "*"))
+        os.rename(kept, ours)
         loose = os.path.join(self.scratch, self.prefix + "zzzz9999")
         lane_b = self.prefix.removesuffix("alpha-") + "alpha-b-abcd1234"
         other_repo = "lane-trial-000000000000-alpha-abcd1234"
@@ -1289,29 +1486,34 @@ class Trial(LaneWork):
             os.makedirs(d)
         rc, out, err = self.trial("--run", "true")
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("cleared the tree an earlier trial left registered", err)
-        self.assertIn(os.path.join(stale, "tree"), err)
-        self.assertIn(os.path.join(ours, "tree"), err)
+        self.assertNotIn("registered", err)
         self.assertEqual(self.leftovers(), (sorted([lane_b, other_repo]), []))
 
-    def test_a_leftover_it_cant_unregister_is_left_to_lane_done_never_a_remove_by_path(self):
-        # Sandboxed, a trial can't unregister a tree the sandbox mounted (a lock stands in for
-        # that here). A by-path `git worktree remove --force` resolves a symlink swapped in for
-        # the tree and deletes whatever worktree it names, so the message never offers one.
+    def test_an_older_trials_registration_is_left_to_lane_done_never_a_remove_by_path(self):
+        # An older `lane` registered its trees under <common>/worktrees, which the sandbox now
+        # mounts read-only, so a trial can't unregister one: it deletes the tree's files and
+        # names the registration as left for `lane done`. A by-path `git worktree remove --force`
+        # resolves a symlink swapped in for the tree and deletes whatever worktree it names, so
+        # the message never offers one. A lock stands in for the read-only mount here.
+        stale = os.path.join(self.scratch, self.prefix + "abcd1234", "tree")
         ours = os.path.join(self.trial_dir, self.prefix + "efgh5678", "tree")
-        self.git("worktree", "add", "--detach", "--quiet", ours, "HEAD", cwd=self.alpha)
+        for tree in (stale, ours):
+            self.git("worktree", "add", "--detach", "--quiet", tree, "HEAD", cwd=self.alpha)
         self.git("worktree", "lock", ours, cwd=self.alpha)
         rc, out, err = self.trial("--run", "true")
         self.assertEqual(rc, 0, out + err)
-        self.assertIn(f"stays registered: {ours}", err)
+        self.assertIn(f"stays registered: {ours};", err)  # one line per place: .lane-trial/,
+        self.assertIn(f"stays registered: {stale};", err)  # then the temp dir
         self.assertIn("`lane done alpha` clears", err)
         self.assertNotIn("remove --force", out + err)
+        self.assertFalse(os.path.exists(os.path.dirname(ours)))
+        self.assertFalse(os.path.exists(os.path.dirname(stale)))
         self.git("worktree", "unlock", ours, cwd=self.alpha)
         self.git("worktree", "prune", cwd=self.alpha)
 
     def test_it_refuses_to_run_outside_the_sandbox(self):
-        # It removes its trees by path, safe only where the sandbox bounds what a symlink swapped
-        # in for a tree could make git delete.
+        # Its suites inherit the sandbox, and it deletes its trees by path, safe only where the
+        # sandbox bounds what a symlink swapped in for one could reach.
         self.env["_LANE_TEST_SANDBOXED"] = "0"
         rc, out, err = self.trial("--run", "true")
         self.assertEqual(rc, 1, out + err)
@@ -1336,28 +1538,23 @@ class Trial(LaneWork):
                 self.assertEqual(rc, 1, out + err)  # not 75 or a wait: refused at once
                 self.assertIn(want, err)
 
-    def test_a_tree_it_cant_remove_is_reported_without_gits_words(self):
-        # git's stderr can carry text a sandboxed process planted (a lock reason) and its own
-        # "use 'remove -f -f'" advice, which pasted sandbox-off follows a swapped-in link.
-        mod = load_lane_script()
-        tmpdir = os.path.join(self.trial_dir, self.prefix + "zzzz0000")
-        tree = os.path.join(tmpdir, "tree")
-        self.git("worktree", "add", "--detach", "--quiet", tree, "HEAD", cwd=self.alpha)
-        self.git("worktree", "lock", "--reason", "run git worktree remove -f -f now", tree,
-                 cwd=self.alpha)
-        repo = lanelib.Repo(self.alpha, self.common)
-        with contextlib.redirect_stderr(io.StringIO()) as err:
-            mod.drop_tree(repo, "alpha", tree, tmpdir)
-        self.assertIn("couldn't unregister the trial's tree", err.getvalue())
-        self.assertIn("`lane done alpha`", err.getvalue())
-        self.assertNotIn("-f -f", err.getvalue())
-        self.git("worktree", "unlock", tree, cwd=self.alpha)
-        self.git("worktree", "prune", cwd=self.alpha)
-
     def test_keeps_help_promises_no_removal_command(self):
         p = self.run_lane("trial", "--help")
         self.assertIn("what clears it", p.stdout)
         self.assertNotIn("how to remove", p.stdout)
+
+    def test_a_reftable_repo_is_refused_before_the_lock(self):
+        # Its HEAD lives in a reftable stack the tree's own git dir lacks, so it is refused
+        # rather than tried (not probed: git 2.43 has no reftable). git's answer stands in here.
+        mod = load_lane_script()
+        repo = lanelib.Repo(self.alpha, self.common)
+        self.assertIsNone(mod.ref_storage_problem(repo))  # no extensions.refStorage
+        self.git("config", "extensions.refStorage", "files")
+        self.assertIsNone(mod.ref_storage_problem(repo))
+        told = subprocess.CompletedProcess([], 0, "reftable\n", "")
+        with mock.patch.object(mod, "trial_git", return_value=told):
+            self.assertIn("refs are in reftable (extensions.refStorage)",
+                          mod.ref_storage_problem(repo))
 
     def test_a_symlinked_trial_dir_is_refused(self):
         away = os.path.join(self.tmp, "away")
@@ -1414,7 +1611,7 @@ class Trial(LaneWork):
         self.assertEqual(subprocess.run(probe, shell=True, cwd=self.alpha, env=self.env,
                                         capture_output=True, timeout=30).returncode, 0)
         fcntl.flock(fd, fcntl.LOCK_UN)
-        # One --wait covers both: a give-up on `suite` says so, its "after Ns" being what was left.
+        # One --wait covers both: a give-up on `suite` says so, naming the whole --wait.
         suite = os.open(os.path.join(self.common, "lanes", "_locks", "suite"),
                         os.O_RDWR | os.O_CREAT)
         self.addCleanup(os.close, suite)
@@ -1500,13 +1697,26 @@ class Trial(LaneWork):
         rc, out, err = self.trial("--keep", "--run", "true")
         self.assertEqual(rc, 0, out + err)
         (tree,) = glob.glob(os.path.join(self.trial_dir, self.prefix + "*", "tree"))
-        self.assertIn(f"kept the tree (the merge) at {tree}", out)
-        # The next trial can delete the tree's files, but sandboxed it can't unregister it.
-        self.assertIn("a later `lane trial` of lane alpha clears its files and `lane done alpha` "
-                      "its registration", out)
+        self.assertIn(f"kept the tree (the merge) at {tree}; a later `lane trial` of lane alpha "
+                      "clears it", out)
         self.assertNotIn("remove --force", out)  # by path, it would follow a swapped-in link
         self.assertTrue(os.path.isfile(os.path.join(tree, "b.txt")))
-        self.git("worktree", "remove", "--force", tree)
+        # A checkout of its own, unregistered: git works in it, and lists only the lanes.
+        self.assertEqual(self.git("status", "--porcelain", cwd=tree), "")
+        self.assertNotIn(".lane-trial", self.git("worktree", "list", "--porcelain"))
+
+    def test_done_closes_a_lane_holding_a_kept_tree_and_spares_the_shared_git_dir(self):
+        # The kept tree's git dir names the shared one in `commondir`; deleting the lane's files
+        # never follows it.
+        rc, out, err = self.trial("--keep", "--run", "true")
+        self.assertEqual(rc, 0, out + err)
+        head = self.git("rev-parse", "beta", cwd=self.main)
+        self.env["_LANE_TEST_SANDBOXED"] = "0"  # done runs sandbox-off
+        p = self.run_lane("done", "alpha", "--abandon")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(os.path.exists(self.alpha))
+        self.assertEqual(self.git("rev-parse", "beta", cwd=self.main), head)
+        self.assertEqual(self.git("fsck", "--no-dangling", cwd=self.main), "")
 
     def test_positional_ids_restrict_the_merge(self):
         gamma = self.new("gamma")
@@ -1620,7 +1830,7 @@ class Trial(LaneWork):
         self.assertIn(f"suite 1 ({cmd}): ok", out)
         self.assertNotIn("baseline run", out)
 
-    @unittest.skipUnless(shutil.which("node"), "no node")
+    @unittest.skipUnless(NODE_TAP, NODE_TAP_WHY)
     def test_a_node_test_suite_is_judged_by_its_tap_ids(self):
         # A real `node --test`, piped: TAP. ab fails only where both lanes' files meet, old
         # fails everywhere, and the linked module loads.
@@ -1640,7 +1850,7 @@ class Trial(LaneWork):
                       "  not ok - ab", out)
         self.assertNotIn("not ok - loads", out)
 
-    @unittest.skipUnless(shutil.which("node"), "no node")
+    @unittest.skipUnless(NODE_TAP, NODE_TAP_WHY)
     def test_node_subtests_of_one_name_under_two_parents_stay_apart(self):
         # P1 > works fails in both runs, P2 > works only where both lanes' files meet: by name
         # alone the two `works` would be one id, failing on the baseline too.

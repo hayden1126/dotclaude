@@ -50,6 +50,17 @@ import: setup.sh also runs on Python 3.10 and git-bash.
 """
 from __future__ import annotations
 
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+
 import fnmatch
 import hashlib
 import json
@@ -366,9 +377,22 @@ def ours(wt: Worktree, run: Run) -> bool:
                                        and dotclaude(wt.root))
 
 
+def oldest_link(held: list[Link]) -> float | None:
+    """The oldest mtime among the links; a link gone since the scan is left out."""
+    times = []
+    for link in held:
+        try:
+            times.append(os.lstat(link.path).st_mtime)
+        except OSError:
+            continue
+    return min(times, default=None)
+
+
 def holders(repo_dir: str, env=None) -> list[dict]:
     """Each live lane other than repo_dir that managed links point into, by root: {"root",
-    "main", "branch", "links"}, links as `~/.claude/hooks/x.sh -> <target>`. A lane is a linked
+    "main", "branch", "links", "linked_at"}, links as `~/.claude/hooks/x.sh -> <target>` and
+    linked_at the oldest link's mtime (setup.sh makes every link anew, so that dates the install;
+    None if no link could be read). A lane is a linked
     worktree of this repo, or a dotclaude checkout's (both DOTCLAUDE files at its root), so a
     plain clone elsewhere is still refused while the real repo's lane holds. Another project's
     worktree never holds, nor does one inside repo_dir's main checkout. A holder this repo's own
@@ -387,9 +411,10 @@ def holders(repo_dir: str, env=None) -> list[dict]:
             wt = Worktree(wt.root, run.main, run.registered[wt.root])
         elif under_lanes(wt, run):
             wt = Worktree(wt.root, run.main, wt.admin)
-        found.setdefault(wt, []).append(show(link, p))
-    return [{"root": wt.root, "main": wt.main, "branch": branch(wt), "links": shown}
-            for wt, shown in sorted(found.items())]
+        found.setdefault(wt, []).append(link)
+    return [{"root": wt.root, "main": wt.main, "branch": branch(wt),
+             "links": [show(link, p) for link in held], "linked_at": oldest_link(held)}
+            for wt, held in sorted(found.items())]
 
 
 def hold(repo_dir: str, env=None) -> tuple[list[dict], list[dict]]:
@@ -446,6 +471,24 @@ def links_into(path: str, env=None) -> list[str]:
         if any(os.path.isabs(w) and "\0" not in w and inside(pointed(w), root) for w in words):
             out.append(f"~/.tmux.conf: {line.strip()} (setup-tmux.sh)")
     return out
+
+
+def installed_at(path: str, env=None) -> float | None:
+    """When setup.sh last installed from path, a checkout's root: the newest mtime among the
+    managed links pointing into it (setup.sh makes every one of its links anew in each run), or
+    None with none. The newest, not the oldest: a managed-looking link setup.sh no longer makes
+    (a skill dropped from its list) keeps its old mtime for good. `lane next wait-release` reads
+    it to tell the lead's reinstall from main has run since its sync-main. limit: a link made by
+    hand into the checkout later reads as an install."""
+    root = os.path.realpath(path)
+    times = []
+    for link in links(places(env)):
+        if inside(link.target, root) and managed(os.path.relpath(link.target, root)):
+            try:
+                times.append(os.lstat(link.path).st_mtime)
+            except OSError:  # gone since the scan
+                continue
+    return max(times, default=None)
 
 
 def common_dir(checkout: str) -> str | None:

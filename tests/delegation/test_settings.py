@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import unittest
 
@@ -101,7 +102,7 @@ class Baseline(unittest.TestCase):
         # runs chrome-bg.ps1 sandbox-off on every start.
         deny = S["sandbox"]["filesystem"]["denyWrite"]
         for p in ("statusline", "notify-toast.ps1", "codex", "setup.sh", "merge-settings.py",
-                  "install-state.py", "setup-chrome-wsl.sh", "sync.sh", "chrome-debug.ps1",
+                  "install-state.py", "marked-block.py", "setup-chrome-wsl.sh", "sync.sh", "chrome-debug.ps1",
                   "chrome-bg.ps1", "git", "plugins", "tools.json", "tmux", "setup-tmux.sh", "bin",
                   "tests"):
             self.assertIn("~/dotclaude/" + p, deny)
@@ -171,7 +172,7 @@ class Baseline(unittest.TestCase):
     def test_policy_hook_filters_main_thread_and_fails_closed(self):
         (cmd,) = commands("PreToolUse", "*")
         self.assertIn('"agent_id"', cmd)
-        self.assertIn("timeout 8", cmd)
+        self.assertIn('"$t" 8 bash "$HOME/.claude/hooks/subagent-policy.sh"', cmd)
         self.assertIn("exit 2", cmd)
 
     def test_the_deadline_nudge_runs_for_subagents_only_and_fails_open(self):
@@ -293,6 +294,16 @@ class Baseline(unittest.TestCase):
         self.assertNotIn("exit 2", h["command"])  # it blocks by JSON, never by exit code
         self.assertLessEqual(h["timeout"], 10)  # every stop waits for it
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "watch-guard.sh"), os.X_OK))
+
+    def test_the_stop_check_is_wired_on_stop_and_fails_open(self):
+        (entry,) = [e for e in S["hooks"]["Stop"]
+                    if any("stop-check.sh" in h["command"] for h in e["hooks"])]
+        self.assertNotIn("matcher", entry)
+        (h,) = entry["hooks"]
+        self.assertEqual(h["command"], 'bash "$HOME/.claude/hooks/stop-check.sh"')
+        self.assertNotIn("exit 2", h["command"])  # it blocks by JSON, never by exit code
+        self.assertLessEqual(h["timeout"], 10)  # every stop waits for it
+        self.assertTrue(os.access(os.path.join(REPO, "hooks", "stop-check.sh"), os.X_OK))
 
     def test_the_overwrite_guard_is_wired_on_write_and_fails_open(self):
         # The Write tool's own read-before-write check last fired in 2.1.285. The guard runs
@@ -586,7 +597,7 @@ class Baseline(unittest.TestCase):
         excluded = S["sandbox"]["excludedCommands"]
         bare = ["lane init", "lane init *", "lane new *", "lane adopt *", "lane ls", "lane ls *",
                 "lane port ls", "lane port ls *", "lane port who *",
-                "lane open *", "lane done *", "lane park *",
+                "lane open *", "lane done *", "lane park *", "lane go *",
                 "lane sync-main *", "lane addr *", "lane lead"]
         self.assertEqual([p for p in excluded if p.split()[0] == "lane"], bare)
         self.assertNotIn("lane *", excluded)
@@ -595,7 +606,7 @@ class Baseline(unittest.TestCase):
             self.assertEqual([p for p in excluded if glob_match(p, cmd)], [], cmd)
         for cmd in ("lane ls", "lane ls --json", "lane port ls", "lane port ls web",
                     "lane port who 5191", "lane open chart-fix", "lane done chart-fix",
-                    "lane park chart-fix", "lane sync-main 42",
+                    "lane park chart-fix", "lane go chart-fix quiet", "lane sync-main 42",
                     "lane addr lead", "lane lead"):
             self.assertTrue(any(glob_match(p, cmd) for p in excluded), cmd)
 
@@ -638,7 +649,7 @@ class Baseline(unittest.TestCase):
                     if any("excluded-guard" in h["command"] for h in e["hooks"])]
         self.assertEqual(entry["matcher"], "Bash")
         (h,) = entry["hooks"]
-        self.assertIn('timeout 4 bash "$HOME/.claude/hooks/excluded-guard.sh"', h["command"])
+        self.assertIn('"$t" 4 bash "$HOME/.claude/hooks/excluded-guard.sh"', h["command"])
         self.assertIn("exit 2", h["command"])
         self.assertLessEqual(h["timeout"], 5)
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "excluded-guard.sh"), os.X_OK))
@@ -662,6 +673,104 @@ class Baseline(unittest.TestCase):
                     p = subprocess.run(["sh", "-c", cmd], input=payload, capture_output=True,
                                        text=True, env=env, timeout=10)
                     self.assertEqual(p.returncode, rc, p.stderr)
+
+    def test_the_gh_publish_check_runs_on_gh_calls_and_fails_closed(self):
+        # Hayden, 2026-12-01: its own hook, failing closed, since the --body-file ask it replaces
+        # used to hold even when hooks broke. A missing shim blocks every call its prefilter
+        # passes, and the prefilter starts nothing for any other call.
+        (entry,) = [e for e in S["hooks"]["PreToolUse"]
+                    if any("gh-publish-check" in h["command"] for h in e["hooks"])]
+        self.assertEqual(entry["matcher"], "Bash")
+        (h,) = entry["hooks"]
+        self.assertIn('"$t" 4 bash "$HOME/.claude/hooks/gh-publish-check.sh"', h["command"])
+        self.assertLessEqual(h["timeout"], 5)
+        self.assertTrue(os.access(os.path.join(REPO, "hooks", "gh-publish-check.sh"), os.X_OK))
+        home = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"gpc-home-{os.getpid()}")
+        os.makedirs(home, exist_ok=True)
+        self.addCleanup(shutil.rmtree, home, True)
+        env = dict(os.environ, HOME=home)
+        cases = (("gh pr create --draft -t x --body-file b.md", 2), ("gh issue comment 5 -b x", 2),
+                 ("gh api graphql -f query='{viewer{login}}'", 2), ("cd x && gh pr edit 5 -b y", 2),
+                 ("ls -la", 0), ("git push origin feat/x", 0), ("gh run list", 0))
+        for command, rc in cases:
+            for sep in ((",", ":"), (", ", ": ")):
+                payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}},
+                                     separators=sep)
+                with self.subTest(command=command, sep=sep):
+                    p = subprocess.run(["sh", "-c", h["command"]], input=payload,
+                                       capture_output=True, text=True, env=env, timeout=10)
+                    self.assertEqual(p.returncode, rc, p.stderr)
+
+    def test_the_timed_hooks_find_timeout_or_gtimeout(self):
+        # macOS has no GNU timeout; Homebrew's coreutils installs it as gtimeout. Each timed hook
+        # looks up timeout first (Linux runs as before), then gtimeout, and with neither it
+        # takes its fail-closed branch. A guard that outlives the limit is killed and blocks.
+        guard_cmd, = [h["command"] for e in S["hooks"]["PreToolUse"] for h in e["hooks"]
+                      if "excluded-guard" in h["command"]]
+        policy_cmd, = commands("PreToolUse", "*")
+        for cmd in (guard_cmd, policy_cmd):
+            self.assertIn("t=$(command -v timeout || command -v gtimeout) && ", cmd)
+            self.assertNotRegex(cmd, r"(^|[ |;(])timeout [0-9]")
+        root = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"eg-timeout-{os.getpid()}")
+        self.addCleanup(shutil.rmtree, root, True)
+        hooks = os.path.join(root, "home", ".claude", "hooks")
+        os.makedirs(hooks)
+        for name in ("excluded-guard.sh", "subagent-policy.sh"):
+            with open(os.path.join(hooks, name), "w") as f:
+                f.write('cat >/dev/null; [ -z "${GUARD_SLEEP:-}" ] || sleep "$GUARD_SLEEP"\n'
+                        'echo guard-ran\n')
+
+        def bin_dir(name, timeout_as):
+            d = os.path.join(root, name)
+            os.makedirs(d)
+            for tool in ("bash", "cat", "grep", "sleep"):
+                os.symlink(shutil.which(tool), os.path.join(d, tool))
+            if timeout_as:  # a wrapper, not a renamed link: multi-call coreutils reads argv[0]
+                path = os.path.join(d, timeout_as)
+                with open(path, "w") as f:
+                    f.write(f'#!/bin/sh\nexec {shutil.which("timeout")} "$@"\n')
+                os.chmod(path, 0o755)
+            return d
+
+        git = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push"}})
+        sub = json.dumps({"agent_id": "a1", "tool_name": "Bash", "tool_input": {"command": "ls"}})
+        ls = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
+
+        def run(cmd, payload, path, **extra):
+            env = {"HOME": os.path.join(root, "home"), "PATH": path, **extra}
+            return subprocess.run([shutil.which("sh"), "-c", cmd], input=payload,
+                                  capture_output=True, text=True, env=env, timeout=20)
+
+        for timeout_as in ("timeout", "gtimeout"):
+            path = bin_dir(timeout_as, timeout_as)
+            for cmd, payload in ((guard_cmd, git), (policy_cmd, sub)):
+                with self.subTest(timeout_as=timeout_as, cmd=cmd[:40]):
+                    p = run(cmd, payload, path)
+                    self.assertEqual((p.returncode, p.stdout), (0, "guard-ran\n"), p.stderr)
+        path = bin_dir("neither", None)
+        for cmd, payload, rc in ((guard_cmd, git, 2), (guard_cmd, ls, 0), (policy_cmd, sub, 2)):
+            with self.subTest(neither=cmd[:40], payload=payload):
+                p = run(cmd, payload, path)
+                self.assertEqual((p.returncode, p.stdout), (rc, ""), p.stderr)
+                if rc:
+                    self.assertIn("blocked", p.stderr)
+        p = run(guard_cmd, git, os.path.join(root, "gtimeout"), GUARD_SLEEP="9")
+        self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+
+    def test_managed_settings_paths_follow_the_platform(self):
+        # code.claude.com/docs/en/managed-settings.md: /etc/claude-code on Linux and WSL,
+        # /Library/Application Support/ClaudeCode on macOS. Both readers load at import.
+        from unittest import mock
+        for platform, want in (("linux", "/etc/claude-code"),
+                               ("darwin", "/Library/Application Support/ClaudeCode")):
+            with self.subTest(platform=platform), mock.patch("sys.platform", platform):
+                self.assertEqual(load_hook("excluded_guard").MANAGED_DIR, want)
+                self.assertEqual(load_script("delegation_common.py").MANAGED_SETTINGS,
+                                 want + "/managed-settings.json")
+        with open(os.path.join(REPO, "skills", "delegation", "scripts", "subagent-policy")) as f:
+            policy = f.read()
+        self.assertIn("dc.read_settings(dc.MANAGED_SETTINGS)", policy)
+        self.assertNotIn("/etc/claude-code", policy)
 
     def test_the_two_fallbacks_block_the_same_heads(self):
         # The settings command's fallback (shim missing or slow) and the shim's (module crashed)
@@ -901,10 +1010,24 @@ class Baseline(unittest.TestCase):
         # 2026-10-05): a refspec-less push with a flag after the branch-less remote is caught,
         # but `git push origin feat -u`-style trailing flags and other remotes are not checked.
         # Also accepted (Hayden, 2026-10-07): deleting a non-main branch with `origin :feat`,
-        # since no rule can catch ` :` without a :* (see the lint test below).
+        # since no rule can catch ` :` without a :* (see the lint test below). A trailing delete
+        # flag asks (Hayden, 2026-12-01): `--de` is the shortest prefix git takes for --delete
+        # (its only other --d option is --dry-run). Accepted: a short bundle with d after another
+        # letter (`feat -ud`), since a glob for it would also match --dry-run.
         denied = ["git push --force origin feat", "git push -f origin feat",
                   "git push origin feat --force", "git push origin feat -f",
                   "git push --force-with-lease origin feat",
+                  # Only a lease pinned to the pushed ref and a sha escapes the deny rules
+                  # (Hayden, 2026-12-01); excluded_guard.py refuses every other force spelling
+                  # these narrow globs can't tell from it (a short refspec, a bare --force-w
+                  # prefix, a lease on another ref). Bare forms stay denied here even with hooks off.
+                  "git push origin feat --force-with-lease", "git push origin feat --force --no-verify",
+                  "git push origin feat --force-with-lease --force-if-includes",
+                  "git -C . push origin feat --force-with-lease", "git -C . push --force origin feat",
+                  "git push --force", "git push --force-with-lease", "git -C . push --force",
+                  "git -C . push --force-with-lease", "git -C . push --force-with-lease origin feat",
+                  "git -C . push origin feat --force --no-verify",
+                  "git -C . push origin feat --force-with-lease --no-verify",
                   "git -C . push --force origin feat", "git -C . push -f origin feat",
                   "git -C . push origin feat --force", "git -C . push origin feat -f",
                   "git reset --hard", "git reset HEAD --hard",
@@ -921,6 +1044,16 @@ class Baseline(unittest.TestCase):
                  "git -C . push", "git -C . push origin feat",
                  # A force the deny rules miss still asks.
                  "git push origin +feat", "git push -uf origin feat",
+                 "git push origin feat --delete", "git push origin feat --de",
+                 "git push origin feat -d", "git push origin feat -du",
+                 "git push origin feat --no-verify --delete",
+                 # A leading flag still asks, pinned lease or not.
+                 "git push --force-with-lease=refs/heads/feat:0123abcd origin feat:refs/heads/feat",
+                 "git push origin main:refs/heads/main --force-with-lease=refs/heads/main:0123abcd",
+                 # master asks as main does (review round 3): with hooks off the narrowed
+                 # force globs don't stop a pinned lease on it.
+                 "git push origin master",
+                 "git push origin master:refs/heads/master --force-with-lease=refs/heads/master:0123abcd",
                  "gh pr merge 5 --squash", "gh api -X PUT repos/o/r/pulls/5/merge",
                  # --output writes a file, which the read-only git allows below must not cover.
                  "git log --output=README.md", "git diff --output=x"]
@@ -928,12 +1061,19 @@ class Baseline(unittest.TestCase):
         # approves each in words; 2026-10-09 he extended his "perms for PR requests" to ready,
         # edit, comment, close and reopen, after the classifier refused the handoff skill's own
         # `gh pr ready` as an unrequested commit).
-        # A body read from a file asks (the inventory's gh file rules; Hayden, 2026-10-13).
+        # gh api's file reads ask (the inventory's gh file rules); a pr or issue body file runs,
+        # checked by hooks/gh_publish_check.py instead (Hayden, 2026-12-01).
         # Read-only git and pipe filters skip the classifier, which once refused a
         # `git status -sb | head -1` as an unrequested commit. Each part of a pipe needs its
         # own rule (live probe, 2.1.293), hence head, tail, wc and grep.
         allowed = ["git push origin feat/x", "git push origin feat-force-fix",
-                   "git push origin fix/x --follow-tags", "gh pr create --base main --head feat/x",
+                   "git push origin fix/x --follow-tags", "git push origin fix/x --tags",
+                   "git push origin fix/x --dry-run", "git push origin fix-d",
+                   "git push origin feat -ud",  # accepted, see above
+                   "git push origin feat:refs/heads/feat --force-with-lease=refs/heads/feat:0123abcd",
+                   "git push origin feat:refs/heads/feat --force-with-lease=refs/heads/feat:0123abcd --force-if-includes",
+                   "git push origin feat/x:refs/heads/feat/x --force-with-lease=refs/heads/feat/x:0123abcd",
+                   "gh pr create --base main --head feat/x",
                    "gh pr ready 5", "gh pr ready 5 --repo o/r", "gh pr edit 5 --body x",
                    "gh pr comment 5 --body x", "gh pr close 5", "gh pr reopen 5",
                    "git push origin :feat",
@@ -1122,6 +1262,10 @@ class Inventory(unittest.TestCase):
         if not shutil.which("tmux"):
             self.skipTest("no tmux on PATH")
         v = subprocess.run(["tmux", "-V"], capture_output=True, text=True, timeout=10)
+        # The snapshot is HAYPC's (Linux) tmux, where an upgrade must fail as above. A Mac's
+        # tmux follows Homebrew, so a different version there skips instead.
+        if sys.platform == "darwin" and v.stdout.strip() != inv.TMUX_VERSION:
+            self.skipTest(f"{v.stdout.strip()} here, the snapshot is {inv.TMUX_VERSION}")
         self.assertEqual(v.stdout.strip(), inv.TMUX_VERSION,
                          "re-snapshot `tmux list-commands` into " + inv.TMUX_SNAPSHOT)
         sock = f"dotclaude-inventory-{os.getpid()}"

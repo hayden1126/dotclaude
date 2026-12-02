@@ -14,6 +14,7 @@ The real-tmux tests repeat the glyph sequences on a tmux server when one can sta
 import importlib.util
 import json
 import os
+import select
 import shutil
 import subprocess
 import sys
@@ -72,10 +73,28 @@ exec %s "$@"
 """
 
 
+def hold_children(testcase):
+    """The pass_fds for every hook a test runs, with a cleanup, added after the temp dir's (so it
+    runs first), that waits for what the hooks left running: stop-ring.sh detaches its ring and
+    its classifier, and both write under the temp dir after the log line a test waits on, so an
+    rmtree beside them fails with Errno 39. Each inherits the pipe's write end, so the read end
+    reads end of file once the last exits."""
+    read_end, write_end = os.pipe()
+
+    def gone():
+        os.close(write_end)
+        select.select([read_end], [], [], 15)
+        os.close(read_end)
+
+    testcase.addCleanup(gone)
+    return (write_end,)
+
+
 class Hooks(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
+        self.held = hold_children(self)
         stubs = os.path.join(self.tmp, "bin")
         os.mkdir(stubs)
         for name, body in (("tmux", FAKE_TMUX), ("powershell.exe", STUB), ("wslpath", STUB)):
@@ -105,7 +124,7 @@ class Hooks(unittest.TestCase):
         self.logged_before = len(self.ring_log())
         p = subprocess.run(["bash", os.path.join(HOOKS, name), *args],
                            input=json.dumps(payload), capture_output=True, text=True,
-                           timeout=10, env=env)
+                           timeout=10, env=env, pass_fds=self.held)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stderr, "")
         if name == "stop-ring.sh" and wait:
@@ -485,6 +504,17 @@ class Hooks(unittest.TestCase):
         line = self.stop("no - 9")
         self.assertEqual(self.glyph(), ("idle", ""))
         self.assertIn("stop input=no ms=9 painted=- ", line)
+
+    def test_the_path_that_decided_is_logged(self):
+        line = self.stop("no wait-other 3")
+        self.assertEqual(self.glyph(), ("idle", ""))
+        self.assertIn("stop input=no reason=wait-other ms=3 painted=- ", line)
+        line = self.stop("yes wait-you 2")
+        self.assertEqual(self.glyph(), ("wait", "!main!"))
+        self.assertIn("stop input=yes reason=wait-you ms=2 painted=1 ", line)
+        self.tool()
+        line = self.stop("no haiku 640")
+        self.assertIn("stop input=no reason=haiku ms=640 painted=- ", line)
 
     def test_a_failed_classifier_paints_green_and_logs_why(self):
         for answer, logged in (("error http-429 12", "input=error reason=http-429 ms=12"),
@@ -1020,7 +1050,8 @@ class Hooks(unittest.TestCase):
         self.logged_before = len(self.ring_log())
         p = subprocess.run(["bash", os.path.join(hooks, "stop-ring.sh")],
                            input=json.dumps({"session_id": "abcdef12-0000"}),
-                           capture_output=True, text=True, timeout=10, env={**self.env, **TAB})
+                           capture_output=True, text=True, timeout=10, env={**self.env, **TAB},
+                           pass_fds=self.held)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         self.decided()
         self.assertTrue(self.rang())
@@ -1042,7 +1073,7 @@ class Hooks(unittest.TestCase):
         body = json.dumps({"session_id": "abcdef12-0000", "prompt_id": "p1",
                            "last_assistant_message": "caf" + chr(0x00E9)}, ensure_ascii=False)
         p = subprocess.run(["bash", os.path.join(HOOKS, "stop-ring.sh")], input=body.encode(),
-                           capture_output=True, timeout=10,
+                           capture_output=True, timeout=10, pass_fds=self.held,
                            env={**self.env, **TAB, **ASCII_LOCALE})
         self.assertEqual((p.returncode, p.stderr), (0, b""))
         self.decided()
@@ -1065,7 +1096,7 @@ class Hooks(unittest.TestCase):
         p = subprocess.run(["bash", os.path.join(HOOKS, "stop-ring.sh")],
                            input='{"session_id": "abcdef12-0000", "prompt_id": "p9", '
                                  '"last_assistant_message": "x\\ud800y"}',
-                           capture_output=True, text=True, timeout=10,
+                           capture_output=True, text=True, timeout=10, pass_fds=self.held,
                            env={**self.env, **TAB})
         self.assertEqual(p.returncode, 0)
         self.decided()
@@ -1215,6 +1246,69 @@ class Hooks(unittest.TestCase):
         self.run_hook("stop-ring.sh", TAB)
         self.assertEqual(len(self.ring_log()), 2)
 
+    # --- macOS: osascript's Notification Center toast, afplay's sound ----------------------
+
+    def darwin(self):
+        """Stubs that make this a Mac: uname says Darwin, osascript logs its arguments split by
+        \\x1f, afplay logs, and stat is BSD's (no -c; -f %m prints the mtime)."""
+        stubs = self.env["PATH"].split(os.pathsep)[0]
+        real_stat = shutil.which("stat")
+        for name, body in (
+                ("uname", "#!/bin/sh\necho Darwin\n"),
+                ("osascript", "#!/usr/bin/env bash\n{ printf osascript; printf '\\x1f%s' \"$@\";"
+                              " echo; } >> \"$STUB_LOG\"\n"),
+                ("afplay", STUB),
+                ("stat", f'#!/bin/sh\n[ "$1" = -f ] && [ "$2" = %m ] || exit 1\n'
+                         f'exec {real_stat} -c %Y "$3"\n')):
+            path = os.path.join(stubs, name)
+            with open(path, "w") as f:
+                f.write(body)
+            os.chmod(path, 0o755)
+
+    def osascripts(self, settle=0.3):
+        return [c.split("\x1f")[1:] for c in self.calls(settle) if c.startswith("osascript\x1f")]
+
+    def test_on_macos_a_permission_prompt_toasts_and_rings(self):
+        self.darwin()
+        self.run_hook("notify.sh", TAB, {"message": "Claude needs your permission"})
+        self.assertTrue(self.seen("afplay /System/Library/Sounds/Glass.aiff"))
+        self.assertEqual(self.osascripts(), [[
+            "-e", "on run argv",
+            "-e", 'display notification (item 1 of argv) with title "Claude Code" sound name "Glass"',
+            "-e", "end run", "Claude needs your permission"]])
+        self.assertFalse(self.heard("powershell.exe"))
+        self.assertFalse(self.heard("wslpath"))
+
+    def test_on_macos_the_message_stays_an_argument(self):
+        # A dash-led message would read as an osascript option (-e runs a statement), so it
+        # gets a leading space; quotes and AppleScript text never reach the script itself.
+        self.darwin()
+        for msg, arg in (('-e do shell script "touch x"', ' -e do shell script "touch x"'),
+                         ('"); do shell script "id', '"); do shell script "id'),
+                         ("ünïcode – ok", "ünïcode – ok")):
+            with self.subTest(msg=msg):
+                self.fresh_calls()
+                self.run_hook("notify.sh", TAB, {"message": msg})
+                (args,) = self.osascripts()
+                self.assertEqual(args[:6], ["-e", "on run argv", "-e", args[3], "-e", "end run"])
+                self.assertTrue(args[3].startswith("display notification (item 1 of argv)"))
+                self.assertEqual(args[6:], [arg])
+
+    def test_on_macos_a_sound_mute_drops_the_ring_and_the_chime(self):
+        self.darwin()
+        self.set_mute({"sound": self.ON})
+        self.run_hook("notify.sh", TAB, {"message": "m"})
+        self.assertEqual(self.osascripts(), [[
+            "-e", "on run argv", "-e",
+            'display notification (item 1 of argv) with title "Claude Code"', "-e", "end run", "m"]])
+        self.assertFalse(self.heard("afplay"))
+
+    def test_on_macos_a_mapped_background_session_rings_through_bsd_stat(self):
+        self.darwin()
+        self.map_tabs("server 42\nabcdef12-0000 %9 @9\n")
+        self.run_hook("notify.sh", BG, {"message": "m"})
+        self.assertTrue(self.seen("afplay"))
+
     # --- the device-wide mute (hooks/mute_state.py): notify.sh and stop-ring.sh obey it -----
 
     ON = {"since": 1, "until": None}   # muted until unmuted
@@ -1355,7 +1449,8 @@ class Hooks(unittest.TestCase):
         self.logged_before = len(self.ring_log())
         p = subprocess.run(["bash", os.path.join(hooks, "notify.sh")],
                            input=json.dumps({"session_id": "abcdef12-0000", "message": "m"}),
-                           capture_output=True, text=True, timeout=10, env={**self.env, **TAB})
+                           capture_output=True, text=True, timeout=10, env={**self.env, **TAB},
+                           pass_fds=self.held)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         self.assertTrue(self.rang())
         self.assertEqual(self.toasts(), ["-Message m"])
@@ -1369,7 +1464,8 @@ class Hooks(unittest.TestCase):
         self.set_mute({"sound": self.ON, "toast": self.ON})
         p = subprocess.run(["bash", os.path.join(hooks, "notify.sh")],
                            input=json.dumps({"session_id": "abcdef12-0000", "message": "m"}),
-                           capture_output=True, text=True, timeout=10, env={**self.env, **TAB})
+                           capture_output=True, text=True, timeout=10, env={**self.env, **TAB},
+                           pass_fds=self.held)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         self.assertTrue(self.toasted())
         self.assertEqual(self.toasts(), ["-Message m"])
@@ -1421,6 +1517,7 @@ class RealTmux(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
+        self.held = hold_children(self)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "TMUX"))}
         self.server = ["tmux", "-L", "glyph-test-%d" % os.getpid(), "-f", "/dev/null"]
         try:
@@ -1456,7 +1553,7 @@ class RealTmux(unittest.TestCase):
             payload["agent_id"] = agent
         p = subprocess.run(["bash", os.path.join(HOOKS, name)] + ([mode] if mode else []),
                            input=json.dumps(payload), capture_output=True, text=True,
-                           timeout=10, env=self.env)
+                           timeout=10, env=self.env, pass_fds=self.held)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
 
     def glyph(self):

@@ -8,6 +8,8 @@ SessionStart (every source: startup, resume, clear, compact, fork):
                 lane.json sessions[] (not again for a session already listed and not ended, so a
                 compact keeps its start). On compact it adds "re-read your record": the summary
                 holds the feel, the record the facts.
+                In a repo that opts into the heavy-run guard (`heavy-<lock>` config keys), it
+                first appends the line that puts guard/ first on PATH to CLAUDE_ENV_FILE.
   in main       one board line when the repo has lanes, from the records alone (no git or gh),
                 then the lead heal (below), which prints nothing.
   otherwise     silent: a repo with no lanes is unchanged.
@@ -27,6 +29,7 @@ failure is logged to $XDG_STATE_HOME/dotclaude/lane-identity.log and stays silen
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -37,12 +40,22 @@ SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__
                        "lanes", "scripts")
 sys.path.insert(0, SCRIPTS)
 import lanelib  # noqa: E402
+import heavyguard  # noqa: E402
+
+GUARD_DIR = os.path.join(SCRIPTS, "guard")  # heavyguard.py's links: node, npm, npx, tsc, ...
 
 def started() -> float:
     """This process's start on time.monotonic()'s clock, from /proc/self/stat (field 22, clock
     ticks since boot, against CLOCK_BOOTTIME): interpreter start and imports count against the
-    5 s kill too. Now, if it can't be read."""
+    5 s kill too. On macOS the start is lanelib's (procmac, epoch microseconds) against the wall
+    clock. Now, if it can't be read."""
     now = time.monotonic()
+    if lanelib.DARWIN:
+        try:
+            epoch = lanelib.proc_epoch(lanelib.proc_start(os.getpid()))
+        except Exception:   # CantTell or a procmac fault: the hook's clock starts here instead
+            epoch = None
+        return now if epoch is None else now - max(0.0, time.time() - epoch)
     try:
         with open("/proc/self/stat") as f:
             ticks = int(f.read().rpartition(")")[2].split()[19])
@@ -143,6 +156,12 @@ def lane_context(lane: dict, source: str, where: str, serving: str = "") -> str:
         "To message the lead, SendMessage to what a bare `lane addr lead` prints, run just before "
         "each send (a pass gives it a new address); never its ListAgents name or tab title, "
         "which change most turns.",
+        "End a turn that leaves nothing running on what it waits for: a Waiting on you list for "
+        "Hayden, or a line `Waiting on <who>: <what>` for a lane, the lead, a person or a job. A "
+        "lane pushed and only waiting its merge turn sends the lead `park me` instead, unless "
+        "its Next names a next item (more PRs to come): then it plans that item now, in plan "
+        "mode, and never parks (the lanes skill, Lifecycle step 6). The stop-check hook blocks "
+        "a lane turn that ends with none of these once.",
     ]
     if source == "compact":
         lines.append("Context was just compacted: re-read your record before acting.")
@@ -285,6 +304,36 @@ def relink(repo: lanelib.Repo, event: dict) -> None:
     log(f"relink {why} sid={sid} rc={p.returncode}: {said[:300]}")
 
 
+
+def guard(repo: lanelib.Repo) -> None:
+    """In a repo that opts into the heavy-run guard (`heavy-<lock>` keys in its lanes config),
+    put guard/ first on PATH for every Bash call of this lane session and its subagents, and
+    name the config, through CLAUDE_ENV_FILE (docs/lanes.md, "Heavy-run guard and lock tickets"; the probe in
+    the lock-guard lane's record: sandboxed, sandbox-off and subagent calls all read it). A
+    config that won't parse gets the line too: the guard then refuses with the reason, where
+    leaving it out would turn the guard off unseen."""
+    env_file = os.environ.get("CLAUDE_ENV_FILE")
+    try:
+        cfg = repo.config()
+        if not any(k.startswith(heavyguard.HEAVY_PREFIX) for k in cfg):
+            return
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError) as e:
+        log(f"guard: config unreadable ({type(e).__name__}: {e}), guard put on PATH anyway")
+    if not env_file:
+        log("guard: CLAUDE_ENV_FILE is unset or empty, guard left off")
+        return
+    line = (f"export PATH={shlex.quote(GUARD_DIR)}:\"$PATH\" "
+            f"{heavyguard.CONFIG_ENV}={shlex.quote(repo.config_path)}\n").encode()
+    with open(env_file, "a+b") as f:  # bytes: a last byte may sit inside a character
+        f.seek(0, os.SEEK_END)
+        if f.tell():  # end another hook's unterminated last line first, so ours stays whole
+            f.seek(f.tell() - 1)
+            if f.read(1) != b"\n":
+                line = b"\n" + line
+        f.write(line)
+
 def main():
     event = json.load(sys.stdin)
     if not isinstance(event, dict) or event.get("agent_id"):
@@ -300,6 +349,10 @@ def main():
     name = event.get("hook_event_name")
     if name == "SessionStart":
         if kind == "lane":
+            try:  # first: the guard matters before the board's slower reads
+                guard(repo)
+            except Exception as e:
+                log(f"guard skipped {type(e).__name__}: {e}")
             try:
                 start(repo, lane, event)
             except (lanelib.LockTimeout, OSError, ValueError) as e:  # identity still matters

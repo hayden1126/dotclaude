@@ -6,8 +6,8 @@
 # the script refuses a malformed file (it denies the policed tools, it does not guess).
 #
 # The five intents and their footers follow cc-safety-net (github.com/kenryu42/cc-safety-net,
-# MIT, Copyright (c) 2026 J Liew), reworded for delegated agents. Every denial names one, so the
-# agent knows whether to retry, narrow the task or report it.
+# MIT, Copyright (c) 2026 J Liew, text in LICENSE-cc-safety-net), reworded for delegated agents.
+# Every denial names one, so the agent knows whether to retry, narrow the task or report it.
 
 [intents]
 hard_stop = "Do not retry this or look for a workaround (another tool, flag or path). List it in blocked_actions and continue with the rest of the task."
@@ -195,7 +195,7 @@ write_denied = ["~/.claude", "~/.gitconfig", "~/.config/git", "~/.zshrc", "~/.zs
   # what it reads, the Windows scripts (chrome-bg.ps1 runs on every chrome-bg start), and the
   # tests the canary runs.
   "~/dotclaude/statusline", "~/dotclaude/notify-toast.ps1", "~/dotclaude/setup.sh",
-  "~/dotclaude/merge-settings.py", "~/dotclaude/install-state.py",
+  "~/dotclaude/merge-settings.py", "~/dotclaude/install-state.py", "~/dotclaude/marked-block.py",
   "~/dotclaude/setup-chrome-wsl.sh", "~/dotclaude/sync.sh", "~/dotclaude/chrome-debug.ps1",
   "~/dotclaude/chrome-bg.ps1", "~/dotclaude/git", "~/dotclaude/plugins",
   "~/dotclaude/tools.json", "~/dotclaude/tmux", "~/dotclaude/setup-tmux.sh", "~/dotclaude/bin",
@@ -253,6 +253,8 @@ yq = ["-i", "--inplace", "-s", "--split-exp"]
 [mcp]
 # MCP tools a delegated agent may call: reads only, as fnmatch globs on the full tool name.
 # Anything unlisted is denied, so a new write tool fails closed until someone lists it here.
+# A root-owned overlay (/etc/dotclaude/policy.local.toml, outside git) can add reads this
+# public file must not name; it can add nothing else (docs/delegation.md, Subagent policy).
 read_tools = [
   "mcp__gw-*__search_gmail_messages", "mcp__gw-*__get_gmail_*", "mcp__gw-*__list_gmail_*",
   "mcp__gw-*__get_events", "mcp__gw-*__list_calendars", "mcp__gw-*__query_freebusy",

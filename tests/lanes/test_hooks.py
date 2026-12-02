@@ -198,7 +198,11 @@ class IdentityHook(LanesRepo):
         self.assertEqual(out["hookEventName"], "SessionStart")
         for piece in ("`chart-fix`", "branch `fix/chart`", "#42", "port 5191",
                       self.record("chart-fix"), "read-only", "`lane who", "another session",
-                      "`lane addr lead`", "just before each send"):
+                      "`lane addr lead`", "just before each send",
+                      # stop-check's wait line and its alternative, taught before any block
+                      "`Waiting on <who>: <what>`", "`park me`",
+                      # a Keep open lane plans its next item during the wait instead
+                      "plans that item now, in plan mode, and never parks"):
             self.assertIn(piece, ctx)
         self.assertNotIn("re-read", ctx)
         (s,) = self.lane_json("chart-fix")["sessions"]

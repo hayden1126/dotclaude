@@ -23,13 +23,20 @@ import math
 import os
 import re
 import secrets
+import stat
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 SCHEMA_PATH = os.path.join(os.path.dirname(HERE), "report.schema.json")
+# The managed settings file, per code.claude.com/docs/en/managed-settings.md (same table as
+# hooks/excluded_guard.py's MANAGED_DIRS). A macOS configuration profile goes unread.
+MANAGED_SETTINGS = os.path.join(
+    {"darwin": "/Library/Application Support/ClaudeCode"}.get(sys.platform, "/etc/claude-code"),
+    "managed-settings.json")
 
 
 def policy_path():
@@ -130,7 +137,7 @@ def sandbox_paths(home=None):
     lists = {"denyRead": [], "denyWrite": []}
     for path in (os.path.join(config_dir(home), "settings.json"),
                  os.path.join(config_dir(home), "settings.local.json"),
-                 "/etc/claude-code/managed-settings.json"):
+                 MANAGED_SETTINGS):
         settings = read_settings(path)
         try:
             fs = (settings.get("sandbox") or {}).get("filesystem") or {}
@@ -171,13 +178,135 @@ def path_conflict(path, roots, contains=False):
     return None
 
 
+# The machine-local MCP overlay, outside git so this public repo never names a private server's
+# tools. The path is fixed: an override would let a user point it at a filesystem whose owners
+# the user picks (a FUSE mount reports uid 0 for whatever it likes). Tests patch it in process.
+OVERLAY_PATH = "/etc/dotclaude/policy.local.toml"
+OVERLAY_MAX_BYTES = 64 * 1024
+
+
+def _root_only(st):
+    """Owned by root and writable by root alone: no session or agent, sandboxed or not, can
+    change it. A sticky /tmp (mode 1777) fails, as it should."""
+    return st.st_uid == 0 and not st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+
+
+def _not_root_owned(real, st):
+    """(path, stat) of the first of the file at real (st, from its open fd) and the directories
+    above it that isn't _root_only; None when all are. A writable directory anywhere above
+    would let its owner swap the file out."""
+    if not _root_only(st):
+        return real, st
+    d = real
+    while d != "/":
+        d = os.path.dirname(d)
+        dst = os.lstat(d)  # real is resolved, so a link here was swapped in since
+        if not (stat.S_ISDIR(dst.st_mode) and _root_only(dst)):
+            return d, dst
+    return None
+
+
+# An overlay entry: mcp__<server>__<tool> in a fixed alphabet whose one wildcard is `*`. With no
+# `[` (a bracket set can hide a `__` or a wildcard from any text check: `mcp__x_[__]*` is
+# `mcp__x__*` to fnmatch) and no `?`, every other character is literal to fnmatch, so each `__`
+# is a real separator, and the tool part must start with a literal character, as every [mcp]
+# entry does (`get_*`). A tool part that starts with `*` matches every tool on the server.
+# The tool part can't start with `_` either: `mcp__srv___*` would read as server srv, tool `_*`,
+# but it is `*` on a server named srv_. A known limit no spelling rule closes: Claude Code joins
+# server and tool with `__` and turns punctuation into `_`, so a server named `a (beta)` gives
+# tools `mcp__a__beta__...`, which `mcp__a__b*` matches. Glob only a server whose name no other
+# server's extends, or list exact names.
+OVERLAY_ENTRY = re.compile(r"mcp__[A-Za-z0-9_.*-]+__[A-Za-z0-9.-][A-Za-z0-9_.*-]*")
+
+
+def _overlay_entry_ok(entry):
+    return isinstance(entry, str) and OVERLAY_ENTRY.fullmatch(entry) is not None
+
+
+def load_overlay():
+    """(tools, status) for the overlay at OVERLAY_PATH. It can only add [mcp] read_tools, so
+    every failure adds nothing: status is "absent" (missing or empty, or switched off by
+    $DELEGATION_NO_OVERLAY, which only narrows, so the tests' subprocesses never read the real
+    file), "ok", or "ignored: <reason>". The file counts only when root owns it and every
+    directory above it (_root_only, checked on the open file's resolved path, so a symlink into
+    a directory someone else owns fails). Never raises."""
+    if os.environ.get("DELEGATION_NO_OVERLAY"):
+        return [], "absent"
+    path = OVERLAY_PATH
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)  # a FIFO must not hang the hook
+    except FileNotFoundError:
+        return [], "absent"
+    except (OSError, ValueError) as e:
+        return [], f"ignored: unreadable ({type(e).__name__}: {e})"
+    try:
+        st = os.fstat(fd)
+    except OSError as e:
+        os.close(fd)
+        return [], f"ignored: unreadable ({type(e).__name__}: {e})"
+    if not stat.S_ISREG(st.st_mode):  # before fdopen, which raises on a directory
+        os.close(fd)
+        return [], "ignored: not a regular file"
+    with os.fdopen(fd, "rb") as f:
+        try:
+            data = f.read(OVERLAY_MAX_BYTES + 1)
+            real = fd_path(fd, path)
+            weak = _not_root_owned(real, st)
+        except OSError as e:
+            return [], f"ignored: unreadable ({type(e).__name__}: {e})"
+    if not data.strip():
+        return [], "absent"
+    if weak:
+        where, wst = weak
+        return [], (f"ignored: not root-owned ({where} has owner uid {wst.st_uid} and mode "
+                    f"{stat.filemode(wst.st_mode)}; root must own the file and every "
+                    "directory above it, writable by root alone)")
+    if len(data) > OVERLAY_MAX_BYTES:
+        return [], f"ignored: too large (over {OVERLAY_MAX_BYTES} bytes)"
+    try:
+        doc = tomllib.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError) as e:  # deep nesting
+        return [], f"ignored: not valid TOML ({type(e).__name__}: {e})"
+    mcp = doc.get("mcp")
+    if set(doc) != {"mcp"} or not isinstance(mcp, dict) or set(mcp) != {"read_tools"}:
+        return [], "ignored: the file may hold only [mcp] read_tools"
+    tools = mcp["read_tools"]
+    if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools):
+        return [], "ignored: read_tools must be a list of strings"
+    bad = [t for t in tools if not _overlay_entry_ok(t)]
+    if bad:
+        return [], ("ignored: each entry must be mcp__<server>__<tool> in letters, digits, "
+                    "`_`, `.`, `-` and the wildcard `*`, with a tool part that starts with a "
+                    f"literal character, so none matches a whole server; refused: {bad[:5]}")
+    return list(tools), "ok"
+
+
+PROC_FD = "/proc/self/fd"
+
+
+def fd_path(fd, path):
+    """The resolved path of the file open at fd: /proc on Linux, F_GETPATH on macOS (which has
+    no /proc, where realpath would hand back the /proc path unresolved), else path's realpath,
+    which can't catch a link swapped in after the open."""
+    proc = f"{PROC_FD}/{fd}"
+    if os.path.lexists(proc):
+        return os.path.realpath(proc)
+    if hasattr(fcntl, "F_GETPATH"):
+        try:
+            got = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024))
+            return os.path.realpath(os.fsdecode(got.split(b"\0", 1)[0]))
+        except OSError:
+            pass
+    return os.path.realpath(path)
+
+
 def open_unprotected(path):
     """path opened for binary reading, unless the file it reaches lies under a read-protected
     path (PermissionError). Checked on the open file, so a link swapped in after an earlier check
     is caught: a waiter reads its log outside the sandbox for as long as it waits."""
     f = open(path, "rb")
     try:
-        real = os.path.realpath(f"/proc/self/fd/{f.fileno()}")
+        real = fd_path(f.fileno(), path)
     except OSError:
         real = os.path.realpath(path)
     try:
@@ -590,9 +719,65 @@ def agent_role(data, meta=None):
     return meta.get("customAgentType") or data.get("agent_type") or ""
 
 
+# macOS has no /proc, so there the process readers below (proc_ppid, proc_start, pid_alive,
+# proc_comm, unwatchable, and ancestors and the procStart matches built on them) ask libproc
+# through skills/lanes/scripts/procmac.py instead. The one switch is DARWIN; the tests flip it
+# and replace _procmac with a fake. Linux reads /proc as it always has.
+DARWIN = sys.platform == "darwin"
+LANES_SCRIPTS = os.path.join(HERE, "..", "..", "lanes", "scripts")
+UNREAD = object()  # _bsd's "procmac can't tell": never "gone"
+MAX_PID = 2 ** 31 - 1  # proc_pidinfo takes a C int; a larger pid names no process
+_PROCMAC = None
+
+
+def _procmac():
+    """skills/lanes/scripts/procmac.py, imported on the first call (only on macOS). Scripts run
+    under `python3 -I`, which leaves the script's own dir off sys.path, so lanes' scripts dir
+    goes on it here, the way pass-respawn finds lanelib."""
+    global _PROCMAC
+    if _PROCMAC is None:
+        if LANES_SCRIPTS not in sys.path:
+            sys.path.insert(0, LANES_SCRIPTS)
+        import procmac
+        _PROCMAC = procmac
+    return _PROCMAC
+
+
+def _bsd(pid):
+    """macOS: procmac.bsdinfo's (comm, state, ppid, start_us) for pid; None when pid is gone,
+    another user's (libproc answers EPERM for those) or no pid at all; UNREAD when procmac
+    raises Unavailable, which means it can't tell, never that pid is gone. Unavailable is an
+    OSError, so it is caught here, before any caller's OSError handler could read it as gone."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if not 0 < pid <= MAX_PID:  # /proc lists no pid 0 either
+        return None
+    pm = _procmac()
+    try:
+        return pm.bsdinfo(pid)
+    except pm.Unavailable:
+        return UNREAD
+
+
+def start_matches(stored, start):
+    """Whether a recorded start, `stored`, is `start` (proc_start of the live process). What
+    proc_start recorded (watches, codex rows) compares as a string, as it always has. On macOS
+    a session file's procStart is a ctime string in UTC ("Mon Nov 30 19:02:03 2026") while
+    proc_start gives integer microseconds, so there it compares as procmac.ctime_start formats
+    start (procmac.procstart_matches), word by word with leading zeros dropped from all-digit
+    words: a one-digit day may be padded "Nov  3" or "Nov 03", and which one Claude Code writes
+    is unmeasured."""
+    if (DARWIN and isinstance(stored, str) and not stored.isdigit()
+            and isinstance(start, int)):
+        return _procmac().procstart_matches(stored, start)
+    return str(start) == str(stored)
+
+
 def _stat_fields(pid):
     """The fields of /proc/<pid>/stat from field 3 (state) on, or None. They are split after
-    the last ") ", since the command name may hold spaces."""
+    the last ") ", since the command name may hold spaces. Linux only (see DARWIN)."""
     try:
         with open(f"/proc/{int(pid)}/stat") as f:
             return f.read().rsplit(") ", 1)[1].split()
@@ -601,7 +786,11 @@ def _stat_fields(pid):
 
 
 def proc_ppid(pid):
-    """The parent pid of pid (stat field 4), or None."""
+    """The parent pid of pid (stat field 4), or None. None too when macOS can't tell, which
+    stops ancestors' walk there."""
+    if DARWIN:
+        info = _bsd(pid)
+        return info[2] if isinstance(info, tuple) else None
     fields = _stat_fields(pid)
     try:
         return int(fields[1])
@@ -618,7 +807,11 @@ def _start_of(fields):
 
 
 def proc_start(pid):
-    """Field 22 of /proc/<pid>/stat (starttime, in clock ticks since boot), or None."""
+    """Field 22 of /proc/<pid>/stat (starttime, in clock ticks since boot), or None. On macOS,
+    the start in integer microseconds since the epoch (procmac.bsdinfo), or None."""
+    if DARWIN:
+        info = _bsd(pid)
+        return info[3] if isinstance(info, tuple) else None
     return _start_of(_stat_fields(pid))
 
 
@@ -626,8 +819,18 @@ def pid_alive(pid, start=None):
     """Whether pid is running. A zombie (state Z) or a dead task (X) has exited and only waits
     to be reaped, so it is gone; a pid whose stat can't be read but whose /proc entry exists
     counts as running. Given `start` (a session file's procStart), the process must also have
-    that start time, so a pid the kernel reused for another process reads as gone. No `start`
-    means don't check it."""
+    that start time (start_matches), so a pid the kernel reused for another process reads as
+    gone. No `start` means don't check it. On macOS a pid procmac can't read (Unavailable)
+    counts as running when no `start` is given (can't tell is never gone), and as not this
+    process when one is, as Linux reads an unreadable stat: a caller about to signal the pid
+    (codex-delegate cancel) must not act on an identity it couldn't check."""
+    if DARWIN:
+        info = _bsd(pid)
+        if info is UNREAD:
+            return start is None
+        if info is None or info[1] == "Z":  # "Z": a zombie, or a process in exit()
+            return False
+        return start is None or start_matches(start, info[3])
     try:
         if pid is None or not os.path.exists(f"/proc/{int(pid)}"):
             return False
@@ -636,7 +839,7 @@ def pid_alive(pid, start=None):
     fields = _stat_fields(pid)
     if fields and fields[0] in ("Z", "X"):
         return False
-    return start is None or str(_start_of(fields)) == str(start)
+    return start is None or start_matches(start, _start_of(fields))
 
 
 SESSION_WALK = 6  # how many parents up claude_ancestor looks for a sessions file
@@ -717,7 +920,7 @@ def _ancestor_walk(chain):
             continue
         d, start = files[0][1], proc_start(pid)
         if d.get("pid") == pid and (d.get("procStart") is None
-                                    or str(d["procStart"]) == str(start)):
+                                    or start_matches(d["procStart"], start)):
             sid = d.get("sessionId")
             return (pid, start, (sid if isinstance(sid, str) and sid else None)), None
     return None, None
@@ -1009,7 +1212,12 @@ class Undecidable(Exception):
 
 
 def proc_comm(pid):
-    """/proc/<pid>/comm, the process's command name, or None."""
+    """/proc/<pid>/comm, the process's command name, or None. On macOS procmac's comm, where
+    Claude Code's is its version (e.g. "2.1.332"), not "claude"; nothing here matches a comm
+    against "claude", it only names a watched pid."""
+    if DARWIN:
+        info = _bsd(pid)
+        return info[0] if isinstance(info, tuple) else None
     try:
         with open(f"/proc/{int(pid)}/comm") as f:
             return f.read().strip()
@@ -1020,7 +1228,17 @@ def proc_comm(pid):
 def unwatchable(pid):
     """Why a pid can't be a watch's job, or None. A sandboxed command's pids start at 1, so a
     pid echoed from one can name, outside, pid 1, a kernel thread or another user's daemon,
-    none of which ends, or nothing at all."""
+    none of which ends, or nothing at all. On macOS user pids hold no kernel threads, and
+    libproc reads another user's pid as None, so an answer at all means it is this user's."""
+    if DARWIN:
+        info = _bsd(pid)
+        if str(pid).strip() == "1":  # launchd, root's: libproc reads it as None, so name it first
+            return "is the init process"
+        if info is UNREAD:
+            return "can't be read here (macOS's process library didn't answer)"
+        if info is None or info[1] == "Z":
+            return "isn't running here"
+        return None
     fields = _stat_fields(pid)
     if fields is None or not pid_alive(pid):
         return "isn't running here"

@@ -16,7 +16,6 @@ import os
 import shlex
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import tempfile
@@ -26,6 +25,7 @@ import types
 import unittest
 from unittest import mock
 
+import _fixture
 from _fixture import HOOKS, LANE, LanesRepo
 
 import lanelib  # on sys.path through _fixture
@@ -634,8 +634,9 @@ class RoundTrip(LanesRepo):
         self.assertIn(tree, p.stderr)
 
     def test_done_clears_a_tree_a_trial_left_in_the_lane(self):
-        # A trial killed past its cleanup leaves its tree registered in the lane's .lane-trial/:
-        # the close unregisters it, so removing the lane leaves no stale entry behind.
+        # A trial of an older `lane` (one that registered its trees) killed past its cleanup
+        # left its tree registered in the lane's .lane-trial/: the close unregisters it, so
+        # removing the lane leaves no stale entry behind.
         self.lane("new", "spike")
         path = self.lane_path("spike")
         key = lanelib.Repo(self.main, self.common).key
@@ -775,8 +776,9 @@ class RoundTrip(LanesRepo):
                    os.path.relpath(os.path.join(path, ".git"), admin) + "\n")
         repo = lanelib.resolve(self.main)
         self.assertIsNone(lanelib.worktree_problem(repo, path, repo.lanes()))
+        listed = f"worktree {path}\n" in self.git("worktree", "list", "--porcelain")  # git 2.48+
         p = self.run_lane("done", "spike", "--abandon")
-        if path in self.git("worktree", "list", "--porcelain"):
+        if listed:
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertFalse(os.path.lexists(path))
             self.assertFalse(os.path.lexists(admin))
@@ -877,6 +879,88 @@ class Stale(LanesRepo):
         # done still archives and unregisters it, from the mirror if the worktree is gone.
         self.lane("done", "chart-fix", "--abandon")
         self.assertEqual([r["id"] for r in json.loads(self.lane("ls", "--json"))], ["api-docs"])
+
+    def test_a_merged_lane_whose_worktree_is_gone_closes_plainly(self):
+        # The lead's close on Hayden's yes (the lanes skill, The lead, step 5): no handoff-check
+        # can pass with no worktree, and it takes no --abandon. Its record comes from the mirror.
+        self.lane("new", "chart-fix")
+        path = self.lane_path("chart-fix")
+        self.commit("chart.txt", "axis\n", cwd=path)
+        self.git("push", "-q", "origin", "HEAD:main", cwd=path)
+        self.git("worktree", "remove", path)
+        self.lane("done", "chart-fix")
+        self.assertEqual(json.loads(self.lane("ls", "--json")), [])
+
+    def test_an_unmerged_lane_whose_worktree_is_gone_still_refuses(self):
+        self.lane("new", "chart-fix")
+        path = self.lane_path("chart-fix")
+        self.commit("chart.txt", "axis\n", cwd=path)
+        self.git("worktree", "remove", path)
+        p = self.run_lane("done", "chart-fix")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("not merged", p.stderr)
+
+
+class OverdueReinstall(LanesRepo):
+    """`ls`'s install line says the lead's reinstall is overdue once a PR of the lane holding the
+    install merged after that install: a stalled post-merge chain (#163's). Times are seconds
+    from self.t."""
+
+    def setUp(self):
+        super().setUp()
+        self.lane("new", "chart-fix")
+        self.t = time.time()  # wall clock
+        hooks = os.path.join(self.home, ".claude", "hooks")
+        os.makedirs(hooks)
+        self.links = [os.path.join(hooks, name) for name in ("lane-identity.sh", "lane-guard.sh")]
+        for link in self.links:
+            os.symlink(os.path.join(self.lane_path("chart-fix"), "hooks", os.path.basename(link)),
+                       link)
+
+    def iso(self, offset):
+        return datetime.datetime.fromtimestamp(
+            self.t + offset, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def installed(self, *offsets):
+        for link, offset in zip(self.links, offsets):
+            os.utime(link, (self.t + offset,) * 2, follow_symlinks=False)
+
+    def merged(self, offset):
+        self.env["FAKE_GH_OUT"] = json.dumps([{
+            "number": 7, "state": "MERGED", "headRefName": "chart-fix", "createdAt": self.iso(-900),
+            "mergedAt": self.iso(offset) if offset is not None else None}])
+
+    def line(self):
+        (line,) = [x for x in self.lane("ls").splitlines() if x.startswith("install: ")]
+        return line
+
+    def test_a_merge_after_the_install_is_overdue(self):
+        self.installed(-300, -300)
+        self.merged(-60)
+        self.assertIn("releases it; overdue: a PR of that lane merged after this install",
+                      self.line())
+
+    def test_an_install_after_the_merge_isnt(self):
+        # A Keep-open lane, installing for its next PR after the lead's reinstall.
+        self.installed(-30, -30)
+        self.merged(-60)
+        self.assertNotIn("overdue", self.line())
+
+    def test_a_link_from_before_the_merge_keeps_it_overdue(self):
+        # A later commit's install added a link; the older one still shows the stall.
+        self.installed(-300, -30)
+        self.merged(-60)
+        self.assertIn("overdue", self.line())
+
+    def test_no_merged_pr_isnt_overdue(self):
+        self.env["FAKE_GH_OUT"] = "[]"
+        self.assertNotIn("overdue", self.line())
+
+    def test_gh_failing_or_no_merge_time_says_nothing(self):
+        self.installed(-300, -300)
+        self.assertNotIn("overdue", self.line())  # the fixture's gh fails
+        self.merged(None)
+        self.assertNotIn("overdue", self.line())
 
 
 class HandoffFlag(LanesRepo):
@@ -1678,6 +1762,8 @@ FAKE = r'''
             any: a hook's event) and write {rc, out, err} to out
   comm      the comm it gives itself (/proc/self/comm), e.g. "tmux: server"
   session   {file, sid}: Claude Code's session file it writes for itself (pid, procStart)
+  procmac   the path of procmac.py, set on macOS only: session's procStart is then its start
+            as a ctime string, as Claude Code writes it there (no /proc/self/stat)
 It prints "ready <pid> <its descendants' pids>" once set up, then sleeps."""
 import json, os, signal, subprocess, sys, threading, time
 
@@ -1706,9 +1792,17 @@ for sig in (signal.SIGTERM, signal.SIGHUP):
 if cfg.get("comm"):
     with open("/proc/self/comm", "w") as f:
         f.write(cfg["comm"])
-if s := cfg.get("session"):
+if (s := cfg.get("session")) and cfg.get("procmac"):
+    # macOS: procStart as Claude Code writes it there, its start as a UTC ctime string.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("procmac", cfg["procmac"])
+    pm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pm)
+    start = pm.ctime_start(pm.bsdinfo(os.getpid())[3])
+elif s:
     with open("/proc/self/stat") as f:
         start = f.read().rpartition(")")[2].split()[19]
+if s:
     with open(s["file"] + ".tmp", "w") as f:
         json.dump({"pid": os.getpid(), "sessionId": s["sid"], "cwd": os.getcwd(),
                    "kind": "interactive", "procStart": start}, f)
@@ -1764,7 +1858,11 @@ class Fakes(LanesRepo):
 
     def fake(self, cwd, sid=None, **cfg):
         """A fake's config, in cwd, started with CLAUDE_CODE_SESSION_ID=sid when given."""
+        if _fixture.DARWIN and cfg.get("comm"):
+            self.skipTest(_fixture.NO_COMM)
         env = dict(self.env, **({"CLAUDE_CODE_SESSION_ID": sid} if sid else {}))
+        if _fixture.DARWIN:
+            cfg["procmac"] = _fixture.PROCMAC
         return dict(cfg, cwd=cwd, env=env, log=self.log)
 
     def start(self, cfg) -> list[int]:
@@ -1783,8 +1881,14 @@ class Fakes(LanesRepo):
         return pids
 
     def kill_ours(self, pids):
-        """SIGKILL each pid still running as the process this test started (its start time)."""
+        """SIGKILL each pid still running as the process this test started (its start time).
+        Where there are no pidfds (macOS) the start is checked just before a plain kill."""
         for pid in pids:
+            if not hasattr(os, "pidfd_open"):
+                if lanelib.proc_start(pid) == self.starts[pid]:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
+                continue
             try:
                 fd = os.pidfd_open(pid)
             except OSError:
@@ -2610,7 +2714,7 @@ class Close(Fakes):
         self.assertIn(f"ended {claude}", p.stdout, p.stderr)
         self.assertIn("lane chart-fix is closing, and nothing proves these lane chart-fix's",
                       p.stderr)
-        self.assertIn(f"{stray} python", p.stderr)
+        self.assertRegex(p.stderr, rf"\b{stray} [Pp]ython")  # macOS's framework python: Python
         self.assertIn("(no session id in its environment)", p.stderr)
         self.assertTrue(self.alive(stray))
         self.assertEqual(self.signals(), [(claude, "SIGTERM")])
@@ -2640,7 +2744,7 @@ class Close(Fakes):
         fcntl.flock(fd, fcntl.LOCK_EX)
         p = self.run_lane("done", "chart-fix", "--abandon")
         (s2,) = [int(x) for x in self.read(ready).split()[1:]]
-        self.starts[s2] = int(json.loads(self.read(late["session"]["file"]))["procStart"])
+        self.starts[s2] = lanelib.session_start(json.loads(self.read(late["session"]["file"])))
         self.addCleanup(self.kill_ours, [s2])
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn(f"ended {left} ", p.stdout)
@@ -3452,7 +3556,8 @@ class Close(Fakes):
         stale = proc._replace(start=proc.start + 1)
         self.assertFalse(lane_mod.signal_proc(stale, signal.SIGTERM))
         refused = OSError(errno.ENOSYS, "pidfd_open blocked")
-        with mock.patch.object(lane_mod.os, "pidfd_open", side_effect=refused):
+        # create: macOS has no pidfd_open, and a refused one takes the same path as none.
+        with mock.patch.object(lane_mod.os, "pidfd_open", side_effect=refused, create=True):
             self.assertFalse(lane_mod.signal_proc(stale, signal.SIGTERM))
             self.assertTrue(self.alive(pid))
             self.assertEqual(self.signals(), [])
@@ -3523,7 +3628,7 @@ class LeadChain(Fakes):
         (None: no tmux), with a messaging socket unless sock is False, and extra in it."""
         path = os.path.join(self.socks, f"{pid}.sock")
         if sock:
-            os.mknod(path, stat.S_IFSOCK | 0o600)
+            _fixture.make_socket(path)
         self.session_file(pid, sid, cwd=cwd or self.main, kind=kind, messagingSocketPath=path,
                           **({"tmux": f"proj:@3.{pane}"} if pane else {}), **extra)
 

@@ -665,7 +665,11 @@ def first(lines, pattern):
 # a Python interpreter or a .py file outside a heredoc body must be a call in the strict form.
 PYTHON_NON_CALLS = {
     "setup.sh": ('for f in "$REPO_DIR"/hooks/*.sh "$REPO_DIR"/hooks/*.py; do',
-                 'for pyf in "$REPO_DIR"/statusline/*.py; do'),
+                 'for pyf in "$REPO_DIR"/statusline/*.py; do',
+                 # the macOS prerequisite check's messages (runs of spaces read as one)
+                 'need+=$\'\\n\'" - python3 3.12 or newer, first on PATH (found: ${found:-none})"',
+                 'warn "Run: brew install bash python coreutils. Then rerun setup.sh from a shell '
+                 'whose PATH lists Homebrew\'s bin first. setup.sh stopped before changing anything"'),
     "setup-tmux.sh": ('command -v python3 >/dev/null || die "python3 not found."',),
     "setup-chrome-wsl.sh": ('command -v python3 >/dev/null || die "python3 not found."',),
     "hooks/practices-check.sh": (  # the message when practices_check.py can't run (lane
@@ -673,14 +677,21 @@ PYTHON_NON_CALLS = {
         # and backticks: no substitution can ride in it)
         re.compile(r"""printf '\{"systemMessage":"practices hooks are down: python3 exited %s """
                    r"""running practices_check\.py; [^"'$`\\]*"\}\\n' """ r'"\$rc"'),),
+    "hooks/macos-check.sh": (  # its warning text
+        'missing="$missing, python3 ${found:-none} (needs 3.12 or newer)"',
+        'echo "macOS: this session\'s PATH lacks Homebrew\'s tools (${missing#, }), so the '
+        'subagent policy and the Agent spawn guard block and other hooks skip silently. Tell '
+        'the user to run brew install bash python coreutils if needed and restart claude from '
+        'a shell whose PATH lists Homebrew\'s bin first."'),
     "tmux/pass-last": (  # the reader's paths, run later by a strict call
         'render="${self:+${self%/*}/../hooks/md_render.py}"$\'\\n\'"$HOME/.claude/hooks/md_render.py"',),
 }
 
 PYTHON_WORD = r"\bpython[0-9.]*\b"
 # What may come before `python3 -I` in its own command: env assignments (-I ignores PYTHON*
-# vars), a timeout, exec, if or !.
-CALL_PREFIX = r"(?:\w+=(?:\"[^\"]*\"|'[^']*'|\S*)\s+|timeout\s+\d+\s+|exec\s+|if\s+|!\s+)*"
+# vars), a timeout (or the variable stop-ring.sh holds timeout or gtimeout in), exec, if or !.
+CALL_PREFIX = (r"(?:\w+=(?:\"[^\"]*\"|'[^']*'|\S*)\s+|(?:timeout|\"\$timeout_bin\")\s+\d+\s+|exec\s+"
+               r"|if\s+|!\s+)*")
 
 
 def commands(line):
@@ -911,9 +922,13 @@ class SetupWiring(unittest.TestCase):
                       '<<\'PY\' || verified_window=1', calls["setup.sh"])  # the window's check
         self.assertIn('python3 -I - "$lane_cli" "$HOME" <<\'PY\' || demoted=$?',
                       calls["setup.sh"])  # its demotion
-        self.assertEqual(len(calls["setup.sh"]), 17)
+        self.assertTrue(any(c.startswith("found=\"$(python3 -I -c 'import sys; print(")
+                            for c in calls["setup.sh"]))  # the macOS prerequisite check
+        self.assertTrue(any('| python3 -I "$REPO_DIR/marked-block.py" "$HOME/.zprofile" ' in c
+                            for c in calls["setup.sh"]))  # macOS: ~/.local/bin on PATH
+        self.assertEqual(len(calls["setup.sh"]), 19)
         self.assertEqual(len(calls["sync.sh"]), 2)
-        self.assertEqual(len(calls["setup-tmux.sh"]), 2)  # swap_in's os.replace and the .tmux.conf write
+        self.assertEqual(len(calls["setup-tmux.sh"]), 2)  # swap_in's os.replace, marked-block.py
         self.assertEqual(len(calls["setup-chrome-wsl.sh"]), 2)  # the plugin version and the config merge
 
     def test_the_isolation_scan_flags_every_other_way_to_start_python(self):
@@ -954,7 +969,8 @@ class SetupWiring(unittest.TestCase):
         for line in ('printf \'%s\' "$i" | python3 -I "$a"', 'out=$(printf x | timeout 12 python3 -I "$a")',
                      'A="$(age "$t")" B=1 python3 -I -c "$x" 2>/dev/null',
                      'if out=$(python3 -I "$(dirname "$(readlink -f "$0")")/m.py" check) && [[ y ]]; then',
-                     'exec {fd}< <(printf \'%s\' "$i" | timeout 12 python3 -I "$here/w.py" 2>/dev/null)'):
+                     'exec {fd}< <(printf \'%s\' "$i" | timeout 12 python3 -I "$here/w.py" 2>/dev/null)',
+                     'exec {fd}< <(printf x | "$timeout_bin" 12 python3 -I "$here/w.py")'):
             with self.subTest(line):
                 self.assertEqual(python_lines(line + "\n", ()), ([], [line], None))
 

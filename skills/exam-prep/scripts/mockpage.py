@@ -29,6 +29,18 @@ no id repeats. Text is escaped, so stray HTML shows as text; math is left for Ma
 Exit 0 when written, 1 on a format error (a mock that isn't UTF-8 among them), 2 on bad usage (a
 key's path, a missing mock or backbone, a backbone that isn't UTF-8, or a backbone section title
 holding such a macro, among them). Stdlib only."""
+
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+
 import argparse
 import html
 import html.parser
@@ -55,7 +67,7 @@ SVG_TAGS = {"svg", "g", "line", "circle", "ellipse", "rect", "path", "polygon", 
             "tspan", "title", "desc", "defs", "marker"}
 ANSWER_SPACE = "_(answer space)_"
 URL_REF = re.compile(r"""url\(\s*(['"]?)#([^)'"\s]+)\1\s*\)""", re.I)  # CSS reads URL( too
-PAGE_ID = re.compile(r"^(q\d+[a-z]?|view-.*|main|themeBtn|MathJax-script|MJX-.*)$")
+PAGE_ID = re.compile(r"^(q\d+[a-z]?|view-.*|main|themeBtn2?|fsBtn2?|MathJax-script|MJX-.*)$")
 ENTITIES = {"lt", "gt", "amp", "quot", "apos"}
 
 

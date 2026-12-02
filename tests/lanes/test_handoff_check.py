@@ -86,6 +86,49 @@ class Templates(unittest.TestCase):
             self.assertIn("Keep open:", text, doc)
             self.assertIn("merged #N", text, doc)
 
+    def test_a_keep_open_lane_passes_itself_once_its_install_is_released(self):
+        # `lane done` refuses a Keep open lane, so nothing ends its session: it passes itself
+        # (plan-wait, 2026-12-01). CLAUDE.md loads at session start, so a lane holding the
+        # install waits for the lead's reinstall to release it (`lane next wait-release`); the
+        # lead's "#N chain done" message it replaced was lost in a compaction elsewhere.
+        for doc, phrases in (
+                (("skills", "handoff", "SKILL.md"),
+                 ("as that turn's last act", "run the `pass` skill", "Send the lead `merged #N`",
+                  "doesn't repeat step 3", "`[pass]` notice", "`lane next wait-release`",
+                  "passes itself, with no message from the lead")),
+                (("skills", "lanes", "SKILL.md"),
+                 ("Merged with `Keep open:` in its Next", "as its turn's last act",
+                  "runs the `pass` skill", "`[pass]` notice", "`lane next wait-release`",
+                  "passes itself, with no message from the lead",
+                  "with no `Keep open:` line, sending `merged #N` again",
+                  "A `Keep open:` lane only writes the record")),
+                (("skills", "pass", "SKILL.md"), ("own post-merge pass",)),
+                (("docs", "lanes.md"), ("Using the merge wait", "wait-release"))):
+            with open(os.path.join(REPO, *doc)) as f:
+                text = " ".join(f.read().split())
+            for phrase in phrases:
+                self.assertIn(phrase, text, doc)
+            self.assertNotIn("hold your pass", text, doc)
+        with open(os.path.join(REPO, "skills", "lanes", "SKILL.md")) as f:
+            lanes = " ".join(f.read().split())
+        self.assertNotIn('"#N chain done: run /pass"', lanes)
+
+    def test_a_lane_with_a_next_item_plans_it_during_the_merge_wait(self):
+        # Hayden's picks (plan-wait, 2026-12-01): plan at once, keep the cap slot, build early
+        # only in .lane-next and only off the queued PR's files, a gh name check first.
+        with open(os.path.join(REPO, "skills", "lanes", "SKILL.md")) as f:
+            text = " ".join(f.read().split())
+        for phrase in ("never sends `park me`", "keeps its cap slot", "`lane next start <b>`",
+                       "`lane next check`", "`gh pr list --head <b> --state all`",
+                       "`lane next drop`", "`lane next adopt`", "never by switching its folder",
+                       "A failed merge", "merge turn that comes before the approval"):
+            self.assertIn(phrase, text)
+        with open(os.path.join(REPO, "skills", "handoff", "SKILL.md")) as f:
+            self.assertNotIn("as the session's last act", f.read())
+        with open(os.path.join(REPO, "skills", "lanes", "SKILL.md")) as f:
+            text = " ".join(f.read().split())
+        self.assertNotIn("as its last act (the lead's `lane done` ends its session)", text)
+
     def test_the_lead_chain_carries_the_leads_notes_and_names_a_released_hold(self):
         # Hayden readies and merges a draft in one step, so the lead's notes ride every push, not
         # only the ready step; and a PR merged out of order releases the next lane's install,

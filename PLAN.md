@@ -620,6 +620,10 @@ all on 1M-window models). Context at each event, in thousands of tokens:
 - A handoff costs p50 22k, p90 47k, max 208k. The number of edits barely predicts it.
 - **Auto-compact fires at about 567k, not at `autoCompactWindow` (600k):** 33 of 38 fell between
   566k and 571k, so Claude Code keeps a buffer of about 33k.
+  Rechecked 2026-12-01 (lane compact-check): all 25 window compacts since 2026-10-14 fell
+  between 567k and 576k. The other 297 auto compacts in that span, at a median 284k, were
+  Claude Code's idle compaction (about 55 idle minutes, 2.1.299 and later), which no hook sees;
+  `settings.json` now turns it off (`idleCompaction: false`, Hayden's pick).
 - Nine handoffs typed at 515k or later overflowed into auto-compact.
 - 19 of 38 auto-compacts had no handoff before them, several in long unattended runs that never
   reach a Stop.
