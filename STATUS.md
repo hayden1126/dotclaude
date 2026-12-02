@@ -253,7 +253,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `long-runs` triggered in 12 sessions and loaded in 5, `coding-practices` 9 and 2, while
     step-bound `release` loaded 8 of 9 (regex triggers, a rough count).
   - **Auto-compact analysis: lane compact-check, opened 2026-12-01** when gh-asks parked (draft
-    #197, waiting its merge turn after macos-port). Since autopass shipped (2026-10-14) this PC's transcripts hold 306
+    #197, waiting its merge turn after macos-port). **Answered the same day:** 297 of 322 auto
+    compacts since 2026-10-14 were Claude Code's idle compaction (about 55 idle minutes, 2.1.299
+    and later), not the window; window compacts all still hit 567-576k, so the tiers hold.
+    Hayden's pick: `"idleCompaction": false` in settings.json, plus a context-watch.err line when
+    a checkout under a lanes root falls back to autopass off (20 silent lane segments seen). This
+    also closes the 2026-11-05 item "check idle compaction against lanes and autopass". The lane
+    waits a heavy-run slot (third, after plan-wait and wait-glyph). Since autopass shipped (2026-10-14) this PC's transcripts hold 306
     auto-compactions in 166 sessions (102 since 2026-11-15) and 519 manual ones. 242 of the auto
     ones are Opus 5.5 below 400k (`preTokens` p10/p50/p90 217k/288k/472k), though
     `autoCompactWindow` is 600000 everywhere checked (user, project, lane, env; no override) and
