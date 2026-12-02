@@ -257,6 +257,7 @@ SET = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.S)
 WRAPPERS = {"sudo", "doas", "env", "command", "builtin", "nohup", "time", "stdbuf", "nice",
             "ionice", "timeout", "exec", "noglob", "chronic"}
 SHELLS = {"bash", "sh", "zsh"}
+STACK_ENTRY = re.compile(r"[-+][0-9]+")
 SHELL_ARG_OPTS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}  # each takes the next word
 DEPTH = 3  # `bash -c` scripts nested this deep are read; deeper is unreadable
 PATH_MAX = 4096  # a longer word is no path (Linux's PATH_MAX)
@@ -379,7 +380,7 @@ class Writes:
         # popd anywhere.
         seen = set()
         self.stream(top, cwd, vars_, depth, lex.top_subs, lex.children, seen)
-        moved = re.search(r"(^|[^\w-])(cd|pushd|popd)\b", command)
+        moved = re.search(r"(^|[^\w-])(cd|chdir|pushd|popd)\b", command)
         for sub in lex.subs:
             if id(sub) not in seen:
                 self.stream(sub, UNKNOWN if moved else cwd, dict(vars_), depth)
@@ -439,10 +440,13 @@ class Writes:
             while words and SET.fullmatch(words[0]):  # `A=1 cmd`: for cmd only
                 words = words[1:]
             name, args = self.head(words)
-            if name == "cd":
+            if name in ("cd", "chdir"):
                 moved = True
-                dest = next((a for a in args if not a.startswith("-") or a == "-"), "~")
-                if dest == "-":
+                dest = next((a for a in args if not a.startswith("-") or a == "-"
+                             or STACK_ENTRY.fullmatch(a)), "~")
+                if STACK_ENTRY.fullmatch(dest):  # zsh's `cd -2`, `cd +1`: a dir-stack entry
+                    prev, cwd = cwd, UNKNOWN
+                elif dest == "-":
                     cwd, prev = prev, cwd
                 else:  # TEMP or UNKNOWN carry on to relative targets
                     prev, cwd = cwd, self.resolve(dest, cwd, vars_, new_ok=False)

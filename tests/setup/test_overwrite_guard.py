@@ -512,8 +512,10 @@ class BashGuard(Fixture):
     def test_a_huge_command_passes_the_shim_fast(self):
         # bash's ${var//...} is quadratic: 5,000 `>>` in a 465 KB command took the shim 67 s,
         # and in 65 KB 2.2 s.
+        # The last two stay under the shim's 16 KB limit, so its bash cuts run (0.58 s measured
+        # for 5,400 `é>>` at 16,365 characters).
         for command in ("echo é >> f; " * 5000 + "x" * 400000, "echo é >> f; " * 5000,
-                        "echo é >> f; " * 1250):
+                        "echo é >> f; " * 1200, "é>>" * 5200):
             start = time.monotonic()
             self.assertIsNone(self.run_bash(command))
             self.assertLess(time.monotonic() - start, 2, len(command))
@@ -536,6 +538,11 @@ class BashGuard(Fixture):
                 self.assertIn(sub, self.denied(command))
         # pushd and popd set OLDPWD.
         self.assertIn(sub, self.denied("cd sub && pushd /x && cd - && echo y > notes.md"))
+        # chdir is cd; a dir-stack entry is an unknown cwd.
+        self.assertIn(sub, self.denied("chdir sub && echo y > notes.md"))
+        for command in ("cd sub && cd -1 && echo y > notes.md", "cd +2 && echo y > notes.md"):
+            with self.subTest(command=command):
+                self.denied(command, "bash-unresolved")
         # A backslash in the command after `>&1` is no fd copy's end.
         self.write(os.path.join(self.proj, "1.log"), "z")
         self.denied("echo x >&1\\.log")
