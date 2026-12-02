@@ -440,17 +440,21 @@ class Writes:
             while words and SET.fullmatch(words[0]):  # `A=1 cmd`: for cmd only
                 words = words[1:]
             name, args = self.head(words)
-            if name in ("cd", "chdir"):
+            if name == "cd":
                 moved = True
-                dest = next((a for a in args if not a.startswith("-") or a == "-"
-                             or STACK_ENTRY.fullmatch(a)), "~")
-                if STACK_ENTRY.fullmatch(dest):  # zsh's `cd -2`, `cd +1`: a dir-stack entry
+                dirs = [a for a in args if not a.startswith("-") or a == "-"
+                        or STACK_ENTRY.fullmatch(a)]
+                dest = dirs[0] if dirs else "~"
+                # zsh's `cd -2`, `cd +1` (a dir-stack entry) and `cd old new` (a substitution
+                # in the cwd): somewhere this can't follow.
+                if STACK_ENTRY.fullmatch(dest) or len(dirs) > 1:
                     prev, cwd = cwd, UNKNOWN
                 elif dest == "-":
                     cwd, prev = prev, cwd
                 else:  # TEMP or UNKNOWN carry on to relative targets
                     prev, cwd = cwd, self.resolve(dest, cwd, vars_, new_ok=False)
-            elif name in ("pushd", "popd"):  # both set OLDPWD, the dir `cd -` goes back to
+            elif name in ("pushd", "popd", "chdir"):  # each sets OLDPWD, where `cd -` goes
+                # chdir is zsh's cd but no command in bash or sh (`bash -c 'chdir d'` stays put)
                 moved, prev, cwd = True, cwd, UNKNOWN
             elif name == "tee":
                 self.tee(args, cwd, vars_)

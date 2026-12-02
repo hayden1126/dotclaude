@@ -513,7 +513,9 @@ class BashGuard(Fixture):
         # bash's ${var//...} is quadratic: 5,000 `>>` in a 465 KB command took the shim 67 s,
         # and in 65 KB 2.2 s.
         # The last two stay under the shim's 16 KB limit, so its bash cuts run (0.58 s measured
-        # for 5,400 `é>>` at 16,365 characters).
+        # for 5,400 `é>>` at 16,365 characters). ${#event} counts characters only in a UTF-8
+        # locale, as Claude Code's hooks get here; under C it counts bytes.
+        self.fire_env["LC_ALL"] = "C.UTF-8"
         for command in ("echo é >> f; " * 5000 + "x" * 400000, "echo é >> f; " * 5000,
                         "echo é >> f; " * 1200, "é>>" * 5200):
             start = time.monotonic()
@@ -538,9 +540,11 @@ class BashGuard(Fixture):
                 self.assertIn(sub, self.denied(command))
         # pushd and popd set OLDPWD.
         self.assertIn(sub, self.denied("cd sub && pushd /x && cd - && echo y > notes.md"))
-        # chdir is cd; a dir-stack entry is an unknown cwd.
-        self.assertIn(sub, self.denied("chdir sub && echo y > notes.md"))
-        for command in ("cd sub && cd -1 && echo y > notes.md", "cd +2 && echo y > notes.md"):
+        # chdir moves in zsh but not in bash, a dir-stack entry and `cd old new` go somewhere
+        # unseen: each makes the cwd unknown.
+        for command in ("chdir sub && echo y > notes.md", "bash -c 'chdir sub; echo y > notes.md'",
+                        "cd sub && cd -1 && echo y > notes.md", "cd +2 && echo y > notes.md",
+                        "cd sub && cd sub other && echo y > notes.md"):
             with self.subTest(command=command):
                 self.denied(command, "bash-unresolved")
         # A backslash in the command after `>&1` is no fd copy's end.
