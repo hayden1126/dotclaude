@@ -4,6 +4,7 @@ runs on, and the gates that keep that checkout's work from being lost (`lane don
 handoff-check)."""
 import argparse
 import fcntl
+import json
 import os
 import shutil
 import subprocess
@@ -119,6 +120,22 @@ class Start(NextBase):
         p = self.next("check", cwd=self.tree)
         self.assertRefused(p, f"run `lane` from the lane's folder, {self.path}")
         self.assertIn("chart-fix's .lane-next/tree", p.stderr)
+
+    def test_the_tree_refusal_masks_a_planted_path(self):
+        # Sandboxed Bash can write lane.json: a path through a symlink whose name holds an
+        # escape sequence still resolves to the lane, and reaches the message masked.
+        self.started()
+        link = os.path.join(self.tmp, "l\x1b[2J")
+        os.symlink(self.path, link)
+        record = os.path.join(self.common, "lanes", "chart-fix", "lane.json")
+        with open(record) as f:
+            data = json.load(f)
+        data["path"] = link
+        with open(record, "w") as f:
+            json.dump(data, f)
+        p = self.next("check", cwd=self.tree)
+        self.assertRefused(p, "run `lane` from the lane's folder")
+        self.assertNotIn("\x1b", p.stderr)
 
     def test_an_unpushed_head_refuses(self):
         self.commit("more.txt", "x\n", cwd=self.path)

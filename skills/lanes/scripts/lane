@@ -294,14 +294,15 @@ def own_lane(repo: Repo) -> dict:
     kind, lane = repo.identity()
     if kind != "lane":
         # A lane's `lane next` tree shares the repo's git dir but is no lane: name the folder
-        # to run from. Only the message reads the path, so a planted one gains nothing.
+        # to run from. Only the message reads the path (masked: sandboxed Bash can write
+        # lane.json), so a planted one gains nothing.
         top = repo.toplevel
         if (os.path.basename(top) == "tree"
                 and os.path.basename(os.path.dirname(top)) == lanelib.NEXT_DIR):
             outer = repo.lane_at(os.path.dirname(os.path.dirname(top)))
             if outer:
-                raise LaneError(f"this is lane {outer['id']}'s {lanelib.NEXT_DIR}/tree: run "
-                                f"`lane` from the lane's folder, {outer['path']}")
+                raise LaneError(shown(f"this is lane {outer['id']}'s {lanelib.NEXT_DIR}/tree: "
+                                      f"run `lane` from the lane's folder, {outer['path']}"))
         raise LaneError(f"this checkout is {kind}, not a lane: run this from inside the lane")
     return lane
 
