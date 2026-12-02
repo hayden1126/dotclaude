@@ -1202,6 +1202,13 @@ before that (at most 47k), wrap-up 7% before hard (at most 40k), soft at half th
   `XDG_CONFIG_HOME` so the override reaches only that session.
 - Nothing fires for a subagent, a `claude -p` or `--bg` session (no pane to respawn), or while
   a pass is already pending.
+- `settings.json` sets `"idleCompaction": false`. Claude Code (2.1.299 and later) otherwise
+  compacts a conversation of 200k or more after about 55 idle minutes, under every tier, and an
+  idle session runs no hook for the watcher to speak from: 297 of 322 auto compacts from
+  2026-10-14 to 2026-12-01 were these. The cost is a full uncached re-read when a session
+  resumes after the prompt cache (about an hour) expires.
+- When a checkout under a lanes root (a lanes config's `root`) doesn't resolve to a lane, the
+  watcher writes why to `context-watch.err` and falls back to `pass.toml`, else off, as before.
 - `skills/autopass` is dotclaude's first mod, on Claude Code 2.1.296's early-access mod API: it
   registers `/autopass` with `immediate`, answers `command.run`, tracks the turn from
   `prompt.submit` (Enter) through `turn.start` to `turn.complete`, and runs `hooks/autopass_toggle.py` through

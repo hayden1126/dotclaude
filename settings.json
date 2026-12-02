@@ -6,6 +6,7 @@
   },
   "effortLevel": "medium",
   "autoCompactWindow": 600000,
+  "idleCompaction": false,
   "skipAutoPermissionPrompt": true,
   "agentPushNotifEnabled": true,
   "attribution": {

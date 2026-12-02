@@ -503,7 +503,7 @@ def cached_mode(rec: dict, cwd, pane):
     if (isinstance(m, dict) and isinstance(m.get("on"), bool) and m.get("flag") == gen
             and isinstance(m.get("at"), (int, float)) and 0 <= now - m["at"] < MODE_TTL):
         return m["on"], None
-    on, source = aps.decide(cwd, pane)
+    on, source = aps.decide(cwd, pane, log=sys.stderr.write)
     return on, {"on": on, "source": source, "at": now, "flag": gen}
 
 

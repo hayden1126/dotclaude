@@ -778,6 +778,57 @@ class Decide(Base):
         subprocess.run(["git", "init", "-q", self.cwd], check=True)
         self.assertIsNone(aps.lane_setting(self.cwd))
 
+    def lanes_root(self):
+        """A lanes config whose root holds self.cwd, as `lane init` writes one."""
+        root = os.path.join(self.tmp, "repo-lanes")
+        self.cwd = os.path.join(root, "some-lane")
+        os.makedirs(self.cwd)
+        d = os.path.join(self.state, "dotclaude", "lanes")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "repo-0123456789ab.toml"), "w") as f:
+            f.write('# repo: /x/repo/.git\nroot = "%s"\n' % root)
+        return root
+
+    def test_a_checkout_under_a_lanes_root_that_resolves_to_no_lane_is_logged(self):
+        # 20 lane segments fell back to off without a trace (lane compact-check, 2026-12-01):
+        # the watcher now logs why, and still falls back the same way.
+        root = self.lanes_root()
+
+        class Repo:
+            def identity(self):
+                return "unregistered", None
+
+        lib = aps.lanelib()
+        for resolved, why in ((None, "git found no lanes repo there"),
+                              (Repo(), "lanelib calls the checkout unregistered"),
+                              (lib.Untrusted("a record is left out"),
+                               "Untrusted: a record is left out")):
+            lines = []
+            kw = {"side_effect": resolved} if isinstance(resolved, Exception) \
+                else {"return_value": resolved}
+            with mock.patch.object(lib, "resolve", **kw):
+                self.assertEqual(aps.decide(self.cwd, None, log=lines.append),
+                                 (False, "default"))
+                self.assertEqual(aps.decide(self.cwd, None), (False, "default"))  # no log: quiet
+            self.assertEqual(len(lines), 1, why)
+            self.assertIn("autopass: %s is under lanes root %s, but %s; autopass falls back to "
+                          "pass.toml, else off" % (self.cwd, root, why), lines[0])
+
+    def test_a_checkout_outside_every_lanes_root_is_not_logged(self):
+        self.lanes_root()
+        self.cwd = self.tmp
+        lines = []
+        self.assertEqual(aps.decide(self.cwd, None, log=lines.append), (False, "default"))
+        self.assertEqual(lines, [])
+
+    def test_the_watcher_logs_the_fallback_to_its_error_file(self):
+        # End to end through the shim: a real directory under a lanes root, no git repo there.
+        root = self.lanes_root()
+        self.assertEqual(self.stop(525_000), {"systemMessage": text("off", "525k")})
+        with open(os.path.join(self.state, "dotclaude", "context-watch.err")) as f:
+            self.assertIn("autopass: %s is under lanes root %s, but git found no lanes repo "
+                          "there" % (self.cwd, root), f.read())
+
     def test_the_watcher_follows_the_tab_flag(self):
         self.flag(True)
         self.assertEqual(self.stop(310_000), block("soft", "310k"))
@@ -803,6 +854,14 @@ class TierValues(Base):
         for garbage in (True, -5, "600000", None):
             self.settings(garbage)
             self.assertEqual(aps.window(), 600_000)
+
+    def test_the_repo_settings_keep_the_window_and_turn_idle_compaction_off(self):
+        # Idle compaction (Claude Code 2.1.299+) made 297 of 322 auto compacts after about 55
+        # idle minutes, under every tier (lane compact-check, 2026-12-01); Hayden turned it off.
+        with open(os.path.join(REPO, "settings.json")) as f:
+            settings = json.load(f)
+        self.assertEqual(settings.get("autoCompactWindow"), 600_000)
+        self.assertIs(settings.get("idleCompaction"), False)
 
     def test_a_window_too_small_for_the_tiers_keeps_the_watcher_quiet(self):
         self.settings(100_000)
@@ -1089,7 +1148,7 @@ class Locks(Base):
         self.write_transcript(310_000)
         held = []
 
-        def decide(cwd, pane):
+        def decide(cwd, pane, log=None):
             with aps.watch_lock(SID, wait=0) as locked:
                 held.append(locked)
             return True, "pass.toml"
@@ -1340,7 +1399,7 @@ class CacheRace(Base):
                    "transcript_path": self.transcript, "cwd": self.cwd}
         real = aps.decide
 
-        def decide_then_toggle(cwd, pane):
+        def decide_then_toggle(cwd, pane, log=None):
             answer = real(cwd, pane)                     # off: the default
             toggle_mod.toggle("on", SID, "%7")           # lands mid-hook
             return answer
