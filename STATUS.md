@@ -481,6 +481,15 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     own route. (b) The Mac's sandbox refuses local port binds, so test_procmac (and likely
     tests/lanes) need the sandbox off or `sandbox.network.allowLocalBinding: true` (Hayden's
     call, unweighed) before Mac lanes run suites.
+  - **`Bash(gh api *merge*)` asks on read-only GraphQL** (Hayden, 2026-12-02, in another repo's
+    lead): a chain `gh pr view ...; gh api graphql -f query='{repository{mergeQueue(...)...}}';
+    gh run list ...` asked, since the query text holds `merge`. The rule is meant for REST merge
+    endpoints (`repos/<o>/<r>/pulls/<n>/merge`, `repos/<o>/<r>/merges`); a GraphQL merge needs the
+    `mutation` keyword, which `gh api graphql *mutation*` already asks on. Fix to design: narrow
+    it to the REST paths, checking quote-split spellings ([[permission-glob-spelling-traps]])
+    and that every REST merge spelling still asks, since this ask guards the route to main. Not
+    picked yet. Meanwhile `gh pr view --json mergeable,mergeStateStatus` reads the same state
+    without asking.
   - **A tab stays green while an approved command runs** (Hayden, 2026-12-02, another repo's tab;
     the lead read ring.log and the transcript): a Bash loop of about 100 `gh api` calls started
     16:13:38Z, its permission dialog fired (`permission rang` 16:13:44Z), it was approved, and
