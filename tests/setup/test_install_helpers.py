@@ -924,9 +924,11 @@ class SetupWiring(unittest.TestCase):
                       calls["setup.sh"])  # its demotion
         self.assertTrue(any(c.startswith("found=\"$(python3 -I -c 'import sys; print(")
                             for c in calls["setup.sh"]))  # the macOS prerequisite check
-        self.assertEqual(len(calls["setup.sh"]), 18)
+        self.assertTrue(any('| python3 -I "$REPO_DIR/marked-block.py" "$HOME/.zprofile" ' in c
+                            for c in calls["setup.sh"]))  # macOS: ~/.local/bin on PATH
+        self.assertEqual(len(calls["setup.sh"]), 19)
         self.assertEqual(len(calls["sync.sh"]), 2)
-        self.assertEqual(len(calls["setup-tmux.sh"]), 2)  # swap_in's os.replace and the .tmux.conf write
+        self.assertEqual(len(calls["setup-tmux.sh"]), 2)  # swap_in's os.replace, marked-block.py
         self.assertEqual(len(calls["setup-chrome-wsl.sh"]), 2)  # the plugin version and the config merge
 
     def test_the_isolation_scan_flags_every_other_way_to_start_python(self):

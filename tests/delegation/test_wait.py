@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest import mock
 
-from _paths import SCRIPTS, load_script
+from _paths import REPO, SCRIPTS, load_script
 
 LEDGER = os.path.join(SCRIPTS, "delegation-ledger")
 dc = load_script("delegation_common.py")
@@ -340,11 +340,15 @@ class Unwatchable(unittest.TestCase):
     def test_a_gone_pid_pid_1_a_kernel_thread_and_another_users_pid_are_refused(self):
         self.assertEqual(dc.unwatchable(DEAD), "isn't running here")
         self.assertEqual(dc.unwatchable(1), "is the init process")
-        kthread = ["S"] + ["0"] * 5 + [str(dc.PF_KTHREAD)] + ["0"] * 13
-        with mock.patch.object(dc, "_stat_fields", return_value=kthread):
-            self.assertEqual(dc.unwatchable(self.child.pid), "is a kernel thread")
-        with mock.patch.object(dc.os, "getuid", return_value=os.getuid() + 1):
-            self.assertEqual(dc.unwatchable(self.child.pid), "belongs to another user")
+        with self.subTest("a kernel thread and another user's pid"):
+            if dc.DARWIN:
+                self.skipTest("Linux's /proc reads: macOS user pids hold no kernel threads, and "
+                              "libproc reads another user's pid as gone")
+            kthread = ["S"] + ["0"] * 5 + [str(dc.PF_KTHREAD)] + ["0"] * 13
+            with mock.patch.object(dc, "_stat_fields", return_value=kthread):
+                self.assertEqual(dc.unwatchable(self.child.pid), "is a kernel thread")
+            with mock.patch.object(dc.os, "getuid", return_value=os.getuid() + 1):
+                self.assertEqual(dc.unwatchable(self.child.pid), "belongs to another user")
 
 
 class ScanLog(unittest.TestCase):
@@ -1214,10 +1218,16 @@ class Codex(WaitEnv):
 
     def setUp(self):
         super().setUp()
-        bin_dir = self.path("bin")
+        # The copy sits at skills/delegation/scripts in the temp dir, as in the repo:
+        # delegation_common finds procmac (macOS's process reader) at ../../lanes/scripts from
+        # its own real path, so the tree carries a link to the real lanes scripts there.
+        self.bin_dir = bin_dir = self.path(os.path.join("skills", "delegation", "scripts"))
         os.makedirs(bin_dir)
         for name in ("delegation-ledger", "delegation_common.py", "delegation_checks.py"):
             shutil.copy2(os.path.join(SCRIPTS, name), bin_dir)
+        os.makedirs(self.path(os.path.join("skills", "lanes")))
+        os.symlink(os.path.join(REPO, "skills", "lanes", "scripts"),
+                   self.path(os.path.join("skills", "lanes", "scripts")))
         stub = os.path.join(bin_dir, "codex-delegate")
         with open(stub, "w") as f:
             f.write(FINALIZE_STUB)
@@ -1284,7 +1294,7 @@ class Codex(WaitEnv):
         self.assertEqual(self.only()["state"], "done")
 
     def test_a_missing_codex_delegate_leaves_the_watch_open(self):
-        os.remove(os.path.join(self.path("bin"), "codex-delegate"))
+        os.remove(os.path.join(self.bin_dir, "codex-delegate"))
         self.codex_row("r1", DEAD)
         p = self.run_("--codex", "r1")
         self.assertEqual(p.returncode, ERROR, p.stderr)
@@ -1474,6 +1484,8 @@ class PidAlive(unittest.TestCase):
         p.kill()  # not reaped, so it stays a zombie until the cleanup's wait
 
         def state():
+            if dc.DARWIN:  # no /proc: procmac's bsdinfo state, as dc reads it
+                return dc._procmac().bsdinfo(p.pid)[1]
             with open(f"/proc/{p.pid}/stat") as f:
                 return f.read().rsplit(") ", 1)[1].split()[0]
         end = time.monotonic() + 5
@@ -1785,11 +1797,14 @@ class Views(WaitEnv):
         wid = self.only()["id"]
         # Its Claude process ended before the waiter did, so the end went unheard.
         self.update(wid, claude_pid=DEAD, claude_start=None, reported=False)
+        # Both views cut the description at 40 characters, which a long temp dir (a Mac's
+        # /var/folders/...) reaches; the condition after "waited until" is shown whole.
+        desc = repr(f"{target} exists"[:40])
         self.assertEqual(self.cli("watch").splitlines()[1:], [
-            "watches:", f"  {wid}  '{target} exists'  ended done while no Claude Code process "
+            "watches:", f"  {wid}  {desc}  ended done while no Claude Code process "
                         "was listening ⚠ check the result"])
         out = self.cli("open").splitlines()
-        self.assertEqual(out[1:3], ["watches:", f"  {wid}  done  '{target} exists'  waited until "
+        self.assertEqual(out[1:3], ["watches:", f"  {wid}  done  {desc}  waited until "
                                                 f"{target} exists"])
         self.assertTrue(out[3].startswith("         ended done while no Claude Code process was "
                                           "listening ⚠ check the result (ended "), out)

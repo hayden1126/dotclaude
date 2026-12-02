@@ -363,6 +363,27 @@ for f in "$REPO_DIR"/agents/*.md; do
   link "$f" "$CLAUDE_DIR/agents/$(basename "$f")"
 done
 
+# macOS has no ~/.local/bin, and no shell startup file puts it on PATH, yet the hooks, skills and
+# lanes call these CLIs by name and Claude Code's installer puts `claude` there. So on macOS the dir
+# is made and a marked block at the end of ~/.zprofile (every login zsh: Terminal, iTerm, ssh,
+# tmux's panes) moves it to PATH's front, ahead of Homebrew's bin that `brew shellenv` adds
+# earlier in the file, as the npx shim needs. zsh's ${path:#...} drops an earlier copy first, so a
+# nested login shell doesn't stack copies. This run's PATH gets the same, for the npx check below.
+# Another login shell (bash, fish) reads no ~/.zprofile, so it is told to add the dir itself.
+if [[ "$(uname -s)" == Darwin ]]; then
+  mkdir -p "$HOME/.local/bin"
+  printf '%s\n' 'path=("$HOME/.local/bin" ${path:#"$HOME/.local/bin"})' \
+    | python3 -I "$REPO_DIR/marked-block.py" "$HOME/.zprofile" \
+        "# >>> dotclaude PATH (setup.sh) >>>" "# <<< dotclaude PATH <<<" "$TS"
+  rest=":$PATH:"
+  while [[ $rest == *":$HOME/.local/bin:"* ]]; do rest="${rest//":$HOME/.local/bin:"/:}"; done
+  rest="${rest#:}"
+  rest="${rest%:}"
+  export PATH="$HOME/.local/bin${rest:+:$rest}"
+  [[ "$(basename "${SHELL:-}")" == zsh ]] \
+    || warn "macOS: your login shell is ${SHELL:-unknown}, which reads no ~/.zprofile: put ~/.local/bin first on its PATH so lane, claude and the other CLIs resolve by name"
+fi
+
 # A skill that ships a CLI gets it on PATH, so the invocations printed in its
 # SKILL.md and by its own tools actually resolve; so does each standalone tool in
 # bin/ (claude-file-history). Opt-in by directory: if ~/.local/bin does not exist,
@@ -404,11 +425,6 @@ if [[ -d "$HOME/.local/bin" ]]; then
     [[ $npx_first -ef $npx_dst ]] \
       || warn "npx on PATH is ${npx_first:-none}, not the shim at $npx_dst: MCP servers still start with npx's project-dir lookup. Put ~/.local/bin ahead of it on PATH"
   fi
-fi
-# macOS has no ~/.local/bin by default, and the hooks, skills and lanes call these CLIs by name.
-# Creating the dir alone wouldn't put it on PATH, so name both steps instead.
-if [[ "$(uname -s)" == Darwin && ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
-  warn "macOS: ~/.local/bin is missing or not on PATH, so lane, delegation-ledger, handoff-check and the other CLIs above aren't found by name. Run mkdir -p ~/.local/bin, add it to PATH in ~/.zprofile, then rerun setup.sh"
 fi
 
 # templates/ — per-file (SPEC/PLAN/STATUS/LANE scaffolds for full-track work)
@@ -864,6 +880,9 @@ cat <<'EOF'
      claude and the other excluded heads are refused. Setup ends with its
      scan (hooks/excluded_guard.py --scan): rerun it after adding a PATH dir
      or cloning a repo with in-repo git hooks.
+     The gh publish check (hooks/gh-publish-check.sh) needs python3 and
+     timeout (gtimeout on macOS), and FAILS CLOSED for gh pr, issue and api
+     calls.
      The lane hooks (hooks/lane-identity.sh, hooks/lane-guard.sh) need
      python3 >= 3.11 (tomllib) and fail open; see docs/lanes.md.
 

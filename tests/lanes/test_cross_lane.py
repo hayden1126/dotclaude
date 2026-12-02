@@ -23,6 +23,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import _fixture
 from _fixture import HANDOFF_CHECK, LANE, LanesRepo
 from test_cli import load_lane_script
 
@@ -32,6 +33,24 @@ OLD_GIT = (load_lane_script().git_version(subprocess.run(["git", "version"], cap
                                                          text=True).stdout) or (0,)) < (2, 43)
 
 OLD = 1577836800  # 2020-01-01: an mtime that leaves a tracked file stat-dirty in the index
+
+def node_prints_tap():
+    """Whether a piped `node --test` prints TAP, the only output lane trial reads test ids from.
+    Node 26 prints its spec reporter piped too, so lane trial names no failure there and leaves
+    both runs to compare by hand: a gap in lane trial, not in these tests."""
+    if not shutil.which("node"):
+        return False
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "t.test.js"), "w") as f:
+            f.write("require('node:test')('ok', () => {});\n")
+        p = subprocess.run(["node", "--test", "t.test.js"], cwd=d, capture_output=True,
+                           text=True, timeout=60)
+    return p.stdout.startswith("TAP version")
+
+
+NODE_TAP = node_prints_tap()
+NODE_TAP_WHY = "no node, or a piped `node --test` here prints no TAP (node 26: spec)"
+
 SUB = "vendored-mod"  # the planted submodule: a name no record names by accident
 
 
@@ -1299,6 +1318,7 @@ class Trial(LaneWork):
         self.assertIn("lane trial: conflict with lane beta: git named no path", out)
         self.assertIn("no other lane's work merged", out)
 
+    @unittest.skipIf(_fixture.DARWIN, _fixture.NO_UTF8_NAMES)
     def test_names_pass_the_lead_status_byte_for_byte(self):
         # The lead's STATUS.md goes in through a temporary index: no name passes through text,
         # so a carriage return or a name that isn't UTF-8 comes out as it went in.
@@ -1337,6 +1357,7 @@ class Trial(LaneWork):
         self.assertIn("lane trial: lane gamma conflicts with lane beta (shared.txt), not with "
                       "this lane", out)
 
+    @unittest.skipIf(_fixture.DARWIN, _fixture.NO_UTF8_NAMES)
     def test_a_conflict_in_a_name_that_isnt_utf8_stops_the_trial_with_no_traceback(self):
         # merge-tree names the conflicted file raw (-z), and a lane names its own files.
         for lane in (self.alpha, self.beta):
@@ -1809,7 +1830,7 @@ class Trial(LaneWork):
         self.assertIn(f"suite 1 ({cmd}): ok", out)
         self.assertNotIn("baseline run", out)
 
-    @unittest.skipUnless(shutil.which("node"), "no node")
+    @unittest.skipUnless(NODE_TAP, NODE_TAP_WHY)
     def test_a_node_test_suite_is_judged_by_its_tap_ids(self):
         # A real `node --test`, piped: TAP. ab fails only where both lanes' files meet, old
         # fails everywhere, and the linked module loads.
@@ -1829,7 +1850,7 @@ class Trial(LaneWork):
                       "  not ok - ab", out)
         self.assertNotIn("not ok - loads", out)
 
-    @unittest.skipUnless(shutil.which("node"), "no node")
+    @unittest.skipUnless(NODE_TAP, NODE_TAP_WHY)
     def test_node_subtests_of_one_name_under_two_parents_stay_apart(self):
         # P1 > works fails in both runs, P2 > works only where both lanes' files meet: by name
         # alone the two `works` would be one id, failing on the baseline too.

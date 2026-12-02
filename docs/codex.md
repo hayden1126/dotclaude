@@ -11,7 +11,7 @@ OpenAI's Codex CLI paired with Claude Code, funded by the ChatGPT Pro subscripti
 - **Scripted:** `codex-delegate` (from the `delegation` skill). It wraps `codex exec` directly, under a fixed contract:
   - Sol or Terra, or Astra when a run opts in with `--model astra`, with every sub-agent's model audited;
   - the workspace-write sandbox;
-  - a memory cap (via systemd-run, when it is available) and a timeout;
+  - a memory cap (via systemd-run, when it is available; none on macOS) and a timeout;
   - a schema-checked report;
   - a ledger row;
   - resume by thread id.

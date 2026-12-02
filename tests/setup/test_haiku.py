@@ -209,7 +209,12 @@ class WantsInput(Base):
                 "Done.\n\n**Waiting on you:** pick A or B.",
                 "## Push\n**Waiting on you:** approve the push.\n\nWaiting on the lead: the go."
                 "\n\n**Waiting on you:**\n- Approve the push.",
-                "Restored.\n\n**Waiting on you:**\n```\n! git restore x\n```"):
+                "Restored.\n\n**Waiting on you:**\n```\n! git restore x\n```",
+                # A fence left open quotes nothing: a stray opener can't hide the list.
+                "Run:\n```\nmake\n\n**Waiting on you:**\n- approve",
+                # A fence whose info string reads as a wait line (review round 1).
+                "```Waiting on you\nexample\n```\n\n**Waiting on you:**\n- approve\n\n"
+                "```\ncode\n```"):
             with self.subTest(message=message):
                 self.assertEqual(self.no_call(message), ("yes", "wait-you"))
 
@@ -320,12 +325,55 @@ class WantsInput(Base):
                 "Waiting on the lead (run `./setup.sh` here first): the merge.",
                 "Waiting on the lead (then reload tmux and check the glyph): the merge.",
                 "Waiting on lane serve: the dev server on its port.",
+                # Review round 2 (branch fix/wait-glyph): fences that don't pair up soundly
+                # may hide a question before the lead's line.
+                "Fixed:\n```\nx = 1\n\nShall I push?\n\nWaiting on the lead: the merge slot.",
+                # Review round 3: a fence opened as a wait line is blanked in the read, which
+                # must not shift which later lines count as code.
+                "```Waiting on x\ncode\n```\nShall I push?\n```\nmore\n```\n\n"
+                "Waiting on the lead: the go.",
                 "Done.\n\n**Waiting on you:** nothing.",
                 "Done.\n\nWaiting on you:\n- None"):
             with self.subTest(message=message):
                 self.urlopen(reply("NO"))
                 self.assertEqual(wants_input.classify(self.event(message)), ("no", "haiku"))
                 self.assertEqual(len(self.calls), 1)
+
+    def test_a_lead_wait_code_leaves_alone_reaches_the_prompt_that_names_the_sessions(self):
+        # The live false greens of 2026-12-01: a lead's what of two sentences, and a reviewer
+        # and the lead on one line with no colon. The code read stays narrow (review rounds
+        # 1-7), so Haiku decides, with a prompt that says the lead and lanes are AI sessions.
+        self.token()
+        for message in (
+                "Tests green.\n\nWaiting on the lead: \"GO probe-x\", after lane alpha's timed "
+                "run ends. CI on 1a2b3c4d is running too.",
+                "Fixes committed.\n\nWaiting on the reviewer (04606f21, cc45d66f) and the lead "
+                "(the exact lock command lines)."):
+            with self.subTest(message=message):
+                self.urlopen(reply("NO"))
+                self.assertEqual(wants_input.classify(self.event(message)), ("no", "haiku"))
+                system = json.loads(self.calls[0][0].data)["system"]
+                self.assertIn("are other AI sessions working beside this one, not the user",
+                              system)
+
+    def test_the_user_name_is_one_constant_for_the_prompt_and_the_code(self):
+        # Without the name Haiku read "Waiting for Hayden's go" as another party's wait
+        # (replay, 2026-12-01); an adapted setup changes USER_NAME alone in this file.
+        name = wants_input.USER_NAME
+        self.assertIn("The user is %s." % name, wants_input.SYSTEM)
+        for text in (name, name.upper(), name + "'s go", "_" + name + "_"):
+            self.assertTrue(wants_input.HAYDEN_WORD.search(text), text)
+        self.assertFalse(wants_input.HAYDEN_WORD.search(name + "s"))
+        with open(os.path.join(HOOKS, "wants_input.py")) as f:
+            self.assertEqual(f.read().count('"%s"' % name), 1)
+
+    def test_a_prompt_passed_in_replaces_the_shipped_one(self):
+        # replay_ring passes the old prompt per call; swapping the module's SYSTEM raced
+        # across its threads (review round 2).
+        self.token()
+        self.urlopen(reply("NO"))
+        wants_input.classify(self.event("Shall I push?"), "OLD")
+        self.assertEqual(json.loads(self.calls[0][0].data)["system"], "OLD")
 
     def test_a_failed_read_in_code_still_asks_haiku(self):
         self.token()

@@ -47,8 +47,15 @@ GUARD_DIR = os.path.join(SCRIPTS, "guard")  # heavyguard.py's links: node, npm, 
 def started() -> float:
     """This process's start on time.monotonic()'s clock, from /proc/self/stat (field 22, clock
     ticks since boot, against CLOCK_BOOTTIME): interpreter start and imports count against the
-    5 s kill too. Now, if it can't be read."""
+    5 s kill too. On macOS the start is lanelib's (procmac, epoch microseconds) against the wall
+    clock. Now, if it can't be read."""
     now = time.monotonic()
+    if lanelib.DARWIN:
+        try:
+            epoch = lanelib.proc_epoch(lanelib.proc_start(os.getpid()))
+        except Exception:   # CantTell or a procmac fault: the hook's clock starts here instead
+            epoch = None
+        return now if epoch is None else now - max(0.0, time.time() - epoch)
     try:
         with open("/proc/self/stat") as f:
             ticks = int(f.read().rpartition(")")[2].split()[19])
@@ -151,8 +158,10 @@ def lane_context(lane: dict, source: str, where: str, serving: str = "") -> str:
         "which change most turns.",
         "End a turn that leaves nothing running on what it waits for: a Waiting on you list for "
         "Hayden, or a line `Waiting on <who>: <what>` for a lane, the lead, a person or a job. A "
-        "lane pushed and only waiting its merge turn sends the lead `park me` instead. The "
-        "stop-check hook blocks a lane turn that ends with none of these once.",
+        "lane pushed and only waiting its merge turn sends the lead `park me` instead, unless "
+        "its Next names a next item (more PRs to come): then it plans that item now, in plan "
+        "mode, and never parks (the lanes skill, Lifecycle step 6). The stop-check hook blocks "
+        "a lane turn that ends with none of these once.",
     ]
     if source == "compact":
         lines.append("Context was just compacted: re-read your record before acting.")

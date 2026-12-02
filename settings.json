@@ -55,6 +55,7 @@
       "Bash(gh run list*)",
       "Bash(gh run view *)",
       "Bash(gh run watch *)",
+      "Bash(gh api graphql *)",
       "Bash(git status)",
       "Bash(git status *)",
       "Bash(git log)",
@@ -79,11 +80,14 @@
       "Bash(git push -*)",
       "Bash(git push origin -*)",
       "Bash(git push *main*)",
+      "Bash(git push *master*)",
       "Bash(git push *HEAD*)",
       "Bash(git push *@*)",
       "Bash(git push *--all*)",
       "Bash(git push *--mirror*)",
       "Bash(git push *+*)",
+      "Bash(git push origin * --de*)",
+      "Bash(git push origin * -d*)",
       "Bash(git -C * push)",
       "Bash(git -C * push *)",
       "Bash(gh pr merge*)",
@@ -210,10 +214,10 @@
       "Bash(gh auth status *-t*)",
       "Bash(gh auth status *-at*)",
       "Bash(gh run download*)",
-      "Bash(gh *--body-file*)",
       "Bash(gh *--input*)",
-      "Bash(gh * -F*)",
+      "Bash(gh api* -F*)",
       "Bash(gh *--field*)",
+      "Bash(gh api graphql *mutation*)",
       "Bash(lane init *--setup*)",
       "Bash(lane init *--root*)",
       "Bash(lane done *--abandon*)",
@@ -226,13 +230,25 @@
       "Edit(~/.claude/settings.machine.json)"
     ],
     "deny": [
-      "Bash(git push --force*)",
+      "Bash(git push --force)",
+      "Bash(git push --force *)",
+      "Bash(git push --force-with-lease)",
+      "Bash(git push --force-with-lease *)",
       "Bash(git push -f*)",
-      "Bash(git push * --force*)",
+      "Bash(git push * --force)",
+      "Bash(git push * --force *)",
+      "Bash(git push * --force-with-lease)",
+      "Bash(git push * --force-with-lease *)",
       "Bash(git push * -f*)",
-      "Bash(git -C * push --force*)",
+      "Bash(git -C * push --force)",
+      "Bash(git -C * push --force *)",
+      "Bash(git -C * push --force-with-lease)",
+      "Bash(git -C * push --force-with-lease *)",
       "Bash(git -C * push -f*)",
-      "Bash(git -C * push * --force*)",
+      "Bash(git -C * push * --force)",
+      "Bash(git -C * push * --force *)",
+      "Bash(git -C * push * --force-with-lease)",
+      "Bash(git -C * push * --force-with-lease *)",
       "Bash(git -C * push * -f*)",
       "Bash(git reset --hard*)",
       "Bash(git reset * --hard*)",
@@ -255,6 +271,7 @@
       "Edit(~/.local/share/claude/**)",
       "Edit(~/.local/lib/**)",
       "Edit(~/Library/Python/**)",
+      "Edit(//opt/homebrew/**)",
       "Edit(~/.config/cd4a/**)",
       "Edit(~/chrome/**)",
       "Edit(~/.cache/chrome-devtools-mcp/**)",
@@ -472,6 +489,7 @@
         "~/dotclaude/setup.sh",
         "~/dotclaude/merge-settings.py",
         "~/dotclaude/install-state.py",
+        "~/dotclaude/marked-block.py",
         "~/dotclaude/setup-chrome-wsl.sh",
         "~/dotclaude/sync.sh",
         "~/dotclaude/chrome-debug.ps1",
@@ -618,6 +636,16 @@
           {
             "type": "command",
             "command": "i=$(cat); t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 4 bash \"$HOME/.claude/hooks/excluded-guard.sh\" || { printf '%s' \"$i\" | grep -Eq '\"command\": ?\"[[:space:]]*(git|gh|lane|claude|codex|codex-delegate|delegation-ledger|pass-respawn|ed-pull|tmux|powershell[.]exe|cmd[.]exe)[ \"]' && { echo \"excluded-guard missing, failed or timed out: this excluded command is blocked\" >&2; exit 2; }; exit 0; }",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "i=$(cat); printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*gh([^\"\\\\]|\\\\.)*(pr|issue|api)' || exit 0; t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 4 bash \"$HOME/.claude/hooks/gh-publish-check.sh\" || { echo \"gh-publish-check missing, failed or timed out: this gh call is blocked\" >&2; exit 2; }",
             "timeout": 5
           }
         ]
