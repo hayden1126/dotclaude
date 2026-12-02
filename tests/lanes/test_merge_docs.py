@@ -29,6 +29,13 @@ SKILL = ("skills", "lanes", "SKILL.md")
 DOC = ("docs", "lanes.md")
 
 
+def known_rules(skill):
+    """The rule types the skill's known-rules sentence names."""
+    m = re.search(r"The \*\*known rules\*\* are (.*?)\. The \*\*tip check\*\*", flat(skill))
+    assert m, "the known-rules sentence is missing from the lanes skill"
+    return set(re.findall(r"`([A-Z_]+)`", m.group(1)))
+
+
 class MergeRules(unittest.TestCase):
     def test_both_docs_carry_each_rule(self):
         # Each phrase stands for one of Hayden's rules or picks; dropping it from either doc
@@ -55,7 +62,7 @@ class MergeRules(unittest.TestCase):
                 "what a /pass sends",
                 "the tip check passes (`--admin` also skips a rule that the branch be up to date)",
                 "`queue` is `false` and every entry of `rules` is a known rule",
-                "run the read and the tip check again just before the merge command",
+                "run the read and the tip check again just before the merge command, and stop with a new ask if either changed",
                 "run the read and the tip check once more, and only when neither changed",
                 "`git diff --stat <reviewed>..<sha>`",
                 "never the lead's own `git rev-parse HEAD`",
@@ -74,7 +81,7 @@ class MergeRules(unittest.TestCase):
                 "Never one named `ship`",
                 "`--admin` goes ahead only when each is a review rule",
                 "Every merge ask names those other gates in plain words",
-                "The read and the tip check run again after Hayden's yes",
+                "The read and the tip check run again after Hayden's yes, just before the merge command, and a change means a new ask",
                 "finds his words in the lane's transcript",
             ),
         }
@@ -82,6 +89,14 @@ class MergeRules(unittest.TestCase):
             body = flat(text(*doc))
             for phrase in phrases:
                 self.assertIn(phrase, body, (doc, phrase))
+
+    def test_the_known_rules_are_exactly_reviews_checks_and_branch_rules(self):
+        # The list decides which gates --admin may skip and which a merge ask leaves unnamed
+        # (review round 3; round 6 found it unpinned). Adding a gate such as CODE_SCANNING or
+        # REQUIRED_DEPLOYMENTS would let --admin skip it with no word to Hayden.
+        self.assertEqual(known_rules(text(*SKILL)), {
+            "PULL_REQUEST", "REQUIRED_REVIEW_THREAD_RESOLUTION", "COPILOT_CODE_REVIEW",
+            "REQUIRED_STATUS_CHECKS", "CREATION", "DELETION", "NON_FAST_FORWARD"})
 
     def test_the_admin_merge_command_keeps_the_head_pin(self):
         # Every gh pr merge the skill names carries --match-head-commit, --admin included.
