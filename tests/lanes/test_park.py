@@ -15,6 +15,7 @@ import time
 from unittest import mock
 
 import test_cli  # by module: a class imported by name would have its tests collected here too
+import _fixture
 from _fixture import LANE
 
 import lanelib  # on sys.path through _fixture
@@ -542,13 +543,8 @@ class Round1Cap(ParkBase):
             self.addCleanup(lambda: second.poll() is None and (second.kill(), second.wait()))
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline and second.poll() is None:
-                fds = os.path.join("/proc", str(second.pid), "fd")
-                try:
-                    if any(os.readlink(os.path.join(fds, f)) == lock_file
-                           for f in os.listdir(fds)):
-                        break
-                except OSError:
-                    pass
+                if _fixture.holds_open(second.pid, lock_file):
+                    break
                 time.sleep(0.02)
             time.sleep(0.2)  # from its open to its flock
             # The first open finishing under the lock: its window opened, its flag removed.
@@ -574,12 +570,8 @@ class Round2(ParkBase):
         self.addCleanup(lambda: proc.poll() is None and (proc.kill(), proc.wait()))
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and proc.poll() is None:
-            fds = os.path.join("/proc", str(proc.pid), "fd")
-            try:
-                if any(os.readlink(os.path.join(fds, f)) == lock_file for f in os.listdir(fds)):
-                    break
-            except OSError:
-                pass
+            if _fixture.holds_open(proc.pid, lock_file):
+                break
             time.sleep(0.02)
         time.sleep(0.2)  # from its open to its flock
         return proc

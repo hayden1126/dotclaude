@@ -60,6 +60,13 @@
 # decision is a line in $XDG_STATE_HOME/dotclaude/restore.log. A flock on open-sessions/.lock
 # keeps a second run (a grouped view of main, a manual run racing the hook) from restoring
 # twice. tests/setup/test_claude_restore.py holds the cases.
+# The tmux scripts are written and tested for bash 5 or newer only, and Apple's /bin/bash is
+# 3.2: refuse it first, in 3.2's syntax. tmux's hook sends this script's output to /dev/null;
+# by hand the line says what to install.
+if [ "${BASH_VERSINFO:-0}" -lt 5 ]; then
+  echo "claude-restore: needs bash 5 or newer: brew install bash" >&2
+  exit 1
+fi
 set -uo pipefail
 
 # tmux's server PATH is whatever started it and often lacks ~/.local/bin, where claude lives.
@@ -73,6 +80,8 @@ claude() { command claude "$@" 9>&-; }
 # tmux takes each argument literally except a trailing ;, which it reads as a command separator
 # (a directory `x;` would open in `x`). A trailing \; is a literal ;, so escape that one.
 tmux_arg() { if [[ "$1" == *';' ]]; then printf '%s\\;' "${1%;}"; else printf '%s' "$1"; fi; }
+# GNU timeout, else Homebrew's gtimeout (macOS).
+tmo=$(command -v timeout || command -v gtimeout) || tmo=timeout
 
 mode=restore
 case "${1:-}" in
@@ -309,7 +318,7 @@ for name, e, why, bare in sorted(rows, key=order):
   say "nothing from an earlier tmux server to restore"
   exit 0
 }
-plan=$(timeout 5 claude agents --json 2>/dev/null 9>&- | decide live 2>/dev/null)
+plan=$("$tmo" 5 claude agents --json 2>/dev/null 9>&- | decide live 2>/dev/null)
 [ -n "$plan" ] || exit 0
 
 # The flags as the log and --list show them (unquoted): " --model M --effort E", or empty.
@@ -377,7 +386,7 @@ done <<< "$plan"
 # Arrange the bar from the places just set: once, bounded, and silent like a hook.
 bar="$HOME/.local/bin/tmux-tab-bar"
 if [ "$opened" -gt 0 ] && [ -x "$bar" ]; then
-  timeout 10 "$bar" layout >/dev/null 2>&1 9>&-
+  "$tmo" 10 "$bar" layout >/dev/null 2>&1 9>&-
 fi
 
 if [ "$(wc -l < "$log" 2>/dev/null || echo 0)" -gt 2000 ]; then

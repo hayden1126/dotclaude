@@ -23,6 +23,16 @@ import heavyguard  # noqa: E402
 
 KEY = "0123456789ab"
 REAL_NAMES = ("node", "npm", "npx", "tsc", "systemd-run")
+# The runs here pin PATH to the fake programs then /usr/bin:/bin, which on a Mac hold no
+# timeout (Homebrew's coreutils sits in /opt/homebrew/bin) and no setsid. The host's timeout,
+# else its gtimeout, found on the real PATH now, is linked as `timeout` into the fakes' dir.
+HOST_TIMEOUT = shutil.which("timeout") or shutil.which("gtimeout")
+SETSID = shutil.which("setsid", path=os.pathsep.join(["/usr/bin", "/bin"]))
+
+
+def link_timeout(d):
+    if HOST_TIMEOUT:
+        os.symlink(HOST_TIMEOUT, os.path.join(d, "timeout"))
 
 
 def held_entry(lock, key=KEY, pid=None):
@@ -47,6 +57,7 @@ class Wrapped(unittest.TestCase):
         for name in REAL_NAMES:
             self.script(os.path.join(self.real, name),
                         f'#!/bin/sh\necho "REAL {name} $*"\n')
+        link_timeout(self.real)
         self.cfg = os.path.join(self.tmp, f"proj-{KEY}.toml")
         with open(self.cfg, "w") as f:
             f.write(self.config)
@@ -109,6 +120,8 @@ class Refusals(Wrapped):
         script = self.script(os.path.join(self.tmp, "ci.sh"), "#!/bin/sh\nnpm run build\n")
         for cmd in ("bash -c 'npm test'", "env FOO=1 npm test", "setsid -w npm test", script):
             with self.subTest(cmd=cmd):
+                if cmd.startswith("setsid") and not SETSID:
+                    self.skipTest("no setsid in /usr/bin or /bin (macOS has none)")
                 self.assertRefused(self.run_sh(cmd))
 
     def test_pattern_words_match_in_order_past_options(self):
@@ -174,12 +187,23 @@ class OutsideTheRepo(Wrapped):
 class Signals(Wrapped):
     def test_the_real_program_starts_with_sigpipe_at_its_default(self):
         # Python ignores SIGPIPE and SIGXFSZ, and an ignored signal survives exec.
+        if os.path.isdir("/proc/self"):
+            self.script(os.path.join(self.real, "node"),
+                        "#!/bin/sh\ngrep ^SigIgn /proc/$$/status\n")
+            line = self.run_sh("node -e 1").stdout.split()
+            mask = int(line[1], 16)
+            self.assertFalse(mask & (1 << 12), line)  # SIGPIPE is signal 13
+            self.assertFalse(mask & (1 << 24), line)  # SIGXFSZ is signal 25
+            return
+        # No /proc (macOS): perl's %SIG reads a signal inherited as ignored as IGNORE.
+        perl = shutil.which("perl", path=os.pathsep.join(["/usr/bin", "/bin"]))
+        if not perl:
+            self.skipTest("no /proc and no perl to read the signal dispositions")
         self.script(os.path.join(self.real, "node"),
-                    "#!/bin/sh\ngrep ^SigIgn /proc/$$/status\n")
-        line = self.run_sh("node -e 1").stdout.split()
-        mask = int(line[1], 16)
-        self.assertFalse(mask & (1 << 12), line)  # SIGPIPE is signal 13
-        self.assertFalse(mask & (1 << 24), line)  # SIGXFSZ is signal 25
+                    f"#!/bin/sh\nexec {perl} -e "
+                    "'print join(q( ), map { $SIG{$_} // q(DEFAULT) } qw(PIPE XFSZ))'\n")
+        got = self.run_sh("node -e 1").stdout.split()
+        self.assertEqual(got, ["DEFAULT", "DEFAULT"])
 
 
 class NoAllowance(Wrapped):
@@ -345,6 +369,7 @@ class InitFlags(LanesRepo):
         with open(os.path.join(real, "node"), "w") as f:
             f.write('#!/bin/sh\necho "REAL node $*"\n')
         os.chmod(os.path.join(real, "node"), 0o755)
+        link_timeout(real)
         env = dict(self.env, LANE_GUARD=lanelib.resolve(self.main).config_path,
                    PATH=os.pathsep.join([GUARD_DIR, real, self.fake_bin, "/usr/bin", "/bin"]))
         lane_cli = os.path.join(SCRIPTS, "lane")
