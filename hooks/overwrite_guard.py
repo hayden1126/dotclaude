@@ -64,11 +64,12 @@ rule: the new size can't be known.
   reason is shown on the next try instead of lost. No transcript allows (logged no-transcript).
   A call the practices hook also denies (a git commit or a package install with a write) shows
   one reason, and the practices hook's warning, kept in its state file, can then pass unseen:
-  36 of the replay's 311 denies. Hayden accepted that overlap over deferring to it (2026-12-02),
+  38 of the replay's 319 denies. Hayden accepted that overlap over deferring to it (2026-12-02),
   which would let those overwrites through.
-  Replayed over this machine's transcripts on 2026-12-02 (280,549 Bash calls in 6,085 sessions;
-  a target counted as existing only if born over 5 s before the call): 311 would-be denies
-  (0.11%) in 161 sessions: 170 read-proof, 163 unresolved, 13 unparsed.
+  Replayed over this machine's transcripts on 2026-12-02 (282,338 Bash calls in 6,096 sessions;
+  a target counted as existing only if born over 5 s before the call): 319 would-be denies
+  (0.11%) in 164 sessions; by rule, one call can hold several: 173 read-proof, 167 unresolved,
+  15 unparsed.
   Cost: the shim and may_write() skip python, then the lexer, when no `>` is left once appends,
   fd duplications and /dev/null are cut. Measured in a sandboxed shell: 19 ms for a command with
   no write, 90 ms past the shim, about 150 ms through the lexer (excluded_guard.py's load).
