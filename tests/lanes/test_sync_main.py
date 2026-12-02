@@ -798,9 +798,12 @@ class SyncMain(LanesRepo):
         mod = load_lane_script()
         top = os.path.join(self.tmp, "ci")
         self.write(os.path.join(top, "skills", "Foo", "scripts", "__pycache__", "t.pyc"), "x")
-        have = {"skills/Foo/scripts/t.py": ("100644", "0" * 40)}
+        # tools/ isn't linked: its leftover __pycache__ keeps nothing setup.sh would link.
+        self.write(os.path.join(top, "tools", "__pycache__", "u.pyc"), "x")
+        have = {"skills/Foo/scripts/t.py": ("100644", "0" * 40),
+                "tools/u.py": ("100644", "0" * 40)}
         after = {"skills", "skills/foo", "skills/foo/scripts"}
-        linked = lambda rel: rel.count("/") == 1  # skills/*
+        linked = lambda rel: rel.startswith("skills/") and rel.count("/") == 1  # skills/*
         with mock.patch.object(mod, "same_dir", lambda t, a, b: a.casefold() == b.casefold()):
             self.assertEqual(mod.left_behind(top, have, after, linked), [])
         with mock.patch.object(mod, "same_dir", lambda t, a, b: False):
