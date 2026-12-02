@@ -454,7 +454,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     test envs (~122, with claude_restore's new refusal), install_state `preexec_fn` (57),
     chrome-bg `sigtimedwait` (41, WSL-only), paste-inbox under the system python 3.9 (~25).
     #200's own: `macos_path` 2 of 7 (an expected PATH missing the Mac's entries; a stripped PATH
-    loses mkdir). test_procmac needs a 127.0.0.1 bind the Mac's sandbox refuses (35 OK
+    loses mkdir). Per module (failures plus errors, same at 3bb8fe0 unless noted):
+    excluded_guard 320, paste_inbox 90, chrome_bg 71, claude_restore 60 (53 before #200),
+    install_state 57, session_registry 53, tmux_hooks 28, npx_shim 10, install_helpers 8 (10
+    before), practices_check 5, setup_link 2, macos_path 2 (new), claude_mute 1 (2 before),
+    pass_last, copy_mode and cache_unlink 1 each. test_procmac needs a 127.0.0.1 bind the Mac's sandbox refuses (35 OK
     sandbox-off). Not run there yet: tests/lanes, tests/delegation, tests/pass. This is the "eight
     test dirs never run on the Mac" request; not picked yet, Hayden's call to open a lane.
     Also from that session, for the two-machine build lane: (a) from the Mac, SendMessage to
