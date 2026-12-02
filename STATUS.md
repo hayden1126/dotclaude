@@ -457,6 +457,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     loses mkdir). test_procmac needs a 127.0.0.1 bind the Mac's sandbox refuses (35 OK
     sandbox-off). Not run there yet: tests/lanes, tests/delegation, tests/pass. This is the "eight
     test dirs never run on the Mac" request; not picked yet, Hayden's call to open a lane.
+    Also from that session, for the two-machine build lane: (a) from the Mac, SendMessage to
+    the PC's Remote Control sessions fails "not reachable" under refs and labels alike; only a
+    reply to the PC lead's `bridge:` address gets through, and `lane addr --repo ~/dotclaude
+    lead` there returns the Mac's own local session, so cross-machine lead messaging needs its
+    own route. (b) The Mac's sandbox refuses local port binds, so test_procmac (and likely
+    tests/lanes) need the sandbox off or `sandbox.network.allowLocalBinding: true` (Hayden's
+    call, unweighed) before Mac lanes run suites.
   - **ask-check held one AskUserQuestion twice on the Mac** (a Mac session, 2026-12-01): its first
     refusal says the check won't stop that ask again before the user's next answer, yet the resend
     was held again. Not seen on this PC; check where and how the once-marker is kept on macOS.
