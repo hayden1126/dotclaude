@@ -1139,7 +1139,7 @@ class PortCommands(ServeSetup):
         # wall clock, and a start that can't be read starts the clock at the call.
         driver = ("import sys, time; sys.path.insert(0, sys.argv[2]); import lanelib; "
                   "lanelib.DARWIN = True; "
-                  "lanelib.proc_start = lambda pid, proc=None: int((time.time() - 3) * 1e6); "
+                  "lanelib.proc_start = lambda pid, proc=None: int((time.time() - 3) * 1e6); "  # wall clock
                   "sys.path.insert(0, sys.argv[1]); import lane_identity as m; "
                   "print(time.monotonic() - m.T0); "
                   "lanelib.proc_start = lambda *a: (_ for _ in ()).throw(lanelib.CantTell('x')); "
