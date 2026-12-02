@@ -674,6 +674,33 @@ class Baseline(unittest.TestCase):
                                        text=True, env=env, timeout=10)
                     self.assertEqual(p.returncode, rc, p.stderr)
 
+    def test_the_gh_publish_check_runs_on_gh_calls_and_fails_closed(self):
+        # Hayden, 2026-12-01: its own hook, failing closed, since the --body-file ask it replaces
+        # used to hold even when hooks broke. A missing shim blocks every call its prefilter
+        # passes, and the prefilter starts nothing for any other call.
+        (entry,) = [e for e in S["hooks"]["PreToolUse"]
+                    if any("gh-publish-check" in h["command"] for h in e["hooks"])]
+        self.assertEqual(entry["matcher"], "Bash")
+        (h,) = entry["hooks"]
+        self.assertIn('"$t" 4 bash "$HOME/.claude/hooks/gh-publish-check.sh"', h["command"])
+        self.assertLessEqual(h["timeout"], 5)
+        self.assertTrue(os.access(os.path.join(REPO, "hooks", "gh-publish-check.sh"), os.X_OK))
+        home = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"gpc-home-{os.getpid()}")
+        os.makedirs(home, exist_ok=True)
+        self.addCleanup(shutil.rmtree, home, True)
+        env = dict(os.environ, HOME=home)
+        cases = (("gh pr create --draft -t x --body-file b.md", 2), ("gh issue comment 5 -b x", 2),
+                 ("gh api graphql -f query='{viewer{login}}'", 2), ("cd x && gh pr edit 5 -b y", 2),
+                 ("ls -la", 0), ("git push origin feat/x", 0), ("gh run list", 0))
+        for command, rc in cases:
+            for sep in ((",", ":"), (", ", ": ")):
+                payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}},
+                                     separators=sep)
+                with self.subTest(command=command, sep=sep):
+                    p = subprocess.run(["sh", "-c", h["command"]], input=payload,
+                                       capture_output=True, text=True, env=env, timeout=10)
+                    self.assertEqual(p.returncode, rc, p.stderr)
+
     def test_the_timed_hooks_find_timeout_or_gtimeout(self):
         # macOS has no GNU timeout; Homebrew's coreutils installs it as gtimeout. Each timed hook
         # looks up timeout first (Linux runs as before), then gtimeout, and with neither it
@@ -983,10 +1010,24 @@ class Baseline(unittest.TestCase):
         # 2026-10-05): a refspec-less push with a flag after the branch-less remote is caught,
         # but `git push origin feat -u`-style trailing flags and other remotes are not checked.
         # Also accepted (Hayden, 2026-10-07): deleting a non-main branch with `origin :feat`,
-        # since no rule can catch ` :` without a :* (see the lint test below).
+        # since no rule can catch ` :` without a :* (see the lint test below). A trailing delete
+        # flag asks (Hayden, 2026-12-01): `--de` is the shortest prefix git takes for --delete
+        # (its only other --d option is --dry-run). Accepted: a short bundle with d after another
+        # letter (`feat -ud`), since a glob for it would also match --dry-run.
         denied = ["git push --force origin feat", "git push -f origin feat",
                   "git push origin feat --force", "git push origin feat -f",
                   "git push --force-with-lease origin feat",
+                  # Only a lease pinned to the pushed ref and a sha escapes the deny rules
+                  # (Hayden, 2026-12-01); excluded_guard.py refuses every other force spelling
+                  # these narrow globs can't tell from it (a short refspec, a bare --force-w
+                  # prefix, a lease on another ref). Bare forms stay denied here even with hooks off.
+                  "git push origin feat --force-with-lease", "git push origin feat --force --no-verify",
+                  "git push origin feat --force-with-lease --force-if-includes",
+                  "git -C . push origin feat --force-with-lease", "git -C . push --force origin feat",
+                  "git push --force", "git push --force-with-lease", "git -C . push --force",
+                  "git -C . push --force-with-lease", "git -C . push --force-with-lease origin feat",
+                  "git -C . push origin feat --force --no-verify",
+                  "git -C . push origin feat --force-with-lease --no-verify",
                   "git -C . push --force origin feat", "git -C . push -f origin feat",
                   "git -C . push origin feat --force", "git -C . push origin feat -f",
                   "git reset --hard", "git reset HEAD --hard",
@@ -1003,6 +1044,16 @@ class Baseline(unittest.TestCase):
                  "git -C . push", "git -C . push origin feat",
                  # A force the deny rules miss still asks.
                  "git push origin +feat", "git push -uf origin feat",
+                 "git push origin feat --delete", "git push origin feat --de",
+                 "git push origin feat -d", "git push origin feat -du",
+                 "git push origin feat --no-verify --delete",
+                 # A leading flag still asks, pinned lease or not.
+                 "git push --force-with-lease=refs/heads/feat:0123abcd origin feat:refs/heads/feat",
+                 "git push origin main:refs/heads/main --force-with-lease=refs/heads/main:0123abcd",
+                 # master asks as main does (review round 3): with hooks off the narrowed
+                 # force globs don't stop a pinned lease on it.
+                 "git push origin master",
+                 "git push origin master:refs/heads/master --force-with-lease=refs/heads/master:0123abcd",
                  "gh pr merge 5 --squash", "gh api -X PUT repos/o/r/pulls/5/merge",
                  # --output writes a file, which the read-only git allows below must not cover.
                  "git log --output=README.md", "git diff --output=x"]
@@ -1010,12 +1061,19 @@ class Baseline(unittest.TestCase):
         # approves each in words; 2026-10-09 he extended his "perms for PR requests" to ready,
         # edit, comment, close and reopen, after the classifier refused the handoff skill's own
         # `gh pr ready` as an unrequested commit).
-        # A body read from a file asks (the inventory's gh file rules; Hayden, 2026-10-13).
+        # gh api's file reads ask (the inventory's gh file rules); a pr or issue body file runs,
+        # checked by hooks/gh_publish_check.py instead (Hayden, 2026-12-01).
         # Read-only git and pipe filters skip the classifier, which once refused a
         # `git status -sb | head -1` as an unrequested commit. Each part of a pipe needs its
         # own rule (live probe, 2.1.293), hence head, tail, wc and grep.
         allowed = ["git push origin feat/x", "git push origin feat-force-fix",
-                   "git push origin fix/x --follow-tags", "gh pr create --base main --head feat/x",
+                   "git push origin fix/x --follow-tags", "git push origin fix/x --tags",
+                   "git push origin fix/x --dry-run", "git push origin fix-d",
+                   "git push origin feat -ud",  # accepted, see above
+                   "git push origin feat:refs/heads/feat --force-with-lease=refs/heads/feat:0123abcd",
+                   "git push origin feat:refs/heads/feat --force-with-lease=refs/heads/feat:0123abcd --force-if-includes",
+                   "git push origin feat/x:refs/heads/feat/x --force-with-lease=refs/heads/feat/x:0123abcd",
+                   "gh pr create --base main --head feat/x",
                    "gh pr ready 5", "gh pr ready 5 --repo o/r", "gh pr edit 5 --body x",
                    "gh pr comment 5 --body x", "gh pr close 5", "gh pr reopen 5",
                    "git push origin :feat",

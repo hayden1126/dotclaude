@@ -368,15 +368,24 @@ OTHER_RULES = [
          ["gh run download 5 -D x"]),
 ] + [
     # In the excluded families gh still reads a file by path outside the sandbox, where denyRead
-    # doesn't bind it, and sends it to GitHub, so each such flag asks (Hayden, 2026-10-13). A
-    # bundle like `-dF` slips past a glob; Part 2's guard parses gh's arguments and replaces these
-    # asks. A shell redirect needs no rule: it is opened in the sandbox.
-    Rule(f"Bash(gh {glob})", "reads a local file and sends it to GitHub", [sample])
-    for glob, sample in (
-        ("*--body-file*", "gh pr edit 5 --body-file b.md"),
-        ("*--input*", "gh api repos/o/r --input body.json"),
-        ("* -F*", "gh api repos/o/r -F body=@f"),
-        ("*--field*", "gh api repos/o/r --field body=@f"))
+    # doesn't bind it, and sends it to GitHub (Hayden, 2026-10-13). For gh pr and gh issue,
+    # hooks/gh_publish_check.py parses gh's arguments (bundles like `-dF` too) and refuses a file
+    # gh reads unless it is a regular file in the project or the sandbox's temp dir and off
+    # denyRead, so `--body-file` asks nothing there (Hayden, 2026-12-01). gh
+    # api keeps its asks: REST stays unallowed, and graphql reads should use -f. A shell
+    # redirect needs no rule: it is opened in the sandbox.
+    Rule(rule, "reads a local file and sends it to GitHub", samples)
+    for rule, samples in (
+        ("Bash(gh *--input*)", ["gh api repos/o/r --input body.json"]),
+        ("Bash(gh api* -F*)", ["gh api repos/o/r -F body=@f", "gh api -F body=@f repos/o/r",
+                               "gh api graphql -F query=@q.graphql"]),
+        ("Bash(gh *--field*)", ["gh api repos/o/r --field body=@f"]))
+] + [
+    # graphql reads are allowed (Hayden, 2026-12-01); a mutation writes. Probed on 2.1.333: a
+    # quote-split "mut"'ation' still asks, and $'\x6dutation' is refused as unreadable. The
+    # hook asks on a mutation it reads too.
+    Rule("Bash(gh api graphql *mutation*)", "a GraphQL mutation writes to GitHub",
+         ["gh api graphql -f query='mutation{addStar(input:{starrableId:\"x\"}){clientMutationId}}'"]),
 ] + [
     Rule("Bash(lane init *--setup*)", "names the command each new lane runs",
          ["lane init --setup 'npm ci'"]),
@@ -430,7 +439,12 @@ NO_ASK = ["lane ls", "lane ls --json", "lane open chart-fix", "lane open chart-f
           "claude -p --no-session-persistence",
           "codex login status", "codex doctor", "gh pr view 5", "gh auth status",
           "gh auth status --hostname github.com", "git push origin feat/x", "git fetch origin",
-          "git ls-remote origin", "git pull --ff-only"]
+          "git ls-remote origin", "git pull --ff-only",
+          # Opening a draft rides on the approved push, and readies are the lane's own call
+          # (Hayden, 2026-12-01); gh_publish_check.py checks the body file instead of an ask.
+          "gh pr create --draft --title t --body-file b.md", "gh pr create -d -t t -F b.md",
+          "gh pr edit 5 --body-file b.md", "gh pr comment 5 --body-file b.md", "gh pr ready 5",
+          "gh api graphql -f query='{viewer{login}}'"]
 
 # Skill commands that ask by design, each rare and run by a person's decision.
 SKILL_ASKS = {"lane init --root": "moves where lanes live; the lead runs it once per repo",
