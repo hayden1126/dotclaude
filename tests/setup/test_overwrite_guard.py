@@ -590,6 +590,22 @@ class BashGuard(Fixture):
                         "cd sub; cd ..; export OLDPWD=.; cd -; echo y > notes.md"):
             with self.subTest(command=command):
                 self.denied(command, "bash-unresolved")
+        # round 9: a cd outside a piece's command, a variable set after the switch or after &&,
+        # a cd into a missing dir, a relative variable used after a cd.
+        self.write(os.path.join(self.proj, "sub", "notes.md"), "z")
+        sub = os.path.join(self.proj, "sub", "notes.md")
+        for command, rule in (("f() { cd sub; }; f; echo y > notes.md", "bash-unresolved"),
+                              ("function f { cd sub; }; f; echo y > notes.md", "bash-unresolved"),
+                              ("case a in (a) cd sub;; esac; echo y > notes.md", "bash-unresolved"),
+                              ("d=.; if [ -d sub ]; then d=sub; fi; cd $d; echo y > notes.md",
+                               "bash-unresolved"),
+                              ("d=sub; false && d=.; cd $d; echo y > notes.md", "bash-unresolved")):
+            with self.subTest(command=command):
+                self.denied(command, rule)
+        self.assertIn(top, self.denied("cd nope; echo y > notes.md"))
+        self.assertIn(sub, self.denied("f=notes.md; cd sub; echo y > $f"))
+        self.assertIn(sub, self.denied("LOG=notes.md; cd sub && make > $LOG"))
+        os.remove(sub)
         # A new file in every dir the shell may be in: nothing to empty.
         for command in ("mkdir -p sub && cd sub; echo y > cmake.log",
                         "if [ -d sub ]; then cd sub; fi; echo y > other.md"):

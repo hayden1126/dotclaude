@@ -45,8 +45,11 @@ rule: the new size can't be known.
   first cwd if no cd ran in it. A backtick or heredoc body starts at the event's cwd only when the
   command holds no cd, pushd or popd. `cd -` goes back to the cwd before (unknown at first, and
   after a chdir, pushd, popd or dir-stack cd, whose outcome can't be seen). A cd is read as if it
-  succeeded: `cd missing; echo x > f` writes f in the cwd before it, unseen (known limit), and
-  CDPATH is not followed. The cwd is a set of the dirs the shell may be in, and a target is
+  succeeded only if its dir exists when the hook runs (`cd missing; echo x > f` is judged in both
+  dirs); CDPATH and zsh's AUTO_CD are not followed. A cd word that is no command's head (inside a
+  function or case arm) makes the cwd unknown. A variable keeps its value as written, joined with
+  the cwd where it is used; one set after && is unknown once its list ends, and one set again
+  with another value inside a compound command is unknown. The cwd is a set of the dirs the shell may be in, and a target is
   judged in each: a cd that may be skipped (after && or || in its list, in a pipeline, in a
   branch of an if or case, in a loop) leaves both its dir and the one before (Writes.stream says
   how), a background list's cd stays in its subshell, and setting OLDPWD makes `cd -` unknown. A variable set in the command is its value
@@ -442,7 +445,13 @@ class Writes:
             unpaired, bodies = bodies, None
         start, moved, prev = cwd, False, ANYWHERE  # prev: where `cd -` goes (OLDPWD)
         heads = [self.command_of(p[0], command_words) for p in pieces]
+        # A cd word that is no piece's command (a function body `f() { cd x; }`, a case arm
+        # `(a) cd x`) moves the cwd where this can't follow: unknown throughout.
+        if any(sum(os.path.basename(w) in CD_COMMANDS for w in p[0])
+               > (h[0] in CD_COMMANDS) for p, h in zip(pieces, heads)):
+            cwd = ANYWHERE
         b, before, chain, alt, straight, at_list = 0, None, [], None, True, cwd
+        was = {}  # each variable set after && in this list, and its value before
         for k, (words, redirs, n, end) in enumerate(pieces):
             if not (words or redirs or n) and end == "\n" and before in CHAIN_OPS | PIPE_OPS:
                 continue  # `a &&⏎b`: the list goes on past the line break
@@ -452,7 +461,10 @@ class Writes:
                 elif before not in PIPE_OPS | {"||"}:  # a new and-or list starts here
                     if alt is not None:
                         cwd, prev = joined(cwd, alt), ANYWHERE
-                    chain, alt, at_list = [], None, cwd
+                    for name, old in was.items():  # set after &&: maybe never
+                        if vars_.get(name, UNKNOWN) != old:
+                            vars_[name] = UNKNOWN
+                    chain, alt, at_list, was = [], None, cwd, {}
                 if (before in PIPE_OPS | BACKGROUND | {"||"} or end in PIPE_OPS | BACKGROUND
                         or any(w in COMPOUND for w in self.leading(words, command_words))):
                     straight = False  # the list's start joins: it may run in the background
@@ -481,7 +493,12 @@ class Writes:
             if words and all(SET.fullmatch(w) for w in words):
                 for w in words:
                     name, value = SET.fullmatch(w).groups()
-                    vars_[name] = self.value(name, value, cwd, vars_)
+                    new = self.value(name, value, cwd, vars_)
+                    if straight and chain:
+                        was.setdefault(name, vars_.get(name, UNKNOWN))
+                    elif not straight and name in vars_ and vars_[name] != new and new != TEMP:
+                        new = UNKNOWN  # set on some paths only: either value
+                    vars_[name] = new
                     prev = ANYWHERE if name == "OLDPWD" else prev  # where `cd -` goes
                 continue
             while words and SET.fullmatch(words[0]):  # `A=1 cmd`: for cmd only
@@ -534,6 +551,9 @@ class Writes:
         at most once, in order, and may be skipped: one pass. With loops, any order and number:
         applied to every dir found until nothing new turns up, or ANYWHERE past CWD_MAX dirs (a
         relative cd in a loop). `cd -` is ANYWHERE: its OLDPWD can't be told."""
+        if any(("$" in a or "…" in a) and self.cd(name, args, cwd, ANYWHERE, vars_)[0] != {TEMP}
+               for name, args in cds for a in args):
+            return ANYWHERE  # a variable's value where that cd runs can't be told here
         found = cwd
         if not loops:
             for name, args in cds:
@@ -560,7 +580,13 @@ class Writes:
             return ANYWHERE, ANYWHERE
         if dest == "-":
             return prev, cwd
-        return joined(frozenset(self.resolve(dest, c, vars_, new_ok=False) for c in cwd)), cwd
+        new = set()
+        for c in cwd:  # a cd into a dir that isn't there fails, and the shell stays put
+            r = self.resolve(dest, c, vars_, new_ok=False)
+            new.add(r)
+            if r and not os.path.isdir(r):
+                new.add(c)
+        return joined(frozenset(new)), cwd
 
     def head(self, words):
         """(command name, its args), through wrappers and their options."""
@@ -612,7 +638,8 @@ class Writes:
 
     def value(self, name, value, cwds, vars_):
         """What a variable set to value holds: a path (with WILD for each unknown part past its
-        start, `log=out/run-$(date +%s).log`), TEMP or UNKNOWN."""
+        start, `log=out/run-$(date +%s).log`), TEMP or UNKNOWN. A relative value stays relative:
+        the shell joins it with the cwd where it is used, not where it was set."""
         if re.search(r"(^|[\s;&|])" + re.escape(name) + r"=[\"']?\$\(\s*mktemp\b", self.raw):
             return TEMP
         if not value or value == "$(…)":
@@ -646,7 +673,7 @@ class Writes:
         if m and (m.group(1) in TEMP_VARS or (m.group(1) in vars_ and vars_[m.group(1)] == TEMP)
                   or (m.group(1) == "PWD" and cwd == TEMP)):
             return TEMP
-        if cwd == TEMP and not word.startswith(("$", "~", "/")):
+        if cwd == TEMP and not pattern and not word.startswith(("$", "~", "/")):
             return TEMP
 
         def sub(m):
@@ -671,6 +698,8 @@ class Writes:
                 return UNKNOWN
             word = home + word[1:]
         if not word.startswith("/"):
+            if pattern:  # a variable's value: placed where it is used
+                return os.path.normpath(word) if word else UNKNOWN
             if cwd is UNKNOWN or cwd == TEMP:
                 return cwd
             word = os.path.join(cwd, word)
