@@ -730,6 +730,20 @@ class LinksInto(Machine):
         self.assertEqual(install_state.links_into(self.b, self.env), [])
 
 
+class DirLinks(unittest.TestCase):
+    def test_every_dir_link_glob_is_a_source(self):
+        self.assertEqual(set(install_state.DIR_LINKS) - set(install_state.SOURCES), set())
+
+    def test_the_file_only_loops_test_for_a_file(self):
+        # bin/* and skills/*/scripts/* are left out of DIR_LINKS because setup.sh links a
+        # regular file there only; this pins that `-f` test.
+        with open(SETUP) as f:
+            text = f.read()
+        self.assertIn('[[ -f "$exe" && -x "$exe" ]] || continue', text)
+        self.assertEqual(set(install_state.SOURCES) - set(install_state.DIR_LINKS),
+                         {"bin/*", "skills/*/scripts/*"})
+
+
 class UnreadableDirs(Machine):
     """`lane sync-main` stays strict when a managed dir hides its links (unreadable_dirs)."""
 

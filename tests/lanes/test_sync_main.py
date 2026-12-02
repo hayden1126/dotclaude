@@ -56,12 +56,15 @@ class SyncMain(LanesRepo):
     def merged(self, sha, base="main"):
         self.gh_says({"state": "MERGED", "mergeCommit": {"oid": sha}, "baseRefName": base})
 
-    def land(self, files, n=7):
+    def land(self, files, n=7, remove=()):
         """PR n: a commit with files made in the shared repo (a worktree on branch pr<n>, as a
-        lane's commits are), merged --no-ff on origin's main. gh names its merge commit."""
+        lane's commits are), merged --no-ff on origin's main, after `git rm -r` of each path of
+        remove. gh names its merge commit."""
         self.git("fetch", "-q", "origin")
         wt = os.path.join(self.tmp, f"wt{n}")
         self.git("worktree", "add", "-q", "-b", f"pr{n}", wt, "origin/main")
+        for rel in remove:
+            self.git("rm", "-q", "-r", rel, cwd=wt)
         for name, text in files.items():
             os.makedirs(os.path.dirname(os.path.join(wt, name)), exist_ok=True)
             self.write(os.path.join(wt, name), text)
@@ -599,6 +602,67 @@ class SyncMain(LanesRepo):
         self.assertIn("hooks/foo.sh (untracked)", p.stderr)
         self.assertIn("skills/ghost (untracked)", p.stderr)
         self.assertNotIn("plain-empty", p.stderr)
+
+    def test_a_tracked_file_the_merge_turns_into_a_dir_is_not_in_the_way(self):
+        self.tracked_hooks()
+        proven = self.land({"tools.txt/a": REAL}, n=8, remove=("tools.txt",))
+        self.merged(proven)
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.read(os.path.join(self.main, "tools.txt", "a")), REAL)
+
+    def test_files_below_a_dir_the_merge_turns_into_a_file_are_never_deleted(self):
+        # read-tree deletes an ignored file there (git 2.35+) and refuses an unignored one only
+        # after printing plumbing text: sync-main refuses both first, where nothing installs.
+        self.tracked_hooks(("d/x",))
+        proven = self.land({"d": REAL}, n=8, remove=("d",))
+        self.merged(proven)
+        self.global_ignore("*.log")
+        self.write(os.path.join(self.main, "d", "local.log"), "mine\n")
+        self.write(os.path.join(self.main, "d", "deep", "new.txt"), "mine\n")
+        os.makedirs(os.path.join(self.main, "d", "only-dirs", "e"))
+        before = self.git("rev-parse", "lead").strip()
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("d/local.log", p.stderr)
+        self.assertIn("d/deep/new.txt", p.stderr)
+        self.assertNotIn("only-dirs", p.stderr)
+        self.assertIn("Nothing was written", p.stderr)
+        self.assertEqual(self.read(os.path.join(self.main, "d", "local.log")), "mine\n")
+        self.assertEqual(self.git("rev-parse", "lead").strip(), before)
+
+    def test_a_pycache_where_setup_would_link_a_dir_refuses_where_the_repo_installs(self):
+        # skills/*/ links any dir, __pycache__ too; hooks/__pycache__, bin/__pycache__ and a
+        # skill's scripts/__pycache__ sit where setup.sh links files only.
+        self.tracked_hooks(("skills/s/SKILL.md", "skills/s/scripts/t", "bin/tool"))
+        self.installs()
+        for rel in ("hooks/__pycache__/m.pyc", "bin/__pycache__/m.pyc",
+                    "skills/s/scripts/__pycache__/m.pyc"):
+            self.write(os.path.join(self.main, rel), "x")
+        self.write(os.path.join(self.main, "skills", "__pycache__", "SKILL.md"), "planted\n")
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("skills/__pycache__ (untracked)", p.stderr)
+        self.assertEqual(p.stderr.count("__pycache__"), 1, p.stderr)
+        shutil.rmtree(os.path.join(self.main, "skills", "__pycache__"))
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_an_untracked_file_in_a_dir_the_merge_first_tracks_refuses_before_writing(self):
+        # .claude/ held nothing tracked, so its untracked files went unread: once the merge adds
+        # one there, they refuse before the checkout moves, not after.
+        self.tracked_hooks()
+        self.installs()
+        proven = self.land({".claude/settings.json": "{}\n"}, n=8)
+        self.merged(proven)
+        self.write(os.path.join(self.main, ".claude", "settings.local.json"), "{}")
+        before = self.state()
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(".claude/settings.local.json (untracked)", p.stderr)
+        self.assertIn("Nothing was written", p.stderr)
+        self.assertNotIn("meanwhile", p.stderr)
+        self.assertEqual(self.state()[1:], before[1:])
 
     def test_an_empty_dir_where_setup_would_link_it_passes_where_nothing_installs(self):
         self.tracked_hooks(("skills/s/SKILL.md",))

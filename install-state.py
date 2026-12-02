@@ -78,6 +78,11 @@ GIT_WAIT = 5  # seconds for merged_refusal's git: hold must finish inside tests/
 SOURCES = ("CLAUDE.md", "notify-toast.ps1", "hooks/*.sh", "hooks/*.py", "skills/*",
            "skills/*/scripts/*", "agents/*.md", "templates/*.md", "bin/*", "statusline/*.py",
            "codex/AGENTS.md")
+# The SOURCES whose setup.sh line takes a dir too (a bare link, or a loop testing -e or -d), so an
+# untracked dir there gets linked, empty or not; bin/* and skills/*/scripts/* take files only (-f).
+# `lane sync-main` refuses such a dir in a checkout it installs from.
+DIR_LINKS = ("CLAUDE.md", "notify-toast.ps1", "hooks/*.sh", "hooks/*.py", "skills/*", "agents/*.md",
+             "templates/*.md", "statusline/*.py", "codex/AGENTS.md")
 TMUX_SOURCES = ("tmux/*",)  # what setup-tmux.sh links into ~/.local/bin (and $HOME)
 TMUX_START, TMUX_END = "# >>> dotclaude tmux (setup-tmux.sh) >>>", "# <<< dotclaude tmux <<<"
 DOTCLAUDE = ("install-state.py", "setup.sh")  # a checkout holding both is a dotclaude checkout

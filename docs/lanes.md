@@ -1175,34 +1175,44 @@ no other, and the `git config --show-scope` that reads those credential keys.
 **What reaches the checkout.** Every byte written to the checkout comes from objects in the
 store, which git hash-checked as they arrived, through the conversions the verified trees'
 own `.gitattributes` files name: git takes attributes from those trees alone, never from the
-work tree or the shared dir. Before it writes, sync-main
-compares the checkout with its branch's commit: the index, every tracked file (its bytes, its
-type and its exec bit), and untracked files inside the dirs that hold tracked files, but for
-`__pycache__` and dirs that hold nothing at any depth (git status never shows one: Claude Code's
-`.claude/.cc-writes`, an emptied `.claude/worktrees`; a link, FIFO or socket anywhere below
-counts as something, and so does a dir it can't read). In a repo that installs from its
-checkout, an empty dir where setup.sh or setup-tmux.sh would link one (`hooks/x.sh/`,
-`skills/x/`, by `install-state.py`'s globs) still counts: those globs take a dir, and setup.sh
-moves aside what sat at the link's place. It refuses on a difference in the index or
-a tracked file. An untracked file refuses only in a repo that installs from its checkout, since
-setup.sh links whole dirs and installs whatever sits in them (Hayden's pick C, 2026-12-01). That
-is decided by what is installed, never by the repo's name: a dotclaude checkout (`install-state.py`
-and `setup.sh` at its root), or a link in setup.sh's managed dirs (or a `~/.tmux.conf` block
-line) pointing into the main checkout or one of its lanes. When it can't tell (a managed dir it
-can't list, `install-state.py` failing), it is strict. Elsewhere an untracked file is left as it
-is, and one warning names those `git status` would show; ignored ones pass silently (Hayden's
-pick, 2026-12-02). Untracked files at the checkout's root are not compared, since `.claude/`,
-`.lane/` and other local files live there, but an untracked root `.gitattributes` refuses in
-every repo. After it predicts the merge, and before it writes anything, it refuses in every repo
-an untracked path (ignored or not, at the root too) where the merge adds a tracked one, or a
-non-dir where the merge needs a dir: git's read-tree refuses an unignored one but writes over an
-ignored one without a word. A checkout that fails while writing (a full disk) says some of the
-merge's files may be on disk; the branch and index stay at the old commit.
-It then moves the files from that commit
-to the merge, reading objects from the store only, through an index of its own built from that
-commit (the checkout's index sits in the shared dir, and an entry planted there could convert
-what checkout writes). That index then replaces the checkout's, and the branch moves by
-compare-and-swap.
+work tree or the shared dir.
+
+Before it writes, sync-main compares the checkout with its branch's commit: the index, every
+tracked file (its bytes, its type and its exec bit), and untracked files inside the dirs that
+hold tracked files. It refuses on a difference in the index or a tracked file, in every repo,
+and on an untracked root `.gitattributes`, which read-tree would take its conversions from.
+Untracked files at the checkout's root are not compared, since `.claude/`, `.lane/` and other
+local files live there.
+
+An untracked file in a dir holding tracked files refuses only in a repo that installs from its
+checkout, since setup.sh links whole dirs and installs whatever sits in them (Hayden's pick C,
+2026-12-01). That is decided by what is installed, never by the repo's name: a dotclaude checkout
+(`install-state.py` and `setup.sh` at its root), or a link in setup.sh's managed dirs (or a
+`~/.tmux.conf` block line) pointing into the main checkout or one of its lanes. When it can't
+tell (a managed dir it can't list, a lane record `lane ls` leaves out, `install-state.py`
+failing), it is strict. Elsewhere an untracked file is left as it is, and one warning names those
+`git status` would show; ignored ones pass silently (Hayden's pick, 2026-12-02).
+
+In every repo, `__pycache__` dirs and dirs that hold nothing at any depth pass, as git status
+never shows one (Claude Code's `.claude/.cc-writes`, an emptied `.claude/worktrees`). A link,
+FIFO or socket anywhere below counts as something, and so does a dir it can't read. In a repo
+that installs from its checkout, either one still counts where setup.sh would link a dir
+(`hooks/x.sh/`, `skills/x/`, `skills/__pycache__/`: `install-state.py`'s `DIR_LINKS`), since
+setup.sh links it there after moving aside what sat at the link's place.
+
+After it predicts the merge, and before it writes anything, sync-main refuses in every repo an
+untracked path (ignored or not, at the root too) that the merge would write over or delete:
+one where the merge adds a tracked path, a non-dir where the merge needs a dir, or a file below a
+tracked dir the merge turns into a file. git's read-tree refuses an unignored one, but writes
+over or deletes an ignored one without a word. In a repo that installs from its checkout, it
+also compares the dirs the merge first puts tracked files in, so their untracked files refuse
+before the checkout moves rather than after.
+
+It then moves the files from that commit to the merge, reading objects from the store only,
+through an index of its own built from that commit (the checkout's index sits in the shared dir,
+and an entry planted there could convert what checkout writes). That index then replaces the
+checkout's, and the branch moves by compare-and-swap. A move that fails while writing (a full
+disk) says some of the merge's files may be on disk; the branch and index stay at the old commit.
 Afterwards it compares the checkout with the merge again, the same way, and runs `git fsck` on
 the shared repo.
 A difference or a fsck finding is reported: don't install from that checkout until it is
@@ -1256,17 +1266,18 @@ find out who made it before anything else runs git in that repo.
   doesn't cover them (DA1).
 - When no lane holds the install, the checkout is a mix of old and new verified files while the
   files move. Anything that runs from it in that moment sees the mix.
-- `__pycache__` dirs, dirs holding nothing at any depth and untracked files at the checkout's
-  root, but for `.gitattributes`, are not compared. An empty dir under `skills/` still gets
-  linked by setup.sh as a skill with no files, which loads nothing. In a repo that doesn't
-  install from its checkout, untracked files only warn. The ignore rules that warning reads
-  come from the repo's `.gitignore` files, the shared `info/exclude` and config, or else git's
-  default global file (`~/.config/git/ignore`), never a `core.excludesFile` the global config
-  names (sync-main's git reads no global config). A lane can write the shared dir, so it can
-  hide a name from the warning; nothing else reads those rules. A repo
-  with nothing installed yet (setup never ran on this machine, a managed dir missing) reads as
-  installing nothing until its first install. An untracked `.gitattributes` anywhere steers no conversion, since attributes
-  come from the verified trees alone.
+- `__pycache__` dirs and dirs holding nothing at any depth, outside setup.sh's `DIR_LINKS`, and
+  untracked files at the checkout's root, but for `.gitattributes`, are not compared. An
+  untracked `.gitattributes` anywhere steers no conversion, since attributes come from the
+  verified trees alone. `DIR_LINKS` names only setup.sh's own globs: another repo's installer
+  that links a dir from its checkout gets no such check.
+- In a repo that doesn't install from its checkout, untracked files only warn. The ignore rules
+  that warning reads come from the repo's `.gitignore` files, the shared `info/exclude` and
+  config, or else git's default global file (`~/.config/git/ignore`), never a
+  `core.excludesFile` the global config names (sync-main's git reads no global config). A lane
+  can write the shared dir, so it can hide a name from the warning; nothing else reads those
+  rules. A repo with nothing installed yet on this machine (setup never ran) reads as installing
+  nothing until its first install.
 - The store's path (DA12). sync-main opens the stores' dir by fd from the home dir, never through
   a link, holds it open for the run, and before each git step checks that the path still leads
   there. git takes the path, though, so a sandbox that can write the home dir can still rename an
