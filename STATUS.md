@@ -461,7 +461,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     before), practices_check 5, setup_link 2, macos_path 2 (new), claude_mute 1 (2 before),
     pass_last, copy_mode and cache_unlink 1 each. test_procmac needs a 127.0.0.1 bind the Mac's sandbox refuses (35 OK
     sandbox-off). Not run there yet: tests/lanes, tests/delegation, tests/pass. This is the "eight
-    test dirs never run on the Mac" request; not picked yet, Hayden's call to open a lane.
+    test dirs never run on the Mac" request. **Picked 2026-12-02 (Hayden, in the Mac window,
+    then the route in the lead's dialog):** lane `mac-tests` opens now on the Mac as the one
+    exception to "no dotclaude lanes on the Mac before the two-machine build", tracked by hand
+    like vulcan's Mac pilot; the Mac session opens it from the lead's brief. Goal: a usable Mac
+    gate before the two-machine lanes land. Merge order: after compact-check. At its merge turn
+    a PC lane takes its pushed branch (`--reuse-branch`) for the Linux trial and the merge.
     Also from that session, for the two-machine build lane: (a) from the Mac, SendMessage to
     the PC's Remote Control sessions fails "not reachable" under refs and labels alike; only a
     reply to the PC lead's `bridge:` address gets through, and `lane addr --repo ~/dotclaude
