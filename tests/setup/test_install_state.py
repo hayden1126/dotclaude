@@ -797,10 +797,8 @@ class Plugins(Machine):
     def plugins_cli(self):
         """`install-state.py plugins` in a child capped at 1 GiB of address space and 20 seconds:
         a blocking open or an endless read fails the test, not the machine."""
-        def cap():
-            resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
         return subprocess.run([sys.executable, INSTALL_STATE, "plugins"], env=self.env,
-                              capture_output=True, text=True, timeout=20, preexec_fn=cap)
+                              capture_output=True, text=True, timeout=20, preexec_fn=capped)
 
     def test_a_fifo_a_device_link_and_a_dangling_link_hash_promptly(self):
         # A mod dir is a linked checkout dir, which sandboxed Bash in a lane can write.
@@ -853,8 +851,11 @@ def sparse(path, size=2 << 30):
 
 
 def capped():
-    """A child's limits: 1 GiB of address space, so an endless read fails it, not the machine."""
-    resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+    """A child's limits: 1 GiB of address space, so an endless read fails it, not the machine.
+    Not on macOS: a process there maps hundreds of GiB of shared region, so Darwin refuses any
+    cap below that, and XNU doesn't enforce RLIMIT_AS anyway; the timeouts still bound it."""
+    if sys.platform != "darwin":
+        resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
 
 
 # One install-state.py call in a child, by name: hold, prune and plugins through main() as the
