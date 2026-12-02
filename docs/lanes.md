@@ -504,7 +504,15 @@ rather than refusing, so the `--admin` retry is rarely reached.
   passed a missing review and a never-run check (C2), so it likely passes them too (unprobed).
   Hayden's merge yes then covers them knowingly, with no extra stop.
 - A lead-run merge takes `<sha>` from the PR's head when the lead asks, not from the ready
-  report, whose reviewed commit a carry or a merge of main may have passed.
+  report, whose reviewed commit a carry or a merge of main may have passed; the ask names that
+  reviewed commit and `git diff --stat` since it, so Hayden sees any change no review saw.
+- The read and the tip check run again after Hayden's yes, just before the merge command, and a
+  change means a new ask (review round 5): an ask can wait hours while other lanes merge or a
+  re-run turns a check red, and `--admin` would pass either. A branch behind its base is named in
+  the ask too, since a bypassed up-to-date rule would let even a plain merge through.
+- Known limit: hooks/gh_publish_check.py matches each `-f` value against Hayden's private gh
+  denylists, and the read names the repo inside its query, so a repo whose own name is listed has
+  its read refused. It fails closed; that merge goes to Hayden.
 - Untested, accepted: a required check pinned to one app is matched by name, so another app's
   green check of the same name counts (needs a probe with an app-pinned check).
 - `tests/lanes/test_merge_docs.py` ties the skill's wording to these rules, and

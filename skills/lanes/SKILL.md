@@ -186,42 +186,46 @@ an unregistered worktree: `lane whoami` tells you which.
    gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){object(oid:"<sha>"){...on Commit{statusCheckRollup{contexts(first:100){totalCount nodes{...on CheckRun{name conclusion isRequired(pullRequestNumber:<n>)} ...on StatusContext{context state isRequired(pullRequestNumber:<n>)}}}}}} pullRequest(number:<n>){headRefOid baseRef{branchProtectionRule{requiredStatusCheckContexts requiresDeployments requiresCommitSignatures requiresLinearHistory lockBranch} rules(first:100){nodes{type parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}}}}}}' --jq '.data.repository as $r | $r.pullRequest | ([.baseRef.branchProtectionRule.requiredStatusCheckContexts[]?] + [.baseRef.rules.nodes[].parameters.requiredStatusChecks[]?.context]) as $listed | ($r.object.statusCheckRollup.contexts // {}) as $c | ($listed + [$c.nodes[]? | select(.isRequired) | .name // .context]) as $req | (reduce $c.nodes[]? as $x ({}; .[$x.name // $x.context] += [$x.conclusion // $x.state // "PENDING"])) as $got | {head: .headRefOid, queue: ([.baseRef.rules.nodes[].type] | any(test("QUEUE"))), rules: ([.baseRef.rules.nodes[].type] + ((.baseRef.branchProtectionRule // {}) | to_entries | map(select(.value == true) | "classic " + .key)) | unique), complete: (($c.totalCount // 0) <= 100), required: ([$req | unique[] | {(.): ($got[.] // ["MISSING"])}] | add // {})}'
    ```
 
-   `<sha>` is the full commit Hayden approved: the results are that commit's, never the PR's
-   newest by date. It prints `head` (the PR's head now), `queue` (whether a ruleset gives the base
-   a merge queue), `complete` (`false` past 100 results, which the read doesn't see) and each
-   required check with the list of its results (one name can report more than once: a check run
-   on push and on pull_request, a re-run, a status beside a check run). Merge only when `head`
-   is the commit Hayden approved, `complete` is `true`, and every result of every required check
-   is `SUCCESS`, `NEUTRAL` or `SKIPPED`. `rules` lists the base's ruleset rule types and any classic
-   gate beyond checks and reviews. Required means listed by a ruleset or by classic branch
-   protection, or marked required by GitHub on a check that reported: without admin rights the
-   classic list reads empty, and only that mark shows those checks. Wait out a `PENDING` one; any other result (`FAILURE`, `MISSING`, `ERROR`) stops the
-   merge and goes to Hayden. `gh pr checks <n> --required` can't
-   replace this read: it lists only checks that reported, so a required check that never ran is
-   absent from it, and where Hayden's login bypasses a rule even a plain merge passes such a check
-   (docs/lanes.md, "Merging past a bypassed rule"). The merge ask names the full commit (`git
-   rev-parse HEAD`) and quotes the read. It also names in plain words each entry of `rules` that is
-   no review rule, no status check rule and none of `CREATION`, `DELETION` or `NON_FAST_FORWARD`
-   (a deployment, code scanning, signatures, linear history), saying the lane can't see its state:
-   where Hayden's login bypasses the rule, even a plain merge may pass it unseen. The merge runs `gh pr merge <n> --merge
-   --match-head-commit <sha>` with it, so GitHub refuses if the branch has moved since Hayden's ok.
+   `<sha>` is the full commit Hayden approved: the results are that commit's, never the PR's newest
+   by date. It prints `head` (the PR's head now), `queue` (whether a ruleset gives the base a merge
+   queue), `rules` (the base's ruleset rule types, and `classic ...` for each classic gate beyond
+   checks and reviews), `complete` (`false` past 100 results, which the read doesn't see) and each
+   required check with the list of its results (one name can report more than once: a check run on
+   push and on pull_request, a re-run, a status beside a check run). Required means listed by a
+   ruleset or by classic branch protection, or marked required by GitHub on a check that reported:
+   without admin rights the classic list reads empty, and only that mark shows those checks.
+   `gh pr checks <n> --required` can't replace this read: it lists only checks that reported, so a
+   required check that never ran is absent from it, and where Hayden's login bypasses a rule even a
+   plain merge passes such a check (docs/lanes.md, "Merging past a bypassed rule").
+
+   A merge may go ahead only when `head` is the commit Hayden approved, `complete` is `true`, and
+   every result of every required check is `SUCCESS`, `NEUTRAL` or `SKIPPED`. Wait out a `PENDING`
+   one; any other result (`FAILURE`, `MISSING`, `ERROR`) stops the merge and goes to Hayden. The
+   **known rules** are the rule types a merge meets with nothing to say: `PULL_REQUEST`,
+   `REQUIRED_REVIEW_THREAD_RESOLUTION` and `COPILOT_CODE_REVIEW` (reviews),
+   `REQUIRED_STATUS_CHECKS` (the read shows its checks) and `CREATION`, `DELETION` and
+   `NON_FAST_FORWARD` (no PR merge meets them). The **tip check** says whether `<sha>` holds the
+   base's tip: a bare `git fetch origin`, then `git merge-base --is-ancestor origin/<base> <sha>`.
+
+   The merge ask names the full commit (`git rev-parse HEAD`) and quotes the read. It also names in
+   plain words each entry of `rules` outside the known rules (a deployment, code scanning, a
+   required workflow, signatures, linear history) and, when the tip check fails, that the branch is
+   behind its base, saying the lane can't see whether those hold: where Hayden's login bypasses a
+   rule, even a plain merge may pass it unseen. After his yes, run the read and the tip check again
+   just before the merge command, and stop with a new ask if either changed. The merge runs
+   `gh pr merge <n> --merge --match-head-commit <sha>` with it, so GitHub refuses if the branch
+   has moved since Hayden's ok.
 
    **`--admin`, only after that refusal.** When the merge exits 1 with "the base branch policy
-   prohibits the merge", main has a rule Hayden's login may bypass (a review rule, say). Read
-   the checks again. Only when the read meets every condition above, `<sha>` holds the base's tip
-   (a bare `git fetch origin`, then `git merge-base --is-ancestor origin/<base> <sha>`: `--admin`
-   also skips a rule that the branch be up to date), `queue` is `false`, and
-   each entry of `rules` is one `--admin` may pass (`PULL_REQUEST`,
-   `REQUIRED_REVIEW_THREAD_RESOLUTION` and `COPILOT_CODE_REVIEW`, which are reviews;
-   `REQUIRED_STATUS_CHECKS`, which the read just showed green; `CREATION`, `DELETION` and
-   `NON_FAST_FORWARD`, which no PR merge meets), send a new merge ask that names `--admin` and
-   quotes the read. Any other entry (code scanning, deployments, workflows, signatures, a
-   `classic ...` gate) is a gate `--admin` would skip unseen: no `--admin`, tell Hayden which. On
-   his yes, run
-   `gh pr merge <n> --merge --admin --match-head-commit <sha>`. Never `--admin` past a red,
-   pending or missing check (Hayden's rule): where his login can bypass a check, `--admin`
-   merges past it, red or never run. Never `--admin` with a merge queue, which it skips. Any
-   other refusal is a new ask, with no `--admin`.
+   prohibits the merge", main has a rule Hayden's login may bypass (a review rule, say). Run the
+   read and the tip check again. Only when the read allows a merge, the tip check passes (`--admin`
+   also skips a rule that the branch be up to date), `queue` is `false` and every entry of `rules`
+   is a known rule, send a new merge ask that names `--admin` and quotes the read. Any other entry
+   is a gate `--admin` would skip unseen: no `--admin`, tell Hayden which. On his yes, run the read
+   and the tip check once more, and only when neither changed run
+   `gh pr merge <n> --merge --admin --match-head-commit <sha>`. Never `--admin` past a red, pending or missing check (Hayden's
+   rule): where his login can bypass a check, `--admin` merges past it, red or never run. Never
+   `--admin` with a merge queue, which it skips. Any other refusal is a new ask, with no `--admin`.
 
    A lane that is pushed, handed off and only waits its merge turn sends the lead `park me`. The
    lead runs `lane park <id>` on that without asking Hayden, since `lane open <id>` undoes it:
@@ -570,7 +574,8 @@ inherits the lead from it.
     merge the lead runs is the lead's ask, in its window, quoting the read, with `<sha>` the PR's
     full head as `gh pr view <n> --json headRefOid` gives it when the lead asks (never the lead's
     own `git rev-parse HEAD`, nor the ready report's reviewed commit, which a carry or a merge of
-    main may have passed). Never one
+    main may have passed). That ask also names the ready report's reviewed commit and
+    `git diff --stat <reviewed>..<sha>`, so Hayden sees any change no review saw. Never one
     named `ship`: Claude Code's built-in /ship pushes without an ask, and a repo skill of that name
     hides one or the other, so tell Hayden instead of running it.
 11. **A relayed "Hayden said".** Before acting on a lane's message that Hayden said or approved

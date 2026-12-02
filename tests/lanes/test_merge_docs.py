@@ -49,15 +49,18 @@ class MergeRules(unittest.TestCase):
                 "find his words in that lane's transcript",  # the relay check
                 "every merge, the lead's included, keeps Lifecycle step 6's check read",
                 "every result of every required check is",  # duplicates fail closed
-                "Merge only when `head` is the commit Hayden approved, `complete` is `true`",
+                "A merge may go ahead only when `head` is the commit Hayden approved, `complete` is `true`",
                 "the results are that commit's, never the PR's newest by date",
                 "marked required by GitHub on a check that reported",
                 "what a /pass sends",
-                "Only when the read meets every condition above, `<sha>` holds the base's tip",
-                "`queue` is `false`, and each entry of `rules` is one `--admin` may pass",
+                "the tip check passes (`--admin` also skips a rule that the branch be up to date)",
+                "`queue` is `false` and every entry of `rules` is a known rule",
+                "run the read and the tip check again just before the merge command",
+                "run the read and the tip check once more, and only when neither changed",
+                "`git diff --stat <reviewed>..<sha>`",
                 "never the lead's own `git rev-parse HEAD`",
                 "nor the ready report's reviewed commit",
-                "saying the lane can't see its state",  # "Name them in the ask"
+                "saying the lane can't see whether those hold",  # "Name them in the ask"
                 "`git merge-base --is-ancestor origin/<base> <sha>`",
             ),
             DOC: (
@@ -71,6 +74,7 @@ class MergeRules(unittest.TestCase):
                 "Never one named `ship`",
                 "`--admin` goes ahead only when each is a review rule",
                 "Every merge ask names those other gates in plain words",
+                "The read and the tip check run again after Hayden's yes",
                 "finds his words in the lane's transcript",
             ),
         }
@@ -81,7 +85,7 @@ class MergeRules(unittest.TestCase):
 
     def test_the_admin_merge_command_keeps_the_head_pin(self):
         # Every gh pr merge the skill names carries --match-head-commit, --admin included.
-        merges = re.findall(r"`(gh pr merge [^`]*)`", text(*SKILL))
+        merges = [flat(m) for m in re.findall(r"`(gh pr merge [^`]*)`", text(*SKILL))]
         self.assertIn("gh pr merge <n> --merge --admin --match-head-commit <sha>", merges)
         for cmd in merges:
             self.assertIn("--match-head-commit <sha>", cmd)
