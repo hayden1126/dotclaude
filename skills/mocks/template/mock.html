@@ -60,6 +60,7 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .m-where button { font: inherit; border: 1px solid var(--line); background: none; color: var(--ink); padding: 1px 8px; border-radius: 99px; cursor: pointer; }
 .m-where button[aria-pressed="true"] { background: var(--chip); font-weight: 600; }
 .m-copy { font: inherit; font-size: 12px; font-weight: 600; border: 0; background: var(--mark); color: var(--mark-ink); padding: 5px 12px; border-radius: 7px; cursor: pointer; }
+.m-reset { font: inherit; font-size: 12px; font-weight: 600; border: 1px solid var(--line); background: none; color: var(--ink); padding: 4px 11px; border-radius: 7px; cursor: pointer; margin-left: 6px; }
 .m-copied { margin-left: 8px; color: var(--muted); font-size: 12px; }
 .m-choices textarea { display: block; width: 100%; margin-top: 8px; resize: vertical; font: 12px/1.4 ui-monospace, monospace; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; }
 #questions { display: contents; }
@@ -100,8 +101,8 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
     <div id="questions"></div>
     <div class="m-box m-choices" id="choices" hidden>
       <h2>Your choices</h2>
-      <p>Every answer above as plain text, to paste into a message.</p>
-      <button type="button" class="m-copy" id="copy">Copy choices</button><span class="m-copied" id="copied" role="status"></span>
+      <p>Every answer above as plain text, to paste into a message.<span id="kept" hidden> Your picks stay in this browser.</span></p>
+      <button type="button" class="m-copy" id="copy">Copy choices</button><button type="button" class="m-reset" id="reset">Reset choices</button><span class="m-copied" id="copied" role="status"></span>
       <textarea id="copy-text" readonly hidden aria-label="Your choices as text"></textarea>
     </div>
     <div class="m-box"><h2>About this mock</h2><p id="about"></p></div>
@@ -109,6 +110,9 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 </div>
 <script>
 /* ==== MOCK CONFIG: edit this block and the <title>, which the top row shows. ==== */
+// MOCK_ID: a name no other mock uses, kept across versions; start it with the project's name, since every
+// local mock shares one browser storage. A viewer's picks are saved there under it, so a reload or a new
+// version opens on them.
 // FRAMES: the Size buttons. MODES: the Mode buttons; one entry hides the group. SCREENS (optional): the
 // Screen buttons; one entry or none hides the group. CONTROLS: extra button groups beside Size and Mode;
 // `corner: true` draws a group in the render's corner, beside the zoom, instead. QUESTIONS: one box each
@@ -119,6 +123,7 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 // (a MODES entry), state.screen (a SCREENS entry), state.zoom, one state[label] per CONTROLS group, and
 // state.answers[i], the option picked for QUESTIONS[i]. Its media queries see the frame's width, not the
 // window's.
+const MOCK_ID = "orders-page-mock";
 const FRAMES = [
   { label: "Laptop", width: 1440, height: 900 },
   { label: "iPad", width: 1024, height: 768 },
@@ -139,7 +144,7 @@ const QUESTIONS = [
   { title: "What should an empty list say?", detail: "A new shop sees this page before its first sale. It could point to the import step or stay blank." },
   { title: "Who can refund from this page?", detail: "A refund button in the row is one click away for everyone who can open the page. It may belong one level down." },
 ];
-const ABOUT = "A stand-in shop admin with made-up data. Switch the screen, size and mode in the top row, and the zoom and density in the render's corner. Try each question's options: some jump to the screen they change. Nothing here is saved.";
+const ABOUT = "A stand-in shop admin with made-up data. Switch the screen, size and mode in the top row, and the zoom and density in the render's corner. Try each question's options: some jump to the screen they change.";
 
 function render(state) {
   const dark = state.mode === "Dark", compact = state.Density === "Compact";
@@ -231,6 +236,9 @@ const RESERVED = ["frame", "mode", "zoom", "screen", "answers"];
 // script throws them at its end, so a check sees a script error on a page it can measure.
 function configProblems() {
   const problems = [];
+  if (typeof MOCK_ID !== "string" || !MOCK_ID.trim()) {
+    problems.push("MOCK_ID must be a name no other mock uses, starting with the project's name; picks are not saved without it");
+  }
   const screenList = typeof SCREENS === "undefined" ? [] : SCREENS;
   if (!Array.isArray(screenList) || !screenList.every((s) => typeof s === "string" && s)) {
     problems.push("SCREENS must be a list of names");
@@ -242,6 +250,13 @@ function configProblems() {
     else if (!Array.isArray(c.options) || !c.options.length || !c.options.every((o) => typeof o === "string" || Number.isFinite(o))) {
       problems.push(`${name} needs options, a list of names or numbers`);
     } else if (c.corner !== undefined && typeof c.corner !== "boolean") problems.push(`${name}: corner must be true or false`);
+  });
+  // A pick is saved under its question's title, and only a question with options saves one.
+  const titles = QUESTIONS.map((q) => (q.options && typeof q.title === "string" && q.title ? q.title : null));
+  QUESTIONS.forEach((q, i) => {
+    if (!q.options) return;
+    if (titles[i] === null) problems.push(`QUESTIONS[${i}] needs a title`);
+    else if (titles.indexOf(q.title) !== i) problems.push(`QUESTIONS[${i}] ("${q.title}") has the title of QUESTIONS[${titles.indexOf(q.title)}]; their saved picks would mix`);
   });
   QUESTIONS.forEach((q, i) => {
     if (q.screens === undefined) return;
@@ -259,7 +274,54 @@ const shellControls = CONTROLS.filter((c) => typeof c?.label === "string" && c.l
   && Array.isArray(c.options) && c.options.length);
 const shellWhere = (q) => (Array.isArray(q.screens) ? q.screens.filter((s) => shellScreens.includes(s)) : []);
 
-const state = { frame: FRAMES[0], mode: MODES[0], screen: shellScreens[0], zoom: "Fit", answers: QUESTIONS.map((q) => q.options?.[0]) };
+// The viewer's picks, kept in their browser under MOCK_ID: { question title: option } for each question
+// they clicked, never an untouched default, so a new version that reorders options opens on its own first
+// option. A pick comes back only while its title and option both still exist. Storage that is missing or
+// throws (a blocked page, a full quota) only means picks are not kept.
+const PICKS_KEY = typeof MOCK_ID === "string" && MOCK_ID.trim() ? `mocks:picks:${MOCK_ID}` : null;
+
+// The stored picks as an object with no prototype, so a title such as "__proto__" stays a plain key. A
+// stored value that isn't an object of picks, such as one another page wrote under this key, reads as
+// none. Throws when storage does.
+function readPicks() {
+  const picks = Object.create(null);
+  const raw = localStorage.getItem(PICKS_KEY);
+  try {
+    const saved = JSON.parse(raw ?? "{}");
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) Object.assign(picks, saved);
+  } catch {}
+  return picks;
+}
+
+let storageWorks = false, picked = Object.create(null);
+if (PICKS_KEY) {
+  try {
+    picked = readPicks();
+    storageWorks = true;
+  } catch {}
+}
+
+// Re-read before each write and change only this question's entry, so a second tab, or another version
+// of the mock open beside this one, keeps the picks it saved. A write that fails (a full quota) takes back
+// the panel's "picks stay" line.
+function savePick(title, option) {
+  if (!PICKS_KEY) return;
+  try {
+    const picks = readPicks();
+    picks[title] = option;
+    localStorage.setItem(PICKS_KEY, JSON.stringify(picks));
+  } catch {
+    storageWorks = false;
+    document.getElementById("kept").hidden = true;
+  }
+}
+
+function savedAnswer(q) {
+  const option = Object.hasOwn(picked, q.title) ? picked[q.title] : undefined;
+  return q.options?.includes(option) ? option : q.options?.[0];
+}
+
+const state = { frame: FRAMES[0], mode: MODES[0], screen: shellScreens[0], zoom: "Fit", answers: QUESTIONS.map(savedAnswer) };
 for (const c of shellControls) state[c.label] = c.options[0];
 
 const topRow = document.querySelector(".m-top"), main = document.querySelector(".m-main");
@@ -376,6 +438,14 @@ function copyChoices() {
   }, fallback);
 }
 
+// Every question back on its first option, and nothing kept.
+function resetChoices() {
+  if (PICKS_KEY) try { localStorage.removeItem(PICKS_KEY); } catch {}
+  state.answers = QUESTIONS.map((q) => q.options?.[0]);
+  update();
+  document.getElementById("copied").textContent = "Cleared.";
+}
+
 function buildPanel() {
   const holder = document.getElementById("questions");
   QUESTIONS.forEach((q, i) => {
@@ -396,6 +466,7 @@ function buildPanel() {
     }
     if (q.options) {
       box.append(segment(q.options, () => state.answers[i], (option) => {
+        savePick(q.title, option);
         if (state.answers[i] === option) return;
         state.answers[i] = option;
         if (shows.length && !shows.includes(state.screen)) state.screen = shows[0];
@@ -405,6 +476,8 @@ function buildPanel() {
   });
   document.getElementById("choices").hidden = !QUESTIONS.some((q) => q.options);
   document.getElementById("copy").addEventListener("click", copyChoices);
+  document.getElementById("reset").addEventListener("click", resetChoices);
+  document.getElementById("kept").hidden = !storageWorks;
   document.getElementById("about").innerHTML = ABOUT;
 }
 

@@ -2,7 +2,9 @@
 
 Drives the template through layout_check's Browser and Page: screens and the jumps
 questions make, Shows on, the corner controls, drag to pan, Copy choices, the kept
-scroll position and the named config errors. Browser cases skip with the reason
+scroll position, picks saved across a reload and a new version, Reset, and the named
+config errors. Every tab starts on empty storage except one opened with keep_storage,
+which stands for the same viewer coming back. Browser cases skip with the reason
 printed to stderr when no chrome-headless-shell is found.
 """
 import importlib.util
@@ -36,6 +38,14 @@ DENSITY_ENTRY = '{ label: "Density", options: ["Comfortable", "Compact"], corner
 STATUS_QUESTION = "How should an order's status read?"
 SUMMARY_QUESTION = "Is the summary strip worth its height?"
 LAST_ORDER_QUESTION = "Should a customer's last order show in the list?"
+ID_LINE = 'const MOCK_ID = "orders-page-mock";'
+DETAIL_ONLY_A = "Which order should the list open with?"
+DETAIL_ONLY_B = "Should a phone lose the customer's name?"
+PICKS_KEY = "mocks:picks:orders-page-mock"
+LEAVE_IT_OUT = '["Show it", "Leave it out"]'
+FULL_STORAGE = 'Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };\n'
+THROWING_STORAGE = ('Object.defineProperty(window, "localStorage", '
+                    '{ get() { throw new DOMException("denied", "SecurityError"); } });\n')
 
 # Clicks the button labelled `text` among `selector`, then waits for the render to
 # load when the click changed it, and for two painted frames either way.
@@ -72,6 +82,10 @@ def where(n: int) -> str:
     return f"#questions > .m-box:nth-child({n}) .m-where button"
 
 
+def tab_has(tab, selector: str) -> bool:
+    return tab.evaluate(f'!!document.getElementById("app").contentDocument.querySelector({selector!r})')
+
+
 def apply_edits(source: str, edits) -> str:
     for old, new in edits:
         count = source.count(old)
@@ -84,7 +98,8 @@ def apply_edits(source: str, edits) -> str:
 class StaticFiles(unittest.TestCase):
     def test_every_edit_string_matches_the_template_once(self):
         source = TEMPLATE.read_text(encoding="utf-8")
-        for target in (MAIN_OPEN, SCREENS_LINE, CUSTOMERS_SCREENS, ORDERS_SCREENS, DENSITY_ENTRY):
+        for target in (MAIN_OPEN, SCREENS_LINE, CUSTOMERS_SCREENS, ORDERS_SCREENS, DENSITY_ENTRY, ID_LINE,
+                       f'"{STATUS_QUESTION}"', f'"{SUMMARY_QUESTION}"', LEAVE_IT_OUT, f'"{DETAIL_ONLY_A}"'):
             with self.subTest(target):
                 self.assertEqual(source.count(target), 1)
 
@@ -103,13 +118,24 @@ class Template(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory(prefix="mock-template-test-")
         self.addCleanup(self.dir.cleanup)
 
-    def open(self, edits=(), size=SIZE) -> layout_check.Page:
-        path = pathlib.Path(self.dir.name, f"page-{len(list(pathlib.Path(self.dir.name).iterdir()))}.html")
+    def write(self, edits=(), path=None) -> pathlib.Path:
+        """The template with edits, as a new page or over `path`, as a new version of it."""
+        path = path or pathlib.Path(self.dir.name, f"page-{len(list(pathlib.Path(self.dir.name).iterdir()))}.html")
         path.write_text(apply_edits(TEMPLATE.read_text(encoding="utf-8"), edits), encoding="utf-8")
-        tab = layout_check.Page(self.browser)
+        return path
+
+    def open_path(self, path, size=SIZE, keep_storage=False) -> layout_check.Page:
+        tab = layout_check.Page(self.browser, keep_storage=keep_storage)
         self.addCleanup(tab.close)
         self.assertTrue(tab.open(path.as_uri(), *size), "the page never settled")
         return tab
+
+    def open(self, edits=(), size=SIZE) -> layout_check.Page:
+        return self.open_path(self.write(edits), size)
+
+    def come_back(self, path) -> layout_check.Page:
+        """The same viewer opening the page again: storage kept."""
+        return self.open_path(path, keep_storage=True)
 
     def click(self, tab, selector: str, text: str):
         tab.evaluate(f"{CLICK_JS}({selector!r}, {text!r})")
@@ -455,8 +481,109 @@ class Template(unittest.TestCase):
         after = tab.evaluate(SCROLLS_JS)
         self.assertEqual((after["frameLeft"], after["frameTop"]), (before["frameLeft"], before["frameTop"]))
 
+    def has_pills(self, tab) -> bool:
+        return tab.evaluate('!!document.getElementById("app").contentDocument.querySelector(".pill")')
+
+    def picks(self, tab) -> list:
+        return [self.pressed(tab, question(n)) for n in (1, 2, 3)]
+
+    def test_a_pick_survives_a_reload(self):
+        path = self.write()
+        tab = self.open_path(path)
+        self.assertTrue(tab.evaluate('!document.getElementById("kept").hidden'), "says picks are kept")
+        self.click(tab, question(1), "Plain text")
+        self.click(tab, question(2), "Drop it")
+        again = self.come_back(path)
+        self.assertEqual(self.picks(again), [["Plain text"], ["Drop it"], ["Show it"]])
+        self.assertFalse(self.has_pills(again), "the render shows the kept pick")
+        self.assertEqual(self.errors(again), [])
+
+    def test_a_pick_survives_a_new_version_of_the_render(self):
+        path = self.write()
+        self.click(self.open_path(path), question(1), "Plain text")
+        self.write([(MAIN_OPEN, MAIN_OPEN + '<p id="v2">Version 2</p>')], path)
+        again = self.come_back(path)
+        self.assertTrue(tab_has(again, "#v2"), "the new version loaded")
+        self.assertEqual(self.pressed(again, question(1)), ["Plain text"])
+        self.assertFalse(self.has_pills(again))
+
+    def test_a_reworded_question_or_a_gone_option_starts_on_its_first_option(self):
+        path = self.write()
+        tab = self.open_path(path)
+        self.click(tab, question(1), "Plain text")
+        self.click(tab, question(2), "Drop it")
+        self.click(tab, question(3), "Leave it out")
+        self.write([(f'"{STATUS_QUESTION}"', '"How should a status read?"'),
+                    (LEAVE_IT_OUT, '["Show it", "Hide it"]')], path)
+        again = self.come_back(path)
+        self.assertEqual(self.picks(again), [["Pill"], ["Drop it"], ["Show it"]])
+        self.assertTrue(self.has_pills(again))
+        self.assertEqual(self.errors(again), [])
+
+    def test_reset_clears_the_picks(self):
+        path = self.write()
+        tab = self.open_path(path)
+        self.click(tab, question(1), "Plain text")
+        self.click(tab, question(3), "Leave it out")
+        self.click(tab, "#choices button", "Reset choices")
+        self.assertEqual(self.picks(tab), [["Pill"], ["Keep it"], ["Show it"]])
+        self.click(tab, "#c-screen button", "Orders")   # the last pick jumped to Customers
+        self.assertTrue(self.has_pills(tab))
+        self.assertEqual(tab.evaluate(f"localStorage.getItem({PICKS_KEY!r})"), None)
+        self.assertEqual(tab.evaluate('document.getElementById("copied").textContent'), "Cleared.")
+        self.assertEqual(self.picks(self.come_back(path)), [["Pill"], ["Keep it"], ["Show it"]])
+
+    def test_two_mocks_keep_their_own_picks(self):
+        first = self.write()
+        self.click(self.open_path(first), question(1), "Plain text")
+        # Every file:// page shares one storage, so only the id keeps two mocks apart.
+        same_id = self.write()
+        self.assertEqual(self.pressed(self.come_back(same_id), question(1)), ["Plain text"])
+        other = self.write([(ID_LINE, 'const MOCK_ID = "another-mock";')])
+        self.assertEqual(self.pressed(self.come_back(other), question(1)), ["Pill"])
+        self.assertEqual(self.pressed(self.come_back(first), question(1)), ["Plain text"])
+
+    def test_two_tabs_keep_each_other_s_picks(self):
+        # Also two versions of one mock open side by side: they share the id.
+        path = self.write()
+        first, second = self.open_path(path), self.come_back(path)
+        self.click(first, question(1), "Plain text")
+        self.click(second, question(2), "Drop it")
+        self.assertEqual(self.picks(self.come_back(path)), [["Plain text"], ["Drop it"], ["Show it"]])
+
+    def test_storage_that_throws_only_loses_the_picks(self):
+        tab = self.open([(SCREENS_LINE, SCREENS_LINE + THROWING_STORAGE)])
+        self.assertTrue(tab.evaluate('document.getElementById("kept").hidden'), "never claims picks are kept")
+        self.click(tab, question(1), "Plain text")
+        self.assertFalse(self.has_pills(tab))
+        self.click(tab, "#choices button", "Reset choices")
+        self.assertEqual(self.pressed(tab, question(1)), ["Pill"])
+        self.assertEqual(self.errors(tab), [])
+
+    def test_storage_that_reads_but_cannot_write_takes_back_its_claim(self):
+        path = self.write([(SCREENS_LINE, SCREENS_LINE + FULL_STORAGE)])
+        tab = self.open_path(path)
+        self.assertTrue(tab.evaluate('!document.getElementById("kept").hidden'), "reads work, so it starts shown")
+        self.click(tab, question(1), "Plain text")
+        self.assertTrue(tab.evaluate('document.getElementById("kept").hidden'), "the failed save takes it back")
+        self.assertFalse(self.has_pills(tab))
+        self.assertEqual(self.errors(tab), [])
+
+    def test_the_check_s_tabs_open_on_the_defaults(self):
+        path = self.write()
+        tab = self.open_path(path)
+        self.click(tab, question(1), "Plain text")
+        self.assertTrue(tab.open(path.as_uri(), *SIZE))
+        self.assertEqual(self.pressed(tab, question(1)), ["Pill"])
+
     def test_config_mistakes_are_named(self):
         cases = {
+            "no MOCK_ID": ([(ID_LINE, "")], "MOCK_ID must be a name"),
+            "blank MOCK_ID": ([(ID_LINE, 'const MOCK_ID = " ";')], "MOCK_ID must be a name"),
+            "a question with options and no title": ([(f'{{ title: "{SUMMARY_QUESTION}", ', "{ ")],
+                                                     "QUESTIONS[1] needs a title"),
+            "two questions, one title": ([(f'"{SUMMARY_QUESTION}"', f'"{STATUS_QUESTION}"')],
+                                         f'QUESTIONS[1] ("{STATUS_QUESTION}") has the title of QUESTIONS[0]'),
             "screens typo": ([(CUSTOMERS_SCREENS, 'screens: ["Customer"] }')],
                              f'QUESTIONS[2] ("{LAST_ORDER_QUESTION}"): screens names "Customer"'),
             "screens without SCREENS": ([(SCREENS_LINE, "")],
@@ -475,6 +602,10 @@ class Template(unittest.TestCase):
                 self.assertTrue(any(needle in e for e in errors), errors)
                 self.assertTrue(tab.evaluate('!!document.querySelector("#c-frame button")'),
                                 "the page still builds, so the check can measure it")
+
+    def test_questions_without_options_may_share_a_title(self):
+        tab = self.open([(f'"{DETAIL_ONLY_A}"', f'"{DETAIL_ONLY_B}"')])
+        self.assertEqual(self.errors(tab), [])
 
     def test_a_config_may_use_plain_names_the_shell_avoids(self):
         names = ("const screens = {}, controls = [], where = 0, groups = 0, pan = 0, corner = 0, problems = 0,"
