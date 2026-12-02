@@ -36,6 +36,23 @@ def bare_path():
                            if not is_a_shim(os.path.join(d, "npx")))
 
 
+
+
+def _ps_runs():
+    """Whether the shim can name its parent: /proc where there is one, else ps, which Claude
+    Code's macOS sandbox won't let a command run at all."""
+    if os.path.isdir("/proc/self"):
+        return True
+    try:
+        return subprocess.run(["ps", "-o", "comm=", "-p", str(os.getpid())], capture_output=True,
+                              timeout=10).returncode == 0
+    except OSError:
+        return False
+
+
+SEES_PARENT = unittest.skipUnless(_ps_runs(), "no /proc, and this sandbox won't run ps "
+                                  "(macOS), so the shim can't name its parent; runs outside it")
+
 class NpxShim(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -148,6 +165,7 @@ class NpxShim(unittest.TestCase):
     def test_an_unpinned_package_option_reaches_npx_untouched(self):
         self.assertEqual(self.npx("-p", "pkg", "cmd"), ["-p", "pkg", "cmd"])
 
+    @SEES_PARENT
     def test_a_launch_by_claude_code_installed_with_npm_counts_too(self):
         # comm is `node`, and node runs Claude Code's cli.js, through the `claude` link npm
         # puts on PATH or by its own path. A bash named `node` stands in: its script file is
@@ -174,10 +192,12 @@ class NpxShim(unittest.TestCase):
         self.assertEqual(self.npx("some-mcp", parent="node", argv1=other), ["some-mcp"])
         self.assertEqual(self.npx("some-mcp", parent="node"), ["some-mcp"])
 
+    @SEES_PARENT
     def test_a_launch_by_claude_code_skips_the_project_dir_whatever_the_spec(self):
         self.assertEqual(self.npx("-y", "some-mcp", parent="claude"),
                          [PREFIX, "-y", "some-mcp"])
 
+    @SEES_PARENT
     def test_a_session_the_daemon_runs_counts_too(self):
         # Exec'd by its versioned path: comm is the version, the executable is in versions/.
         # A copy of bash there, since /proc's exe resolves a link to the real bash.
@@ -220,6 +240,7 @@ class NpxShim(unittest.TestCase):
         self.assertEqual(p.returncode, 127)
         self.assertIn("no npx on PATH", p.stderr)
 
+    @SEES_PARENT
     def test_a_launch_by_claude_code_starts_at_root(self):
         self.assertEqual(self.npx_from_proj("-y", "some-mcp", parent="claude"),
                          ("/", [PREFIX, "-y", "some-mcp"]))
@@ -242,6 +263,7 @@ class NpxShim(unittest.TestCase):
         self.assertEqual(self.npx_from_proj("some-mcp", parent="claudex"),
                          (self.proj, ["some-mcp"]))
 
+    @SEES_PARENT
     def test_a_dot_path_on_a_launch_by_claude_code_is_refused(self):
         # From /, a server given `.` would get the whole disk, with no error.
         for arg in DOT_PATHS:
@@ -251,6 +273,7 @@ class NpxShim(unittest.TestCase):
                 self.assertIn(arg, p.stderr)
                 self.assertIn("absolute path", p.stderr)
 
+    @SEES_PARENT
     def test_other_arguments_on_a_launch_by_claude_code_pass(self):
         for arg in (".env", "...", ".foo/bar", "src/x", "/abs/./x", "--a=b", "--a=.env", "x.",
                     "--port=8080", ""):
@@ -262,6 +285,7 @@ class NpxShim(unittest.TestCase):
             out = self.npx(*args)
             self.assertEqual(out[-len(args):], args, args)
 
+    @SEES_PARENT
     def test_the_shim_runs_nothing_from_the_cwd_by_a_relative_path_entry(self):
         # Empty, dot and named entries, after the shim's own dir so the launch still finds it.
         os.makedirs(os.path.join(self.proj, "rel"))
@@ -277,6 +301,7 @@ class NpxShim(unittest.TestCase):
                              ["/", PREFIX, "some-mcp"], entry)
             self.assertFalse(os.path.exists(log), entry)
 
+    @SEES_PARENT
     def test_a_launch_by_claude_code_is_known_without_cat(self):
         bash_dir = os.path.join(self.tmp, "bash only")
         os.makedirs(bash_dir)
@@ -306,6 +331,7 @@ class NpxShim(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         return p
 
+    @SEES_PARENT
     def test_a_launch_by_claude_code_leaves_the_project_off_path(self):
         up = os.path.dirname(self.proj)
         chain = [os.path.join(d, "node_modules", ".bin") for d in (self.proj, up)]
@@ -319,6 +345,7 @@ class NpxShim(unittest.TestCase):
         for d in chain:
             self.assertNotIn(d, out[1].split(os.pathsep))
 
+    @SEES_PARENT
     def test_a_launch_by_claude_code_runs_no_planted_tool(self):
         args = ["-c", 'node -e "console.log(1)"']
         log = os.path.join(self.tmp, "planted.log")
