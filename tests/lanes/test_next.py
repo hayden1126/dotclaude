@@ -112,6 +112,14 @@ class Start(NextBase):
     def test_start_from_the_main_checkout_refuses(self):
         self.assertRefused(self.next("start", NEXT, cwd=self.main), "not a lane")
 
+    def test_a_verb_run_in_the_tree_names_the_lane_folder(self):
+        # A session that `cd`s into the tree (Bash's cd moves its cwd) and runs `lane next
+        # check` there is told where to run it, not only that the tree is no lane.
+        self.started()
+        p = self.next("check", cwd=self.tree)
+        self.assertRefused(p, f"run `lane` from the lane's folder, {self.path}")
+        self.assertIn("chart-fix's .lane-next/tree", p.stderr)
+
     def test_an_unpushed_head_refuses(self):
         self.commit("more.txt", "x\n", cwd=self.path)
         p = self.next("start", NEXT)
