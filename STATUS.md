@@ -490,9 +490,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     endpoints (`repos/<o>/<r>/pulls/<n>/merge`, `repos/<o>/<r>/merges`); a GraphQL merge needs the
     `mutation` keyword, which `gh api graphql *mutation*` already asks on. Fix to design: narrow
     it to the REST paths, checking quote-split spellings ([[permission-glob-spelling-traps]])
-    and that every REST merge spelling still asks, since this ask guards the route to main. Not
-    picked yet. Meanwhile `gh pr view --json mergeable,mergeStateStatus` reads the same state
-    without asking.
+    and that every REST merge spelling still asks, since this ask guards the route to main.
+    Recurs: another repo's lead watching its merge queue hit it three times in four minutes
+    (16:23-16:27Z). **Picked (Hayden, 2026-12-02): move it into the gh hook.** A PC lane opens
+    after mac-tests merges (it changes `hooks/gh_publish_check.py` too): the gh publish check
+    asks on REST merge endpoints (`.../pulls/<n>/merge`, `.../merges`) in every spelling,
+    GraphQL keeps asking only on mutations, and the `Bash(gh api *merge*)` rule drops. Merge
+    order: right after mac-tests. Meanwhile `gh pr view --json mergeable,mergeStateStatus`
+    reads merge state without asking; a merge-queue read still asks.
   - **A tab stays green while an approved command runs** (Hayden, 2026-12-02, another repo's tab;
     the lead read ring.log and the transcript): a Bash loop of about 100 `gh api` calls started
     16:13:38Z, its permission dialog fired (`permission rang` 16:13:44Z), it was approved, and
