@@ -1213,7 +1213,8 @@ path that differs from a tracked one only in case counts as tracked, so a PR tha
 case alone passes. In a repo that installs from its checkout, it also compares the dirs the
 merge first puts tracked files in, so their untracked files refuse before the checkout moves
 rather than after, and a dir setup.sh links that the merge stops tracking (a skill it removes)
-refuses while untracked files (a `scripts/__pycache__`) would keep it on disk to be linked.
+refuses while untracked files or dirs (a `scripts/__pycache__`, even an empty one) would keep
+it on disk to be linked.
 
 It then moves the files from that commit to the merge, reading objects from the store only,
 through an index of its own built from that commit (the checkout's index sits in the shared dir,

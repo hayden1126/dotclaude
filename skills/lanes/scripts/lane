@@ -8276,6 +8276,16 @@ def untracked_below(top: str, rel: str, have, dirs: bool = False) -> list[str]:
     return [rel] if found is None else [x for x in found if x not in known]
 
 
+def left_behind(top: str, have: dict, after_dirs: set[str], linked) -> list[str]:
+    """What keeps a dir setup.sh links (linked) on disk after the merge stops tracking it: the
+    untracked files and dirs below it, since read-tree removes only the tracked ones and its
+    rmdir then fails. A dir the merge keeps under another case of its name, which is the same
+    dir on a case-insensitive filesystem (same_dir), isn't stopped."""
+    gone = [d for d in tree_dirs(have) - after_dirs if linked(d) and not any(
+        a.casefold() == d.casefold() and same_dir(top, a, d) for a in after_dirs)]
+    return sorted({x for d in gone for x in untracked_below(top, d, have, dirs=True)})
+
+
 def same_dir(top: str, a: str, b: str) -> bool:
     """a and b, paths in the checkout at top, are one dir on disk (a case-insensitive
     filesystem's two spellings)."""
@@ -8640,11 +8650,7 @@ def cmd_sync_main(args) -> None:
             after_dirs = tree_dirs(after)
             # A linked dir the merge stops tracking (a skill it removes) stays while anything
             # untracked is left in it (a scripts/__pycache__), and setup.sh would link it still.
-            gone = [d for d in tree_dirs(have) - after_dirs if linked(d) and not any(
-                a.casefold() == d.casefold() and same_dir(repo.toplevel, a, d)
-                for a in after_dirs)]  # a case-only rename keeps the one dir: not gone
-            if left := sorted({x for d in gone
-                               for x in untracked_below(repo.toplevel, d, have, dirs=True)}):
+            if left := left_behind(repo.toplevel, have, after_dirs, linked):
                 raise LaneError(f"{label} removes every tracked file of dirs that setup.sh "
                                 f"links, but untracked files would keep them, and setup.sh would "
                                 f"still link them:{named_paths(left)}\nNothing was written: "

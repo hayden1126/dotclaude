@@ -777,21 +777,36 @@ class SyncMain(LanesRepo):
         self.assertNotIn("meanwhile", p.stderr)
         self.assertEqual(self.git("rev-parse", "lead").strip(), before)
 
-    def test_a_case_only_skill_rename_keeps_its_dir_on_a_case_insensitive_disk(self):
+    def test_a_case_only_skill_rename_refuses_where_the_two_spellings_are_two_dirs(self):
+        # A case-sensitive disk (Linux; same_dir pinned so the Mac runs it too): the leftover
+        # keeps skills/Foo, which setup.sh would still link.
         self.tracked_hooks(("skills/Foo/scripts/t.py", "skills/u/SKILL.md"))
         self.installs()
         self.write(os.path.join(self.main, "skills", "Foo", "scripts", "__pycache__", "t.pyc"),
                    "x")
         proven = self.land({"skills/foo/scripts/t.py": REAL}, n=8, remove=("skills/Foo",))
         self.merged(proven)
-        # On Linux the two spellings are two dirs: the leftover keeps skills/Foo, and it refuses.
-        p = self.sync("8")
-        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-        self.assertIn("skills/Foo/scripts/__pycache__/t.pyc", p.stderr)
-        # Where they are one dir, nothing is left behind to link.
-        rc, out, err = self.sync_in("8", patches=lambda m: [mock.patch.object(
-            m, "same_dir", lambda top, a, b: a.casefold() == b.casefold())])
-        self.assertNotIn("would still link", err)
+        before = self.git("rev-parse", "lead").strip()
+        rc, out, err = self.sync_in("8", patches=lambda m: [
+            mock.patch.object(m, "same_dir", lambda top, a, b: False)])
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("skills/Foo/scripts/__pycache__/t.pyc", err)
+        self.assertIn("would still link", err)
+        self.assertEqual(self.git("rev-parse", "lead").strip(), before)
+
+    def test_left_behind_keeps_a_dir_renamed_by_case_on_one_disk_dir(self):
+        mod = load_lane_script()
+        top = os.path.join(self.tmp, "ci")
+        self.write(os.path.join(top, "skills", "Foo", "scripts", "__pycache__", "t.pyc"), "x")
+        have = {"skills/Foo/scripts/t.py": ("100644", "0" * 40)}
+        after = {"skills", "skills/foo", "skills/foo/scripts"}
+        linked = lambda rel: rel.count("/") == 1  # skills/*
+        with mock.patch.object(mod, "same_dir", lambda t, a, b: a.casefold() == b.casefold()):
+            self.assertEqual(mod.left_behind(top, have, after, linked), [])
+        with mock.patch.object(mod, "same_dir", lambda t, a, b: False):
+            self.assertEqual(mod.left_behind(top, have, after, linked),
+                             ["skills/Foo/scripts/__pycache__",
+                              "skills/Foo/scripts/__pycache__/t.pyc"])
 
     def test_a_big_tracked_dir_the_merge_turns_into_a_file_passes_the_walk_cap(self):
         self.tracked_hooks(("d/x", "d/y", "d/z/w"))
