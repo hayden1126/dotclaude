@@ -1250,9 +1250,12 @@ class Sandbox(LiveSession):
 
 class ProcStart(LedgerEnv):
     """A session file's procStart must match the pid's start time (field 22 of
-    /proc/<pid>/stat), so a pid the kernel reused doesn't keep a gone session alive."""
+    /proc/<pid>/stat; on macOS procmac's start in microseconds), so a pid the kernel reused
+    doesn't keep a gone session alive."""
 
     def own_start(self):
+        if dc.DARWIN:  # no /proc: read it through procmac, as dc does
+            return dc._procmac().bsdinfo(os.getpid())[3]
         with open("/proc/self/stat") as f:
             return int(f.read().rsplit(") ", 1)[1].split()[19])
 

@@ -18,7 +18,9 @@ one of its paths
     argument, and `"$d".txt` stays in the working directory, so both pass;
   - is, after the command's own values, ~ and brace expansion, a catastrophic target: /, a
     top-level system directory, the home directory or one of its main trees (~/.claude, ~/code,
-    ..., and a Windows home /mnt/c/Users/<name>), or a glob matching everything directly inside
+    ..., and a Windows home /mnt/c/Users/<name>; on macOS also /Users/<name>, /System, /Library,
+    /Applications, /Volumes, /private and its tmp, var and etc, /opt/homebrew, and ~/Library,
+    ~/Documents and the other home folders), or a glob matching everything directly inside
     one (`~/*`, `~/.*`, `/tmp/?*`; a narrower `/tmp/pytest-*` is ordinary cleanup);
   - is relative, by its value (`for f in *; do rm -rf "$f"`), after a `cd` into an untrusted or
     possibly empty path (`cd "$TMPDIR" && rm -rf ./*`) or into a catastrophic target.
@@ -236,27 +238,41 @@ def braces(text):
         braces(text[:m.start()] + part + text[m.end():]) for part in m.group(1).split(",")))
 
 
-def catastrophic():
+# macOS's own top-level dirs, and the real paths behind /tmp, /var and /etc (links into /private,
+# which normpath doesn't follow). Darwin only, so Linux's list stays as it was.
+DARWIN_TOPS = {"/Users", "/Users/Shared", "/System", "/Library", "/Applications", "/Volumes",
+               "/private", "/private/tmp", "/private/var", "/private/etc", "/sbin", "/cores",
+               "/opt/homebrew"}
+DARWIN_HOME_TREES = ("Library", "Desktop", "Documents", "Downloads", "Applications", "Pictures",
+                     "Movies", "Music")
+
+
+def catastrophic(platform=sys.platform):
     home = os.path.expanduser("~")
     tops = {"/", "/tmp", "/var", "/usr", "/etc", "/opt", "/bin", "/lib", "/boot", "/root",
             "/home", "/mnt", "/mnt/c", "/mnt/c/Users", "/srv", "/proc", "/sys", "/dev"}
-    trees = {home} | {os.path.join(home, d) for d in (
-        ".claude", ".config", ".local", ".local/share", ".local/state", ".ssh", "code", "dotclaude",
-        "scratch", "vault", ".codex", ".cache")}
+    dirs = (".claude", ".config", ".local", ".local/share", ".local/state", ".ssh", "code",
+            "dotclaude", "scratch", "vault", ".codex", ".cache")
+    if platform == "darwin":
+        tops |= DARWIN_TOPS
+        dirs += DARWIN_HOME_TREES
+    trees = {home} | {os.path.join(home, d) for d in dirs}
     return tops | trees
 
 
-def is_catastrophic(target):
-    """A top-level or home tree itself (a Windows home, /mnt/c/Users/<name>, too), or a glob that
-    matches everything directly inside one (`~/*`, `~/.*`, `/tmp/?*`). A narrower glob
-    (`/tmp/pytest-*`) is ordinary cleanup."""
+def is_catastrophic(target, platform=sys.platform):
+    """A top-level or home tree itself (a Windows home, /mnt/c/Users/<name>, too; on macOS any
+    /Users/<name>), or a glob that matches everything directly inside one (`~/*`, `~/.*`,
+    `/tmp/?*`). A narrower glob (`/tmp/pytest-*`) is ordinary cleanup."""
     target = os.path.expanduser(target)
     if not target.startswith("/"):
         return False
     target = "/" + os.path.normpath(target).lstrip("/")
     if re.fullmatch(r"[*?.\[\]!]*", os.path.basename(target)):
         target = os.path.dirname(target) or "/"
-    return target in catastrophic() or bool(re.fullmatch(r"/mnt/[a-z]/Users/[^/]+", target))
+    return (target in catastrophic(platform)
+            or bool(re.fullmatch(r"/mnt/[a-z]/Users/[^/]+", target))
+            or (platform == "darwin" and bool(re.fullmatch(r"/Users/[^/]+", target))))
 
 
 # --- The walk ---------------------------------------------------------------------------------

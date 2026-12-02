@@ -1577,6 +1577,47 @@ refused`. `lane init --machine-locks <list>` from any main checkout rewrites it.
 starting with its repo's directory name. `lane park` needs no machine check: a run holds a machine
 lock only while it holds a repo lock, and park already refuses a lane holding or queued for one.
 
+## macOS (lane macos-port, 2026-11-30)
+
+macOS has no `/proc`. There, lanelib reads every process fact this doc says comes from `/proc`
+(pids, start, cwd, argv, environment, listening sockets, open files, boot) from
+`skills/lanes/scripts/procmac.py`, which calls libproc and sysctl through ctypes. Tests that pass a
+fake `/proc` tree keep the Linux reader on both systems.
+
+**Fail closed.** What procmac can't read raises `lanelib.CantTell`, which is not an `OSError`, so
+no handler reads it as "gone". It reaches `lane` as a one-line refusal with exit 1. Three places
+choose otherwise: `take_lead` warns and leaves the lead where it was; a signal whose target's start
+can't be read is not sent; and `lane serve`, when it can't read the server it just started,
+SIGKILLs that server's session group by id (its leader is still unreaped, so the id is still
+serve's). `pids_visible()` is True only once `procmac.self_check()` reads its own process and its
+parent, so `done`, `park` and `go` refuse on a Mac where that fails, as they do in the sandbox.
+`SANDBOX_RUNTIME=1` marks sandboxed Bash there.
+
+**Start times.** A macOS session file's `procStart` is a UTC ctime string with 1 s resolution,
+not clock ticks. `lanelib.start_matches` is the one compare of a stored start with a live one;
+the lead record and `lane lock`'s held entries store procmac's live start in microseconds.
+
+**Known limits.**
+- No pidfd: `signal_proc` rechecks the start just before `kill`, so a pid reused in between
+  is hit.
+- No `O_PATH`: dirs that lanes only walk through open `O_SEARCH` there (`lanelib.O_WALK`),
+  which also passes an execute-only dir.
+- macOS's `openat` with `O_CREAT` and no `O_EXCL` fails with ENOENT for the loser of a race to
+  make the name, so two lane commands making one lock file at once lost one. Every such open
+  goes through `lanelib.create_at`, which retries: the name exists by then.
+- `os.waitid` exists only from Python 3.13, and `lane serve` refuses without it. `lane` re-runs
+  itself under Homebrew's python, which is newer.
+- Claude's process name on macOS is its version string (`2.1.332`), so a session is known by its
+  session file, never by name.
+- macOS hides the environment of Apple's own binaries, such as `/bin/sh` and `/bin/sleep`,
+  even from their own user (their argv still reads, but procmac reads the two as one).
+  `lanelib.env_hidden` tells such a process from a gone one. No `LANE_SERVE` token can be read from one, so `lane serve --stop` and `lane done`
+  can't prove it a serve's: after ending what they can prove, they name each member of the
+  serve's session whose environment is hidden (pid, name, cwd) as left running, never signal it,
+  and exit 0, so end it yourself. A `--stop` that can't end the serve (a hidden shell restarting
+  its server) names them in its refusal. In the lane's dir, one no lane session started refuses
+  `done` before any signal, as any process whose environment can't be read does.
+
 ## Layout
 
 Claude Code treats every path under `.git/` as a "sensitive file", so Edit/Write there always

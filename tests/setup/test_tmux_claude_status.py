@@ -11,6 +11,7 @@ Stubs stand in for tmux, claude, pgrep and delegation-ledger; real `bash -c 'sle
 processes give the panes real /proc ancestry."""
 import json
 import os
+import sys
 import shutil
 import subprocess
 import tempfile
@@ -42,6 +43,8 @@ def mapped(*lines, server=SERVER):
     return "".join([f"server {server}\n"] + [line + "\n" for line in lines])
 
 
+@unittest.skipIf(sys.platform == "darwin", "fakes panes through /proc; macOS paths are "
+                 "in test_tmux_darwin.py")
 class Status(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

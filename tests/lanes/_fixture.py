@@ -6,13 +6,29 @@ no PR. A fake `claude` sits there too, for
 `lane open`, and TMUX is unset (a test that opens a window sets it and stubs tmux). HOME,
 XDG_STATE_HOME, TMUX_TMPDIR and the Claude session variables point into the temp dir, so nothing
 reads or writes the real machine's state.
+
+On macOS (DARWIN) the harness runs against real processes, read through lanelib, which asks
+procmac there: spawn waits for a child's environment through lanelib, make_socket binds a real
+AF_UNIX socket where Linux uses mknod (macOS refuses mknod a non-root user), and test_cli's FAKE
+writes procStart as Claude Code writes it there, a UTC ctime string. A test whose point needs
+Linux alone (a process renaming its comm, /proc/locks, a file name that isn't UTF-8) skips
+there with its reason. Each such branch reads DARWIN when it runs, so a test can flip it.
+
+A stand-in process that lane must read (its environment, its argv) is sleeper()'s, or
+tagged_sleep()'s in a shell: `sleep` on Linux, and on macOS python, since the kernel there
+hides the environment of Apple's own binaries (/bin/sleep, /bin/sh) from their own user, and
+procmac the argv with it, so lane reads every key unset for them (lanelib.env_hidden). Python's comm there is
+`Python`, not `sleep`.
 """
+import contextlib
 import glob
 import itertools
 import json
 import os
+import shlex
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -27,6 +43,109 @@ HANDOFF_CHECK = os.path.join(REPO, "skills", "handoff", "scripts", "handoff-chec
 HOOKS = os.path.join(REPO, "hooks")
 sys.path.insert(0, os.path.join(REPO, "skills", "lanes", "scripts"))
 import lanelib  # noqa: E402  (on sys.path from the line above)
+
+DARWIN = sys.platform == "darwin"
+PROCMAC = os.path.join(REPO, "skills", "lanes", "scripts", "procmac.py")
+NO_UTF8_NAMES = "APFS (macOS) refuses a file name that isn't UTF-8"
+NO_COMM = ("macOS has no /proc/self/comm: a process can't rename its comm, so no fake reads "
+           "as a tmux server")
+
+
+def stand_in_python():
+    """The interpreter a stand-in runs. On macOS, Homebrew's (framework) python is a launcher
+    that re-execs as Python.app's binary, a moment after its environment already reads: a
+    signal or a read in that moment met the launcher (a SIGSTOP was lost there, and the stand-in
+    ran on). So there the stand-in runs that binary itself. Elsewhere, and where it isn't found,
+    sys.executable."""
+    if DARWIN:
+        app = os.path.join(sys.prefix, "Resources", "Python.app", "Contents", "MacOS", "Python")
+        if os.access(app, os.X_OK):
+            return app
+    return sys.executable
+
+
+def sleeper(secs):
+    """argv of a stand-in that sleeps secs and whose environment and argv lane reads: `sleep`
+    on Linux; on macOS this python, since the kernel there hides the environment of Apple's own
+    binaries (/bin/sleep among them) from their own user."""
+    if DARWIN:
+        return [stand_in_python(), "-c", f"import time; time.sleep({secs})"]
+    return ["sleep", str(secs)]
+
+
+def tagged_sleep(secs, tag):
+    """Shell text for a stand-in that sleeps secs with `sleep <secs>; : <tag>` in its argv, for
+    a test that finds it by argv: on Linux that text itself, the sh running it the stand-in; on
+    macOS an exec of sleeper() with that text as its last argument, since the sh's own argv and
+    environment can't be read there (sleeper)."""
+    text = f"sleep {secs}; : {tag}"
+    return "exec " + shlex.join([*sleeper(secs), text]) if DARWIN else text
+
+
+def end_started(tag, sessions=()):
+    """SIGKILL what a test started that its own cleanups left running: each process whose argv
+    holds tag (the test's temp dir, unique to it), and each member of sessions, (session id,
+    start) of a leader the test started, that started no earlier than it. Neither needs the
+    process's environment, which macOS may hide (sleeper). Each is killed only while its pid
+    still names the process scanned (its start), and never this process or its own session.
+    Known limit: a pid reused between that check and the kill is hit."""
+    me, own = os.getpid(), os.getsid(0)
+    for p in lanelib.scan().values():
+        if p.pid == me or p.state in lanelib.EXITED:
+            continue
+        try:
+            sid = os.getsid(p.pid)
+        except OSError:
+            continue
+        if not (tag in " ".join(p.argv)
+                or sid != own and any(sid == s and p.start >= start for s, start in sessions)):
+            continue
+        if lanelib.proc_start(p.pid) == p.start:
+            with contextlib.suppress(OSError):
+                os.kill(p.pid, signal.SIGKILL)
+
+
+def make_socket(path):
+    """A socket file at path, as a session's messagingSocketPath (nothing listens on it). On
+    Linux mknod, which the Bash sandbox allows where socket() is refused. macOS refuses mknod a
+    non-root user, so there a real AF_UNIX socket is bound in a short fresh dir (bind takes at
+    most 104 bytes of path, and a test's temp dir there runs longer), closed, and renamed into
+    place: a rename keeps a socket file a socket."""
+    if not DARWIN:
+        os.mknod(path, stat.S_IFSOCK | 0o600)
+        return
+    base = tempfile.gettempdir()
+    short = tempfile.mkdtemp(dir=base if len(os.fsencode(base)) <= 64 else "/tmp")
+    try:
+        bound = os.path.join(short, "s")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.bind(bound)
+        os.chmod(bound, 0o600)
+        os.rename(bound, path)
+    finally:
+        shutil.rmtree(short, True)
+
+
+def environ_ready(pid):
+    """Whether pid's environment reads yet: /proc/<pid>/environ holds a byte (Linux), or
+    lanelib's macOS read (procmac's KERN_PROCARGS2) gives a non-empty one."""
+    if DARWIN:
+        got = lanelib._mac_read("procargs", pid)
+        return bool(got and got[1])
+    return bool(lanelib.read_head(f"/proc/{pid}/environ", 1))
+
+
+def holds_open(pid, path):
+    """Whether pid holds path open: one of its /proc fd links names it (Linux), or lanelib's
+    macOS read of its open files (procmac.open_paths) lists it. False when they can't be read."""
+    if DARWIN:
+        return path in (lanelib._mac_read("open_paths", pid) or [])
+    fds = os.path.join("/proc", str(pid), "fd")
+    try:
+        return any(os.readlink(os.path.join(fds, f)) == path for f in os.listdir(fds))
+    except OSError:
+        return False
+
 
 STORE_RULES = {"permissions": {"deny": ["Edit(~/.local/state/dotclaude/verified/**)"]},
                "sandbox": {"filesystem": {"denyWrite": ["~/.local/state/dotclaude/verified"]}}}
@@ -183,7 +302,8 @@ class LanesRepo(unittest.TestCase):
         deadline = time.monotonic() + 10
         while ((lanelib.proc_stat(pid) or ("", ""))[1] in lanelib.STOPPED) != stopped:
             if time.monotonic() > deadline:
-                self.fail(f"{pid} never {'stopped' if stopped else 'continued'}")
+                self.fail(f"{pid} never {'stopped' if stopped else 'continued'}: its stat reads "
+                          f"{lanelib.proc_stat(pid)!r}")
             time.sleep(0.01)
 
     def write(self, path, text):
@@ -198,11 +318,11 @@ class LanesRepo(unittest.TestCase):
 
 class LiveSessions(LanesRepo):
     """Live sessions for `lane addr` and the board's main-checkout footer. A live session is a
-    session file whose pid runs with the procStart the file records (a child `sleep`, started
-    in the session's launch dir) and whose messagingSocketPath is a socket on disk (made with
-    mknod, which the Bash sandbox allows where socket() is refused). Each child runs with this
+    session file whose pid runs with the procStart the file records (a child sleeper, started
+    in the session's launch dir) and whose messagingSocketPath is a socket on disk
+    (make_socket). Each child runs with this
     test's own TMUX and TMUX_PANE, never the runner's (lanelib.proc_tmux reads them from its
-    environment): TMUX names a stand-in server, another `sleep`, and each child gets a pane of
+    environment): TMUX names a stand-in server, another sleeper, and each child gets a pane of
     its own unless told one."""
 
     def setUp(self):
@@ -222,24 +342,24 @@ class LiveSessions(LanesRepo):
             p.wait()
             return p.pid
         deadline = time.monotonic() + 10
-        while not lanelib.read_head(f"/proc/{p.pid}/environ", 1) and time.monotonic() < deadline:
+        while not environ_ready(p.pid) and time.monotonic() < deadline:
             time.sleep(0.005)
         return p.pid
 
     def tmux_server(self, name="default"):
         """A stand-in tmux server (a running child) and the TMUX value naming it."""
-        pid = self.spawn(["sleep", "60"], cwd=self.tmp)
+        pid = self.spawn(sleeper(60), cwd=self.tmp)
         return f"{os.path.join(self.tmp, 'tmux-sock', name)},{pid},0"
 
     def child(self, cwd=None, done=False, pane="new", server=None):
-        """A process in cwd: running (`sleep`), or exited and reaped (done). pane "new" gives
+        """A process in cwd: running (sleeper), or exited and reaped (done). pane "new" gives
         it a pane of its own on server (this test's by default), a "%N" string that pane, None
         no tmux at all."""
         env = dict(self.env)
         if pane is not None:
             env.update(TMUX=server or self.server,
                        TMUX_PANE=f"%{next(self.panes)}" if pane == "new" else pane)
-        return self.spawn(["sleep", "60"] if not done else ["true"], cwd=cwd, env=env, wait=done)
+        return self.spawn(sleeper(60) if not done else ["true"], cwd=cwd, env=env, wait=done)
 
     def session(self, at, pid=None, start=None, skew=0, sock="socket", path=None, pane="new",
                 server=None, **extra):
@@ -253,7 +373,7 @@ class LiveSessions(LanesRepo):
             start = (lanelib.proc_start(pid) or 1) + skew
         path = path or os.path.join(self.socks, f"{pid}.sock")
         if sock == "socket":
-            os.mknod(path, stat.S_IFSOCK | 0o600)
+            make_socket(path)
         elif sock == "file":
             self.write(path, "")
         self.write(os.path.join(self.home, ".claude", "sessions", f"{pid}.json"),
