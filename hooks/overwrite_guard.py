@@ -39,11 +39,17 @@ rule: the new size can't be known.
   Commands are read with excluded_guard.py's ShellLexer (zsh's words and operators), loaded by
   path: heredoc bodies are skipped, quotes removed, and each subshell, $(...) and backtick body
   read too, as is a `bash -c 'script'` with no expansion (3 deep). $((...)) is read as 0. A
-  literal `cd` is followed in order; a cd it can't follow, pushd or popd makes the cwd unknown,
-  and a subshell or substitution starts at the event's cwd only when the command holds no cd. A
-  variable set in the command to a literal path is that path; $HOME is the env's.
-  A target it can't work out (a variable, a substitution, a glob, a relative path in an unknown
-  cwd) is denied once per command (rule bash-unresolved), and a command the lexer can't read is
+  literal `cd` is followed in order; a cd it can't follow, pushd or popd makes the cwd unknown.
+  A top-level subshell or substitution is read from the cwd where it sits; a deeper one starts at
+  the event's cwd only when the command holds no cd. A variable set in the command is its value
+  ($HOME, $PWD and `$_` too; `${NAME:-word}` reads as $NAME), a `for` variable over plain words
+  each of them, and a relative target in a temp cwd is temp whatever it holds. A path with an
+  unknown part (a variable this can't follow, a substitution, a glob) is judged by globbing it,
+  each unknown part a `*`: no existing, non-empty file matches, so nothing can be emptied, and
+  it passes. The lexer drops quotes, so a path that exists as written (`app/[id]/page.tsx`) is
+  that file, not a glob. A word over PATH_MAX or holding a newline is no path.
+  A target it can't work out (one whose glob matches a file, or whose dir itself is unknown) is
+  denied once per command (rule bash-unresolved), and a command the lexer can't read is
   denied once when its raw text shows a truncating write or a tee (bash-unparsed): Hayden's pick,
   2026-12-02, fail toward a deny once, not an allow.
   Deny once: each reason carries a marker per key, `[overwrite-guard bash <sha1[:12]>]`, keyed
@@ -52,6 +58,9 @@ rule: the new size can't be known.
   transcript, which is where Claude Code records a deny's reason. There is no state file: when
   two hooks deny one call Claude Code shows one reason, and with the marker alone a swallowed
   reason is shown on the next try instead of lost. No transcript allows (logged no-transcript).
+  Replayed over this machine's transcripts on 2026-12-02 (280,549 Bash calls in 6,085 sessions;
+  a target counted as existing only if born over 5 s before the call): 311 would-be denies
+  (0.11%) in 161 sessions: 170 read-proof, 163 unresolved, 13 unparsed.
   Cost: the shim and may_write() skip python, then the lexer, when no `>` is left once appends,
   fd duplications and /dev/null are cut. Measured in a sandboxed shell: 19 ms for a command with
   no write, 90 ms past the shim, about 150 ms through the lexer (excluded_guard.py's load).
@@ -61,6 +70,7 @@ rule: the new size can't be known.
   a `bash -c` script holding an expansion. A single-quoted '$x' target reads as a variable.
 """
 import fnmatch
+import glob
 import hashlib
 import importlib.util
 import json
@@ -242,7 +252,16 @@ WRAPPERS = {"sudo", "doas", "env", "command", "builtin", "nohup", "time", "stdbu
             "ionice", "timeout", "exec", "noglob", "chronic"}
 SHELLS = {"bash", "sh", "zsh"}
 DEPTH = 3  # `bash -c` scripts nested this deep are read; deeper is unreadable
+PATH_MAX = 4096  # a longer word is no path (Linux's PATH_MAX)
+GLOB_MAX = 2000  # paths a glob check looks at before it gives up (UNKNOWN)
+LOOP_MAX = 64  # a target's combinations of `for` values judged; more is unresolved
 TEMP, UNKNOWN = "", None  # a target that is a temp path, or one this can't work out
+NEW = "\0new"  # a target with an unknown part that matches no existing file
+WILD = "\0"  # an unknown part of a word, while it is resolved
+PIPES = {"<(…)", ">(…)"}  # a process substitution: a pipe to a command, never a file
+# Expansion markers ShellLexer leaves in a word ($(…), <(…), (…), ${…}, `…`, $'…') and the
+# special parameters ($1, $@, $?, ...): each an unknown part.
+SPECIAL = re.compile(r"[$<>]?\(…\)|\$\{…\}|`…`|\$'…'|\$[0-9@*#?$!-]")
 # The raw-text fallback when the lexer can't read a command: a truncating redirection with its
 # target word, or a tee.
 RAW_WRITE = re.compile(r"(?<![<>&])(?:>[|!]?|&>[|!]?|>&[|!]?)(?![>&(|!])\s*(['\"]?)([^\s;&|<>()'\"]+)")
@@ -265,8 +284,29 @@ def load_lexer():
     exec(compile(source, path, "exec"), mod.__dict__)  # noqa: S102 (our own module)
 
     class Lexer(mod.ShellLexer):
+        """Also lists, in top_subs, each body a `(` opens at the command's own level (a subshell,
+        $(...), <(...), >(...)), in the order their `(…)` markers appear, so each is read from
+        the cwd in force where it sits. Backtick and heredoc bodies are not among them."""
+
+        def __init__(self, text):
+            super().__init__(text)
+            self.level, self.top_subs = 0, []
+
+        def nested(self):
+            self.level += 1
+            try:
+                sub = self.command(nested=True)
+            finally:
+                self.level -= 1
+            self.subs.append(sub)
+            if not self.level:
+                self.top_subs.append(sub)
+
         def expansion(self):
-            m = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}").match(self.s, self.i)
+            # `${NAME}`, and `${NAME:-word}` and its kin with a plain word, read as $NAME:
+            # NAME's value is right when the command sets it, and TMPDIR's is temp either way.
+            m = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?[-=+?][^}'\"$`\\]*)?\}").match(
+                self.s, self.i)
             if m:
                 self.i = m.end()
                 return "$" + m.group(1)
@@ -325,36 +365,54 @@ class Writes:
         except ValueError:
             lex = Lexer(strip_arithmetic(command))
             top = lex.command()
-        moved = self.stream(top, cwd, vars_, depth)
-        for sub in lex.subs:  # a subshell or substitution: its cwd is known if no cd came first
-            self.stream(sub, None if moved else cwd, dict(vars_), depth)
+        # Each top-level body is read where its marker sits, unless the markers and bodies
+        # don't pair up (a $(...) inside ${...} leaves no marker of its own).
+        markers = sum(t.count("(…)") for t in top if not isinstance(t, Op))
+        paired = list(lex.top_subs) if markers == len(lex.top_subs) else None
+        moved = self.stream(top, cwd, vars_, depth, paired)
+        for sub in lex.subs:  # any other body: its cwd is known only if no cd came first
+            if paired is None or not any(sub is t for t in paired):
+                self.stream(sub, None if moved else cwd, dict(vars_), depth)
 
-    def stream(self, tokens, cwd, vars_, depth):
-        """Walk one token stream piece by piece; True when a cd, pushd or popd ran in it."""
+    def stream(self, tokens, cwd, vars_, depth, bodies=None):
+        """Walk one token stream piece by piece; True when a cd, pushd or popd ran in it. With
+        bodies, the k-th `(…)` marker's body is read before its piece runs, from the cwd then."""
         _, Op, redirects, command_words = self.lexer
-        moved, words, redirs, i = False, [], [], 0
+        moved, words, redirs, i, n = False, [], [], 0, 0
         pieces = []
         while i < len(tokens):
             t = tokens[i]
             i += 1
             if not isinstance(t, Op):
                 words.append(t)
+                n += t.count("(…)")
             elif t in redirects:
                 if i < len(tokens) and not isinstance(tokens[i], Op):
                     redirs.append((t, tokens[i]))
+                    n += tokens[i].count("(…)")
                     i += 1
             else:
-                pieces.append((words, redirs))
-                words, redirs = [], []
-        pieces.append((words, redirs))
-        for words, redirs in pieces:
+                pieces.append((words, redirs, n))
+                words, redirs, n = [], [], 0
+        pieces.append((words, redirs, n))
+        k = 0
+        for words, redirs, n in pieces:
+            for body in (bodies or [])[k:k + n]:
+                self.stream(body, cwd, dict(vars_), depth)
+            k += n
             for op, target in redirs:  # each redirection opens before the command runs
-                if op in TRUNCATE and not (op.startswith(">&") and FD_TARGET.fullmatch(target)):
-                    self.out.append((target, self.resolve(target, cwd, vars_)))
+                if op in TRUNCATE and not (op.startswith(">&") and FD_TARGET.fullmatch(target)) \
+                        and target not in PIPES:
+                    self.out += [(target, t) for t in self.targets(target, cwd, vars_)]
             k = 0
             while k < len(words) and words[k] in command_words:
                 k += 1
             words = words[k:]
+            if len(words) > 2 and words[0] == "for" and words[2] == "in":
+                values = words[3:]  # `for f in a b c`: f is each in turn, if all are plain
+                vars_[words[1]] = ("for", values) if values and all(
+                    plain(v) for v in values) else UNKNOWN
+                continue
             if words and all(SET.fullmatch(w) for w in words):
                 for w in words:
                     name, value = SET.fullmatch(w).groups()
@@ -366,7 +424,7 @@ class Writes:
             if name == "cd":
                 moved = True
                 dest = next((a for a in args if not a.startswith("-")), "~")
-                cwd = self.resolve(dest, cwd, vars_)  # TEMP or UNKNOWN carry on to relative targets
+                cwd = self.resolve(dest, cwd, vars_, new_ok=False)  # TEMP, UNKNOWN carry on
             elif name in ("pushd", "popd"):
                 moved, cwd = True, None
             elif name == "tee":
@@ -377,6 +435,8 @@ class Writes:
                     if depth >= DEPTH:
                         raise ValueError("bash -c nested too deep")
                     self.read(script, cwd, dict(vars_), depth + 1)
+            if words and "$_" in self.raw:  # the last word before (`mkdir -p d && cd $_`)
+                vars_["_"] = self.resolve(words[-1], cwd, vars_, new_ok=False, pattern=True)
         return moved
 
     def head(self, words):
@@ -402,9 +462,9 @@ class Writes:
             elif options and a.startswith("-") and len(a) > 1:
                 if "a" in a[1:]:
                     return
-            elif a != "-":
+            elif a != "-" and a not in PIPES:
                 files.append(a)
-        self.out += [(f, self.resolve(f, cwd, vars_)) for f in files]
+        self.out += [(f, t) for f in files for t in self.targets(f, cwd, vars_)]
 
     @staticmethod
     def script(args):
@@ -418,35 +478,59 @@ class Writes:
         return None
 
     def value(self, name, value, cwd, vars_):
-        """What a variable set to value holds: a path, TEMP or UNKNOWN."""
+        """What a variable set to value holds: a path (with WILD for each unknown part past its
+        start, `log=out/run-$(date +%s).log`), TEMP or UNKNOWN."""
         if re.search(r"(^|[\s;&|])" + re.escape(name) + r"=[\"']?\$\(\s*mktemp\b", self.raw):
             return TEMP
-        if value == "$(…)" or "…" in value:
+        if not value or value == "$(…)":
             return UNKNOWN
-        return self.resolve(value, cwd, vars_) if value else UNKNOWN
+        return self.resolve(value, cwd, vars_, new_ok=False, pattern=True)
 
-    def resolve(self, word, cwd, vars_):
-        """The absolute path a target word names, TEMP, or UNKNOWN. cwd may be TEMP or UNKNOWN
-        too, after a cd this can't follow into a path."""
+    def targets(self, word, cwd, vars_):
+        """What a target word may name: one resolve() answer, or one per value of each `for`
+        variable in it (up to LOOP_MAX combinations; more is UNKNOWN)."""
+        loops = [n for n in dict.fromkeys(VAR.findall(word))
+                 if isinstance(vars_.get(n), tuple)]
+        words = [word]
+        for n in loops:
+            words = [w.replace("$" + n, v) for w in words for v in vars_[n][1]]
+            if len(words) > LOOP_MAX:
+                return [UNKNOWN]
+        found = [self.resolve(w, cwd, vars_) for w in words]
+        return [UNKNOWN] if UNKNOWN in found else list(dict.fromkeys(found))
+
+    def resolve(self, word, cwd, vars_, new_ok=True, pattern=False):
+        """The absolute path a target word names, TEMP, NEW or UNKNOWN. cwd may be TEMP or
+        UNKNOWN too, after a cd this can't follow into a path. A relative word is TEMP in a temp
+        cwd whatever its variables hold. A word with an unknown part (a variable, a
+        substitution, a glob) only in its last component is NEW when no existing file in its dir
+        matches it (unseen), else UNKNOWN; anywhere else, or without new_ok, UNKNOWN. With pattern
+        (a variable's value), such a path comes back as it is, WILD and all."""
+        if len(word) > PATH_MAX or "\n" in word:
+            return UNKNOWN  # no path: a script or text passed as a word
         m = VAR.match(word)
-        if m and (m.group(1) in TEMP_VARS or (m.group(1) in vars_ and vars_[m.group(1)] == TEMP)):
+        if m and (m.group(1) in TEMP_VARS or (m.group(1) in vars_ and vars_[m.group(1)] == TEMP)
+                  or (m.group(1) == "PWD" and cwd == TEMP)):
             return TEMP
+        if cwd == TEMP and not word.startswith(("$", "~", "/")):
+            return TEMP
+
         def sub(m):
             name = m.group(1)
-            if name in vars_:
-                v = vars_[name]
-                if not v:
-                    raise LookupError(name)
+            v = vars_.get(name)
+            if isinstance(v, str) and v:
                 return v
+            if name in vars_:
+                return WILD
+            if name == "PWD" and isinstance(cwd, str) and cwd:
+                return cwd
             if name == "HOME" and self.env.get("HOME"):
                 return self.env["HOME"]
-            raise LookupError(name)
-        try:
-            word = VAR.sub(sub, word)
-        except LookupError:
-            return UNKNOWN
-        if "$" in word or "…" in word or "`" in word or re.search(r"[*?\[]", word):
-            return UNKNOWN
+            return WILD
+
+        word = SPECIAL.sub(WILD, VAR.sub(sub, word))
+        if word.startswith(WILD):
+            return UNKNOWN  # the dir itself comes from an expansion
         if word == "~" or word.startswith("~/"):
             home = self.env.get("HOME")
             if not home:
@@ -457,7 +541,30 @@ class Writes:
                 return cwd
             word = os.path.join(cwd, word)
         path = os.path.normpath(word)
+        if WILD in path or re.search(r"[*?\[]", path):
+            return path if pattern else self.unseen(path) if new_ok else UNKNOWN
         return TEMP if temp_path(path, self.env) else path
+
+    def unseen(self, path):
+        """For a path with unknown parts (WILD) or glob characters: the path itself when it
+        exists as written (the lexer drops quotes, so `app/[id]/page.tsx` may be literal); TEMP
+        when the part before the first unknown lies in a temp dir; NEW when no existing,
+        non-empty regular file matches it (each unknown part a `*`, the rest literal), so the
+        write can't empty one; UNKNOWN when one does, or past GLOB_MAX candidates."""
+        if WILD not in path and os.path.lexists(path):
+            return TEMP if temp_path(path, self.env) else path
+        fixed = re.split(r"[\0*?\[]", path, maxsplit=1)[0]
+        if temp_path(os.path.dirname(fixed) or "/", self.env):
+            return TEMP
+        pattern = "*".join(glob.escape(p) for p in path.split(WILD)) if WILD in path else path
+        for k, match in enumerate(glob.iglob(pattern)):
+            if k >= GLOB_MAX or file_size(match):
+                return UNKNOWN
+        return NEW
+
+def plain(word):
+    """Whether a word holds no expansion: no variable, substitution, backtick or glob."""
+    return not ("$" in word or "…" in word or "`" in word or re.search(r"[*?\[]", word))
 
 
 def raw_writes(command, env):
@@ -510,24 +617,28 @@ def marked(m, marker):
     return False
 
 
-def bash(event):
-    command = (event.get("tool_input") or {}).get("command")
-    if not isinstance(command, str) or not may_write(command):
-        return
-    cwd = event.get("cwd") or os.getcwd()
-    env = dict(os.environ)
-    who = f"session={str(event.get('session_id'))[:8]}" + (
-        f" agent={event['agent_id']}" if event.get("agent_id") else "")
-    denies = []  # (key, rule, what the reason names)
+def file_size(real):
+    """The size of an existing, non-empty regular file, else None."""
     try:
-        writes = Writes(command, cwd, env, load_lexer()).out
+        st = os.stat(real)
+    except OSError:
+        return None
+    return st.st_size if stat.S_ISREG(st.st_mode) and st.st_size else None
+
+
+def judge_bash(command, cwd, env, proof, size=file_size, lexer=None):
+    """[(key, rule, what the reason names)] for the writes of a command that would be denied,
+    before deny-once. proof(real, paths) is read_proof's answer for a target (True, False, or
+    None when there is no transcript); size(real) is file_size or a stand-in (the replay's)."""
+    denies, unresolved = [], []
+    try:
+        writes = Writes(command, cwd, env, lexer or load_lexer()).out
     except ValueError:
         if raw_writes(command, env):
             denies.append((key("cmd", command), "bash-unparsed", None))
         writes = []
-    unresolved = []
     for word, target in writes:
-        if target == TEMP:
+        if target == TEMP or target == NEW:
             continue
         if target is UNKNOWN:
             unresolved.append(word)
@@ -535,19 +646,31 @@ def bash(event):
         if target.startswith(("/dev/", "/proc/")):
             continue
         real = os.path.realpath(target)
-        try:
-            st = os.stat(real)
-        except OSError:
+        n = size(real)
+        if n is None or any(k == key("path", real) for k, *_ in denies):
             continue
-        if not stat.S_ISREG(st.st_mode) or st.st_size == 0:
-            continue
-        proof = read_proof(event, real, cwd, {target, real})
-        if proof is None:
-            log(f"no-transcript {who} path={real}")
-        elif not proof and all(k != key("path", real) for k, *_ in denies):
-            denies.append((key("path", real), "bash-read-proof", (word, real, st.st_size)))
+        if proof(real, {target, real}) is False:
+            denies.append((key("path", real), "bash-read-proof", (word, real, n)))
     if unresolved:
         denies.append((key("cmd", command), "bash-unresolved", unresolved))
+    return denies
+
+
+def bash(event):
+    command = (event.get("tool_input") or {}).get("command")
+    if not isinstance(command, str) or not may_write(command):
+        return
+    cwd = event.get("cwd") or os.getcwd()
+    who = f"session={str(event.get('session_id'))[:8]}" + (
+        f" agent={event['agent_id']}" if event.get("agent_id") else "")
+
+    def proof(real, paths):
+        p = read_proof(event, real, cwd, paths)
+        if p is None:
+            log(f"no-transcript {who} path={real}")
+        return p
+
+    denies = judge_bash(command, cwd, dict(os.environ), proof)
     if not denies:
         return
     seen = told(event, [k for k, *_ in denies])
@@ -561,6 +684,7 @@ def bash(event):
     for k, rule, what in denies:
         if rule == "bash-read-proof":
             word, real, size = what
+            word = word if plain(word) else f"{word} ({real})"
             parts.append(f"{word} exists ({size} bytes) and this session has not read it "
                          f"{MARK.format(k)}")
             notes.append(f"deny {rule} {who} size={size} path={real}")

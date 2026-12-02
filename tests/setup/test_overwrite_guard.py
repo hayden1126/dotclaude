@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -436,6 +437,68 @@ class BashGuard(Fixture):
             with self.subTest(command=command):
                 self.assertIsNone(self.run_bash(command))
 
+    def test_pwd_loops_and_a_temp_cwd_resolve(self):
+        for command in (f'S=$PWD/memory; echo x > "$S/karaoke-personal-product.md"',
+                        "for f in other karaoke-personal-product; do echo x > memory/$f.md; done",
+                        "echo x > $PWD/" + self.NAME):
+            with self.subTest(command=command):
+                self.assertIn(self.NAME, self.denied(command))
+        for command in (f"cd {self.scratch} && S=$PWD/e2e && echo x > $S/out.txt",
+                        f"cd {self.scratch} && for m in a b; do echo x > $m.ansi; done",
+                        f"cd {self.scratch} && echo x > src/$name.js",
+                        "for f in new1 new2; do echo x > $f.md; done"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_bash(command))
+        self.denied("for f in *.md; do echo x > $f; done", "bash-unresolved")
+
+    def test_an_unknown_part_matching_no_file_passes(self):
+        for command in ("echo x > *.md", "echo x > memory/review-$H.diff",
+                        "echo x > memory/diff-$(git rev-parse --short HEAD).patch",
+                        "mkdir -p out && echo x > out/run-$i.log"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_bash(command))
+
+    def test_last_word_patterns_and_process_substitutions(self):
+        self.denied("mkdir -p memory && cd $_ && echo x > karaoke-personal-product.md")
+        self.assertIsNone(self.run_bash(f"mkdir -p {self.scratch}/t && cd $_ && echo x > a.md"))
+        self.assertIsNone(self.run_bash(
+            'h=$(git rev-parse --short HEAD); log=memory/drill-$h.log; echo x > "$log"'))
+        self.denied('h=$(date); log=memory/karaoke-$h.md; echo x > "$log"', "bash-unresolved")
+        self.assertIsNone(self.run_bash("make | tee >(grep err) > /dev/null"))
+        self.assertIsNone(self.run_bash("make > >(tee -a run.log)"))
+
+    def test_brackets_defaults_and_unknown_dirs(self):
+        route = os.path.join(self.proj, "app", "[slug]")
+        os.makedirs(route)
+        self.write(os.path.join(route, "page.tsx"), "z" * 10)
+        self.denied("cat > 'app/[slug]/page.tsx' <<'EOF'\nx\nEOF")
+        self.assertIsNone(self.run_bash("echo x > app/[slug]/layout.tsx"))
+        self.assertIsNone(self.run_bash("echo x > ${TMPDIR:-/tmp}/out.txt"))
+        self.denied("out=memory; echo x > ${out:-x}/karaoke-personal-product.md")
+        self.assertIsNone(self.run_bash(
+            "H=$(git rev-parse HEAD); D=memory/final-$H; mkdir -p $D; echo x > $D/test.log"))
+        self.denied("echo x > memory/$(pick)/../karaoke-personal-product.md")  # `x/..` folds away
+        self.assertIsNone(self.run_bash("echo x > memory/$(pick)/karaoke-personal-product.md"))
+        os.makedirs(os.path.join(self.proj, "memory", "old"))
+        self.write(os.path.join(self.proj, "memory", "old", "karaoke-personal-product.md"), "z")
+        self.denied("echo x > memory/$(pick)/karaoke-personal-product.md", "bash-unresolved")
+
+    def test_a_long_script_word_is_judged_fast(self):
+        # A 50 KB `python3 -c` script as a command's last word once went to realpath() as a
+        # path, component by component, when `$_` was resolved: minutes per call.
+        script = "x = 1  # a/b/c/d\n" * 3000
+        guard = load_guard()
+        start = time.monotonic()
+        guard.judge_bash(f"python3 -c '{script}' && cd $_ && echo x > out.md", self.proj,
+                         {}, lambda real, paths: True)
+        self.assertLess(time.monotonic() - start, 2)
+
+    def test_a_subshell_runs_in_the_cwd_where_it_sits(self):
+        self.denied("cd memory && (echo x > karaoke-personal-product.md)")
+        self.denied("cd memory && x=$(echo y > karaoke-personal-product.md)")
+        self.assertIsNone(self.run_bash(f"cd {self.scratch} && (time make > {os.path.basename(self.file)})"))
+        self.assertIsNone(self.run_bash(f"(echo x > new.md); cd memory && echo y >> karaoke-personal-product.md"))
+
     def test_the_default_temp_roots(self):
         guard = load_guard()
         for path in ("/tmp/claude-1000/s/123/scratchpad/x", "/tmp/claude/x", "/private/tmp/claude/x"):
@@ -448,7 +511,8 @@ class BashGuard(Fixture):
         self.assertIsNone(self.run_bash(command))
 
     def test_an_unresolved_target_denies_once_per_command(self):
-        for command in ('echo x > "$out"', "echo x > $(pick)", "echo x > *.md",
+        for command in ('echo x > "$out"', "echo x > $(pick)", "echo x > memory/*.md",
+                        "echo x > memory/karaoke-$x.md", 'echo x > "$1"',
                         'cd "$d" && echo x > notes.md', 'pushd memory && echo x > notes.md'):
             with self.subTest(command=command):
                 reason = self.denied(command, "bash-unresolved")

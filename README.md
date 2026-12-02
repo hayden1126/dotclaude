@@ -766,8 +766,11 @@ need nothing extra.
   target is an existing, non-empty file with no read-proof; sending the same command again
   passes, and so does any later write to that file in the session. `>>`, `/dev/null`, `>&2` and
   temp targets (`$TMPDIR`, `$(mktemp)`, `/tmp/claude-*`, which holds the scratchpad) pass. A
-  target it can't work out (a variable, a substitution, a glob) and a command it can't parse
-  that shows a write are denied once per command. Commands are read with the excluded guard's
+  target it can't work out (a variable whose value the command doesn't show, a glob matching
+  an existing file) and a command it can't parse that shows a write are denied once per
+  command; a name with an unknown part that matches no existing file passes. Replayed over
+  this machine's 280,549 past Bash calls, it would have denied 311 (0.11%) in 161 of 6,085
+  sessions: 170 unread files, 163 unknown targets, 13 unparsed commands. Commands are read with the excluded guard's
   zsh lexer: quotes, heredocs, subshells, substitutions, a literal `cd` and `bash -c '...'` are
   followed. Not seen: Python's `open(p, "w")`, `cp`, `mv`, `sed -i`, `dd`, and a script fed to a
   shell on stdin. A Bash call with no `>` left after appends, fd copies and `/dev/null` costs
