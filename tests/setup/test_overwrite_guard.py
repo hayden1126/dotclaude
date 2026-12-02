@@ -642,6 +642,37 @@ class BashGuard(Fixture):
             with self.subTest(command=command):
                 self.assertIn(sub, self.denied(command))
 
+    def test_a_variable_set_where_it_may_not_run(self):
+        # Round 12: a variable set once after && (or in a subshell, branch or loop) holds its
+        # value or the one before; unset, it reads as "" inside a word.
+        notes, api = os.path.join(self.proj, "notes.md"), os.path.join(self.proj, "docs", "api.md")
+        index = os.path.join(self.proj, "web", "index.html")
+        for path in (notes, api, index):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            self.write(path, "z")
+        for command, path in (
+                ('[ -n "$DOCS" ] && D=docs; cd "$D"; echo x > notes.md', notes),
+                ('[ -n "$V" ] && SUB=v2; echo x > "docs/$SUB/api.md"', api),
+                ('OUT=notes.md; ( [ -n "$K" ] && OUT=$TMPDIR/o.md; echo x > "$OUT" )', notes),
+                ('foo=notes.md; for f in a b; do echo x > "$foo"; done', notes),
+                ("cd web; false && mkdir public; cd public; echo x > index.html", index)):
+            with self.subTest(command=command):
+                self.assertIn(path, self.denied(command))
+        self.denied('[ -n "$KEEP" ] && OUT=$TMPDIR/o.md; echo x > "${OUT:-notes.md}"',
+                    "bash-unresolved")
+        self.fire_env["HOME"] = self.proj  # an inherited value is the one before, not unset
+        self.assertIn(notes, self.denied(
+            '[ -n "$CI" ] && HOME=$TMPDIR/h; echo x > "$HOME/notes.md"'))
+        for command in ('f=$TMPDIR/a.json; echo 1 > "$f"; f=$TMPDIR/b.json; echo 2 > "$f"',
+                        'OUT=$TMPDIR/o; export OUT; echo x > "$OUT"',
+                        'for f in a b; do out=$TMPDIR/$f.json; echo x > "$out"; done',
+                        '[ -n "$K" ] && OUT=$TMPDIR/o.md; echo x > "$OUT"',
+                        "cd web && mkdir -p public && cd public && echo x > index.html",
+                        "cd web && mkdir -vp a/b && cd a/b && echo x > index.html",
+                        "cd web; mkdir a; mkdir a/b; cd a/b; echo x > index.html"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_bash(command))
+
     def test_a_long_script_word_is_judged_fast(self):
         # A 50 KB `python3 -c` script as a command's last word once went to realpath() as a
         # path, component by component, when `$_` was resolved: minutes per call.
