@@ -615,6 +615,17 @@ class BashGuard(Fixture):
             with self.subTest(command=command):
                 self.denied(command)
         self.assertIsNone(self.run_bash("mkdir -p web && cd web && echo '{}' > notes.md"))
+        # round 11: an assignment in a then/else/do body, a $TMPDIR value after a pipe, a mkdir
+        # that may fail or not run, a for variable assigned again in a body.
+        self.denied('OUT=$TMPDIR/s.md; if [ -n "$KEEP" ]; then OUT=notes.md; fi; echo x > "$OUT"',
+                    "bash-unresolved")
+        self.assertIsNone(self.run_bash('ls | head -3; R=$TMPDIR/r.txt; echo x > "$R"'))
+        for command in ("mkdir docs/api; cd docs/api; echo x > notes.md",
+                        '[ -n "$X" ] && mkdir web2; cd web2; echo x > notes.md'):
+            with self.subTest(command=command):
+                self.assertIn(top, self.denied(command))
+        self.assertIn(top, self.denied(
+            "for f in a.md b.md; do (cat $f | wc -l; f=x); done; echo x > notes.md"))
         # A new file in every dir the shell may be in: nothing to empty.
         for command in ("mkdir -p sub && cd sub; echo y > cmake.log",
                         "if [ -d sub ]; then cd sub; fi; echo y > other.md"):

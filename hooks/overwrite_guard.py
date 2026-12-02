@@ -47,9 +47,9 @@ rule: the new size can't be known.
   after a chdir, pushd, popd or dir-stack cd, whose outcome can't be seen). A cd is read as if it
   succeeded only if its dir exists when the hook runs (`cd missing; echo x > f` is judged in both
   dirs); CDPATH and zsh's AUTO_CD are not followed. A cd word that is no command's head (inside a
-  function or case arm) makes the cwd unknown. A variable keeps its value as written, joined with
-  the cwd where it is used; one set after && is unknown once its list ends, and one set again
-  with another value inside a compound command is unknown. The cwd is a set of the dirs the shell may be in, and a target is
+  function or case arm) makes the cwd unknown. A variable the command sets once keeps that value
+  (or is unset, and a write to an empty name writes nothing), joined with the cwd where it is
+  used; one it sets more than once, or through export, local, read and the like, is unknown. The cwd is a set of the dirs the shell may be in, and a target is
   judged in each: a cd that may be skipped (after && or || in its list, in a pipeline, in a
   branch of an if or case, in a loop) leaves both its dir and the one before (Writes.stream says
   how), a background list's cd stays in its subshell, and setting OLDPWD makes `cd -` unknown. A variable set in the command is its value
@@ -453,7 +453,12 @@ class Writes:
                > (h[0] in CD_COMMANDS) for p, h in zip(pieces, heads)):
             cwd = ANYWHERE
         b, before, chain, alt, straight, at_list = 0, None, [], None, True, cwd
-        was = {}  # each variable set after && in this list, and its value before
+        # A variable this stream sets more than once is unknown throughout: which assignment
+        # ran last can't be told without following every branch. One set once holds that value
+        # or is unset (and `> $X` with X unset writes nothing), whatever the control flow.
+        multi = self.multi(pieces, command_words)
+        for name in multi:
+            vars_[name] = UNKNOWN
         for k, (words, redirs, n, end) in enumerate(pieces):
             if not (words or redirs or n) and end == "\n" and before in CHAIN_OPS | PIPE_OPS:
                 continue  # `a &&⏎b`: the list goes on past the line break
@@ -463,10 +468,7 @@ class Writes:
                 elif before not in PIPE_OPS | {"||"}:  # a new and-or list starts here
                     if alt is not None:
                         cwd, prev = joined(cwd, alt), ANYWHERE
-                    for name, old in was.items():  # set after &&: maybe never
-                        if vars_.get(name, UNKNOWN) != old:
-                            vars_[name] = UNKNOWN
-                    chain, alt, at_list, was = [], None, cwd, {}
+                    chain, alt, at_list = [], None, cwd
                 if (before in PIPE_OPS | BACKGROUND | {"||"} or end in PIPE_OPS | BACKGROUND
                         or any(w in COMPOUND for w in self.leading(words, command_words))):
                     straight = False  # the list's start joins: it may run in the background
@@ -474,7 +476,6 @@ class Writes:
                     loops = any(w in LOOPS for p in pieces[k:] for w in p[0])
                     cwd = self.reach(joined(cwd, alt or NOWHERE, at_list), cds, vars_, loops)
                     prev = ANYWHERE
-                    self.settle(pieces[k:], cwd, vars_, was)
             before = end
             for body in (bodies or [])[b:b + n]:
                 seen.add(id(body))
@@ -491,17 +492,14 @@ class Writes:
             if len(words) > 2 and words[0] == "for" and words[2] == "in":
                 values = words[3:]  # `for f in a b c`: f is each in turn, if all are plain
                 vars_[words[1]] = ("for", values) if values and all(
-                    plain(v) for v in values) else UNKNOWN
+                    plain(v) for v in values) and words[1] not in multi else UNKNOWN
                 continue
             if words and all(SET.fullmatch(w) for w in words):
                 for w in words:
                     name, value = SET.fullmatch(w).groups()
                     prev = ANYWHERE if name == "OLDPWD" else prev  # where `cd -` goes
-                    if not straight:
-                        continue  # settle() fixed every variable at the switch
-                    if chain:
-                        was.setdefault(name, vars_.get(name, UNKNOWN))
-                    vars_[name] = self.value(name, value, cwd, vars_)
+                    vars_[name] = UNKNOWN if name in multi else self.value(name, value, cwd,
+                                                                            vars_)
                 continue
             while words and SET.fullmatch(words[0]):  # `A=1 cmd`: for cmd only
                 words = words[1:]
@@ -517,9 +515,10 @@ class Writes:
                     cwd, prev = new, new_prev
             elif name == "tee":
                 self.tee(args, cwd, vars_)
-            elif name == "mkdir":  # a cd into it later succeeds
+            elif name == "mkdir" and straight and not chain:  # surely runs: a later cd works
                 self.made |= {r for a in args if not a.startswith("-") for c in cwd
-                              if (r := self.resolve(a, c, vars_, new_ok=False))}
+                              if (r := self.resolve(a, c, vars_, new_ok=False))
+                              and ("-p" in args or os.path.isdir(os.path.dirname(r)))}
             elif name in SHELLS:
                 script = self.script(args)
                 if script is not None:
@@ -551,22 +550,29 @@ class Writes:
             if w not in command_words:
                 return
 
-    def settle(self, pieces, cwd, vars_, was):
-        """At the switch out of a straight stream: fix each variable the rest of the stream
-        sets (or that was set after && in the current list) at its one possible value, or
-        UNKNOWN when its value now, its value before that &&, and every later assignment don't
-        all agree. An assignment that runs on some paths only can't be followed in order."""
-        values = {name: {vars_.get(name, UNKNOWN), old} for name, old in was.items()}
+    def multi(self, pieces, command_words):
+        """The variables the stream's pieces assign more than once: by assignment words, as a
+        `for` variable, or through export, declare, typeset, local, readonly or read (each of
+        those counts as two, as its value isn't followed)."""
+        count = {}
         for words, *_ in pieces:
+            k = 0
+            while k < len(words) and words[k] in command_words:
+                k += 1
+            words = words[k:]
             if words and all(SET.fullmatch(w) for w in words):
-                for w in words:
-                    name, value = SET.fullmatch(w).groups()
-                    values.setdefault(name, {vars_.get(name, ABSENT)})
-                    values[name].add(self.value(name, value, cwd, vars_)
-                                     if "$" not in value or value.startswith("$(…)") else UNKNOWN)
-        for name, found in values.items():
-            found.discard(ABSENT)  # unset on a path: `> $X` writes nothing there
-            vars_[name] = found.pop() if len(found) == 1 else UNKNOWN
+                names = [(SET.fullmatch(w).group(1), 1) for w in words]
+            elif len(words) > 1 and words[0] == "for":
+                names = [(words[1], 1)]
+            else:
+                while words and SET.fullmatch(words[0]):
+                    words = words[1:]
+                name, args = self.head(words)
+                names = [(a.split("=")[0], 2) for a in args if NAME.fullmatch(a.split("=")[0])
+                         ] if name in DECLARES | {"read"} else []
+            for name, n in names:
+                count[name] = count.get(name, 0) + n
+        return {name for name, n in count.items() if n > 1}
 
     def reach(self, cwd, cds, vars_, loops):
         """Every dir the shell may be in from cwd after cds (name, args). With no loop each runs
