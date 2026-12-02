@@ -7,7 +7,9 @@ assertion name in the check to a mutant. Every edit is matched
 against the template in a browser-free test, so renaming a rule fails loudly
 instead of turning a mutant into a pass. Browser cases skip with the reason
 printed to stderr when no chrome-headless-shell is found. fixtures/previous-template.html is
-the template from before the corner zoom: a mock built from it must keep passing.
+the template from before the corner zoom, and fixtures/template-2026-11.html the one from before
+saved picks: mocks built from either must keep passing. A temp copy gets its own MOCK_ID, as a
+mock built from the template does.
 """
 import importlib.util
 import os
@@ -23,6 +25,8 @@ TEMPLATE = ROOT / "skills/mocks/template/mock.html"
 CHECK = ROOT / "skills/mocks/scripts/layout_check.py"
 # The template as it shipped before the corner zoom: mocks built from it must keep passing.
 PREVIOUS_TEMPLATE = ROOT / "tests/mocks/fixtures/previous-template.html"
+# The template as it shipped before saved picks, with no MOCK_ID.
+NOVEMBER_TEMPLATE = ROOT / "tests/mocks/fixtures/template-2026-11.html"
 
 spec = importlib.util.spec_from_file_location("layout_check", CHECK)
 layout_check = importlib.util.module_from_spec(spec)
@@ -72,6 +76,8 @@ FRAMES_BLOCK = """const FRAMES = [
 FRAME_HOOK = 'id="frame"'
 QUESTIONS_OPEN = "const QUESTIONS = [\n"
 QUESTIONS_CLOSE = "\n];\nconst ABOUT"
+ID_LINE = 'const MOCK_ID = "orders-page-mock";'
+OWN_ID = (ID_LINE, 'const MOCK_ID = "layout-test-mock";')
 
 
 def extra_groups(count: int) -> str:
@@ -237,9 +243,9 @@ class TemporaryPages(unittest.TestCase):
         self.addCleanup(self.dir.cleanup)
         self.template = TEMPLATE.read_text(encoding="utf-8")
 
-    def page(self, edits: list[tuple[str, str]] = ()) -> pathlib.Path:
+    def page(self, edits: list[tuple[str, str]] = (), own_id: bool = True) -> pathlib.Path:
         path = pathlib.Path(self.dir.name, "page.html")
-        path.write_text(apply_edits(self.template, list(edits)), encoding="utf-8")
+        path.write_text(apply_edits(self.template, [OWN_ID] * own_id + list(edits)), encoding="utf-8")
         return path
 
 
@@ -248,8 +254,13 @@ class StaticFiles(TemporaryPages):
         for name, mutant in MUTANTS.items():
             with self.subTest(name):
                 apply_edits(self.template, mutant["edits"])
+        apply_edits(self.template, [OWN_ID])
         apply_edits(self.template, [(FRAMES_BLOCK, ""), (FRAME_HOOK, 'id="x"'),
                                     (QUESTIONS_OPEN, ""), (QUESTIONS_CLOSE, "")])
+
+    def test_the_check_reads_the_template_s_id(self):
+        self.assertEqual(layout_check.template_id(), "orders-page-mock")
+        self.assertEqual(self.template.count(ID_LINE), 1)
 
     def test_every_assertion_has_a_mutant(self):
         source = CHECK.read_text(encoding="utf-8")
@@ -321,6 +332,24 @@ class CleanPages(TemporaryPages):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.splitlines()[-1], "LAYOUT_OK")
         self.assertNotIn("zoom 200%", result.stdout)
+
+    def test_a_mock_from_before_saved_picks_still_passes(self):
+        result = run_check(NOVEMBER_TEMPLATE)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "LAYOUT_OK")
+        self.assertNotIn("WARN", result.stdout)
+
+    def test_the_template_itself_passes_with_no_warning(self):
+        result = run_check(TEMPLATE)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "LAYOUT_OK")
+        self.assertNotIn("WARN", result.stdout)
+
+    def test_a_copy_that_keeps_the_template_s_id_warns(self):
+        result = run_check(self.page(own_id=False))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('WARN MOCK_ID is the template\'s own "orders-page-mock"', result.stdout)
+        self.assertEqual(result.stdout.splitlines()[-1], "LAYOUT_OK")
 
     def test_every_wide_assertion_runs_for_every_frame(self):
         lines = parsed(run_check(self.page()).stdout)
