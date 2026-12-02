@@ -1,14 +1,28 @@
 #!/usr/bin/env bash
-# PreToolUse(Write) hook: denies a Write over an existing file this session has not read, or one
-# that would cut a file of 1 KB or more to under a fifth of its size. The Write tool's own
+# PreToolUse(Write|Bash) hook: denies a Write over an existing file this session has not read, or
+# one that would cut a file of 1 KB or more to under a fifth of its size; denies once a Bash write
+# that empties such a file (>, >|, >!, &>, >& file, tee without -a). The Write tool's own
 # read-before-write check last fired in Claude Code 2.1.285. The rules and why are in
 # hooks/overwrite_guard.py; tests/setup/test_overwrite_guard.py holds the cases.
 #
 # This shim passes the event on stdin to the module beside this script's real path, run by
-# python3 -I. It FAILS OPEN: a missing python3 or module, or any error, allows the Write (errors
+# python3 -I. It FAILS OPEN: a missing python3 or module, or any error, allows the call (errors
 # and denies go to $XDG_STATE_HOME/dotclaude/overwrite-guard.log).
 set -uo pipefail
 
 src=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null) || exit 0
-python3 -I "${src%/*}/overwrite_guard.py" 2>/dev/null
+event=$(cat)
+# A Bash command with no > and no tee writes no file this guard judges: skip python's startup,
+# which runs on every Bash call otherwise. The > forms that never truncate a file (appends, fd
+# duplications, /dev/null) are cut first, as overwrite_guard.py's HARMLESS does. A quote inside
+# a JSON string is escaped, so only the real tool_name key matches.
+case "$event" in
+    *'"tool_name":"Bash"'* | *'"tool_name": "Bash"'*)
+        rest=${event//>>/}
+        rest=${rest//>&[0-9-]/}
+        rest=${rest//>\/dev\/null/}
+        rest=${rest//> \/dev\/null/}
+        case "$rest" in *'>'* | *tee*) ;; *) exit 0 ;; esac ;;
+esac
+printf '%s' "$event" | python3 -I "${src%/*}/overwrite_guard.py" 2>/dev/null
 exit 0

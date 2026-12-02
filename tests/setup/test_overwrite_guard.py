@@ -23,14 +23,16 @@ def use(tid, name, **inp):
         {"type": "tool_use", "id": tid, "name": name, "input": inp}]}}
 
 
-def result(tid, error=False):
+def result(tid, error=False, content=None):
     block = {"tool_use_id": tid, "type": "tool_result", "content": "ok"}
     if error:
         block.update(is_error=True, content="PreToolUse:Write hook error: denied")
+    if content is not None:
+        block["content"] = content
     return {"type": "user", "message": {"role": "user", "content": [block]}}
 
 
-class Guard(unittest.TestCase):
+class Fixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -80,6 +82,8 @@ class Guard(unittest.TestCase):
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertIn(f"deny {rule}", self.log())
 
+
+class Guard(Fixture):
     def test_the_incident_is_denied_by_read_proof(self):
         out = self.fire()
         self.assertDenied(out, "read-proof")
@@ -296,6 +300,232 @@ class Guard(unittest.TestCase):
         p = subprocess.run(["bash", HOOK], input=json.dumps(event), capture_output=True,
                            text=True, env=dict(os.environ, XDG_STATE_HOME=self.state))
         self.assertEqual(p.stdout, "")
+
+
+class BashGuard(Fixture):
+    """The Bash rule: a write that truncates an existing, non-empty file (`>`, `>|`, `>!`, `&>`,
+    `>& file`, `tee` without -a) this session never read is denied once."""
+
+    NAME = "memory/karaoke-personal-product.md"
+
+    def setUp(self):
+        super().setUp()
+        self.scratch = os.path.join(self.tmp, "scratch")
+        os.makedirs(self.scratch)
+        # The test tree sits under the sandbox's /tmp/claude-<uid>: only this root is temp here.
+        self.fire_env = {"OVERWRITE_GUARD_TEMP_ROOTS": self.scratch}
+
+    def run_bash(self, command, cwd=None, **extra):
+        event = {"session_id": SID, "transcript_path": self.transcript, "cwd": cwd or self.proj,
+                 "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                 "tool_input": {"command": command, "description": "x"}, **extra}
+        env = dict(os.environ, XDG_STATE_HOME=self.state, **self.fire_env)
+        p = subprocess.run(["bash", HOOK], input=json.dumps(event), capture_output=True,
+                           text=True, env=env, timeout=10)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)["hookSpecificOutput"] if p.stdout.strip() else None
+
+    def denied(self, command, rule="bash-read-proof", **kw):
+        out = self.run_bash(command, **kw)
+        self.assertDenied(out, rule)
+        return out["permissionDecisionReason"]
+
+    def resent(self, command, reason, tid="toolu_7"):
+        """The transcript after a deny of command: its tool_use and an is_error result holding
+        the reason, as Claude Code records a PreToolUse deny."""
+        call = dict(use(tid, "Bash", command=command), cwd=self.proj)
+        return [call, result(tid, error=True, content=f"PreToolUse:Bash hook error: {reason}")]
+
+    def test_the_incident_shape_is_denied(self):
+        reason = self.denied(f"cat > {self.NAME} <<'EOF'\nPLACEHOLDER\nEOF")
+        self.assertIn(self.NAME, reason)
+        self.assertIn("[overwrite-guard bash ", reason)
+
+    def test_every_truncating_spelling_is_denied(self):
+        for command in (f"echo x > {self.NAME}", f"echo x >| {self.NAME}", f"echo x >! {self.NAME}",
+                        f"make &> {self.NAME}", f"make 2> {self.NAME}", f"make >& {self.NAME}",
+                        f"echo x | tee {self.NAME}", f"echo x | tee -p {self.NAME}",
+                        f"echo x | sudo tee {self.NAME} >/dev/null",
+                        f"bash -c 'echo x > {self.NAME}'",
+                        f"out={self.NAME}; echo x > \"$out\"",
+                        f"true && echo x > {self.NAME} || false",
+                        f"cd memory && echo x > karaoke-personal-product.md",
+                        f"(cd memory; echo x > karaoke-personal-product.md)",
+                        f"echo x > {self.file}"):
+            with self.subTest(command=command):
+                self.denied(command)
+
+    def test_a_quoted_or_escaped_name_is_denied(self):
+        spaced = os.path.join(self.proj, "my notes.md")
+        self.write(spaced, "z" * 20)
+        for command in ('echo x > "my notes.md"', "echo x > 'my notes.md'", "echo x > my\\ notes.md"):
+            with self.subTest(command=command):
+                self.denied(command)
+
+    def test_a_tilde_path_is_denied(self):
+        self.fire_env["HOME"] = self.proj
+        self.denied(f"echo x > ~/{self.NAME}")
+
+    def test_two_targets_go_in_one_reason(self):
+        other = os.path.join(self.proj, "other.md")
+        self.write(other, "z")
+        reason = self.denied(f"echo a > {self.NAME}; echo b > other.md")
+        self.assertIn(self.NAME, reason)
+        self.assertIn("other.md", reason)
+        self.assertEqual(reason.count("[overwrite-guard bash "), 2)
+        self.assertEqual(self.log().count("deny bash-read-proof"), 2)
+
+    def test_a_resend_after_the_deny_passes(self):
+        command = f"cat > {self.NAME} <<'EOF'\nnew\nEOF"
+        reason = self.denied(command)
+        self.entries(self.resent(command, reason))
+        self.assertIsNone(self.run_bash(command))
+        self.assertIn("pass bash-once", self.log())
+        # Once per file: another command onto the same file passes too, another file doesn't.
+        self.assertIsNone(self.run_bash(f"echo x > {self.NAME}"))
+        other = os.path.join(self.proj, "other.md")
+        self.write(other, "z")
+        self.denied("echo x > other.md")
+
+    def test_the_marker_counts_only_in_a_tool_result(self):
+        command = f"echo x > {self.NAME}"
+        reason = self.denied(command)
+        said = {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "text", "text": reason}]}}
+        self.entries([said])
+        self.denied(command)
+
+    def test_a_marker_in_a_list_content_counts(self):
+        command = f"echo x > {self.NAME}"
+        reason = self.denied(command)
+        rows = self.resent(command, reason)
+        rows[1]["message"]["content"][0]["content"] = [{"type": "text", "text": reason}]
+        self.entries(rows)
+        self.assertIsNone(self.run_bash(command))
+
+    def test_a_read_first_passes(self):
+        self.entries([use("toolu_1", "Read", file_path=self.file), result("toolu_1")])
+        self.assertIsNone(self.run_bash(f"echo x > {self.NAME}"))
+        self.entries([dict(use("toolu_1", "Bash", command=f"cat {self.NAME}"), cwd=self.proj),
+                      result("toolu_1")])
+        self.assertIsNone(self.run_bash(f"echo x | tee {self.NAME}"))
+
+    def test_appends_fds_and_devices_pass(self):
+        for command in (f"echo x >> {self.NAME}", f"make &>> {self.NAME}", f"echo x | tee -a {self.NAME}",
+                        f"echo x | tee --append {self.NAME}", "make > /dev/null 2>&1", "echo x >&2",
+                        "make 2>&1 | head", "echo x > /dev/stderr", f"cat < {self.NAME}",
+                        f"wc -l <> {self.NAME}", "ls -l"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_bash(command))
+        self.assertNotIn("deny", self.log())
+
+    def test_new_and_empty_targets_pass(self):
+        empty = os.path.join(self.proj, "empty.md")
+        self.write(empty, "")
+        self.assertIsNone(self.run_bash("echo x > empty.md"))
+        self.assertIsNone(self.run_bash("echo x > brand-new.md"))
+        os.makedirs(os.path.join(self.proj, "sub"))
+        self.assertIsNone(self.run_bash(f"cd sub && echo x > {os.path.basename(self.file)}"))
+
+    def test_temp_targets_pass(self):
+        kept = os.path.join(self.scratch, "out.txt")
+        self.write(kept, "z" * 100)
+        for command in (f"echo x > {kept}", "echo x > $TMPDIR/out.txt", "echo x > ${TMPDIR}/out.txt",
+                        'echo x > "$TMPDIR/out.txt"', 't=$(mktemp); echo x > "$t"',
+                        't="$(mktemp -d)"; echo x > $t', 'cd "$TMPDIR" && echo x > out.txt'):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_bash(command))
+
+    def test_the_default_temp_roots(self):
+        guard = load_guard()
+        for path in ("/tmp/claude-1000/s/123/scratchpad/x", "/tmp/claude/x", "/private/tmp/claude/x"):
+            self.assertTrue(guard.temp_path(path, None), path)
+        for path in ("/tmp/x", "/tmp/claudette/x", "/home/u/tmp/claude-1/x"):
+            self.assertFalse(guard.temp_path(path, None), path)
+
+    def test_a_heredoc_body_is_not_a_command(self):
+        command = f"cat > new.md <<'EOF'\necho x > {self.NAME}\nEOF"
+        self.assertIsNone(self.run_bash(command))
+
+    def test_an_unresolved_target_denies_once_per_command(self):
+        for command in ('echo x > "$out"', "echo x > $(pick)", "echo x > *.md",
+                        'cd "$d" && echo x > notes.md', 'pushd memory && echo x > notes.md'):
+            with self.subTest(command=command):
+                reason = self.denied(command, "bash-unresolved")
+                self.entries(self.resent(command, reason))
+                self.assertIsNone(self.run_bash(command))
+                self.entries([])
+
+    def test_an_unreadable_command_denies_once_if_it_may_write(self):
+        command = f"echo 'x > {self.NAME}"   # an unclosed quote
+        reason = self.denied(command, "bash-unparsed")
+        self.entries(self.resent(command, reason))
+        self.assertIsNone(self.run_bash(command))
+        # Arithmetic is read past; an unreadable command with no file write passes.
+        self.assertIsNone(self.run_bash("echo $((1 + 2)) 2>&1"))
+        self.denied(f"echo $((1 + 2)) > {self.NAME}")
+        self.assertIsNone(self.run_bash("echo 'unclosed 2>&1"))
+
+    def test_no_transcript_passes_and_logs(self):
+        os.remove(self.transcript)
+        self.assertIsNone(self.run_bash(f"echo x > {self.NAME}"))
+        self.assertIn("no-transcript", self.log())
+
+    def test_a_subagent_is_judged_by_its_own_transcript(self):
+        agent_transcript = os.path.join(self.proj, SID, "subagents", "agent-a1b2c3.jsonl")
+        self.entries([use("toolu_1", "Read", file_path=self.file), result("toolu_1")])
+        self.entries([], path=agent_transcript)
+        self.denied(f"echo x > {self.NAME}", agent_id="a1b2c3")
+
+    def hooks_copy(self, module=None, lexer=None):
+        """A copy of the shim with its module (or the real one) and, optionally, a lexer module."""
+        hooks = os.path.join(self.tmp, "hooks")
+        os.makedirs(hooks, exist_ok=True)
+        shutil.copy(os.path.join(REPO, "hooks", "overwrite-guard.sh"), hooks)
+        if module is None:
+            shutil.copy(os.path.join(REPO, "hooks", "overwrite_guard.py"), hooks)
+        else:
+            self.write(os.path.join(hooks, "overwrite_guard.py"), module)
+        if lexer is not None:
+            self.write(os.path.join(hooks, "excluded_guard.py"), lexer)
+        env = dict(os.environ, XDG_STATE_HOME=self.state)
+
+        def run(command):
+            event = {"session_id": SID, "transcript_path": self.transcript, "cwd": self.proj,
+                     "tool_name": "Bash", "tool_input": {"command": command}}
+            return subprocess.run(["bash", os.path.join(hooks, "overwrite-guard.sh")],
+                                  input=json.dumps(event), capture_output=True, text=True,
+                                  env=env, timeout=10).stdout
+        return run
+
+    def test_the_shim_skips_python_without_a_write(self):
+        ran = os.path.join(self.tmp, "ran")
+        run = self.hooks_copy(module=f"open({ran!r}, 'a').write('x')\n")
+        for command in ("ls -l | wc -l", "make 2>&1 | head", "make >/dev/null 2>&1",
+                        "make 2> /dev/null", "echo x >> notes.md", "echo x >&2", "exec 3>&-"):
+            run(command)
+            self.assertFalse(os.path.exists(ran), command)
+        for command in (f"echo x > {self.NAME}", "echo x | tee notes.md"):
+            run(command)
+            self.assertTrue(os.path.exists(ran), command)
+            os.remove(ran)
+
+    def test_python_skips_the_lexer_without_a_write(self):
+        # The lexer module is broken: a command left with no > once the harmless forms are cut
+        # never loads it; one with > does, fails open and logs the error.
+        run = self.hooks_copy(lexer="raise RuntimeError('broken')\n")
+        self.assertEqual(run("wc -l <> notes.md"), "")   # the shim lets <> by; python cuts it
+        self.assertEqual(self.log(), "")
+        self.assertEqual(run(f"echo x > {self.NAME}"), "")
+        self.assertIn("error", self.log())
+
+def load_guard():
+    import importlib.util
+    path = os.path.join(REPO, "hooks", "overwrite_guard.py")
+    spec = importlib.util.spec_from_file_location("overwrite_guard", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 if __name__ == "__main__":

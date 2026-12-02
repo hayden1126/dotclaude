@@ -335,7 +335,7 @@ sees it.
 | `hooks/md_render.py` | Not a hook: the stdlib markdown-to-terminal renderer (bold, italic, code, links, headings, lists, code blocks, tables, wrapped by terminal cells) that the banner and `tmux/pass-last` load by path | symlink `~/.claude/hooks/md_render.py` |
 | `hooks/session-registry.sh` | SessionStart/SessionEnd hook: records which session is open in which tmux tab (`$XDG_STATE_HOME/dotclaude/open-sessions/`), with the window's tab bar placement (`@tab_place`, as `place`) and the `--model` and `--effort` its claude launched with (as `model` and `effort`), for `claude-restore`; deletes the entry on `/exit` or `/clear`, marks it when the window or claude is killed; then hands each payload to `claude-saved` (Star and Shelve; the star follows `/clear`); does nothing outside tmux | symlink `~/.claude/hooks/session-registry.sh` |
 | `hooks/session-summary.sh` | Stop hook: regenerates the session's short (`<=32`-char) tab label via a direct Haiku Messages-API call (`hooks/haiku.py`: Claude subscription OAuth token, stdlib urllib, no API key/jq), detached so it never blocks; caches it to `<config-dir>/session-summaries/<session_id>.title.txt` for `session-title.sh` | symlink `~/.claude/hooks/session-summary.sh` |
-| `hooks/overwrite-guard.sh` | PreToolUse(Write) hook: denies a Write over a file this session hasn't read, or one that cuts a file of 1 KB or more to under a fifth; a shim over `hooks/overwrite_guard.py`; fails open | symlink `~/.claude/hooks/overwrite-guard.sh` and `overwrite_guard.py` |
+| `hooks/overwrite-guard.sh` | PreToolUse(Write\|Bash) hook: denies a Write over a file this session hasn't read, or one that cuts a file of 1 KB or more to under a fifth, and denies once a Bash `>` or `tee` that would empty such an unread file; a shim over `hooks/overwrite_guard.py` (which loads `hooks/excluded_guard.py`'s lexer); fails open | symlink `~/.claude/hooks/overwrite-guard.sh` and `overwrite_guard.py` |
 | `hooks/ask-check.sh` | PreToolUse(AskUserQuestion) hook: denies a risky ask once, before the dialog, with a 6-point checklist as the reason, and lets the resend through; a shim over `hooks/ask_check.py`; fails open | symlink `~/.claude/hooks/ask-check.sh` and `ask_check.py` |
 | `hooks/practices-check.sh` | PreToolUse(Edit, Write, MultiEdit, Bash), PostToolUse(Bash) and SessionStart hook: the engine for the practices skills' `events.toml` files. It denies an edit once until its skill is loaded, denies once on a bad pattern, and re-injects the skills' must-hold lines after compaction. At a commit it reports what the new commits add that a rule flags, it denies a `git push` once while unpushed commits hold findings, and it denies `gh pr ready` once until a reviewer ran with the touched skills' lines. It refuses `gh pr ready` and a non-draft `gh pr create` every time until the PR body has a `Skipped:` line (`Skipped: nothing` passes), read with `gh pr view`. It denies a package install once per new package until its install scripts are read or turned off (SEC-64), and it denies once a Bash command whose text a rule flags (L2b). A shim over `hooks/practices_check.py`; the Bash entries sit behind a shell prefilter; fails open but reports errors at session start | symlink `~/.claude/hooks/practices-check.sh`, `practices_check.py` and `bash_words.py` |
 | `hooks/long-runs-check.sh` | PreToolUse(Bash) hook: denies a heavy gate once per session and compaction window until the `long-runs` skill is loaded. Heavy gates are `lane trial`, `lane lock suite` or `gate`, a repo's `[long_runs] gates` in `.claude/practices/config.toml`, and a second different whole test suite. A shim over `hooks/long_runs_check.py`, behind a shell prefilter; fails open | symlink `~/.claude/hooks/long-runs-check.sh` and `long_runs_check.py` |
@@ -742,7 +742,7 @@ need nothing extra.
   and a non-image named like an image is refused. Each time it receives one, it deletes its own
   images older than a day (Claude Code reads an image when it is pasted) and other files older than
   7 days; Downloads is never pruned.
-- **PreToolUse(`Write`): `overwrite-guard.sh`** (in this repo). The Write tool's own "File has not
+- **PreToolUse(`Write|Bash`): `overwrite-guard.sh`** (in this repo). The Write tool's own "File has not
   been read yet" check last fired in Claude Code 2.1.285, and on 2.1.289 a Write of `PLACEHOLDER`
   replaced an unread 6 KB memory file (`docs/blind-overwrite-brief.md`). The guard denies a Write
   over an existing, non-empty file in two cases:
@@ -759,6 +759,20 @@ need nothing extra.
   error allows the Write, and a transcript it can't find skips read-proof (shrink still applies).
   A transcript line that doesn't parse, or nests too deep for json, is skipped and proves nothing.
   Errors and denies are logged to `$XDG_STATE_HOME/dotclaude/overwrite-guard.log`.
+
+  On Bash it denies once. On 2026-11-11 a session replaced a tracked file other modules import
+  with `cat > <path> <<EOF`, which the Write rules never see. A Bash write that empties a file
+  first (`>`, `>|`, `>!`, `&>`, `>& file` with any fd, or `tee` without `-a`) is denied when its
+  target is an existing, non-empty file with no read-proof; sending the same command again
+  passes, and so does any later write to that file in the session. `>>`, `/dev/null`, `>&2` and
+  temp targets (`$TMPDIR`, `$(mktemp)`, `/tmp/claude-*`, which holds the scratchpad) pass. A
+  target it can't work out (a variable, a substitution, a glob) and a command it can't parse
+  that shows a write are denied once per command. Commands are read with the excluded guard's
+  zsh lexer: quotes, heredocs, subshells, substitutions, a literal `cd` and `bash -c '...'` are
+  followed. Not seen: Python's `open(p, "w")`, `cp`, `mv`, `sed -i`, `dd`, and a script fed to a
+  shell on stdin. A Bash call with no `>` left after appends, fd copies and `/dev/null` costs
+  19 ms (the shim skips python); one the lexer reads costs about 150 ms, measured in a sandboxed
+  shell.
 - **PreToolUse(`AskUserQuestion`): `ask-check.sh`** (in this repo). Asks carried claims straight
   from an agent's report, named another live lane's file without the lane, and leaned on code
   names the user had never seen. A transcript search of 1,472 asks found these in plain sessions
