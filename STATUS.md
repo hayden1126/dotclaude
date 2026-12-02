@@ -941,9 +941,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     at its merge turn (window main:18, plan mode, so Hayden approves its plan first); it merges
     origin/main 07087b4 (README conflict expected), carries the lead's notes, then asks the lead
     for a heavy-run slot. Before giving one, check `lane ls` for another repo's timing run under
-    machine `quiet` shared: a trial beside it skews its numbers (seen 04:50Z). Parked after it:
-    compact-check #199; then practices, the `--admin` and overwrite-check lanes, demo-av.
-    stop-check reopens 2026-12-06.
+    machine `quiet` shared: a trial beside it skews its numbers (seen 04:50Z). After it:
+    compact-check #199 (parked); mocks-picks (opened 2026-12-02 on Hayden's "I want the mocks
+    skill change": a mock's picks survive a reload and a republish, localStorage keyed per mock,
+    after a probe that a published page has it; window main:18); mac-tests (on the Mac, opened
+    by Hayden there 2026-12-02); then practices, the `--admin` and overwrite-check lanes,
+    demo-av. stop-check reopens 2026-12-06.
   - **Heavy runs:** all three repos share the machine locks since 22:39Z 2026-12-01. dotclaude
     heavies still go one at a time on the lead's "slot: go", and the lead checks `lane ls` for
     other repos' waiting heavies first. Another repo's lead plans a quiet-last reorder of the
