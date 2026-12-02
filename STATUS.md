@@ -974,11 +974,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     on the Mac (told main moved to f987007), then practices. Before giving a slot, check `lane ls` for another repo's timing run under
     machine `quiet` shared: a trial beside it skews its numbers (seen 04:50Z). A session whose
     cwd moves into a subdir leaves an untracked `.claude/.cc-writes` there that stops
-    `lane sync-main` (seen at #198: `rmdir` it). After it: mocks-picks (opened 2026-12-02 on Hayden's "I want the mocks
-    skill change": a mock's picks survive a reload and a republish, localStorage keyed per mock,
-    after a probe that a published page has it; window main:18); mac-tests (on the Mac, opened
-    by Hayden there 2026-12-02); then practices, the `--admin` and overwrite-check lanes,
-    demo-av. stop-check reopens 2026-12-06.
+    `lane sync-main` (seen at #198: `rmdir` it).
+    **Merge order (Hayden's pick 2026-12-02, lanes opened that day):** mac-tests (on the Mac),
+    the gh merge-ask lane (opens after mac-tests merges, same file), practices (unparked for
+    its next PR: start-note fix, batch #172, cheaper review), merge-admin (`feat/merge-admin`),
+    bash-overwrite (`feat/bash-overwrite`), two-machine (`feat/two-machine-lanes`, items 1-5,
+    pick B with the security-lane exception, Mac-to-PC lead route, and the sync-main fix pick
+    C; several PRs, Keep open), then demo-av. stop-check reopens 2026-12-06. All four PC lanes
+    opened in plan mode, so Hayden approves each plan in its window; briefs in their records.
   - **Heavy runs:** all three repos share the machine locks since 22:39Z 2026-12-01. dotclaude
     heavies still go one at a time on the lead's "slot: go", and the lead checks `lane ls` for
     other repos' waiting heavies first. Another repo's lead plans a quiet-last reorder of the
