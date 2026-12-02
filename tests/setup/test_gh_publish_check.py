@@ -490,6 +490,33 @@ class Shim(unittest.TestCase):
                                 "ghpr api", "git push origin gh-pr", "gh-pr issue"):
                     self.assertEqual(self.run_shim(command), "", command)
 
+    def test_a_path_without_cat_still_judges_the_event(self):
+        # The shim reads the event with a builtin: a PATH holding no cat (a Mac's /usr/bin;
+        # here one dir holding only bash, python3 and readlink) still gets it read.
+        tools = os.path.join(self.tmp, "tools")
+        os.makedirs(tools)
+        os.symlink(shutil.which("bash"), os.path.join(tools, "bash"))
+        os.symlink(sys.executable, os.path.join(tools, "python3"))
+        os.symlink(shutil.which("readlink"), os.path.join(tools, "readlink"))
+        self.assertIsNone(shutil.which("cat", path=tools))
+        with open(MODULE) as f:
+            self.module(f.read().replace("\nINDEX = None", f"\nINDEX = {self.index!r}"))
+        self.env["PATH"] = tools
+        out = json.loads(self.run_shim(f"gh pr create -t 'x {WORD}'"))
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.module("import sys\nsys.exit(3)\n")
+        out = json.loads(self.run_shim("gh pr view 5"))
+        self.assertIn("could not run", out["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_an_empty_event_is_refused(self):
+        for raw in ("", "   \n"):
+            with self.subTest(raw=raw):
+                p = subprocess.run(["bash", SHIM], input=raw, capture_output=True, text=True,
+                                   timeout=30)
+                out = json.loads(p.stdout)["hookSpecificOutput"]
+                self.assertEqual(out["permissionDecision"], "deny")
+                self.assertIn("got no hook event", out["permissionDecisionReason"])
+
     def test_the_shim_is_executable(self):
         self.assertTrue(os.access(SHIM, os.X_OK))
 

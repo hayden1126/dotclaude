@@ -20,6 +20,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -3156,6 +3157,32 @@ class Session(Guard):
 
 
 class FailsClosed(Guard):
+    def test_a_path_without_cat_still_judges_the_event(self):
+        # The shim reads the event with a builtin: a PATH holding no cat (a Mac's /usr/bin;
+        # here a writable dir plus one holding only python3 and readlink) still gets it read.
+        tools = self.protect(self.mkdir("tools"))
+        for name in ("python3", "readlink"):
+            target = sys.executable if name == "python3" else shutil.which(name)
+            os.symlink(target, os.path.join(tools, name))
+        self.assertIsNone(shutil.which("cat", path=f"{self.wbin}:{tools}"))
+        event = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                 "cwd": self.proj, "tool_input": {"command": "git push"}}
+        p = subprocess.run([_host.bash_on(os.environ.get("PATH", "")), HOOK],
+                           input=json.dumps(event), capture_output=True, text=True, timeout=20,
+                           env=dict(self.env, PATH=f"{self.wbin}:{tools}"), cwd=self.proj)
+        out = json.loads(p.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("(rule2)", out["permissionDecisionReason"])
+
+    def test_an_empty_event_is_refused(self):
+        # A PreToolUse(Bash) event is never empty, so one that reads empty names no command
+        # the shim could let through.
+        for raw in ("", "   \n"):
+            with self.subTest(raw=raw):
+                out = self.fire(None, raw=raw)
+                self.assertEqual(out["permissionDecision"], "deny")
+                self.assertIn("got no hook event", out["permissionDecisionReason"])
+
     def test_an_unparsable_payload_falls_back_to_the_head_word(self):
         for command, deny in (("git push", True), ("  FOO=1 gh pr view", True),
                               ("\\n\\tlane ls", True), ("codex;ls", True), ("ls", False),

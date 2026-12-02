@@ -11,7 +11,13 @@
 # (anywhere: `cd x && gh pr edit 5` too), and allows anything else.
 set -uo pipefail
 
-input=$(cat)
+# A builtin read, not cat: the hook's PATH may hold no cat (a Mac keeps it in /bin only).
+input=$(</dev/stdin)
+# A PreToolUse(Bash) event is never empty: one that reads empty names no command to judge.
+if [[ -z ${input//[[:space:]]/} ]]; then
+    printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[gh-publish] The gh publish check got no hook event, so it refuses the call."}}\n'
+    exit 0
+fi
 
 fallback() {
     local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)' cmd=""
