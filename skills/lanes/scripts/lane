@@ -1544,6 +1544,8 @@ def cmd_init(args) -> None:
         parse_block(cfg.get("block", 1), parse_ports(cfg["ports"]))  # the two, as they'll stand
         if args.autopass is not None:  # unset means on (autopass_state.decide)
             cfg["autopass"] = args.autopass
+        if args.push_ok is not None:  # unset means off (hooks/push_guard.py)
+            cfg["push-ok"] = args.push_ok
         for key in PICKS:  # empty means no flag at `open`: the pin, or the default effort
             value = getattr(args, key)
             if value == "":
@@ -1638,6 +1640,11 @@ def cmd_new(args) -> None:
                 "fetches with the credential the sandbox hides. Run it as a bare `lane new ...` "
                 "(excludedCommands runs that outside the sandbox)")
     repo = lanes_repo()
+    if args.private_fix and not repo.is_main:
+        # The flag makes each push of the lane ask (hooks/push_guard.py): the lead sets it.
+        raise LaneError(f"refusing: only the lead (the main checkout) flags a lane as fixing a "
+                        f"private finding: run `lane new {args.id} --private-fix` from "
+                        f"{repo.main}")
     cfg = repo.config()
     reqs = requests(args.claim)
     branch = args.branch or args.id
@@ -1709,6 +1716,13 @@ def cmd_new(args) -> None:
                 lane = new_record(args.id, branch, os.path.realpath(path), base_sha, block,
                                   reqs)
                 lane.update(state="setup-failed", setup_failed="verify")
+                if args.private_fix:  # before the tree exists: no moment runs it unflagged
+                    flag = repo.private_fix_path(args.id)
+                    try:
+                        write_json(flag, {"id": args.id, "created": lane["created"]})
+                    except OSError as e:
+                        raise LaneError(f"lane {args.id}'s private-fix flag {flag} couldn't be "
+                                        f"written ({e.strerror or e}). {NO_LANE}")
                 if args.reuse_branch:  # its branch may hold a PR older than the lane (merges_of)
                     lane["reused"] = True
                 # The lane's finishing lock first, held to the end: from here until `new` has
@@ -6752,6 +6766,14 @@ def close_lane(args) -> None:
              f"harmless, since no later lane {args.id} takes it (it names this one's created "
              "stamp)")
     try:
+        os.remove(repo.private_fix_path(args.id))
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        warn(f"lane {args.id}'s private-fix flag is kept at {repo.private_fix_path(args.id)} "
+             f"({e.strerror}): a later lane {args.id} would ask before each push until it is "
+             "removed")
+    try:
         if finishing_fd is not None and (top := stores_fd()) is not None:
             try:
                 drop_mark(top, repo, args.id)
@@ -8796,6 +8818,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--locks", help="comma-separated names `lane lock` accepts, e.g. gate,e2e")
     p.add_argument("--autopass", action=argparse.BooleanOptionalAction, default=None,
                    help="auto-pass in the lanes and the main checkout (on when never set)")
+    p.add_argument("--push-ok", dest="push_ok", action=argparse.BooleanOptionalAction,
+                   default=None, help="the standing push OKs hooks/push_guard.py checks: the "
+                   "lead branch, and a mac-/pc- lane's own branch (off when never set)")
     p.add_argument("--model", help="claude --model for each `lane open` ('' for the "
                                    "ANTHROPIC_MODEL pin)")
     p.add_argument("--effort", help="claude --effort for each `lane open` ('' for the user's "
@@ -8840,6 +8865,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--overlaps", help="lanes (by id) whose files overlap")
     p.add_argument("--done-when", dest="done_when", help="done criteria")
     p.add_argument("--constraints")
+    p.add_argument("--private-fix", dest="private_fix", action="store_true",
+                   help="the lane fixes a private finding: each push of its branch asks "
+                   "(main checkout only; `lane done` clears it)")
     p = sub.add_parser("adopt", help="register an existing worktree as a lane, or finish one "
                                      "`new` left setup-failed")
     p.add_argument("path")

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# PreToolUse(Bash) hook: in a repo opted in with `lane init --push-ok`, the standing push OKs
+# (the lead branch from the main checkout, a mac-/pc- lane's own branch from that lane) hold
+# only for a plain `git push origin <branch>` that passes the checks; any other push from those
+# places asks, and a private denylist hit in a public repo's pushed range is refused. The rules
+# and why are in hooks/push_guard.py; tests/setup/test_push_guard.py holds the cases.
+#
+# This shim passes the event on stdin to the module beside this script's real path, run by
+# python3 -I, only when the event's text holds both words git and push. It FAILS CLOSED: if
+# Python exits non-zero or prints output that isn't JSON, it asks when the command's text has
+# the word git followed later by the word push (`cd x && git push` too), and allows the rest.
+set -uo pipefail
+
+input=$(cat)
+[[ $input == *git* && $input == *push* ]] || exit 0
+
+fallback() {
+    local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)' cmd=""
+    local push='(^|[^[:alnum:]_.-])git([^[:alnum:]_-].*[^[:alnum:]_-]|[^[:alnum:]_-])push([^[:alnum:]_-]|$)'
+    [[ $input =~ $re ]] && cmd=${BASH_REMATCH[1]}
+    cmd=${cmd//\\n/ }
+    cmd=${cmd//\\t/ }
+    cmd=${cmd//\\r/ }
+    if [[ $cmd =~ $push ]]; then
+        printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "[push-guard] The push guard could not run, so every git push asks until it can."}}\n'
+    fi
+    exit 0
+}
+
+src=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null) || fallback
+out=$(printf '%s' "$input" | python3 -I "${src%/*}/push_guard.py" 2>/dev/null) || fallback
+[[ -z $out ]] && exit 0
+printf '%s' "$out" | python3 -I -c 'import json, sys; json.loads(sys.stdin.read())' \
+    >/dev/null 2>&1 || fallback
+printf '%s\n' "$out"
+exit 0

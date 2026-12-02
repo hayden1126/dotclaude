@@ -391,6 +391,8 @@ OTHER_RULES = [
     Rule("Bash(lane init *--setup*)", "names the command each new lane runs",
          ["lane init --setup 'npm ci'"]),
     Rule("Bash(lane init *--root*)", "moves where lanes live", ["lane init --root ~/x-lanes"]),
+    Rule("Bash(lane init *--push-ok*)", "turns on the standing push OKs (hooks/push_guard.py)",
+         ["lane init --push-ok", "lane init --cap 3 --push-ok"]),
     Rule("Bash(lane done *--abandon*)", "closes a lane with unmerged work",
          ["lane done chart-fix --abandon"]),
     Rule("Bash(codex-delegate *--network*)", "opens the network to the delegated codex",
