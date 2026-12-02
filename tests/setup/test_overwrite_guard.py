@@ -538,13 +538,15 @@ class BashGuard(Fixture):
                         "bash -eo pipefail -c 'echo y > sub/notes.md'"):
             with self.subTest(command=command):
                 self.assertIn(sub, self.denied(command))
-        # pushd and popd set OLDPWD.
-        self.assertIn(sub, self.denied("cd sub && pushd /x && cd - && echo y > notes.md"))
+        # pushd may fail and leave OLDPWD where it was: `cd -` after it goes somewhere unseen.
+        self.denied("cd sub && pushd /x && cd - && echo y > notes.md", "bash-unresolved")
         # chdir moves in zsh but not in bash, a dir-stack entry and `cd old new` go somewhere
         # unseen: each makes the cwd unknown.
         for command in ("chdir sub && echo y > notes.md", "bash -c 'chdir sub; echo y > notes.md'",
                         "cd sub && cd -1 && echo y > notes.md", "cd +2 && echo y > notes.md",
-                        "cd sub && cd sub other && echo y > notes.md"):
+                        "cd sub && cd sub other && echo y > notes.md",
+                        "bash -c 'cd sub; chdir x; cd -; echo y > notes.md'",
+                        "cd sub; popd; cd -; echo y > notes.md"):
             with self.subTest(command=command):
                 self.denied(command, "bash-unresolved")
         # A backslash in the command after `>&1` is no fd copy's end.

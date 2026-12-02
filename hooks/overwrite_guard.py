@@ -43,7 +43,9 @@ rule: the new size can't be known.
   Each subshell, $(...), <(...) and >(...) is read from the cwd where it sits, a nested one
   inside its own; where a `${...}` hides a marker, a stream's bodies are read after it, from its
   first cwd if no cd ran in it. A backtick or heredoc body starts at the event's cwd only when the
-  command holds no cd, pushd or popd. `cd -` goes back to the cwd before (unknown at first). A variable set in the command is its value
+  command holds no cd, pushd or popd. `cd -` goes back to the cwd before (unknown at first, and
+  after a chdir, pushd, popd or dir-stack cd, whose outcome can't be seen). A cd is read as if it
+  succeeded: `cd missing; echo x > f` writes f in the cwd before it, unseen (known limit). A variable set in the command is its value
   ($HOME, $PWD and `$_` too; `${NAME:-word}` reads as $NAME), a `for` variable over plain words
   each of them, and a relative target in a temp cwd is temp whatever it holds. A path with an
   unknown part (a variable this can't follow, a substitution, a glob) is judged by globbing it,
@@ -448,14 +450,16 @@ class Writes:
                 # zsh's `cd -2`, `cd +1` (a dir-stack entry) and `cd old new` (a substitution
                 # in the cwd): somewhere this can't follow.
                 if STACK_ENTRY.fullmatch(dest) or len(dirs) > 1:
-                    prev, cwd = cwd, UNKNOWN
+                    prev, cwd = UNKNOWN, UNKNOWN  # where it went, and whether OLDPWD moved
                 elif dest == "-":
                     cwd, prev = prev, cwd
                 else:  # TEMP or UNKNOWN carry on to relative targets
                     prev, cwd = cwd, self.resolve(dest, cwd, vars_, new_ok=False)
-            elif name in ("pushd", "popd", "chdir"):  # each sets OLDPWD, where `cd -` goes
-                # chdir is zsh's cd but no command in bash or sh (`bash -c 'chdir d'` stays put)
-                moved, prev, cwd = True, cwd, UNKNOWN
+            elif name in ("pushd", "popd", "chdir"):
+                # chdir is zsh's cd but no command in bash or sh (`bash -c 'chdir d'` stays put),
+                # and pushd or popd on an empty stack fails: the cwd and OLDPWD (where `cd -`
+                # goes) are both unknown after any of them.
+                moved, prev, cwd = True, UNKNOWN, UNKNOWN
             elif name == "tee":
                 self.tee(args, cwd, vars_)
             elif name in SHELLS:
