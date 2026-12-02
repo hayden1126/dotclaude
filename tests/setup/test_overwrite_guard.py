@@ -606,6 +606,15 @@ class BashGuard(Fixture):
         self.assertIn(sub, self.denied("f=notes.md; cd sub; echo y > $f"))
         self.assertIn(sub, self.denied("LOG=notes.md; cd sub && make > $LOG"))
         os.remove(sub)
+        # round 10: a variable temp on some paths only, a mktemp name set otherwise too, a
+        # variable set after && in a list with ||; a dir made by mkdir in the command.
+        for command in ('[ -z "$KEEP" ] && OUT=notes.md || OUT=$TMPDIR/r.md; echo x > "$OUT"',
+                        'OUT=notes.md; if [ -n "$DRY" ]; then OUT=$TMPDIR/r.md; fi; echo x > "$OUT"',
+                        'OUT=notes.md; [ -z "$KEEP" ] && OUT=$(mktemp); echo x > "$OUT"',
+                        "X=notes.md; [ -f cfg ] && X=other.md || true; echo x > $X"):
+            with self.subTest(command=command):
+                self.denied(command)
+        self.assertIsNone(self.run_bash("mkdir -p web && cd web && echo '{}' > notes.md"))
         # A new file in every dir the shell may be in: nothing to empty.
         for command in ("mkdir -p sub && cd sub; echo y > cmake.log",
                         "if [ -d sub ]; then cd sub; fi; echo y > other.md"):

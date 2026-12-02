@@ -287,6 +287,7 @@ LOOP_MAX = 64  # a target's combinations of `for` values judged; more is unresol
 TEMP, UNKNOWN = "", None  # a target that is a temp path, or one this can't work out
 NEW = "\0new"  # a target with an unknown part that matches no existing file
 WILD = "\0"  # an unknown part of a word, while it is resolved
+ABSENT = "\0absent"  # a variable not set on some path
 PIPES = {"<(…)", ">(…)"}  # a process substitution: a pipe to a command, never a file
 # Expansion markers ShellLexer leaves in a word ($(…), <(…), (…), ${…}, `…`, $'…') and the
 # special parameters ($1, $@, $?, ...): each an unknown part.
@@ -386,6 +387,7 @@ class Writes:
 
     def __init__(self, command, cwd, env, lexer):
         self.raw, self.env, self.lexer, self.out = command, env, lexer, []
+        self.made = set()  # dirs a mkdir in the command makes
         self.read(command, frozenset([cwd]), {}, 0)
 
     def read(self, command, cwd, vars_, depth):
@@ -472,6 +474,7 @@ class Writes:
                     loops = any(w in LOOPS for p in pieces[k:] for w in p[0])
                     cwd = self.reach(joined(cwd, alt or NOWHERE, at_list), cds, vars_, loops)
                     prev = ANYWHERE
+                    self.settle(pieces[k:], cwd, vars_, was)
             before = end
             for body in (bodies or [])[b:b + n]:
                 seen.add(id(body))
@@ -493,13 +496,12 @@ class Writes:
             if words and all(SET.fullmatch(w) for w in words):
                 for w in words:
                     name, value = SET.fullmatch(w).groups()
-                    new = self.value(name, value, cwd, vars_)
-                    if straight and chain:
-                        was.setdefault(name, vars_.get(name, UNKNOWN))
-                    elif not straight and name in vars_ and vars_[name] != new and new != TEMP:
-                        new = UNKNOWN  # set on some paths only: either value
-                    vars_[name] = new
                     prev = ANYWHERE if name == "OLDPWD" else prev  # where `cd -` goes
+                    if not straight:
+                        continue  # settle() fixed every variable at the switch
+                    if chain:
+                        was.setdefault(name, vars_.get(name, UNKNOWN))
+                    vars_[name] = self.value(name, value, cwd, vars_)
                 continue
             while words and SET.fullmatch(words[0]):  # `A=1 cmd`: for cmd only
                 words = words[1:]
@@ -515,6 +517,9 @@ class Writes:
                     cwd, prev = new, new_prev
             elif name == "tee":
                 self.tee(args, cwd, vars_)
+            elif name == "mkdir":  # a cd into it later succeeds
+                self.made |= {r for a in args if not a.startswith("-") for c in cwd
+                              if (r := self.resolve(a, c, vars_, new_ok=False))}
             elif name in SHELLS:
                 script = self.script(args)
                 if script is not None:
@@ -545,6 +550,23 @@ class Writes:
             yield w
             if w not in command_words:
                 return
+
+    def settle(self, pieces, cwd, vars_, was):
+        """At the switch out of a straight stream: fix each variable the rest of the stream
+        sets (or that was set after && in the current list) at its one possible value, or
+        UNKNOWN when its value now, its value before that &&, and every later assignment don't
+        all agree. An assignment that runs on some paths only can't be followed in order."""
+        values = {name: {vars_.get(name, UNKNOWN), old} for name, old in was.items()}
+        for words, *_ in pieces:
+            if words and all(SET.fullmatch(w) for w in words):
+                for w in words:
+                    name, value = SET.fullmatch(w).groups()
+                    values.setdefault(name, {vars_.get(name, ABSENT)})
+                    values[name].add(self.value(name, value, cwd, vars_)
+                                     if "$" not in value or value.startswith("$(…)") else UNKNOWN)
+        for name, found in values.items():
+            found.discard(ABSENT)  # unset on a path: `> $X` writes nothing there
+            vars_[name] = found.pop() if len(found) == 1 else UNKNOWN
 
     def reach(self, cwd, cds, vars_, loops):
         """Every dir the shell may be in from cwd after cds (name, args). With no loop each runs
@@ -584,7 +606,7 @@ class Writes:
         for c in cwd:  # a cd into a dir that isn't there fails, and the shell stays put
             r = self.resolve(dest, c, vars_, new_ok=False)
             new.add(r)
-            if r and not os.path.isdir(r):
+            if r and not os.path.isdir(r) and r not in self.made:
                 new.add(c)
         return joined(frozenset(new)), cwd
 
@@ -640,8 +662,9 @@ class Writes:
         """What a variable set to value holds: a path (with WILD for each unknown part past its
         start, `log=out/run-$(date +%s).log`), TEMP or UNKNOWN. A relative value stays relative:
         the shell joins it with the cwd where it is used, not where it was set."""
-        if re.search(r"(^|[\s;&|])" + re.escape(name) + r"=[\"']?\$\(\s*mktemp\b", self.raw):
-            return TEMP
+        if value.startswith("$(…)") and re.search(
+                r"(^|[\s;&|])" + re.escape(name) + r"=[\"']?\$\(\s*mktemp\b", self.raw):
+            return TEMP  # only an assignment from a substitution, for a name mktemp sets
         if not value or value == "$(…)":
             return UNKNOWN
         found = {self.resolve(value, c, vars_, new_ok=False, pattern=True) for c in cwds}
