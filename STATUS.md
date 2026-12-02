@@ -132,10 +132,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     wait-glyph (plan-wait merged 2026-12-02 as #201, merge 07087b4: a Keep-open lane plans its
     next item in `.lane-next/` while its PR waits on the merge; trial at ea0c3a8 green over 11
     dirs, the two later message-only fixes covered by test_next; installed from main, lane
-    closed). Wait-glyph was opened 2026-12-01 on Hayden's
-    report: false green glyphs on replies waiting on the lead or a reviewer; PR #198 ready,
-    parked; it installed from its branch out of turn at 21:07 local for its live check, and the
-    lead's reinstall from main released that hold 2026-12-01), then compact-check
+    closed). Wait-glyph merged 2026-12-02 as #198 (merge cef9def: false green tab glyphs on
+    replies waiting on the lead or a reviewer; trial at 3ce35f0 green, live check passed),
+    installed from main, lane closed. Next: compact-check
     (opened 2026-12-01: idle compaction off, a warning when a lane falls back to autopass off;
     placed here by the lead), then practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
@@ -935,13 +934,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **2026-12-02:** #197 (gh-asks) and #201 (plan-wait) merged, both chains done (DA15
-    pre-check clean, `lane sync-main`, reinstalled from main, lanes closed). Wait-glyph opened
-    at its merge turn (window main:18, plan mode, so Hayden approves its plan first); it merges
-    origin/main 07087b4 (README conflict expected), carries the lead's notes, then asks the lead
-    for a heavy-run slot. Before giving one, check `lane ls` for another repo's timing run under
-    machine `quiet` shared: a trial beside it skews its numbers (seen 04:50Z). After it:
-    compact-check #199 (parked); mocks-picks (opened 2026-12-02 on Hayden's "I want the mocks
+  - **2026-12-02:** #197 (gh-asks), #201 (plan-wait) and #198 (wait-glyph) merged, all three
+    chains done (DA15 pre-check clean, `lane sync-main`, reinstalled from main, lanes closed).
+    Compact-check opened at its merge turn (window main:19, plan mode, so Hayden approves its
+    plan first); it merges origin/main cef9def, carries the lead's notes, then asks the lead for
+    a heavy-run slot. Before giving one, check `lane ls` for another repo's timing run under
+    machine `quiet` shared: a trial beside it skews its numbers (seen 04:50Z). A session whose
+    cwd moves into a subdir leaves an untracked `.claude/.cc-writes` there that stops
+    `lane sync-main` (seen at #198: `rmdir` it). After it: mocks-picks (opened 2026-12-02 on Hayden's "I want the mocks
     skill change": a mock's picks survive a reload and a republish, localStorage keyed per mock,
     after a probe that a published page has it; window main:18); mac-tests (on the Mac, opened
     by Hayden there 2026-12-02); then practices, the `--admin` and overwrite-check lanes,
