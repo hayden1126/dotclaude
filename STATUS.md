@@ -128,7 +128,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     that matches the private denylist; placed here by the lead), then plan-wait (opened
     2026-12-01 on another repo's lead's request, Hayden's pick there: a Keep-open lane plans its
     next item while its PR waits on the merge), then wait-glyph (opened 2026-12-01 on Hayden's
-    report: false green glyphs on replies waiting on the lead or a reviewer), then compact-check
+    report: false green glyphs on replies waiting on the lead or a reviewer; PR #198 ready,
+    parked; it installed from its branch out of turn at 21:07 local for its live check, and the
+    lead's reinstall from main released that hold 2026-12-01), then compact-check
     (opened 2026-12-01: idle compaction off, a warning when a lane falls back to autopass off;
     placed here by the lead), then practices' next turn (with the start-note fix), then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
