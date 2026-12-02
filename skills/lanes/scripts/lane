@@ -16,6 +16,8 @@
   lane serve [--port N] [--ready RE] [--timeout SECS] -- <cmd...> | lane serve --stop PORT
   lane port ls [<id>] | lane port who <port>
   lane trial [<id> ...] [--wait SECS] [--keep] [--link PATH ...] --run CMD [--run CMD ...]
+  lane next start <branch> | check | adopt [--merged] | drop
+  lane next wait-release [--every SECS] [--timeout SECS]
   lane whoami [--json]
   lane claim <req> ... | lane release <req> ... | lane who <req>
   lane note <text>
@@ -62,6 +64,17 @@ with the base alone is untried, which fails nothing. With nothing merged, the su
 on HEAD plus the base. It exits 0 with no other conflict and no failure of the merge's own (or,
 with nothing merged, no failing suite), 1 otherwise, and 75 when `--wait` runs out, as `lock`
 does.
+
+`next`, from inside a lane, sandboxed, uses the merge wait (docs/lanes.md, "Using the merge
+wait"): `start` checks a new branch out from the base in the lane's .lane-next/ (a tree with its
+own git dir naming the common dir, as trial's, so commits land on the shared branch) once the
+lane's HEAD is pushed; `check` exits 1 naming the files it changes that the queued PR changes too;
+`adopt`, after the merge (a merge commit, or a squash or rebase whose content the base holds;
+`--merged` skips that check), switches the lane to that branch, merges the base in and removes
+.lane-next; `drop` removes a clean one, keeping the branch; `wait-release` exits 0 once no
+installed link points into any lane and, where links read the main checkout, that checkout
+holds the queued PR's merge and setup.sh installed from it since; 1 at its timeout. `done` refuses a lane while .lane-next
+stands.
 
 The lead is the main-checkout session that last acted as lead: a bare `init`, `new`, `adopt`,
 `open` (not `--print`), `done` or `park` that succeeds from an interactive session in the main checkout,
@@ -280,6 +293,16 @@ def handed_repo(path: str) -> Repo:
 def own_lane(repo: Repo) -> dict:
     kind, lane = repo.identity()
     if kind != "lane":
+        # A lane's `lane next` tree shares the repo's git dir but is no lane: name the folder
+        # to run from. Only the message reads the path (masked: sandboxed Bash can write
+        # lane.json), so a planted one gains nothing.
+        top = repo.toplevel
+        if (os.path.basename(top) == "tree"
+                and os.path.basename(os.path.dirname(top)) == lanelib.NEXT_DIR):
+            outer = repo.lane_at(os.path.dirname(os.path.dirname(top)))
+            if outer:
+                raise LaneError(shown(f"this is lane {outer['id']}'s {lanelib.NEXT_DIR}/tree: "
+                                      f"run `lane` from the lane's folder, {outer['path']}"))
         raise LaneError(f"this checkout is {kind}, not a lane: run this from inside the lane")
     return lane
 
@@ -5667,7 +5690,20 @@ def removable(lane_id: str, path: str) -> None:
     config (core.fsmonitor among it) sits where the lane can write it, and GIT_COMMON_DIR never
     reaches that child. The lane's sessions still run here, so refusing submodules first would
     race a lane that adds one after the check: the submodule refusal below stays the gate. And
-    fsmonitor is off: a relative core.fsmonitor in the repo's config resolves in the lane."""
+    fsmonitor is off: a relative core.fsmonitor in the repo's config resolves in the lane.
+
+    A `lane next` checkout refuses first, by its presence alone (no git runs in it here): its
+    .gitignore hides it from the status, so the remove would delete its uncommitted work."""
+    if lanelib.next_removing(path):
+        raise LaneError(f"lane {lane_id} has a removal of {lanelib.NEXT_DIR} cut short: its "
+                        f"session finishes it (`lane next drop`), then rerun `lane done {lane_id}`")
+    if os.path.lexists(os.path.join(path, lanelib.NEXT_DIR)):
+        branch = lanelib.next_branch(path)
+        raise LaneError(f"lane {lane_id} has a second checkout at {lanelib.NEXT_DIR} (branch "
+                        f"{branch or '?'}), which `done` would delete with the worktree: its "
+                        "session adopts it after the merge (`lane next adopt`) or drops it "
+                        f"(`lane next drop`, which keeps the branch), then rerun `lane done "
+                        f"{lane_id}`")
     clean_tree(lane_id, path)
     tree = None
     for line in git(["worktree", "list", "--porcelain"], path).stdout.splitlines():
@@ -8350,6 +8386,402 @@ def cmd_sync_main(args) -> None:
                         "objects: find out who wrote them before anything else runs git here")
 
 
+# ---- lane next: the next item's checkout while the queued PR waits (docs/lanes.md, "Using the
+# merge wait"). Every verb runs sandboxed, from the lane: no gh, no fetch, no worktree add.
+
+NEXT_EVERY = 15.0  # secs between wait-release's looks at the install
+NEXT_TIMEOUT = 7000.0  # secs wait-release waits by default: under background Bash's 2-hour cap
+# git variables that would aim a call at another repo, index or tree: dropped from every git
+# `next` runs, the tree's above all, whose own git dir names the repo's common dir
+NEXT_DROPPED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE")
+
+
+def next_git(repo: Repo, args: list[str], cwd: str | None = None,
+             ok: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess:
+    """git in the lane, or in cwd (the next checkout's tree), bounded by TRIAL_GIT_WAIT, with
+    NEXT_DROPPED cleared and every other GIT_* kept (an author's identity for adopt's merge).
+    Running out, or an exit outside ok, refuses with git's last line."""
+    sub = next((a for a in args if a[:1] != "-" and "=" not in a), "git")
+    env = {k: v for k, v in os.environ.items() if k.startswith("GIT_") and k not in NEXT_DROPPED}
+    try:
+        p = git(args, cwd or repo.toplevel, timeout=TRIAL_GIT_WAIT, env=env)
+    except subprocess.TimeoutExpired:
+        raise LaneError(f"git {sub} took over {TRIAL_GIT_WAIT} s")
+    except UnicodeDecodeError:
+        raise LaneError(f"git {sub}'s output isn't UTF-8")
+    if p.returncode not in ok:
+        line = (p.stderr.strip().splitlines() or [f"exit {p.returncode}"])[-1]
+        raise LaneError(shown(f"git {sub} failed in {cwd or repo.toplevel}: {line}"))
+    return p
+
+
+def next_dirty(repo: Repo, cwd: str) -> list[str]:
+    """Paths git status shows in cwd (the lane, or the next tree): changed, staged or untracked."""
+    p = next_git(repo, ["-c", "core.fsmonitor=false", "status", "--porcelain",
+                        "--untracked-files=normal"], cwd)
+    return [line[3:].split(" -> ")[-1].strip('"') for line in p.stdout.splitlines()]
+
+
+def next_names(repo: Repo, args: list[str], cwd: str) -> set[str]:
+    """The NUL-separated names `git <args> -z` prints in cwd."""
+    return {x for x in next_git(repo, [*args, "-z"], cwd).stdout.split("\0") if x}
+
+
+def some_names(names) -> str:
+    names = sorted(names)
+    return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+
+
+def next_top(repo: Repo) -> str:
+    return os.path.join(repo.toplevel, lanelib.NEXT_DIR)
+
+
+def next_tree(repo: Repo, lane: dict) -> tuple[str, str]:
+    """(the next checkout's tree, its branch), or a refusal when the lane has none or it names
+    no branch."""
+    top = next_top(repo)
+    branch = lanelib.next_branch(repo.toplevel)
+    tree = os.path.join(top, "tree")
+    if lanelib.next_removing(repo.toplevel):
+        raise LaneError(f"a removal of {lanelib.NEXT_DIR} was cut short: `lane next drop` "
+                        "finishes it")
+    if branch == "":
+        raise LaneError(f"lane {lane['id']} has no second checkout (`lane next start <branch>` "
+                        "makes one)")
+    if branch is None or os.path.islink(tree) or not os.path.isdir(tree):
+        raise LaneError(shown(f"{top} names no branch, or its tree is a link or missing: look at "
+                              "what it holds and fix its git/HEAD or tree, so `lane next drop` "
+                              "or `adopt` can take it"))
+    return tree, branch
+
+
+def holds_merge(repo: Repo, target: str, head: str = "HEAD", cwd: str | None = None) -> bool:
+    """Whether commit target holds head's work: head is its ancestor (a merge commit), or merging
+    head into it changes nothing (a squash or rebase merge brought the same content). Merge
+    drivers are off, as GitHub's merge has none. limit: a squash merge whose lines main has
+    changed since reads as not merged (the merge conflicts), so adopt takes --merged."""
+    if next_git(repo, ["merge-base", "--is-ancestor", head, target], cwd,
+                ok=(0, 1)).returncode == 0:
+        return True
+    p = next_git(repo, [*drivers_off(repo), "merge-tree", "--write-tree", "--no-messages",
+                        "--end-of-options", target, head], cwd, ok=(0, 1))
+    tree = next_git(repo, ["rev-parse", "--verify", "--end-of-options", f"{target}^{{tree}}"],
+                    cwd).stdout.strip()
+    return p.returncode == 0 and p.stdout.split("\n", 1)[0].strip() == tree
+
+
+def merged_base(repo: Repo, base: str) -> bool:
+    """Whether the base holds the lane's HEAD: the queued PR merged, as the lane last fetched."""
+    return holds_merge(repo, base)
+
+
+def queued_branch(repo: Repo, lane: dict) -> str:
+    """The branch the lane's folder has checked out (the queued PR's), or a refusal when
+    detached."""
+    p = next_git(repo, ["symbolic-ref", "-q", "HEAD"], ok=(0, 1))
+    name = p.stdout.strip().removeprefix("refs/heads/")
+    if p.returncode != 0 or not lanelib.valid_branch(name):
+        raise LaneError(f"lane {lane['id']}'s folder has a detached HEAD: `lane next` starts "
+                        "from a lane on its queued PR's branch")
+    return name
+
+
+def next_start(repo: Repo, lane: dict, branch: str) -> None:
+    top = next_top(repo)
+    if os.path.islink(top):
+        raise LaneError(shown(f"{top} is a symlink, and `lane next` keeps its checkout there: "
+                              f"`unlink {top}`, then rerun"))
+    if lanelib.next_removing(repo.toplevel):
+        raise LaneError(f"a removal of {top} was cut short: `lane next drop` finishes it, then "
+                        "rerun")
+    if os.path.lexists(top):
+        have = lanelib.next_branch(repo.toplevel)
+        raise LaneError(f"lane {lane['id']} already has a second checkout (branch {have or '?'}) "
+                        f"at {top}: adopt it after the merge (`lane next adopt`) or drop it "
+                        "(`lane next drop`) first")
+    if not lanelib.valid_branch(branch):
+        raise LaneError(f"bad branch name {branch!r}: letters, digits, '.', '_', '/', '+', '-', "
+                        "starting with a letter or digit")
+    cfg = repo.config()
+    remote, _ = base_parts(repo, cfg)
+    cur = queued_branch(repo, lane)
+    head, pushed = rev(repo, "HEAD"), rev(repo, f"refs/remotes/{remote}/{cur}")
+    if not head or head != pushed:
+        raise LaneError(f"lane {lane['id']}'s HEAD isn't pushed ({remote}/{cur} is at "
+                        f"{(pushed or 'nothing')[:12]}, HEAD at {(head or 'nothing')[:12]}): "
+                        "the next item starts once the queued PR's branch is pushed")
+    for ref in (f"refs/heads/{branch}", f"refs/remotes/{remote}/{branch}"):
+        if next_git(repo, ["show-ref", "--verify", "--quiet", ref], ok=(0, 1)).returncode == 0:
+            raise LaneError(f"{branch} is already a branch ({ref}): pick another name, one "
+                            f"`gh pr list --head <name> --state all` shows no PR for")
+    base = base_ref(cfg)
+    sha = rev(repo, base)
+    if not sha:
+        raise LaneError(f"the base {base} names no commit here: fetch it (a bare `git fetch "
+                        f"{remote}`), then rerun")
+    tree, gitdir = os.path.join(top, "tree"), os.path.join(top, "git")
+    os.mkdir(top)
+    made = False
+    try:
+        os.mkdir(gitdir)
+        os.mkdir(tree)
+        # The tree as trial_tree builds it: its own HEAD and index, the repo's common dir by
+        # name, so a commit there moves refs/heads/<branch> in the shared repo directly.
+        for path, text in ((os.path.join(top, ".gitignore"), "*"),
+                           (os.path.join(gitdir, "commondir"), repo.common_dir),
+                           (os.path.join(gitdir, "HEAD"), sha),
+                           (os.path.join(tree, ".git"), f"gitdir: {gitdir}")):
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+            with os.fdopen(fd, "w") as f:
+                f.write(text + "\n")
+        next_git(repo, ["read-tree", "--reset", "-u", "HEAD"], tree)
+        next_git(repo, ["checkout", "-q", "-b", branch], tree)
+        made = True
+    finally:
+        if not made:  # nothing of it is worth keeping: a rerun starts afresh
+            shutil.rmtree(top, ignore_errors=True)
+    copied = copy_includes(repo, tree, src=repo.toplevel)
+    say(f"lane next: branch {branch} from {base.removeprefix('refs/remotes/')} ({sha[:12]}) in "
+        f"{tree}")
+    if copied:
+        say(f"  copied {len(copied)} file(s) from .worktreeinclude")
+    say("  build there; run `lane next check` before each commit, and stop at an overlap with "
+        "the queued PR until it merges")
+
+
+def next_check(repo: Repo, lane: dict) -> int:
+    tree, branch = next_tree(repo, lane)
+    base = base_ref(repo.config())
+    if merged_base(repo, base):
+        say(f"lane next: {base.removeprefix('refs/remotes/')} holds lane {lane['id']}'s HEAD: "
+            "the queued PR merged, so nothing overlaps (`lane next adopt` is next)")
+        return 0
+    queued = next_names(repo, ["diff", "--name-only", "--no-renames", f"{base}...HEAD"],
+                        repo.toplevel)
+    fork = next_git(repo, ["merge-base", base, "HEAD"], tree).stdout.strip()
+    mine = (next_names(repo, ["diff", "--name-only", "--no-renames", fork], tree)
+            | next_names(repo, ["ls-files", "--others", "--exclude-standard"], tree))
+    if both := queued & mine:
+        say(f"lane next: {branch} changes the queued PR's files: {some_names(both)}. Commit the "
+            "work there and stop building until the queued PR merges")
+        return 1
+    say(f"lane next: no overlap ({len(mine)} file(s) changed on {branch}, {len(queued)} in the "
+        "queued PR)")
+    return 0
+
+
+def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
+    tree, branch = next_tree(repo, lane)
+    if dirty := next_dirty(repo, tree):
+        raise LaneError(f"uncommitted in {lanelib.NEXT_DIR}/tree: {some_names(dirty)}: commit "
+                        "them there (adopt takes the branch, not the files), then rerun")
+    if dirty := next_dirty(repo, repo.toplevel):
+        raise LaneError(f"lane {lane['id']} has uncommitted or untracked files "
+                        f"({some_names(dirty)}): commit or clear them, then rerun")
+    base = base_ref(repo.config())
+    short = base.removeprefix("refs/remotes/")
+    if not merged and not merged_base(repo, base):
+        raise LaneError(f"{short} doesn't hold lane {lane['id']}'s HEAD yet: once the queued PR "
+                        f"has merged, fetch (a bare `git fetch {short.split('/')[0]}`), then rerun. "
+                        "A squash merge whose lines main has changed since reads as unmerged: "
+                        "when `gh pr view` shows it MERGED, rerun with --merged")
+    if rev(repo, f"refs/heads/{branch}") != next_git(repo, ["rev-parse", "HEAD"], tree
+                                                     ).stdout.strip():
+        raise LaneError(f"{lanelib.NEXT_DIR}'s HEAD isn't branch {branch}'s tip: look at both "
+                        "before adopting either")
+    next_git(repo, ["switch", "-q", branch])
+    removed = f"{lanelib.NEXT_DIR} removed"
+    try:
+        remove_next(repo)
+    except OSError as e:
+        removed = f"{lanelib.NEXT_DIR}'s removal cut short"
+        warn(shown(f"removing {next_top(repo)} stopped partway ({e.strerror or e}): `lane done` "
+                   "and `lane next start` refuse while it stands; `lane next drop` finishes the "
+                   "removal"))
+    sha = rev(repo, base) or ""
+    p = next_git(repo, ["merge", "-q", "--no-edit", base], ok=(0, 1, 128))
+    if p.returncode != 0:
+        conflicted = next_names(repo, ["diff", "--name-only", "--diff-filter=U"], repo.toplevel)
+        what = (f"a conflict in {some_names(conflicted)}" if conflicted
+                else shown((p.stderr.strip().splitlines() or [f"exit {p.returncode}"])[-1]))
+        raise LaneError(f"lane {lane['id']} is on branch {branch}, and merging {short} "
+                        f"({sha[:12]}) into it stopped on {what}: resolve it and commit")
+    say(f"lane next: lane {lane['id']} on branch {branch}, {short} ({sha[:12]}) merged in; "
+        f"{removed}")
+
+
+def rmtree_writable(path: str) -> None:
+    """shutil.rmtree, first giving its owner rwx on each dir in it that lacks it (a Go module
+    cache is 0555, and a delete in it fails). Neither the walk nor rmtree follows a link."""
+    st = os.lstat(path)
+    if stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
+        os.chmod(path, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
+    for root, dirs, _ in os.walk(path):  # top-down: a dir is opened before the walk lists it
+        for d in dirs:
+            sub = os.path.join(root, d)
+            st = os.lstat(sub)
+            if stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
+                os.chmod(sub, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
+    shutil.rmtree(path)
+
+
+def remove_next(repo: Repo) -> None:
+    """Remove NEXT_DIR once its clean check passed. The mark goes in first and comes out last,
+    just after the .gitignore that hides the dir from the lane's status, so a removal cut short
+    leaves a marked dir (lanelib.next_removing) that `lane next drop` finishes."""
+    top = next_top(repo)
+    mark = os.path.join(top, lanelib.NEXT_REMOVING)
+    if os.path.lexists(mark) and not regular_file(mark):  # a dir or link there takes no mark
+        delete_entry(mark)
+    if not os.path.lexists(mark):
+        os.close(os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o644))
+    for name in sorted(os.listdir(top)):
+        path = os.path.join(top, name)
+        if name == lanelib.NEXT_REMOVING or (name == ".gitignore" and regular_file(path)):
+            continue
+        delete_entry(path)
+    for name in (".gitignore", lanelib.NEXT_REMOVING):
+        if os.path.lexists(path := os.path.join(top, name)):
+            os.unlink(path)
+    os.rmdir(top)
+
+
+def regular_file(path: str) -> bool:
+    return stat.S_ISREG(os.lstat(path).st_mode)
+
+
+def delete_entry(path: str) -> None:
+    """Delete one entry of NEXT_DIR: a dir (not a link to one) whole, anything else unlinked."""
+    if stat.S_ISDIR(os.lstat(path).st_mode):
+        rmtree_writable(path)
+    else:
+        os.unlink(path)
+
+
+def next_drop(repo: Repo, lane: dict) -> None:
+    if lanelib.next_removing(repo.toplevel):
+        remove_next(repo)
+        say(f"lane next: a cut-short removal of {lanelib.NEXT_DIR} finished")
+        return
+    tree, branch = next_tree(repo, lane)
+    if dirty := next_dirty(repo, tree):
+        raise LaneError(f"uncommitted in {lanelib.NEXT_DIR}/tree: {some_names(dirty)}: commit "
+                        "or clear them there, then rerun")
+    remove_next(repo)
+    say(f"lane next: {lanelib.NEXT_DIR} removed; branch {branch} kept (`git branch -D {branch}` "
+        "deletes it)")
+
+
+def synced_at(repo: Repo, head: str) -> float | None:
+    """The commit time of the first commit on the main checkout's first-parent line that holds
+    head (holds_merge): the lead's sync-main of the merge. None when HEAD doesn't hold it. Later
+    commits there (the lead's backlog line, after its reinstall) don't move it."""
+    main_head = next_git(repo, ["rev-parse", "--verify", "HEAD"], repo.main).stdout.strip()
+    if not holds_merge(repo, main_head, head, repo.main):
+        return None
+    fork = next_git(repo, ["merge-base", main_head, head], repo.main, ok=(0, 1)).stdout.strip()
+    line = next_git(repo, ["rev-list", "--first-parent", "--format=%H %ct", "--no-commit-header",
+                           main_head, *([f"^{fork}"] if fork else [])], repo.main).stdout.split()
+    first = main_head
+    for sha, _ in zip(line[0::2], line[1::2]):  # newest first: stop at the first that doesn't
+        if not holds_merge(repo, sha, head, repo.main):
+            break
+        first = sha
+    return float(next_git(repo, ["show", "-s", "--format=%ct", first], repo.main).stdout.strip())
+
+
+def install_running() -> bool:
+    """Whether anything holds <state_dir>/install.lock now: a setup.sh run, whose links are half
+    remade so installed_at's newest link says nothing yet, or a `lane done` (install_lock)
+    checking the links before it removes a worktree. Read-only and non-blocking, so it runs
+    sandboxed and never holds a run off. limits: a run that stopped partway has let the lock go
+    with some links unmade (the lead's chain stops on that failure and says so); where flock is
+    missing (macOS without Homebrew's, git-bash) setup.sh runs unlocked, so a run is invisible
+    here."""
+    try:
+        fd = os.open(os.path.join(lanelib.state_dir(), "install.lock"),
+                     os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:  # no run has ever made it
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
+def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
+    """Why a pass now would start on old files, or None: an installed link still points into a
+    lane, this one or another (install_state's holders, the board's `install: held by` line);
+    or links read the main
+    checkout, and either its HEAD doesn't hold head (the queued PR's; the lead's sync-main brings
+    it) or setup.sh last installed from it before that sync (the lead's reinstall follows)."""
+    state = install_state()
+    lanes = {os.path.realpath(x["path"]): x["id"] for x in repo.lanes(shared=True)}
+    for h in state.holders(repo.main):  # this lane's hold, or another's: the reinstall ends both
+        who = lanes.get(h["root"], h["root"])
+        return (f"lane {lane['id']} still holds the install" if h["root"] == os.path.realpath(
+            repo.toplevel) else f"{'lane ' if h['root'] in lanes else ''}{who} holds the install")
+    running = ("install.lock is held: a setup.sh run is installing, or a `lane done` is checking "
+               "the install")
+    if install_running():
+        return running
+    if state.links_into(repo.main):
+        synced = synced_at(repo, head)
+        if synced is None:
+            return f"the main checkout doesn't hold lane {lane['id']}'s merge yet"
+        installed = state.installed_at(repo.main)
+        if installed is None or installed < synced - MERGE_SLACK:
+            return f"the lead's reinstall from main hasn't run since lane {lane['id']}'s merge"
+    # Again after the reads: a run that took the lock after the first look may have remade only
+    # some links by then, so the newest mtime above passed on a half install. Free now means any
+    # such run has finished every link the reads saw.
+    if install_running():
+        return running
+    return None
+
+
+def next_wait(repo: Repo, lane: dict, every: float, timeout: float) -> int:
+    """Wait until a pass would start on the merged files (install_wait): the lead's post-merge
+    chain ran. 0 then, 1 at the timeout. A look that fails counts as not yet."""
+    head = next_git(repo, ["rev-parse", "--verify", "HEAD"]).stdout.strip()
+    deadline = time.monotonic() + timeout
+    looked = False
+    while True:
+        try:
+            why = install_wait(repo, lane, head)
+        except Exception as e:  # unknown counts as held: a pass on it would start on this install
+            why = (f"can't tell whether lane {lane['id']} still holds the install "
+                   f"({type(e).__name__}: {e})")
+        if why is None:
+            say(f"lane next: lane {lane['id']}'s install hold released" if looked
+                else f"lane next: lane {lane['id']} holds no install")
+            return 0
+        if time.monotonic() >= deadline:
+            warn(f"{why} after {timeout:g} s: the lead's post-merge chain (sync-main, then the "
+                 "reinstall from main) clears it")
+            return 1
+        looked = True
+        time.sleep(max(0.0, min(every, deadline - time.monotonic())))
+
+
+def cmd_next(args) -> int | None:
+    repo = lanes_repo()
+    lane = own_lane(repo)
+    if args.verb == "start":
+        return next_start(repo, lane, args.branch)
+    if args.verb == "check":
+        return next_check(repo, lane)
+    if args.verb == "adopt":
+        return next_adopt(repo, lane, args.merged)
+    if args.verb == "drop":
+        return next_drop(repo, lane)
+    return next_wait(repo, lane, args.every, args.timeout)
+
+
 def parser() -> argparse.ArgumentParser:
     # No abbreviated flags: the asks on --setup, --root and --abandon must see the full spelling.
     strict = functools.partial(argparse.ArgumentParser, allow_abbrev=False)
@@ -8495,7 +8927,29 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--link", action="append", default=[], metavar="PATH",
                    help="symlink the lane's PATH (node_modules, a .venv) into the tree, beside "
                         "init's --trial-link ones; repeat it per path")
-    p = sub.add_parser("whoami", help="this checkout's lane id, main, or plain")
+    p = sub.add_parser("next", help="from a lane, sandboxed: the second checkout (.lane-next) "
+                                    "its next item is built in while its PR waits to merge")
+    verbs = p.add_subparsers(dest="verb", required=True, parser_class=strict)
+    q = verbs.add_parser("start", help="check out a new branch from the base in .lane-next, "
+                                       "once the lane's HEAD is pushed")
+    q.add_argument("branch")
+    verbs.add_parser("check", help="exit 1 naming the files .lane-next changes that the queued "
+                                   "PR changes too")
+    q = verbs.add_parser("adopt", help="after the merge: switch the lane to .lane-next's branch, "
+                                       "merge the base into it, remove .lane-next")
+    q.add_argument("--merged", action="store_true",
+                   help="skip the check that the base holds the queued PR (a squash merge whose "
+                        "lines main changed since; gh shows it MERGED)")
+    verbs.add_parser("drop", help="remove a clean .lane-next, keeping its branch")
+    q = verbs.add_parser("wait-release", help="wait until no installed link points into a lane "
+                                              "and, where links read the main checkout, it "
+                                              "holds the lane's merge, installed since; exit 1 "
+                                              "at the timeout")
+    q.add_argument("--every", type=float, default=NEXT_EVERY, metavar="SECS",
+                   help=f"seconds between looks (default {NEXT_EVERY:g})")
+    q.add_argument("--timeout", type=float, default=NEXT_TIMEOUT, metavar="SECS",
+                   help=f"give up after SECS, exit 1 (default {NEXT_TIMEOUT:g})")
+    p = sub.add_parser("whoami",help="this checkout's lane id, main, or plain")
     p.add_argument("--json", action="store_true")
     for name in ("claim", "release"):
         p = sub.add_parser(name, help=f"{name} requests for this lane")
