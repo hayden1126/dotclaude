@@ -545,13 +545,98 @@ class SyncMain(LanesRepo):
         p = self.sync("8")
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("hooks/y.sh", p.stderr)
-        self.assertIn("Nothing in the checkout was written", p.stderr)
+        self.assertIn("Nothing was written: move them aside", p.stderr)
         self.assertEqual(self.read(os.path.join(self.main, "hooks", "y.sh")), "mine\n")
         self.assertEqual(self.git("rev-parse", "lead").strip(), branch)
         os.unlink(os.path.join(self.main, "hooks", "y.sh"))
         p = self.sync("8")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.read(os.path.join(self.main, "hooks", "y.sh")), REAL)
+
+    def ignored_in_the_way(self, strict):
+        # git 2.35+ read-tree writes over an ignored file: sync-main asks first, in every repo,
+        # at the root too, and for a file where the merge needs a dir. (In a strict repo the
+        # untracked check already refuses hooks/y, so only root paths reach this check there.)
+        self.tracked_hooks()
+        if strict:
+            self.installs()
+        mine = ["top.txt", "newdir"] + ([] if strict else ["hooks/y/y.sh"])
+        proven = self.land({"hooks/y/y.sh": REAL, "top.txt": REAL, "newdir/z.sh": REAL}, n=8)
+        self.merged(proven)
+        self.global_ignore("y.sh", "top.txt", "newdir")
+        for rel in mine:
+            os.makedirs(os.path.dirname(os.path.join(self.main, rel)), exist_ok=True)
+            self.write(os.path.join(self.main, rel), "mine\n")
+        before = self.git("rev-parse", "lead").strip()
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        for rel in mine:
+            self.assertIn(rel, p.stderr)
+            self.assertEqual(self.read(os.path.join(self.main, rel)), "mine\n")
+        self.assertIn("Nothing was written", p.stderr)
+        self.assertEqual(self.git("rev-parse", "lead").strip(), before)
+        for rel in mine:
+            os.unlink(os.path.join(self.main, rel))
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.read(os.path.join(self.main, "top.txt")), REAL)
+
+    def test_an_ignored_file_where_the_merge_adds_one_is_never_overwritten(self):
+        self.ignored_in_the_way(strict=False)
+
+    def test_an_ignored_root_file_where_the_merge_adds_one_refuses_where_the_repo_installs(self):
+        self.ignored_in_the_way(strict=True)
+
+    def test_an_empty_dir_where_setup_would_link_it_refuses_where_the_repo_installs(self):
+        # setup.sh's globs take a dir (hooks/*.sh with -e, skills/*/ with -d) and move aside
+        # what sits at the link's place: an empty dir there is not harmless.
+        self.tracked_hooks(("skills/s/SKILL.md",))
+        self.installs()
+        for rel in ("hooks/foo.sh", "skills/ghost", "hooks/plain-empty"):
+            os.makedirs(os.path.join(self.main, rel))
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("hooks/foo.sh (untracked)", p.stderr)
+        self.assertIn("skills/ghost (untracked)", p.stderr)
+        self.assertNotIn("plain-empty", p.stderr)
+
+    def test_an_empty_dir_where_setup_would_link_it_passes_where_nothing_installs(self):
+        self.tracked_hooks(("skills/s/SKILL.md",))
+        os.makedirs(os.path.join(self.main, "hooks", "foo.sh"))
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertNotIn("foo.sh", p.stderr)
+
+    def test_a_left_out_lane_record_makes_it_strict(self):
+        self.tracked_hooks()
+        self.write(os.path.join(self.main, "hooks", "planted.sh"), EVIL)
+
+        def lanes(repo, shared=False):
+            repo.rejected = [("gone", "lane.json won't parse")]
+            return []
+        rc, out, err = self.sync_in("7", patches=lambda m: [
+            mock.patch.object(m.Repo, "lanes", lanes)])
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("hooks/planted.sh", err)
+        self.assertIn("lane records left out: gone", err)
+
+    def test_a_checkout_that_fails_while_writing_says_files_may_be_written(self):
+        self.tracked_hooks()
+
+        def failing(m):
+            real = m.sgit
+
+            def sgit(args, *a, **k):
+                if args[:1] == ["read-tree"] and "-u" in args:
+                    return subprocess.CompletedProcess(args, 128, "", "error: No space left\n")
+                return real(args, *a, **k)
+            return [mock.patch.object(m, "sgit", sgit)]
+        before = self.git("rev-parse", "lead").strip()
+        rc, out, err = self.sync_in("7", patches=failing)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("Some of the merge's files may be written", err)
+        self.assertNotIn("Nothing in the checkout was written", err)
+        self.assertEqual(self.git("rev-parse", "lead").strip(), before)
 
     def test_a_link_into_a_lane_makes_it_strict(self):
         self.tracked_hooks()

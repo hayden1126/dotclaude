@@ -1180,7 +1180,10 @@ compares the checkout with its branch's commit: the index, every tracked file (i
 type and its exec bit), and untracked files inside the dirs that hold tracked files, but for
 `__pycache__` and dirs that hold nothing at any depth (git status never shows one: Claude Code's
 `.claude/.cc-writes`, an emptied `.claude/worktrees`; a link, FIFO or socket anywhere below
-counts as something, and so does a dir it can't read). It refuses on a difference in the index or
+counts as something, and so does a dir it can't read). In a repo that installs from its
+checkout, an empty dir where setup.sh or setup-tmux.sh would link one (`hooks/x.sh/`,
+`skills/x/`, by `install-state.py`'s globs) still counts: those globs take a dir, and setup.sh
+moves aside what sat at the link's place. It refuses on a difference in the index or
 a tracked file. An untracked file refuses only in a repo that installs from its checkout, since
 setup.sh links whole dirs and installs whatever sits in them (Hayden's pick C, 2026-12-01). That
 is decided by what is installed, never by the repo's name: a dotclaude checkout (`install-state.py`
@@ -1190,8 +1193,12 @@ can't list, `install-state.py` failing), it is strict. Elsewhere an untracked fi
 is, and one warning names those `git status` would show; ignored ones pass silently (Hayden's
 pick, 2026-12-02). Untracked files at the checkout's root are not compared, since `.claude/`,
 `.lane/` and other local files live there, but an untracked root `.gitattributes` refuses in
-every repo. An untracked file where the merge adds one stops the checkout before it writes
-anything, in every repo. It then moves the files from that commit
+every repo. After it predicts the merge, and before it writes anything, it refuses in every repo
+an untracked path (ignored or not, at the root too) where the merge adds a tracked one, or a
+non-dir where the merge needs a dir: git's read-tree refuses an unignored one but writes over an
+ignored one without a word. A checkout that fails while writing (a full disk) says some of the
+merge's files may be on disk; the branch and index stay at the old commit.
+It then moves the files from that commit
 to the merge, reading objects from the store only, through an index of its own built from that
 commit (the checkout's index sits in the shared dir, and an entry planted there could convert
 what checkout writes). That index then replaces the checkout's, and the branch moves by
@@ -1252,9 +1259,11 @@ find out who made it before anything else runs git in that repo.
 - `__pycache__` dirs, dirs holding nothing at any depth and untracked files at the checkout's
   root, but for `.gitattributes`, are not compared. An empty dir under `skills/` still gets
   linked by setup.sh as a skill with no files, which loads nothing. In a repo that doesn't
-  install from its checkout, untracked files only warn, and the ignore rules that warning reads
-  come from the repo and git's default global file (`~/.config/git/ignore`), never a
-  `core.excludesFile` the global config names (sync-main's git reads no global config). A repo
+  install from its checkout, untracked files only warn. The ignore rules that warning reads
+  come from the repo's `.gitignore` files, the shared `info/exclude` and config, or else git's
+  default global file (`~/.config/git/ignore`), never a `core.excludesFile` the global config
+  names (sync-main's git reads no global config). A lane can write the shared dir, so it can
+  hide a name from the warning; nothing else reads those rules. A repo
   with nothing installed yet (setup never ran on this machine, a managed dir missing) reads as
   installing nothing until its first install. An untracked `.gitattributes` anywhere steers no conversion, since attributes
   come from the verified trees alone.

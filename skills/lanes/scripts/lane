@@ -8172,13 +8172,26 @@ def holds_nothing(parent: int, name: str) -> bool:
     return True
 
 
+def linked_by_setup():
+    """A test of rel, a path in a checkout: setup.sh or setup-tmux.sh would link it, so even an
+    empty dir there is installed (setup.sh's globs take a dir, and moving aside what sat at the
+    link's place first). install-state.py's own globs, which tests/setup ties to setup.sh's
+    link lines. When install-state.py won't load, every path counts (strict when unsure)."""
+    try:
+        state = install_state()
+        return lambda rel: state.managed(rel) or state.managed(rel, state.TMUX_SOURCES)
+    except Exception:
+        return lambda rel: True
+
+
 def install_mode(repo: Repo) -> tuple[bool, str]:
     """(strict, why): whether the repo installs from its checkout, so that sync-main refuses an
     untracked file in a dir holding tracked files (Hayden's pick C, 2026-12-01). Decided by what
     is installed, never by the repo's name: a dotclaude checkout (install-state.py and setup.sh
     at the main checkout's root), or a link in setup.sh's managed dirs (or a ~/.tmux.conf block
     line) pointing into the main checkout or any of its lanes. Strict when that can't be told: a
-    managed dir that exists but can't be listed, or install-state.py failing to load or read."""
+    managed dir that exists but can't be listed, a lane record `lanes` left out (its lane's links
+    would go unseen), or install-state.py failing to load or read."""
     try:
         state = install_state()
         if state.dotclaude(repo.main):
@@ -8186,7 +8199,11 @@ def install_mode(repo: Repo) -> tuple[bool, str]:
         if bad := state.unreadable_dirs():
             return True, ("can't tell whether anything is installed from it: "
                           + "; ".join(map(shown, bad)))
-        for root in [repo.main] + [x["path"] for x in repo.lanes(shared=True)]:
+        lanes = repo.lanes(shared=True)
+        if repo.rejected:  # a left-out record's lane may hold the install, unseen
+            return True, ("can't tell whether anything is installed from it: lane records left "
+                          "out: " + ", ".join(shown(i) for i, _ in repo.rejected))
+        for root in [repo.main] + [x["path"] for x in lanes]:
             if into := state.links_into(root):
                 return True, f"installed from: {shown(into[0])}"
     except Exception as e:
@@ -8197,10 +8214,12 @@ def install_mode(repo: Repo) -> tuple[bool, str]:
 
 def unignored(repo: Repo, top: str, paths: list[str]) -> list[str]:
     """paths (relative to top, untracked) that git status would show: those no ignore rule
-    covers. checkout_env has no global config, so a core.excludesFile set there isn't read; the
-    default ~/.config/git/ignore (or $XDG_CONFIG_HOME's) is, as are the repo's own files. Only a
-    warning reads this, in a repo that doesn't install from its checkout. A dir is asked with a
-    trailing slash, so a `dir/` pattern matches it."""
+    covers: the repo's .gitignore files, the shared info/exclude, a core.excludesFile in the
+    shared config, or else git's default global file (~/.config/git/ignore, or
+    $XDG_CONFIG_HOME's); a core.excludesFile in the global config isn't read (checkout_env has
+    none). A lane can write the shared dir, so it can hide a name from this. Only a warning
+    reads it, in a repo that doesn't install from its checkout, and in_the_way never does.
+    A dir is asked with a trailing slash, so a `dir/` pattern matches it."""
     if not paths:
         return []
     asked = [p + "/" if os.path.isdir(os.path.join(top, p)) and not os.path.islink(
@@ -8209,6 +8228,36 @@ def unignored(repo: Repo, top: str, paths: list[str]) -> list[str]:
              ok=(0, 1), input="\0".join(asked) + "\0")
     ignored = set(filter(None, p.stdout.split("\0")))
     return [x for x, a in zip(paths, asked) if a not in ignored and x not in ignored]
+
+
+def in_the_way(repo: Repo, store: str, pinned: str, merge: str) -> list[str]:
+    """Paths in the checkout, untracked (pinned doesn't hold them), where merge adds a tracked
+    path: the path itself, or a non-dir where merge needs a dir. read-tree refuses an unignored
+    one, but writes over an ignored one (git 2.35+), at the root too, so sync-main asks first.
+    lstat only: no link is followed."""
+    have = tree_entries(store, pinned)
+    have_dirs = {"/".join(p.split("/")[:i]) for p in have for i in range(1, p.count("/") + 1)}
+    added = [x for x in sgit(["diff-tree", "-r", "-z", "--name-only", "--diff-filter=A", pinned,
+                              merge], store, sync_env(store), "listing what the merge adds")
+             .stdout.split("\0") if x]
+    hit = set()
+    for path in added:
+        parts = path.split("/")
+        for i in range(1, len(parts) + 1):
+            rel = "/".join(parts[:i])
+            if rel in have or rel in have_dirs:
+                continue
+            try:
+                st = os.lstat(os.path.join(repo.toplevel, rel))
+            except FileNotFoundError:
+                break  # nothing below a missing name either
+            except OSError:
+                hit.add(rel)  # can't tell: in the way
+                break
+            if i == len(parts) or not stat.S_ISDIR(st.st_mode):
+                hit.add(rel)
+                break
+    return sorted(hit)
 
 
 def untracked_lines(untracked: list[str]) -> list[str]:
@@ -8232,13 +8281,14 @@ def untracked_warning(repo: Repo, untracked: list[str], why: str,
 
 
 def compare(repo: Repo, store: str, treeish: str, top: str | None = None,
-            fresh: bool = False) -> tuple[list[str], list[str]]:
+            fresh: bool = False, linked=lambda rel: False) -> tuple[list[str], list[str]]:
     """Where the checkout at top (the main checkout by default: its index's entries, its
     tracked files on disk, and anything untracked in a dir below the root that holds tracked
     files, but for __pycache__) differs from treeish in the store, as (problems, untracked):
     'path (how)' each, and the untracked names apart, which sync-main refuses only in a repo
     that installs from its checkout (install_mode). An untracked dir that holds nothing at any
-    depth (holds_nothing) is left out. fresh, for a worktree git has only just checked out,
+    depth (holds_nothing) is left out, unless linked(its path) says an installer would link
+    it (linked_by_setup). fresh, for a worktree git has only just checked out,
     counts anything untracked, at the root, __pycache__ and empty dirs too, but for the root's
     .git file."""
     top = top or repo.toplevel
@@ -8273,7 +8323,7 @@ def compare(repo: Repo, store: str, treeish: str, top: str | None = None,
                     continue
                 if fresh:
                     problems.append(f"{rel} (untracked)")
-                elif n != "__pycache__" and not holds_nothing(fd, n):
+                elif n != "__pycache__" and (linked(rel) or not holds_nothing(fd, n)):
                     untracked.append(rel)
         finally:
             os.close(fd)
@@ -8334,9 +8384,15 @@ def sync_checkout(repo: Repo, store: str, pinned: str, merge: str) -> None:
         # read-tree checks every path before it writes one: an untracked file where the merge
         # adds one (at the root, or anywhere where nothing installs) stops it here.
         line = (p.stderr.strip().splitlines() or ["unknown error"])[-1]
-        raise LaneError(shown(f"checking out {merge[:12]} failed ({line})") + "\nNothing in the "
-                        "checkout was written and its branch didn't move: move what it names "
-                        "aside, then rerun")
+        if "would be overwritten" in p.stderr or "would be lost" in p.stderr:
+            raise LaneError(shown(f"checking out {merge[:12]} failed ({line})") + "\nNothing "
+                            "in the checkout was written and its branch didn't move: move what "
+                            "it names aside, then rerun")
+        raise LaneError(shown(f"checking out {merge[:12]} failed ({line})") + f"\nSome of the "
+                        f"merge's files may be written: the checkout's branch and index are still "
+                        f"{pinned[:12]}'s. Don't commit what `git status` shows there: fix the "
+                        f"cause, put those files back to {pinned[:12]}'s, then rerun, before "
+                        "anything installs from it")
     try:
         install_index(repo, index)
     except OSError as e:  # a dir or another non-file at <common>/index, a full disk
@@ -8440,7 +8496,8 @@ def cmd_sync_main(args) -> None:
         # and the index status trusts is lane-writable, so only the store's bytes vouch for the
         # checkout.
         strict, why = install_mode(repo)
-        problems, untracked = compare(repo, store, pinned)
+        linked = linked_by_setup() if strict else (lambda rel: False)
+        problems, untracked = compare(repo, store, pinned, linked=linked)
         if problems := problems + (untracked_lines(untracked) if strict else []):
             raise LaneError(f"the checkout {repo.toplevel} doesn't match {branch}'s commit "
                             f"{pinned[:12]}:{named_paths(problems)}\nNothing was written: commit "
@@ -8466,6 +8523,11 @@ def cmd_sync_main(args) -> None:
             say(f"{branch} already holds {label}: already up to date, nothing written")
             return
         merge = predict(repo, store, branch, pinned, proven, label)
+        if hit := in_the_way(repo, store, pinned, merge):
+            raise LaneError(f"untracked files in {repo.toplevel} sit where {label} adds tracked "
+                            f"ones (git would write over an ignored one without a word):"
+                            f"{named_paths(hit)}\nNothing was written: move them aside, then "
+                            "rerun")
         held.recheck("Nothing was written.")
         publish(repo, store, remote, base, branch, proven)
         now = sgit(["rev-parse", "--verify", f"refs/heads/{branch}"], repo.common_dir,
@@ -8478,7 +8540,7 @@ def cmd_sync_main(args) -> None:
         held.intact(config)
         sync_checkout(repo, store, pinned, merge)
         move_branch(repo, store, branch, pinned, merge)
-        problems, untracked = compare(repo, store, merge)
+        problems, untracked = compare(repo, store, merge, linked=linked)
         if strict:
             problems += untracked_lines(untracked)
         else:
