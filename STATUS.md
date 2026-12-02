@@ -895,28 +895,27 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **Machine locks are live for dotclaude** (#196 merged and installed from main,
-    2026-12-01; config written by the lead on Hayden's "Leave it to the lead"):
-    `lanes-machine.toml` has `quiet,suite` with `quiet=2` shared, and dotclaude maps
-    `suite=quiet:shared+suite`; a `lane lock suite` took repo suite, machine quiet shared and
-    machine suite. Machine locks exclude only mapped repos, and the other repo's heavies use
-    plain flock on its own `_locks`, so dotclaude trials stay inside its flock line, slots
-    through the lead, until its lead confirms its map is live. Hayden's pick there (2026-12-01):
-    keep today's locks, no map in that repo for now, revisit once its merge queue settles: its lanes and a third repo's
-    take its locks through raw `flock`, so a map would cover only its timed runs; joining
-    means moving those recipes to `lane lock` first.
-  - 2026-11-30 evening, the lead passed at a full context. Glyph-wait (#195) and lock-queue
-    PR 2 (#196) merged and are installed from main; both lanes closed. Live: macos-port (next
-    in merge order) (PR 2, the
-    /proc readers; it merges after lock-queue PR 2, Hayden's pick 2026-11-30). Parked: practices, stop-check (reopen 2026-12-06 for its live-data replay), demo-av
-    (last). Machine-load rule (another repo's lead, 2026-11-30): that lead's "timed queue
-    drained" came 2026-12-01 00:05Z and the lead passed it to all three lanes. Until lock-queue
-    PR 2 ships, trials and full suites run inside that repo's heavy-run flock line, fail-fast.
-    One channel: a lane's busy exit comes to the lead, and the lead asks that repo's lead for
-    the slot. Queued there behind its own three heavies: glyph-wait, lock-queue, macos-port,
-    one at a time; that lead messages when glyph-wait's slot is free. Hayden's
-    Mac state and open items: memory [[hayden-new-device-goal]]. The model-routing
-    `/interview` stays paused (`~/scratch/model-router/VISION.md`).
+  - **2026-12-02 ~04:15Z, the lead passed at 481k.** #200 (macos-port PR 2) merged, chain done,
+    installed from main, lane closed (`lane done --abandon` after a record-timing loop; work
+    merged). Board (`lane ls` bare): gh-asks live, next in merge order, on its trial slot
+    after merging main (9caaecf, unpushed); its END comes to the lead, then its push and
+    merge asks go to Hayden in its tab, then the post-merge chain. Parked, in merge order:
+    plan-wait #201, wait-glyph #198 (ready), compact-check #199; then practices, the `--admin`
+    and overwrite-check lanes, demo-av. stop-check reopens 2026-12-06.
+  - **Heavy runs:** all three repos share the machine locks since 22:39Z 2026-12-01. dotclaude
+    heavies still go one at a time on the lead's "slot: go", and the lead checks `lane ls` for
+    other repos' waiting heavies first. Another repo's lead plans a quiet-last reorder of the
+    machine locks at an empty moment (Hayden's click there).
+  - **Mac:** after #200, Hayden runs `cd ~/dotclaude && git status --short && git switch main
+    && git pull --ff-only && ./setup.sh` on the Mac and says so. Then tell the other repo's
+    lead "go" for its one-lane Mac pilot (Hayden's pick 2026-12-02): a machine `lane init
+    --machine-locks quiet,light --machine-shared-locks quiet,light=2` on the Mac first, then
+    its own init and `lane new mac-bundlecompare`; the Mac session (Remote Control, ref
+    [65adff], replies from `bridge:session_01Wd...`; memory mac-session-messaging) writes the
+    brief. Hayden's brew, clone and install:ci steps may be done already.
+  - **Open asks of Hayden:** whether gh-asks adds a CLAUDE.md line "one gh read per Bash
+    call, `gh pr checks --watch` for waits" (prompts came from loops and chains, not plain
+    `gh pr view`); approve gh-asks' plan (window main:21).
   0. Live lanes: `lane ls`; state in their records (2026-11-08: practices and demo-av kept open,
      verify-app parked until practices merges; unpark it then to merge main and rerun its trial; at that merge, after demo-av PR 4, resolve the `skills/` row in README and add `captions.mjs: "// "` to the RECORDERS dict in `tests/setup/test_license_notices.py`, per demo-av 2026-11-08). #178 merged and is installed from main; lanes hackathon,
      merge-record, env-names, license, mocks and speed closed 2026-11-07. Hayden's leftover asks from lane deny-rules
