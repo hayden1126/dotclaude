@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -58,11 +59,17 @@ PLACE = '{"row": 1, "pos": 2, "k": "a b #{pane_id} \'q\' ' + chr(0xe9) + ';"}'
 # $STUB_PROC_START, sessionId).
 CLAUDE = r"""#!/bin/bash
 if [ -n "${STUB_SESSION:-}" ]; then
-  read -r stat < "/proc/$$/stat"
-  fields=(${stat##*\) })
+  if [ -r "/proc/$$/stat" ]; then
+    read -r stat < "/proc/$$/stat"
+    fields=(${stat##*\) })
+    start=${fields[19]}
+  else  # macOS: no /proc; lanelib's own reading, which a session file there matches
+    start=$("$STUB_PYTHON" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import lanelib
+print(lanelib.proc_start(int(sys.argv[2])))' "$STUB_LANES" $$ 2>/dev/null)
+  fi
   mkdir -p "$HOME/.claude/sessions"
   printf '{"pid": %s, "procStart": "%s", "sessionId": "%s"}' "$$" \
-    "${STUB_PROC_START:-${fields[19]}}" "$STUB_SESSION" > "$HOME/.claude/sessions/$$.json"
+    "${STUB_PROC_START:-$start}" "$STUB_SESSION" > "$HOME/.claude/sessions/$$.json"
 fi
 "$CLAUDE_RUNS" "$@"
 exit $?
@@ -70,6 +77,25 @@ exit $?
 OUTER = '#!/bin/bash\n"%s" %s\nexit $?\n'   # a claude above the stub, which runs it
 VERSIONED = os.path.join("versions", "2.1.302")   # a claude exec'd by its versioned path
 LAUNCH = ["--model", "sonnet", "--effort=low", "--permission-mode", "plan", "Read STATUS.md"]
+
+
+def _sees_its_parent():
+    """Whether lanelib can read a process above this one: the launch-flag cases need the hook
+    to find its claude. Claude Code's macOS sandbox hides every process a command didn't start
+    from libproc, so there the ancestry stops at the reader itself."""
+    sys.path.insert(0, os.path.join(REPO, "skills", "lanes", "scripts"))
+    try:
+        import lanelib
+        return len(list(lanelib.ancestry(os.getpid()))) > 1
+    except Exception:  # noqa: BLE001 - any failure is "can't see it"
+        return False
+    finally:
+        sys.path.pop(0)
+
+
+SEES_CLAUDE = unittest.skipUnless(_sees_its_parent(), "this sandbox hides other processes from "
+                                  "libproc (macOS), so the hook can't find its claude; runs "
+                                  "outside it")
 
 
 class Registry(unittest.TestCase):
@@ -89,7 +115,9 @@ class Registry(unittest.TestCase):
         self.home = os.path.join(self.tmp, "home")   # never the real ~/.local/bin/claude-saved
         self.env.update(PATH=stubs + os.pathsep + self.env["PATH"], STUB_LOG=self.log,
                         HOME=self.home, XDG_STATE_HOME=os.path.join(self.tmp, "state"),
-                        STUB_START=str(START), STUB_PID=str(PID), STUB_SOCKET=SOCKET)
+                        STUB_START=str(START), STUB_PID=str(PID), STUB_SOCKET=SOCKET,
+                        STUB_PYTHON=sys.executable,
+                        STUB_LANES=os.path.join(REPO, "skills", "lanes", "scripts"))
         self.claude = self.claude_stub(os.path.join("claude-bin", "claude"))
         self.hook = HOOK
 
@@ -284,6 +312,7 @@ class Registry(unittest.TestCase):
 
     # --- the launch flags, for claude-restore and claude-saved -----------------------------
 
+    @SEES_CLAUDE
     def test_a_start_saves_the_flags_its_claude_launched_with(self):
         self.start(launch=LAUNCH)
         e = self.entries()[SID]
@@ -293,6 +322,7 @@ class Registry(unittest.TestCase):
         self.assertEqual(e["model"], "claude-sonnet-5-5[1m]")
         self.assertNotIn("effort", e)
 
+    @SEES_CLAUDE
     def test_each_start_refreshes_the_flags(self):
         self.start(launch=LAUNCH)
         self.fire("SessionStart", source="resume", launch=["--effort", "max"])
@@ -304,6 +334,7 @@ class Registry(unittest.TestCase):
         self.assertEqual({k: self.entries()[NEW][k] for k in ("model", "effort")},
                          {"model": "sonnet", "effort": "low"})
 
+    @SEES_CLAUDE
     def test_other_keeps_the_flags(self):
         self.start(launch=LAUNCH)
         self.end("other")
@@ -311,6 +342,7 @@ class Registry(unittest.TestCase):
         self.assertEqual((e["model"], e["effort"]), ("sonnet", "low"))
         self.assertIn("ended_other_at", e)
 
+    @SEES_CLAUDE
     def test_a_flag_outside_its_shape_is_left_out(self):
         for launch, kept in ((["--model", "a b", "--effort", "extreme"], {}),
                              (["--model=-x", "--effort", "high"], {"effort": "high"}),
@@ -335,6 +367,7 @@ class Registry(unittest.TestCase):
                 self.start(launch=LAUNCH, stub_session=stub_session)
                 self.assertEqual(self.flags(), {})
 
+    @SEES_CLAUDE
     def test_a_claude_run_by_its_versioned_path_is_found_by_its_session_file(self):
         # Its comm is the version (2.1.302), so no name finds it; its session file does, which
         # exists by SessionStart (probed on 2.1.302, startup and clear alike).
@@ -346,6 +379,7 @@ class Registry(unittest.TestCase):
         self.start(launch=["--model", "opus"])
         self.assertEqual(self.flags(), {})
 
+    @SEES_CLAUDE
     def test_a_session_file_counts_only_for_its_own_process(self):
         # The versioned claude, launched with opus, under a claude named claude with no flags. Its
         # file counts whatever session it names (an in-session /resume may not have switched it
@@ -362,10 +396,12 @@ class Registry(unittest.TestCase):
                 self.start(stub_session=stub_session)
                 self.assertEqual(self.flags(), flags)
 
+    @SEES_CLAUDE
     def test_without_a_session_file_the_nearest_claude_by_name_answers(self):
         self.start(launch=LAUNCH, stub_session=None)
         self.assertEqual(self.flags(), {"model": "sonnet", "effort": "low"})
 
+    @SEES_CLAUDE
     def test_a_linked_hook_finds_lanelib_through_its_link(self):
         # Installed, the hook is a symlink in ~/.claude/hooks to the repo's hooks/.
         link = os.path.join(self.tmp, "installed", "session-registry.sh")
