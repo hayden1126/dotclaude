@@ -461,7 +461,16 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     before), practices_check 5, setup_link 2, macos_path 2 (new), claude_mute 1 (2 before),
     pass_last, copy_mode and cache_unlink 1 each. test_procmac needs a 127.0.0.1 bind the Mac's sandbox refuses (35 OK
     sandbox-off). Not run there yet: tests/lanes, tests/delegation, tests/pass. This is the "eight
-    test dirs never run on the Mac" request; not picked yet, Hayden's call to open a lane.
+    test dirs never run on the Mac" request. **Picked 2026-12-02 (Hayden, in the Mac window,
+    then the route in the lead's dialog):** lane `mac-tests` opens now on the Mac as the one
+    exception to "no dotclaude lanes on the Mac before the two-machine build", tracked by hand
+    like vulcan's Mac pilot; the Mac session opens it from the lead's brief. Goal: a usable Mac
+    gate before the two-machine lanes land. Merge order: after compact-check. At its merge turn
+    a PC lane takes its pushed branch (`--reuse-branch`) for the Linux trial and the merge.
+    Made 2026-12-02 on the Mac from origin/main 07087b4 (Mac init: root ~/dotclaude-lanes,
+    cap 1, locks install,suite, map `suite=quiet:shared` onto the Mac's quiet,light machine
+    locks); opened by Hayden there. Its stray detached worktree `~/dotclaude-macos-port`
+    (ece6541, in main) was removed by Hayden 2026-12-02.
     Also from that session, for the two-machine build lane: (a) from the Mac, SendMessage to
     the PC's Remote Control sessions fails "not reachable" under refs and labels alike; only a
     reply to the PC lead's `bridge:` address gets through, and `lane addr --repo ~/dotclaude
@@ -931,9 +940,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     at its merge turn (window main:18, plan mode, so Hayden approves its plan first); it merges
     origin/main 07087b4 (README conflict expected), carries the lead's notes, then asks the lead
     for a heavy-run slot. Before giving one, check `lane ls` for another repo's timing run under
-    machine `quiet` shared: a trial beside it skews its numbers (seen 04:50Z). Parked after it:
-    compact-check #199; then practices, the `--admin` and overwrite-check lanes, demo-av.
-    stop-check reopens 2026-12-06.
+    machine `quiet` shared: a trial beside it skews its numbers (seen 04:50Z). After it:
+    compact-check #199 (parked); mocks-picks (opened 2026-12-02 on Hayden's "I want the mocks
+    skill change": a mock's picks survive a reload and a republish, localStorage keyed per mock,
+    after a probe that a published page has it; window main:18); mac-tests (on the Mac, opened
+    by Hayden there 2026-12-02); then practices, the `--admin` and overwrite-check lanes,
+    demo-av. stop-check reopens 2026-12-06.
   - **Heavy runs:** all three repos share the machine locks since 22:39Z 2026-12-01. dotclaude
     heavies still go one at a time on the lead's "slot: go", and the lead checks `lane ls` for
     other repos' waiting heavies first. Another repo's lead plans a quiet-last reorder of the
