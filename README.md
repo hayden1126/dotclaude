@@ -328,7 +328,7 @@ sees it.
 | `hooks/wants_input.py` | Not a hook: `stop-ring.sh` runs it, detached, on a main session's Stop; reads the reply's wait lines (a Waiting on you list is `yes`; only `Waiting on the lead:` or lane lines ending the reply is `no`), else asks Haiku whether the reply's last 2,000 characters want the person (a question, an approval, a step only they can do); prints `yes`, `no` or `error` with the path that decided (or the error) and the time taken | symlink `~/.claude/hooks/wants_input.py` |
 | `hooks/mute_state.py` | Not a hook: the device-wide mute's flag (`$XDG_STATE_HOME/dotclaude/mute.json`), its reader and its locked writer; `read_mute` runs `mute_state.py check` only when a flag is there, and `tmux/claude-mute` and `pass-respawn` load it; a flag it can't read mutes nothing (see Hooks, "The device-wide mute") | symlink `~/.claude/hooks/mute_state.py` |
 | `hooks/haiku.py` | Not a hook: the direct Haiku Messages-API call (Claude subscription OAuth token, stdlib urllib, no API key) that `session-summary.sh` and `wants_input.py` share | symlink `~/.claude/hooks/haiku.py` |
-| `hooks/context-watch.sh` | Stop, PostToolUse and SessionStart(`compact`) hook: the auto-pass watcher; writes the context size to `ctx/<session>.json` (blank after a compact until a real count lands) and, at 300k, 480k and 520k (derived from `autoCompactWindow`), tells the session to run the pass skill, or with autopass off shows you one line at 520k; a shim over `hooks/context_watch.py`, which shares `hooks/autopass_state.py` (tiers, the tab flag, on or off); fails open, with errors in `context-watch.err` in the state dir | symlink `~/.claude/hooks/context-watch.sh`, `context_watch.py` and `autopass_state.py` |
+| `hooks/context-watch.sh` | Stop, PostToolUse and SessionStart(`compact`) hook: the auto-pass watcher; writes the context size to `ctx/<session>.json` (blank after a compact until a real count lands) and, at 300k, 480k and 520k (derived from `autoCompactWindow`), tells the session to run the pass skill, or with autopass off shows you one line at 520k; a shim over `hooks/context_watch.py`, which shares `hooks/autopass_state.py` (tiers, the tab flag, on or off); fails open, with errors (and why a checkout under a lanes root fell back to off) in `context-watch.err` in the state dir | symlink `~/.claude/hooks/context-watch.sh`, `context_watch.py` and `autopass_state.py` |
 | `hooks/autopass_toggle.py` | Not a hook: the `skills/autopass` mod runs it for `/autopass on\|off\|status` (`autopass_toggle.py SESSION_ID CWD ARGS`), and it prints the one reply | symlink `~/.claude/hooks/autopass_toggle.py` |
 | `hooks/pass-banner.sh` | SessionStart (`startup`) hook: after a plain `/pass` respawned the tab, shows what the old session said in its last turn, once, as a banner you see and the model doesn't (its format and caps: the shim's header); a shim over `hooks/pass_banner.py`; fails open | symlink `~/.claude/hooks/pass-banner.sh` and `pass_banner.py` |
 | `hooks/pass-notice.sh` | UserPromptSubmit and PostToolUse (main thread) hook: when `pass-respawn`'s waiter dropped a `/pass`, adds its notice (`pass-notice/<session>.json` in the state dir) once as context to the session's next prompt or tool call, so the session stops waiting and says why; exits before Python when no notice is there; a shim over `hooks/pass_notice.py`; fails open, with errors in `pass-notice.err` in the state dir | symlink `~/.claude/hooks/pass-notice.sh` and `pass_notice.py` |
@@ -1261,6 +1261,15 @@ before that (at most 47k), wrap-up 7% before hard (at most 40k), soft at half th
   `XDG_CONFIG_HOME` so the override reaches only that session.
 - Nothing fires for a subagent, a `claude -p` or `--bg` session (no pane to respawn), or while
   a pass is already pending.
+- `settings.json` sets `"idleCompaction": false`. Claude Code (2.1.299 and later) otherwise
+  compacts a conversation of 200k or more after about 55 idle minutes, under every tier, and an
+  idle session runs no hook for the watcher to speak from: 297 of 322 auto compacts from
+  2026-10-14 to 2026-12-01 were these. The cost is a full uncached re-read when a session
+  resumes after the prompt cache (about an hour) expires.
+- When a checkout under a lanes root (a lanes config's `root`) doesn't resolve to a lane, the
+  watcher writes why to `context-watch.err` and falls back to `pass.toml`, else off, as before.
+  The line comes only when a tier is due, no tab flag is set and the 60 s cache of the on or off
+  answer has run out, so at most one a minute per session.
 - `skills/autopass` is dotclaude's first mod, on Claude Code 2.1.296's early-access mod API: it
   registers `/autopass` with `immediate`, answers `command.run`, tracks the turn from
   `prompt.submit` (Enter) through `turn.start` to `turn.complete`, and runs `hooks/autopass_toggle.py` through
