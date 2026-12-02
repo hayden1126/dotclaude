@@ -447,6 +447,16 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     (2026-12-01): probe which CLI tokens sandboxed Bash reaches on the Mac, then decide, before any
     repo moves (probe list private, beside the findings). Probe done 2026-12-01 by a Mac session;
     results, fixes and the one item still open are in the private findings under KC1.
+  - **tests/setup on the Mac: 569 failures, 141 errors of 2617** (a Mac session, 2026-12-02, at
+    25e3000, sandboxed, python 3.15; split saved on the Mac at
+    `~/scratch/mac-tests-2026-12-02/README.md`). Nearly all are on main already (same counts at
+    3bb8fe0): excluded_guard tamper denies on `/private/tmp` test git dirs (~320), no bash 5 in
+    test envs (~122, with claude_restore's new refusal), install_state `preexec_fn` (57),
+    chrome-bg `sigtimedwait` (41, WSL-only), paste-inbox under the system python 3.9 (~25).
+    #200's own: `macos_path` 2 of 7 (an expected PATH missing the Mac's entries; a stripped PATH
+    loses mkdir). test_procmac needs a 127.0.0.1 bind the Mac's sandbox refuses (35 OK
+    sandbox-off). Not run there yet: tests/lanes, tests/delegation, tests/pass. This is the "eight
+    test dirs never run on the Mac" request; not picked yet, Hayden's call to open a lane.
   - **ask-check held one AskUserQuestion twice on the Mac** (a Mac session, 2026-12-01): its first
     refusal says the check won't stop that ask again before the user's next answer, yet the resend
     was held again. Not seen on this PC; check where and how the once-marker is kept on macOS.
