@@ -1191,8 +1191,9 @@ checkout, since setup.sh links whole dirs and installs whatever sits in them (Ha
 `~/.tmux.conf` block line) pointing into the main checkout, a worktree git lists for it, a lane
 or the lanes root. When it can't tell (a managed dir it can't list, a lane record `lane ls`
 leaves out, `install-state.py` failing), it is strict. Elsewhere an untracked file is left as it
-is, and one warning names those `git status` would show (a dir only when a file below it isn't
-ignored); ignored ones pass silently (Hayden's pick, 2026-12-02). The warning comes before any
+is, and one warning names those `git status` would show (a dir only when it isn't ignored and
+a file below it isn't either); ignored ones pass silently (Hayden's pick, 2026-12-02).
+The warning comes before any
 other refusal, so it is never lost to one.
 
 In every repo, `__pycache__` dirs and dirs that hold nothing at any depth pass, as git status
@@ -1211,7 +1212,8 @@ It looks again just before read-tree runs. On a case-insensitive filesystem (mac
 path that differs from a tracked one only in case counts as tracked, so a PR that renames by
 case alone passes. In a repo that installs from its checkout, it also compares the dirs the
 merge first puts tracked files in, so their untracked files refuse before the checkout moves
-rather than after.
+rather than after, and a dir setup.sh links that the merge stops tracking (a skill it removes)
+refuses while untracked files (a `scripts/__pycache__`) would keep it on disk to be linked.
 
 It then moves the files from that commit to the merge, reading objects from the store only,
 through an index of its own built from that commit (the checkout's index sits in the shared dir,
@@ -1281,8 +1283,8 @@ find out who made it before anything else runs git in that repo.
   config, or else git's default global file (`~/.config/git/ignore`), never a
   `core.excludesFile` the global config names (sync-main's git reads no global config). A lane
   can write the shared dir, so it can hide a name from the warning; nothing else reads those
-  rules. A repo with nothing installed yet on this machine (setup never ran) reads as installing
-  nothing until its first install.
+  rules. A repo other than dotclaude with nothing installed yet on this machine reads as
+  installing nothing until its first install; a dotclaude checkout is strict from the start.
 - The store's path (DA12). sync-main opens the stores' dir by fd from the home dir, never through
   a link, holds it open for the run, and before each git step checks that the path still leads
   there. git takes the path, though, so a sandbox that can write the home dir can still rename an

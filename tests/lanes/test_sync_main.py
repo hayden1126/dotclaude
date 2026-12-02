@@ -732,6 +732,61 @@ class SyncMain(LanesRepo):
         self.assertIn("Nothing in the checkout was written", refusal)
         self.assertEqual(self.read(os.path.join(self.main, "hooks", "y.sh")), "mine\n")
 
+    def test_the_warning_never_walks_or_names_an_ignored_dir_too_big_to_walk(self):
+        self.tracked_hooks()
+        self.global_ignore("cache/")
+        for i in range(5):
+            self.write(os.path.join(self.main, "hooks", "cache", f"f{i}"), "x\n")
+        rc, out, err = self.sync_in("7", patches=lambda m: [
+            mock.patch.object(m, "EMPTY_WALK_CAP", 4)])
+        self.assertEqual(rc, 0, out + err)
+        self.assertNotIn("hooks/cache", err)
+
+    def test_a_removed_skill_left_with_a_pycache_refuses_before_writing(self):
+        # read-tree removes a skill's tracked files but keeps a dir holding scripts/__pycache__,
+        # which setup.sh still links as a skill: said before the checkout moves, not as a
+        # tamper alarm after it.
+        self.tracked_hooks(("skills/s/scripts/t.py", "skills/u/SKILL.md"))
+        self.installs()
+        self.write(os.path.join(self.main, "skills", "s", "scripts", "__pycache__", "t.pyc"), "x")
+        proven = self.land({"hooks/z.sh": REAL}, n=8, remove=("skills/s",))
+        self.merged(proven)
+        before = self.git("rev-parse", "lead").strip()
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("skills/s/scripts/__pycache__/t.pyc", p.stderr)
+        self.assertIn("setup.sh would still link them", p.stderr)
+        self.assertNotIn("meanwhile", p.stderr)
+        self.assertEqual(self.git("rev-parse", "lead").strip(), before)
+        shutil.rmtree(os.path.join(self.main, "skills", "s", "scripts", "__pycache__"))
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(self.main, "skills", "s")))
+
+    def read_tree_says(self, stderr):
+        self.tracked_hooks()
+
+        def failing(m):
+            real = m.sgit
+
+            def sgit(args, *a, **k):
+                if args[:1] == ["read-tree"] and "-u" in args:
+                    return subprocess.CompletedProcess(args, 128, "", stderr)
+                return real(args, *a, **k)
+            return [mock.patch.object(m, "sgit", sgit)]
+        rc, out, err = self.sync_in("7", patches=failing)
+        self.assertEqual(rc, 1, out + err)
+        return err
+
+    def test_a_not_uptodate_refusal_reads_as_nothing_written(self):
+        err = self.read_tree_says("error: Entry 'hooks/k' not uptodate. Cannot merge.\n")
+        self.assertIn("Nothing in the checkout was written", err)
+
+    def test_a_write_failure_on_a_path_saying_would_be_reads_as_maybe_written(self):
+        err = self.read_tree_says("error: unable to write file 'hooks/a would be b'\n"
+                                  "fatal: No space left on device\n")
+        self.assertIn("Some of the merge's files may be written", err)
+
     def test_a_link_into_a_worktree_no_lane_record_names_makes_it_strict(self):
         # lanes() skips a lane.json it can't read (mode 000) without a word: git's own list of
         # worktrees still names the checkout the install points into.

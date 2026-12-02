@@ -7179,6 +7179,14 @@ SYNC_FETCH_WAIT = 600  # secs its fetch from the remote may take
 SYNC_SHA = re.compile(r"[0-9a-f]{40}")
 SYNC_IDENT = re.compile(r"(.*) <([^<>\n]*)> (\d+ [+-]\d{4})")
 SYNC_SHOWN = 10  # paths or fsck lines a refusal names
+# unpack-trees' refusals, which read-tree prints before it writes anything (git's own message
+# forms, its first error line); any other failure may come while it writes
+READ_TREE_REFUSED = re.compile(
+    r"error: (Entry '.*' (not uptodate\. Cannot merge|would be overwritten by merge\. Cannot "
+    r"merge|overlaps with '.*'\.  Cannot bind)|Untracked working tree file '.*' would be "
+    r"(overwritten|removed) by merge|Updating '.*' would lose untracked files in it|Your local "
+    r"changes to the following files would be overwritten|The following untracked working tree "
+    r"files would be (overwritten|removed))")
 # entries an untracked dir's emptiness walk (holds_nothing) reads, and the depth it goes to,
 # before the dir counts as holding something
 EMPTY_WALK_CAP = 4096
@@ -8224,24 +8232,27 @@ def install_mode(repo: Repo) -> tuple[bool, str]:
 
 def unignored(repo: Repo, top: str, paths: list[str]) -> list[str]:
     """paths (relative to top, untracked) that git status would show: a file no ignore rule
-    covers, or a dir holding one at any depth (files_below; a dir it can't walk shows). The
+    covers, or a dir holding one at any depth, asked first as a dir, so an ignored one is never
+    walked (files_below; an unignored dir it can't walk shows). The
     rules come from the repo's .gitignore files, the shared info/exclude, a core.excludesFile in
     the shared config, or else git's default global file (~/.config/git/ignore, or
     $XDG_CONFIG_HOME's); a core.excludesFile in the global config isn't read (checkout_env has
     none). A lane can write the shared dir, so it can hide a name from this. Only a warning
     reads it, in a repo that doesn't install from its checkout, and in_the_way never does."""
-    below = {}
-    for x in paths:
-        full = os.path.join(top, x)
-        below[x] = (files_below(top, x) if os.path.isdir(full) and not os.path.islink(full)
-                    else [x])
-    asked = sorted({f for found in below.values() if found for f in found})
-    if not asked:
-        return [x for x in paths if below[x] is None]
-    p = sgit(["check-ignore", "-z", "--stdin"], top, checkout_env(repo), "the ignore check",
-             ok=(0, 1), input="\0".join(asked) + "\0")
-    ignored = set(filter(None, p.stdout.split("\0")))
-    return [x for x in paths if below[x] is None or any(f not in ignored for f in below[x])]
+    def ask(names):
+        if not names:
+            return set()
+        p = sgit(["check-ignore", "-z", "--stdin"], top, checkout_env(repo), "the ignore check",
+                 ok=(0, 1), input="\0".join(names) + "\0")
+        return set(filter(None, p.stdout.split("\0")))
+    dirs = [x for x in paths if os.path.isdir(os.path.join(top, x))
+            and not os.path.islink(os.path.join(top, x))]
+    ignored = ask([d + "/" for d in dirs])  # an ignored dir is never walked (a node_modules)
+    below = {x: [x] for x in paths if x not in dirs}
+    below.update({d: files_below(top, d) for d in dirs if d + "/" not in ignored})
+    ignored |= ask(sorted({f for found in below.values() if found for f in found}))
+    return [x for x in paths if x in below
+            and (below[x] is None or any(f not in ignored for f in below[x]))]
 
 
 def tree_dirs(entries) -> set[str]:
@@ -8463,7 +8474,7 @@ def sync_checkout(repo: Repo, store: str, pinned: str, merge: str, have: dict,
         lines = p.stderr.strip().splitlines() or ["unknown error"]
         first = next((x for x in lines if x.startswith("error:")), lines[-1])
         listed = [x.strip() for x in lines if x.startswith("\t")]
-        if "would be " in p.stderr or "would lose " in p.stderr:  # refused before it wrote
+        if READ_TREE_REFUSED.match(first):  # refused before it wrote
             raise LaneError(shown(f"checking out {merge[:12]} failed ({first})")
                             + named_paths(listed) + "\nNothing in the checkout was written and "
                             "its branch didn't move: move those aside, then rerun")
@@ -8610,6 +8621,14 @@ def cmd_sync_main(args) -> None:
         if strict:  # a dir the merge first puts tracked files in is compared after it: now too
             after = tree_entries(store, merge)
             after_dirs = tree_dirs(after)
+            # A linked dir the merge stops tracking (a skill it removes) stays while anything
+            # untracked is left in it (a scripts/__pycache__), and setup.sh would link it still.
+            if left := sorted({x for d in tree_dirs(have) - after_dirs if linked(d)
+                               for x in untracked_below(repo.toplevel, d, have)}):
+                raise LaneError(f"{label} removes every tracked file of dirs that setup.sh "
+                                f"links, but untracked files would keep them, and setup.sh would "
+                                f"still link them:{named_paths(left)}\nNothing was written: "
+                                f"remove those, then rerun\nUntracked files refuse here: {why}")
             if new := untracked_in(repo.toplevel, after_dirs - tree_dirs(have), after,
                                    after_dirs, linked):
                 raise LaneError(f"untracked files in {repo.toplevel} sit in dirs {label} adds "
