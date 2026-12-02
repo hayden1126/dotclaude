@@ -146,8 +146,8 @@ validated (`report_ok`).
   read. Read it first, and run only a read-only check or the repo's own tests, never anything
   else that writes, deletes or sends. Drop what doesn't reproduce; a command you won't run leaves
   the finding plausible. A planned independent review that can't run keeps the gate closed: record
-  `BLOCKED: independent review` in your Asks for Hayden (no lane: tell Hayden), and don't ask
-  for ready until Hayden waives it. The author's own session doesn't count as independent, and
+  `BLOCKED: independent review` in your Asks for Hayden (no lane: tell Hayden), and don't mark
+  the PR ready until Hayden waives it. The author's own session doesn't count as independent, and
   green tests aren't a review. A fast-track change with no review step is exempt.
 
 ## 4. Liveness and recovery

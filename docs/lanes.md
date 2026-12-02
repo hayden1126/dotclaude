@@ -184,7 +184,8 @@ it too. No doc said which window owns which ask.
 
 **Hayden's call** (design B, 2026-10-14):
 
-- Each ask has one owner. The lane owns its plan, push, draft PR, ready and merge. The lead owns
+- Each ask has one owner. The lane owns its plan, push and merge asks; its draft PR rides on the approved push, and it
+  marks its own PR ready once its gates pass, then reports it. The lead owns
   new-lane tables, the merge order, the post-merge chain and `lane done`. The table is in
   `skills/lanes/SKILL.md`, "Who asks Hayden what", and the chain is "The lead", step 7.
 - The lane that learns of a merge sends the lead `merged #N` and says nothing more about it to
@@ -207,8 +208,14 @@ it too. No doc said which window owns which ask.
   with anything the lead must run, a lane messages the lead, never Hayden (Hayden, 2026-10-19).
   The lead asks him only when the act needs his ok. On 2026-10-19 one lane told Hayden the lead
   had to run `setup.sh` without saying whether to approve it or pass it on, and another
-  installed from its lane without telling the lead. "Draft opened" and "ready asked" need no
+  installed from its lane without telling the lead. "Draft opened" and "marked ready" need no
   message: `lane ls` shows both.
+- **Fewer GitHub asks** (Hayden, 2026-12-01). An approved push also covers opening that branch's
+  draft PR, and the lane marks it ready itself once its gates pass (cleanup, docs, STATUS, the
+  review, `lane trial`, and the install and smoke test where the repo installs from its
+  checkout), then reports it in its window with the pins below. Pushes and merges still need
+  his ok. His merge click is now the one look between the gates and main, so the ready report
+  carries what the ready ask used to.
 
 Why it works this way:
 
@@ -396,10 +403,11 @@ STATUS.md and README.md, which the rule skips).
 ## Commit pins on ready and merge (lane dev-cycle, 2026-11-04)
 
 An approval attached to a PR number, while the code under that number could still move. A review
-saw commit A, a "small" fix B followed, and the ask for ready only quoted the trial. Fixes are where
+saw commit A, a "small" fix B followed, and the ask for ready only quoted the trial (since
+2026-12-01 a lane marks ready itself and reports it; the pins moved to that report). Fixes are where
 new defects come from, so Hayden picked two pins (2026-11-04):
 
-- **The ready ask names the reviewed commit** and `git diff --stat <sha>..HEAD`. Anything past it
+- **The ready report names the reviewed commit** and `git diff --stat <sha>..HEAD`. Anything past it
   beyond a carry of the lead's notes, a clean merge of main or a version renumber gets reviewed
   again; the trial covers what those merges break. Any other hand-resolved conflict is new code, so
   it counts as a change. pstack's `git patch-id` check is left out: it survives a rebase, and a pushed
@@ -556,7 +564,7 @@ installed, such as git-lfs) still runs on the files a checkout routes to it: tur
 would make every file it tracks read as modified, so `done` would refuse every LFS lane. `ls`
 alone skips the uncommitted read then, since it can afford to.
 
-**`lane trial`.** Before a lane asks Hayden for ready, it runs
+**`lane trial`.** Before a lane marks its PR ready, it runs
 `lane trial --run "<suite>" --run "<suite>" ...`, sandboxed. It refuses to run anywhere else
 (a plain shell): it deletes its scratch trees by path, which is safe only where the sandbox
 bounds what a symlink swapped in for a tree could reach, and its suites inherit the
@@ -595,7 +603,7 @@ that names `suite`.
    it is. Merges decide, in order. When the other lane conflicts with the base alone, it needs to
    merge the base before a trial can tell whether it conflicts with this lane: it is untried, not
    a failure, so it never fails the trial, and the report's last line names it (`lane trial: lane
-   X untried (it conflicts with origin/main)`). This lane's ask for ready goes ahead. Every other
+   X untried (it conflicts with origin/main)`). This lane's ready goes ahead. Every other
    conflict fails the trial. Else, with no lane merged before it, or when
    it conflicts with the baseline (this lane's HEAD plus the base, which merges cleanly with
    it), it is this lane's. Else it is between that lane and lanes merged before it: the report

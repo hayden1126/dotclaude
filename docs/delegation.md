@@ -78,7 +78,7 @@ Each layer covers what the others can't.
 | `writer` | `agents/writer.md` | Enforces: `isolation: worktree`, no Agent tool, and the policy's worktree root |
 | Spawn guard | `hooks/agent-spawn-guard.sh`, `skills/delegation/scripts/agent-spawn-guard` | Enforces: denies a `writer` spawn without `isolation` on the call, and a named spawn without the `team-` prefix. Fails closed |
 | Sandbox | `settings.json` `sandbox` | Enforces (OS): the write roots, `denyRead` (the credential barrier, plus tool tokens and shell history), `denyWrite` (the enforcement sources, and the repo files that run outside the sandbox: `statusline/`, `notify-toast.ps1`, `chrome-debug.ps1`, `chrome-bg.ps1` (`bin/chrome-bg` runs it on every start), `codex/`, `tmux/`, `bin/`, `setup-tmux.sh`, `tests/` (the canary runs it), and `setup.sh` with the scripts and lists it installs from; installed from a lane, that checkout's copies too), and the network allowlist. The home PATH and install dirs an excluded command resolves through are Edit deny rules in `permissions.deny` instead, which Claude Code also merges into the sandbox and which bind the Edit and Write tools too (see "The excluded-command guard"). A sandboxed `git switch` or `merge` that touches a `denyWrite` file fails; `git pull` already runs outside. `failIfUnavailable`, and `autoAllowBashIfSandboxed: false`, so Hayden's prompts stay as they were |
-| Excluded-command guard | `hooks/excluded-guard.sh`, `hooks/excluded_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: an excluded command runs only when its cwd resolves to the project's own repository, the other git config it reads and every PATH dir and file its head resolves through are write-protected, and `claude` or `codex` runs from the project root. See "The excluded-command guard" below. Fails closed for excluded heads |
+| Excluded-command guard | `hooks/excluded-guard.sh`, `hooks/excluded_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: an excluded command runs only when its cwd resolves to the project's own repository, the other git config it reads and every PATH dir and file its head resolves through are write-protected, and `claude` or `codex` runs from the project root, and a git push forces only in the one pinned lease form ("Force pushes" below). See "The excluded-command guard" below. Fails closed for excluded heads |
 | Excluded-command check | `hooks/excluded-check.sh` (`excluded_guard.py --session`), a SessionStart entry in `settings.json` (timeout 5) | Observes: what the guard would refuse from the session's project and PATH, shown once per change in its findings. Fails open |
 | Subagent policy | `hooks/subagent-policy.sh`, `skills/delegation/scripts/subagent-policy`, `skills/delegation/policy.toml` | Enforces: see "Subagent policy" below. Fails closed for the tools it polices |
 | Report check | `hooks/report-check.sh`, `skills/delegation/scripts/report-check` | Enforces acceptance: a schema-invalid report from one of our roles, or any subagent's report while one of its own background commands runs, is sent back twice at most between them; a handback (auto mode) let through while a command runs carries a note naming it. Fails open |
@@ -97,7 +97,7 @@ Each layer covers what the others can't.
 
 Where the work plans an independent review, the gate stays closed until one has run. If no
 reviewer can run (a denied spawn, a deadline stop with the diff unread), the lane records
-`BLOCKED: independent review` in its Asks for Hayden and doesn't ask for ready until Hayden waives
+`BLOCKED: independent review` in its Asks for Hayden and doesn't mark the PR ready until Hayden waives
 it. The author's own session doesn't count, and green tests aren't a review: they check what the
 author thought of. A one-sentence fast-track change has no review step, so it is exempt.
 
@@ -522,7 +522,57 @@ Three checks bring a missing rule up before a call hits it:
 - **`lane done`.** After a close, it names each Edit deny rule inside the removed worktree, and
   the file it sits in: it now names nothing.
 
+**Force pushes.** A git push the guard judges (also `git -C . push`) may force only one way:
+
+```
+git push origin <b>:refs/heads/<b> --force-with-lease=refs/heads/<b>:<sha>
+```
+
+The remote ref is spelled out in full, so git looks up no short name on the remote side and the
+push lands on `refs/heads/<b>`. (git also matches a remote tag literally named
+`refs/tags/refs/heads/<b>` when the remote has no such branch, and would move that tag: probed
+2026-12-01. Only a tag with that odd name can move, so this is accepted.) The lease pins the commit that branch must still be at, so
+the push can only overwrite work the session has seen, on one feature branch. The local side
+is `<b>` or `refs/heads/<b>`; a wrong one only puts another commit on that same branch. The
+same form with the flag before the remote passes too, since the `git push -*` ask rule prompts
+for it anyway (Hayden, 2026-12-01: "guard + narrow denies", then the full form).
+
+Why the full form: a short refspec (`feat`) goes through git's short-name lookup, and modelling
+that lookup failed twice in review. `heads/master` resolved to master and force-updated the
+remote's master in a throwaway bare repo; a bare `v1` can be a tag; a dangling or symbolic
+local ref, or a ref swapped between the check and the run, can redirect the push. With the
+remote ref spelled out, `feat:refs/heads/feat` force-updated feat, and `v1:refs/heads/v1` with
+`v1` a tag was refused by git 2.43, the remote tag unchanged (probed 2026-12-01).
+
+Everything else that forces is refused, as rule `push-force` with the sub-rule and the full
+form in the reason:
+- F1: `-f`, `--force`, or a short bundle holding `f` (`-uf`);
+- F2: a lease with no value, no `:<expect>`, or an expect that isn't 7-40 lowercase hex;
+- F3: a `+refspec` (with or without a lease), or, with a lease, anything but one refspec
+  `<src>:refs/heads/<b>` whose lease ref is exactly `refs/heads/<b>`. A short refspec
+  (`feat`, `heads/master`, `v1`) is refused, naming the full form. `<b>` is `/`-separated parts
+  of letters, digits, `_`, `.` and `-`, none empty, none starting with `.` or `-` or ending in
+  `.lock`, and no `..` (so `feat/x` passes, `feat//x` doesn't);
+- F4: `<b>` is `main`, `master`, `HEAD`, a name listed in `~/.config/dotclaude/protected-branches`
+  (one per line, `#` comments; home from the passwd entry), or the remote's default branch (its
+  `refs/remotes/<remote>/HEAD`, read as text when it is a symbolic ref). A sandboxed command can
+  rewrite that `HEAD` file, so a default other than `main` or `master` is safe only when the
+  list names it too (review round 5; Hayden, 2026-12-01: "trusted list + HEAD"). The sandbox
+  can't write `~/.config`. When the list exists but can't be read or holds a line that is neither a `#` comment nor one
+  branch name (`trunk  # default` included), when no passwd home is known, or the default can't be read
+  so (missing, not symbolic, a reftable repo, a URL for a remote), the push is refused too; for
+  the default, the reason asks Hayden to run `git remote set-head <remote> <default branch>`
+  once in that repo. A push naming two remote words (`--repo=x y`) is refused, since git
+  pushes to the positional one;
+- F5: two leases, or a lease with `--mirror`, `--all`, `--branches`, `--delete` or `--tags`.
+
+git's unique option prefixes count (`--force-w=...` is the lease); an ambiguous one (`--forc`)
+is refused as rule 1 refuses any option it can't resolve, and that reason names the pinned form
+too. `--force-if-includes`, `--no-force` and `--no-force-with-lease` are harmless.
+
 Not covered:
+- a forcing refspec git takes from config (`remote.<name>.push` holding `+...`), which the
+  guard doesn't read;
 - a session rooted at an ancestor of a repo (at `$HOME`, say) can write that repo's config; the
   guard trusts Claude Code's protection, which covers only the session's own repo;
 - interpreter module paths (user site-packages, `NODE_PATH`; the Python user site is Edit-denied
