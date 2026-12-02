@@ -129,9 +129,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     without an ask once the gates pass, `gh api graphql` reads allowed with mutations asking,
     and a fail-closed hook denying gh PR or issue text that matches the private denylists;
     trial at 9caaecf green, smoke 4/4), installed from main, lane closed. Next in merge order:
-    plan-wait (opened
-    2026-12-01 on another repo's lead's request, Hayden's pick there: a Keep-open lane plans its
-    next item while its PR waits on the merge), then wait-glyph (opened 2026-12-01 on Hayden's
+    wait-glyph (plan-wait merged 2026-12-02 as #201, merge 07087b4: a Keep-open lane plans its
+    next item in `.lane-next/` while its PR waits on the merge; trial at ea0c3a8 green over 11
+    dirs, the two later message-only fixes covered by test_next; installed from main, lane
+    closed). Wait-glyph was opened 2026-12-01 on Hayden's
     report: false green glyphs on replies waiting on the lead or a reviewer; PR #198 ready,
     parked; it installed from its branch out of turn at 21:07 local for its live check, and the
     lead's reinstall from main released that hold 2026-12-01), then compact-check
@@ -925,13 +926,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **2026-12-02:** #197 (gh-asks) merged, chain done: DA15 pre-check clean, `lane sync-main
-    197`, reinstalled from main (only gh-asks' install denies left settings.json), lane closed.
-    Plan-wait opened at its merge turn (window main:17, plan mode, so Hayden approves its plan
-    first); it merges origin/main 693fb65, carries the lead's notes, then asks the lead for a
-    heavy-run slot for its trial. Parked after it, in merge order: wait-glyph #198, compact-check
-    #199; then practices, the `--admin` and overwrite-check lanes, demo-av. stop-check reopens
-    2026-12-06.
+  - **2026-12-02:** #197 (gh-asks) and #201 (plan-wait) merged, both chains done (DA15
+    pre-check clean, `lane sync-main`, reinstalled from main, lanes closed). Wait-glyph opened
+    at its merge turn (window main:18, plan mode, so Hayden approves its plan first); it merges
+    origin/main 07087b4 (README conflict expected), carries the lead's notes, then asks the lead
+    for a heavy-run slot. Before giving one, check `lane ls` for another repo's timing run under
+    machine `quiet` shared: a trial beside it skews its numbers (seen 04:50Z). Parked after it:
+    compact-check #199; then practices, the `--admin` and overwrite-check lanes, demo-av.
+    stop-check reopens 2026-12-06.
   - **Heavy runs:** all three repos share the machine locks since 22:39Z 2026-12-01. dotclaude
     heavies still go one at a time on the lead's "slot: go", and the lead checks `lane ls` for
     other repos' waiting heavies first. Another repo's lead plans a quiet-last reorder of the
