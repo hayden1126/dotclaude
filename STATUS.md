@@ -925,7 +925,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     heavies still go one at a time on the lead's "slot: go", and the lead checks `lane ls` for
     other repos' waiting heavies first. Another repo's lead plans a quiet-last reorder of the
     machine locks at an empty moment (Hayden's click there).
-  - **Mac:** Hayden pulled main and ran `./setup.sh` on the Mac after #200 (2026-12-02), and
+  - **Mac:** Hayden pulled main and ran `./setup.sh` on the Mac after #200 and again after
+    #197 (2026-12-02; gtimeout present, which #197's gh check needs there), and
     the lead sent the pilot repo's lead "go" for its one-lane Mac pilot (a machine `lane init
     --machine-locks quiet,light --machine-shared-locks quiet,light=2` on the Mac first, then
     its own init and `lane new mac-bundlecompare`; the Mac session, memory
