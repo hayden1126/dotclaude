@@ -265,12 +265,13 @@ WRAPPERS = {"sudo", "doas", "env", "command", "builtin", "nohup", "time", "stdbu
             "ionice", "timeout", "exec", "noglob", "chronic"}
 SHELLS = {"bash", "sh", "zsh"}
 PIPE_OPS = {"|", "|&"}
-OPENERS = {"if": "if", "case": "case", "while": "loop", "until": "loop", "for": "loop",
-           "select": "loop"}  # a compound command's first word, and its kind
-CLOSERS = {"fi", "done", "esac"}
+# Words that make a piece part of a compound command or group: from one on, the cwd is reach()'s.
+COMPOUND = {"if", "then", "else", "elif", "fi", "while", "until", "for", "select", "do", "done",
+            "case", "esac", "{", "function", "repeat", "foreach"}
+CD_COMMANDS = {"cd", "pushd", "popd", "chdir"}
+LOOPS = {"while", "until", "for", "select", "repeat", "foreach"}
 CHAIN_OPS = {"&&", "||"}
 BACKGROUND = {"&", "&|", "&!"}
-CASE_ARM_ENDS = {";;", ";&", ";|", ";;&"}
 CWD_MAX = 8  # possible cwds kept; more is unknown
 NOWHERE, ANYWHERE = frozenset(), frozenset([None])  # no cwd yet; the unknown one (UNKNOWN)
 DECLARES = {"export", "declare", "typeset", "local", "readonly", "unset"}
@@ -410,13 +411,15 @@ class Writes:
         don't pair up (a $(...) inside ${...} leaves no marker of its own), the bodies are read
         after the stream, from its first cwd if no cd ran in it, else from UNKNOWN.
 
-        A cd may not run, so where it might be skipped the cwd becomes both dirs: after && in
-        its and-or list it holds for the rest of the list, then the dir before it joins; after
-        || or in a pipeline both at once. Each branch of an if or case starts from the dir the
-        compound began in, and its close (fi, esac) joins every branch's end and that start (no
-        branch may run); a loop's done joins its start too, and UNKNOWN when a cd ran inside it
-        (iterations stack). A list sent to the background (&) runs in a subshell: the cwd after
-        it is the one before. A line break after && || or | continues the list."""
+        While the stream is a straight sequence (pieces joined by ;, a newline or &&, with no
+        compound command, group, pipe or background list), each cd is followed: one after && may
+        be skipped, so at the list's end the dir before it joins. From the first piece that is
+        anything else (after ||, in a pipeline, sent to the background, or starting with a
+        compound word such as if, for, case or `{`), the cwd is fixed at every dir the shell can
+        reach from where it is (or where its list began) by the stream's cds from there on, each
+        run or skipped in order, or in any order and number when the stream has a loop
+        (reach()). That is sound for any control flow, at the price of judging a write in a dir
+        it may not reach; a loop's relative cd grows it past CWD_MAX, which is unknown."""
         _, Op, redirects, command_words = self.lexer
         words, redirs, i, n, pieces = [], [], 0, 0, []
         while i < len(tokens):
@@ -438,38 +441,26 @@ class Writes:
         if bodies is not None and sum(p[2] for p in pieces) != len(bodies):
             unpaired, bodies = bodies, None
         start, moved, prev = cwd, False, ANYWHERE  # prev: where `cd -` goes (OLDPWD)
-        b, before, chain, alt, at_list = 0, None, [], None, (cwd, prev)
-        stack = []  # one [kind, cwd at its start, branch ends, a cd ran inside] per compound
-        for words, redirs, n, end in pieces:
+        heads = [self.command_of(p[0], command_words) for p in pieces]
+        b, before, chain, alt, straight, at_list = 0, None, [], None, True, cwd
+        for k, (words, redirs, n, end) in enumerate(pieces):
             if not (words or redirs or n) and end == "\n" and before in CHAIN_OPS | PIPE_OPS:
                 continue  # `a &&⏎b`: the list goes on past the line break
-            if before in CHAIN_OPS:
-                chain.append(before)
-            elif before not in PIPE_OPS:  # a new and-or list starts here
-                if before in BACKGROUND:
-                    cwd, prev = at_list  # that list ran in a subshell
-                elif alt is not None:
-                    cwd, prev = joined(cwd, alt), ANYWHERE
-                chain, alt, at_list = [], None, (cwd, prev)
-                if before in CASE_ARM_ENDS and stack and stack[-1][0] == "case":
-                    stack[-1][2] |= cwd  # the next arm starts where the case did
-                    cwd = stack[-1][1]
-            piped = before in PIPE_OPS or end in PIPE_OPS
-            before = end
-            while words and words[0] in CLOSERS:  # `fi`, `done`, `esac`
-                words = words[1:]
-                if stack:
-                    kind, at, ends, loose = stack.pop()
-                    cwd = joined(cwd, ends, at, ANYWHERE if loose and kind == "loop" else NOWHERE)
+            if straight:
+                if before == "&&":
+                    chain.append(before)
+                elif before not in PIPE_OPS | {"||"}:  # a new and-or list starts here
+                    if alt is not None:
+                        cwd, prev = joined(cwd, alt), ANYWHERE
+                    chain, alt, at_list = [], None, cwd
+                if (before in PIPE_OPS | BACKGROUND | {"||"} or end in PIPE_OPS | BACKGROUND
+                        or any(w in COMPOUND for w in self.leading(words, command_words))):
+                    straight = False  # the list's start joins: it may run in the background
+                    cds = [h for h in heads[k:] if h[0] in CD_COMMANDS]
+                    loops = any(w in LOOPS for p in pieces[k:] for w in p[0])
+                    cwd = self.reach(joined(cwd, alt or NOWHERE, at_list), cds, vars_, loops)
                     prev = ANYWHERE
-            for w in words:  # the compound words before the command
-                if w in OPENERS:
-                    stack.append([OPENERS[w], cwd, NOWHERE, False])
-                elif w in ("else", "elif") and stack and stack[-1][0] == "if":
-                    stack[-1][2] |= cwd
-                    cwd = stack[-1][1]
-                if w not in command_words:
-                    break
+            before = end
             for body in (bodies or [])[b:b + n]:
                 seen.add(id(body))
                 self.stream(body, cwd, dict(vars_), depth, children.get(id(body)), children, seen)
@@ -498,17 +489,12 @@ class Writes:
             name, args = self.head(words)
             if name in DECLARES and any(a.split("=")[0] == "OLDPWD" for a in args):
                 prev = ANYWHERE  # `export OLDPWD=x`, `unset OLDPWD`
-            if name in ("cd", "pushd", "popd", "chdir"):
+            if name in CD_COMMANDS:
                 moved = True
-                if stack:
-                    stack[-1][3] = True
-                new, new_prev = self.cd(name, args, cwd, prev, vars_)
-                if piped or "||" in chain:  # it may or may not have run
-                    cwd, prev = joined(cwd, new), ANYWHERE
-                elif chain:  # after && alone: sure for the rest of this list
-                    alt = joined(alt or NOWHERE, cwd)
-                    cwd, prev = new, new_prev
-                else:
+                if straight:  # once not, reach() already holds every dir it can go to
+                    new, new_prev = self.cd(name, args, cwd, prev, vars_)
+                    if chain:  # after &&: sure for the rest of this list only
+                        alt = joined(alt or NOWHERE, cwd)
                     cwd, prev = new, new_prev
             elif name == "tee":
                 self.tee(args, cwd, vars_)
@@ -524,6 +510,42 @@ class Writes:
             seen.add(id(body))
             self.stream(body, ANYWHERE if moved else start, dict(vars_), depth,
                         children.get(id(body)), children, seen)
+
+    def command_of(self, words, command_words):
+        """(name, args) of a piece's command, past compound words and assignments."""
+        k = 0
+        while k < len(words) and words[k] in command_words:
+            k += 1
+        words = words[k:]
+        while words and SET.fullmatch(words[0]):
+            words = words[1:]
+        return self.head(words)
+
+    @staticmethod
+    def leading(words, command_words):
+        """A piece's words up to and including its first that is no shell keyword."""
+        for w in words:
+            yield w
+            if w not in command_words:
+                return
+
+    def reach(self, cwd, cds, vars_, loops):
+        """Every dir the shell may be in from cwd after cds (name, args). With no loop each runs
+        at most once, in order, and may be skipped: one pass. With loops, any order and number:
+        applied to every dir found until nothing new turns up, or ANYWHERE past CWD_MAX dirs (a
+        relative cd in a loop). `cd -` is ANYWHERE: its OLDPWD can't be told."""
+        found = cwd
+        if not loops:
+            for name, args in cds:
+                found = joined(found, self.cd(name, args, found, ANYWHERE, vars_)[0])
+            return found
+        for _ in range(CWD_MAX + 1):
+            more = joined(found, *(self.cd(name, args, found, ANYWHERE, vars_)[0]
+                                   for name, args in cds))
+            if more == found:
+                return found
+            found = more
+        return ANYWHERE
 
     def cd(self, name, args, cwd, prev, vars_):
         """(the cwds after a cd, pushd, popd or chdir that runs, and OLDPWD's). chdir is zsh's cd

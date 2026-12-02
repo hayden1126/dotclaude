@@ -567,7 +567,12 @@ class BashGuard(Fixture):
                         "if [ -d sub ]; then cd sub; else echo y > notes.md; fi",
                         "if cd sub; then :; else echo y > notes.md; fi",
                         "case $x in a) cd sub;; *) echo y > notes.md;; esac",
-                        "for f in a; do if [ -d sub ]; then cd sub; fi; echo y > notes.md; done",
+                        # round 8: || after an && cd, groups, else after the condition's cd
+                        "[ -d sub ] && cd sub || echo y > notes.md",
+                        "{ cd sub; make; } > notes.md 2>&1", "{ cd sub; make; } 2>&1 | tee notes.md",
+                        "{ cd sub; make; } & echo y > notes.md",
+                        "if [ -d sub ]; then cd sub; else make & echo y > notes.md; fi",
+                        "case a in a) cd sub;& *) echo y > notes.md;; esac",
                         # a line break after && keeps the list; a background list is a subshell
                         "[ -d sub ] &&\ncd sub\necho y > notes.md",
                         "false ||\ncd sub\necho y > notes.md",
@@ -575,7 +580,12 @@ class BashGuard(Fixture):
             with self.subTest(command=command):
                 self.assertIn(top, self.denied(command))
         # Where it goes can't be told: denied once as unresolved.
+        # A relative cd in a loop can stack (sub/sub/...): unknown.
         for command in ("while false; do cd sub; done; echo y > notes.md",
+                        "for f in a; do if [ -d sub ]; then cd sub; fi; echo y > notes.md; done",
+                        "for i in 1 2; do if true; then cd sub; fi; done; echo y > notes.md",
+                        # past the straight part, `cd -` goes where OLDPWD is: unknown
+                        "mkdir a; cd a; if false; then cd ../sub; else cd -; fi; echo y > notes.md",
                         "cd sub; cd ..; OLDPWD=.; cd -; echo y > notes.md",
                         "cd sub; cd ..; export OLDPWD=.; cd -; echo y > notes.md"):
             with self.subTest(command=command):
@@ -591,7 +601,8 @@ class BashGuard(Fixture):
         os.remove(top)
         for command in ("cd sub && echo y > notes.md", "cd sub || exit 1; echo y > notes.md",
                         "test -d sub && cd sub && echo y > notes.md",
-                        "if true; then cd sub; echo y > notes.md; fi"):
+                        "if true; then cd sub; echo y > notes.md; fi",
+                        "if cd sub && [ -f Makefile ]; then make; else echo none > notes.md; fi"):
             with self.subTest(command=command):
                 self.assertIn(sub, self.denied(command))
 
