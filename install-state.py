@@ -473,6 +473,22 @@ def links_into(path: str, env=None) -> list[str]:
     return out
 
 
+def unreadable_dirs(env=None) -> list[str]:
+    """The managed dirs that exist but can't be listed, each with why: links() skips them, so a
+    link there is unseen. A dir that is missing, or not a dir, holds no link and isn't listed.
+    `lane sync-main` reads a non-empty answer as "can't tell whether this repo installs from its
+    checkout", and stays strict."""
+    out = []
+    for d in managed_dirs(places(env)):
+        try:
+            os.listdir(d)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as e:
+            out.append(f"{d} ({type(e).__name__}: {e.strerror or e})")
+    return out
+
+
 def installed_at(path: str, env=None) -> float | None:
     """When setup.sh last installed from path, a checkout's root: the newest mtime among the
     managed links pointing into it (setup.sh makes every one of its links anew in each run), or

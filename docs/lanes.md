@@ -1178,9 +1178,20 @@ own `.gitattributes` files name: git takes attributes from those trees alone, ne
 work tree or the shared dir. Before it writes, sync-main
 compares the checkout with its branch's commit: the index, every tracked file (its bytes, its
 type and its exec bit), and untracked files inside the dirs that hold tracked files, but for
-`__pycache__`. It refuses on a difference there. Untracked files at the checkout's root are not
-compared, since `.claude/`, `.lane/` and other local files live there, but an untracked root
-`.gitattributes` refuses. It then moves the files from that commit
+`__pycache__` and dirs that hold nothing at any depth (git status never shows one: Claude Code's
+`.claude/.cc-writes`, an emptied `.claude/worktrees`; a link, FIFO or socket anywhere below
+counts as something, and so does a dir it can't read). It refuses on a difference in the index or
+a tracked file. An untracked file refuses only in a repo that installs from its checkout, since
+setup.sh links whole dirs and installs whatever sits in them (Hayden's pick C, 2026-12-01). That
+is decided by what is installed, never by the repo's name: a dotclaude checkout (`install-state.py`
+and `setup.sh` at its root), or a link in setup.sh's managed dirs (or a `~/.tmux.conf` block
+line) pointing into the main checkout or one of its lanes. When it can't tell (a managed dir it
+can't list, `install-state.py` failing), it is strict. Elsewhere an untracked file is left as it
+is, and one warning names those `git status` would show; ignored ones pass silently (Hayden's
+pick, 2026-12-02). Untracked files at the checkout's root are not compared, since `.claude/`,
+`.lane/` and other local files live there, but an untracked root `.gitattributes` refuses in
+every repo. An untracked file where the merge adds one stops the checkout before it writes
+anything, in every repo. It then moves the files from that commit
 to the merge, reading objects from the store only, through an index of its own built from that
 commit (the checkout's index sits in the shared dir, and an entry planted there could convert
 what checkout writes). That index then replaces the checkout's, and the branch moves by
@@ -1238,8 +1249,14 @@ find out who made it before anything else runs git in that repo.
   doesn't cover them (DA1).
 - When no lane holds the install, the checkout is a mix of old and new verified files while the
   files move. Anything that runs from it in that moment sees the mix.
-- `__pycache__` dirs and untracked files at the checkout's root, but for `.gitattributes`, are
-  not compared. An untracked `.gitattributes` anywhere steers no conversion, since attributes
+- `__pycache__` dirs, dirs holding nothing at any depth and untracked files at the checkout's
+  root, but for `.gitattributes`, are not compared. An empty dir under `skills/` still gets
+  linked by setup.sh as a skill with no files, which loads nothing. In a repo that doesn't
+  install from its checkout, untracked files only warn, and the ignore rules that warning reads
+  come from the repo and git's default global file (`~/.config/git/ignore`), never a
+  `core.excludesFile` the global config names (sync-main's git reads no global config). A repo
+  with nothing installed yet (setup never ran on this machine, a managed dir missing) reads as
+  installing nothing until its first install. An untracked `.gitattributes` anywhere steers no conversion, since attributes
   come from the verified trees alone.
 - The store's path (DA12). sync-main opens the stores' dir by fd from the home dir, never through
   a link, holds it open for the run, and before each git step checks that the path still leads

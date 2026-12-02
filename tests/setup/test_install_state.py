@@ -730,6 +730,25 @@ class LinksInto(Machine):
         self.assertEqual(install_state.links_into(self.b, self.env), [])
 
 
+class UnreadableDirs(Machine):
+    """`lane sync-main` stays strict when a managed dir hides its links (unreadable_dirs)."""
+
+    def test_missing_dirs_and_a_file_in_place_of_one_are_fine(self):
+        write(os.path.join(self.claude, "skills"))  # a file where the dir would be
+        self.assertEqual(install_state.unreadable_dirs(self.env), [])
+
+    def test_a_dir_that_cant_be_listed_is_named(self):
+        if os.geteuid() == 0:
+            self.skipTest("root lists a mode-000 dir")
+        hooks = os.path.join(self.claude, "hooks")
+        os.makedirs(hooks)
+        os.chmod(hooks, 0)
+        self.addCleanup(os.chmod, hooks, 0o755)
+        found = install_state.unreadable_dirs(self.env)
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0].startswith(f"{hooks} (PermissionError: "), found)
+
+
 class Plugins(Machine):
     def setUp(self):
         super().setUp()
