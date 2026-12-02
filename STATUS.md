@@ -473,7 +473,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     Made 2026-12-02 on the Mac from origin/main 07087b4 (Mac init: root ~/dotclaude-lanes,
     cap 1, locks install,suite, map `suite=quiet:shared` onto the Mac's quiet,light machine
     locks); opened by Hayden there. Its stray detached worktree `~/dotclaude-macos-port`
-    (ece6541, in main) was removed by Hayden 2026-12-02.
+    (ece6541, in main) was removed by Hayden 2026-12-02. Scope grown by the lead (2026-12-02):
+    mac-tests also fixes two private findings its runs surfaced, MT1 and MT2 (sandbox-audit
+    FINDINGS), in the gh and excluded-command hook shims; its PR text stays neutral, and
+    PinnedToGh stays strict.
     Also from that session, for the two-machine build lane: (a) from the Mac, SendMessage to
     the PC's Remote Control sessions fails "not reachable" under refs and labels alike; only a
     reply to the PC lead's `bridge:` address gets through, and `lane addr --repo ~/dotclaude
