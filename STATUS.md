@@ -252,8 +252,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     fixed in #181 (2026-11-17; the kept-open pass gets its first live run at the next Keep open merge). Evidence for the guards, capella-studio session af16c38c's audit:
     `long-runs` triggered in 12 sessions and loaded in 5, `coding-practices` 9 and 2, while
     step-bound `release` loaded 8 of 9 (regex triggers, a rough count).
-  - **Auto-compact analysis, queued as the next lane when a slot frees** (Hayden, 2026-12-01; all
-    four slots are held). Since autopass shipped (2026-10-14) this PC's transcripts hold 306
+  - **Auto-compact analysis: lane compact-check, opened 2026-12-01** when gh-asks parked (draft
+    #197, waiting its merge turn after macos-port). Since autopass shipped (2026-10-14) this PC's transcripts hold 306
     auto-compactions in 166 sessions (102 since 2026-11-15) and 519 manual ones. 242 of the auto
     ones are Opus 5.5 below 400k (`preTokens` p10/p50/p90 217k/288k/472k), though
     `autoCompactWindow` is 600000 everywhere checked (user, project, lane, env; no override) and
