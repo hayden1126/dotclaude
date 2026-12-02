@@ -121,8 +121,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     yes and a reply waiting only on the lead or a lane is no; the tab had turned green on
     `Waiting on the lead:` endings), installed from main; trial 602 s green. Lock-queue's PR 2
     merged 2026-12-01 as #196 (merge 3bb8fe0: machine locks every repo's lanes share, a repo
-    lock mapped onto them with modes), installed from main, lane closed. Next in merge order: macos-port's PR 2 (Hayden, 2026-11-30: its step 3b needs
-    lock-queue PR 2's rewrite of `lane`), then gh-asks (opened 2026-12-01 on Hayden's "all 3,
+    lock mapped onto them with modes), installed from main, lane closed. Macos-port's PR 2 merged
+    2026-12-02 as #200 (merge 8cd93ec: `lane`, /pass, the delete guard, the session registry and
+    the tmux scripts on macOS; trial at 25e3000 1028 s green, Mac round passed), installed from
+    main, lane closed; the eight test dirs never run on the Mac are a later request. Next in merge order: gh-asks (opened 2026-12-01 on Hayden's "all 3,
     hook for the denylist": an approved push covers its draft PR, ready without an ask once the
     gates pass, `gh api graphql` reads allowed with mutations asking, and a hook denying PR text
     that matches the private denylist; placed here by the lead), then plan-wait (opened
