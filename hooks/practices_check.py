@@ -103,7 +103,9 @@ session start names what is off for its project.
 
 A project skill can't replace an installed skill of the same name: every installed rule applies and
 the project copy adds only ids the installed skill lacks, in the second pass. Each session start names
-the clash and tells the model to compare the two copies and propose what to do.
+the clash and tells the model to compare the two copies and propose what to do. A project folder that
+resolves to an installed skill's folder (a session started in ~, a linked skill) is that skill, not a
+copy.
 
 Failure posture (allow and loud): a BUDGET-second run budget on time.monotonic(); patterns left
 when it is spent are skipped and logged, and a transcript read checks it on every row it parses
@@ -806,10 +808,11 @@ def discover(project, quiet=False):
     own = os.path.join(project, ".claude", "skills")
     real = os.path.realpath
     copies = [] if real(own) == real(root) else _load_root(own, quiet, PROJECT_SKILLS_MAX)
+    dirs = {real(sk["dir"]) for sk in installed.values()}  # a folder named by another name too
     skills = {} if scope == "project" else installed
     for copy in copies:
         name = copy["name"]
-        if name in installed and real(copy["dir"]) == real(installed[name]["dir"]):
+        if real(copy["dir"]) in dirs:
             continue
         if scope == "all" and name in installed:
             add_copy(installed[name], copy)

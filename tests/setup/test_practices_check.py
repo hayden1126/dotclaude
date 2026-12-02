@@ -1257,12 +1257,14 @@ paths = ["nothing/**"]
         self.proj = self.home
         self.env["CLAUDE_PROJECT_DIR"] = self.home
 
-    def discover_now(self, scope="all"):
+    def discover_now(self, scope="all", cap=None):
         spec = importlib.util.spec_from_file_location("pc_home", ENGINE)
         m = importlib.util.module_from_spec(spec)
         with mock.patch.dict(os.environ, self.env, clear=True):
             spec.loader.exec_module(m)
             m.SCOPE["now"] = scope
+            if cap is not None:
+                m.PROJECT_SKILLS_MAX = cap
             return m.discover(self.proj)
 
     def test_a_project_at_the_config_home_s_parent_has_no_copy_of_its_skills(self):
@@ -1272,6 +1274,19 @@ paths = ["nothing/**"]
         self.assertNotIn("copies", self.discover_now()["demo"])
         self.assertEqual(self.discover_now("project"), {})
         self.assertIn("[practices:L1:demo:route-handler]", self.fire())
+
+    def test_at_home_the_installed_skills_never_count_against_the_project_cap(self):
+        self.skill("demo", DEMO, where="user")
+        self.at_home()
+        self.assertIn("demo", self.discover_now(cap=1))
+        self.assertNotIn("of project skills", self.log())
+
+    def test_a_skill_linked_under_another_folder_name_is_no_second_skill(self):
+        # With no `skill =`, a skill is named by its folder, so the link would load under "other".
+        installed = self.skill("demo", DEMO.replace('skill = "demo"\n', ""), where="user")
+        os.symlink(installed, os.path.join(self.proj, ".claude", "skills", "other"))
+        self.assertNotIn("other", self.discover_now())
+        self.assertNotIn("other", self.discover_now("project"))
 
     def test_a_project_folder_linked_to_the_installed_skill_is_no_copy(self):
         installed = self.skill("demo", DEMO, where="user")
