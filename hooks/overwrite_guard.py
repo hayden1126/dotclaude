@@ -40,8 +40,10 @@ rule: the new size can't be known.
   path: heredoc bodies are skipped, quotes removed, and each subshell, $(...) and backtick body
   read too, as is a `bash -c 'script'` with no expansion (3 deep). $((...)) is read as 0. A
   literal `cd` is followed in order; a cd it can't follow, pushd or popd makes the cwd unknown.
-  A top-level subshell or substitution is read from the cwd where it sits; a deeper one starts at
-  the event's cwd only when the command holds no cd. A variable set in the command is its value
+  Each subshell, $(...), <(...) and >(...) is read from the cwd where it sits, a nested one
+  inside its own; where a `${...}` hides a marker, a stream's bodies are read after it, from its
+  first cwd if no cd ran in it. A backtick or heredoc body starts at the event's cwd only when the
+  command holds no cd, pushd or popd. `cd -` goes back to the cwd before (unknown at first). A variable set in the command is its value
   ($HOME, $PWD and `$_` too; `${NAME:-word}` reads as $NAME), a `for` variable over plain words
   each of them, and a relative target in a temp cwd is temp whatever it holds. A path with an
   unknown part (a variable this can't follow, a substitution, a glob) is judged by globbing it,
@@ -362,7 +364,6 @@ class Writes:
 
     def __init__(self, command, cwd, env, lexer):
         self.raw, self.env, self.lexer, self.out = command, env, lexer, []
-        self.moved = False  # a cd, pushd or popd ran anywhere in the command
         self.read(command, cwd, {}, 0)
 
     def read(self, command, cwd, vars_, depth):
@@ -373,21 +374,25 @@ class Writes:
         except ValueError:
             lex = Lexer(strip_arithmetic(command))
             top = lex.command()
-        # Each body is read where its marker sits (stream), unless a stream's markers and
-        # bodies don't pair up (a $(...) inside ${...} leaves no marker of its own). A body
-        # left unread is read last, from the cwd only when no cd ran anywhere.
+        # Each body is read where its marker sits (stream). A backtick or heredoc body is in
+        # no tree: it is read last, from the cwd only when the command holds no cd, pushd or
+        # popd anywhere.
         seen = set()
         self.stream(top, cwd, vars_, depth, lex.top_subs, lex.children, seen)
+        moved = re.search(r"(^|[^\w-])(cd|pushd|popd)\b", command)
         for sub in lex.subs:
             if id(sub) not in seen:
-                self.stream(sub, UNKNOWN if self.moved else cwd, dict(vars_), depth)
+                self.stream(sub, UNKNOWN if moved else cwd, dict(vars_), depth)
 
     def stream(self, tokens, cwd, vars_, depth, bodies=None, children=None, seen=None):
         """Walk one token stream piece by piece. With bodies, the b-th `(…)` marker's body is
         read before its piece runs, from the cwd then, and its own bodies (children) likewise;
-        each body read so is added to seen."""
+        each body read so is added to seen. When the markers and bodies don't pair up (a
+        $(...) inside ${...} leaves no marker of its own), the bodies are read after the
+        stream, from its first cwd if no cd, pushd or popd ran in it, else from UNKNOWN."""
         _, Op, redirects, command_words = self.lexer
         prev, words, redirs, i, n = UNKNOWN, [], [], 0, 0  # prev: the cwd `cd -` goes back to
+        start, moved = cwd, False
         pieces = []
         while i < len(tokens):
             t = tokens[i]
@@ -404,8 +409,9 @@ class Writes:
                 pieces.append((words, redirs, n))
                 words, redirs, n = [], [], 0
         pieces.append((words, redirs, n))
+        unpaired = []
         if bodies is not None and sum(p[2] for p in pieces) != len(bodies):
-            bodies = None  # unpaired: read() reads them last
+            unpaired, bodies = bodies, None
         b = 0
         for words, redirs, n in pieces:
             for body in (bodies or [])[b:b + n]:
@@ -434,14 +440,14 @@ class Writes:
                 words = words[1:]
             name, args = self.head(words)
             if name == "cd":
-                self.moved = True
+                moved = True
                 dest = next((a for a in args if not a.startswith("-") or a == "-"), "~")
                 if dest == "-":
                     cwd, prev = prev, cwd
                 else:  # TEMP or UNKNOWN carry on to relative targets
                     prev, cwd = cwd, self.resolve(dest, cwd, vars_, new_ok=False)
-            elif name in ("pushd", "popd"):
-                self.moved, cwd = True, UNKNOWN
+            elif name in ("pushd", "popd"):  # both set OLDPWD, the dir `cd -` goes back to
+                moved, prev, cwd = True, cwd, UNKNOWN
             elif name == "tee":
                 self.tee(args, cwd, vars_)
             elif name in SHELLS:
@@ -452,6 +458,10 @@ class Writes:
                     self.read(script, cwd, dict(vars_), depth + 1)
             if words and "$_" in self.raw:  # the last word before (`mkdir -p d && cd $_`)
                 vars_["_"] = self.resolve(words[-1], cwd, vars_, new_ok=False, pattern=True)
+        for body in unpaired:
+            seen.add(id(body))
+            self.stream(body, UNKNOWN if moved else start, dict(vars_), depth,
+                        children.get(id(body)), children, seen)
 
     def head(self, words):
         """(command name, its args), through wrappers and their options."""
@@ -494,8 +504,9 @@ class Writes:
                 i += 2
                 continue
             if a.startswith(("-", "+")) and len(a) > 1:
-                c = c or (a[0] == "-" and not a.startswith("--") and "c" in a[1:])
-                i += 1
+                letters = "" if a.startswith("--") else a[1:]
+                c = c or (a[0] == "-" and "c" in letters)
+                i += 1 + sum(letters.count(x) for x in "oO")  # `-euo pipefail`: o takes a word
                 continue
             break
         return args[i] if c and i < len(args) else None

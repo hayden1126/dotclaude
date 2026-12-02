@@ -321,8 +321,9 @@ class BashGuard(Fixture):
                  "hook_event_name": "PreToolUse", "tool_name": "Bash",
                  "tool_input": {"command": command, "description": "x"}, **extra}
         env = dict(os.environ, XDG_STATE_HOME=self.state, **self.fire_env)
-        p = subprocess.run(["bash", HOOK], input=json.dumps(event), capture_output=True,
-                           text=True, env=env, timeout=10)
+        # Raw UTF-8, as Claude Code sends it: bash's string cuts see multibyte text.
+        p = subprocess.run(["bash", HOOK], input=json.dumps(event, ensure_ascii=False),
+                           capture_output=True, text=True, env=env, timeout=10)
         self.assertEqual(p.returncode, 0, p.stderr)
         return json.loads(p.stdout)["hookSpecificOutput"] if p.stdout.strip() else None
 
@@ -498,7 +499,7 @@ class BashGuard(Fixture):
         # A body nested in a subshell runs in that subshell's cwd.
         reason = self.denied("(cd sub && x=$(echo y > notes.md))")
         self.assertIn(sub, reason)
-        self.assertNotIn(top + " ", reason)
+        self.assertNotIn(top + ")", reason)
         # `cd -` goes back; with no cd before it, the cwd is unknown.
         self.assertIn(top, self.denied("cd sub && cd - && echo y > notes.md"))
         self.denied("cd - && echo y > notes.md", "bash-unresolved")
@@ -509,11 +510,35 @@ class BashGuard(Fixture):
         self.assertIn(top, self.denied("bash -O extglob -e -c 'echo y > notes.md'"))
 
     def test_a_huge_command_passes_the_shim_fast(self):
-        # bash's ${var//...} is quadratic: 5,000 `>>` in a 465 KB command took the shim 67 s.
-        command = "echo é >> f; " * 5000 + "x" * 400000
-        start = time.monotonic()
-        self.assertIsNone(self.run_bash(command))
-        self.assertLess(time.monotonic() - start, 5)
+        # bash's ${var//...} is quadratic: 5,000 `>>` in a 465 KB command took the shim 67 s,
+        # and in 65 KB 2.2 s.
+        for command in ("echo é >> f; " * 5000 + "x" * 400000, "echo é >> f; " * 5000,
+                        "echo é >> f; " * 1250):
+            start = time.monotonic()
+            self.assertIsNone(self.run_bash(command))
+            self.assertLess(time.monotonic() - start, 2, len(command))
+
+    def test_review_round_2_cases(self):
+        os.makedirs(os.path.join(self.proj, "sub"))
+        sub, top = os.path.join(self.proj, "sub", "notes.md"), os.path.join(self.proj, "notes.md")
+        self.write(sub, "z")
+        # Unpaired bodies (a $(...) inside ${...}): read after their stream, nested ones from
+        # their subshell's cwd.
+        self.assertIn(sub, self.denied("echo ${x:-$(true)}; (cd sub && x=$(echo y > notes.md))"))
+        self.write(top, "z")
+        reason = self.denied("(cd sub); echo ${x:-$(echo y > notes.md)}")
+        self.assertIn(top + ")", reason)
+        os.remove(top)
+        # A clustered -o takes the next word.
+        for command in ("bash -euo pipefail -c 'echo y > sub/notes.md'",
+                        "bash -eo pipefail -c 'echo y > sub/notes.md'"):
+            with self.subTest(command=command):
+                self.assertIn(sub, self.denied(command))
+        # pushd and popd set OLDPWD.
+        self.assertIn(sub, self.denied("cd sub && pushd /x && cd - && echo y > notes.md"))
+        # A backslash in the command after `>&1` is no fd copy's end.
+        self.write(os.path.join(self.proj, "1.log"), "z")
+        self.denied("echo x >&1\\.log")
 
     def test_a_long_script_word_is_judged_fast(self):
         # A 50 KB `python3 -c` script as a command's last word once went to realpath() as a
