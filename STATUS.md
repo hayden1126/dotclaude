@@ -124,10 +124,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     lock mapped onto them with modes), installed from main, lane closed. Macos-port's PR 2 merged
     2026-12-02 as #200 (merge 8cd93ec: `lane`, /pass, the delete guard, the session registry and
     the tmux scripts on macOS; trial at 25e3000 1028 s green, Mac round passed), installed from
-    main, lane closed; the eight test dirs never run on the Mac are a later request. Next in merge order: gh-asks (opened 2026-12-01 on Hayden's "all 3,
-    hook for the denylist": an approved push covers its draft PR, ready without an ask once the
-    gates pass, `gh api graphql` reads allowed with mutations asking, and a hook denying PR text
-    that matches the private denylist; placed here by the lead), then plan-wait (opened
+    main, lane closed; the eight test dirs never run on the Mac are a later request. Gh-asks
+    merged 2026-12-02 as #197 (merge 693fb65: an approved push covers its draft PR, ready
+    without an ask once the gates pass, `gh api graphql` reads allowed with mutations asking,
+    and a fail-closed hook denying gh PR or issue text that matches the private denylists;
+    trial at 9caaecf green, smoke 4/4), installed from main, lane closed. Next in merge order:
+    plan-wait (opened
     2026-12-01 on another repo's lead's request, Hayden's pick there: a Keep-open lane plans its
     next item while its PR waits on the merge), then wait-glyph (opened 2026-12-01 on Hayden's
     report: false green glyphs on replies waiting on the lead or a reviewer; PR #198 ready,
@@ -902,13 +904,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **2026-12-02 ~04:15Z, the lead passed at 481k.** #200 (macos-port PR 2) merged, chain done,
-    installed from main, lane closed (`lane done --abandon` after a record-timing loop; work
-    merged). Board (`lane ls` bare): gh-asks live, next in merge order, on its trial slot
-    after merging main (9caaecf, unpushed); its END comes to the lead, then its push and
-    merge asks go to Hayden in its tab, then the post-merge chain. Parked, in merge order:
-    plan-wait #201, wait-glyph #198 (ready), compact-check #199; then practices, the `--admin`
-    and overwrite-check lanes, demo-av. stop-check reopens 2026-12-06.
+  - **2026-12-02:** #197 (gh-asks) merged, chain done: DA15 pre-check clean, `lane sync-main
+    197`, reinstalled from main (only gh-asks' install denies left settings.json), lane closed.
+    Plan-wait opened at its merge turn (window main:17, plan mode, so Hayden approves its plan
+    first); it merges origin/main 693fb65, carries the lead's notes, then asks the lead for a
+    heavy-run slot for its trial. Parked after it, in merge order: wait-glyph #198, compact-check
+    #199; then practices, the `--admin` and overwrite-check lanes, demo-av. stop-check reopens
+    2026-12-06.
   - **Heavy runs:** all three repos share the machine locks since 22:39Z 2026-12-01. dotclaude
     heavies still go one at a time on the lead's "slot: go", and the lead checks `lane ls` for
     other repos' waiting heavies first. Another repo's lead plans a quiet-last reorder of the
