@@ -794,16 +794,23 @@ SCOPE = {"now": "all"}
 def discover(project, quiet=False):
     """{name: skill} in the current SCOPE (a project's none when project is None). In "all", a
     project skill of an installed skill's name adds to it and never replaces it (add_copy). In
-    "project", such a copy holds only the ids the installed skill lacks. quiet logs no malformed
-    skill, for a second look in one run."""
+    "project", such a copy holds only the ids the installed skill lacks. A project folder that
+    resolves to the installed skill's own folder is that skill, not a copy: in a session started
+    in ~ the project's skills folder is the installed one, and a project may link an installed
+    skill. quiet logs no malformed skill, for a second look in one run."""
     scope = SCOPE["now"]
-    installed = {sk["name"]: sk for sk in _load_root(os.path.join(config_home(), "skills"), quiet)}
+    root = os.path.join(config_home(), "skills")
+    installed = {sk["name"]: sk for sk in _load_root(root, quiet)}
     if scope == "installed" or not project:
         return {} if scope == "project" else installed
-    copies = _load_root(os.path.join(project, ".claude", "skills"), quiet, PROJECT_SKILLS_MAX)
+    own = os.path.join(project, ".claude", "skills")
+    real = os.path.realpath
+    copies = [] if real(own) == real(root) else _load_root(own, quiet, PROJECT_SKILLS_MAX)
     skills = {} if scope == "project" else installed
     for copy in copies:
         name = copy["name"]
+        if name in installed and real(copy["dir"]) == real(installed[name]["dir"]):
+            continue
         if scope == "all" and name in installed:
             add_copy(installed[name], copy)
             continue

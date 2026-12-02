@@ -868,7 +868,8 @@ need nothing extra.
   covered dir names what is off. A repo's own `enabled` and `[[disable]]` in `.claude/practices/config.toml` are ignored
   and logged; its `[auth] helpers` still count. A project's copy of an installed practices skill can
   only add rules: session start names the clash and tells the model to compare the copies and propose
-  what to do.
+  what to do. A project folder that resolves to the installed skill's own folder (a session started
+  in `~`, or a linked skill) is that skill, not a copy.
   The engine keeps a 2 s budget under the 5 s kill. A scan the budget cuts short is judged on
   what it read and says so; with no finding there the call passes, logged. A resend over the
   same range passes unscanned. Fails open but loud: a crash lets the edit through, the next
