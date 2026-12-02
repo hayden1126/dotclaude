@@ -32,6 +32,12 @@ def host_timeout():
     return shutil.which("timeout") or shutil.which("gtimeout")
 
 
+def host_flock():
+    """The host's flock on the real PATH: util-linux has it on Linux; a Mac has none in
+    /usr/bin:/bin, and setup-tmux.sh requires Homebrew's there."""
+    return shutil.which("flock")
+
+
 def _system_python_too_old():
     """Whether the python3 that PATH=/usr/bin:/bin finds lacks tomllib (3.11+): Apple's 3.9."""
     py = shutil.which("python3", path="/usr/bin:/bin")
