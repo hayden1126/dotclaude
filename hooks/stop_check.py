@@ -15,9 +15,9 @@ The stop passes (prints nothing) when any of these holds, checked in this order:
    stop_hook_active, or this hook's record names the payload's prompt_id as blocked (a blocked
    stop and the stop of the turn it continues share it). Never loops.
 3. Plan mode: the session can't act until Hayden approves anyway.
-4. The last reply has a line opening "Waiting on" or "Waiting for" (after any markup): a
-   Waiting on you list, or `Waiting on <who>: <what>` for a wait on a lane, the lead, a person
-   or a job. Lanes are taught that line at session start (hooks/lane_identity.py) and in the
+4. The last reply has a line opening "Waiting on" or "Waiting for" (after any markup), not one
+   it only quotes (lanelib.unquote_heads: a fence, a blockquote, a code span): a Waiting on
+   you list, or `Waiting on <who>: <what>` for a wait on a lane, the lead, a person or a job. Lanes are taught that line at session start (hooks/lane_identity.py) and in the
    block's reason. Hayden asked for the false blocks to be tuned (2026-11-09): in the replay
    they were fair waits on someone else, which no phrase match told apart (best: 3 of 9).
 5. A background task the turn waits on is running: a subagent, shell (a background Bash or a
@@ -124,7 +124,10 @@ def wait_heading() -> re.Pattern:
     lanelib.HAYDEN_WAIT_HEAD, the line lane done's turn gate reads, so the record `lane asks`
     and `stalled` read never disagrees with the gate on a line. (The gate weighs every reply
     after the record's write; this hook reads the turn's last, by design.)"""
-    return re.compile(lanes_lib().HAYDEN_WAIT_HEAD + r"[\W_]*(.*)$", re.IGNORECASE)
+    # "list" before a colon or only markup is the heading's ("**Waiting on you list:**",
+    # "## Waiting on you list"), not its first item.
+    return re.compile(lanes_lib().HAYDEN_WAIT_HEAD
+                      + r"(?:[\W_]*lists?(?=[*_`]*:|[\W_]*$))?[\W_]*(.*)$", re.IGNORECASE)
 
 
 def lane_of(transcript) -> str | None:
@@ -251,11 +254,13 @@ def hayden_waits(text) -> list[str]:
     """The items of the reply's last Waiting on you (or Waiting on Hayden) list: the text after
     the heading on its own line, then each bullet after it, up to the first other line. A
     heading with neither takes the first plain line under it with a word in it as its one
-    item, past blank lines and markup."""
-    # On \n alone: lanelib's MULTILINE `^` starts a line nowhere else (splitlines() also breaks
-    # on \r, \x85 and the like), and the two must agree on every line.
-    lines = text.split("\n") if isinstance(text, str) else []
+    item, past blank lines and markup. A heading the reply only quotes (in a fence, a
+    blockquote or a code span: lanelib.unquote_heads) is none."""
+    # On \n alone, as lanelib.waits_on_hayden splits (splitlines() also breaks on \r, \x85 and
+    # the like): lane done's gate and this list must agree on every line.
     heading = wait_heading()
+    lines = (lanes_lib().unquote_heads(text.split("\n"), heading)
+             if isinstance(text, str) else [])
     start = next((i for i in range(len(lines) - 1, -1, -1) if heading.match(lines[i])), None)
     if start is None:
         return []
@@ -335,7 +340,9 @@ def verdict(payload, sid, prompt_id, lane, rows) -> str:
     if payload.get("permission_mode") == "plan":
         return "plan-mode"
     last = payload.get("last_assistant_message")
-    if isinstance(last, str) and WAITING.search(last):
+    if isinstance(last, str) and any(  # a wait line the reply only quotes is none
+            WAITING.match(line)
+            for line in lanes_lib().unquote_heads(last.split("\n"), WAITING)):
         return "waiting-list"
     if waiting_tasks(payload.get("background_tasks")):
         return "background"
