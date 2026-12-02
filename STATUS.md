@@ -481,7 +481,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     own route. (b) The Mac's sandbox refuses local port binds, so test_procmac (and likely
     tests/lanes) need the sandbox off or `sandbox.network.allowLocalBinding: true` (Hayden's
     call, unweighed) before Mac lanes run suites.
-  - **A tab stays green while an approved command runs** (Hayden, 2026-12-02, security1's tab;
+  - **A tab stays green while an approved command runs** (Hayden, 2026-12-02, another repo's tab;
     the lead read ring.log and the transcript): a Bash loop of about 100 `gh api` calls started
     16:13:38Z, its permission dialog fired (`permission rang` 16:13:44Z), it was approved, and
     the command ran until 16:16:10Z with the tab green the whole time. Cause, by design in
