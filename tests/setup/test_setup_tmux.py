@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+WSL = "6.6.87.2-microsoft-standard-WSL2"  # a WSL2 kernel's `uname -r`
 SCRIPT = os.path.join(REPO, "setup-tmux.sh")
 
 
@@ -24,6 +25,13 @@ class SetupTmux(unittest.TestCase):
         self.env = {**os.environ, "HOME": self.home,
                     "PATH": stubs + os.pathsep + os.environ["PATH"]}
         self.conf = os.path.join(self.home, ".tmux.conf")
+
+    def kernel(self, system, release):
+        """A uname in the stubs dir answering -s with system and -r with release."""
+        path = os.path.join(self.home, "stubs", "uname")
+        with open(path, "w") as f:
+            f.write(f'#!/bin/sh\ncase "$1" in -r) echo "{release}" ;; *) echo "{system}" ;; esac\n')
+        os.chmod(path, 0o755)
 
     def run_setup(self, *args):
         p = subprocess.run(["bash", SCRIPT, *args], capture_output=True, text=True,
@@ -74,6 +82,7 @@ class SetupTmux(unittest.TestCase):
                 self.assertTrue(os.access(path, os.X_OK))
 
     def test_a_fresh_home_gets_the_link_and_the_claude_block(self):
+        self.kernel("Linux", WSL)
         self.run_setup()
         for name in ("tmux-claude-status", "claude-restore", "claude-saved", "pass-last",
                      "paste-inbox", "tmux-tab-bar", "claude-mute"):
@@ -83,6 +92,36 @@ class SetupTmux(unittest.TestCase):
         self.assertIn(f'source-file "{REPO}/tmux/claude.conf"', conf)
         self.assertNotIn("base.conf", conf)
         self.assertFalse(os.path.exists(os.path.join(self.home, ".tmux-cheatsheet.txt")))
+
+    def test_paste_inbox_is_linked_on_wsl_only(self):
+        # Alt+V's inbox fills only through wsl.exe from the laptop, and the script's shebang is
+        # /usr/bin/python3, which is 3.9 on a Mac.
+        inbox = os.path.join(self.home, ".local", "bin", "paste-inbox")
+        for system, release in (("Linux", "6.8.0-45-generic"), ("Darwin", "25.0.0")):
+            with self.subTest(system=system):
+                self.kernel(system, release)
+                if system == "Darwin":  # the macOS check wants bash 5 and flock: the host's
+                    if not shutil.which("flock"):
+                        self.skipTest("needs flock on PATH")
+                self.run_setup()
+                self.assertFalse(os.path.lexists(inbox))
+                self.assertTrue(os.path.islink(os.path.join(self.home, ".local", "bin",
+                                                            "claude-restore")))
+
+    def test_a_link_a_wsl_install_left_goes_elsewhere(self):
+        inbox = os.path.join(self.home, ".local", "bin", "paste-inbox")
+        self.kernel("Linux", WSL)
+        self.run_setup()
+        self.assertTrue(os.path.islink(inbox))
+        self.kernel("Linux", "6.8.0-45-generic")
+        p = self.run_setup()
+        self.assertFalse(os.path.lexists(inbox))
+        self.assertIn(f"removed {inbox}", p.stdout + p.stderr)
+        with open(inbox, "w") as f:  # a file of the user's own stays
+            f.write("mine\n")
+        self.run_setup()
+        with open(inbox) as f:
+            self.assertEqual(f.read(), "mine\n")
 
     def test_own_lines_are_kept_and_the_block_goes_last(self):
         with open(self.conf, "w") as f:
@@ -132,8 +171,8 @@ class SetupTmux(unittest.TestCase):
         p = self.run_setup("--help")
         self.assertTrue(p.stdout.startswith("# setup-tmux.sh: "))
         self.assertIn("--no-base drop base.conf", p.stdout)
-        self.assertIn("tmux-tab-bar and claude-mute into ~/.local/bin", p.stdout)
-        self.assertTrue(p.stdout.rstrip().endswith("(seven, eight with --base)."))
+        self.assertIn("tmux-tab-bar and claude-mute into\n#", p.stdout)
+        self.assertTrue(p.stdout.rstrip().endswith("(7, 6 off WSL; +1 with --base)."))
 
     def test_a_real_file_in_the_way_is_backed_up(self):
         bin_dir = os.path.join(self.home, ".local", "bin")
