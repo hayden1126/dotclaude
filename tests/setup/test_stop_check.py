@@ -143,7 +143,8 @@ class Rules(unittest.TestCase):
     def test_a_notification_turn_with_nothing_to_wait_on_blocks(self):
         self.entries(notice(), say())
         reason = self.assertBlocks(self.decide())
-        for part in ("Next", "Asks for Hayden", "Waiting on you", "park me", "pass skill"):
+        for part in ("Next", "Asks for Hayden", "Waiting on you", "park me", "pass skill",
+                     "plan that item now (plan mode"):
             self.assertIn(part, reason)
         self.assertIn("block " + SID, self.log())
 

@@ -296,6 +296,31 @@ class ByFd(unittest.TestCase):
         with self.assertRaises(OSError):  # O_NOFOLLOW never stops `..`: refused by name
             os.close(lanelib.open_dir(self.root, "a/../.."))
 
+    def test_create_at_retries_the_enoent_a_lost_create_race_gives_on_macos(self):
+        # macOS's openat(O_CREAT) gives the loser of a race to make the name ENOENT; by the
+        # retry the name exists. An ENOENT that lasts (the dir gone) still raises.
+        dfd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, dfd)
+        real, calls = os.open, []
+
+        def lost_once(name, flags, mode=0o777, *, dir_fd=None):
+            calls.append(flags)
+            if len(calls) == 1:
+                raise FileNotFoundError(2, "No such file or directory", name)
+            return real(name, flags, mode, dir_fd=dir_fd)
+        with mock.patch.object(lanelib.os, "open", lost_once):
+            os.close(lanelib.create_at(".m", os.O_RDWR | os.O_NOFOLLOW, 0o644, dfd))
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(all(f & os.O_CREAT and not f & os.O_EXCL for f in calls))
+        self.assertTrue(os.path.isfile(os.path.join(self.root, ".m")))
+        gone = os.path.join(self.root, "gone")
+        os.mkdir(gone)
+        gfd = os.open(gone, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, gfd)
+        os.rmdir(gone)
+        with self.assertRaises(FileNotFoundError):
+            lanelib.create_at(".m", os.O_RDWR, 0o644, gfd)
+
     @unittest.skipIf(os.geteuid() == 0, "root reads an execute-only dir")
     def test_open_dir_passes_an_execute_only_dir_on_the_way(self):
         os.makedirs(os.path.join(self.root, "x", "lane"))

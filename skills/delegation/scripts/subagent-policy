@@ -148,6 +148,22 @@ def expand(p, home, tilde=True):
     return os.path.normpath(p)
 
 
+# macOS's fixed, root-owned links into /private. resolve() turns a target under one into its
+# /private form, so a root listed under one gets that form too (with_private). A fixed list on
+# purpose, never realpath of the root: a link a session planted (its own /tmp/claude-<uid>
+# swapped for a link into a protected checkout) must not widen what the root covers.
+DARWIN_PRIVATE = ("/tmp", "/var", "/etc")
+
+
+def with_private(paths):
+    """paths, plus on macOS the /private form of each under /tmp, /var or /etc."""
+    out = list(paths)
+    if sys.platform == "darwin":
+        out += ["/private" + p for p in paths
+                if any(p == top or p.startswith(top + "/") for top in DARWIN_PRIVATE)]
+    return out
+
+
 def resolve(p, base):
     """Absolute, with symlinks resolved on the longest existing prefix, so a link through
     /tmp or the worktree into a protected directory still counts."""
@@ -980,8 +996,8 @@ class Analyzer:
         self.project = self.main_root or self._project_dir()
         self.root = self.worktree or self.project
         self.sandbox = sandbox_view(settings_tiers(self.project, self.home))
-        self.temp_roots = [expand(t, self.home) for t in self.p["rm"]["temp_roots"]]
-        self.allow_write = [expand(a, self.home) for a in self.sandbox["allowWrite"]]
+        self.temp_roots = with_private([expand(t, self.home) for t in self.p["rm"]["temp_roots"]])
+        self.allow_write = with_private([expand(a, self.home) for a in self.sandbox["allowWrite"]])
         self.is_researcher = self.agent_type in self.p["roles"]["allowlisted_shell"]
         self.is_writer = self.agent_type in self.p["roles"]["worktree_root"]
         # Any isolated agent (a writer, or any type spawned with isolation "worktree") is held

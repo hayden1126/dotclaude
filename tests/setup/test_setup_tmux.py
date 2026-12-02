@@ -31,6 +31,32 @@ class SetupTmux(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         return p
 
+    def darwin_stubs(self, *tools):
+        """A PATH of only the tmux stub, a uname saying Darwin and links to `tools`."""
+        d = os.path.join(self.home, "mac")
+        os.mkdir(d)
+        with open(os.path.join(d, "uname"), "w") as f:
+            f.write("#!/bin/sh\necho Darwin\n")
+        os.chmod(os.path.join(d, "uname"), 0o755)
+        os.symlink(os.path.join(self.home, "stubs", "tmux"), os.path.join(d, "tmux"))
+        for t in tools:
+            os.symlink(shutil.which(t), os.path.join(d, t))
+        return d
+
+    def test_macos_without_flock_stops_before_changing_anything(self):
+        d = self.darwin_stubs("bash", "dirname", "readlink", "date", "python3")
+        p = subprocess.run(["bash", SCRIPT], capture_output=True, text=True, timeout=30,
+                           env={**self.env, "PATH": d})
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("claude-restore needs flock. Run: brew install flock", p.stderr)
+        self.assertFalse(os.path.exists(self.conf))
+
+    def test_macos_with_homebrew_s_tools_installs(self):
+        d = self.darwin_stubs()
+        self.env["PATH"] = d + os.pathsep + self.env["PATH"]  # flock and bash 5 from the host
+        self.run_setup()
+        self.assertIn("tmux/claude.conf", self.read())
+
     def read(self):
         with open(self.conf) as f:
             return f.read()

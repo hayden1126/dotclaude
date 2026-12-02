@@ -31,12 +31,15 @@ in a plain repo (the root STATUS.md). Checks:
              misreads it, only a warning
   claims     in a lane, every lane.json claim is named in the record
   pushed     in a lane, unpushed commits are noted in the record (a warning: pushes need Hayden)
+  lane-next  in a lane with a `lane next` checkout (.lane-next), the record names it and its
+             branch, so the next session adopts it (no git runs in it: its git dir is the lane's
+             to write, and this runs sandbox-off under park and pass)
   git        in a lanes repo, the common dir every lane shares has none of the tripwire's
              findings (lanelib.repo_tamper, DA15/DA16); each one fails
 The handoff skill runs it last; a handoff is not done until it passes.
 
 --closing is the check `lane done` runs before it ends a lane's sessions. It keeps clean,
-comments, next, absolute, claims, pushed and git, but fresh compares the status file against HEAD's commit only, not
+comments, next, absolute, claims, pushed, the .lane-next check and git, but fresh compares the status file against HEAD's commit only, not
 against the session's start (after /pass, the idle new session started after the handoff), and
 approval is skipped (no session resumes from that Next block). It adds:
   kept       a `Keep open: <why>` item in the Next block fails, even one inside a comment:
@@ -159,6 +162,29 @@ def named(path: str, text: str) -> bool:
     forms = {path, path.rstrip("/")}
     return any(re.search(r"(?<![\w./-])" + re.escape(f) + r"(?![\w-]|\.\w|/\w)", text)
                for f in forms)
+
+
+def next_gaps(repo: lanelib.Repo, text: str) -> list[str]:
+    """The gap a `lane next` checkout in the lane leaves (lanelib.NEXT_DIR): a record that doesn't
+    name it and its branch, so the next session wouldn't know to adopt it. No git runs in it
+    here: `lane park` and pass-respawn run this sandbox-off, and git in that tree would take
+    its config from a git dir the lane writes (a repointed commondir, a config.worktree; review
+    rounds 1 and 2). Nothing needs its status here: `lane done` refuses while it stands at
+    all, and adopt and drop, sandboxed, refuse uncommitted work in it."""
+    if lanelib.next_removing(repo.toplevel):
+        return [f"a removal of {lanelib.NEXT_DIR} was cut short: `lane next drop` finishes it"]
+    branch = lanelib.next_branch(repo.toplevel)
+    if branch == "":
+        return []
+    if branch is None:
+        return [f"{lanelib.NEXT_DIR} names no branch: fix its git/HEAD, then adopt or drop it "
+                "(`lane next adopt`, `lane next drop`)"]
+    # The branch and the dir both: a short branch name (`fix`) can sit in any record by chance.
+    if named(branch, text) and lanelib.NEXT_DIR in text:
+        return []
+    return [f"the record doesn't name branch {branch}, which {lanelib.NEXT_DIR} holds: say in "
+            "State or Next that the next item is built there, so the next session adopts it "
+            "(`lane next adopt`)"]
 
 
 def head_carries(repo: lanelib.Repo, path: str) -> bool:
@@ -295,6 +321,7 @@ def check(cwd: str, closing: bool = False,
                    if not re.search(re.escape(c) + r"(?![\w-])", text)]
         if missing:
             fails.append(f"claims not named in the record: {', '.join(missing)}")
+        fails += next_gaps(repo, text)
         label, n = unpushed(repo, lane)
         if n and not re.search(r"unpushed|not pushed", text, re.I):
             warns.append(f"{label} has {n} unpushed commit(s): note it in the record (pushing "

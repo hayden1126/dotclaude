@@ -1,0 +1,626 @@
+"""skills/lanes/scripts/lane next: the second checkout a lane builds its next item in while its
+queued PR waits for the merge (start, check, adopt, drop), the install-release wait its self-pass
+runs on, and the gates that keep that checkout's work from being lost (`lane done`,
+handoff-check)."""
+import argparse
+import fcntl
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import unittest
+from unittest import mock
+
+import test_cli  # by module: a class imported by name would have its tests collected here too
+from _fixture import HANDOFF_CHECK, LANE, LanesRepo
+
+NEXT = "next-item"
+
+
+class NextBase(LanesRepo):
+    """Lane chart-fix with one commit, chart.txt, pushed: its queued PR."""
+
+    def setUp(self):
+        super().setUp()
+        self.lane("new", "chart-fix")
+        self.path = self.lane_path("chart-fix")
+        self.commit("chart.txt", "axis\n", cwd=self.path)
+        self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
+        self.tree = os.path.join(self.path, ".lane-next", "tree")
+
+    def next(self, *args, cwd=None):
+        return self.run_lane("next", *args, cwd=cwd or self.path)
+
+    def started(self, branch=NEXT):
+        p = self.next("start", branch)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return p
+
+    def merge_queued(self, squash=False):
+        """The queued PR merges: origin's main takes chart-fix, as `gh pr merge --merge` would
+        (or `--squash`: one new commit, the lane's HEAD in no ancestry of main)."""
+        self.git("fetch", "-q", "origin")
+        if squash:
+            self.git("merge", "-q", "--squash", "origin/chart-fix")
+            self.git("commit", "-q", "-m", "chart-fix (#1)")
+        else:
+            self.git("merge", "-q", "--no-ff", "-m", "Merge chart-fix", "origin/chart-fix")
+        self.git("push", "-q", "origin", "main")
+
+    def branch_of(self, cwd):
+        return self.git("symbolic-ref", "--short", "HEAD", cwd=cwd).strip()
+
+    def in_process(self, ns: argparse.Namespace, fail_on: str):
+        """cmd_next run in this process, its removal failing at the delete of fail_on (a name
+        in .lane-next): a removal cut short for real. Returns (rc, say's lines, warn's lines)."""
+        lane_mod = test_cli.load_lane_script()
+        real = lane_mod.rmtree_writable
+
+        def failing(path):
+            if os.path.basename(path) == fail_on:
+                raise PermissionError(13, "Permission denied", path)
+            real(path)
+        cwd = os.getcwd()
+        os.chdir(self.path)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    mock.patch.object(lane_mod, "rmtree_writable", side_effect=failing), \
+                    mock.patch.object(lane_mod, "say") as said, \
+                    mock.patch.object(lane_mod, "warn") as warned:
+                rc = lane_mod.cmd_next(ns)
+        finally:
+            os.chdir(cwd)
+        return (rc, [c.args[0] for c in said.call_args_list],
+                [c.args[0] for c in warned.call_args_list])
+
+    def assertRefused(self, p, words):
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertIn(words, p.stderr)
+
+
+class Start(NextBase):
+    def test_start_checks_out_a_new_branch_from_the_base(self):
+        p = self.started()
+        self.assertIn(f"branch {NEXT}", p.stdout)
+        self.assertIn(self.tree, p.stdout)
+        self.assertEqual(self.branch_of(self.tree), NEXT)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.tree),
+                         self.git("rev-parse", "origin/main"))
+        self.assertFalse(os.path.exists(os.path.join(self.tree, "chart.txt")))
+        # No registered worktree (the sandbox mounts <common>/worktrees read-only), and nothing
+        # in the lane's own status: the lane folder stays on the queued PR.
+        self.assertNotIn(".lane-next", self.git("worktree", "list"))
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+        self.assertEqual(self.branch_of(self.path), "chart-fix")
+
+    def test_a_commit_there_lands_on_the_shared_branch(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.assertEqual(self.git("rev-parse", NEXT), self.git("rev-parse", "HEAD", cwd=self.tree))
+        self.assertIn("next.txt", self.git("show", "--name-only", "--format=", NEXT))
+
+    def test_start_copies_the_lanes_worktreeinclude_files(self):
+        self.write(os.path.join(self.path, ".env"), "lane-local\n")
+        self.write(os.path.join(self.path, ".worktreeinclude"), ".env\n")
+        with open(os.path.join(self.common, "info", "exclude"), "a") as f:
+            f.write(".env\n.worktreeinclude\n")
+        self.started()
+        self.assertEqual(self.read(os.path.join(self.tree, ".env")), "lane-local\n")
+
+    def test_start_from_the_main_checkout_refuses(self):
+        self.assertRefused(self.next("start", NEXT, cwd=self.main), "not a lane")
+
+    def test_a_verb_run_in_the_tree_names_the_lane_folder(self):
+        # A session that `cd`s into the tree (Bash's cd moves its cwd) and runs `lane next
+        # check` there is told where to run it, not only that the tree is no lane.
+        self.started()
+        p = self.next("check", cwd=self.tree)
+        self.assertRefused(p, f"run `lane` from the lane's folder, {self.path}")
+        self.assertIn("chart-fix's .lane-next/tree", p.stderr)
+
+    def test_the_tree_refusal_masks_a_planted_path(self):
+        # Sandboxed Bash can write lane.json: a path through a symlink whose name holds an
+        # escape sequence still resolves to the lane, and reaches the message masked.
+        self.started()
+        link = os.path.join(self.tmp, "l\x1b[2J")
+        os.symlink(self.path, link)
+        record = os.path.join(self.common, "lanes", "chart-fix", "lane.json")
+        with open(record) as f:
+            data = json.load(f)
+        data["path"] = link
+        with open(record, "w") as f:
+            json.dump(data, f)
+        p = self.next("check", cwd=self.tree)
+        self.assertRefused(p, "run `lane` from the lane's folder")
+        self.assertNotIn("\x1b", p.stderr)
+
+    def test_an_unpushed_head_refuses(self):
+        self.commit("more.txt", "x\n", cwd=self.path)
+        p = self.next("start", NEXT)
+        self.assertRefused(p, "isn't pushed")
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_detached_head_refuses(self):
+        self.git("checkout", "-q", "--detach", cwd=self.path)
+        self.assertRefused(self.next("start", NEXT), "detached")
+
+    def test_a_used_or_bad_name_refuses(self):
+        self.git("branch", "old-work")
+        self.git("push", "-q", "origin", "main:refs/heads/remote-only")  # origin/remote-only
+        for name, words in (("chart-fix", "already a branch"), ("old-work", "already a branch"),
+                            ("remote-only", "already a branch"), ("a..b", "bad branch name")):
+            with self.subTest(name=name):
+                self.assertRefused(self.next("start", name), words)
+        self.assertRefused(self.next("start", "--", "-x"), "bad branch name")
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_second_start_refuses_while_one_stands(self):
+        self.started()
+        p = self.next("start", "other-item")
+        self.assertRefused(p, f"already has a second checkout (branch {NEXT})")
+        self.assertEqual(self.branch_of(self.tree), NEXT)
+
+    def test_a_failed_checkout_leaves_nothing(self):
+        # refs/heads/foo blocks refs/heads/foo/bar: git's `checkout -b` fails past the name checks
+        self.git("branch", "foo")
+        p = self.next("start", "foo/bar")
+        self.assertRefused(p, "git checkout failed")
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+        self.assertEqual(self.git("branch", "--list", "foo/bar"), "")
+
+    def test_a_symlinked_next_dir_refuses(self):
+        os.symlink(self.tmp, os.path.join(self.path, ".lane-next"))
+        self.assertRefused(self.next("start", NEXT), "symlink")
+
+
+class Check(NextBase):
+    def test_disjoint_files_pass(self):
+        self.started()
+        self.write(os.path.join(self.tree, "next.txt"), "new\n")
+        p = self.next("check")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("no overlap", p.stdout)
+
+    def test_a_file_of_the_queued_pr_overlaps_committed_or_not(self):
+        self.started()
+        self.write(os.path.join(self.tree, "chart.txt"), "other axis\n")
+        p = self.next("check")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("chart.txt", p.stdout)
+        self.assertIn("stop building until the queued PR merges", p.stdout)
+        self.git("add", "chart.txt", cwd=self.tree)
+        self.git("commit", "-q", "-m", "wip", cwd=self.tree)
+        p = self.next("check")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("chart.txt", p.stdout)
+
+    def test_a_merged_queued_pr_overlaps_nothing(self):
+        self.started()
+        self.write(os.path.join(self.tree, "chart.txt"), "other axis\n")
+        self.merge_queued()
+        p = self.next("check")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("merged", p.stdout)
+
+    def test_a_squash_merged_queued_pr_overlaps_nothing(self):
+        self.started()
+        self.write(os.path.join(self.tree, "chart.txt"), "other axis\n")
+        self.merge_queued(squash=True)
+        p = self.next("check")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("merged", p.stdout)
+
+    def test_no_checkout_refuses(self):
+        self.assertRefused(self.next("check"), "no second checkout")
+
+
+class Adopt(NextBase):
+    def built(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+
+    def test_before_the_merge_refuses_and_changes_nothing(self):
+        self.built()
+        p = self.next("adopt")
+        self.assertRefused(p, "doesn't hold lane chart-fix's HEAD")
+        self.assertEqual(self.branch_of(self.path), "chart-fix")
+        self.assertTrue(os.path.isdir(self.tree))
+
+    def test_adopt_switches_merges_the_base_and_removes_the_checkout(self):
+        self.built()
+        self.merge_queued()
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.branch_of(self.path), NEXT)
+        for name in ("chart.txt", "next.txt"):
+            self.assertTrue(os.path.exists(os.path.join(self.path, name)), name)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+        self.assertIn(f"on branch {NEXT}", p.stdout)
+
+    def test_a_removal_cut_short_says_so_and_drop_finishes_it(self):
+        self.built()
+        self.merge_queued()
+        rc, said, warned = self.in_process(argparse.Namespace(verb="adopt", merged=False),
+                                           fail_on="tree")
+        self.assertIsNone(rc)
+        self.assertEqual(self.branch_of(self.path), NEXT)
+        self.assertTrue(any("stopped partway" in w and "`lane next drop` finishes" in w
+                            for w in warned), warned)
+        self.assertIn(".lane-next's removal cut short", said[-1])
+        self.assertNotIn(".lane-next removed", said[-1])
+        p = self.next("drop")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_squash_or_rebase_merge_counts_as_merged(self):
+        self.built()
+        self.merge_queued(squash=True)
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.branch_of(self.path), NEXT)
+        for name in ("chart.txt", "next.txt"):
+            self.assertTrue(os.path.exists(os.path.join(self.path, name)), name)
+
+    def test_merged_skips_the_check_a_changed_squash_merge_fails(self):
+        # Squashed, then main changed chart.txt's line: merging the lane's HEAD into main would
+        # conflict, so the content check can't see the merge.
+        self.built()
+        self.merge_queued(squash=True)
+        self.commit("chart.txt", "axis v2\n")
+        self.git("push", "-q", "origin", "main")
+        self.assertRefused(self.next("adopt"), "rerun with --merged")
+        p = self.next("adopt", "--merged")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.read(os.path.join(self.path, "chart.txt")), "axis v2\n")
+
+    def test_a_dirty_checkout_refuses(self):
+        self.built()
+        self.merge_queued()
+        self.write(os.path.join(self.tree, "draft.txt"), "x\n")
+        p = self.next("adopt")
+        self.assertRefused(p, "draft.txt")
+        self.assertEqual(self.branch_of(self.path), "chart-fix")
+        self.assertTrue(os.path.isdir(self.tree))
+
+    def test_a_dirty_lane_refuses(self):
+        self.built()
+        self.merge_queued()
+        self.write(os.path.join(self.path, "notes.txt"), "x\n")
+        p = self.next("adopt")
+        self.assertRefused(p, "notes.txt")
+        self.assertEqual(self.branch_of(self.path), "chart-fix")
+        self.assertTrue(os.path.isdir(self.tree))
+
+    def test_a_conflict_with_the_base_is_left_to_resolve(self):
+        self.started()
+        self.commit("README.md", "next's words\n", cwd=self.tree)
+        self.commit("README.md", "main's words\n")
+        self.git("push", "-q", "origin", "main")
+        self.merge_queued()
+        p = self.next("adopt")
+        self.assertRefused(p, "conflict")
+        self.assertEqual(self.branch_of(self.path), NEXT)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+        self.assertIn("README.md", self.git("diff", "--name-only", "--diff-filter=U",
+                                            cwd=self.path))
+
+    def test_no_checkout_refuses(self):
+        self.merge_queued()
+        self.assertRefused(self.next("adopt"), "no second checkout")
+
+
+class Drop(NextBase):
+    def test_drop_removes_a_clean_checkout_and_keeps_its_branch(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        p = self.next("drop")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+        self.assertIn(f"branch {NEXT} kept", p.stdout)
+        self.assertTrue(self.git("rev-parse", "--verify", NEXT).strip())
+
+    def test_a_dirty_checkout_refuses(self):
+        self.started()
+        self.write(os.path.join(self.tree, "draft.txt"), "x\n")
+        self.assertRefused(self.next("drop"), "draft.txt")
+        self.assertTrue(os.path.isdir(self.tree))
+
+    @unittest.skipIf(os.geteuid() == 0, "root deletes in a 0555 dir anyway")
+    def test_a_read_only_dir_in_the_checkout_is_removed_too(self):
+        # A Go module cache is 0555: a plain rmtree fails in it and stops the removal partway.
+        self.started()
+        os.makedirs(os.path.join(self.tree, "cache", "pkg"))
+        self.commit("cache/pkg/mod.txt", "v1\n", cwd=self.tree)
+        ro = os.path.join(self.tree, "cache", "pkg")
+        os.chmod(ro, 0o555)
+        self.addCleanup(lambda: os.path.isdir(ro) and os.chmod(ro, 0o755))
+        p = self.next("drop")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_cut_short_removal_refuses_the_rest_and_drop_finishes_it(self):
+        # The mark goes in before the first delete: a removal killed after its git/ went leaves
+        # a dir naming no branch, which only the mark tells apart from a hand-broken one.
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        top = os.path.join(self.path, ".lane-next")
+        self.write(os.path.join(top, "removing"), "")
+        shutil.rmtree(os.path.join(top, "git"))
+        for verb in (("check",), ("adopt",), ("start", "other-next")):
+            self.assertRefused(self.next(*verb), "cut short: `lane next drop` finishes it")
+        p = self.next("drop")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("cut-short removal of .lane-next finished", p.stdout)
+        self.assertFalse(os.path.lexists(top))
+        self.assertTrue(self.git("rev-parse", "--verify", NEXT).strip())
+
+    def test_a_removal_that_fails_partway_leaves_the_mark_for_drop(self):
+        self.started()
+        top = os.path.join(self.path, ".lane-next")
+        with self.assertRaises(PermissionError):  # drop lets it out: lane's main reports it
+            self.in_process(argparse.Namespace(verb="drop"), fail_on="tree")
+        self.assertTrue(os.path.isfile(os.path.join(top, "removing")))
+        self.assertTrue(os.path.isfile(os.path.join(top, ".gitignore")))  # still hidden
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+        p = self.next("drop")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(os.path.lexists(top))
+
+    def test_a_dir_where_the_mark_or_gitignore_goes_is_removed_too(self):
+        # A dir named `removing` takes no mark, and one named .gitignore would stay for good.
+        for name in ("removing", ".gitignore"):
+            with self.subTest(name):
+                self.started()
+                path = os.path.join(self.path, ".lane-next", name)
+                if os.path.lexists(path):
+                    os.remove(path)
+                os.makedirs(os.path.join(path, "inner"))
+                p = self.next("drop")
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+                self.git("branch", "-q", "-D", NEXT)
+
+    def test_an_empty_leftover_dir_is_a_cut_short_removal(self):
+        # The last step removes the mark, then the dir: a kill between them leaves it empty.
+        os.makedirs(os.path.join(self.path, ".lane-next"))
+        p = self.next("drop")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_hand_broken_checkout_with_no_mark_still_refuses(self):
+        self.started()
+        shutil.rmtree(os.path.join(self.path, ".lane-next", "git"))
+        self.assertRefused(self.next("drop"), "names no branch")
+        self.assertTrue(os.path.isdir(self.tree))
+
+
+class WaitRelease(NextBase):
+    def hold(self):
+        """setup.sh's install from the lane: a link under ~/.claude into it."""
+        hooks = os.path.join(self.home, ".claude", "hooks")
+        os.makedirs(hooks, exist_ok=True)
+        self.link = os.path.join(hooks, "lane-identity.sh")
+        os.symlink(os.path.join(self.path, "hooks", "lane-identity.sh"), self.link)
+
+    def test_no_hold_exits_at_once(self):
+        p = self.next("wait-release", "--every", "0.1", "--timeout", "5")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("holds no install", p.stdout)
+
+    def test_it_waits_until_the_hold_goes(self):
+        self.hold()
+        p = subprocess.Popen([sys.executable, LANE, "next", "wait-release", "--every", "0.1",
+                              "--timeout", "30"], cwd=self.path, env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(p.kill)
+        time.sleep(1)
+        self.assertIsNone(p.poll(), "it exited while the install was held")
+        os.remove(self.link)
+        out, err = p.communicate(timeout=20)
+        self.assertEqual(p.returncode, 0, out + err)
+        self.assertIn("released", out)
+
+    def test_another_lanes_hold_waits_too(self):
+        # A fresh session would start on lane other's unmerged install; the lead's reinstall from
+        # main releases every hold.
+        self.lane("new", "other")
+        hooks = os.path.join(self.home, ".claude", "hooks")
+        os.makedirs(hooks, exist_ok=True)
+        link = os.path.join(hooks, "lane-identity.sh")
+        os.symlink(os.path.join(self.lane_path("other"), "hooks", "lane-identity.sh"), link)
+        p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("lane other holds the install", p.stderr)
+        os.remove(link)
+        p = self.next("wait-release", "--every", "0.1", "--timeout", "5")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_it_gives_up_at_the_timeout(self):
+        self.hold()
+        p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("still holds the install", p.stderr)
+
+    def test_an_install_from_the_main_checkout_waits_for_the_sync_and_the_reinstall(self):
+        # The installed links read the main checkout: a pass before the lead's sync-main moves it
+        # to the merge, or before the reinstall after it (new links, settings), would start on
+        # old files. setup.sh makes every link anew, so a link's own mtime dates the install.
+        link = os.path.join(self.home, ".claude", "CLAUDE.md")
+        os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
+        old = time.time() - 3600  # wall clock
+        os.utime(link, (old, old), follow_symlinks=False)
+        wait = ("wait-release", "--every", "0.1", "--timeout", "0.5")
+        p = self.next(*wait)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("the main checkout doesn't hold lane chart-fix's merge yet", p.stderr)
+        self.merge_queued(squash=True)
+        p = self.next(*wait)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("the lead's reinstall from main hasn't run since lane chart-fix's merge",
+                      p.stderr)
+        # A leftover managed link setup.sh no longer makes keeps its old mtime: no bar.
+        leftover = os.path.join(self.home, ".claude", "skills", "dropped")
+        os.makedirs(os.path.dirname(leftover), exist_ok=True)
+        os.symlink(os.path.join(self.main, "skills", "dropped"), leftover)
+        os.utime(leftover, (old, old), follow_symlinks=False)
+        os.remove(link)  # the reinstall: the link made anew
+        os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
+        # The lead's backlog line, after it and dated well past the link: only the first commit
+        # holding the merge (the sync) dates it, never HEAD's.
+        self.env["GIT_COMMITTER_DATE"] = f"@{int(time.time()) + 60} +0000"  # wall clock
+        self.commit("STATUS.md", "backlog\n")
+        del self.env["GIT_COMMITTER_DATE"]
+        # Mid-run: setup.sh holds install.lock while it remakes the links one by one.
+        state = os.path.join(self.env["XDG_STATE_HOME"], "dotclaude")
+        os.makedirs(state, exist_ok=True)
+        with open(os.path.join(state, "install.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = self.next(*wait)
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertIn("install.lock is held: a setup.sh run is installing", p.stderr)
+        p = self.next(*wait)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_a_run_that_starts_during_the_reads_holds_the_pass(self):
+        # The lock's first look comes before the link reads: a reinstall that takes it right
+        # after and remakes one link by the time installed_at reads makes the newest mtime new
+        # on a half install. The look after the reads catches it.
+        link = os.path.join(self.home, ".claude", "CLAUDE.md")
+        os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
+        old = time.time() - 3600  # wall clock
+        os.utime(link, (old, old), follow_symlinks=False)
+        self.merge_queued(squash=True)
+        state = os.path.join(self.env["XDG_STATE_HOME"], "dotclaude")
+        os.makedirs(state, exist_ok=True)
+        lane_mod = test_cli.load_lane_script()
+        real = lane_mod.synced_at
+        held = []
+
+        def run_starts(repo, head):  # between the first look and installed_at's read
+            if not held:
+                lock = open(os.path.join(state, "install.lock"), "a")
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                held.append(lock)
+                os.remove(link)
+                os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
+            return real(repo, head)
+        cwd = os.getcwd()
+        os.chdir(self.path)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    mock.patch.object(lane_mod, "synced_at", side_effect=run_starts), \
+                    mock.patch.object(lane_mod, "warn") as warned:
+                rc = lane_mod.cmd_next(argparse.Namespace(verb="wait-release", every=0.05,
+                                                          timeout=0.2))
+        finally:
+            os.chdir(cwd)
+            for lock in held:
+                lock.close()
+        self.assertEqual(rc, 1)
+        self.assertIn("install.lock is held", warned.call_args.args[0])
+
+    def test_a_failed_look_counts_as_held(self):
+        lane_mod = test_cli.load_lane_script()
+        cwd = os.getcwd()
+        os.chdir(self.path)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    mock.patch.object(lane_mod, "install_state", side_effect=RuntimeError("boom")), \
+                    mock.patch.object(lane_mod, "warn") as warned:
+                rc = lane_mod.cmd_next(argparse.Namespace(verb="wait-release", every=0.05,
+                                                          timeout=0.2))
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(rc, 1)
+        self.assertIn("can't tell whether lane chart-fix still holds the install (RuntimeError: "
+                      "boom)", warned.call_args.args[0])
+
+
+class Gates(test_cli.Fakes):
+    """`lane done` and handoff-check over a lane with a second checkout."""
+
+    def setUp(self):
+        super().setUp()
+        self.commit("chart.txt", "axis\n", cwd=self.path)
+        self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
+        p = self.run_lane("next", "start", NEXT, cwd=self.path)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.tree = os.path.join(self.path, ".lane-next", "tree")
+
+    def check(self):
+        p = subprocess.run([sys.executable, HANDOFF_CHECK], cwd=self.path, env=self.env,
+                           capture_output=True, text=True, timeout=60)
+        return p.stdout
+
+    def test_done_refuses_while_a_second_checkout_stands_abandon_too(self):
+        self.hand_off()
+        p = self.run_lane("done", "chart-fix", "--abandon")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(f"second checkout at .lane-next (branch {NEXT})", p.stderr)
+        self.assertIn("lane next adopt", p.stderr)
+        self.assertTrue(os.path.isdir(self.tree))
+        self.assertEqual(self.lane_json("chart-fix")["state"], "active")
+
+    def test_a_cut_short_removal_sends_done_and_handoff_check_to_drop(self):
+        self.hand_off()
+        self.write(os.path.join(self.path, ".lane-next", "removing"), "")
+        p = self.run_lane("done", "chart-fix", "--abandon")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("removal of .lane-next cut short", p.stderr)
+        self.assertIn("`lane next drop`", p.stderr)
+        self.assertIn("a removal of .lane-next was cut short: `lane next drop` finishes it",
+                      self.check())
+
+    def test_handoff_check_wants_the_checkout_and_its_branch_named(self):
+        self.hand_off()
+        out = self.check()
+        self.assertIn(f"the record doesn't name branch {NEXT}", out)
+        # A branch name the record holds by chance isn't naming the checkout: .lane-next too.
+        self.write(self.record("chart-fix"), self.read(self.record("chart-fix")).replace(
+            "## Next\n", f"## Next\n- Look at {NEXT} later.\n"))
+        self.assertIn(f"the record doesn't name branch {NEXT}", self.check())
+        self.write(self.record("chart-fix"), self.read(self.record("chart-fix")).replace(
+            "## Next\n", f"## Next\n- Adopt {NEXT} from .lane-next after the merge.\n"))
+        self.assertNotIn(f"the record doesn't name branch {NEXT}", self.check())
+
+    def test_handoff_check_outside_the_sandbox_takes_no_config_from_a_repointed_commondir(self):
+        # pass-respawn runs handoff-check sandbox-off with no GIT_COMMON_DIR. The lane can write
+        # .lane-next/git/commondir: repointed at a dir of its own, the status in the tree would
+        # read that dir's config, whose clean filter runs a command (repo_filter checks only the
+        # lane's own chain).
+        top = os.path.join(self.path, ".lane-next")
+        planted = os.path.join(top, "c")
+        self.git("init", "-q", "--bare", planted, cwd=self.tmp)
+        marker = os.path.join(self.tmp, "filter-ran")
+        with open(os.path.join(planted, "config"), "a") as f:
+            f.write(f'[filter "x"]\n\tclean = touch {marker}; cat\n')
+        self.write(os.path.join(top, "git", "commondir"), planted + "\n")
+        self.write(os.path.join(self.tree, ".gitattributes"), "* filter=x\n")
+        # Same size as "hello\n": git must hash the file (its clean filter) to tell it changed.
+        self.write(os.path.join(self.tree, "README.md"), "HELLO\n")
+        env = {k: v for k, v in self.env.items() if not k.startswith("GIT_COMMON")}
+        p = subprocess.run([sys.executable, "-I", HANDOFF_CHECK, "-C", self.path], env=env,
+                           capture_output=True, text=True, timeout=60)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertFalse(os.path.exists(marker), p.stdout + p.stderr)
+
+    def test_a_worktree_config_the_lane_writes_never_hides_the_extension(self):
+        # With extensions.worktreeConfig on in the shared config, git reads
+        # .lane-next/git/config.worktree, which the lane writes: a `worktreeConfig = false`
+        # there must not pass the gate, nor its clean filter run.
+        self.git("config", "extensions.worktreeConfig", "true")
+        marker = os.path.join(self.tmp, "filter-ran")
+        self.write(os.path.join(self.path, ".lane-next", "git", "config.worktree"),
+                   f'[extensions]\n\tworktreeConfig = false\n[filter "x"]\n\tclean = touch '
+                   f'{marker}; cat\n')
+        self.write(os.path.join(self.tree, ".gitattributes"), "* filter=x\n")
+        self.write(os.path.join(self.tree, "README.md"), "HELLO\n")
+        env = {k: v for k, v in self.env.items() if not k.startswith("GIT_COMMON")}
+        p = subprocess.run([sys.executable, "-I", HANDOFF_CHECK, "-C", self.path], env=env,
+                           capture_output=True, text=True, timeout=60)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertFalse(os.path.exists(marker), p.stdout + p.stderr)

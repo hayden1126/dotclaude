@@ -11,6 +11,7 @@ one argument per field; os.getpid() stands in for a live claude pid."""
 import fcntl
 import json
 import os
+import sys
 import shutil
 import signal
 import subprocess
@@ -91,6 +92,8 @@ def sid(n):
     return f"{n:08d}-5e55-4000-8000-000000000000"
 
 
+@unittest.skipIf(sys.platform == "darwin", "fakes panes through /proc; macOS paths are "
+                 "in test_tmux_darwin.py")
 class Saved(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -1526,6 +1529,7 @@ class Saved(unittest.TestCase):
         self.assertTrue(os.access(SCRIPT, os.X_OK))
 
 
+@unittest.skipIf(sys.platform == "darwin", "fg_pane confirms the job through /proc")
 class Pane(unittest.TestCase):
     def test_a_job_that_execs_before_the_pane_sets_its_group_still_comes_up(self):
         # setpgid fails with EACCES on a child that has exec'd, the order a loaded machine picks
