@@ -906,16 +906,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     heavies still go one at a time on the lead's "slot: go", and the lead checks `lane ls` for
     other repos' waiting heavies first. Another repo's lead plans a quiet-last reorder of the
     machine locks at an empty moment (Hayden's click there).
-  - **Mac:** after #200, Hayden runs `cd ~/dotclaude && git status --short && git switch main
-    && git pull --ff-only && ./setup.sh` on the Mac and says so. Then tell the other repo's
-    lead "go" for its one-lane Mac pilot (Hayden's pick 2026-12-02): a machine `lane init
+  - **Mac:** Hayden pulled main and ran `./setup.sh` on the Mac after #200 (2026-12-02), and
+    the lead sent the pilot repo's lead "go" for its one-lane Mac pilot (a machine `lane init
     --machine-locks quiet,light --machine-shared-locks quiet,light=2` on the Mac first, then
-    its own init and `lane new mac-bundlecompare`; the Mac session (Remote Control, ref
-    [65adff], replies from `bridge:session_01Wd...`; memory mac-session-messaging) writes the
-    brief. Hayden's brew, clone and install:ci steps may be done already.
-  - **Open asks of Hayden:** whether gh-asks adds a CLAUDE.md line "one gh read per Bash
-    call, `gh pr checks --watch` for waits" (prompts came from loops and chains, not plain
-    `gh pr view`); approve gh-asks' plan (window main:21).
+    its own init and `lane new mac-bundlecompare`; the Mac session, memory
+    mac-session-messaging, writes the brief). That lead runs and tracks it; nothing for this
+    lead until it reports.
+  - **gh-asks' own open ask** (in its tab, not relayed): a CLAUDE.md line "one gh read per Bash
+    call, `gh pr checks --watch` for waits".
   0. Live lanes: `lane ls`; state in their records (2026-11-08: practices and demo-av kept open,
      verify-app parked until practices merges; unpark it then to merge main and rerun its trial; at that merge, after demo-av PR 4, resolve the `skills/` row in README and add `captions.mjs: "// "` to the RECORDERS dict in `tests/setup/test_license_notices.py`, per demo-av 2026-11-08). #178 merged and is installed from main; lanes hackathon,
      merge-record, env-names, license, mocks and speed closed 2026-11-07. Hayden's leftover asks from lane deny-rules
