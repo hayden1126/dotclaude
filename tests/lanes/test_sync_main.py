@@ -763,6 +763,45 @@ class SyncMain(LanesRepo):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertFalse(os.path.lexists(os.path.join(self.main, "skills", "s")))
 
+    def test_a_removed_skill_left_with_an_empty_pycache_dir_refuses_before_writing(self):
+        # git's rmdir of skills/s fails on the empty dir left in it: the dir stays to be linked.
+        self.tracked_hooks(("skills/s/scripts/t.py", "skills/u/SKILL.md"))
+        self.installs()
+        os.makedirs(os.path.join(self.main, "skills", "s", "scripts", "__pycache__"))
+        proven = self.land({"hooks/z.sh": REAL}, n=8, remove=("skills/s",))
+        self.merged(proven)
+        before = self.git("rev-parse", "lead").strip()
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("skills/s/scripts/__pycache__", p.stderr)
+        self.assertNotIn("meanwhile", p.stderr)
+        self.assertEqual(self.git("rev-parse", "lead").strip(), before)
+
+    def test_a_case_only_skill_rename_keeps_its_dir_on_a_case_insensitive_disk(self):
+        self.tracked_hooks(("skills/Foo/scripts/t.py", "skills/u/SKILL.md"))
+        self.installs()
+        self.write(os.path.join(self.main, "skills", "Foo", "scripts", "__pycache__", "t.pyc"),
+                   "x")
+        proven = self.land({"skills/foo/scripts/t.py": REAL}, n=8, remove=("skills/Foo",))
+        self.merged(proven)
+        # On Linux the two spellings are two dirs: the leftover keeps skills/Foo, and it refuses.
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("skills/Foo/scripts/__pycache__/t.pyc", p.stderr)
+        # Where they are one dir, nothing is left behind to link.
+        rc, out, err = self.sync_in("8", patches=lambda m: [mock.patch.object(
+            m, "same_dir", lambda top, a, b: a.casefold() == b.casefold())])
+        self.assertNotIn("would still link", err)
+
+    def test_a_big_tracked_dir_the_merge_turns_into_a_file_passes_the_walk_cap(self):
+        self.tracked_hooks(("d/x", "d/y", "d/z/w"))
+        proven = self.land({"d": REAL}, n=8, remove=("d",))
+        self.merged(proven)
+        rc, out, err = self.sync_in("8", patches=lambda m: [
+            mock.patch.object(m, "EMPTY_WALK_CAP", 1)])
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.read(os.path.join(self.main, "d")), REAL)
+
     def read_tree_says(self, stderr):
         self.tracked_hooks()
 

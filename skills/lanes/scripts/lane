@@ -8143,13 +8143,15 @@ def disk_differs(top: str, path: str, mode: str, data: bytes) -> str | None:
         os.close(fd)
 
 
-def files_below(root: str | int, rel: str, first: bool = False) -> list[str] | None:
+def files_below(root: str | int, rel: str, first: bool = False, dirs: bool = False,
+                known=frozenset()) -> list[str] | None:
     """Every path below the dir rel of root (a path, or a dir fd) that isn't a dir: files,
-    links, FIFOs, sockets. One dir is open at a time, each reopened from root by
-    lanelib.open_dir, so no link on the way is followed and a wide tree takes no more fds than
-    a narrow one. first stops at the first one found. None when the walk can't finish: rel isn't
-    a dir (a link, a file), a dir can't be opened or listed, or the walk passes EMPTY_WALK_CAP
-    entries or EMPTY_WALK_DEPTH levels below rel (strict when unsure)."""
+    links, FIFOs, sockets; dirs too when dirs. One dir is open at a time, each reopened from
+    root by lanelib.open_dir, so no link on the way is followed and a wide tree takes no more
+    fds than a narrow one. first stops at the first one found. None when the walk can't finish:
+    rel isn't a dir (a link, a file), a dir can't be opened or listed, or the walk passes
+    EMPTY_WALK_CAP entries or EMPTY_WALK_DEPTH levels below rel (strict when unsure). Paths in
+    known (tracked ones) count toward neither limit."""
     out, seen, stack = [], 0, [rel]
     while stack:
         d = stack.pop()
@@ -8160,12 +8162,16 @@ def files_below(root: str | int, rel: str, first: bool = False) -> list[str] | N
         try:
             with os.scandir(fd) as it:
                 for e in it:
-                    seen += 1
-                    if seen > EMPTY_WALK_CAP or d.count("/") - rel.count("/") >= EMPTY_WALK_DEPTH:
-                        return None
                     path = f"{d}/{e.name}"
+                    if path not in known:
+                        seen += 1
+                        if (seen > EMPTY_WALK_CAP
+                                or d.count("/") - rel.count("/") >= EMPTY_WALK_DEPTH):
+                            return None
                     if e.is_dir(follow_symlinks=False):
                         stack.append(path)
+                        if dirs:
+                            out.append(path)
                     else:
                         out.append(path)
                         if first:
@@ -8260,12 +8266,23 @@ def tree_dirs(entries) -> set[str]:
     return {"/".join(p.split("/")[:i]) for p in entries for i in range(1, p.count("/") + 1)}
 
 
-def untracked_below(top: str, rel: str, have) -> list[str]:
+def untracked_below(top: str, rel: str, have, dirs: bool = False) -> list[str]:
     """The paths below the dir rel of the checkout at top that have doesn't hold, but for dirs
-    (a dir alone is no loss): what read-tree deletes when the merge puts a file at rel. rel
-    itself when files_below can't finish."""
-    found = files_below(top, rel)
-    return [rel] if found is None else [x for x in found if x not in have]
+    (a dir alone is no loss): what read-tree deletes when the merge puts a file at rel. dirs
+    counts the untracked dirs too: what keeps rel on disk once read-tree removes its tracked
+    files. rel itself when files_below can't finish."""
+    known = set(have) | tree_dirs(have)
+    found = files_below(top, rel, dirs=dirs, known=known)
+    return [rel] if found is None else [x for x in found if x not in known]
+
+
+def same_dir(top: str, a: str, b: str) -> bool:
+    """a and b, paths in the checkout at top, are one dir on disk (a case-insensitive
+    filesystem's two spellings)."""
+    try:
+        return os.path.samefile(os.path.join(top, a), os.path.join(top, b))
+    except OSError:
+        return False
 
 
 def added_paths(store: str, pinned: str, merge: str) -> list[str]:
@@ -8623,8 +8640,11 @@ def cmd_sync_main(args) -> None:
             after_dirs = tree_dirs(after)
             # A linked dir the merge stops tracking (a skill it removes) stays while anything
             # untracked is left in it (a scripts/__pycache__), and setup.sh would link it still.
-            if left := sorted({x for d in tree_dirs(have) - after_dirs if linked(d)
-                               for x in untracked_below(repo.toplevel, d, have)}):
+            gone = [d for d in tree_dirs(have) - after_dirs if linked(d) and not any(
+                a.casefold() == d.casefold() and same_dir(repo.toplevel, a, d)
+                for a in after_dirs)]  # a case-only rename keeps the one dir: not gone
+            if left := sorted({x for d in gone
+                               for x in untracked_below(repo.toplevel, d, have, dirs=True)}):
                 raise LaneError(f"{label} removes every tracked file of dirs that setup.sh "
                                 f"links, but untracked files would keep them, and setup.sh would "
                                 f"still link them:{named_paths(left)}\nNothing was written: "
