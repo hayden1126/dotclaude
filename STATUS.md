@@ -700,14 +700,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     in the lead's tray (one record per item, under the lane, shown in both views), so v1 runs in
     the lead and its lanes from the start.
   - **demo-video upgrade:** in lane demo-av (2026-11-07).
-  - **`run_turn` counts dying processes as strays** (medium; found by lane license's trial,
-    2026-11-07; lane practices owns the fix, in its next PR): `tests/practices/run.py`'s
-    `run_turn` SIGKILLs the group and `kill_marked` scans /proc at once, so a process with
-    SIGKILL pending reads as a stray. It fails `test_turn_kills_background_grandchildren` (3 of
-    80 turns idle, 151 of 192 under load, reproduced on main 87ab19f alone) and could write false
-    `stray_kills` rows into eval results; none so far (lane practices: 2,060 stored rows, all 0
-    strays). The fix lands before that PR's sweep. Evidence: lane license's
-    `.lane/artifacts/run-turn-race.md`.
   - **Secret-name follow-ups from lane env-names** (low, 2026-11-07): five notes on names the
     secret checks and ignore rules miss or wrongly flag, outside that lane's brief. Not picked
     yet. Evidence: lane env-names's closed record, Not mine
@@ -767,8 +759,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - **dotclaude on a Mac** (Hayden, 2026-11-05: he may get a MacBook Pro and may share his setup
     with people on Macs). `setup.sh` has some Darwin branches but has never been run there, and
     hooks and notifiers lean on WSL. Pairs with [[hayden-new-device-goal]]. After lane hackathon.
-  - **A README paragraph against the gaps-by-id rule** (lane deny-rules' reviewer, 2026-11-05).
-    Private: sandbox-audit FINDINGS, PG8. For lane practices, in its next PR.
   - **Next lane when a slot frees (Hayden's pick):** the serve jail (it closes live private
     rows), shared lane locks or structured `Keep open`, all on the lane CLI files, free now
     that lane ports has merged.
