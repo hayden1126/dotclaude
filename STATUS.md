@@ -983,7 +983,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     Hayden the same day; #172 merged 2026-12-02 as 3d7850b, installed from main, lane kept
     open for the research gate):** mac-tests (on the Mac; not yet told main moved to 3d7850b,
     its session's bridge id 404'd and this session's Remote Control is off), the gh merge-ask lane (opens after mac-tests
-    merges, same file), merge-admin (#203 draft, parked) (`feat/merge-admin`),
+    merges, same file), merge-admin (#203 draft, parked; a second repo's main got rulesets on 2026-12-03 and needs it too, sapphire lead session 2d598c78; its first live `--admin` merge result comes to the lead as evidence) (`feat/merge-admin`),
     bash-overwrite (`feat/bash-overwrite`), two-machine (`feat/two-machine-lanes`, items 1-5,
     pick B with the security-lane exception, Mac-to-PC lead route, and the sync-main fix pick
     C; several PRs, Keep open), practices' research gate (#205 draft: a `## Research` section
