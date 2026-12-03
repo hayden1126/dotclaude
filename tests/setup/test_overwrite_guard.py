@@ -761,12 +761,18 @@ class BashGuard(Fixture):
         # Round 18: a link loop beside the match skips that entry alone, as glob does.
         guard.GLOB_MAX = 20000
         loops = os.path.join(self.proj, "loops")
-        os.makedirs(os.path.join(loops, "d"))
-        for i in range(50):
+        os.makedirs(loops)
+        for i in range(50):  # before d: a dir listed in creation order shows a loop first
             os.symlink(f"l{i}", os.path.join(loops, f"l{i}"))
+        os.makedirs(os.path.join(loops, "d"))
         self.write(os.path.join(loops, "d", "out.txt"), "z")
         command = "echo x > loops/$(a)/out.txt"
         self.assertEqual(rules(), ["bash-unresolved"])
+
+        class Raises:
+            def is_dir(self):
+                raise OSError(40, "Too many levels of symbolic links")
+        self.assertFalse(guard.is_dir(Raises()))
 
     def test_a_long_script_word_is_judged_fast(self):
         # A 50 KB `python3 -c` script as a command's last word once went to realpath() as a
