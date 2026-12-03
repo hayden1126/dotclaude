@@ -969,6 +969,18 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-03 ~05:05Z, the lead passed at 483k.** Merged and installed from main since
+    the last pass: #197, #201, #198, #199, #202, #172 (practices, kept open; its research-gate
+    PR #205 is draft and parked), #203 (merge-admin, closed). Live: bash-overwrite and
+    two-machine (#204 draft), both told main moved to 63b697b and touched their files (merge
+    now). Merge order: mac-tests (Mac), the gh merge-ask lane (opens after mac-tests merges),
+    bash-overwrite, two-machine, practices' research gate #205, demo-av; stop-check reopens
+    2026-12-06. mac-tests is unreachable from here: this session's Remote Control is off and
+    its old bridge id 404s; it hasn't heard main moved past f987007 (asked Hayden to run
+    `/remote-control` here). Lead's own: on or after 2026-12-03, rerun compact-check's
+    `compacts.py` (see the #199 backlog row). Slots: trial only, never the suites first; check
+    `lane ls` for another repo's timing run under machine quiet before each go; verify each
+    trial log yourself. Commit STATUS gated: `! grep ... && git commit`.
   - **2026-12-02:** #197 (gh-asks), #201 (plan-wait), #198 (wait-glyph) and #199
     (compact-check) merged, all four chains done (DA15 pre-check clean, `lane sync-main`,
     reinstalled from main, lanes closed). Mocks-picks has its merge turn (told 2026-12-02): it
