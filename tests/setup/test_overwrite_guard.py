@@ -660,11 +660,15 @@ class BashGuard(Fixture):
                 # mkdir that may not run
                 ('[ -n "$V" ] && SUB=v2; out="docs/$SUB/api.md"; echo x > "$out"', api),
                 ('cd "$TMPDIR/nope"; echo x > notes.md', notes),
-                ('[ -n "$X" ] && (mkdir -p build); cd build; echo x > notes.md', notes)):
+                ('[ -n "$X" ] && (mkdir -p build); cd build; echo x > notes.md', notes),
+                # round 14: a temp dir through a variable; a cd into a missing dir with ; after it
+                ('d="$TMPDIR/nope"; cd "$d"; echo x > notes.md', notes),
+                ("git clone u newdir && cd newdir; echo x > notes.md", notes)):
             with self.subTest(command=command):
                 self.assertIn(path, self.denied(command))
         for command in ('[ -n "$KEEP" ] && OUT=$TMPDIR/o.md; echo x > "${OUT:-notes.md}"',
-                        'OUT=notes; OUT+=.md; echo x > "$OUT"'):
+                        'OUT=notes; OUT+=.md; echo x > "$OUT"',
+                        'OUT=notes; export OUT+=.md; echo x > "$OUT"'):
             with self.subTest(command=command):
                 self.denied(command, "bash-unresolved")
         self.fire_env["HOME"] = self.proj  # an inherited value is the one before, not unset
@@ -679,9 +683,28 @@ class BashGuard(Fixture):
                         "cd web; mkdir a; mkdir a/b; cd a/b; echo x > index.html",
                         'cd web && mkdir -p p && echo "at $(date)" && cd p && echo x > index.html',
                         'mkdir -p "$TMPDIR/w" && cd "$TMPDIR/w" && echo x > notes.md',
-                        'd=$(mktemp -d); cd "$d"; echo x > notes.md'):
+                        'd=$(mktemp -d); cd "$d"; echo x > notes.md',
+                        'git worktree add "$TMPDIR/wt" HEAD && cd "$TMPDIR/wt" && echo x > notes.md',
+                        "git clone u newdir && cd newdir && echo x > notes.md",
+                        "cd web && mkdir -p dist && (cd dist && echo x > index.html)"):
             with self.subTest(command=command):
                 self.assertIsNone(self.run_bash(command))
+
+    def test_a_temp_dir_the_hook_cannot_check(self):
+        # The hook's own env has no TMPDIR (only the sandboxed shell's has): a cd into $TMPDIR
+        # may fail for all it can tell, so a write after `;` is judged where it started too.
+        self.write(os.path.join(self.proj, "notes.md"), "z")
+        guard = load_guard()
+        env = {k: v for k, v in os.environ.items() if k != "TMPDIR"}
+        env["OVERWRITE_GUARD_TEMP_ROOTS"] = self.scratch
+
+        def rules(command, env):
+            return [rule for _, rule, _ in guard.judge_bash(command, self.proj, env,
+                                                            lambda real, paths: False)]
+        self.assertEqual(rules('cd "$TMPDIR"; echo x > notes.md', env), ["bash-read-proof"])
+        self.assertEqual(rules('cd "$TMPDIR" && echo x > notes.md', env), [])
+        self.assertEqual(rules('cd "$TMPDIR"; echo x > notes.md',
+                               dict(env, TMPDIR=self.scratch)), [])
 
     def test_a_long_script_word_is_judged_fast(self):
         # A 50 KB `python3 -c` script as a command's last word once went to realpath() as a

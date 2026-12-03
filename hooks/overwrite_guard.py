@@ -44,28 +44,30 @@ rule: the new size can't be known.
   inside its own; where a `${...}` hides a marker, a stream's bodies are read after it, from its
   first cwd if no cd ran in it. A backtick or heredoc body starts at the event's cwd only when the
   command holds no cd, pushd or popd. `cd -` goes back to the cwd before (unknown at first, and
-  after a chdir, pushd, popd or dir-stack cd, whose outcome can't be seen). A cd is read as if it
-  succeeded only if its dir exists when the hook runs (`cd missing; echo x > f` is judged in both
-  dirs); CDPATH and zsh's AUTO_CD are not followed. A cd word that is no command's head (inside a
-  function or case arm) makes the cwd unknown. The cwd is a set of the dirs the shell may be in,
-  and a target is judged in each: a cd that may be skipped (after && or || in its list, in a
-  pipeline, in a branch of an if or case, in a loop) leaves both its dir and the one before
-  (Writes.stream says how), a background list's cd stays in its subshell, and setting OLDPWD
-  makes `cd -` unknown. A mkdir lets a later cd into its dir be followed only where it surely
-  ran first. A variable the command sets once holds that value from there on, joined with the
-  cwd where it is used, if the assignment surely ran (straight code, not after &&); else that
-  value or the one before it (its value in an enclosing stream, or the environment's, or unset),
-  each judged, through any variable set from it too. Where it may be unset it reads as "" inside
-  a word, and a target that is only that variable writes nothing. One set more than once, with
-  +=, or through export, local, read and the like with a value, is unknown, unless every value
-  is a temp path. $HOME, $PWD and `$_` resolve
-  too, a `for` variable over plain words is each of them, `${NAME}` and `${NAME:?word}` read as
-  $NAME (and `${TMPDIR:-word}` as $TMPDIR), any other default is an unknown part, and a relative
-  target in a temp cwd is temp whatever it holds. A path with an
-  unknown part (a variable this can't follow, a substitution, a glob) is judged by globbing it,
-  each unknown part a `*`: no existing, non-empty file matches, so nothing can be emptied, and
-  it passes. The lexer drops quotes, so a path that exists as written (`app/[id]/page.tsx`) is
-  that file, not a glob. A word over PATH_MAX or holding a newline is no path.
+  after a chdir, pushd, popd or dir-stack cd, whose outcome can't be seen). A cd may fail and
+  leave the shell where it was when its dir isn't there at hook time (no mkdir before it made
+  it) or is a temp dir the hook can't check (its own env has no TMPDIR; a mktemp dir is there):
+  `cd missing; echo x > f` is judged in both dirs, `cd missing && echo x > f` in the new one,
+  the old one joining after the list. CDPATH and zsh's AUTO_CD are not followed. A cd word that is
+  no command's head (inside a function or case arm) makes the cwd unknown. The cwd is a set of
+  the dirs the shell may be in, and a target is judged in each: a cd that may be skipped (after &&
+  or || in its list, in a pipeline, in a branch of an if or case, in a loop) leaves both its dir
+  and the one before (Writes.stream says how), a background list's cd stays in its subshell, and
+  setting OLDPWD makes `cd -` unknown. A mkdir lets a later cd into its dir be followed only where
+  it surely ran first. A variable the command sets once holds that value from there on, joined
+  with the cwd where it is used, if the assignment surely ran (straight code, not after &&); else
+  that value or the one before it (its value in an enclosing stream, or the environment's, or
+  unset), each judged, through any variable set from it too. Where it may be unset it reads as ""
+  inside a word, and a target that is only that variable writes nothing. One set more than once,
+  with +=, or through export, local, read and the like with a value, is unknown, unless every
+  value is a temp path. $HOME, $PWD and `$_` resolve too, a `for` variable over plain words is
+  each of them, `${NAME}` and `${NAME:?word}` read as $NAME (and `${TMPDIR:-word}` as $TMPDIR),
+  any other default is an unknown part, and a relative target in a temp cwd is temp whatever it
+  holds. A path with an unknown part (a variable this can't follow, a substitution, a glob) is
+  judged by globbing it, each unknown part a `*`: no existing, non-empty file matches, so nothing
+  can be emptied, and it passes. The lexer drops quotes, so a path that exists as written
+  (`app/[id]/page.tsx`) is that file, not a glob. A word over PATH_MAX or holding a newline is no
+  path.
   A target it can't work out (one whose glob matches a file, or whose dir itself is unknown) is
   denied once per command (rule bash-unresolved), and a command the lexer can't read is
   denied once when its raw text shows a truncating write or a tee (bash-unparsed): Hayden's pick,
@@ -312,8 +314,9 @@ HARMLESS = re.compile(r"[0-9&]*>>[|!&]?|[0-9]*[<>]&[0-9-]+(?![^\s;&|)])"
 
 
 class Maybe:
-    """A variable set once in a place that may not run (after && or ||, in a pipeline, branch,
-    loop or background list): it holds value, or what it held before (prior)."""
+    """A variable that holds value or prior: one set once in a place that may not run (after
+    && or ||, in a pipeline, branch, loop or background list), where prior is what it held
+    before, or one set from such a variable (a chain of each value it may get)."""
 
     def __init__(self, value, prior):
         self.value, self.prior = value, prior
@@ -503,10 +506,12 @@ class Writes:
                     if alt is not None:
                         cwd, prev = joined(cwd, alt), ANYWHERE
                     chain, alt, at_list = [], None, cwd
-                    self.chain_made = set()
+                    if before is not None:  # a body's first list goes on its parent's
+                        self.chain_made = set()
                 if (before in PIPE_OPS | BACKGROUND | {"||"} or end in PIPE_OPS | BACKGROUND
                         or any(w in COMPOUND for w in self.leading(words, command_words))):
                     straight = False  # the list's start joins: it may run in the background
+                    self.chain_made = set()  # after ||, the mkdir may have failed
                     cds = [h for h in heads[k:] if h[0] in CD_COMMANDS]
                     loops = any(w in LOOPS for p in pieces[k:] for w in p[0])
                     cwd = self.reach(joined(cwd, alt or NOWHERE, at_list), cds, vars_, loops)
@@ -545,9 +550,13 @@ class Writes:
             if name in CD_COMMANDS:
                 moved = True
                 if straight:  # once not, reach() already holds every dir it can go to
-                    new, new_prev = self.cd(name, args, cwd, prev, vars_)
+                    new, new_prev, stay = self.cd(name, args, cwd, prev, vars_)
                     if chain:  # after &&: sure for the rest of this list only
                         alt = joined(alt or NOWHERE, cwd)
+                    if end == "&&":  # the list goes on only if it worked; if not, the next
+                        alt = joined(alt or NOWHERE, stay) if stay else alt  # starts there
+                    else:
+                        new = joined(new, stay)
                     cwd, prev = new, new_prev
             elif name == "tee":
                 self.tee(args, cwd, vars_)
@@ -612,8 +621,8 @@ class Writes:
                     words = words[1:]
                 name, args = self.head(words)
                 # `export OUT` keeps OUT's value; `local OUT` (in a function) empties it
-                names = [(a.split("=")[0], 2, None) for a in args
-                         if NAME.fullmatch(a.split("=")[0])
+                names = [(re.split(r"\+?=", a)[0], 2, None) for a in args
+                         if NAME.fullmatch(re.split(r"\+?=", a)[0])
                          and ("=" in a or name in ("unset", "local", "read"))
                          ] if name in DECLARES | {"read"} else []
             for name, n, value in names:
@@ -649,29 +658,33 @@ class Writes:
         """(the cwds after a cd, pushd, popd or chdir that runs, and OLDPWD's). chdir is zsh's cd
         but no command in bash or sh (`bash -c 'chdir d'` stays put), pushd or popd on an empty
         stack fails, and zsh's `cd -2`, `cd +1` (a dir-stack entry) and `cd old new` (a
-        substitution in the cwd) go where this can't follow: unknown, OLDPWD too."""
+        substitution in the cwd) go where this can't follow: unknown, OLDPWD too. A third set
+        holds the dirs it may fail in and stay: where its dir isn't there when the hook runs
+        (and no mkdir made it), or is a temp dir this can't check (all but a mktemp one)."""
         if name != "cd":
-            return ANYWHERE, ANYWHERE
+            return ANYWHERE, ANYWHERE, NOWHERE
         dirs = [a for a in args if not a.startswith("-") or a == "-" or STACK_ENTRY.fullmatch(a)]
         dest = dirs[0] if dirs else "~"
         if STACK_ENTRY.fullmatch(dest) or len(dirs) > 1:
-            return ANYWHERE, ANYWHERE
+            return ANYWHERE, ANYWHERE, NOWHERE
         if dest == "-":
-            return prev, cwd
-        new = set()
+            return prev, cwd, NOWHERE
+        new, stay = set(), set()
         for word, values in self.variants(dest, vars_):
             if values is None:
-                return ANYWHERE, ANYWHERE
+                return ANYWHERE, ANYWHERE, NOWHERE
             for c in cwd:  # a cd into a dir that isn't there fails, and the shell stays put
                 if word is None:  # `cd "$D"` with D unset: `cd ""` stays, `cd $D` goes home
-                    new |= {c, self.resolve("~", c, {}, new_ok=False)}
+                    new.add(self.resolve("~", c, {}, new_ok=False))
+                    stay.add(c)
                     continue
                 r = self.resolve(word, c, values, new_ok=False)
                 new.add(r)
                 real = self.resolve(word, c, values, new_ok=False, concrete=True)
-                if real and not os.path.isdir(real) and real not in self.made | self.chain_made:
-                    new.add(c)
-        return joined(frozenset(new)), cwd
+                if (r == TEMP and real is UNKNOWN) or (real and not os.path.isdir(real)
+                                                       and real not in self.made | self.chain_made):
+                    stay.add(c)
+        return joined(frozenset(new)), cwd, frozenset(stay)
 
     def head(self, words):
         """(command name, its args), through wrappers and their options."""
@@ -723,10 +736,11 @@ class Writes:
 
     def value(self, name, value, cwds, vars_):
         """What a variable set to value holds: a path (with WILD for each unknown part past its
-        start, `log=out/run-$(date +%s).log`), TEMP or UNKNOWN. A relative value stays relative:
-        the shell joins it with the cwd where it is used, not where it was set."""
-        if value.startswith("$(…)") and re.search(
-                r"(^|[\s;&|])" + re.escape(name) + r"=[\"']?\$\(\s*mktemp\b", self.raw):
+        start, `log=out/run-$(date +%s).log`), TEMP or UNKNOWN; a Maybe of several when its
+        variables have several values (variants()), UNSET among them where it is only one. A
+        relative value stays relative: the shell joins it with the cwd where it is used, not
+        where it was set."""
+        if value.startswith("$(…)") and self.mktemp(name):
             return TEMP  # only an assignment from a substitution, for a name mktemp sets
         if not value or value == "$(…)":
             return UNKNOWN
@@ -743,6 +757,11 @@ class Writes:
         while found:  # several: a Maybe of each
             v = Maybe(found.pop(), v)
         return v
+
+    def mktemp(self, name):
+        """Whether the command sets name from $(mktemp ...)."""
+        return bool(re.search(r"(^|[\s;&|])" + re.escape(name) + r"=[\"']?\$\(\s*mktemp\b",
+                              self.raw))
 
     def variants(self, word, vars_):
         """[(word, vars)] for each value its variables may hold: each `for` variable's words put
@@ -802,17 +821,22 @@ class Writes:
         substitution, a glob) after its start is judged by unseen(), each unknown part a `*`;
         one that starts with an unknown part, or any without new_ok, is UNKNOWN. With pattern
         (a variable's value), such a path comes back as it is, WILD and all. With concrete (to
-        check a dir on disk), a temp path comes back as a path where it can: $TMPDIR as its
-        value; a mktemp variable or a temp cwd stays TEMP (mktemp made it)."""
+        check a dir on disk), a temp path comes back as a path where it can ($TMPDIR as its
+        value, when the hook's env has one); a mktemp variable or a temp cwd stays TEMP (it is
+        there), and any other temp variable is UNKNOWN."""
         if len(word) > PATH_MAX or "\n" in word:
             return UNKNOWN  # no path: a script or text passed as a word
         m = VAR.match(word)
         if m and (m.group(1) in TEMP_VARS or (m.group(1) in vars_ and vars_[m.group(1)] == TEMP)
                   or (m.group(1) == "PWD" and cwd == TEMP)):
+            if not concrete:
+                return TEMP
             v = vars_.get(m.group(1))
             v = v if isinstance(v, str) and v.startswith("/") else self.env.get(m.group(1))
-            if not (concrete and m.group(1) in TEMP_VARS and v):
-                return TEMP
+            if not (m.group(1) in TEMP_VARS and v):
+                # mktemp made its dir; any other temp value (or TMPDIR, unset in the hook's own
+                # env) can't be checked on disk
+                return TEMP if self.mktemp(m.group(1)) else UNKNOWN
             word = v + word[m.end():]
         if cwd == TEMP and not pattern and not word.startswith(("$", "~", "/")):
             return TEMP
