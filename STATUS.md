@@ -975,7 +975,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     two-machine (#204 draft), both told main moved to 63b697b and touched their files (merge
     now). Merge order: mac-tests (Mac), the gh merge-ask lane (opens after mac-tests merges),
     bash-overwrite, two-machine, practices' research gate #205, demo-av; stop-check reopens
-    2026-12-06. mac-tests is unreachable from here: this session's Remote Control is off and
+    2026-12-06. mac-tests is unreachable from the lead: lead session c4bc6489's Remote Control is off and
     its old bridge id 404s; it hasn't heard main moved past f987007 (asked Hayden to run
     `/remote-control` here). Lead's own: on or after 2026-12-03, rerun compact-check's
     `compacts.py` (see the #199 backlog row). Slots: trial only, never the suites first; check
@@ -994,7 +994,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     **Merge order (Hayden's pick 2026-12-02, lanes opened that day; practices moved first by
     Hayden the same day; #172 merged 2026-12-02 as 3d7850b, installed from main, lane kept
     open for the research gate):** mac-tests (on the Mac; not yet told main moved to 3d7850b,
-    its session's bridge id 404'd and this session's Remote Control is off), the gh merge-ask lane (opens after mac-tests
+    its session's bridge id 404'd and lead session c4bc6489's Remote Control is off), the gh merge-ask lane (opens after mac-tests
     merges, same file), merge-admin (#203 draft, parked; a second repo's main got rulesets on 2026-12-03 and needs it too, sapphire lead session 2d598c78; its first live `--admin` merge result comes to the lead as evidence); Hayden moved it next, 2026-12-02, so the order is now merge-admin, mac-tests, the gh merge-ask lane (`feat/merge-admin`),
     bash-overwrite (`feat/bash-overwrite`), two-machine (`feat/two-machine-lanes`, items 1-5,
     pick B with the security-lane exception, Mac-to-PC lead route, and the sync-main fix pick
