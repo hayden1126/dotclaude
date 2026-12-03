@@ -911,12 +911,21 @@ class Writes:
                                 return UNKNOWN
                             if (fnmatch.fnmatchcase(e.name, part)
                                     and (part.startswith(".") or not e.name.startswith("."))
-                                    and (k == len(parts) - 1 or e.is_dir())):
+                                    and (k == len(parts) - 1 or is_dir(e))):
                                 more.append(os.path.join(d, e.name))
-                except OSError:
+                except OSError:  # the dir itself can't be read
                     continue
             found = more
         return UNKNOWN if any(file_size(m) for m in found) else NEW
+
+def is_dir(entry):
+    """Whether a scandir entry is a dir, following links; False when that can't be told (a link
+    loop, a target it can't search), as glob skips that entry alone."""
+    try:
+        return entry.is_dir()
+    except OSError:
+        return False
+
 
 def joined(*sets):
     """The union of sets of possible cwds, or ANYWHERE past CWD_MAX of them."""
