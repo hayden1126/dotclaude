@@ -986,7 +986,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     merges, same file), merge-admin (#203 draft, parked) (`feat/merge-admin`),
     bash-overwrite (`feat/bash-overwrite`), two-machine (`feat/two-machine-lanes`, items 1-5,
     pick B with the security-lane exception, Mac-to-PC lead route, and the sync-main fix pick
-    C; several PRs, Keep open), then demo-av. stop-check reopens 2026-12-06. All four PC lanes
+    C; several PRs, Keep open), practices' research gate (#205 draft: a `## Research` section
+    in every plan, a PreToolUse(ExitPlanMode) check; trial green at 3c37b7e), then demo-av. stop-check reopens 2026-12-06. All four PC lanes
     opened in plan mode, so Hayden approves each plan in its window; briefs in their records.
   - **Heavy runs:** all three repos share the machine locks since 22:39Z 2026-12-01. dotclaude
     heavies still go one at a time on the lead's "slot: go", and the lead checks `lane ls` for
