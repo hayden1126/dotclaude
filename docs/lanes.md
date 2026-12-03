@@ -422,7 +422,8 @@ new defects come from, so Hayden picked two pins (2026-11-04):
 - **The merge runs `gh pr merge <n> --merge --match-head-commit <sha>`** with the full commit Hayden
   approved, so GitHub refuses a head that moved. A refusal means a new ask. `--merge` is there
   because gh refuses to pick a method without a terminal. It can't cover a merge clicked on GitHub,
-  and the ask rule on `gh pr merge` stays.
+  and the ask rule on `gh pr merge` stays. A read of the required checks comes first, and
+  `--admin` only after one refusal ("Merging past a bypassed rule" below).
 
 A planned review that can't run keeps the gate closed (`docs/delegation.md`, "The review gate").
 
@@ -434,6 +435,109 @@ step 1 reports the merge as unproven, since a lane's `merged #N` can be wrong, a
 refusal tells no lane to merge until Hayden rules: the shared git dir is the thing in doubt. A merged
 `Keep open:` lane passes itself once the reinstall releases its install hold ("Using the merge
 wait"), so a chain stopped before the reinstall holds that pass without a message.
+
+## Merging past a bypassed rule (lane merge-admin, 2026-12-02)
+
+**The incident.** On 2026-11-19 a lane in another repo ran the merge step,
+`gh pr merge <n> --merge --match-head-commit <sha>`, and gh refused: "the base branch policy
+prohibits the merge". The same command with `--admin` merged, using Hayden's bypass of a
+code-owner review rule there. The skill had no next step for the refusal, and nothing stopped
+`--admin` from also passing a red check. Hayden's rule: never `--admin` past a red check.
+
+**The probe** (2026-12-02, a throwaway private repo; the full log is in the lane's archived
+`.lane/artifacts/admin-probe.txt`). Two rulesets on `main`, one with Hayden's admin role as an
+"always" bypass actor, one with no bypass actor, then classic branch protection with admins not
+enforced:
+
+| Case | Setup | Result |
+|---|---|---|
+| A | red required check, in the ruleset nobody bypasses | plain merge and `--admin` both refused |
+| B | a required check that never reported, same ruleset | `--admin` refused ("is expected") |
+| C1 | red required check, in the ruleset Hayden bypasses | `--admin` merged |
+| C2 | a required check that never reported, plus a missing review, in that ruleset | a plain merge merged |
+| D | red required check, in that ruleset | plain merge refused with the incident's text |
+| F | classic protection, admins not enforced, a required check that never reported | plain merge refused with the incident's text; `--admin` merged |
+
+So GitHub holds a check only where Hayden's login can't bypass it. Where it can, `--admin` passes
+red and never-run checks, and a plain merge passes a never-run one. `gh pr checks <n> --required`
+can't see a check that never ran: it showed green in C2 and printed "no required checks reported"
+(exit 1) in F. One `gh api graphql` query lists every required check, from rulesets
+(`baseRef.rules`) and classic protection (`baseRef.branchProtectionRule`) alike, and the lanes skill
+pairs it with the results of the approved commit itself (`object(oid:)`; review round 2: the PR's
+newest commit by date need not be its head). Without admin rights the classic list reads empty: on
+cli/cli (read access, 2026-12-02) `branchProtectionRule` was null while three reported checks
+carried GitHub's `isRequired` mark, so the read counts those too. A check that never ran behind a
+classic list the login can't read stays unseen; GitHub holds it there, since only an admin skips a
+classic required check (GitHub's model, not probed). The read also says when the commit has over
+100 results, which it doesn't see (`complete`). Untested: Actions check runs (a running one reads
+`PENDING`), a merge queue (its rule needs an org-owned repo) and org-level rulesets. `queue` reads
+rulesets only: a classic protection merge queue reads `false` (the GraphQL fields that would show it
+are named with "Merge", which could meet the ask rule below). There a plain merge joins the queue
+rather than refusing, so the `--admin` retry is rarely reached.
+
+**The rule** (Hayden's picks, 2026-12-02):
+- Every merge, plain or `--admin`, the lead's included, first runs that read, and goes ahead only
+  when the head is the approved commit and every result of every required check is `SUCCESS`,
+  `NEUTRAL` or `SKIPPED`. The read keeps every result a name reports (a check run on push and on
+  pull_request, a re-run), so a red one can't hide behind a green one of the same name ("Every merge":
+  C2 showed a plain merge can pass a never-run check, so a gate only before `--admin` leaves that
+  open). The read is a copy-paste command in the skill, not a script: `gh api graphql` with `-f`
+  only runs under an allow rule with no prompt, where a script would need the sandbox off and a
+  prompt each run. Its text must not hold the word "merge" in any case: the ask rule
+  `Bash(gh api *merge*)` would catch it on every merge (a first draft's `merge_queue` key did, and
+  the test caught it), so the queue check matches the rule type on `QUEUE`. A repo or owner name
+  holding "merge" still makes the read ask: accepted, since the ask only costs a click.
+- `--admin` comes only as a retry after the refusal "the base branch policy prohibits the merge",
+  with a fresh read, as a new merge ask naming it ("Retry after refusal"). No repo has to declare
+  anything, and the second ask costs one click on a merge that asks anyway.
+- Never `--admin` with a merge queue: gh's help says it skips the queue.
+- `--admin` skips every rule the login bypasses, not only the review that made the plain merge
+  refuse (review round 3). The read prints the base's ruleset rule types and the classic gates
+  beyond checks and reviews (`rules`), and `--admin` goes ahead only when each is a review rule,
+  `REQUIRED_STATUS_CHECKS` (which the read just showed green) or one no PR merge meets (`CREATION`,
+  `DELETION`, `NON_FAST_FORWARD`). Code scanning, deployments, workflows, signatures and the rest go
+  to Hayden by name. The type names come from GitHub's `RepositoryRuleType` enum (read 2026-12-02).
+  `--admin` also needs the approved commit to hold the base's tip (`git merge-base --is-ancestor`),
+  since it would skip a rule that the branch be up to date too.
+- Every merge ask names those other gates in plain words, saying the lane can't see their state
+  (Hayden's pick "Name them in the ask", review round 4): under an "always" bypass a plain merge
+  passed a missing review and a never-run check (C2), so it likely passes them too (unprobed).
+  Hayden's merge yes then covers them knowingly, with no extra stop.
+- A lead-run merge takes `<sha>` from the PR's head when the lead asks, not from the ready
+  report, whose reviewed commit a carry or a merge of main may have passed; the ask names that
+  reviewed commit and `git diff --stat` since it, so Hayden sees any change no review saw.
+- The read and the tip check run again after Hayden's yes, just before the merge command, and a
+  change means a new ask (review round 5): an ask can wait hours while other lanes merge or a
+  re-run turns a check red, and `--admin` would pass either. A branch behind its base is named in
+  the ask too, since a bypassed up-to-date rule would let even a plain merge through.
+- Known limit: hooks/gh_publish_check.py matches each `-f` value against Hayden's private gh
+  denylists, and the read names the repo inside its query, so a repo whose own name is listed has
+  its read refused. It fails closed; that merge goes to Hayden.
+- Untested, accepted: a required check pinned to one app is matched by name, so another app's
+  green check of the same name counts (needs a probe with an app-pinned check).
+- `tests/lanes/test_merge_docs.py` ties the skill's wording to these rules, and
+  `tests/delegation/test_settings.py` checks the read runs by rule and `--admin` merges still ask.
+
+## A repo's merge skill and relayed answers (lane merge-admin, 2026-12-02)
+
+Another repo's lead (2026-11-24) asked for generic merge-train steps: lead-run merges, a GO per run,
+batch deploys. Hayden picked "Pointer + relay check" over those six steps:
+
+- **The pointer.** A repo names its own merge and deploy skill on a line of its CLAUDE.md
+  (`Merge and deploy: the <name> skill.`; Hayden's pick over a lanes config setting, since every
+  session in the repo loads CLAUDE.md). The merging lane reads it before the merge, and the lead
+  before a merge turn and the post-merge chain. The repo's specifics stay in that skill. Never one
+  named `ship`: Claude Code's built-in /ship pushes without an ask, and a repo skill of that name
+  would hide one or the other.
+- **The relay check.** That repo's lead had acted on a lane's "Hayden said X". Now the lead finds
+  his words in the lane's transcript first. Hayden picked a recipe in the skill over a `lane said`
+  command: it fires only on a relayed claim. The recipe keeps typed prompts (a prompt typed while
+  the session works is a `queued_command` attachment, not a user record), question-dialog answers
+  with his notes, plan approvals (not an agent's, `isAgent`) and tool refusals with his note, whole
+  (review round 2: a cut at 400 characters dropped a dialog's second answer), and drops `isMeta`
+  records (skill bodies, other sessions' messages). `lane open`'s first prompt and what a /pass
+  sends (`/compact ...`, "Read your lane record ..., then continue with the approved next step.")
+  read as typed: the skill says they aren't his.
 
 ## One lead per main checkout (lane two-sessions, 2026-10-14)
 
