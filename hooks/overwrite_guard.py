@@ -489,6 +489,7 @@ class Writes:
                > (h[0] in CD_COMMANDS) for p, h in zip(pieces, heads)):
             cwd = ANYWHERE
         b, before, chain, alt, straight, at_list = 0, None, [], None, True, cwd
+        made_at_start = set(self.made)
         # A variable this stream sets more than once is unknown throughout (unless every value
         # is temp): which assignment ran last can't be told without following every branch.
         # One set once holds that value from there on when it surely ran (straight code, not
@@ -517,6 +518,7 @@ class Writes:
                     cwd = self.reach(joined(cwd, alt or NOWHERE, at_list), cds, vars_, loops)
                     prev = ANYWHERE
             before = end
+            negated = "!" in self.leading(words, command_words)  # `! cd x && ...`
             for body in (bodies or [])[b:b + n]:
                 seen.add(id(body))
                 self.stream(body, cwd, dict(vars_), depth, children.get(id(body)), children, seen)
@@ -553,10 +555,10 @@ class Writes:
                     new, new_prev, stay = self.cd(name, args, cwd, prev, vars_)
                     if chain:  # after &&: sure for the rest of this list only
                         alt = joined(alt or NOWHERE, cwd)
-                    if end == "&&":  # the list goes on only if it worked; if not, the next
-                        alt = joined(alt or NOWHERE, stay) if stay else alt  # starts there
-                    else:
-                        new = joined(new, stay)
+                    if end == "&&" and not negated:  # the list goes on only if it worked;
+                        alt = joined(alt or NOWHERE, stay) if stay else alt  # if not, the next
+                    elif stay:  # starts there. A failed cd leaves OLDPWD (`cd -`) as it was.
+                        new, new_prev = joined(new, stay), joined(new_prev, prev)
                     cwd, prev = new, new_prev
             elif name == "tee":
                 self.tee(args, cwd, vars_)
@@ -577,7 +579,8 @@ class Writes:
                     self.read(script, cwd, dict(vars_), depth + 1)
             if words and "$_" in self.raw:  # the last word before (`mkdir -p d && cd $_`)
                 vars_["_"] = self.value("_", words[-1], cwd, vars_)
-        for body in unpaired:
+        self.made, self.chain_made = made_at_start, set()  # unpaired bodies: where they sit is
+        for body in unpaired:                               # unknown, so no mkdir counts
             seen.add(id(body))
             self.stream(body, ANYWHERE if moved else start, dict(vars_), depth,
                         children.get(id(body)), children, seen)
@@ -675,8 +678,7 @@ class Writes:
                 return ANYWHERE, ANYWHERE, NOWHERE
             for c in cwd:  # a cd into a dir that isn't there fails, and the shell stays put
                 if word is None:  # `cd "$D"` with D unset: `cd ""` stays, `cd $D` goes home
-                    new.add(self.resolve("~", c, {}, new_ok=False))
-                    stay.add(c)
+                    new |= {c, self.resolve("~", c, {}, new_ok=False)}  # both succeed
                     continue
                 r = self.resolve(word, c, values, new_ok=False)
                 new.add(r)

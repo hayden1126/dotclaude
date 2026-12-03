@@ -328,8 +328,11 @@ class BashGuard(Fixture):
         return json.loads(p.stdout)["hookSpecificOutput"] if p.stdout.strip() else None
 
     def denied(self, command, rule="bash-read-proof", **kw):
+        before = len(self.log())
         out = self.run_bash(command, **kw)
-        self.assertDenied(out, rule)
+        self.assertIsNotNone(out, "expected a deny")
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn(f"deny {rule}", self.log()[before:])  # this call's lines, not earlier ones
         return out["permissionDecisionReason"]
 
     def resent(self, command, reason, tid="toolu_7"):
@@ -475,7 +478,8 @@ class BashGuard(Fixture):
         self.denied("cat > 'app/[slug]/page.tsx' <<'EOF'\nx\nEOF")
         self.assertIsNone(self.run_bash("echo x > app/[slug]/layout.tsx"))
         self.assertIsNone(self.run_bash("echo x > ${TMPDIR:-/tmp}/out.txt"))
-        self.denied("out=memory; echo x > ${out:-x}/karaoke-personal-product.md")
+        # a default other than TMPDIR's may name its word: an unknown part (round 12)
+        self.denied("out=memory; echo x > ${out:-x}/karaoke-personal-product.md", "bash-unresolved")
         self.assertIsNone(self.run_bash(
             "H=$(git rev-parse HEAD); D=memory/final-$H; mkdir -p $D; echo x > $D/test.log"))
         self.denied("echo x > memory/$(pick)/../karaoke-personal-product.md")  # `x/..` folds away
@@ -607,13 +611,14 @@ class BashGuard(Fixture):
         self.assertIn(sub, self.denied("LOG=notes.md; cd sub && make > $LOG"))
         os.remove(sub)
         # round 10: a variable temp on some paths only, a mktemp name set otherwise too, a
-        # variable set after && in a list with ||; a dir made by mkdir in the command.
+        # variable set after && in a list with ||; a dir made by mkdir in the command. Each is
+        # set twice: unknown (round 11).
         for command in ('[ -z "$KEEP" ] && OUT=notes.md || OUT=$TMPDIR/r.md; echo x > "$OUT"',
                         'OUT=notes.md; if [ -n "$DRY" ]; then OUT=$TMPDIR/r.md; fi; echo x > "$OUT"',
                         'OUT=notes.md; [ -z "$KEEP" ] && OUT=$(mktemp); echo x > "$OUT"',
                         "X=notes.md; [ -f cfg ] && X=other.md || true; echo x > $X"):
             with self.subTest(command=command):
-                self.denied(command)
+                self.denied(command, "bash-unresolved")
         self.assertIsNone(self.run_bash("mkdir -p web && cd web && echo '{}' > notes.md"))
         # round 11: an assignment in a then/else/do body, a $TMPDIR value after a pipe, a mkdir
         # that may fail or not run, a for variable assigned again in a body.
@@ -663,7 +668,13 @@ class BashGuard(Fixture):
                 ('[ -n "$X" ] && (mkdir -p build); cd build; echo x > notes.md', notes),
                 # round 14: a temp dir through a variable; a cd into a missing dir with ; after it
                 ('d="$TMPDIR/nope"; cd "$d"; echo x > notes.md', notes),
-                ("git clone u newdir && cd newdir; echo x > notes.md", notes)):
+                ("git clone u newdir && cd newdir; echo x > notes.md", notes),
+                # round 15: `cd ""` succeeds where it is; `!` turns a failed cd into success; an
+                # unpaired body (in ${...}) may run before the mkdir
+                ('[ -n "$DOCS" ] && D=docs; cd "$D" && echo x > notes.md', notes),
+                ("! cd build && echo x > notes.md", notes),
+                ('echo "${V:-$(cd build; echo x > notes.md)}"; [ -n "$X" ] && mkdir -p build',
+                 notes)):
             with self.subTest(command=command):
                 self.assertIn(path, self.denied(command))
         for command in ('[ -n "$KEEP" ] && OUT=$TMPDIR/o.md; echo x > "${OUT:-notes.md}"',
@@ -705,6 +716,8 @@ class BashGuard(Fixture):
         self.assertEqual(rules('cd "$TMPDIR" && echo x > notes.md', env), [])
         self.assertEqual(rules('cd "$TMPDIR"; echo x > notes.md',
                                dict(env, TMPDIR=self.scratch)), [])
+        # A failed cd leaves OLDPWD as it was, so `cd -` may go where the session's points.
+        self.assertEqual(rules("cd missing; cd -; echo x > notes.md", env), ["bash-unresolved"])
 
     def test_a_long_script_word_is_judged_fast(self):
         # A 50 KB `python3 -c` script as a command's last word once went to realpath() as a
