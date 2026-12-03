@@ -261,9 +261,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     fixed in #181 (2026-11-17; the kept-open pass gets its first live run at the next Keep open merge). Evidence for the guards, capella-studio session af16c38c's audit:
     `long-runs` triggered in 12 sessions and loaded in 5, `coding-practices` 9 and 2, while
     step-bound `release` loaded 8 of 9 (regex triggers, a rough count).
-  - **Shipped in #199 (2026-12-02); one check left:** on or after 2026-12-03, the lead reruns
-    `~/scratch/compact-check/compacts.py` and expects no new idle compacts since the install
-    (2026-12-02 ~07:00Z); the result rides in the next PR, never STATUS-only.
+  - **Shipped in #199 (2026-12-02), checked 2026-12-03 ~05:15Z:** the lead reran
+    `~/scratch/compact-check/compacts.py` (333 rows, 187 sessions): 19 idle compacts on
+    2026-12-01 and 9 on 2026-12-02 up to 04:18Z, none since the install (2026-12-02 ~07:00Z),
+    and the two window compacts that day hit 566k and 570k. This rides in the next lane PR via
+    the lead's notes.
     **Auto-compact analysis: lane compact-check, opened 2026-12-01** when gh-asks parked (draft
     #197, waiting its merge turn after macos-port). **Answered the same day:** 297 of 322 auto
     compacts since 2026-10-14 were Claude Code's idle compaction (about 55 idle minutes, 2.1.299
@@ -977,8 +979,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     bash-overwrite, two-machine, practices' research gate #205, demo-av; stop-check reopens
     2026-12-06. mac-tests is unreachable from the lead: lead session c4bc6489's Remote Control is off and
     its old bridge id 404s; it hasn't heard main moved past f987007 (asked Hayden to run
-    `/remote-control` here). Lead's own: on or after 2026-12-03, rerun compact-check's
-    `compacts.py` (see the #199 backlog row). Slots: trial only, never the suites first; check
+    `/remote-control` here). compact-check's rerun passed 2026-12-03 (the #199 backlog row).
+    Slots: trial only, never the suites first; check
     `lane ls` for another repo's timing run under machine quiet before each go; verify each
     trial log yourself. Commit STATUS gated: `! grep ... && git commit`.
   - **2026-12-02:** #197 (gh-asks), #201 (plan-wait), #198 (wait-glyph) and #199
