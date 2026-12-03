@@ -55,9 +55,10 @@ rule: the new size can't be known.
   ran first. A variable the command sets once holds that value from there on, joined with the
   cwd where it is used, if the assignment surely ran (straight code, not after &&); else that
   value or the one before it (its value in an enclosing stream, or the environment's, or unset),
-  each judged. An unset variable reads as "" inside a word, and a target that is only an unset
-  variable writes nothing. One set more than once, or through export, local, read and the like
-  with a value, is unknown, unless every value is a temp path. $HOME, $PWD and `$_` resolve
+  each judged, through any variable set from it too. Where it may be unset it reads as "" inside
+  a word, and a target that is only that variable writes nothing. One set more than once, with
+  +=, or through export, local, read and the like with a value, is unknown, unless every value
+  is a temp path. $HOME, $PWD and `$_` resolve
   too, a `for` variable over plain words is each of them, `${NAME}` and `${NAME:?word}` read as
   $NAME (and `${TMPDIR:-word}` as $TMPDIR), any other default is an unknown part, and a relative
   target in a temp cwd is temp whatever it holds. A path with an
@@ -269,7 +270,7 @@ TEMP_ROOTS_ENV = "OVERWRITE_GUARD_TEMP_ROOTS"  # tests only: replaces TEMP_ROOTS
 TEMP_VARS = {"TMPDIR"}
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 VAR = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
-SET = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.S)
+SET = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)", re.S)  # `+=` appends: never followed
 WRAPPERS = {"sudo", "doas", "env", "command", "builtin", "nohup", "time", "stdbuf", "nice",
             "ionice", "timeout", "exec", "noglob", "chronic"}
 SHELLS = {"bash", "sh", "zsh"}
@@ -318,8 +319,8 @@ class Maybe:
         self.value, self.prior = value, prior
 
     def alternatives(self):
-        prior = self.prior.alternatives() if isinstance(self.prior, Maybe) else [self.prior]
-        return [self.value] + prior
+        return [a for v in (self.value, self.prior)
+                for a in (v.alternatives() if isinstance(v, Maybe) else [v])]
 
 
 def load_lexer():
@@ -430,7 +431,17 @@ class Writes:
             if id(sub) not in seen:
                 self.stream(sub, ANYWHERE if moved else cwd, dict(vars_), depth)
 
-    def stream(self, tokens, cwd, vars_, depth, bodies=None, children=None, seen=None):
+    def stream(self, *args):
+        """_stream with its own copy of the dirs mkdir made: a body (a subshell, $(...)) may
+        not run, and its list starts no new one in the stream around it."""
+        outer = self.made, self.chain_made
+        self.made, self.chain_made = set(self.made), set(self.chain_made)
+        try:
+            self._stream(*args)
+        finally:
+            self.made, self.chain_made = outer
+
+    def _stream(self, tokens, cwd, vars_, depth, bodies=None, children=None, seen=None):
         """Walk one token stream piece by piece. cwd is a frozenset of the dirs the shell may be
         in (each a path, TEMP or UNKNOWN), and a target is judged in each. With bodies, the b-th
         `(…)` marker's body is read before its piece runs, from the cwd then, and its own bodies
@@ -544,7 +555,7 @@ class Writes:
                 parents = any(a == "--parents" or (a.startswith("-") and not a.startswith("--")
                                                    and "p" in a) for a in args)
                 made = {r for a in args if not a.startswith("-") for c in cwd
-                        if (r := self.resolve(a, c, vars_, new_ok=False))
+                        if (r := self.resolve(a, c, vars_, new_ok=False, concrete=True))
                         and (parents or os.path.isdir(os.path.dirname(r))
                              or os.path.dirname(r) in self.made | self.chain_made)}
                 # After &&, only a cd later in the same list surely follows it.
@@ -592,8 +603,8 @@ class Writes:
                 k += 1
             words = words[k:]
             if words and all(SET.fullmatch(w) for w in words):
-                names = [(SET.fullmatch(w).group(1), 1, SET.fullmatch(w).group(2))
-                         for w in words]
+                names = [(m.group(1), 2 if w.startswith(m.group(1) + "+=") else 1, m.group(2))
+                         for w in words if (m := SET.fullmatch(w))]
             elif len(words) > 1 and words[0] == "for":
                 names = [(words[1], 1, None)]
             else:
@@ -649,13 +660,16 @@ class Writes:
             return prev, cwd
         new = set()
         for word, values in self.variants(dest, vars_):
+            if values is None:
+                return ANYWHERE, ANYWHERE
             for c in cwd:  # a cd into a dir that isn't there fails, and the shell stays put
                 if word is None:  # `cd "$D"` with D unset: `cd ""` stays, `cd $D` goes home
                     new |= {c, self.resolve("~", c, {}, new_ok=False)}
                     continue
                 r = self.resolve(word, c, values, new_ok=False)
                 new.add(r)
-                if r and not os.path.isdir(r) and r not in self.made | self.chain_made:
+                real = self.resolve(word, c, values, new_ok=False, concrete=True)
+                if real and not os.path.isdir(real) and real not in self.made | self.chain_made:
                     new.add(c)
         return joined(frozenset(new)), cwd
 
@@ -716,8 +730,19 @@ class Writes:
             return TEMP  # only an assignment from a substitution, for a name mktemp sets
         if not value or value == "$(…)":
             return UNKNOWN
-        found = {self.resolve(value, c, vars_, new_ok=False, pattern=True) for c in cwds}
-        return found.pop() if len(found) == 1 else UNKNOWN
+        found = []  # one per variant of its variables (variants()) and per cwd
+        for word, values in self.variants(value, vars_):
+            if values is None:
+                return UNKNOWN
+            found += [UNSET] if word is None else [
+                self.resolve(word, c, values, new_ok=False, pattern=True) for c in cwds]
+        found = list(dict.fromkeys(found))
+        if UNKNOWN in found or not found:
+            return UNKNOWN
+        v = found.pop()
+        while found:  # several: a Maybe of each
+            v = Maybe(found.pop(), v)
+        return v
 
     def variants(self, word, vars_):
         """[(word, vars)] for each value its variables may hold: each `for` variable's words put
@@ -770,19 +795,25 @@ class Writes:
             return self.value(name, self.env[name], cwds, {})
         return UNSET
 
-    def resolve(self, word, cwd, vars_, new_ok=True, pattern=False):
+    def resolve(self, word, cwd, vars_, new_ok=True, pattern=False, concrete=False):
         """The absolute path a target word names, TEMP, NEW or UNKNOWN. cwd may be TEMP or
         UNKNOWN too, after a cd this can't follow into a path. A relative word is TEMP in a temp
         cwd whatever its variables hold. A word with an unknown part (a variable, a
         substitution, a glob) after its start is judged by unseen(), each unknown part a `*`;
         one that starts with an unknown part, or any without new_ok, is UNKNOWN. With pattern
-        (a variable's value), such a path comes back as it is, WILD and all."""
+        (a variable's value), such a path comes back as it is, WILD and all. With concrete (to
+        check a dir on disk), a temp path comes back as a path where it can: $TMPDIR as its
+        value; a mktemp variable or a temp cwd stays TEMP (mktemp made it)."""
         if len(word) > PATH_MAX or "\n" in word:
             return UNKNOWN  # no path: a script or text passed as a word
         m = VAR.match(word)
         if m and (m.group(1) in TEMP_VARS or (m.group(1) in vars_ and vars_[m.group(1)] == TEMP)
                   or (m.group(1) == "PWD" and cwd == TEMP)):
-            return TEMP
+            v = vars_.get(m.group(1))
+            v = v if isinstance(v, str) and v.startswith("/") else self.env.get(m.group(1))
+            if not (concrete and m.group(1) in TEMP_VARS and v):
+                return TEMP
+            word = v + word[m.end():]
         if cwd == TEMP and not pattern and not word.startswith(("$", "~", "/")):
             return TEMP
 
@@ -818,7 +849,7 @@ class Writes:
         path = os.path.normpath(word)
         if WILD in path or re.search(r"[*?\[]", path):
             return path if pattern else self.unseen(path) if new_ok else UNKNOWN
-        return TEMP if temp_path(path, self.env) else path
+        return TEMP if temp_path(path, self.env) and not concrete else path
 
     def unseen(self, path):
         """For a path with unknown parts (WILD) or glob characters: the path itself when it

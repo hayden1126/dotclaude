@@ -655,11 +655,18 @@ class BashGuard(Fixture):
                 ('[ -n "$V" ] && SUB=v2; echo x > "docs/$SUB/api.md"', api),
                 ('OUT=notes.md; ( [ -n "$K" ] && OUT=$TMPDIR/o.md; echo x > "$OUT" )', notes),
                 ('foo=notes.md; for f in a b; do echo x > "$foo"; done', notes),
-                ("cd web; false && mkdir public; cd public; echo x > index.html", index)):
+                ("cd web; false && mkdir public; cd public; echo x > index.html", index),
+                # round 13: through a second variable; a temp dir that isn't there; a body's
+                # mkdir that may not run
+                ('[ -n "$V" ] && SUB=v2; out="docs/$SUB/api.md"; echo x > "$out"', api),
+                ('cd "$TMPDIR/nope"; echo x > notes.md', notes),
+                ('[ -n "$X" ] && (mkdir -p build); cd build; echo x > notes.md', notes)):
             with self.subTest(command=command):
                 self.assertIn(path, self.denied(command))
-        self.denied('[ -n "$KEEP" ] && OUT=$TMPDIR/o.md; echo x > "${OUT:-notes.md}"',
-                    "bash-unresolved")
+        for command in ('[ -n "$KEEP" ] && OUT=$TMPDIR/o.md; echo x > "${OUT:-notes.md}"',
+                        'OUT=notes; OUT+=.md; echo x > "$OUT"'):
+            with self.subTest(command=command):
+                self.denied(command, "bash-unresolved")
         self.fire_env["HOME"] = self.proj  # an inherited value is the one before, not unset
         self.assertIn(notes, self.denied(
             '[ -n "$CI" ] && HOME=$TMPDIR/h; echo x > "$HOME/notes.md"'))
@@ -669,7 +676,10 @@ class BashGuard(Fixture):
                         '[ -n "$K" ] && OUT=$TMPDIR/o.md; echo x > "$OUT"',
                         "cd web && mkdir -p public && cd public && echo x > index.html",
                         "cd web && mkdir -vp a/b && cd a/b && echo x > index.html",
-                        "cd web; mkdir a; mkdir a/b; cd a/b; echo x > index.html"):
+                        "cd web; mkdir a; mkdir a/b; cd a/b; echo x > index.html",
+                        'cd web && mkdir -p p && echo "at $(date)" && cd p && echo x > index.html',
+                        'mkdir -p "$TMPDIR/w" && cd "$TMPDIR/w" && echo x > notes.md',
+                        'd=$(mktemp -d); cd "$d"; echo x > notes.md'):
             with self.subTest(command=command):
                 self.assertIsNone(self.run_bash(command))
 
