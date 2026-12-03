@@ -6,24 +6,31 @@ research file or `none needed: <why>`. This hook checks that before the plan dia
 What it checks, in order:
   missing  The plan (tool_input.plan) has no heading whose text is "Research" (any level, case
            ignored, outside fenced code), or its first non-blank line is neither form: a
-           `none needed:` with no letter in its why, or a path that isn't a non-empty regular
+           `none needed` with no letter in its why, or a path that isn't a non-empty regular
            file. Denied every time, marker [practices:RESEARCH:missing], until the plan is fixed.
            A section runs from its heading to the next heading of any level. Its first line may
            carry a quote or list marker (`>`, `-`, `1.`) and backticks around it; a skip may
-           carry emphasis (`**none needed:** why`). A path may also be a markdown link's target;
-           it is absolute, `~/...`, or relative to the project dir (CLAUDE_PROJECT_DIR, else the
-           payload's cwd). Only the first line counts, so with several paths the first must
-           hold. With several Research sections, a valid path in any allows, else a valid skip
-           in any is a skip, else the last section's problem is the reason.
+           carry emphasis (`**none needed:** why`), and its label may end in `:`, `-`, an en or
+           em dash, `,`, `;`, `.`, `(` or a plain space (`None needed - a typo fix`). A path may
+           also be a markdown link's target; it is absolute, `~/...`, or relative to the project
+           dir (CLAUDE_PROJECT_DIR, else the payload's cwd). Only the first line counts, so with
+           several paths the first must hold. With several Research sections, only those at the
+           shallowest Research heading level count (a step's own `### Research` under the plan's
+           `## Research` is plan text): a valid path in any of them allows, else the last valid
+           skip is a skip, else the last one's problem is the reason.
   skip     The section says `none needed: <why>`, and the plan text outside the section names a
            scope trigger (TRIGGERS): denied once, marker [practices:RESEARCH:skip], listing the
            words found. The model researches and links the file, or resends unchanged to confirm
            the skip. The window runs back to the latest typed prompt (a user row that is not
            isMeta and whose content is a string or holds a text block and no tool_result) or the
-           latest ExitPlanMode result that isn't this hook's deny (an approval, or a rejection
-           with feedback), so a later, different plan is checked again. An is_error
-           ExitPlanMode tool_result in the window holding the skip marker lets the plan through.
-           No readable transcript: allowed (logged).
+           latest ExitPlanMode result that isn't this hook's deny, so a later, different plan is
+           checked again. An is_error ExitPlanMode result (or one whose tool_use isn't in the
+           window) is this hook's deny only when its marker sits in the first MARK_NEAR
+           characters, after Claude Code's own "PreToolUse:ExitPlanMode hook error: " prefix:
+           a skip deny lets the plan through, a missing deny neither ends the window nor counts.
+           Every other ExitPlanMode result ends it: an approval (not is_error, and it repeats
+           the plan, which may quote a marker) or a rejection with feedback (whose text may
+           paste one further in). No readable transcript: allowed (logged).
   path     A valid path: allowed, with no trigger check.
 
 Measured on Claude Code 2.1.334 (a spike in plan mode, Haiku at medium):
@@ -47,7 +54,9 @@ RESEARCH or research-discipline:RESEARCH, turns both checks off.
 
 Known limits: a path is checked for existence and size only, never its content or whether it
 belongs to this plan. Setext headings (a line of === under "Research") don't count. A deny's
-marker in an is_error tool_result whose tool_use isn't in the window counts as this hook's. A
+marker in an is_error tool_result whose tool_use isn't in the window counts as this hook's.
+Rejection feedback that opens with a marker counts as a deny only if Claude Code's rejection
+wording before the feedback (well past MARK_NEAR on 2.1.334) ever shrinks below it. A
 task notification is a user row with string content, so one
 arriving between the skip deny and the resend opens a new window and costs one more resend.
 
@@ -81,6 +90,10 @@ pc = _load_engine()
 
 MISSING = "[practices:RESEARCH:missing]"
 SKIP = "[practices:RESEARCH:skip]"
+# Where a deny's marker may start in its tool_result: after Claude Code's prefix
+# ("PreToolUse:ExitPlanMode hook error: " on 2.1.334), never matched by its wording, which a
+# release may change. Feedback that pastes a marker later in its text is no deny.
+MARK_NEAR = 120
 RULE_IDS = {"RESEARCH", "research-discipline:RESEARCH"}
 FORMS = ("Every plan carries a `## Research` heading followed by a line `none needed: <why>` or "
          "a path to the saved research file (absolute, `~/...`, or relative to the project).")
@@ -126,8 +139,11 @@ TRIGGERS = re.compile("|".join((
 HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*")
 CLOSING = re.compile(r"(?:^|[ \t]+)#+$")
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
-NONE_NEEDED = re.compile(r"none[ -]needed(?![A-Za-z0-9-])(?:\*{1,2}|_{1,2})?\s*(:)?"
-                         r"(?:\*{1,2}|_{1,2})?(.*)", re.I | re.S)
+# The label, emphasis, one separator (`:`, `-`, en or em dash, `,`, `;`, `.`, `(`, or none
+# after a space), more emphasis, then the why.
+NONE_NEEDED = re.compile(r"none[ -]needed(?![A-Za-z0-9-])(?:\*{1,2}|_{1,2})?\s*"
+                         r"[:\-–—,;.(]?(?:\*{1,2}|_{1,2})?(.*)", re.I | re.S)
+LEAD = re.compile(r"(?:(?:>|[-*+](?=\s)|\d{1,9}[.)](?=\s))\s*)+")  # linear: each starts non-space
 LINK = re.compile(r'\[[^\]]*\]\(\s*<?([^)<>"]+?)>?(?:\s+"[^"]*")?\s*\)[.,;]?')
 LETTER = re.compile(r"[^\W\d_]")
 
@@ -167,26 +183,24 @@ def is_research(text):
 
 
 def sections(plan):
-    """(first line, start, end) for each Research section, its lines [start, end): from its
-    heading to the next heading of any level, so a sub-heading under it is plan text."""
+    """(first line, start, end, level) for each Research section, its lines [start, end): from
+    its heading to the next heading of any level, so a sub-heading under it is plan text."""
     lines = plan.splitlines()
     hs = headings(lines)
     out = []
-    for n, (i, _, text) in enumerate(hs):
+    for n, (i, level, text) in enumerate(hs):
         if is_research(text):
             end = hs[n + 1][0] if n + 1 < len(hs) else len(lines)
             first = next((line.strip() for line in lines[i + 1:end] if line.strip()), "")
-            out.append((first, i, end))
+            out.append((first, i, end, level))
     return out
 
 
 def unwrap(line):
     """The line without its leading quote and list markers (`>`, `-`, `*`, `+`, `1.`, `1)`)
     or backticks around the whole of it."""
-    prev = None
-    while prev != line:
-        prev = line
-        line = re.sub(r"^(?:>[ \t]*|[-*+][ \t]+|\d{1,9}[.)][ \t]+)", "", line).strip()
+    m = LEAD.match(line)
+    line = line[m.end():].strip() if m else line
     if len(line) > 1 and line.startswith("`") and line.endswith("`"):
         line = line.strip("`").strip()
     return line
@@ -199,9 +213,7 @@ def none_needed(line):
     m = NONE_NEEDED.match(re.sub(r"^(?:\*{1,2}|_{1,2})", "", line))
     if not m:
         return None
-    if not m.group(1):  # no colon
-        return ""
-    return re.sub(r"(?:\*{1,2}|_{1,2})$", "", m.group(2).strip())
+    return re.sub(r"(?:\*{1,2}|_{1,2})$", "", m.group(1).strip())
 
 
 def path_of(line):
@@ -244,7 +256,7 @@ def quote(text):
 
 def judge_one(plan, found, project):
     """One Research section's verdict, as judge's."""
-    first, start, end = found
+    first, start, end, _ = found
     if not first:
         return "missing", "The plan's Research section is empty."
     line = unwrap(first)
@@ -268,12 +280,15 @@ def judge_one(plan, found, project):
 
 def judge(plan, project):
     """("allow" | "missing" | "skip", detail): missing's detail says what was wrong, skip's
-    is the plan text outside the section. With several Research sections, a valid path in any
-    allows; else a valid skip in any (the last) is a skip; else the last one's problem, since a
-    plan's real section is usually the later, top-level one."""
+    is the plan text outside the section. Only the Research sections at the shallowest level
+    count: the plan's own is the top one, and a step's sub-heading named Research is plan text.
+    Among them a valid path in any allows; else the last valid skip is a skip; else the last
+    one's problem, since a plan's real section is usually the later one."""
     found = sections(plan)
     if not found:
         return "missing", "The plan has no Research section."
+    top = min(f[3] for f in found)
+    found = [f for f in found if f[3] == top]
     verdicts = [judge_one(plan, f, project) for f in found]
     for kind in ("allow", "skip"):
         hits = [v for v in verdicts if v[0] == kind]
@@ -351,10 +366,11 @@ def result_text(b):
 def skip_denied(path):
     """Did this hook's skip deny already reach the model since the window opened? The window
     runs back to the last typed prompt or the last ExitPlanMode result that isn't this hook's
-    deny (the dialog's approval, or a rejection with feedback), whichever is later: a plan after
-    either is a new plan. A missing deny neither ends the window nor counts. A result goes by
-    its tool_use id's name (a ToolSearch result may name ExitPlanMode in its blocks); an id with
-    no tool_use in the window counts as ExitPlanMode for the deny only."""
+    deny, whichever is later: a plan after an approval (never is_error) or a rejection (is_error
+    with no marker near its start) is a new plan. A missing deny neither ends the window nor
+    counts. A result goes by its tool_use id's name (a ToolSearch result may name ExitPlanMode
+    in its blocks); an id with no tool_use in the window counts as ExitPlanMode for the denies
+    only."""
     rows = []
     for e in newest_first(path):
         if typed(e):
@@ -368,12 +384,27 @@ def skip_denied(path):
         for b in reversed(blocks(e)):
             if b.get("type") != "tool_result":
                 continue
-            name, text = names.get(b.get("tool_use_id")), result_text(b)
-            if name in (None, "ExitPlanMode") and b.get("is_error") and SKIP in text:
+            name = names.get(b.get("tool_use_id"))
+            if name not in (None, "ExitPlanMode"):
+                continue
+            if not b.get("is_error"):
+                if name == "ExitPlanMode":  # an approval, whatever the plan it repeats says
+                    return False
+                continue
+            text = result_text(b)
+            if near(SKIP, text):
                 return True
-            if name == "ExitPlanMode" and SKIP not in text and MISSING not in text:
+            if near(MISSING, text):
+                continue
+            if name == "ExitPlanMode":  # a rejection with feedback
                 return False
     return False
+
+
+def near(marker, text):
+    """Does marker open text, after at most MARK_NEAR characters of Claude Code's prefix?"""
+    i = text.find(marker, 0, MARK_NEAR + len(marker))
+    return 0 <= i < MARK_NEAR
 
 
 # ---------------------------------------------------------------- the hook

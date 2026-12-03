@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -154,7 +155,8 @@ class Missing(Base):
                 self.assert_missing(self.decide(f"## Research\n{line}\n"), "path not found: ")
 
     def test_near_miss_skips_with_no_why(self):
-        for line in ("**none needed:**", "> none needed", "1. __none needed__:"):
+        for line in ("**none needed:**", "> none needed", "1. __none needed__:",
+                     "none needed - 42", "None needed ()", "none needed —"):
             with self.subTest(line=line):
                 self.assert_missing(self.decide(f"## Research\n{line}\n"), "empty why")
 
@@ -187,6 +189,21 @@ class Skip(Base):
                 self.assertIsNone(self.decide(f"## Research\n{line}\n\n## Steps\n1. Fix.\n"))
                 self.assertIsNotNone(self.decide(f"## Research\n{line}\n\n## Steps\n"
                                                  "1. Add an endpoint.\n"))
+
+    def test_skip_labels_without_a_colon(self):
+        for line in ("None needed - a typo fix", "None needed, just a rename",
+                     "none needed (rename only)", "none needed; a rename", "none needed. Rename",
+                     "none needed – a rename", "none needed—a rename",
+                     "none needed a rename", "**None needed** - a typo fix"):
+            with self.subTest(line=line):
+                self.assertIsNone(self.decide(f"## Research\n{line}\n"))
+
+    def test_unwrap_is_linear(self):
+        line = "> " * 150_000 + "none needed: x"
+        start = time.monotonic()
+        self.assertEqual(PC.unwrap(line), "none needed: x")
+        self.assertIsNone(self.decide(f"## Research\n{line}\n"))
+        self.assertLess(time.monotonic() - start, 1.0)
 
     def test_heading_forms_that_count(self):
         for heading in ("# Research", "###### RESEARCH", "## Research ##", "## **Research**",
@@ -229,6 +246,44 @@ class Skip(Base):
         self.entries(typed(), use("t1"), denied("t1"), use("t2"), approved,
                      use("t3", "Bash"), result("t3", "ok"))
         self.assertIn("[practices:RESEARCH:skip]", self.decide(plan))
+
+    def test_an_approval_quoting_the_marker_still_ends_the_window(self):
+        # the reviewer's repro: an approval is never is_error and repeats the plan
+        plan = SKIP_PLAN.format("Add an OAuth sign-in.")
+        approved = result("t2", "User has approved your plan. You can now start coding.\n\n"
+                                "## Approved Plan:\n# Plan\nWe saw [practices:RESEARCH:skip].")
+        self.entries(typed(), use("t1"), denied("t1"), use("t2"), approved)
+        self.assertIn("[practices:RESEARCH:skip]", self.decide(plan))
+
+    def test_a_rejection_whose_feedback_quotes_the_marker_ends_the_window(self):
+        plan = SKIP_PLAN.format("Add an OAuth sign-in.")
+        # Claude Code's rejection wording runs past MARK_NEAR before the feedback starts
+        rejected = result("t2", "The user doesn't want to proceed with this tool use. The tool "
+                                "use was rejected (eg. if it was a file edit, the new_string was "
+                                "NOT written to the file). To tell you how to proceed, the user "
+                                "said:\n[practices:RESEARCH:skip] is wrong, use the other provider",
+                          error=True)
+        self.entries(typed(), use("t1"), denied("t1"), use("t2"), rejected)
+        self.assertIn("[practices:RESEARCH:skip]", self.decide(plan))
+
+    def test_a_deny_whose_tool_use_is_not_in_the_window_counts(self):
+        plan = SKIP_PLAN.format("Add an OAuth sign-in.")
+        self.entries(typed(), denied("t1"))
+        self.assertIsNone(self.decide(plan))
+        # a missing deny of an unknown id neither counts nor ends the window
+        self.entries(typed(), denied("t1"), denied("t2", "[practices:RESEARCH:missing]"))
+        self.assertIsNone(self.decide(plan))
+        self.entries(typed(), denied("t2", "[practices:RESEARCH:missing]"))
+        self.assertIsNotNone(self.decide(plan))
+        # an unknown id's other results are ignored, error or not
+        self.entries(typed(), denied("t1"), result("t2", "ok"), result("t3", "no", error=True))
+        self.assertIsNone(self.decide(plan))
+
+    def test_a_marker_far_into_an_error_is_no_deny(self):
+        plan = SKIP_PLAN.format("Add an OAuth sign-in.")
+        self.entries(typed(), use("t1"),
+                     result("t1", "x" * 200 + " [practices:RESEARCH:skip]", error=True))
+        self.assertIsNotNone(self.decide(plan))
 
     def test_a_missing_deny_neither_ends_the_window_nor_counts(self):
         plan = SKIP_PLAN.format("Add an OAuth sign-in.")
@@ -275,6 +330,14 @@ class Skip(Base):
         plan = "### Research\nnone needed: small\n## Steps\n1. Add an endpoint.\n"
         self.assertIsNotNone(self.decide(plan))
 
+    def test_a_deeper_research_heading_with_a_file_is_a_decoy(self):
+        # the reviewer's case: the plan's own section skips; a step's `### Research` links an
+        # existing file under an OAuth step, which mustn't stand in for the plan's research
+        path = self.research_file()
+        plan = ("# Plan\n\n## Research\n\nnone needed: small\n\n## Steps\n\n"
+                f"1. Switch to OAuth\n### Research\n{path}\n")
+        self.assertIn("names: OAuth.", self.decide(plan))
+
     def test_several_research_sections(self):
         # the reviewer's case: a sub-step titled Research above the plan's real section
         plan = ("# Plan\n\n## Steps\n\n1. Explore\n### Research\nread the old hook\n\n"
@@ -286,8 +349,12 @@ class Skip(Base):
         self.assertIsNone(self.decide(f"## Research\nnone needed: x\n## Research\n{path}\n"
                                       "Add an endpoint.\n"))
         self.assertIsNone(self.decide(f"## Research\n{path}\n## Research\n\n"))
-        # none valid: the last section's problem is the reason
+        # round 1's case: a deeper Research first, the plan's own later; the `##` one judges
         reason = self.decide("### Research\n\n## Research\nresearch/gone.md\n")
+        self.assertIn("path not found: research/gone.md", reason)
+        self.assertIsNone(self.decide(f"### Research\n{path}\n## Research\nnone needed: x\n"))
+        # none valid: the last section's problem is the reason
+        reason = self.decide("## Research\n\n## Research\nresearch/gone.md\n")
         self.assertIn("path not found: research/gone.md", reason)
         reason = self.decide("## Research\nresearch/gone.md\n## Research\nnone needed:\n")
         self.assertIn("empty why", reason)
