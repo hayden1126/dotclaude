@@ -744,6 +744,21 @@ class BashGuard(Fixture):
             capture_output=True, text=True, timeout=10)
         self.assertEqual(p.returncode, 0, p.stderr)
 
+    def test_a_glob_check_stops_at_its_budget(self):
+        # A target of unknown parts globs a tree (`/$(a)/$(b)/$(c)/f` globs from /, seconds):
+        # past GLOB_MAX entries scanned it is unresolved (deny once), not a hook timeout (allow).
+        for i in range(30):
+            os.makedirs(os.path.join(self.proj, "tree", f"d{i}", "e"))
+        guard = load_guard()
+        command = "echo x > tree/$(a)/$(b)/out.txt"
+
+        def rules():
+            return [rule for _, rule, _ in guard.judge_bash(command, self.proj, self.fire_env,
+                                                            lambda real, paths: False)]
+        self.assertEqual(rules(), [])  # no out.txt anywhere: nothing to empty
+        guard.GLOB_MAX = 20
+        self.assertEqual(rules(), ["bash-unresolved"])
+
     def test_a_long_script_word_is_judged_fast(self):
         # A 50 KB `python3 -c` script as a command's last word once went to realpath() as a
         # path, component by component, when `$_` was resolved: minutes per call.

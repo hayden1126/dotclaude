@@ -295,7 +295,7 @@ STACK_ENTRY = re.compile(r"[-+][0-9]+")
 SHELL_ARG_OPTS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}  # each takes the next word
 DEPTH = 3  # `bash -c` scripts nested this deep are read; deeper is unreadable
 PATH_MAX = 4096  # a longer word is no path (Linux's PATH_MAX)
-GLOB_MAX = 2000  # paths a glob check looks at before it gives up (UNKNOWN)
+GLOB_MAX = 20000  # dir entries a glob check scans before it gives up (UNKNOWN)
 LOOP_MAX = 64  # a target's combinations of `for` values judged; more is unresolved
 TEMP, UNKNOWN = "", None  # a target that is a temp path, or one this can't work out
 NEW = "\0new"  # a target with an unknown part that matches no existing file
@@ -886,17 +886,37 @@ class Writes:
         exists as written (the lexer drops quotes, so `app/[id]/page.tsx` may be literal); TEMP
         when the part before the first unknown lies in a temp dir; NEW when no existing,
         non-empty regular file matches it (each unknown part a `*`, the rest literal), so the
-        write can't empty one; UNKNOWN when one does, or past GLOB_MAX candidates."""
+        write can't empty one; UNKNOWN when one does, or past GLOB_MAX dir entries scanned (a
+        glob from / can take seconds, past the hook's timeout, which allows)."""
         if WILD not in path and os.path.lexists(path):
             return TEMP if temp_path(path, self.env) else path
         fixed = re.split(r"[\0*?\[]", path, maxsplit=1)[0]
         if temp_path(os.path.dirname(fixed) or "/", self.env):
             return TEMP
         pattern = "*".join(glob.escape(p) for p in path.split(WILD)) if WILD in path else path
-        for k, match in enumerate(glob.iglob(pattern)):
-            if k >= GLOB_MAX or file_size(match):
-                return UNKNOWN
-        return NEW
+        found, scanned = ["/"], 0
+        parts = [p for p in pattern.split("/") if p]
+        for k, part in enumerate(parts):  # glob.iglob, one level at a time, with a budget
+            more = []
+            for d in found:
+                if not glob.has_magic(part):
+                    if os.path.lexists(os.path.join(d, part)):
+                        more.append(os.path.join(d, part))
+                    continue
+                try:
+                    with os.scandir(d) as entries:
+                        for e in entries:
+                            scanned += 1
+                            if scanned > GLOB_MAX:
+                                return UNKNOWN
+                            if (fnmatch.fnmatchcase(e.name, part)
+                                    and (part.startswith(".") or not e.name.startswith("."))
+                                    and (k == len(parts) - 1 or e.is_dir())):
+                                more.append(os.path.join(d, e.name))
+                except OSError:
+                    continue
+            found = more
+        return UNKNOWN if any(file_size(m) for m in found) else NEW
 
 def joined(*sets):
     """The union of sets of possible cwds, or ANYWHERE past CWD_MAX of them."""
