@@ -515,6 +515,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     to design: a backstop that drops the main wait token once the pane no longer shows a
     permission dialog (`tmux/tmux-claude-status` already polls), or a Claude Code event on
     approval if one exists. Not picked yet.
+  - **`lane trial` without `--trial-link node_modules` turns baselines red** (another repo's
+    lead, session aeabffe2, 2026-12-02): checks that read node_modules files by relative path
+    get ENOENT in the scratch tree (imports pass, resolving up to the lane's), so 5 baseline
+    checks read red and could hide a real red. That repo's config had no `trial-link`; the lead
+    pointed it at `lane init --trial-link node_modules`. Asked for: link node_modules by default
+    when the lane has one, or warn or refuse when the scratch tree lacks a dir the lane has. Not
+    picked yet (`skills/lanes/scripts/lane`, two-machine's file).
   - **ask-check held one AskUserQuestion twice on the Mac** (a Mac session, 2026-12-01): its first
     refusal says the check won't stop that ask again before the user's next answer, yet the resend
     was held again. Not seen on this PC; check where and how the once-marker is kept on macOS.
