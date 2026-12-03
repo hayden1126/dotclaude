@@ -10,7 +10,9 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -23,14 +25,16 @@ def use(tid, name, **inp):
         {"type": "tool_use", "id": tid, "name": name, "input": inp}]}}
 
 
-def result(tid, error=False):
+def result(tid, error=False, content=None):
     block = {"tool_use_id": tid, "type": "tool_result", "content": "ok"}
     if error:
         block.update(is_error=True, content="PreToolUse:Write hook error: denied")
+    if content is not None:
+        block["content"] = content
     return {"type": "user", "message": {"role": "user", "content": [block]}}
 
 
-class Guard(unittest.TestCase):
+class Fixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -80,6 +84,8 @@ class Guard(unittest.TestCase):
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertIn(f"deny {rule}", self.log())
 
+
+class Guard(Fixture):
     def test_the_incident_is_denied_by_read_proof(self):
         out = self.fire()
         self.assertDenied(out, "read-proof")
@@ -296,6 +302,585 @@ class Guard(unittest.TestCase):
         p = subprocess.run(["bash", HOOK], input=json.dumps(event), capture_output=True,
                            text=True, env=dict(os.environ, XDG_STATE_HOME=self.state))
         self.assertEqual(p.stdout, "")
+
+
+class BashGuard(Fixture):
+    """The Bash rule: a write that truncates an existing, non-empty file (`>`, `>|`, `>!`, `&>`,
+    `>& file`, `tee` without -a) this session never read is denied once."""
+
+    NAME = "memory/karaoke-personal-product.md"
+
+    def setUp(self):
+        super().setUp()
+        self.scratch = os.path.join(self.tmp, "scratch")
+        os.makedirs(self.scratch)
+        # The test tree sits under the sandbox's /tmp/claude-<uid>: only this root is temp here.
+        self.fire_env = {"OVERWRITE_GUARD_TEMP_ROOTS": self.scratch}
+
+    def run_bash(self, command, cwd=None, **extra):
+        event = {"session_id": SID, "transcript_path": self.transcript, "cwd": cwd or self.proj,
+                 "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                 "tool_input": {"command": command, "description": "x"}, **extra}
+        env = dict(os.environ, XDG_STATE_HOME=self.state, **self.fire_env)
+        # Raw UTF-8, as Claude Code sends it: bash's string cuts see multibyte text.
+        p = subprocess.run(["bash", HOOK], input=json.dumps(event, ensure_ascii=False),
+                           capture_output=True, text=True, env=env, timeout=10)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)["hookSpecificOutput"] if p.stdout.strip() else None
+
+    def denied(self, command, rule="bash-read-proof", **kw):
+        before = len(self.log())
+        out = self.run_bash(command, **kw)
+        self.assertIsNotNone(out, "expected a deny")
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn(f"deny {rule}", self.log()[before:])  # this call's lines, not earlier ones
+        return out["permissionDecisionReason"]
+
+    def resent(self, command, reason, tid="toolu_7"):
+        """The transcript after a deny of command: its tool_use and an is_error result holding
+        the reason, as Claude Code records a PreToolUse deny."""
+        call = dict(use(tid, "Bash", command=command), cwd=self.proj)
+        return [call, result(tid, error=True, content=f"PreToolUse:Bash hook error: {reason}")]
+
+    def test_the_incident_shape_is_denied(self):
+        reason = self.denied(f"cat > {self.NAME} <<'EOF'\nPLACEHOLDER\nEOF")
+        self.assertIn(self.NAME, reason)
+        self.assertIn("[overwrite-guard bash ", reason)
+
+    def test_every_truncating_spelling_is_denied(self):
+        for command in (f"echo x > {self.NAME}", f"echo x >| {self.NAME}", f"echo x >! {self.NAME}",
+                        f"make &> {self.NAME}", f"make 2> {self.NAME}", f"make >& {self.NAME}",
+                        f"echo x | tee {self.NAME}", f"echo x | tee -p {self.NAME}",
+                        f"echo x | sudo tee {self.NAME} >/dev/null",
+                        f"bash -c 'echo x > {self.NAME}'",
+                        f"out={self.NAME}; echo x > \"$out\"",
+                        f"true && echo x > {self.NAME} || false",
+                        f"cd memory && echo x > karaoke-personal-product.md",
+                        f"(cd memory; echo x > karaoke-personal-product.md)",
+                        f"echo x > {self.file}"):
+            with self.subTest(command=command):
+                self.denied(command)
+
+    def test_a_quoted_or_escaped_name_is_denied(self):
+        spaced = os.path.join(self.proj, "my notes.md")
+        self.write(spaced, "z" * 20)
+        for command in ('echo x > "my notes.md"', "echo x > 'my notes.md'", "echo x > my\\ notes.md"):
+            with self.subTest(command=command):
+                self.denied(command)
+
+    def test_a_tilde_path_is_denied(self):
+        self.fire_env["HOME"] = self.proj
+        self.denied(f"echo x > ~/{self.NAME}")
+
+    def test_two_targets_go_in_one_reason(self):
+        other = os.path.join(self.proj, "other.md")
+        self.write(other, "z")
+        reason = self.denied(f"echo a > {self.NAME}; echo b > other.md")
+        self.assertIn(self.NAME, reason)
+        self.assertIn("other.md", reason)
+        self.assertEqual(reason.count("[overwrite-guard bash "), 2)
+        self.assertEqual(self.log().count("deny bash-read-proof"), 2)
+
+    def test_a_resend_after_the_deny_passes(self):
+        command = f"cat > {self.NAME} <<'EOF'\nnew\nEOF"
+        reason = self.denied(command)
+        self.entries(self.resent(command, reason))
+        self.assertIsNone(self.run_bash(command))
+        self.assertIn("pass bash-once", self.log())
+        # Once per file: another command onto the same file passes too, another file doesn't.
+        self.assertIsNone(self.run_bash(f"echo x > {self.NAME}"))
+        other = os.path.join(self.proj, "other.md")
+        self.write(other, "z")
+        self.denied("echo x > other.md")
+
+    def test_the_marker_counts_only_in_a_tool_result(self):
+        command = f"echo x > {self.NAME}"
+        reason = self.denied(command)
+        said = {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "text", "text": reason}]}}
+        self.entries([said])
+        self.denied(command)
+
+    def test_a_marker_in_a_list_content_counts(self):
+        command = f"echo x > {self.NAME}"
+        reason = self.denied(command)
+        rows = self.resent(command, reason)
+        rows[1]["message"]["content"][0]["content"] = [{"type": "text", "text": reason}]
+        self.entries(rows)
+        self.assertIsNone(self.run_bash(command))
+
+    def test_a_read_first_passes(self):
+        self.entries([use("toolu_1", "Read", file_path=self.file), result("toolu_1")])
+        self.assertIsNone(self.run_bash(f"echo x > {self.NAME}"))
+        self.entries([dict(use("toolu_1", "Bash", command=f"cat {self.NAME}"), cwd=self.proj),
+                      result("toolu_1")])
+        self.assertIsNone(self.run_bash(f"echo x | tee {self.NAME}"))
+
+    def test_appends_fds_and_devices_pass(self):
+        for command in (f"echo x >> {self.NAME}", f"make &>> {self.NAME}", f"echo x | tee -a {self.NAME}",
+                        f"echo x | tee --append {self.NAME}", "make > /dev/null 2>&1", "echo x >&2",
+                        "make 2>&1 | head", "echo x > /dev/stderr", f"cat < {self.NAME}",
+                        f"wc -l <> {self.NAME}", "ls -l"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_bash(command))
+        self.assertNotIn("deny", self.log())
+
+    def test_new_and_empty_targets_pass(self):
+        empty = os.path.join(self.proj, "empty.md")
+        self.write(empty, "")
+        self.assertIsNone(self.run_bash("echo x > empty.md"))
+        self.assertIsNone(self.run_bash("echo x > brand-new.md"))
+        os.makedirs(os.path.join(self.proj, "sub"))
+        self.assertIsNone(self.run_bash(f"cd sub && echo x > {os.path.basename(self.file)}"))
+
+    def test_temp_targets_pass(self):
+        kept = os.path.join(self.scratch, "out.txt")
+        self.write(kept, "z" * 100)
+        for command in (f"echo x > {kept}", "echo x > $TMPDIR/out.txt", "echo x > ${TMPDIR}/out.txt",
+                        'echo x > "$TMPDIR/out.txt"', 't=$(mktemp); echo x > "$t"',
+                        't="$(mktemp -d)"; echo x > $t', 'cd "$TMPDIR" && echo x > out.txt'):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_bash(command))
+
+    def test_pwd_loops_and_a_temp_cwd_resolve(self):
+        for command in (f'S=$PWD/memory; echo x > "$S/karaoke-personal-product.md"',
+                        "for f in other karaoke-personal-product; do echo x > memory/$f.md; done",
+                        "echo x > $PWD/" + self.NAME):
+            with self.subTest(command=command):
+                self.assertIn(self.NAME, self.denied(command))
+        for command in (f"cd {self.scratch} && S=$PWD/e2e && echo x > $S/out.txt",
+                        f"cd {self.scratch} && for m in a b; do echo x > $m.ansi; done",
+                        f"cd {self.scratch} && echo x > src/$name.js",
+                        "for f in new1 new2; do echo x > $f.md; done"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_bash(command))
+        self.denied("for f in *.md; do echo x > $f; done", "bash-unresolved")
+
+    def test_an_unknown_part_matching_no_file_passes(self):
+        for command in ("echo x > *.md", "echo x > memory/review-$H.diff",
+                        "echo x > memory/diff-$(git rev-parse --short HEAD).patch",
+                        "mkdir -p out && echo x > out/run-$i.log"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_bash(command))
+
+    def test_last_word_patterns_and_process_substitutions(self):
+        self.denied("mkdir -p memory && cd $_ && echo x > karaoke-personal-product.md")
+        self.assertIsNone(self.run_bash(f"mkdir -p {self.scratch}/t && cd $_ && echo x > a.md"))
+        self.assertIsNone(self.run_bash(
+            'h=$(git rev-parse --short HEAD); log=memory/drill-$h.log; echo x > "$log"'))
+        self.denied('h=$(date); log=memory/karaoke-$h.md; echo x > "$log"', "bash-unresolved")
+        self.assertIsNone(self.run_bash("make | tee >(grep err) > /dev/null"))
+        self.assertIsNone(self.run_bash("make > >(tee -a run.log)"))
+
+    def test_brackets_defaults_and_unknown_dirs(self):
+        route = os.path.join(self.proj, "app", "[slug]")
+        os.makedirs(route)
+        self.write(os.path.join(route, "page.tsx"), "z" * 10)
+        self.denied("cat > 'app/[slug]/page.tsx' <<'EOF'\nx\nEOF")
+        self.assertIsNone(self.run_bash("echo x > app/[slug]/layout.tsx"))
+        self.assertIsNone(self.run_bash("echo x > ${TMPDIR:-/tmp}/out.txt"))
+        # a default other than TMPDIR's may name its word: an unknown part (round 12)
+        self.denied("out=memory; echo x > ${out:-x}/karaoke-personal-product.md", "bash-unresolved")
+        self.assertIsNone(self.run_bash(
+            "H=$(git rev-parse HEAD); D=memory/final-$H; mkdir -p $D; echo x > $D/test.log"))
+        self.denied("echo x > memory/$(pick)/../karaoke-personal-product.md")  # `x/..` folds away
+        self.assertIsNone(self.run_bash("echo x > memory/$(pick)/karaoke-personal-product.md"))
+        os.makedirs(os.path.join(self.proj, "memory", "old"))
+        self.write(os.path.join(self.proj, "memory", "old", "karaoke-personal-product.md"), "z")
+        self.denied("echo x > memory/$(pick)/karaoke-personal-product.md", "bash-unresolved")
+
+    def test_review_round_1_cases(self):
+        os.makedirs(os.path.join(self.proj, "sub"))
+        self.write(os.path.join(self.proj, "sub", "notes.md"), "z")
+        self.write(os.path.join(self.proj, "notes.md"), "z")
+        self.write(os.path.join(self.proj, "1.log"), "z")
+        sub, top = os.path.join(self.proj, "sub", "notes.md"), os.path.join(self.proj, "notes.md")
+        # Bodies in two pieces: the second one is read, from its own cwd.
+        for command in ("(true); (echo y > notes.md)", "v=$(date); x=$(echo y > notes.md)"):
+            with self.subTest(command=command):
+                self.assertIn(top, self.denied(command))
+        reason = self.denied("(echo y > notes.md); cd sub && (true)")
+        self.assertNotIn(sub, reason)
+        # A body nested in a subshell runs in that subshell's cwd.
+        reason = self.denied("(cd sub && x=$(echo y > notes.md))")
+        self.assertIn(sub, reason)
+        self.assertNotIn(top + ")", reason)
+        # `cd -` goes back; with no cd before it, the cwd is unknown.
+        self.assertIn(top, self.denied("cd sub && cd - && echo y > notes.md"))
+        self.denied("cd - && echo y > notes.md", "bash-unresolved")
+        # `>&` onto a word that isn't an fd writes a file, past both prefilters.
+        self.assertIn("1.log", self.denied("make >&1.log"))
+        # A shell's options before -c.
+        self.assertIn(top, self.denied("bash -o pipefail -c 'echo y > notes.md'"))
+        self.assertIn(top, self.denied("bash -O extglob -e -c 'echo y > notes.md'"))
+
+    def test_a_huge_command_passes_the_shim_fast(self):
+        # bash's ${var//...} is quadratic: 5,000 `>>` in a 465 KB command took the shim 67 s,
+        # and in 65 KB 2.2 s.
+        # The last two stay under the shim's 16 KB limit, so its bash cuts run (0.58 s measured
+        # for 5,400 `é>>` at 16,365 characters). ${#event} counts characters only in a UTF-8
+        # locale, as Claude Code's hooks get here; under C it counts bytes.
+        self.fire_env["LC_ALL"] = "C.UTF-8"
+        for command in ("echo é >> f; " * 5000 + "x" * 400000, "echo é >> f; " * 5000,
+                        "echo é >> f; " * 1200, "é>>" * 5200):
+            start = time.monotonic()
+            self.assertIsNone(self.run_bash(command))
+            self.assertLess(time.monotonic() - start, 2, len(command))
+
+    def test_review_round_2_cases(self):
+        os.makedirs(os.path.join(self.proj, "sub"))
+        sub, top = os.path.join(self.proj, "sub", "notes.md"), os.path.join(self.proj, "notes.md")
+        self.write(sub, "z")
+        # Unpaired bodies (a $(...) inside ${...}): read after their stream, nested ones from
+        # their subshell's cwd.
+        self.assertIn(sub, self.denied("echo ${x:-$(true)}; (cd sub && x=$(echo y > notes.md))"))
+        self.write(top, "z")
+        reason = self.denied("(cd sub); echo ${x:-$(echo y > notes.md)}")
+        self.assertIn(top + ")", reason)
+        os.remove(top)
+        # A clustered -o takes the next word.
+        for command in ("bash -euo pipefail -c 'echo y > sub/notes.md'",
+                        "bash -eo pipefail -c 'echo y > sub/notes.md'"):
+            with self.subTest(command=command):
+                self.assertIn(sub, self.denied(command))
+        # pushd may fail and leave OLDPWD where it was: `cd -` after it goes somewhere unseen.
+        self.denied("cd sub && pushd /x && cd - && echo y > notes.md", "bash-unresolved")
+        # chdir moves in zsh but not in bash, a dir-stack entry and `cd old new` go somewhere
+        # unseen: each makes the cwd unknown.
+        for command in ("chdir sub && echo y > notes.md", "bash -c 'chdir sub; echo y > notes.md'",
+                        "cd sub && cd -1 && echo y > notes.md", "cd +2 && echo y > notes.md",
+                        "cd sub && cd sub other && echo y > notes.md",
+                        "bash -c 'cd sub; chdir x; cd -; echo y > notes.md'",
+                        "cd sub; popd; cd -; echo y > notes.md"):
+            with self.subTest(command=command):
+                self.denied(command, "bash-unresolved")
+        # A backslash in the command after `>&1` is no fd copy's end.
+        self.write(os.path.join(self.proj, "1.log"), "z")
+        self.denied("echo x >&1\\.log")
+
+    def test_a_cd_that_may_not_run(self):
+        os.makedirs(os.path.join(self.proj, "sub"))
+        top = os.path.join(self.proj, "notes.md")
+        self.write(top, "z")
+        # The write may run in the dir before the cd: judged there too, so the unread top-level
+        # notes.md is denied by name.
+        for command in ("[ -d nope ] && cd sub; echo y > notes.md",
+                        "true || cd sub; echo y > notes.md",
+                        "if false; then cd sub; fi; echo y > notes.md",
+                        "cd sub | cat; echo y > notes.md", "false || cd sub && echo y > notes.md",
+                        # round 7: each branch starts where the compound did
+                        "if [ -d sub ]; then cd sub; else echo y > notes.md; fi",
+                        "if cd sub; then :; else echo y > notes.md; fi",
+                        "case $x in a) cd sub;; *) echo y > notes.md;; esac",
+                        # round 8: || after an && cd, groups, else after the condition's cd
+                        "[ -d sub ] && cd sub || echo y > notes.md",
+                        "{ cd sub; make; } > notes.md 2>&1", "{ cd sub; make; } 2>&1 | tee notes.md",
+                        "{ cd sub; make; } & echo y > notes.md",
+                        "if [ -d sub ]; then cd sub; else make & echo y > notes.md; fi",
+                        "case a in a) cd sub;& *) echo y > notes.md;; esac",
+                        # a line break after && keeps the list; a background list is a subshell
+                        "[ -d sub ] &&\ncd sub\necho y > notes.md",
+                        "false ||\ncd sub\necho y > notes.md",
+                        "cd sub && sleep 1 & echo y > notes.md"):
+            with self.subTest(command=command):
+                self.assertIn(top, self.denied(command))
+        # Where it goes can't be told: denied once as unresolved.
+        # A relative cd in a loop can stack (sub/sub/...): unknown.
+        for command in ("while false; do cd sub; done; echo y > notes.md",
+                        "for f in a; do if [ -d sub ]; then cd sub; fi; echo y > notes.md; done",
+                        "for i in 1 2; do if true; then cd sub; fi; done; echo y > notes.md",
+                        # past the straight part, `cd -` goes where OLDPWD is: unknown
+                        "mkdir a; cd a; if false; then cd ../sub; else cd -; fi; echo y > notes.md",
+                        "cd sub; cd ..; OLDPWD=.; cd -; echo y > notes.md",
+                        "cd sub; cd ..; export OLDPWD=.; cd -; echo y > notes.md"):
+            with self.subTest(command=command):
+                self.denied(command, "bash-unresolved")
+        # round 9: a cd outside a piece's command, a variable set after the switch or after &&,
+        # a cd into a missing dir, a relative variable used after a cd.
+        self.write(os.path.join(self.proj, "sub", "notes.md"), "z")
+        sub = os.path.join(self.proj, "sub", "notes.md")
+        for command, rule in (("f() { cd sub; }; f; echo y > notes.md", "bash-unresolved"),
+                              ("function f { cd sub; }; f; echo y > notes.md", "bash-unresolved"),
+                              ("case a in (a) cd sub;; esac; echo y > notes.md", "bash-unresolved"),
+                              ("d=.; if [ -d sub ]; then d=sub; fi; cd $d; echo y > notes.md",
+                               "bash-unresolved"),
+                              ("d=sub; false && d=.; cd $d; echo y > notes.md", "bash-unresolved")):
+            with self.subTest(command=command):
+                self.denied(command, rule)
+        self.assertIn(top, self.denied("cd nope; echo y > notes.md"))
+        self.assertIn(sub, self.denied("f=notes.md; cd sub; echo y > $f"))
+        self.assertIn(sub, self.denied("LOG=notes.md; cd sub && make > $LOG"))
+        os.remove(sub)
+        # round 10: a variable temp on some paths only, a mktemp name set otherwise too, a
+        # variable set after && in a list with ||; a dir made by mkdir in the command. Each is
+        # set twice: unknown (round 11).
+        for command in ('[ -z "$KEEP" ] && OUT=notes.md || OUT=$TMPDIR/r.md; echo x > "$OUT"',
+                        'OUT=notes.md; if [ -n "$DRY" ]; then OUT=$TMPDIR/r.md; fi; echo x > "$OUT"',
+                        'OUT=notes.md; [ -z "$KEEP" ] && OUT=$(mktemp); echo x > "$OUT"',
+                        "X=notes.md; [ -f cfg ] && X=other.md || true; echo x > $X"):
+            with self.subTest(command=command):
+                self.denied(command, "bash-unresolved")
+        self.assertIsNone(self.run_bash("mkdir -p web && cd web && echo '{}' > notes.md"))
+        # round 11: an assignment in a then/else/do body, a $TMPDIR value after a pipe, a mkdir
+        # that may fail or not run, a for variable assigned again in a body.
+        self.denied('OUT=$TMPDIR/s.md; if [ -n "$KEEP" ]; then OUT=notes.md; fi; echo x > "$OUT"',
+                    "bash-unresolved")
+        self.assertIsNone(self.run_bash('ls | head -3; R=$TMPDIR/r.txt; echo x > "$R"'))
+        for command in ("mkdir docs/api; cd docs/api; echo x > notes.md",
+                        '[ -n "$X" ] && mkdir web2; cd web2; echo x > notes.md'):
+            with self.subTest(command=command):
+                self.assertIn(top, self.denied(command))
+        self.assertIn(top, self.denied(
+            "for f in a.md b.md; do (cat $f | wc -l; f=x); done; echo x > notes.md"))
+        # A new file in every dir the shell may be in: nothing to empty.
+        for command in ("mkdir -p sub && cd sub; echo y > cmake.log",
+                        "if [ -d sub ]; then cd sub; fi; echo y > other.md"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_bash(command))
+        # Sure to have run: judged in its dir alone.
+        sub = os.path.join(self.proj, "sub", "notes.md")
+        self.write(sub, "z")
+        os.remove(top)
+        for command in ("cd sub && echo y > notes.md", "cd sub || exit 1; echo y > notes.md",
+                        "test -d sub && cd sub && echo y > notes.md",
+                        "if true; then cd sub; echo y > notes.md; fi",
+                        "if cd sub && [ -f Makefile ]; then make; else echo none > notes.md; fi"):
+            with self.subTest(command=command):
+                self.assertIn(sub, self.denied(command))
+
+    def test_a_variable_set_where_it_may_not_run(self):
+        # Round 12: a variable set once after && (or in a subshell, branch or loop) holds its
+        # value or the one before; unset, it reads as "" inside a word.
+        notes, api = os.path.join(self.proj, "notes.md"), os.path.join(self.proj, "docs", "api.md")
+        index = os.path.join(self.proj, "web", "index.html")
+        for path in (notes, api, index):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            self.write(path, "z")
+        for command, path in (
+                ('[ -n "$DOCS" ] && D=docs; cd "$D"; echo x > notes.md', notes),
+                ('[ -n "$V" ] && SUB=v2; echo x > "docs/$SUB/api.md"', api),
+                ('OUT=notes.md; ( [ -n "$K" ] && OUT=$TMPDIR/o.md; echo x > "$OUT" )', notes),
+                ('foo=notes.md; for f in a b; do echo x > "$foo"; done', notes),
+                ("cd web; false && mkdir public; cd public; echo x > index.html", index),
+                # round 13: through a second variable; a temp dir that isn't there; a body's
+                # mkdir that may not run
+                ('[ -n "$V" ] && SUB=v2; out="docs/$SUB/api.md"; echo x > "$out"', api),
+                ('cd "$TMPDIR/nope"; echo x > notes.md', notes),
+                ('[ -n "$X" ] && (mkdir -p build); cd build; echo x > notes.md', notes),
+                # round 14: a temp dir through a variable; a cd into a missing dir with ; after it
+                ('d="$TMPDIR/nope"; cd "$d"; echo x > notes.md', notes),
+                ("git clone u newdir && cd newdir; echo x > notes.md", notes),
+                # round 15: `cd ""` succeeds where it is; `!` turns a failed cd into success; an
+                # unpaired body (in ${...}) may run before the mkdir
+                ('[ -n "$DOCS" ] && D=docs; cd "$D" && echo x > notes.md', notes),
+                ("! cd build && echo x > notes.md", notes),
+                ('echo "${V:-$(cd build; echo x > notes.md)}"; [ -n "$X" ] && mkdir -p build',
+                 notes)):
+            with self.subTest(command=command):
+                self.assertIn(path, self.denied(command))
+        for command in ('[ -n "$KEEP" ] && OUT=$TMPDIR/o.md; echo x > "${OUT:-notes.md}"',
+                        'OUT=notes; OUT+=.md; echo x > "$OUT"',
+                        'OUT=notes; export OUT+=.md; echo x > "$OUT"'):
+            with self.subTest(command=command):
+                self.denied(command, "bash-unresolved")
+        self.fire_env["HOME"] = self.proj  # an inherited value is the one before, not unset
+        self.assertIn(notes, self.denied(
+            '[ -n "$CI" ] && HOME=$TMPDIR/h; echo x > "$HOME/notes.md"'))
+        for command in ('f=$TMPDIR/a.json; echo 1 > "$f"; f=$TMPDIR/b.json; echo 2 > "$f"',
+                        'OUT=$TMPDIR/o; export OUT; echo x > "$OUT"',
+                        'for f in a b; do out=$TMPDIR/$f.json; echo x > "$out"; done',
+                        '[ -n "$K" ] && OUT=$TMPDIR/o.md; echo x > "$OUT"',
+                        "cd web && mkdir -p public && cd public && echo x > index.html",
+                        "cd web && mkdir -vp a/b && cd a/b && echo x > index.html",
+                        "cd web; mkdir a; mkdir a/b; cd a/b; echo x > index.html",
+                        'cd web && mkdir -p p && echo "at $(date)" && cd p && echo x > index.html',
+                        'mkdir -p "$TMPDIR/w" && cd "$TMPDIR/w" && echo x > notes.md',
+                        'd=$(mktemp -d); cd "$d"; echo x > notes.md',
+                        'git worktree add "$TMPDIR/wt" HEAD && cd "$TMPDIR/wt" && echo x > notes.md',
+                        "git clone u newdir && cd newdir && echo x > notes.md",
+                        "cd web && mkdir -p dist && (cd dist && echo x > index.html)"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_bash(command))
+
+    def test_a_temp_dir_the_hook_cannot_check(self):
+        # The hook's own env has no TMPDIR (only the sandboxed shell's has): a cd into $TMPDIR
+        # may fail for all it can tell, so a write after `;` is judged where it started too.
+        self.write(os.path.join(self.proj, "notes.md"), "z")
+        guard = load_guard()
+        env = {k: v for k, v in os.environ.items() if k != "TMPDIR"}
+        env["OVERWRITE_GUARD_TEMP_ROOTS"] = self.scratch
+
+        def rules(command, env):
+            return [rule for _, rule, _ in guard.judge_bash(command, self.proj, env,
+                                                            lambda real, paths: False)]
+        self.assertEqual(rules('cd "$TMPDIR"; echo x > notes.md', env), ["bash-read-proof"])
+        self.assertEqual(rules('cd "$TMPDIR" && echo x > notes.md', env), [])
+        self.assertEqual(rules('cd "$TMPDIR"; echo x > notes.md',
+                               dict(env, TMPDIR=self.scratch)), [])
+        # A failed cd leaves OLDPWD as it was, so `cd -` may go where the session's points.
+        self.assertEqual(rules("cd missing; cd -; echo x > notes.md", env), ["bash-unresolved"])
+
+    def test_an_unpaired_body_after_a_hidden_cd(self):
+        # Round 16: a cd in a case arm or function makes the cwd unknown for a $(...) hidden in
+        # ${...} too (read after its stream), not just for the stream itself.
+        os.makedirs(os.path.join(self.proj, "sub"))
+        self.write(os.path.join(self.proj, "sub", "notes.md"), "z")
+        for command in ('case "$1" in (a) cd sub ;; esac; : ${V:-$(cat > notes.md)}',
+                        "f() { cd sub; }; f; : ${V:-$(cat > notes.md)}"):
+            with self.subTest(command=command):
+                self.denied(command, "bash-unresolved")
+
+    def test_a_path_that_starts_with_two_slashes_is_judged(self):
+        # Two unset parts make `//f`: normpath keeps a leading `//`, whose dirname is itself, and
+        # the temp-dir walk up from it once never ended (the hook would time out and allow).
+        # In a child with a timeout: the old code hangs rather than fails.
+        command = 'ls | head; A=$(pwd); n=x; echo x > "$A/$n/notes.md"'
+        p = subprocess.run([sys.executable, "-I", "-c", (
+            "import importlib.util, sys; spec = importlib.util.spec_from_file_location("
+            f"'g', {os.path.join(REPO, 'hooks', 'overwrite_guard.py')!r}); "
+            "g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g); "
+            "assert not g.temp_path('//', {}); "
+            f"g.judge_bash({command!r}, {self.proj!r}, {{}}, lambda r, p: False)")],
+            capture_output=True, text=True, timeout=10)
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_glob_check_stops_at_its_budget(self):
+        # A target of unknown parts globs a tree (`/$(a)/$(b)/$(c)/f` globs from /, seconds):
+        # past GLOB_MAX entries scanned it is unresolved (deny once), not a hook timeout (allow).
+        for i in range(30):
+            os.makedirs(os.path.join(self.proj, "tree", f"d{i}", "e"))
+        guard = load_guard()
+        command = "echo x > tree/$(a)/$(b)/out.txt"
+
+        def rules():
+            return [rule for _, rule, _ in guard.judge_bash(command, self.proj, self.fire_env,
+                                                            lambda real, paths: False)]
+        self.assertEqual(rules(), [])  # no out.txt anywhere: nothing to empty
+        guard.GLOB_MAX = 20
+        self.assertEqual(rules(), ["bash-unresolved"])
+        # Round 18: a link loop beside the match skips that entry alone, as glob does.
+        guard.GLOB_MAX = 20000
+        loops = os.path.join(self.proj, "loops")
+        os.makedirs(loops)
+        for i in range(50):  # before d: a dir listed in creation order shows a loop first
+            os.symlink(f"l{i}", os.path.join(loops, f"l{i}"))
+        os.makedirs(os.path.join(loops, "d"))
+        self.write(os.path.join(loops, "d", "out.txt"), "z")
+        command = "echo x > loops/$(a)/out.txt"
+        self.assertEqual(rules(), ["bash-unresolved"])
+
+        class Raises:
+            def is_dir(self):
+                raise OSError(40, "Too many levels of symbolic links")
+        self.assertFalse(guard.is_dir(Raises()))
+
+    def test_a_long_script_word_is_judged_fast(self):
+        # A 50 KB `python3 -c` script as a command's last word once went to realpath() as a
+        # path, component by component, when `$_` was resolved: minutes per call.
+        script = "x = 1  # a/b/c/d\n" * 3000
+        guard = load_guard()
+        start = time.monotonic()
+        guard.judge_bash(f"python3 -c '{script}' && cd $_ && echo x > out.md", self.proj,
+                         {}, lambda real, paths: True)
+        self.assertLess(time.monotonic() - start, 2)
+
+    def test_a_subshell_runs_in_the_cwd_where_it_sits(self):
+        self.denied("cd memory && (echo x > karaoke-personal-product.md)")
+        self.denied("cd memory && x=$(echo y > karaoke-personal-product.md)")
+        self.assertIsNone(self.run_bash(f"cd {self.scratch} && (time make > {os.path.basename(self.file)})"))
+        self.assertIsNone(self.run_bash(f"(echo x > new.md); cd memory && echo y >> karaoke-personal-product.md"))
+
+    def test_the_default_temp_roots(self):
+        guard = load_guard()
+        for path in ("/tmp/claude-1000/s/123/scratchpad/x", "/tmp/claude/x", "/private/tmp/claude/x"):
+            self.assertTrue(guard.temp_path(path, None), path)
+        for path in ("/tmp/x", "/tmp/claudette/x", "/home/u/tmp/claude-1/x"):
+            self.assertFalse(guard.temp_path(path, None), path)
+
+    def test_a_heredoc_body_is_not_a_command(self):
+        command = f"cat > new.md <<'EOF'\necho x > {self.NAME}\nEOF"
+        self.assertIsNone(self.run_bash(command))
+
+    def test_an_unresolved_target_denies_once_per_command(self):
+        for command in ('echo x > "$out"', "echo x > $(pick)", "echo x > memory/*.md",
+                        "echo x > memory/karaoke-$x.md", 'echo x > "$1"',
+                        'cd "$d" && echo x > notes.md', 'pushd memory && echo x > notes.md'):
+            with self.subTest(command=command):
+                reason = self.denied(command, "bash-unresolved")
+                self.entries(self.resent(command, reason))
+                self.assertIsNone(self.run_bash(command))
+                self.entries([])
+
+    def test_an_unreadable_command_denies_once_if_it_may_write(self):
+        command = f"echo 'x > {self.NAME}"   # an unclosed quote
+        reason = self.denied(command, "bash-unparsed")
+        self.entries(self.resent(command, reason))
+        self.assertIsNone(self.run_bash(command))
+        # Arithmetic is read past; an unreadable command with no file write passes.
+        self.assertIsNone(self.run_bash("echo $((1 + 2)) 2>&1"))
+        self.denied(f"echo $((1 + 2)) > {self.NAME}")
+        self.assertIsNone(self.run_bash("echo 'unclosed 2>&1"))
+
+    def test_no_transcript_passes_and_logs(self):
+        os.remove(self.transcript)
+        self.assertIsNone(self.run_bash(f"echo x > {self.NAME}"))
+        self.assertIn("no-transcript", self.log())
+
+    def test_a_subagent_is_judged_by_its_own_transcript(self):
+        agent_transcript = os.path.join(self.proj, SID, "subagents", "agent-a1b2c3.jsonl")
+        self.entries([use("toolu_1", "Read", file_path=self.file), result("toolu_1")])
+        self.entries([], path=agent_transcript)
+        self.denied(f"echo x > {self.NAME}", agent_id="a1b2c3")
+
+    def hooks_copy(self, module=None, lexer=None):
+        """A copy of the shim with its module (or the real one) and, optionally, a lexer module."""
+        hooks = os.path.join(self.tmp, "hooks")
+        os.makedirs(hooks, exist_ok=True)
+        shutil.copy(os.path.join(REPO, "hooks", "overwrite-guard.sh"), hooks)
+        if module is None:
+            shutil.copy(os.path.join(REPO, "hooks", "overwrite_guard.py"), hooks)
+        else:
+            self.write(os.path.join(hooks, "overwrite_guard.py"), module)
+        if lexer is not None:
+            self.write(os.path.join(hooks, "excluded_guard.py"), lexer)
+        env = dict(os.environ, XDG_STATE_HOME=self.state)
+
+        def run(command):
+            event = {"session_id": SID, "transcript_path": self.transcript, "cwd": self.proj,
+                     "tool_name": "Bash", "tool_input": {"command": command}}
+            return subprocess.run(["bash", os.path.join(hooks, "overwrite-guard.sh")],
+                                  input=json.dumps(event), capture_output=True, text=True,
+                                  env=env, timeout=10).stdout
+        return run
+
+    def test_the_shim_skips_python_without_a_write(self):
+        ran = os.path.join(self.tmp, "ran")
+        run = self.hooks_copy(module=f"open({ran!r}, 'a').write('x')\n")
+        for command in ("ls -l | wc -l", "make 2>&1 | head", "make >/dev/null 2>&1",
+                        "make 2> /dev/null", "echo x >> notes.md", "echo x >&2", "exec 3>&-"):
+            run(command)
+            self.assertFalse(os.path.exists(ran), command)
+        for command in (f"echo x > {self.NAME}", "echo x | tee notes.md"):
+            run(command)
+            self.assertTrue(os.path.exists(ran), command)
+            os.remove(ran)
+
+    def test_python_skips_the_lexer_without_a_write(self):
+        # The lexer module is broken: a command left with no > once the harmless forms are cut
+        # never loads it; one with > does, fails open and logs the error.
+        run = self.hooks_copy(lexer="raise RuntimeError('broken')\n")
+        self.assertEqual(run("wc -l <> notes.md"), "")   # the shim lets <> by; python cuts it
+        self.assertEqual(self.log(), "")
+        self.assertEqual(run(f"echo x > {self.NAME}"), "")
+        self.assertIn("error", self.log())
+
+def load_guard():
+    import importlib.util
+    path = os.path.join(REPO, "hooks", "overwrite_guard.py")
+    spec = importlib.util.spec_from_file_location("overwrite_guard", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 if __name__ == "__main__":
