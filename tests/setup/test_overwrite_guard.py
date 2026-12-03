@@ -719,6 +719,16 @@ class BashGuard(Fixture):
         # A failed cd leaves OLDPWD as it was, so `cd -` may go where the session's points.
         self.assertEqual(rules("cd missing; cd -; echo x > notes.md", env), ["bash-unresolved"])
 
+    def test_an_unpaired_body_after_a_hidden_cd(self):
+        # Round 16: a cd in a case arm or function makes the cwd unknown for a $(...) hidden in
+        # ${...} too (read after its stream), not just for the stream itself.
+        os.makedirs(os.path.join(self.proj, "sub"))
+        self.write(os.path.join(self.proj, "sub", "notes.md"), "z")
+        for command in ('case "$1" in (a) cd sub ;; esac; : ${V:-$(cat > notes.md)}',
+                        "f() { cd sub; }; f; : ${V:-$(cat > notes.md)}"):
+            with self.subTest(command=command):
+                self.denied(command, "bash-unresolved")
+
     def test_a_long_script_word_is_judged_fast(self):
         # A 50 KB `python3 -c` script as a command's last word once went to realpath() as a
         # path, component by component, when `$_` was resolved: minutes per call.

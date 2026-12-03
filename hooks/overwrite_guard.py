@@ -40,34 +40,37 @@ rule: the new size can't be known.
   path: heredoc bodies are skipped, quotes removed, and each subshell, $(...) and backtick body
   read too, as is a `bash -c 'script'` with no expansion (3 deep). $((...)) is read as 0. A
   literal `cd` is followed in order; a cd it can't follow, pushd or popd makes the cwd unknown.
-  Each subshell, $(...), <(...) and >(...) is read from the cwd where it sits, a nested one
-  inside its own; where a `${...}` hides a marker, a stream's bodies are read after it, from its
-  first cwd if no cd ran in it. A backtick or heredoc body starts at the event's cwd only when the
-  command holds no cd, pushd or popd. `cd -` goes back to the cwd before (unknown at first, and
-  after a chdir, pushd, popd or dir-stack cd, whose outcome can't be seen). A cd may fail and
-  leave the shell where it was when its dir isn't there at hook time (no mkdir before it made
-  it) or is a temp dir the hook can't check (its own env has no TMPDIR; a mktemp dir is there):
-  `cd missing; echo x > f` is judged in both dirs, `cd missing && echo x > f` in the new one,
-  the old one joining after the list. CDPATH and zsh's AUTO_CD are not followed. A cd word that is
-  no command's head (inside a function or case arm) makes the cwd unknown. The cwd is a set of
-  the dirs the shell may be in, and a target is judged in each: a cd that may be skipped (after &&
-  or || in its list, in a pipeline, in a branch of an if or case, in a loop) leaves both its dir
-  and the one before (Writes.stream says how), a background list's cd stays in its subshell, and
-  setting OLDPWD makes `cd -` unknown. A mkdir lets a later cd into its dir be followed only where
-  it surely ran first. A variable the command sets once holds that value from there on, joined
-  with the cwd where it is used, if the assignment surely ran (straight code, not after &&); else
-  that value or the one before it (its value in an enclosing stream, or the environment's, or
-  unset), each judged, through any variable set from it too. Where it may be unset it reads as ""
-  inside a word, and a target that is only that variable writes nothing. One set more than once,
-  with +=, or through export, local, read and the like with a value, is unknown, unless every
-  value is a temp path. $HOME, $PWD and `$_` resolve too, a `for` variable over plain words is
-  each of them, `${NAME}` and `${NAME:?word}` read as $NAME (and `${TMPDIR:-word}` as $TMPDIR),
-  any other default is an unknown part, and a relative target in a temp cwd is temp whatever it
-  holds. A path with an unknown part (a variable this can't follow, a substitution, a glob) is
-  judged by globbing it, each unknown part a `*`: no existing, non-empty file matches, so nothing
-  can be emptied, and it passes. The lexer drops quotes, so a path that exists as written
-  (`app/[id]/page.tsx`) is that file, not a glob. A word over PATH_MAX or holding a newline is no
-  path.
+  Each subshell, $(...), <(...) and >(...) is read from the cwd where it sits, a nested one inside
+  its own; where a `${...}` hides a marker, a stream's bodies are read after it, from its first
+  cwd if no cd ran in it (else unknown), with no mkdir counted. A backtick or heredoc body starts
+  at the event's cwd only when the command holds no cd, pushd or popd. `cd -` goes back to the cwd
+  before (unknown at first, and after a chdir, pushd, popd or dir-stack cd, whose outcome can't be
+  seen), or after a cd that may have failed also to the one before that. A cd may fail and leave
+  the shell where it was when its dir isn't there at hook time (no mkdir before it made it) or is
+  a temp dir the hook can't check (its own env has no TMPDIR; a mktemp dir is there):
+  `cd missing; echo x > f` is judged in both dirs, `cd missing && echo x > f` in the new one (in
+  the old one if negated: `! cd missing && ...`), the old one joining after the list. A cd to a
+  variable that may be unset succeeds either way: `cd ""` stays, `cd $D` goes home. CDPATH and
+  zsh's AUTO_CD are not followed. A cd word that is no command's head (inside a function or case
+  arm) makes the cwd unknown.
+  The cwd is a set of the dirs the shell may be in, and a target is judged in each: a cd that may
+  be skipped (after && or || in its list, in a pipeline, in a branch of an if or case, in a loop)
+  leaves both its dir and the one before (Writes.stream says how), a background list's cd stays in
+  its subshell, and setting OLDPWD makes `cd -` unknown. A mkdir lets a later cd into its dir be
+  followed only where it surely ran first. A variable the command sets once holds that value from
+  there on, joined with the cwd where it is used, if the assignment surely ran (straight code, not
+  after &&); else that value or the one before it (its value in an enclosing stream, or the
+  environment's, or unset), each judged, through any variable set from it too. Where it may be
+  unset it reads as "" inside a word, and a target that is only that variable writes nothing. One
+  set more than once, with +=, or through export, local, read and the like with a value, is
+  unknown, unless every value is a temp path. $HOME, $PWD and `$_` resolve too, a `for` variable
+  over plain words is each of them, `${NAME}` and `${NAME:?word}` read as $NAME (and
+  `${TMPDIR:-word}` as $TMPDIR), any other default is an unknown part, and a relative target in a
+  temp cwd is temp whatever it holds. A path with an unknown part (a variable this can't follow, a
+  substitution, a glob) is judged by globbing it, each unknown part a `*`: no existing, non-empty
+  file matches, so nothing can be emptied, and it passes. The lexer drops quotes, so a path that
+  exists as written (`app/[id]/page.tsx`) is that file, not a glob. A word over PATH_MAX or
+  holding a newline is no path.
   A target it can't work out (one whose glob matches a file, or whose dir itself is unknown) is
   denied once per command (rule bash-unresolved), and a command the lexer can't read is
   denied once when its raw text shows a truncating write or a tee (bash-unparsed): Hayden's pick,
@@ -487,7 +490,7 @@ class Writes:
         # `(a) cd x`) moves the cwd where this can't follow: unknown throughout.
         if any(sum(os.path.basename(w) in CD_COMMANDS for w in p[0])
                > (h[0] in CD_COMMANDS) for p, h in zip(pieces, heads)):
-            cwd = ANYWHERE
+            cwd, moved = ANYWHERE, True  # unpaired bodies too
         b, before, chain, alt, straight, at_list = 0, None, [], None, True, cwd
         made_at_start = set(self.made)
         # A variable this stream sets more than once is unknown throughout (unless every value
