@@ -980,6 +980,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     2026-12-06. mac-tests is unreachable from the lead: lead session c4bc6489's Remote Control is off and
     its old bridge id 404s; it hasn't heard main moved past f987007 (asked Hayden to run
     `/remote-control` here). compact-check's rerun passed 2026-12-03 (the #199 backlog row).
+    #203's first live use (sapphire lead, 2026-12-03 05:15Z, its #302): the plain
+    `gh pr merge --merge --match-head-commit` exited 1 on "the base branch policy prohibits
+    the merge"; after both required checks read SUCCESS on that head, the same command with
+    `--admin` exited 0 and the PR merged; its release run then pushed through the live rulesets.
+    `--admin` over a red or missing check was not tried, by design. Evidence in that repo's
+    hardening lane artifacts (merge-302-plain/admin-20261203.txt). Its `lane sync-main 302`
+    refused again on untracked `.claude/.cc-writes`, `.claude/settings.local.json` and
+    `.claude/worktrees` (a repo that doesn't install from its checkout): #204's case.
     Slots: trial only, never the suites first; check
     `lane ls` for another repo's timing run under machine quiet before each go; verify each
     trial log yourself. Commit STATUS gated: `! grep ... && git commit`.
@@ -997,7 +1005,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     Hayden the same day; #172 merged 2026-12-02 as 3d7850b, installed from main, lane kept
     open for the research gate):** mac-tests (on the Mac; not yet told main moved to 3d7850b,
     its session's bridge id 404'd and lead session c4bc6489's Remote Control is off), the gh merge-ask lane (opens after mac-tests
-    merges, same file), merge-admin (#203 draft, parked; a second repo's main got rulesets on 2026-12-03 and needs it too, sapphire lead session 2d598c78; its first live `--admin` merge result comes to the lead as evidence); Hayden moved it next, 2026-12-02, so the order is now merge-admin, mac-tests, the gh merge-ask lane (`feat/merge-admin`),
+    merges, same file), merge-admin (#203 draft, parked; a second repo's main got rulesets on 2026-12-03 and needs it too, sapphire lead session 2d598c78; its first live `--admin` merge worked 2026-12-03, see the 12-03 block above); Hayden moved it next, 2026-12-02, so the order is now merge-admin, mac-tests, the gh merge-ask lane (`feat/merge-admin`),
     bash-overwrite (`feat/bash-overwrite`), two-machine (`feat/two-machine-lanes`, items 1-5,
     pick B with the security-lane exception, Mac-to-PC lead route, and the sync-main fix pick
     C; several PRs, Keep open), practices' research gate (#205 draft: a `## Research` section
