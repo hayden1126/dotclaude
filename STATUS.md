@@ -980,6 +980,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     2026-12-06. mac-tests is unreachable from the lead: lead session c4bc6489's Remote Control is off and
     its old bridge id 404s; it hasn't heard main moved past f987007 (asked Hayden to run
     `/remote-control` here). compact-check's rerun passed 2026-12-03 (the #199 backlog row).
+    bash-overwrite parked 2026-12-03 with draft #206 pushed (its trial exit 0 at 81043e7; later
+    commits only touch overwrite_guard.py's unseen() and its tests): at its turn it merges
+    main, reruns the trial on the lead's slot, and asks before its install.
     #203's first live use (sapphire lead, 2026-12-03 05:15Z, its #302): the plain
     `gh pr merge --merge --match-head-commit` exited 1 on "the base branch policy prohibits
     the merge"; after both required checks read SUCCESS on that head, the same command with
