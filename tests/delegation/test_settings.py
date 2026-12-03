@@ -323,6 +323,16 @@ class Baseline(unittest.TestCase):
         self.assertLessEqual(entry["hooks"][0]["timeout"], 5)
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "ask-check.sh"), os.X_OK))
 
+    def test_the_plan_check_is_wired_on_exitplanmode_and_fails_open(self):
+        # The research gate: a deny before the plan dialog, by JSON. The entry runs the shim
+        # only when it exists and then exits 0, and the shim exits 0 on any failure.
+        check = 'bash "$HOME/.claude/hooks/plan-check.sh"'
+        (cmd,) = commands("PreToolUse", "ExitPlanMode")
+        self.assertEqual(cmd, '[ -f "$HOME/.claude/hooks/plan-check.sh" ] && ' + check + "; exit 0")
+        (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "ExitPlanMode"]
+        self.assertLessEqual(entry["hooks"][0]["timeout"], 5)
+        self.assertTrue(os.access(os.path.join(REPO, "hooks", "plan-check.sh"), os.X_OK))
+
     def test_the_practices_check_is_wired_on_edits_bash_and_session_start_and_fails_open(self):
         # One engine for every practices skill: L1 and L2 deny edits by JSON, L4 answers
         # SessionStart(compact), and startup carries its health line. On Bash, PreToolUse runs

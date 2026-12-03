@@ -677,6 +677,9 @@ PYTHON_NON_CALLS = {
         # and backticks: no substitution can ride in it)
         re.compile(r"""printf '\{"systemMessage":"practices hooks are down: python3 exited %s """
                    r"""running practices_check\.py; [^"'$`\\]*"\}\\n' """ r'"\$rc"'),),
+    "hooks/plan-check.sh": (  # the message when plan_check.py can't run, matched the same way
+        re.compile(r"""printf '\{"systemMessage":"the research gate is down: python3 exited %s """
+                   r"""running plan_check\.py; [^"'$`\\]*"\}\\n' """ r'"\$rc"'),),
     "hooks/macos-check.sh": (  # its warning text
         'missing="$missing, python3 ${found:-none} (needs 3.12 or newer)"',
         'echo "macOS: this session\'s PATH lacks Homebrew\'s tools (${missing#, }), so the '
