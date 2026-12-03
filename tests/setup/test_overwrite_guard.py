@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -728,6 +729,20 @@ class BashGuard(Fixture):
                         "f() { cd sub; }; f; : ${V:-$(cat > notes.md)}"):
             with self.subTest(command=command):
                 self.denied(command, "bash-unresolved")
+
+    def test_a_path_that_starts_with_two_slashes_is_judged(self):
+        # Two unset parts make `//f`: normpath keeps a leading `//`, whose dirname is itself, and
+        # the temp-dir walk up from it once never ended (the hook would time out and allow).
+        # In a child with a timeout: the old code hangs rather than fails.
+        command = 'ls | head; A=$(pwd); n=x; echo x > "$A/$n/notes.md"'
+        p = subprocess.run([sys.executable, "-I", "-c", (
+            "import importlib.util, sys; spec = importlib.util.spec_from_file_location("
+            f"'g', {os.path.join(REPO, 'hooks', 'overwrite_guard.py')!r}); "
+            "g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g); "
+            "assert not g.temp_path('//', {}); "
+            f"g.judge_bash({command!r}, {self.proj!r}, {{}}, lambda r, p: False)")],
+            capture_output=True, text=True, timeout=10)
+        self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_a_long_script_word_is_judged_fast(self):
         # A 50 KB `python3 -c` script as a command's last word once went to realpath() as a

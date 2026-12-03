@@ -402,7 +402,7 @@ def temp_path(path, env):
     path = os.path.normpath(path)
     for real in {path, os.path.realpath(path)}:
         d = real
-        while d not in ("/", ""):
+        while d not in ("/", "", os.path.dirname(d)):  # `//` is its own dirname
             if any(fnmatch.fnmatchcase(d, r) for r in roots):
                 return True
             d = os.path.dirname(d)
@@ -875,7 +875,7 @@ class Writes:
             if cwd is UNKNOWN or cwd == TEMP:
                 return cwd
             word = os.path.join(cwd, word)
-        path = os.path.normpath(word)
+        path = re.sub(r"^//+", "/", os.path.normpath(word))  # normpath keeps a leading `//`
         if WILD in path or re.search(r"[*?\[]", path):
             return path if pattern else self.unseen(path) if new_ok else UNKNOWN
         return TEMP if temp_path(path, self.env) and not concrete else path
