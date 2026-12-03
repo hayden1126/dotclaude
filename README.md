@@ -769,7 +769,7 @@ need nothing extra.
   target it can't work out (a variable whose value the command doesn't show, a glob matching
   an existing file) and a command it can't parse that shows a write are denied once per
   command; a name with an unknown part that matches no existing file passes. Replayed over
-  this machine's 289,442 past Bash calls, it would have denied 415 (0.14%) in 202 of 6,154
+  this machine's 289,579 past Bash calls, it would have denied 415 (0.14%) in 201 of 6,155
   sessions, for 172 unread files, 261 unknown targets and 16 unparsed commands (one call can
   hold several). Commands are read with the excluded guard's
   zsh lexer: quotes, heredocs, subshells, substitutions, a literal `cd` and `bash -c '...'` are

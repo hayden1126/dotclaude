@@ -85,9 +85,9 @@ rule: the new size can't be known.
   one reason, and the practices hook's warning, kept in its state file, can then pass unseen:
   57 of the replay's 415 denies. Hayden accepted that overlap over deferring to it (2026-12-02),
   which would let those overwrites through.
-  Replayed over this machine's transcripts on 2026-12-03 (289,442 Bash calls in 6,154 sessions;
+  Replayed over this machine's transcripts on 2026-12-03 (289,579 Bash calls in 6,155 sessions;
   a target counted as existing only if born over 5 s before the call; no TMPDIR, as in the
-  hook's own env): 415 would-be denies (0.14%) in 202 sessions; by rule, one call can hold
+  hook's own env): 415 would-be denies (0.14%) in 201 sessions; by rule, one call can hold
   several: 172 read-proof, 261 unresolved, 16 unparsed. Judging a command past the prefilter
   took 0.8 ms at the median and 21 ms at p95.
   Cost: the shim and may_write() skip python, then the lexer, when no `>` is left once appends,
