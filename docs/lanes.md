@@ -1124,10 +1124,13 @@ Before it finishes, work in `.lane-next/tree`, a lane index unlike HEAD (a commi
 naming the paths; a file still at the old commit's content (absent where that commit lacks the
 path, a dir where it has a tree, a link by its target, a file hashed under that commit's own
 `.gitattributes`) is named as old, with the `git restore` that heals it. Submodule checkouts
-don't count: git never moves them on a switch (`git submodule update` does). A commit made since
-that puts an old file back (its mode too), undoing `<b>`'s change, refuses too, naming the restore
-from the adopt's result: the move's commit, or after a switch `<b>`'s tip until the base is merged
-in, then that merge, so a base merge made by hand passes. A path that merge leaves conflicted is
+don't count: git never moves them on a switch (`git submodule update` does). A file left where
+the index has a submodule does count, and a submodule's dir left where `<b>` has a file is named
+to move out of the lane first, since the restore would delete it, its own repository included. A
+commit made since that puts an old file back (its mode too), undoing `<b>`'s change, refuses too,
+naming the restore from the adopt's result: the move's commit, or after a switch `<b>`'s tip until
+the base is merged in, then the merge of the newest base the lane holds (it may be newer than the
+one adopt read), so a base merge made by hand passes. A path that merge leaves conflicted is
 judged against `<b>`'s tip: a resolution to exactly the old file refuses, asking for the conflict
 to be resolved again. When the lane already holds the base (a merge made by hand), adopt merges
 or rebases nothing, since a rebase would flatten that merge. Anything else refuses, naming no commit. After a switch or a move, adopt also checks that the tree matches

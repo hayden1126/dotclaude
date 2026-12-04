@@ -753,6 +753,29 @@ class Adopt(NextBase):
         self.assertIn("sub", self.git("status", "--porcelain", cwd=self.path))
         self.assertEqual(self.in_lane(lambda m, repo: m.switch_leftovers(repo, set())), ([], []))
 
+    def test_a_file_left_where_the_index_has_a_submodule_is_stale(self):
+        # The status that skips submodules hides a file git couldn't delete at a gitlink path.
+        self.started()
+        self.commit("sub", "a file\n", cwd=self.path)
+        self.git("rm", "-q", "--cached", "sub", cwd=self.path)
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},sub", cwd=self.path)
+        self.git("commit", "-qm", "gitlink", cwd=self.path)
+        self.assertEqual(self.in_lane(lambda m, repo: m.switch_leftovers(repo, set())),
+                         (["sub"], []))
+
+    def test_a_submodule_left_where_the_branch_has_a_file_is_moved_first(self):
+        # git restore deletes the dir there, the submodule's own .git included (measured).
+        self.started()
+        sub = os.path.join(self.path, "sub")
+        os.makedirs(sub)
+        self.git("init", "-q", cwd=sub)
+
+        def heal(m, repo):
+            return " then ".join(m.adopt_heal(repo, NEXT, ["chart.txt", "sub"], [], merge=False))
+        cmds = self.in_lane(heal)
+        self.assertTrue(cmds.startswith("move sub out of the lane"), cmds)
+        self.assertIn("restore --source=HEAD --worktree -- chart.txt sub`", cmds)
+
     def test_content_is_reads_the_commits_own_attributes(self):
         self.started()
         self.write(os.path.join(self.path, "w.sh"), "a\r\n")
@@ -1160,6 +1183,34 @@ class AdoptReadOnly(NextBase):
         p = self.next("adopt")
         self.assertRefused(p, "resolve the base merge's conflict in guard/check.sh again")
         self.assertNotIn("restore --source=", p.stderr)
+
+    def test_a_hand_merge_of_a_newer_base_is_judged_against_it(self):
+        # main changes z.txt (z0 to z1) before the branch starts, and reverts that after the
+        # adopt read the base. Hayden's hand merge of the newer base brings z0 back, as the old
+        # commit had it: the result of that merge, not a revert of the branch's change.
+        self.lane("init", "--next-rebase")
+        self.commit("z.txt", "z0\n")
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin", cwd=self.path)
+        self.git("merge", "-q", "--no-edit", "origin/main", cwd=self.path)
+        self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
+        self.commit("z.txt", "z1\n")
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin", cwd=self.path)
+        self.started()
+        self.commit("guard/check.sh", "v2\n", cwd=self.tree)
+        self.merge_queued()
+        self.lock()
+        self.in_process_adopt()
+        self.commit("z.txt", "z0\n")
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin", cwd=self.path)
+        os.chmod(self.guard, 0o755)
+        self.git("restore", "--source=HEAD", "--worktree", "--", "guard/check.sh", cwd=self.path)
+        self.git("merge", "-q", "--no-edit", "refs/remotes/origin/main", cwd=self.path)
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.read(os.path.join(self.path, "z.txt")), "z0\n")
 
     def test_a_mode_only_revert_since_the_switch_refuses(self):
         # The branch makes tool.sh executable; a commit since puts the old mode back.

@@ -8675,17 +8675,25 @@ def switch_leftovers(repo: Repo, dropped: set[str]) -> tuple[list[str], list[str
     the branch and the file at the old blob; and it only warns when it can't delete a file the
     branch drops (dropped: the switch's deletions). Only those count among the untracked: an
     ignore rule the queued PR added, which the branch lacks until the merge, shows others.
-    Submodules don't count: git never moves their checkouts on a switch (`git submodule update`
-    does), so a gitlink the branch changes is no failed write."""
+    A submodule's checkout doesn't count: git never moves one on a switch (`git submodule
+    update` does), so a gitlink the branch changes is no failed write. But a file or link where
+    the index has a submodule is one git couldn't delete, and the status that skips submodules
+    hides it too, so it is read from the index."""
     p = next_git(repo, ["-c", "core.fsmonitor=false", "status", "--porcelain", "-z",
                         "--no-renames", "--untracked-files=all", "--ignore-submodules=all"])
-    stale, extra = [], []
+    stale, extra = set(), []
     for item in p.stdout.split("\0"):
         if item[:2] == "??":
             if item[3:] in dropped:
                 extra.append(item[3:])
         elif item:
-            stale.append(item[3:])
+            stale.add(item[3:])
+    for item in next_git(repo, ["ls-files", "--stage", "-z"]).stdout.split("\0"):
+        if item.startswith("160000 "):  # "<mode> <object> <stage>\t<path>"
+            rel = item.partition("\t")[2]
+            path = os.path.join(repo.toplevel, rel)
+            if os.path.islink(path) or (os.path.lexists(path) and not os.path.isdir(path)):
+                stale.add(rel)
     return sorted(stale), sorted(extra)
 
 
@@ -8713,12 +8721,19 @@ def adopt_heal(repo: Repo, branch: str, stale: list[str], extra: list[str],
                merge: bool = True) -> list[str]:
     """The commands, for Hayden's own terminal, that finish an adopt stopped after its switch:
     restore the stale paths, clean the files the branch drops, merge or rebase the base (full
-    refs: base_ref). Every path is listed and quoted, since he runs them outside the sandbox."""
+    refs: base_ref). Every path is listed and quoted, since he runs them outside the sandbox.
+    A submodule checkout left where the branch has a file comes first: the restore deletes the
+    dir, its own repository included."""
     cfg = repo.config()
     base = base_ref(cfg)
     verb = "rebase" if cfg.get("next_rebase") is True else "merge --no-edit"
     lane_git = f"git -C {shlex.quote(repo.toplevel)}"
     heal = []
+    repos = [p for p in stale if not os.path.islink(os.path.join(repo.toplevel, p))
+             and os.path.lexists(os.path.join(repo.toplevel, p, ".git"))]
+    if repos:
+        heal.append(f"move {' '.join(shlex.quote(p) for p in repos)} out of the lane (a "
+                    f"submodule's own repository, which the restore would delete)")
     if stale:
         heal.append(f"`{lane_git} restore --source=HEAD --worktree -- "
                     f"{' '.join(shlex.quote(p) for p in stale)}`")
@@ -8893,18 +8908,25 @@ def lane_changes(repo: Repo) -> list[str]:
     return sorted(item[3:] for item in p.stdout.split("\0") if item)
 
 
-def result_tree(repo: Repo, mark: MoveMark) -> tuple[str, set[str]]:
+def result_tree(repo: Repo, mark: MoveMark, head: str) -> tuple[str, set[str]]:
     """(what the adopt leads to, the paths a merge leaves to Hayden): a move's commit, which is
-    the merge already; after a switch, the merge of the base it read into the branch (merge
-    drivers off, as adopt_plan's), whose conflicted paths he resolves by hand. A rebase's
-    result has the same files where nothing conflicts."""
+    the merge already; after a switch, the merge into the branch (merge drivers off, as
+    adopt_plan's) of the newest base head holds (its merge-base with the base ref, when that
+    descends from the base adopt read: Hayden may merge a newer one by hand), whose conflicted
+    paths he resolves by hand. A rebase's result has the same files where nothing conflicts."""
     if mark.kind == "move":
         return mark.to, set()
+    base = mark.base
+    now = next_git(repo, ["merge-base", head, base_ref(repo.config())], ok=(0, 1, 128))
+    newer = now.stdout.strip()
+    if now.returncode == 0 and lanelib.SHA_RE.fullmatch(newer) and next_git(
+            repo, ["merge-base", "--is-ancestor", mark.base, newer], ok=(0, 1)).returncode == 0:
+        base = newer
     p = next_git(repo, [*drivers_off(repo), "merge-tree", "--write-tree", "-z", "--name-only",
-                        "--no-messages", "--end-of-options", mark.to, mark.base], ok=(0, 1))
+                        "--no-messages", "--end-of-options", mark.to, base], ok=(0, 1))
     tree, *paths = p.stdout.split("\0")
     if not lanelib.SHA_RE.fullmatch(tree):
-        raise LaneError(f"git merge-tree gave no tree merging {mark.base[:12]} into "
+        raise LaneError(f"git merge-tree gave no tree merging {base[:12]} into "
                         f"{mark.to[:12]}, so adopt stopped: ask Hayden")
     return tree, {x for x in paths if x}
 
@@ -8919,7 +8941,7 @@ def reverted(repo: Repo, mark: MoveMark, head: str) -> tuple[list[str], list[str
     to exactly the old entry refuses, the safe side."""
     merged = mark.kind == "switch" and next_git(
         repo, ["merge-base", "--is-ancestor", mark.base, head], ok=(0, 1)).returncode == 0
-    result, conflicted = result_tree(repo, mark) if merged else (mark.to, set())
+    result, conflicted = result_tree(repo, mark, head) if merged else (mark.to, set())
     changed = next_names(repo, ["diff", "--name-only", "--no-renames", mark.to, head],
                          repo.toplevel)
     if not changed:
