@@ -2,9 +2,9 @@
 """lane: parallel Claude sessions, one git worktree ("lane") each, with single-writer records.
 
   lane init [--root DIR] [--setup CMD] [--ports A-B] [--block N] [--cap N] [--locks A,B]
-            [--autopass | --no-autopass] [--model M] [--effort E] [--trial-link P,Q]
-            [--trial-locks A,B] [--heavy LOCK:PATTERNS ...] [--short-run SECS]
-            [--lock-tickets A,B] [--shared-locks A[=N],B]
+            [--autopass | --no-autopass] [--next-rebase | --no-next-rebase] [--model M]
+            [--effort E] [--trial-link P,Q] [--trial-locks A,B] [--heavy LOCK:PATTERNS ...]
+            [--short-run SECS] [--lock-tickets A,B] [--shared-locks A[=N],B]
   lane new <id> [--branch B] [--reuse-branch] [--claim N ...] [--goal T] [--files T]
                [--overlaps T] [--done-when T] [--constraints T]
   lane adopt <path> [--id SLUG]
@@ -70,8 +70,9 @@ wait"): `start` checks a new branch out from the base in the lane's .lane-next/ 
 own git dir naming the common dir, as trial's, so commits land on the shared branch) once the
 lane's HEAD is pushed; `check` exits 1 naming the files it changes that the queued PR changes too;
 `adopt`, after the merge (a merge commit, or a squash or rebase whose content the base holds;
-`--merged` skips that check), switches the lane to that branch, merges the base in and removes
-.lane-next; `drop` removes a clean one, keeping the branch; `wait-release` exits 0 once no
+`--merged` skips that check), switches the lane to that branch, merges the base in (or rebases
+onto it, with init's --next-rebase) and removes .lane-next, refusing first, with nothing changed,
+when the switch or the merge would write a path it can't write here; `drop` removes a clean one, keeping the branch; `wait-release` exits 0 once no
 installed link points into any lane and, where links read the main checkout, that checkout
 holds the queued PR's merge and setup.sh installed from it since; 1 at its timeout. `done` refuses a lane while .lane-next
 stands.
@@ -1544,6 +1545,8 @@ def cmd_init(args) -> None:
         parse_block(cfg.get("block", 1), parse_ports(cfg["ports"]))  # the two, as they'll stand
         if args.autopass is not None:  # unset means on (autopass_state.decide)
             cfg["autopass"] = args.autopass
+        if args.next_rebase is not None:  # unset means merge (next_adopt)
+            cfg["next_rebase"] = args.next_rebase
         for key in PICKS:  # empty means no flag at `open`: the pin, or the default effort
             value = getattr(args, key)
             if value == "":
@@ -8571,6 +8574,64 @@ def next_check(repo: Repo, lane: dict) -> int:
     return 0
 
 
+def unwritable(top: str, paths) -> list[str]:
+    """The paths (relative to top) git couldn't create, rewrite or delete here, read without
+    writing anything. git replaces a file by unlinking it and creating it anew, so each path
+    needs the deepest entry on its way that exists to take the change: a dir git creates in must
+    pass access(W_OK); an entry git deletes (the path itself, or a file or link where a dir must
+    go) must be no device and no mount point (the Bash sandbox's /dev/null mounts over protected
+    paths the repo lacks: unlink says EBUSY), sit on no read-only mount (statvfs's ST_RDONLY:
+    the sandbox's read-only binds, EROFS), and its dir must pass access(W_OK). Each measured in
+    the sandbox on Linux (docs/lanes.md, "The second checkout"). limit: macOS's sandbox may deny
+    a write these reads allow (unmeasured); adopt's check of the tree after the switch catches
+    that one late."""
+    def creatable(d: str) -> bool:
+        return os.access(d, os.W_OK)
+
+    def deletable(x: str) -> bool:
+        try:
+            mode = os.lstat(x).st_mode
+            ro = not stat.S_ISLNK(mode) and os.statvfs(x).f_flag & os.ST_RDONLY
+        except OSError:
+            return False
+        return not (stat.S_ISCHR(mode) or stat.S_ISBLK(mode) or ro or os.path.ismount(x)
+                    ) and creatable(os.path.dirname(x))
+
+    stuck = []
+    for rel in sorted(set(paths)):
+        want = os.path.join(top, rel)
+        at = want
+        while at != top and not os.path.lexists(at):
+            at = os.path.dirname(at)
+        is_dir = os.path.isdir(at) and not os.path.islink(at)
+        if not (deletable(at) if at == want or not is_dir else creatable(at)):
+            stuck.append(rel)
+    return stuck
+
+
+def adopt_paths(repo: Repo, branch: str, base: str, rebase: bool) -> tuple[set[str], set[str]]:
+    """(the paths the switch to branch rewrites, the paths the base's merge or rebase then
+    rewrites), each read from git without touching the lane. A merge writes its result tree,
+    conflicted or not (merge-tree's, as GitHub would, merge drivers off); a rebase first checks
+    the base out, then replays each commit of branch's own on it."""
+    names = lambda *a: next_names(repo, ["diff", "--name-only", "--no-renames", *a],
+                                  repo.toplevel)
+    switch = names("HEAD", branch)
+    if next_git(repo, ["merge-base", "--is-ancestor", base, branch], ok=(0, 1)).returncode == 0:
+        return switch, set()
+    if rebase:
+        later = names(branch, base)
+        for line in next_git(repo, ["log", "--no-merges", "--format=", "--name-only",
+                                    "--no-renames", "-z", f"{base}..{branch}"]
+                             ).stdout.split("\0"):
+            if line.strip("\n"):
+                later.add(line.strip("\n"))
+        return switch, later
+    p = next_git(repo, [*drivers_off(repo), "merge-tree", "--write-tree", "--no-messages",
+                        "--end-of-options", branch, base], ok=(0, 1))
+    return switch, names(branch, p.stdout.split("\n", 1)[0].strip())
+
+
 def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
     tree, branch = next_tree(repo, lane)
     if dirty := next_dirty(repo, tree):
@@ -8579,8 +8640,10 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
     if dirty := next_dirty(repo, repo.toplevel):
         raise LaneError(f"lane {lane['id']} has uncommitted or untracked files "
                         f"({some_names(dirty)}): commit or clear them, then rerun")
-    base = base_ref(repo.config())
+    cfg = repo.config()
+    base = base_ref(cfg)
     short = base.removeprefix("refs/remotes/")
+    rebase = cfg.get("next_rebase") is True
     if not merged and not merged_base(repo, base):
         raise LaneError(f"{short} doesn't hold lane {lane['id']}'s HEAD yet: once the queued PR "
                         f"has merged, fetch (a bare `git fetch {short.split('/')[0]}`), then rerun. "
@@ -8590,7 +8653,39 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
                                                      ).stdout.strip():
         raise LaneError(f"{lanelib.NEXT_DIR}'s HEAD isn't branch {branch}'s tip: look at both "
                         "before adopting either")
+    remote, _ = base_parts(repo, cfg)
+    if rebase and rev(repo, f"refs/remotes/{remote}/{branch}"):
+        raise LaneError(f"this repo rebases on adopt (`lane init --next-rebase`), and {branch} is "
+                        f"on {remote} already: a rebase would need a force push. Merge "
+                        f"{short} into it by hand, or ask Hayden")
+    verb = "rebase" if rebase else "merge --no-edit"
+    lane_git = f"git -C {shlex.quote(repo.toplevel)}"
+    switch, later = adopt_paths(repo, branch, base, rebase)
+    stuck_switch = unwritable(repo.toplevel, switch)
+    stuck_later = unwritable(repo.toplevel, later)
+    if stuck_switch or stuck_later:
+        stuck = sorted(set(stuck_switch) | set(stuck_later))
+        shown_paths = " ".join(shlex.quote(p) for p in stuck)
+        raise LaneError(shown(
+            f"adopting {branch} rewrites {len(stuck)} path(s) this sandbox won't write, so "
+            f"nothing was changed: {some_names(stuck)}. Hayden finishes it outside the sandbox: "
+            f"(1) here, `lane next drop` (removes the clean {lanelib.NEXT_DIR}, keeps {branch}); "
+            f"(2) in his own terminal, read `{lane_git} diff HEAD {branch} -- {shown_paths}`"
+            + (f" and `{lane_git} diff {branch} {short} -- {shown_paths}`" if stuck_later else "")
+            + f", then run `{lane_git} switch {branch}` and `{lane_git} {verb} {short}`"))
     next_git(repo, ["switch", "-q", branch])
+    # git's switch exits 0 when a write fails partway (checkout ignores unpack_trees' write
+    # errors), leaving HEAD and the index on branch and the file at the old blob.
+    stale = next_names(repo, ["diff", "--name-only", "--no-renames", "HEAD"], repo.toplevel)
+    on = next_git(repo, ["symbolic-ref", "-q", "HEAD"], ok=(0, 1)).stdout.strip()
+    if stale or on != f"refs/heads/{branch}":
+        raise LaneError(shown(
+            f"the switch to {branch} left {some_names(stale) or 'HEAD elsewhere'} unlike HEAD "
+            f"(a write git couldn't make here), so {lanelib.NEXT_DIR} stays and nothing was "
+            f"merged: (1) here, `lane next drop`; (2) in Hayden's own terminal, `{lane_git} "
+            f"restore --source=HEAD --worktree -- "
+            f"{' '.join(shlex.quote(p) for p in sorted(stale))}` and `{lane_git} {verb} "
+            f"{short}`"))
     removed = f"{lanelib.NEXT_DIR} removed"
     try:
         remove_next(repo)
@@ -8600,15 +8695,23 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
                    "and `lane next start` refuse while it stands; `lane next drop` finishes the "
                    "removal"))
     sha = rev(repo, base) or ""
-    p = next_git(repo, ["merge", "-q", "--no-edit", base], ok=(0, 1, 128))
+    if not later:
+        say(f"lane next: lane {lane['id']} on branch {branch}, which holds {short} "
+            f"({sha[:12]}) already; {removed}")
+        return
+    if rebase:
+        p = next_git(repo, ["rebase", "-q", base], ok=(0, 1, 128))
+    else:
+        p = next_git(repo, ["merge", "-q", "--no-edit", base], ok=(0, 1, 128))
     if p.returncode != 0:
         conflicted = next_names(repo, ["diff", "--name-only", "--diff-filter=U"], repo.toplevel)
         what = (f"a conflict in {some_names(conflicted)}" if conflicted
                 else shown((p.stderr.strip().splitlines() or [f"exit {p.returncode}"])[-1]))
-        raise LaneError(f"lane {lane['id']} is on branch {branch}, and merging {short} "
-                        f"({sha[:12]}) into it stopped on {what}: resolve it and commit")
-    say(f"lane next: lane {lane['id']} on branch {branch}, {short} ({sha[:12]}) merged in; "
-        f"{removed}")
+        then = "`git rebase --continue`" if rebase else "commit"
+        raise LaneError(f"lane {lane['id']} is on branch {branch}, and {verb.split()[0]} onto "
+                        f"{short} ({sha[:12]}) stopped on {what}: resolve it and {then}")
+    say(f"lane next: lane {lane['id']} on branch {branch}, "
+        f"{'rebased onto' if rebase else 'merged in'} {short} ({sha[:12]}); {removed}")
 
 
 def rmtree_writable(path: str) -> None:
@@ -8796,6 +8899,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--locks", help="comma-separated names `lane lock` accepts, e.g. gate,e2e")
     p.add_argument("--autopass", action=argparse.BooleanOptionalAction, default=None,
                    help="auto-pass in the lanes and the main checkout (on when never set)")
+    p.add_argument("--next-rebase", action=argparse.BooleanOptionalAction, default=None,
+                   help="`lane next adopt` rebases the next branch onto the base in place of "
+                        "merging the base in (off when never set)")
     p.add_argument("--model", help="claude --model for each `lane open` ('' for the "
                                    "ANTHROPIC_MODEL pin)")
     p.add_argument("--effort", help="claude --effort for each `lane open` ('' for the user's "

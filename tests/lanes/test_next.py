@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from unittest import mock
@@ -311,6 +312,206 @@ class Adopt(NextBase):
     def test_no_checkout_refuses(self):
         self.merge_queued()
         self.assertRefused(self.next("adopt"), "no second checkout")
+
+
+@unittest.skipIf(os.geteuid() == 0, "root writes in a 0555 dir anyway")
+class AdoptReadOnly(NextBase):
+    """A tracked file in guard/, a dir the lane can't write (the test's 0555 stands in for the
+    sandbox's read-only mounts): an adopt whose switch or base merge rewrites it refuses before
+    touching anything, so the lane is never left on the new branch with stale files."""
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(os.path.join(self.main, "guard"))
+        self.commit("guard/check.sh", "v1\n")
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin", cwd=self.path)
+        self.git("merge", "-q", "--no-edit", "origin/main", cwd=self.path)
+        self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
+        self.guard = os.path.join(self.path, "guard")
+
+    def lock(self):
+        os.chmod(self.guard, 0o555)
+        self.addCleanup(lambda: os.path.isdir(self.guard) and os.chmod(self.guard, 0o755))
+
+    def assertUntouched(self, head):
+        self.assertEqual(self.branch_of(self.path), "chart-fix")
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.path), head)
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+        self.assertTrue(os.path.isdir(self.tree))
+        self.assertEqual(self.read(os.path.join(self.guard, "check.sh")), "v1\n")
+
+    def test_a_switch_that_rewrites_a_read_only_path_refuses_first(self):
+        self.started()
+        self.commit("guard/check.sh", "v2\n", cwd=self.tree)
+        self.merge_queued()
+        head = self.git("rev-parse", "HEAD", cwd=self.path)
+        self.lock()
+        p = self.next("adopt")
+        self.assertRefused(p, "guard/check.sh")
+        self.assertIn(f"switch {NEXT}", p.stderr)  # the command to run by hand
+        self.assertUntouched(head)
+
+    def test_a_base_merge_that_rewrites_a_read_only_path_refuses_first(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.commit("guard/check.sh", "v2\n")
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin", cwd=self.path)
+        head = self.git("rev-parse", "HEAD", cwd=self.path)
+        self.lock()
+        p = self.next("adopt")
+        self.assertRefused(p, "guard/check.sh")
+        self.assertIn("merge --no-edit", p.stderr)
+        self.assertUntouched(head)
+
+    def test_a_rebase_onto_a_base_that_rewrites_a_read_only_path_refuses_first(self):
+        self.lane("init", "--next-rebase")
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.commit("guard/check.sh", "v2\n")
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin", cwd=self.path)
+        head = self.git("rev-parse", "HEAD", cwd=self.path)
+        self.lock()
+        p = self.next("adopt")
+        self.assertRefused(p, "guard/check.sh")
+        self.assertIn("rebase origin/main", p.stderr)
+        self.assertUntouched(head)
+
+    def test_a_switch_git_leaves_stale_refuses_before_the_merge(self):
+        # The check above missed it (patched out here, as macOS's sandbox may): git's switch
+        # exits 0 with guard/check.sh at the old blob, and adopt stops there with .lane-next kept.
+        self.started()
+        self.commit("guard/check.sh", "v2\n", cwd=self.tree)
+        self.merge_queued()
+        self.lock()
+        lane_mod = test_cli.load_lane_script()
+        cwd = os.getcwd()
+        os.chdir(self.path)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    mock.patch.object(lane_mod, "unwritable", return_value=[]), \
+                    self.assertRaises(lane_mod.LaneError) as refused:
+                lane_mod.cmd_next(argparse.Namespace(verb="adopt", merged=False))
+        finally:
+            os.chdir(cwd)
+        self.assertIn("guard/check.sh", str(refused.exception))
+        self.assertIn("restore --source=HEAD --worktree", str(refused.exception))
+        self.assertIn("`lane next drop`", str(refused.exception))
+        self.assertEqual(self.branch_of(self.path), NEXT)
+        self.assertTrue(os.path.isdir(self.tree))
+        self.assertEqual(self.read(os.path.join(self.guard, "check.sh")), "v1\n")
+        self.assertNotIn("Merge", self.git("log", "-1", "--format=%s", cwd=self.path))
+        # The way out it names: drop the clean checkout, then the hand restore heals the file.
+        p = self.next("drop")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        os.chmod(self.guard, 0o755)
+        self.git("restore", "--source=HEAD", "--worktree", "--", "guard/check.sh", cwd=self.path)
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+
+    def test_a_read_only_dir_nothing_rewrites_lets_adopt_through(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.lock()
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.branch_of(self.path), NEXT)
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+
+
+class AdoptRebase(NextBase):
+    """`lane init --next-rebase`: adopt rebases the next branch onto the base, so the lane's
+    history stays linear."""
+
+    def setUp(self):
+        super().setUp()
+        self.lane("init", "--next-rebase")
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+
+    def test_adopt_rebases_onto_the_base(self):
+        self.merge_queued()
+        self.commit("later.txt", "main moved\n")
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin", cwd=self.path)
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("rebased onto origin/main", p.stdout)
+        self.assertEqual(self.branch_of(self.path), NEXT)
+        self.assertEqual(self.git("rev-parse", "HEAD~1", cwd=self.path),
+                         self.git("rev-parse", "origin/main", cwd=self.path))
+        self.assertEqual(self.git("rev-list", "--merges", "origin/main..HEAD", cwd=self.path), "")
+        for name in ("chart.txt", "next.txt", "later.txt"):
+            self.assertTrue(os.path.exists(os.path.join(self.path, name)), name)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_branch_on_the_remote_refuses(self):
+        self.merge_queued()
+        self.git("push", "-q", "origin", NEXT)
+        self.git("fetch", "-q", "origin", cwd=self.path)
+        p = self.next("adopt")
+        self.assertRefused(p, "force push")
+        self.assertEqual(self.branch_of(self.path), "chart-fix")
+        self.assertTrue(os.path.isdir(self.tree))
+
+    def test_a_conflict_is_left_to_resolve_and_continue(self):
+        self.commit("README.md", "next's words\n", cwd=self.tree)
+        self.commit("README.md", "main's words\n")
+        self.git("push", "-q", "origin", "main")
+        self.merge_queued()
+        p = self.next("adopt")
+        self.assertRefused(p, "git rebase --continue")
+        self.assertIn("README.md", p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_off_again_merges(self):
+        self.lane("init", "--no-next-rebase")
+        self.merge_queued()
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("merged in", p.stdout)
+
+
+class Unwritable(unittest.TestCase):
+    """The check adopt runs before it touches the lane, on paths read in place."""
+
+    def setUp(self):
+        self.lane_mod = test_cli.load_lane_script()
+        self.top = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.top, True)
+
+    def stuck(self, top, *paths):
+        return self.lane_mod.unwritable(top, paths)
+
+    def test_a_device_or_mount_point_is_stuck(self):
+        # The sandbox's /dev/null mount over a protected path the repo lacks; a mount point.
+        self.assertEqual(self.stuck("/dev", "null"), ["null"])
+        self.assertEqual(self.stuck("/dev", "null/inside"), ["null/inside"])
+        self.assertEqual(self.stuck("/", "proc"), ["proc"])
+
+    def test_writable_paths_pass(self):
+        os.makedirs(os.path.join(self.top, "a"))
+        ro_file = os.path.join(self.top, "a", "f.txt")
+        with open(ro_file, "w") as f:
+            f.write("x")
+        os.chmod(ro_file, 0o444)  # git unlinks it: the file's own mode doesn't matter
+        self.assertEqual(self.stuck(self.top, "a/f.txt", "a/new.txt", "b/c/new.txt", "new"), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes in a 0555 dir anyway")
+    def test_a_read_only_dir_sticks_what_git_writes_in_it(self):
+        ro = os.path.join(self.top, "ro")
+        os.makedirs(os.path.join(ro, "sub"))
+        with open(os.path.join(ro, "f.txt"), "w") as f:
+            f.write("x")
+        os.chmod(ro, 0o555)
+        self.addCleanup(os.chmod, ro, 0o755)
+        self.assertEqual(self.stuck(self.top, "ro/f.txt", "ro/new.txt", "ro/f.txt/under",
+                                    "ro/deep/new.txt", "ro/sub/new.txt", "ok.txt"),
+                         ["ro/deep/new.txt", "ro/f.txt", "ro/f.txt/under", "ro/new.txt"])
 
 
 class Drop(NextBase):

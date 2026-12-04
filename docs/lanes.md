@@ -1046,6 +1046,41 @@ started at). A file in both means a review fix on the queued PR would conflict, 
 commits what it has and stops building until the merge. After the merge, `lane next adopt`
 switches the lane to `<b>`, merges the base into it and removes `.lane-next`.
 
+**Adopting past the sandbox's read-only paths** (lane next-adopt, 2026-12-04). Another repo's lane
+reported an adopt that switched the lane while the sandbox held 7 tracked files read-only
+(`.claude/skills` and that repo's `denyWrite` guard scripts). git's `switch` exits 0 when a write
+fails partway (checkout ignores unpack_trees' write errors), so HEAD and the index moved, the
+files kept the old blobs, `.lane-next` was removed, and the merge stopped on "fatal: read-tree
+failed". A test with a 0555 dir showed worse: when only the switch is blocked, adopt reported
+success with the file stale. Now adopt first lists, from git alone, every path the switch and
+the base's merge (or rebase) would write: the switch's diff, then the diff to the result tree
+`git merge-tree --write-tree` builds (conflicted or not), or for a rebase the diff to the base
+plus each replayed commit's paths. It refuses, with nothing changed, when any of them can't be
+written here. A dir git creates in must pass `access(W_OK)`; an entry git deletes must be no
+device, no mount point and on no read-only mount (statvfs's `ST_RDONLY`), in a dir that passes
+`access(W_OK)`. Those rules come from a probe in the sandbox (Linux): a protected path the lane
+lacks is a `/dev/null` mount (a char device, a mount point, `access(W_OK)` true), and one it has
+is a read-only bind (`ST_RDONLY`, `access(W_OK)` false).
+
+The refusal names the paths and hands the rest to Hayden, in his own terminal: `lane next drop`
+in the lane first (the checkout is clean, and its branch hasn't moved yet), then the printed
+`git diff` to read, then `git -C <lane> switch <b>` and the merge or rebase. Hayden's pick
+(2026-12-04): no sandbox-off adopt, since its bytes would come from the shared objects and refs
+any lane's sandbox can write and land in exactly the files whose hooks run outside the sandbox
+at the next session (LR7's risk, as for `start` above). After the switch, adopt checks that the
+tree matches HEAD before it removes `.lane-next` or merges: when it doesn't (macOS's sandbox may
+deny a write these reads allow, unmeasured), it stops there, keeps `.lane-next`, and names the
+`git restore --source=HEAD --worktree` that heals the stale paths. `lane next start` writes only
+under `.lane-next/tree`, where the sandbox mounts nothing, and removes the dir when any of its git
+steps fails; `drop` only removes `.lane-next`, and finishes a removal cut short.
+
+**Rebase on adopt.** `lane init --next-rebase` (Hayden's pick, 2026-12-04, for repos whose
+CLAUDE.md wants linear history) stores `next_rebase` in the lanes config, which no lane's sandbox
+can write, and adopt then rebases `<b>` onto the base instead of merging the base in;
+`--no-next-rebase` turns it off. A `<b>` already on the remote refuses, since rebasing it would
+need a force push. A rebase stopped on a conflict is left for the lane to resolve and `git rebase
+--continue`.
+
 **The self-pass.** `lane next wait-release` runs sandboxed (a probe read the install links
 there), as background Bash under its 2-hour cap. It polls until no installed link points into a
 lane, this one or another (`install-state.py`'s holders, which the board's `install: held by` line reads) and, where
