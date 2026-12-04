@@ -2,9 +2,9 @@
 """lane: parallel Claude sessions, one git worktree ("lane") each, with single-writer records.
 
   lane init [--root DIR] [--setup CMD] [--ports A-B] [--block N] [--cap N] [--locks A,B]
-            [--autopass | --no-autopass] [--model M] [--effort E] [--trial-link P,Q]
-            [--trial-locks A,B] [--heavy LOCK:PATTERNS ...] [--short-run SECS]
-            [--lock-tickets A,B] [--shared-locks A[=N],B]
+            [--autopass | --no-autopass] [--next-rebase | --no-next-rebase] [--model M]
+            [--effort E] [--trial-link P,Q] [--trial-locks A,B] [--heavy LOCK:PATTERNS ...]
+            [--short-run SECS] [--lock-tickets A,B] [--shared-locks A[=N],B]
   lane new <id> [--branch B] [--reuse-branch] [--claim N ...] [--goal T] [--files T]
                [--overlaps T] [--done-when T] [--constraints T]
   lane adopt <path> [--id SLUG]
@@ -70,8 +70,10 @@ wait"): `start` checks a new branch out from the base in the lane's .lane-next/ 
 own git dir naming the common dir, as trial's, so commits land on the shared branch) once the
 lane's HEAD is pushed; `check` exits 1 naming the files it changes that the queued PR changes too;
 `adopt`, after the merge (a merge commit, or a squash or rebase whose content the base holds;
-`--merged` skips that check), switches the lane to that branch, merges the base in and removes
-.lane-next; `drop` removes a clean one, keeping the branch; `wait-release` exits 0 once no
+`--merged` skips that check), moves the lane to that branch with the base merged in (straight
+to the merge when it has no conflict, else a switch and then the merge; or a rebase onto the
+base, with init's --next-rebase) and removes .lane-next, refusing first, with nothing changed,
+when that would write a path it can't write here; `drop` removes a clean one, keeping the branch; `wait-release` exits 0 once no
 installed link points into any lane and, where links read the main checkout, that checkout
 holds the queued PR's merge and setup.sh installed from it since; 1 at its timeout. `done` refuses a lane while .lane-next
 stands.
@@ -1544,6 +1546,8 @@ def cmd_init(args) -> None:
         parse_block(cfg.get("block", 1), parse_ports(cfg["ports"]))  # the two, as they'll stand
         if args.autopass is not None:  # unset means on (autopass_state.decide)
             cfg["autopass"] = args.autopass
+        if args.next_rebase is not None:  # unset means merge (next_adopt)
+            cfg["next_rebase"] = args.next_rebase
         for key in PICKS:  # empty means no flag at `open`: the pin, or the default effort
             value = getattr(args, key)
             if value == "":
@@ -8552,6 +8556,9 @@ def next_start(repo: Repo, lane: dict, branch: str) -> None:
 
 def next_check(repo: Repo, lane: dict) -> int:
     tree, branch = next_tree(repo, lane)
+    if move_marker(repo):  # its tree's index may hold the branch's old tip: never "commit"
+        raise LaneError(f"an adopt was cut short ({lanelib.NEXT_DIR}/{ADOPTING}): rerun `lane "
+                        "next adopt`, which finishes or undoes it; don't commit anything")
     base = base_ref(repo.config())
     if merged_base(repo, base):
         say(f"lane next: {base.removeprefix('refs/remotes/')} holds lane {lane['id']}'s HEAD: "
@@ -8571,44 +8578,788 @@ def next_check(repo: Repo, lane: dict) -> int:
     return 0
 
 
+def unwritable(top: str, paths) -> list[str]:
+    """The paths (relative to top) git couldn't create, rewrite or delete here, read without
+    writing anything. Each path is walked from top one name at a time with lstat, never through
+    a link, as git does: at the first name that is missing, git creates it in the dir above,
+    which must pass access(W_OK); at the path itself, or a file, link or device where a dir must
+    go, git deletes the entry, which must be no device and no mount point (the Bash sandbox's
+    /dev/null mounts over protected paths the repo lacks: unlink says EBUSY) and sit on no
+    read-only mount (statvfs's ST_RDONLY: the sandbox's read-only binds, EROFS), in a dir that
+    passes access(W_OK). Each measured in the sandbox on Linux (docs/lanes.md, "Adopting past the
+    sandbox's read-only paths"). limit: macOS's sandbox may deny a write these reads allow
+    (unmeasured); adopt's check of the tree after the switch catches that one late."""
+    def deletable(x: str, mode: int) -> bool:
+        try:
+            ro = not stat.S_ISLNK(mode) and os.statvfs(x).f_flag & os.ST_RDONLY
+        except OSError:
+            return False
+        return not (stat.S_ISCHR(mode) or stat.S_ISBLK(mode) or ro or os.path.ismount(x)
+                    ) and os.access(os.path.dirname(x), os.W_OK)
+
+    stuck = []
+    for rel in sorted(set(paths)):
+        parts = rel.split("/")
+        at = top
+        for i, name in enumerate(parts):
+            entry = os.path.join(at, name)
+            try:
+                mode = os.lstat(entry).st_mode
+            except FileNotFoundError:
+                ok = os.access(at, os.W_OK)
+                break
+            except OSError:
+                ok = False
+                break
+            if i == len(parts) - 1 or not stat.S_ISDIR(mode):
+                ok = deletable(entry, mode)
+                break
+            at = entry
+        if not ok:
+            stuck.append(rel)
+    return stuck
+
+
+class AdoptPlan(NamedTuple):
+    """How adopt reaches its result. direct: one move of the lane's files from HEAD to `to` (a
+    commit, or a merge's tree that `merged` says to commit), so only files that differ between
+    the two are written. Otherwise the switch to the branch, then the base's merge or rebase.
+    first: the paths the move or the switch writes; later: the merge's or rebase's, None when
+    nothing follows the switch."""
+    direct: bool
+    to: str
+    merged: bool
+    first: set[str]
+    later: set[str] | None
+
+
+def adopt_plan(repo: Repo, branch: str, base: str, rebase: bool, ff: str) -> AdoptPlan:
+    """What adopt will write, read from git without touching the lane. A branch that holds the
+    base, or one the base holds (a fast-forward), or a merge with no conflict (merge-tree's
+    tree, as GitHub would merge, merge drivers off) moves directly: a file the queued PR changed
+    and the result keeps is never written, so a read-only one doesn't stop it (Hayden's pick,
+    2026-12-04). A conflicted merge writes its result tree, markers included, after the switch;
+    a rebase checks the base out, then replays each commit of the branch's own (merges' paths
+    too: -m, in case rebase.rebaseMerges replays them). base is the base's commit, read once, so a
+    fetch meanwhile can't give the merge commit a parent its tree lacks; ff is merge.ff
+    ("false": a merge commit even where a fast-forward would do, as git merge makes). The branch
+    is a full ref: a short name would also read a tag, which any lane's sandbox can make."""
+    ref = f"refs/heads/{branch}"
+    names = lambda *a: next_names(repo, ["diff", "--name-only", "--no-renames", *a],
+                                  repo.toplevel)
+    holds = lambda a, b: next_git(repo, ["merge-base", "--is-ancestor", a, b],
+                                  ok=(0, 1)).returncode == 0
+    if holds(base, ref):
+        return AdoptPlan(True, ref, False, names("HEAD", ref), None)
+    if rebase and holds(ref, base):  # no commits of its own: the rebase is a fast-forward
+        return AdoptPlan(True, base, False, names("HEAD", base), None)
+    if rebase:
+        later = names(ref, base)
+        for line in next_git(repo, ["log", "-m", "--format=", "--name-only", "--no-renames",
+                                    "-z", f"{base}..{ref}"]).stdout.split("\0"):
+            if line.strip("\n"):
+                later.add(line.strip("\n"))
+        return AdoptPlan(False, ref, False, names("HEAD", ref), later)
+    if ff != "false" and holds(ref, base):
+        return AdoptPlan(True, base, False, names("HEAD", base), None)
+    p = next_git(repo, [*drivers_off(repo), "merge-tree", "--write-tree", "--no-messages",
+                        "--end-of-options", ref, base], ok=(0, 1))
+    tree = p.stdout.split("\n", 1)[0].strip()
+    if p.returncode == 0:
+        return AdoptPlan(True, tree, True, names("HEAD", tree), None)
+    return AdoptPlan(False, ref, False, names("HEAD", ref), names(ref, tree))
+
+
+def switch_leftovers(repo: Repo, dropped: set[str]) -> tuple[list[str], list[str]]:
+    """After the switch: (tracked paths unlike HEAD, paths of dropped still there, untracked),
+    from git status in the lane, which was clean before it. git's switch exits 0 when a write
+    fails partway (checkout ignores unpack_trees' write errors), leaving HEAD and the index on
+    the branch and the file at the old blob; and it only warns when it can't delete a file the
+    branch drops (dropped: the switch's deletions). Only those count among the untracked: an
+    ignore rule the queued PR added, which the branch lacks until the merge, shows others.
+    A submodule's checkout doesn't count: git never moves one on a switch (`git submodule
+    update` does), so a gitlink the branch changes is no failed write. But a file or link where
+    the index has a submodule is one git couldn't delete, and the status that skips submodules
+    hides it too, so it is read from the index."""
+    p = next_git(repo, ["-c", "core.fsmonitor=false", "status", "--porcelain", "-z",
+                        "--no-renames", "--untracked-files=all", "--ignore-submodules=all"])
+    stale, extra = set(), []
+    for item in p.stdout.split("\0"):
+        if item[:2] == "??":
+            if item[3:] in dropped:
+                extra.append(item[3:])
+        elif item:
+            stale.add(item[3:])
+    for item in next_git(repo, ["ls-files", "--stage", "-z"]).stdout.split("\0"):
+        if item.startswith("160000 "):  # "<mode> <object> <stage>\t<path>"
+            rel = item.partition("\t")[2]
+            path = os.path.join(repo.toplevel, rel)
+            if os.path.islink(path) or (os.path.lexists(path) and not os.path.isdir(path)):
+                stale.add(rel)
+    return sorted(stale), sorted(extra)
+
+
+def entries(repo: Repo, commit: str) -> dict[str, tuple[str, str]]:
+    """{path: (mode, object)} for each blob, link and submodule in commit (a commit or a tree):
+    one ls-tree for the whole tree, never a path list that could pass ARG_MAX."""
+    p = next_git(repo, ["ls-tree", "-r", "-z", "--full-tree", commit])
+    out = {}
+    for item in p.stdout.split("\0"):
+        if item:  # "<mode> <type> <object>\t<path>"
+            meta, _, path = item.partition("\t")
+            mode, _, obj = meta.split(" ")
+            out[path] = (mode, obj)
+    return out
+
+
+def hand_git(repo: Repo) -> str:
+    """The git that starts each command adopt names for Hayden's own terminal: in the lane."""
+    return f"git -C {shlex.quote(repo.toplevel)}"
+
+
+def literal(paths) -> str:
+    """Paths for a printed command, each read as a name: a leading ':' is pathspec magic and a
+    '[' a glob otherwise. Per path, not --literal-pathspecs, which git passes on to the hooks the
+    command runs (GIT_LITERAL_PATHSPECS reaches a restore's post-checkout hook: measured)."""
+    return " ".join(shlex.quote(f":(literal){p}") for p in paths)
+
+
+def submodule_update(repo: Repo, subs: list[str]) -> str:
+    """The command that moves submodule checkouts to the lane's index: restore never does.
+    --checkout beats a submodule.<name>.update command, which would run in Hayden's terminal."""
+    return (f"`{hand_git(repo)} submodule update --checkout -- "
+            f"{literal(sorted(subs))}`")
+
+
+def hand_restore(repo: Repo, source: str, paths, staged: bool = False) -> list[str]:
+    """The steps, for Hayden's own terminal (outside the sandbox), that put paths back to
+    source's entries: every restore adopt names comes from here. A dir where source has no dir
+    and no submodule is named to move out of the lane first, since the restore deletes it with
+    all it holds, a repository or the lane's untracked files included, which git status may not
+    even list (measured, git 2.43). --no-recurse-submodules: with submodule.recurse set, the
+    restore force-moves a submodule's checkout, losing its uncommitted work (measured)."""
+    paths = sorted(paths)  # each in source or the index: git restore refuses one in neither
+    have = entries(repo, source)
+    trees = {"/".join(parts[:i]) for parts in (x.split("/") for x in have)
+             for i in range(1, len(parts))}
+    moves = [x for x in paths if x not in trees and have.get(x, ("",))[0] != "160000"
+             and not os.path.islink(os.path.join(repo.toplevel, x))
+             and os.path.isdir(os.path.join(repo.toplevel, x))]
+    steps = []
+    if moves:
+        steps.append(f"move {' '.join(shlex.quote(x) for x in moves)} out of the lane (the "
+                     f"restore deletes the dir there with all it holds: a repository, the lane's "
+                     f"own files)")
+    steps.append(f"`{hand_git(repo)} restore --no-recurse-submodules "
+                 f"--source={source} {'--staged ' if staged else ''}--worktree -- "
+                 f"{literal(paths)}`")
+    return steps
+
+
+def undo_steps(repo: Repo, stale: list[str], extra: list[str]) -> list[str]:
+    """The steps, for Hayden's own terminal, that finish an undo back to HEAD: restore the
+    tracked paths still unlike it, and clean the untracked files the move added, which restore
+    refuses (a path in neither HEAD nor the index) and would never delete anyway."""
+    steps = hand_restore(repo, "HEAD", stale, staged=True) if stale else []
+    if extra:
+        steps.append(f"`{hand_git(repo)} clean -f -- {literal(sorted(extra))}`")
+    return steps
+
+
+def adopt_heal(repo: Repo, branch: str, stale: list[str], extra: list[str],
+               merge: bool = True) -> list[str]:
+    """The commands, for Hayden's own terminal, that finish an adopt stopped after its switch:
+    restore the stale paths, clean the files the branch drops, merge or rebase the base (full
+    refs: base_ref). Every path is listed and quoted, since he runs them outside the sandbox.
+    The restore is hand_restore's."""
+    cfg = repo.config()
+    base = base_ref(cfg)
+    verb = "rebase" if cfg.get("next_rebase") is True else "merge --no-edit"
+    heal = hand_restore(repo, "HEAD", stale) if stale else []
+    if extra:
+        heal.append(f"`{hand_git(repo)} clean -f -- {literal(extra)}` (files {branch} drops)")
+    if merge and next_git(repo, ["merge-base", "--is-ancestor", base, f"refs/heads/{branch}"],
+                          ok=(0, 1)).returncode != 0:
+        heal.append(f"`{hand_git(repo)} {verb} {base}`")
+    return heal
+
+
+def move_back(repo: Repo, added: set[str]) -> tuple[list[str], list[str]]:
+    """Undo a direct move: put HEAD's files and index back (read-tree --reset, whether the move's
+    read-tree stopped partway, leaving the index on HEAD, or finished and a later step failed),
+    and delete the files the result added that weren't there before (added: the caller leaves
+    out the ignored files the lane held there). The lane was clean before, so HEAD's files are
+    all it held. Returns what is still unlike HEAD (switch_leftovers), for Hayden by hand."""
+    next_git(repo, ["read-tree", "--no-recurse-submodules", "--reset", "-u", "HEAD"],
+             ok=(0, 1, 128))
+    for rel in added:
+        path = os.path.join(repo.toplevel, rel)
+        with contextlib.suppress(OSError):
+            if not os.path.isdir(path) or os.path.islink(path):
+                os.unlink(path)
+    return switch_leftovers(repo, added)
+
+
+def merge_ff(repo: Repo) -> str:
+    """merge.ff as git merge reads it: each value in turn, the last it can read winning, and one
+    it can't read skipped. "only" (exactly), "false" (false, no, off, 0 or empty, any case), or
+    "" (unset, or true)."""
+    p = next_git(repo, ["config", "-z", "--get-regexp", r"^merge\.ff$"], ok=(0, 1))
+    ff = ""
+    for item in p.stdout.split("\0")[:-1] if p.returncode == 0 else ():
+        if "\n" not in item:  # a key with no value at all: git reads it as true
+            ff = ""
+            continue
+        value = item.split("\n", 1)[1]
+        if value == "only":
+            ff = "only"
+        elif value.lower() in ("false", "no", "off", ""):
+            ff = "false"
+        elif value.lower() in ("true", "yes", "on"):
+            ff = ""
+        else:
+            # git's int: strtoimax (leading space, decimal, 0 octal or 0x hex), then an
+            # optional k, m or g, and it must fit an int
+            m = re.fullmatch(r"[ \t\n\v\f\r]*([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)"
+                             r"([kKmMgG]?)", value)
+            if m:  # one git can't read is skipped
+                digits = m[2]
+                n = int(digits, 16 if digits[:2].lower() == "0x" else
+                        8 if digits[0] == "0" and len(digits) > 1 else 10)
+                n *= {"": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[m[3].lower()]
+                if n <= 2**31 - 1:  # git bounds both signs by INT_MAX
+                    ff = "" if n else "false"
+    return ff
+
+
+ADOPTING = "adopting"  # in NEXT_DIR: a move or switch under way (move_marker)
+
+
+class MoveMark(NamedTuple):
+    kind: str     # "move": the direct move; "switch": the switch before a merge or rebase
+    tip: str      # the branch's tip before it
+    to: str       # the commit the lane goes to (the switch's: tip)
+    queued: str   # the lane's branch ref before it
+    head: str     # its commit
+    base: str     # the base's commit adopt read, which a switch then merges
+
+
+def write_adopt_mark(repo: Repo, mark: MoveMark) -> None:
+    """Put the mark in NEXT_DIR before the first write, whole or not at all (a temp file renamed
+    over), so a rerun after a kill reads where the lane stood (resume_move)."""
+    path = os.path.join(next_top(repo), ADOPTING)
+    part = path + ".part"
+    try:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(part)
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                     0o644)
+        with os.fdopen(fd, "w") as f:
+            f.write(" ".join(mark) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(part, path)
+    except OSError as e:
+        raise LaneError(f"can't write {path} ({e.strerror or e}), so nothing was changed: free "
+                        "the space or fix the dir, then rerun")
+
+
+def drop_adopt_mark(repo: Repo) -> None:
+    os.unlink(os.path.join(next_top(repo), ADOPTING))
+
+
+def move_marker(repo: Repo) -> MoveMark | None:
+    """The mark adopt writes in NEXT_DIR before its first write, or None. It is lane-writable,
+    like the refs it names, so it steers only what the lane could do anyway."""
+    path = os.path.join(next_top(repo), ADOPTING)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise LaneError(f"can't read {lanelib.NEXT_DIR}/{ADOPTING} ({e.strerror or e})")
+    with os.fdopen(fd) as f:
+        parts = f.read(4096).split()
+    hexsha = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
+    if (len(parts) != 6 or parts[0] not in ("move", "switch")
+            or not all(hexsha.fullmatch(x) for x in (parts[1], parts[2], parts[4], parts[5]))
+            or not parts[3].startswith("refs/heads/")
+            or not lanelib.valid_branch(parts[3].removeprefix("refs/heads/"))):
+        raise LaneError(shown(
+            f"{path} doesn't read as an adopt's mark (a kill as it was written?): when `git "
+            f"status` shows nothing in the lane or in {lanelib.NEXT_DIR}/tree, `rm {path}` and "
+            f"rerun; otherwise don't commit anything, and ask Hayden"))
+    return MoveMark(*parts)
+
+
+def git_locks(repo: Repo, branch: str) -> list[str]:
+    """The lock files a killed git leaves that adopt's next writes refuse on: the lane's index
+    and HEADs in its own git dir, and the branch's ref in the shared one."""
+    gitdir = next_git(repo, ["rev-parse", "--absolute-git-dir"]).stdout.strip()
+    paths = [os.path.join(gitdir, n) for n in ("index.lock", "HEAD.lock", "ORIG_HEAD.lock")]
+    paths.append(os.path.join(repo.common_dir, "refs", "heads", *branch.split("/")) + ".lock")
+    return [p for p in paths if os.path.lexists(p)]
+
+
+def content_is(repo: Repo, rel: str, commit: str) -> bool:
+    """Whether the lane's entry at rel is commit's: absent where commit lacks it, a dir where it
+    has a tree, else the same blob (a link by its target, a file through the clean filters of
+    commit's own attributes, as git hashed it into commit; on a git before 2.43 the worktree's)."""
+    path = os.path.join(repo.toplevel, rel)
+    # ls-tree's entry: "<mode> <type> <object>\t<path>", or nothing where commit lacks rel
+    entry = next_git(repo, ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--",
+                            rel]).stdout
+    if not entry:
+        return not os.path.lexists(path)
+    mode, _, obj = entry.partition("\t")[0].split(" ")
+    if mode == "040000":
+        return os.path.isdir(path) and not os.path.islink(path)
+    if mode == "160000":  # a submodule: its checkout's commit, never an object of the lane's
+        if (not os.path.isdir(path) or os.path.islink(path)
+                or not os.path.lexists(os.path.join(path, ".git"))):  # else git reads the lane's
+            return False
+        sub = next_git(repo, ["rev-parse", "--verify", "-q", "HEAD"], path, ok=(0, 1, 128))
+        return sub.returncode == 0 and sub.stdout.strip() == obj
+    if os.path.islink(path):
+        algo = next_git(repo, ["rev-parse", "--show-object-format"]).stdout.strip() or "sha1"
+        target = os.fsencode(os.readlink(path))
+        return hashlib.new(algo, b"blob %d\0" % len(target) + target).hexdigest() == obj
+    if not os.path.isfile(path):
+        return False
+    attrs = ([f"--attr-source={commit}"]
+             if (git_version(trial_git(repo, ["version"]).stdout) or (0,)) >= (2, 43) else [])
+    return next_git(repo, [*attrs, "hash-object", "--end-of-options", rel]).stdout.strip() == obj
+
+
+def own_or_old(repo: Repo, mark: MoveMark, paths) -> tuple[list[str], list[str]]:
+    """(paths whose file is the lane's own edit, paths whose file is still the one from before
+    the move: the old commit's, absent where that commit lacks it)."""
+    own, old = [], []
+    for rel in sorted(paths):
+        (old if content_is(repo, rel, mark.head) else own).append(rel)
+    return own, old
+
+
+def lane_changes(repo: Repo) -> list[str]:
+    """Every path git status shows in the lane: changed, staged, deleted or untracked."""
+    p = next_git(repo, ["-c", "core.fsmonitor=false", "status", "--porcelain", "-z",
+                        "--no-renames", "--untracked-files=all"])
+    return sorted(item[3:] for item in p.stdout.split("\0") if item)
+
+
+def result_tree(repo: Repo, mark: MoveMark, head: str) -> tuple[str, set[str]]:
+    """(what the adopt leads to, the paths a merge leaves to Hayden): a move's commit, which is
+    the merge already; after a switch, the merge into the branch (merge drivers off, as
+    adopt_plan's) of the newest base head holds (its merge-base with the base ref, when that
+    descends from the base adopt read: Hayden may merge a newer one by hand), whose conflicted
+    paths he resolves by hand. A rebase's result has the same files where nothing conflicts."""
+    if mark.kind == "move":
+        return mark.to, set()
+    base = mark.base
+    now = next_git(repo, ["merge-base", head, base_ref(repo.config())], ok=(0, 1, 128))
+    newer = now.stdout.strip()
+    if now.returncode == 0 and lanelib.SHA_RE.fullmatch(newer) and next_git(
+            repo, ["merge-base", "--is-ancestor", mark.base, newer], ok=(0, 1)).returncode == 0:
+        base = newer
+    p = next_git(repo, [*drivers_off(repo), "merge-tree", "--write-tree", "-z", "--name-only",
+                        "--no-messages", "--end-of-options", mark.to, base], ok=(0, 1))
+    tree, *paths = p.stdout.split("\0")
+    if not lanelib.SHA_RE.fullmatch(tree):
+        raise LaneError(f"git merge-tree gave no tree merging {base[:12]} into "
+                        f"{mark.to[:12]}, so adopt stopped: ask Hayden")
+    return tree, {x for x in paths if x}
+
+
+def reverted(repo: Repo, mark: MoveMark, head: str) -> tuple[list[str], list[str], str, dict]:
+    """Commits since the move or switch that put a path back to the old commit's entry (mode
+    included) where the adopt's result has another: (such paths a restore from the result heals,
+    such paths of a merge resolved by hand, the result, its entries). The result is the move's
+    commit; after a switch, the branch's tip until the base is merged in, then that merge
+    (result_tree), since a base merge brings the queued PR's files back as the old commit had
+    them. A path the merge leaves conflicted is judged against the branch's tip: a resolution
+    to exactly the old entry refuses, the safe side."""
+    merged = mark.kind == "switch" and next_git(
+        repo, ["merge-base", "--is-ancestor", mark.base, head], ok=(0, 1)).returncode == 0
+    result, conflicted = result_tree(repo, mark, head) if merged else (mark.to, set())
+    changed = next_names(repo, ["diff", "--name-only", "--no-renames", mark.to, head],
+                         repo.toplevel)
+    if not changed:
+        return [], [], result, {}
+    now, old, want = (entries(repo, c) for c in (head, mark.head, result))
+    tip = entries(repo, mark.to) if conflicted else want
+    back = sorted(r for r in changed
+                  if now.get(r) == old.get(r) != (tip if r in conflicted else want).get(r))
+    return ([r for r in back if r not in conflicted], [r for r in back if r in conflicted],
+            result, want)
+
+
+def finish_checks(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) -> None:
+    """Refuse, naming no commit of anything adopt left, unless the lane at the move's (or
+    switch's) end is safe to finish: .lane-next/tree holds nothing beyond its index (whose old
+    tip the branch has left behind), the lane's index is its HEAD, no commit since put an old
+    file back (reverted), and its files are HEAD's."""
+    if (next_git(repo, ["diff-files", "--quiet"], tree, ok=(0, 1)).returncode != 0
+            or next_names(repo, ["ls-files", "--others", "--exclude-standard"], tree)):
+        work = sorted(next_names(repo, ["diff-files", "--name-only"], tree)
+                      | next_names(repo, ["ls-files", "--others", "--exclude-standard"], tree))
+        raise LaneError(f"an adopt was cut short, and {lanelib.NEXT_DIR}/tree holds work: "
+                        f"{some_names(work)}. Copy it into lane {lane['id']}'s folder and delete "
+                        f"it in {lanelib.NEXT_DIR}/tree, never commit there (its index holds "
+                        f"{branch}'s old tip), then rerun")
+    if staged := next_names(repo, ["diff", "--cached", "--name-only", "--no-renames", "HEAD"],
+                            repo.toplevel):
+        raise LaneError(shown(
+            f"an adopt was cut short, and lane {lane['id']}'s index differs from HEAD "
+            f"({some_names(staged)}): don't commit it. A commit made in {lanelib.NEXT_DIR} after "
+            f"the move carries the merge's reverse (`git show HEAD` shows it): ask Hayden"))
+    head = rev(repo, "HEAD")
+    if head != mark.to:
+        back, redo, result, want = reverted(repo, mark, head)
+        if back or redo:
+            subs = [r for r in back if want.get(r, ("",))[0] == "160000"]
+            heal = []
+            if back:
+                heal.extend(hand_restore(repo, result, back, staged=True))
+            if redo:
+                heal.append(f"resolve the base merge's conflict in {some_names(redo)} again, "
+                            f"keeping {branch}'s change")
+            raise LaneError(shown(
+                f"commits since the adopt put {some_names(back + redo)} back to the old file the "
+                f"adopt couldn't overwrite, undoing {branch}'s change: in Hayden's own terminal, "
+                + ", and ".join(heal) + ", commit that"
+                + (f", then {submodule_update(repo, subs)}" if subs else "")
+                + ", then rerun (a revert meant on purpose goes in once the adopt is done)"))
+    dropped = next_names(repo, ["diff", "--name-only", "--no-renames", "--diff-filter=D",
+                                mark.head, mark.to], repo.toplevel)
+    stale, extra = switch_leftovers(repo, dropped)
+    own, old = own_or_old(repo, mark, stale + extra)
+    if own:
+        raise LaneError(f"an adopt was cut short, and lane {lane['id']} has edits of its own "
+                        f"({some_names(own)}): commit or stash them, then rerun")
+    if old:
+        raise LaneError(shown(
+            f"an adopt was cut short, and {some_names(old)} is still the old file. Don't commit "
+            f"it: in Hayden's own terminal, "
+            + ", then ".join(adopt_heal(repo, branch, [p for p in old if p in stale],
+                                        [p for p in old if p in extra], merge=False))
+            + ", then rerun"))
+
+
+def resume_move(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) -> str:
+    """Finish or undo a move or switch cut short (a kill, a timeout), from its mark alone, never
+    the base as it reads now: "done" (a move finished), "merge" (a switch finished: the merge or
+    rebase of mark.base comes next), or "restart" (undone: adopt starts over)."""
+    ref = f"refs/heads/{branch}"
+    if locks := git_locks(repo, branch):
+        raise LaneError(shown(
+            f"an adopt was cut short, and git left {some_names(locks)}: when no git runs in lane "
+            f"{lane['id']}, `rm` {'them' if len(locks) > 1 else 'it'} and rerun `lane next "
+            f"adopt`, which finishes or undoes it; don't commit anything"))
+    on = next_git(repo, ["symbolic-ref", "-q", "HEAD"], ok=(0, 1)).stdout.strip()
+    head = rev(repo, "HEAD")
+    if mark.kind == "move" and rev(repo, ref) == mark.to and on == mark.queued \
+            and head == mark.head:
+        # read-tree finished (it writes the index only then) and <b> moved: point HEAD there,
+        # once the files are the move's; otherwise put <b> back and undo.
+        if (next_git(repo, ["diff", "--cached", "--quiet", mark.to], ok=(0, 1)).returncode == 0
+                and next_git(repo, ["diff-files", "--quiet"], ok=(0, 1)).returncode == 0):
+            next_git(repo, ["symbolic-ref", "-m", "lane next adopt", "HEAD", ref])
+            on, head = ref, mark.to
+        elif next_git(repo, ["update-ref", "-m", "lane next adopt: undone", ref, mark.tip,
+                             mark.to], ok=(0, 1, 128)).returncode != 0:
+            raise LaneError(f"an adopt was cut short, and {branch} can't be put back from "
+                            f"{mark.to[:12]} to {mark.tip[:12]}: `{hand_git(repo)} update-ref "
+                            f"{ref} {mark.tip} {mark.to}` (here, or in Hayden's own terminal if "
+                            f"the sandbox refuses), then rerun")
+    at_end = (on == ref and head and rev(repo, ref) == head
+              and next_git(repo, ["merge-base", "--is-ancestor", mark.to, head],
+                           ok=(0, 1)).returncode == 0)
+    if at_end:
+        finish_checks(repo, lane, branch, tree, mark)
+        if mark.kind == "switch":
+            return "merge"
+        removed = remove_next_reported(repo)
+        # ORIG_HEAD names <b>'s old tip, unless a merge or pull since set it past the move.
+        orig = rev(repo, "ORIG_HEAD")
+        newer = bool(orig) and next_git(repo, ["merge-base", "--is-ancestor", mark.to, orig],
+                                        ok=(0, 1, 128)).returncode == 0
+        if not newer and next_git(
+                repo, ["update-ref", "-m", "lane next adopt", "ORIG_HEAD", mark.tip],
+                ok=(0, 1, 128)).returncode != 0:
+            warn(f"couldn't set ORIG_HEAD to {branch}'s old tip {mark.tip[:12]}")
+        say(f"lane next: finished an adopt cut short: lane {lane['id']} on branch {branch}; "
+            f"{removed}")
+        return "done"
+    if rev(repo, ref) == mark.tip and on == mark.queued and head == mark.head:
+        # Undo only what the cut-short adopt could have written: the paths that differ between
+        # HEAD and the target. A change anywhere else is the lane's own, made since, and stays.
+        moved = next_names(repo, ["diff", "--name-only", "--no-renames", "HEAD", mark.to],
+                           repo.toplevel)
+        changes = lane_changes(repo)
+        own = [r for r in changes if r not in moved
+               and not any(r.startswith(m + "/") for m in moved)]
+        if own:
+            quoted = literal(own)
+            raise LaneError(shown(
+                f"an adopt was cut short, and lane {lane['id']} has changes of its own since "
+                f"({some_names(own)}): stash just those (`{hand_git(repo)} stash push "
+                f"-u -m "
+                f"adopt-{lane['id']}-{secrets.token_hex(3)} -- {quoted}`), rerun, then apply "
+                f"that entry by the sha `git stash list` shows for it"))
+        # A file at a moved path holding neither HEAD's content nor the target's is git's write
+        # cut mid-file, or the lane's edit since: copy it aside before the undo, never lose it.
+        keep = [r for r in changes if os.path.isfile(os.path.join(repo.toplevel, r))
+                and not content_is(repo, r, mark.head) and not content_is(repo, r, mark.to)]
+        kept = ""
+        if keep:
+            dest = os.path.join(repo.toplevel, ".lane", "artifacts",
+                                f"adopt-kept-{time.strftime('%Y%m%dT%H%M%S')}")
+            for rel in keep:
+                os.makedirs(os.path.dirname(os.path.join(dest, rel)), exist_ok=True)
+                shutil.copy2(os.path.join(repo.toplevel, rel), os.path.join(dest, rel),
+                             follow_symlinks=False)
+            kept = f"; {some_names(keep)} kept in {dest}"
+        added = next_names(repo, ["diff", "--name-only", "--no-renames", "--diff-filter=A",
+                                  "HEAD", mark.to], repo.toplevel)
+        move_back(repo, set())
+        # Untracked and unignored at a path the move adds: the move's own, since the lane was
+        # clean (an ignored file there, which the lane may have held, never shows).
+        for rel in switch_leftovers(repo, added)[1]:
+            with contextlib.suppress(OSError):
+                os.unlink(os.path.join(repo.toplevel, rel))
+        stale, extra = switch_leftovers(repo, added)
+        if stale or extra:
+            raise LaneError(shown(
+                f"an adopt was cut short before it finished; undoing it left "
+                f"{some_names(stale + extra)} unlike HEAD{kept}: in Hayden's own terminal, "
+                + ", then ".join(undo_steps(repo, stale, extra))
+                + ", then rerun"))
+        drop_adopt_mark(repo)
+        if kept:
+            warn(f"undid an adopt cut short{kept}")
+        return "restart"
+    raise LaneError(f"an adopt was cut short ({lanelib.NEXT_DIR}/{ADOPTING}), and the lane and "
+                    f"{branch} match neither its start nor its end: don't commit anything; ask "
+                    "Hayden to look before anything removes it")
+
+
+def remove_next_reported(repo: Repo) -> str:
+    """remove_next, for adopt: what became of .lane-next, with a warning when the removal was cut
+    short."""
+    try:
+        remove_next(repo)
+    except OSError as e:
+        warn(shown(f"removing {next_top(repo)} stopped partway ({e.strerror or e}): `lane done` "
+                   "and `lane next start` refuse while it stands; `lane next drop` finishes the "
+                   "removal"))
+        return f"{lanelib.NEXT_DIR}'s removal cut short"
+    return f"{lanelib.NEXT_DIR} removed"
+
+
+def adopt_merge(repo: Repo, lane: dict, branch: str, rebase: bool, sha: str) -> None:
+    """After the switch: remove .lane-next, then merge (or rebase onto) the base's commit sha.
+    A conflict is left for the lane to resolve."""
+    short = base_ref(repo.config()).removeprefix("refs/remotes/")
+    removed = remove_next_reported(repo)
+    if next_git(repo, ["merge-base", "--is-ancestor", sha, "HEAD"], ok=(0, 1)).returncode == 0:
+        # Hayden merged it by hand: a rebase now would flatten his merge (git rebases a history
+        # with a merge in it even when the base is in), and a merge has nothing to do.
+        say(f"lane next: lane {lane['id']} on branch {branch}, which holds {short} "
+            f"({sha[:12]}) already; {removed}")
+        return
+    if rebase:
+        p = next_git(repo, ["rebase", "-q", sha], ok=(0, 1, 128))
+    else:
+        p = next_git(repo, ["merge", "-q", "--no-edit", "-m",
+                            f"Merge remote-tracking branch '{short}' into {branch}", sha],
+                     ok=(0, 1, 128))
+    if p.returncode != 0:
+        conflicted = next_names(repo, ["diff", "--name-only", "--diff-filter=U"], repo.toplevel)
+        what = (f"a conflict in {some_names(conflicted)}" if conflicted
+                else shown((p.stderr.strip().splitlines() or [f"exit {p.returncode}"])[-1]))
+        then = "`git rebase --continue`" if rebase else "commit"
+        raise LaneError(f"lane {lane['id']} is on branch {branch}, and "
+                        f"{'rebase' if rebase else 'merge'} onto {short} ({sha[:12]}) stopped on "
+                        f"{what}: resolve it and {then}")
+    say(f"lane next: lane {lane['id']} on branch {branch}, "
+        f"{'rebased onto' if rebase else 'merged in'} {short} ({sha[:12]}); {removed}")
+
+
 def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
+    cfg = repo.config()
+    base = base_ref(cfg)
+    short = base.removeprefix("refs/remotes/")
+    rebase = cfg.get("next_rebase") is True
+    verb = "rebase" if rebase else "merge --no-edit"
+    if not os.path.lexists(next_top(repo)):
+        raise LaneError(f"lane {lane['id']} has no second checkout to adopt (`lane next start "
+                        f"<branch>` makes one). If an adopt stopped between its switch and its "
+                        f"{verb.split()[0]}, the lane is on the new branch without the base: "
+                        f"`git {verb} {base}` here finishes it")
     tree, branch = next_tree(repo, lane)
+    if mark := move_marker(repo):
+        step = resume_move(repo, lane, branch, tree, mark)
+        if step == "done":
+            return
+        if step == "merge":
+            return adopt_merge(repo, lane, branch, rebase, mark.base)
+    on = next_git(repo, ["symbolic-ref", "-q", "HEAD"], ok=(0, 1)).stdout.strip()
+    if on == f"refs/heads/{branch}":
+        # A switch that stopped partway before this version marked it: what status shows is old
+        # files git couldn't write.
+        stale = sorted(next_names(repo, ["diff", "--name-only", "--no-renames", "HEAD"],
+                                  repo.toplevel))
+        raise LaneError(shown(
+            f"lane {lane['id']} is on {branch} already, with {lanelib.NEXT_DIR} still there: an "
+            f"earlier adopt stopped partway. Don't commit what `git status` shows (old files "
+            f"the switch couldn't write): (1) here, `lane next drop`; (2) in Hayden's own "
+            f"terminal, " + ", then ".join(adopt_heal(repo, branch, stale, []))))
     if dirty := next_dirty(repo, tree):
         raise LaneError(f"uncommitted in {lanelib.NEXT_DIR}/tree: {some_names(dirty)}: commit "
                         "them there (adopt takes the branch, not the files), then rerun")
     if dirty := next_dirty(repo, repo.toplevel):
         raise LaneError(f"lane {lane['id']} has uncommitted or untracked files "
                         f"({some_names(dirty)}): commit or clear them, then rerun")
-    base = base_ref(repo.config())
-    short = base.removeprefix("refs/remotes/")
     if not merged and not merged_base(repo, base):
         raise LaneError(f"{short} doesn't hold lane {lane['id']}'s HEAD yet: once the queued PR "
                         f"has merged, fetch (a bare `git fetch {short.split('/')[0]}`), then rerun. "
                         "A squash merge whose lines main has changed since reads as unmerged: "
                         "when `gh pr view` shows it MERGED, rerun with --merged")
-    if rev(repo, f"refs/heads/{branch}") != next_git(repo, ["rev-parse", "HEAD"], tree
-                                                     ).stdout.strip():
+    ref = f"refs/heads/{branch}"
+    tip = rev(repo, ref)
+    if tip != next_git(repo, ["rev-parse", "HEAD"], tree).stdout.strip():
         raise LaneError(f"{lanelib.NEXT_DIR}'s HEAD isn't branch {branch}'s tip: look at both "
                         "before adopting either")
-    next_git(repo, ["switch", "-q", branch])
-    removed = f"{lanelib.NEXT_DIR} removed"
+    sha = rev(repo, base)
+    if not sha:
+        raise LaneError(f"the base {short} names no commit here: fetch it, then rerun")
+    ff = merge_ff(repo)
+    plan = adopt_plan(repo, branch, sha, rebase, ff)
+    if ff == "only" and not rebase and (plan.merged or plan.later is not None):
+        raise LaneError(f"merge.ff is `only` here, and {branch} can't fast-forward to {short}: "
+                        "merge or rebase it by hand, or ask Hayden")
+    remote, _ = base_parts(repo, cfg)
+    if plan.later is not None and rebase and rev(repo, f"refs/remotes/{remote}/{branch}"):
+        raise LaneError(f"this repo rebases on adopt (`lane init --next-rebase`), and {branch} is "
+                        f"on {remote} already: a rebase would need a force push. Merge "
+                        f"{short} into it by hand, or ask Hayden")
+    # The commands Hayden runs outside the sandbox name full refs: a short one would also read a
+    # tag of that name, which any lane's sandbox can make (base_ref).
+    lane_git = hand_git(repo)
+    by_hand = (f"`{lane_git} switch {branch}`"
+               + (f" and `{lane_git} {verb} {base}`" if plan.later is not None or plan.merged
+                  or plan.to == sha else ""))
+    stuck = sorted(set(unwritable(repo.toplevel, plan.first))
+                   | set(unwritable(repo.toplevel, plan.later or ())))
+    if stuck:
+        quoted = literal(stuck)
+        raise LaneError(shown(
+            f"adopting {branch} rewrites {len(stuck)} path(s) this sandbox won't write, so "
+            f"nothing was changed: {some_names(stuck)}. Hayden finishes it outside the sandbox: "
+            f"(1) here, `lane next drop` (removes the clean {lanelib.NEXT_DIR}, keeps {branch}); "
+            f"(2) in his own terminal, read `{lane_git} diff HEAD {ref} -- {quoted}`"
+            + (f" and `{lane_git} diff {ref} {base} -- {quoted}`"
+               if plan.later is not None or plan.merged or plan.to == sha else "")
+            + f", then run {by_hand}"))
+    queued = f"refs/heads/{queued_branch(repo, lane)}"  # a detached lane refuses here
+    head = rev(repo, "HEAD")
+    if not plan.direct:
+        dropped = next_names(repo, ["diff", "--name-only", "--no-renames", "--diff-filter=D",
+                                    "HEAD", ref], repo.toplevel)
+        write_adopt_mark(repo, MoveMark("switch", tip, tip, queued, head, sha))
+        next_git(repo, ["switch", "-q", "--no-recurse-submodules", branch])
+        stale, extra = switch_leftovers(repo, dropped)
+        on = next_git(repo, ["symbolic-ref", "-q", "HEAD"], ok=(0, 1)).stdout.strip()
+        if stale or extra or on != ref:  # the mark stays: a rerun merges once these are healed
+            heal = (adopt_heal(repo, branch, stale, extra, merge=False) if on == ref
+                    else [f"`{lane_git} switch {branch}`"])
+            raise LaneError(shown(
+                f"the switch to {branch} left "
+                f"{some_names(stale + extra) or 'HEAD off the branch'} unlike HEAD (a write git "
+                f"couldn't make here), so nothing was merged. Don't commit what `git status` "
+                f"shows (old files): in Hayden's own terminal, " + ", then ".join(heal)
+                + ", then rerun `lane next adopt` here"))
+        return adopt_merge(repo, lane, branch, rebase, sha)
+    to = plan.to
+    if plan.merged:  # commit-tree reads no commit.gpgSign: pass it on, as git merge signs
+        sign = next_git(repo, ["config", "--type=bool", "--get", "commit.gpgSign"],
+                        ok=(0, 1)).stdout.strip() == "true"
+        to = next_git(repo, ["commit-tree", *(["-S"] if sign else []), plan.to, "-p", tip,
+                             "-p", sha, "-m",
+                             f"Merge remote-tracking branch '{short}' into {branch}"]
+                      ).stdout.strip()
+    to = next_git(repo, ["rev-parse", "--verify", "--end-of-options", f"{to}^{{commit}}"]
+                  ).stdout.strip()
+    added = next_names(repo, ["diff", "--name-only", "--no-renames", "--diff-filter=A",
+                              "HEAD", to], repo.toplevel)
+    # The lane is clean, so a file already at an added path is an ignored one: the move writes
+    # over it as git merge would, but an undo of a move that wrote nothing keeps it.
+    added = {a for a in added if not os.path.lexists(os.path.join(repo.toplevel, a))}
+    dropped = next_names(repo, ["diff", "--name-only", "--no-renames", "--diff-filter=D",
+                                "HEAD", to], repo.toplevel)
+    next_git(repo, ["update-index", "-q", "--refresh"], ok=(0, 1))  # stat-only changes
+    # Every refusal below that undid the move takes the mark out; one that couldn't keeps it.
+    write_adopt_mark(repo, MoveMark("move", tip, to, queued, head, sha))
+    p = next_git(repo, ["read-tree", "--no-recurse-submodules", "-m", "-u", "HEAD", to],
+                 ok=(0, 1, 128))
+    q = None
+    if p.returncode == 0:
+        q = next_git(repo, ["update-ref", "-m", "lane next adopt", ref, to, tip],
+                     ok=(0, 1, 128))
+    if p.returncode != 0 or q.returncode != 0:
+        failed = p if p.returncode != 0 else q
+        lines = failed.stderr.strip().splitlines() or [f"exit {failed.returncode}"]
+        why = shown(next((x for x in lines if x.startswith(("fatal:", "error:"))), lines[-1]))
+        stale, extra = move_back(repo, added)
+        drop_adopt_mark(repo)
+        if locks := git_locks(repo, branch):
+            why += f"; git left {some_names(locks)}: `rm` once no git runs in the lane"
+        undo = undo_steps(repo, stale, extra)
+        raise LaneError(shown(
+            f"moving lane {lane['id']} to {branch} stopped ({why}), and "
+            + (f"undoing it left {some_names(stale + extra)} unlike HEAD: in Hayden's own "
+               f"terminal, {', then '.join(undo)}; then " if undo else "it was undone: ")
+            + f"(1) here, `lane next drop`; (2) in Hayden's own terminal, {by_hand}"))
     try:
-        remove_next(repo)
-    except OSError as e:
-        removed = f"{lanelib.NEXT_DIR}'s removal cut short"
-        warn(shown(f"removing {next_top(repo)} stopped partway ({e.strerror or e}): `lane done` "
-                   "and `lane next start` refuse while it stands; `lane next drop` finishes the "
-                   "removal"))
-    sha = rev(repo, base) or ""
-    p = next_git(repo, ["merge", "-q", "--no-edit", base], ok=(0, 1, 128))
-    if p.returncode != 0:
-        conflicted = next_names(repo, ["diff", "--name-only", "--diff-filter=U"], repo.toplevel)
-        what = (f"a conflict in {some_names(conflicted)}" if conflicted
-                else shown((p.stderr.strip().splitlines() or [f"exit {p.returncode}"])[-1]))
-        raise LaneError(f"lane {lane['id']} is on branch {branch}, and merging {short} "
-                        f"({sha[:12]}) into it stopped on {what}: resolve it and commit")
-    say(f"lane next: lane {lane['id']} on branch {branch}, {short} ({sha[:12]}) merged in; "
-        f"{removed}")
+        next_git(repo, ["symbolic-ref", "-m", "lane next adopt", "HEAD", ref])
+    except LaneError as e:  # put <b> back (only from to), then the files and index
+        back = next_git(repo, ["update-ref", "-m", "lane next adopt: undone", ref, tip, to],
+                        ok=(0, 1, 128)).returncode == 0
+        stale, extra = move_back(repo, added)
+        if not back:  # the mark stays: a rerun puts <b> back once it can
+            raise LaneError(shown(
+                f"moving lane {lane['id']} to {branch} stopped ({e}); "
+                + (f"{some_names(stale + extra)} is still unlike HEAD, and "
+                   if stale or extra else "its files are back, but ")
+                + f"{branch} still names the merge {to[:12]}: rerun, or put it back with "
+                f"`{hand_git(repo)} update-ref refs/heads/{branch} {tip} {to}` "
+                f"(here, or in Hayden's own "
+                f"terminal if the sandbox refuses)"))
+        drop_adopt_mark(repo)
+        raise LaneError(shown(
+            f"moving lane {lane['id']} to {branch} stopped ({e}), and it was undone"
+            + (f", but {some_names(stale + extra)} is still unlike HEAD: don't commit it; in "
+               f"Hayden's own terminal, {', then '.join(undo_steps(repo, stale, extra))}"
+               if stale or extra else "")
+            + f". Then rerun once the cause is fixed, or (1) here, `lane next drop`; (2) in "
+            f"Hayden's own terminal, {by_hand}"))
+    how = (f"merged in {short} ({sha[:12]})" if plan.merged
+           else f"fast-forwarded to {short} ({sha[:12]})" if plan.to == sha
+           else f"which holds {short} ({sha[:12]}) already")
+    stale, extra = switch_leftovers(repo, dropped)
+    if stale or extra:  # the mark stays: a rerun finishes once these are healed (resume_move)
+        raise LaneError(shown(
+            f"the move to {branch} left {some_names(stale + extra)} unlike HEAD (a write git "
+            f"couldn't make here). Don't commit what `git status` shows (old files): in "
+            f"Hayden's own terminal, "
+            + ", then ".join(adopt_heal(repo, branch, stale, extra, merge=False))
+            + ", then rerun `lane next adopt`"))
+    # <b> has moved, so .lane-next (its index on the old tip) has nothing left to keep.
+    removed = remove_next_reported(repo)
+    if next_git(repo, ["update-ref", "-m", "lane next adopt", "ORIG_HEAD", tip],
+                ok=(0, 1, 128)).returncode != 0:  # as git merge sets it; not worth a stop
+        warn(f"couldn't set ORIG_HEAD to {branch}'s old tip {tip[:12]}")
+    say(f"lane next: lane {lane['id']} on branch {branch}, {how}; {removed}")
 
 
 def rmtree_writable(path: str) -> None:
@@ -8665,6 +9416,9 @@ def next_drop(repo: Repo, lane: dict) -> None:
         say(f"lane next: a cut-short removal of {lanelib.NEXT_DIR} finished")
         return
     tree, branch = next_tree(repo, lane)
+    if move_marker(repo):  # its tree's index may hold the branch's old tip: never "commit"
+        raise LaneError(f"an adopt was cut short ({lanelib.NEXT_DIR}/{ADOPTING}): rerun `lane "
+                        "next adopt`, which finishes or undoes it; don't commit anything")
     if dirty := next_dirty(repo, tree):
         raise LaneError(f"uncommitted in {lanelib.NEXT_DIR}/tree: {some_names(dirty)}: commit "
                         "or clear them there, then rerun")
@@ -8796,6 +9550,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--locks", help="comma-separated names `lane lock` accepts, e.g. gate,e2e")
     p.add_argument("--autopass", action=argparse.BooleanOptionalAction, default=None,
                    help="auto-pass in the lanes and the main checkout (on when never set)")
+    p.add_argument("--next-rebase", action=argparse.BooleanOptionalAction, default=None,
+                   help="`lane next adopt` rebases the next branch onto the base in place of "
+                        "merging the base in (off when never set)")
     p.add_argument("--model", help="claude --model for each `lane open` ('' for the "
                                    "ANTHROPIC_MODEL pin)")
     p.add_argument("--effort", help="claude --effort for each `lane open` ('' for the user's "
