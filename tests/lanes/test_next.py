@@ -776,6 +776,29 @@ class Adopt(NextBase):
         self.assertTrue(cmds.startswith("move sub out of the lane"), cmds)
         self.assertIn("restore --source=HEAD --worktree -- chart.txt sub`", cmds)
 
+    def test_a_repo_nested_in_a_stale_dir_is_moved_first(self):
+        # The branch makes lib a file; lib/sub holds a repository the restore would delete.
+        self.started()
+        os.makedirs(os.path.join(self.path, "lib", "sub"))
+        self.git("init", "-q", cwd=os.path.join(self.path, "lib", "sub"))
+
+        def heal(m, repo):
+            return " then ".join(m.adopt_heal(repo, NEXT, ["lib"], [], merge=False))
+        self.assertTrue(self.in_lane(heal).startswith("move lib out of the lane"))
+
+    def test_a_submodule_at_another_commit_is_not_moved(self):
+        # HEAD has a submodule there: the restore leaves its checkout alone.
+        self.started()
+        sub = os.path.join(self.path, "sub")
+        os.makedirs(sub)
+        self.git("init", "-q", cwd=sub)
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},sub", cwd=self.path)
+        self.git("commit", "-qm", "gitlink", cwd=self.path)
+
+        def heal(m, repo):
+            return " then ".join(m.adopt_heal(repo, NEXT, ["sub"], [], merge=False))
+        self.assertNotIn("move sub", self.in_lane(heal))
+
     def test_content_is_reads_the_commits_own_attributes(self):
         self.started()
         self.write(os.path.join(self.path, "w.sh"), "a\r\n")

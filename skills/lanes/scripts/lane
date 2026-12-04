@@ -8717,20 +8717,31 @@ def submodule_update(repo: Repo, subs: list[str]) -> str:
             f"{' '.join(shlex.quote(p) for p in sorted(subs))}`")
 
 
+def holds_repo(path: str) -> bool:
+    """Whether path is a dir (not a link) with a .git anywhere in it, links not followed."""
+    if os.path.islink(path) or not os.path.isdir(path):
+        return False
+    return any(".git" in dirs or ".git" in files for _, dirs, files in os.walk(path))
+
+
 def adopt_heal(repo: Repo, branch: str, stale: list[str], extra: list[str],
                merge: bool = True) -> list[str]:
     """The commands, for Hayden's own terminal, that finish an adopt stopped after its switch:
     restore the stale paths, clean the files the branch drops, merge or rebase the base (full
     refs: base_ref). Every path is listed and quoted, since he runs them outside the sandbox.
-    A submodule checkout left where the branch has a file comes first: the restore deletes the
-    dir, its own repository included."""
+    A dir holding a repository anywhere in it (a submodule's checkout) where the branch has no
+    submodule comes first: the restore deletes the dir, the repository included (measured, git
+    2.43). One where HEAD has a submodule is that submodule at another commit, which the restore
+    leaves alone."""
     cfg = repo.config()
     base = base_ref(cfg)
     verb = "rebase" if cfg.get("next_rebase") is True else "merge --no-edit"
     lane_git = f"git -C {shlex.quote(repo.toplevel)}"
     heal = []
-    repos = [p for p in stale if not os.path.islink(os.path.join(repo.toplevel, p))
-             and os.path.lexists(os.path.join(repo.toplevel, p, ".git"))]
+    repos = [p for p in stale if holds_repo(os.path.join(repo.toplevel, p))]
+    if repos:
+        subs = {p for p, (mode, _) in entries(repo, "HEAD").items() if mode == "160000"}
+        repos = [p for p in repos if p not in subs]
     if repos:
         heal.append(f"move {' '.join(shlex.quote(p) for p in repos)} out of the lane (a "
                     f"submodule's own repository, which the restore would delete)")
