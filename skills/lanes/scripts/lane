@@ -8717,11 +8717,29 @@ def submodule_update(repo: Repo, subs: list[str]) -> str:
             f"{' '.join(shlex.quote(p) for p in sorted(subs))}`")
 
 
-def holds_repo(path: str) -> bool:
-    """Whether path is a dir (not a link) with a .git anywhere in it, links not followed."""
-    if os.path.islink(path) or not os.path.isdir(path):
-        return False
-    return any(".git" in dirs or ".git" in files for _, dirs, files in os.walk(path))
+def hand_restore(repo: Repo, source: str, paths, staged: bool = False) -> list[str]:
+    """The steps, for Hayden's own terminal (outside the sandbox), that put paths back to
+    source's entries: every restore adopt names comes from here. A dir where source has no dir
+    and no submodule is named to move out of the lane first, since the restore deletes it with
+    all it holds, a repository or the lane's untracked files included, which git status may not
+    even list (measured, git 2.43). --no-recurse-submodules: with submodule.recurse set, the
+    restore force-moves a submodule's checkout, losing its uncommitted work (measured)."""
+    paths = sorted(paths)
+    have = entries(repo, source)
+    trees = {"/".join(parts[:i]) for parts in (x.split("/") for x in have)
+             for i in range(1, len(parts))}
+    moves = [x for x in paths if x not in trees and have.get(x, ("",))[0] != "160000"
+             and not os.path.islink(os.path.join(repo.toplevel, x))
+             and os.path.isdir(os.path.join(repo.toplevel, x))]
+    steps = []
+    if moves:
+        steps.append(f"move {' '.join(shlex.quote(x) for x in moves)} out of the lane (the "
+                     f"restore deletes the dir there with all it holds: a repository, the lane's "
+                     f"own files)")
+    steps.append(f"`git -C {shlex.quote(repo.toplevel)} restore --no-recurse-submodules "
+                 f"--source={source} {'--staged ' if staged else ''}--worktree -- "
+                 f"{' '.join(shlex.quote(x) for x in paths)}`")
+    return steps
 
 
 def adopt_heal(repo: Repo, branch: str, stale: list[str], extra: list[str],
@@ -8729,25 +8747,12 @@ def adopt_heal(repo: Repo, branch: str, stale: list[str], extra: list[str],
     """The commands, for Hayden's own terminal, that finish an adopt stopped after its switch:
     restore the stale paths, clean the files the branch drops, merge or rebase the base (full
     refs: base_ref). Every path is listed and quoted, since he runs them outside the sandbox.
-    A dir holding a repository anywhere in it (a submodule's checkout) where the branch has no
-    submodule comes first: the restore deletes the dir, the repository included (measured, git
-    2.43). One where HEAD has a submodule is that submodule at another commit, which the restore
-    leaves alone."""
+    The restore is hand_restore's."""
     cfg = repo.config()
     base = base_ref(cfg)
     verb = "rebase" if cfg.get("next_rebase") is True else "merge --no-edit"
     lane_git = f"git -C {shlex.quote(repo.toplevel)}"
-    heal = []
-    repos = [p for p in stale if holds_repo(os.path.join(repo.toplevel, p))]
-    if repos:
-        subs = {p for p, (mode, _) in entries(repo, "HEAD").items() if mode == "160000"}
-        repos = [p for p in repos if p not in subs]
-    if repos:
-        heal.append(f"move {' '.join(shlex.quote(p) for p in repos)} out of the lane (a "
-                    f"submodule's own repository, which the restore would delete)")
-    if stale:
-        heal.append(f"`{lane_git} restore --source=HEAD --worktree -- "
-                    f"{' '.join(shlex.quote(p) for p in stale)}`")
+    heal = hand_restore(repo, "HEAD", stale) if stale else []
     if extra:
         heal.append(f"`{lane_git} clean -f -- {' '.join(shlex.quote(p) for p in extra)}` "
                     f"(files {branch} drops)")
@@ -8991,8 +8996,7 @@ def finish_checks(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark
             subs = [r for r in back if want.get(r, ("",))[0] == "160000"]
             heal = []
             if back:
-                heal.append(f"`git -C {shlex.quote(repo.toplevel)} restore --source={result} "
-                            f"--staged --worktree -- {' '.join(shlex.quote(r) for r in back)}`")
+                heal.extend(hand_restore(repo, result, back, staged=True))
             if redo:
                 heal.append(f"resolve the base merge's conflict in {some_names(redo)} again, "
                             f"keeping {branch}'s change")
@@ -9098,9 +9102,9 @@ def resume_move(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) 
         if stale or extra:
             raise LaneError(shown(
                 f"an adopt was cut short before it finished; undoing it left "
-                f"{some_names(stale + extra)} unlike HEAD{kept}: in Hayden's own terminal, `git "
-                f"-C {shlex.quote(repo.toplevel)} restore --source=HEAD --staged --worktree -- "
-                f"{' '.join(shlex.quote(x) for x in stale + extra)}`, then rerun"))
+                f"{some_names(stale + extra)} unlike HEAD{kept}: in Hayden's own terminal, "
+                + ", then ".join(hand_restore(repo, "HEAD", stale + extra, staged=True))
+                + ", then rerun"))
         drop_adopt_mark(repo)
         if kept:
             warn(f"undid an adopt cut short{kept}")
@@ -9280,8 +9284,7 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
         drop_adopt_mark(repo)
         if locks := git_locks(repo, branch):
             why += f"; git left {some_names(locks)}: `rm` once no git runs in the lane"
-        undo = [f"`{lane_git} restore --source=HEAD --staged --worktree -- "
-                f"{' '.join(shlex.quote(x) for x in stale)}`"] if stale else []
+        undo = hand_restore(repo, "HEAD", stale, staged=True) if stale else []
         if extra:
             undo.append(f"`{lane_git} clean -f -- {' '.join(shlex.quote(x) for x in extra)}`")
         raise LaneError(shown(

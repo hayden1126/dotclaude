@@ -1125,9 +1125,11 @@ naming the paths; a file still at the old commit's content (absent where that co
 path, a dir where it has a tree, a link by its target, a file hashed under that commit's own
 `.gitattributes`) is named as old, with the `git restore` that heals it. Submodule checkouts
 don't count: git never moves them on a switch (`git submodule update` does). A file left where
-the index has a submodule does count, and a stale dir holding a repository anywhere in it (a
-submodule's checkout) where `<b>` has no submodule is named to move out of the lane first, since
-the restore would delete it, the repository included. A
+the index has a submodule does count. Every restore adopt names passes
+`--no-recurse-submodules` (with `submodule.recurse` set, a restore force-moves a submodule's
+checkout, losing its uncommitted work), and names first, to move out of the lane, a dir where the
+restore's source has a file or nothing: the restore deletes such a dir with all it holds, a
+repository or the lane's untracked files included, which `git status` may not even list. A
 commit made since that puts an old file back (its mode too), undoing `<b>`'s change, refuses too,
 naming the restore from the adopt's result: the move's commit, or after a switch `<b>`'s tip until
 the base is merged in, then the merge of the newest base the lane holds (it may be newer than the
