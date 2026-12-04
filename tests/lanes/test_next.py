@@ -396,6 +396,14 @@ class Adopt(NextBase):
             f.write("[merge]\n\tff\n")  # no value: git reads it as true
         self.assertFalse(self.plan_of_a_fast_forward().merged)
 
+    def test_merge_ff_reads_numbers_as_git_does(self):
+        for value in ("010", "1k", "0x10"):
+            with self.subTest(value=value):
+                self.git("config", "--unset-all", "merge.ff") if value != "010" else None
+                self.git("config", "--add", "merge.ff", "false")
+                self.git("config", "--add", "merge.ff", value)  # true, after the false
+                self.assertFalse(self.plan_of_a_fast_forward().merged, value)
+
     def test_merge_ff_only_with_spaces_is_not_only(self):
         self.git("config", "merge.ff", " only")  # git compares "only" exactly, so ignores it
         self.started()
@@ -542,6 +550,105 @@ class Adopt(NextBase):
         p = self.next("adopt")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def kill_before_removal(self):
+        def killed(lane_mod):
+            def k(repo):
+                raise KeyboardInterrupt
+            return k
+        with self.assertRaises(KeyboardInterrupt):
+            self.patched(argparse.Namespace(verb="adopt", merged=False),
+                         remove_next_reported=killed)
+
+    def test_work_in_the_tree_after_a_cut_short_move_is_never_removed(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.kill_before_removal()
+        self.write(os.path.join(self.tree, "wip.txt"), "w\n")
+        p = self.next("adopt")
+        self.assertRefused(p, "wip.txt")
+        self.assertTrue(os.path.exists(os.path.join(self.tree, "wip.txt")))
+
+    def test_the_lanes_own_edit_is_never_called_an_old_file(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.kill_before_removal()
+        self.commit("x.txt", "x\n", cwd=self.path)
+        self.write(os.path.join(self.path, "x.txt"), "mine\n")
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertNotIn("restore --source=HEAD", p.stderr)
+        self.assertIn("x.txt", p.stderr)
+
+    def test_a_commit_made_in_the_tree_after_a_cut_short_move_is_not_finished(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.kill_before_removal()
+        self.commit("y.txt", "y\n", cwd=self.tree)  # the merge's reverse rides along
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertNotIn("restore --source=HEAD", p.stderr)
+        self.assertTrue(os.path.isdir(self.tree))
+
+    def test_a_branch_lock_left_by_a_kill_is_named(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        lock = os.path.join(self.common, "refs", "heads", NEXT + ".lock")
+        self.write(lock, "")
+        self.addCleanup(lambda: os.path.exists(lock) and os.remove(lock))
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertNotIn("moved since adopt read it", p.stderr)
+        self.assertIn(".lock", p.stderr)
+        self.assertEqual(self.branch_of(self.path), "chart-fix")
+
+    def test_a_kill_mid_switch_is_undone_then_adopted(self):
+        # A conflicted merge switches first: a kill after git wrote <b>'s index but before HEAD
+        # moved leaves <b>'s files staged on the queued branch, never to be committed there.
+        self.started()
+        self.commit("README.md", "next's words\n", cwd=self.tree)
+        self.commit("README.md", "main's words\n")
+        self.git("push", "-q", "origin", "main")
+        self.merge_queued()
+
+        def killed(lane_mod):
+            real = lane_mod.next_git
+
+            def g(repo, args, cwd=None, ok=(0,)):
+                if args[:1] == ["switch"]:
+                    real(repo, ["read-tree", "-m", "-u", "HEAD", f"refs/heads/{NEXT}"], cwd)
+                    raise KeyboardInterrupt
+                return real(repo, args, cwd, ok)
+            return g
+        with self.assertRaises(KeyboardInterrupt):
+            self.patched(argparse.Namespace(verb="adopt", merged=False), next_git=killed)
+        for verb in ("check", "drop"):
+            self.assertNotIn("commit or clear", self.next(verb).stderr)
+        p = self.next("adopt")
+        self.assertRefused(p, "conflict")  # undone, then adopted as before: the merge conflicts
+        self.assertEqual(self.branch_of(self.path), NEXT)
+
+    def test_a_rerun_after_the_switch_but_before_the_merge_names_the_merge(self):
+        self.started()
+        self.commit("README.md", "next's words\n", cwd=self.tree)
+        self.commit("README.md", "main's words\n")
+        self.git("push", "-q", "origin", "main")
+        self.merge_queued()
+
+        def killed(lane_mod):
+            def k(repo):
+                lane_mod.remove_next(repo)
+                raise KeyboardInterrupt
+            return k
+        with self.assertRaises(KeyboardInterrupt):
+            self.patched(argparse.Namespace(verb="adopt", merged=False),
+                         remove_next_reported=killed)
+        p = self.next("adopt")
+        self.assertRefused(p, "merge --no-edit refs/remotes/origin/main")
 
     def test_a_kill_mid_read_tree_is_undone_then_adopted(self):
         self.started()
@@ -797,7 +904,7 @@ class AdoptReadOnly(NextBase):
         msg = self.in_process_adopt()
         self.assertIn("guard/check.sh", msg)
         self.assertIn("restore --source=HEAD --worktree", msg)
-        self.assertIn("`lane next drop`", msg)
+        self.assertIn("then rerun `lane next adopt`", msg)
         self.assertEqual(self.branch_of(self.path), NEXT)
         self.assertTrue(os.path.isdir(self.tree))
         self.assertEqual(self.read(os.path.join(self.guard, "check.sh")), "v1\n")
@@ -805,16 +912,18 @@ class AdoptReadOnly(NextBase):
                          self.git("rev-parse", NEXT, cwd=self.tree))  # nothing rebased
         # A rerun (agents retry) repeats the way out, never "commit" the stale file.
         p = self.next("adopt")
-        self.assertRefused(p, "an earlier adopt stopped partway")
+        self.assertRefused(p, "guard/check.sh is still the old file")
         self.assertIn("restore --source=HEAD --worktree -- guard/check.sh", p.stderr)
         self.assertIn("Don't commit", p.stderr)
         self.assertNotIn("commit or clear", p.stderr)
-        # The way out it names: drop the clean checkout, then the hand restore heals the file.
-        p = self.next("drop")
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        # The way out it names: the hand restore heals the file, then a rerun rebases.
         os.chmod(self.guard, 0o755)
         self.git("restore", "--source=HEAD", "--worktree", "--", "guard/check.sh", cwd=self.path)
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("rebased onto", p.stdout)
         self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
 
     def in_process_adopt(self):
         """adopt run in this process with its up-front check patched out (as macOS's sandbox

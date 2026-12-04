@@ -1097,25 +1097,34 @@ adopt also checks the result. A direct move that `read-tree` stops partway left 
 HEAD, so adopt puts HEAD's files back (`read-tree --reset -u HEAD`, lossless since the lane was
 clean) and deletes what the result added (never an ignored file that was there before), then
 refuses as above. A move whose `symbolic-ref` fails after `<b>` moved puts `<b>` back first, and
-names the `git update-ref` that does it when that fails too. Before its first write, a direct
-move puts a mark in `.lane-next` (`adopting`: `<b>`'s old tip, the commit it moves to, and the
-lane's branch and commit). Between the move and `.lane-next`'s removal, `.lane-next`'s index
-holds the old tip while `<b>` names the merge, so its status shows the merge's reverse, which
-must never be committed. The mark is written whole (a temp file renamed over) before the first
-write, and adopt refuses a detached lane first, since the mark names the lane's branch. With the
-mark there, `lane next drop` and `lane next check` refuse and a rerun of adopt
-reads the mark, not the base as it reads now (a fetch may have moved it): when `<b>` and the
-lane are at the move's end (or past it, on commits the lane made since), it removes
-`.lane-next`; when read-tree and the branch move
-finished but HEAD wasn't pointed, it points it; when `<b>` never moved, it undoes the files and
-starts over; a lock file a killed git left names itself; anything else refuses, naming no
-commit. After a switch or a move, adopt
-checks that the tree matches HEAD before it removes `.lane-next` or merges: when it doesn't, it
-stops there, keeps `.lane-next`, and names the `git restore --source=HEAD --worktree` that heals
-the stale paths. The check reads the files the branch drops too: git only warns when it can't
-delete one, and leaves it untracked (other untracked files don't count, since an ignore rule the
-queued PR added is missing from `<b>` until the merge). A rerun on a lane left that way names the
-same way out, never "commit": what `git status` shows there is old files. `lane next start`
+names the `git update-ref` that does it when that fails too.
+
+Before its first write, a direct move or a switch puts a mark in `.lane-next` (`adopting`: which
+of the two, `<b>`'s old tip, the commit the lane goes to, the lane's branch and commit, and the
+base's commit). It is written whole (a temp file renamed over), and adopt refuses a detached lane
+first, since the mark names the lane's branch. Between a move and `.lane-next`'s removal,
+`.lane-next`'s index holds the old tip while `<b>` names the merge, so its status shows the
+merge's reverse, which must never be committed. With the mark there, `lane next drop` and `lane
+next check` refuse, and a rerun of adopt reads the mark, not the base as it reads now (a fetch
+may have moved it):
+
+- `<b>` and the lane at the move's end, or past it on commits made in the lane: it removes
+  `.lane-next` (a switch's end goes on to the merge or rebase of the base the mark names);
+- read-tree and the branch move finished but HEAD wasn't pointed: it points it;
+- `<b>` never moved: it undoes the files and starts over;
+- a lock file a killed git left (the lane's index or HEADs, or `<b>`'s ref): it names it.
+
+Before it finishes, work in `.lane-next/tree`, a lane index unlike HEAD (a commit made in
+`.lane-next` after the move carries the merge's reverse) and the lane's own edits each refuse,
+naming the paths; a file still at the old commit's content is named as old, with the `git
+restore` that heals it. Anything else refuses, naming no commit. After a switch or a move, adopt
+also checks that the tree matches HEAD before it removes `.lane-next` or merges: when it doesn't,
+it stops there with the mark kept, names the `git restore --source=HEAD --worktree` that heals
+the stale paths, and a rerun goes on once they are healed. The check reads the files the branch
+drops too: git only warns when it can't delete one, and leaves it untracked (other untracked
+files don't count, since an ignore rule the queued PR added is missing from `<b>` until the
+merge). An adopt with no `.lane-next` names the merge or rebase that finishes one stopped after
+its switch. `lane next start`
 writes only under `.lane-next/tree`, where the sandbox mounts nothing, and removes the dir when
 any of its git steps fails; `drop` only removes `.lane-next`, and finishes a removal cut short.
 
