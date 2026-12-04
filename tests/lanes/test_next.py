@@ -394,8 +394,8 @@ class Adopt(NextBase):
         msg = str(refused.exception)
         self.assertIn("don't commit it", msg)
         self.assertIn("restore --no-recurse-submodules --source=HEAD --staged --worktree -- "
-                      "chart.txt`", msg)
-        self.assertIn("clean -f -- next.txt`", msg)
+                      "':(literal)chart.txt'`", msg)
+        self.assertIn("clean -f -- ':(literal)next.txt'`", msg)
 
     def test_merge_ff_false_makes_a_merge_commit(self):
         self.git("config", "merge.ff", "false")
@@ -743,7 +743,7 @@ class Adopt(NextBase):
         self.kill_at("update-ref")
         self.write(os.path.join(self.path, "notes.md"), "mine\n")
         p = self.next("adopt")
-        self.assertRefused(p, "-- notes.md")
+        self.assertRefused(p, "-- ':(literal)notes.md'")
         self.assertEqual(self.read(os.path.join(self.path, "notes.md")), "mine\n")
 
     def test_the_printed_stash_takes_only_the_lanes_own_paths(self):
@@ -820,7 +820,8 @@ class Adopt(NextBase):
             return " then ".join(m.adopt_heal(repo, NEXT, ["chart.txt", "sub"], [], merge=False))
         cmds = self.in_lane(heal)
         self.assertTrue(cmds.startswith("move sub out of the lane"), cmds)
-        self.assertIn("restore --no-recurse-submodules --source=HEAD --worktree -- chart.txt sub`", cmds)
+        self.assertIn("restore --no-recurse-submodules --source=HEAD --worktree -- "
+                      "':(literal)chart.txt' ':(literal)sub'`", cmds)
 
     def test_a_repo_nested_in_a_stale_dir_is_moved_first(self):
         # The branch makes lib a file; lib/sub holds a repository the restore would delete.
@@ -868,7 +869,8 @@ class Adopt(NextBase):
         self.assertEqual(len(got), 2, got)
         self.assertTrue(got[0].startswith("move lib tools out of the lane"), got)
         self.assertIn(f"restore --no-recurse-submodules --source=refs/heads/{NEXT} --staged "
-                      "--worktree -- chart.txt lib tools`", got[1])
+                      "--worktree -- ':(literal)chart.txt' ':(literal)lib' "
+                      "':(literal)tools'`", got[1])
 
     def test_the_undo_steps_run_as_printed(self):
         # A tracked file unlike HEAD and an untracked one the move added: restore refuses a path
@@ -1205,7 +1207,8 @@ class AdoptReadOnly(NextBase):
         # A rerun (agents retry) repeats the way out, never "commit" the stale file.
         p = self.next("adopt")
         self.assertRefused(p, "guard/check.sh is still the old file")
-        self.assertIn("restore --no-recurse-submodules --source=HEAD --worktree -- guard/check.sh", p.stderr)
+        self.assertIn("restore --no-recurse-submodules --source=HEAD --worktree -- "
+                      "':(literal)guard/check.sh'", p.stderr)
         self.assertIn("Don't commit", p.stderr)
         self.assertNotIn("commit or clear", p.stderr)
         # The way out it names: the hand restore heals the file, then a rerun rebases.
@@ -1226,7 +1229,8 @@ class AdoptReadOnly(NextBase):
         self.in_process_adopt()
         p = self.next("adopt")
         self.assertNotIn("commit or stash", p.stderr)
-        self.assertIn("restore --no-recurse-submodules --source=HEAD --worktree -- guard/new.sh", p.stderr)
+        self.assertIn("restore --no-recurse-submodules --source=HEAD --worktree -- "
+                      "':(literal)guard/new.sh'", p.stderr)
 
     def test_a_commit_of_the_stale_file_after_a_switch_refuses(self):
         self.lane("init", "--next-rebase")
@@ -1376,7 +1380,7 @@ class AdoptReadOnly(NextBase):
         self.merge_queued()
         self.lock()
         msg = self.in_process_adopt()
-        self.assertIn("clean -f -- guard/check.sh", msg)
+        self.assertIn("clean -f -- ':(literal)guard/check.sh'", msg)
         self.assertEqual(self.branch_of(self.path), NEXT)
         self.assertTrue(os.path.isdir(self.tree))
         self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.path),
@@ -1432,7 +1436,7 @@ class AdoptReadOnly(NextBase):
         self.lock()
         msg = self.in_process_adopt()
         self.assertIn("the move to", msg)
-        self.assertIn("clean -f -- guard/check.sh", msg)
+        self.assertIn("clean -f -- ':(literal)guard/check.sh'", msg)
         self.assertIn("Don't commit", msg)
         self.assertEqual(self.branch_of(self.path), NEXT)
         self.assertTrue(os.path.lexists(os.path.join(self.path, ".lane-next", "adopting")))
@@ -1443,6 +1447,23 @@ class AdoptReadOnly(NextBase):
         self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
         self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
         self.assertEqual(self.git("rev-parse", "ORIG_HEAD", cwd=self.path), tip)
+
+    def test_a_rerun_keeps_an_orig_head_set_since_the_move(self):
+        # The lane merged or pulled between the stopped move and the rerun: its ORIG_HEAD, past
+        # the move, is what `git reset --hard ORIG_HEAD` should undo to, not <b>'s old tip.
+        self.started()
+        self.git("rm", "-q", "guard/check.sh", cwd=self.tree)
+        self.git("commit", "-q", "-m", "drop the guard", cwd=self.tree)
+        self.merge_queued()
+        self.lock()
+        self.in_process_adopt()
+        moved = self.git("rev-parse", "HEAD", cwd=self.path)
+        self.git("update-ref", "ORIG_HEAD", "HEAD", cwd=self.path)
+        os.chmod(self.guard, 0o755)
+        self.git("clean", "-f", "--", "guard/check.sh", cwd=self.path)
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.git("rev-parse", "ORIG_HEAD", cwd=self.path), moved)
 
     def test_a_rebase_repo_fast_forwards_a_pushed_branch_the_base_holds(self):
         # No commits of its own: the rebase is a fast-forward, which needs no force push.
