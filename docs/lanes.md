@@ -1101,11 +1101,15 @@ names the `git update-ref` that does it when that fails too. Before its first wr
 move puts a mark in `.lane-next` (`adopting`: `<b>`'s old tip, the commit it moves to, and the
 lane's branch and commit). Between the move and `.lane-next`'s removal, `.lane-next`'s index
 holds the old tip while `<b>` names the merge, so its status shows the merge's reverse, which
-must never be committed. With the mark there, `lane next drop` refuses and a rerun of adopt
+must never be committed. The mark is written whole (a temp file renamed over) before the first
+write, and adopt refuses a detached lane first, since the mark names the lane's branch. With the
+mark there, `lane next drop` and `lane next check` refuse and a rerun of adopt
 reads the mark, not the base as it reads now (a fetch may have moved it): when `<b>` and the
-lane are at the move's end, it removes `.lane-next`; when read-tree and the branch move
+lane are at the move's end (or past it, on commits the lane made since), it removes
+`.lane-next`; when read-tree and the branch move
 finished but HEAD wasn't pointed, it points it; when `<b>` never moved, it undoes the files and
-starts over; anything else refuses, naming no commit. After a switch or a move, adopt
+starts over; a lock file a killed git left names itself; anything else refuses, naming no
+commit. After a switch or a move, adopt
 checks that the tree matches HEAD before it removes `.lane-next` or merges: when it doesn't, it
 stops there, keeps `.lane-next`, and names the `git restore --source=HEAD --worktree` that heals
 the stale paths. The check reads the files the branch drops too: git only warns when it can't

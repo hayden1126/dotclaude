@@ -392,9 +392,17 @@ class Adopt(NextBase):
         self.git("config", "--add", "merge.ff", "maybe")
         self.assertTrue(self.plan_of_a_fast_forward().merged)
         self.git("config", "--unset-all", "merge.ff")
-        self.git("config", "merge.ff", " only")  # git compares "only" exactly
-        lane_mod = test_cli.load_lane_script()
-        self.assertEqual(self.plan_of_a_fast_forward().merged, False)
+        with open(os.path.join(self.common, "config"), "a") as f:
+            f.write("[merge]\n\tff\n")  # no value: git reads it as true
+        self.assertFalse(self.plan_of_a_fast_forward().merged)
+
+    def test_merge_ff_only_with_spaces_is_not_only(self):
+        self.git("config", "merge.ff", " only")  # git compares "only" exactly, so ignores it
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def plan_of_a_fast_forward(self):
         if not os.path.isdir(self.tree):
@@ -506,6 +514,84 @@ class Adopt(NextBase):
         self.assertEqual(self.branch_of(self.path), NEXT)
         self.assertEqual(self.git("rev-parse", "HEAD^1", cwd=self.path), tip)
         self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+
+    def test_check_and_drop_refuse_under_a_mark(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.kill_at("update-ref")
+        for verb in ("check", "drop"):
+            with self.subTest(verb):
+                p = self.next(verb)
+                self.assertRefused(p, "rerun `lane next adopt`")
+                self.assertNotIn("Commit the work", p.stdout + p.stderr)
+
+    def test_work_committed_after_a_cut_short_move_still_finishes(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+
+        def killed(lane_mod):
+            def k(repo):
+                raise KeyboardInterrupt
+            return k
+        with self.assertRaises(KeyboardInterrupt):
+            self.patched(argparse.Namespace(verb="adopt", merged=False),
+                         remove_next_reported=killed)
+        self.commit("x.txt", "x\n", cwd=self.path)
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_kill_mid_read_tree_is_undone_then_adopted(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+
+        def killed(lane_mod):
+            real = lane_mod.next_git
+
+            def g(repo, args, cwd=None, ok=(0,)):
+                if args[:3] == ["read-tree", "-m", "-u"]:
+                    self.write(os.path.join(self.path, "next.txt"), "half\n")  # one file written
+                    raise KeyboardInterrupt
+                return real(repo, args, cwd, ok)
+            return g
+        with self.assertRaises(KeyboardInterrupt):
+            self.patched(argparse.Namespace(verb="adopt", merged=False), next_git=killed)
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.read(os.path.join(self.path, "next.txt")), "more\n")
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+
+    def test_a_lock_left_by_a_kill_is_named(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.kill_at("update-ref")
+        gitdir = self.git("rev-parse", "--absolute-git-dir", cwd=self.path).strip()
+        self.write(os.path.join(gitdir, "index.lock"), "")
+        self.addCleanup(lambda: os.path.exists(os.path.join(gitdir, "index.lock"))
+                        and os.remove(os.path.join(gitdir, "index.lock")))
+        p = self.next("adopt")
+        self.assertRefused(p, "index.lock")
+        self.assertNotIn("commit or clear", p.stderr)
+
+    def test_an_unreadable_mark_names_a_way_out(self):
+        self.started()
+        self.write(os.path.join(self.path, ".lane-next", "adopting"), "")
+        p = self.next("adopt")
+        self.assertRefused(p, "rm ")
+        self.assertIn("adopting", p.stderr)
+
+    def test_a_detached_lane_refuses_before_writing(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.git("checkout", "-q", "--detach", cwd=self.path)
+        p = self.next("adopt")
+        self.assertRefused(p, "detached")
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next", "adopting")))
 
     def test_a_failed_put_back_of_the_branch_says_so(self):
         self.started()
