@@ -282,6 +282,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     of the 306 had an autopass soft or hard notice first; then fix the tiers or the threshold.
     Hayden keeps auto-compact on at 600k as the net behind autopass (2026-12-01: he declined
     Claude Code's new 400k default; on the Mac too, 2026-12-02, per a Mac session).
+  - **`lane next adopt` switches the lane inside the sandbox** (reported 2026-12-04 ~06:41Z by
+    another repo's lane relguard, session a018b668; not reproduced here). `next` runs sandboxed by
+    design, so adopt's switch to the .lane-next branch could not rewrite the files the sandbox
+    keeps read-only (`.claude/skills`, and that repo's `denyWrite` guard scripts): git switched
+    anyway and left 7 files at the old branch's blobs, then adopt's merge of the base stopped on
+    "fatal: read-tree failed", after .lane-next was already removed. The same stale-switch trap
+    is long known for a plain sandboxed `git switch` in lanes. Fix directions: before touching
+    anything, refuse inside the sandbox when the switch or the base merge changes a path the
+    sandbox won't write (or run adopt sandbox-off, which needs the S3 review of what it reads);
+    and verify the tree matches HEAD before the merge. The reporter also asks for a rebase in
+    place of the merge in repos whose CLAUDE.md wants linear history. Not picked yet.
   - **`lane sync-main` refuses on paths `git status` doesn't report** (capella-studio session
     af16c38c, 2026-11-08; not reproduced here). `lane sync-main 428` listed gitignored paths and
     empty dirs as untracked and stopped, so that lead used `git merge --ff-only origin/main`,
