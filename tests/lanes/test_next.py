@@ -740,6 +740,19 @@ class Adopt(NextBase):
             self.assertFalse(m.content_is(repo, "sub", head))  # no checkout there: not its sha
         self.in_lane(check)
 
+    def test_a_stale_submodule_gets_submodule_update_not_restore(self):
+        # git restore --worktree never moves a submodule's checkout; submodule update does, and
+        # --checkout beats a configured update command, which would run in Hayden's terminal.
+        self.started()
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},sub", cwd=self.path)
+        self.git("commit", "-qm", "gitlink", cwd=self.path)
+
+        def heal(m, repo):
+            return " ".join(m.adopt_heal(repo, NEXT, ["chart.txt", "sub"], [], merge=False))
+        cmds = self.in_lane(heal)
+        self.assertIn("submodule update --checkout -- sub`", cmds)
+        self.assertIn("restore --source=HEAD --worktree -- chart.txt`", cmds)
+
     def test_content_is_reads_the_commits_own_attributes(self):
         self.started()
         self.write(os.path.join(self.path, "w.sh"), "a\r\n")
@@ -1087,6 +1100,48 @@ class AdoptReadOnly(NextBase):
         p = self.next("adopt")
         self.assertRefused(p, "guard/check.sh")
         self.assertIn("old", p.stderr)
+
+    def test_a_base_merge_by_hand_after_a_switch_finishes(self):
+        # The base brings the queued PR's chart.txt back into the lane, as the old commit had
+        # it: that is the merge's result, not a revert of the branch's change.
+        self.lane("init", "--next-rebase")
+        self.started()
+        self.commit("guard/check.sh", "v2\n", cwd=self.tree)
+        self.merge_queued()
+        self.lock()
+        self.in_process_adopt()
+        os.chmod(self.guard, 0o755)
+        self.git("restore", "--source=HEAD", "--worktree", "--", "guard/check.sh", cwd=self.path)
+        self.git("merge", "-q", "--no-edit", "refs/remotes/origin/main", cwd=self.path)
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.read(os.path.join(self.path, "chart.txt")), "axis\n")
+        self.assertEqual(self.read(os.path.join(self.guard, "check.sh")), "v2\n")
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_mode_only_revert_since_the_switch_refuses(self):
+        # The branch makes tool.sh executable; a commit since puts the old mode back.
+        self.lane("init", "--next-rebase")
+        self.commit("tool.sh", "run\n")
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin", cwd=self.path)
+        self.git("merge", "-q", "--no-edit", "origin/main", cwd=self.path)
+        self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
+        self.started()
+        os.chmod(os.path.join(self.tree, "tool.sh"), 0o755)
+        self.git("add", "tool.sh", cwd=self.tree)
+        self.commit("guard/check.sh", "v2\n", cwd=self.tree)
+        self.merge_queued()
+        self.lock()
+        self.in_process_adopt()
+        os.chmod(self.guard, 0o755)
+        self.git("restore", "--source=HEAD", "--worktree", "--", "guard/check.sh", cwd=self.path)
+        os.chmod(os.path.join(self.path, "tool.sh"), 0o644)
+        self.git("commit", "-qam", "mode back", cwd=self.path)
+        p = self.next("adopt")
+        self.assertRefused(p, "tool.sh")
+        self.assertIn("restore --source=", p.stderr)
 
     def in_process_adopt(self):
         """adopt run in this process with its up-front check patched out (as macOS's sandbox

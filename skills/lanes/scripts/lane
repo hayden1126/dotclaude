@@ -8687,19 +8687,52 @@ def switch_leftovers(repo: Repo, dropped: set[str]) -> tuple[list[str], list[str
     return sorted(stale), sorted(extra)
 
 
+def entries(repo: Repo, commit: str) -> dict[str, tuple[str, str]]:
+    """{path: (mode, object)} for each blob, link and submodule in commit (a commit or a tree):
+    one ls-tree for the whole tree, never a path list that could pass ARG_MAX."""
+    p = next_git(repo, ["ls-tree", "-r", "-z", "--full-tree", commit])
+    out = {}
+    for item in p.stdout.split("\0"):
+        if item:  # "<mode> <type> <object>\t<path>"
+            meta, _, path = item.partition("\t")
+            mode, _, obj = meta.split(" ")
+            out[path] = (mode, obj)
+    return out
+
+
+def gitlinks(repo: Repo, commit: str, paths) -> list[str]:
+    """The paths commit holds as submodules (mode 160000)."""
+    if not paths:
+        return []
+    have = entries(repo, commit)
+    return sorted(p for p in paths if have.get(p, ("",))[0] == "160000")
+
+
+def submodule_update(repo: Repo, subs: list[str]) -> str:
+    """The command that moves submodule checkouts to the lane's index: restore never does.
+    --checkout beats a submodule.<name>.update command, which would run in Hayden's terminal."""
+    return (f"`git -C {shlex.quote(repo.toplevel)} submodule update --checkout -- "
+            f"{' '.join(shlex.quote(p) for p in sorted(subs))}`")
+
+
 def adopt_heal(repo: Repo, branch: str, stale: list[str], extra: list[str],
                merge: bool = True) -> list[str]:
     """The commands, for Hayden's own terminal, that finish an adopt stopped after its switch:
-    restore the stale paths, clean the files the branch drops, merge or rebase the base (full
-    refs: base_ref). Every path is listed and quoted, since he runs them outside the sandbox."""
+    restore the stale paths (a submodule: submodule update, since restore never moves its
+    checkout), clean the files the branch drops, merge or rebase the base (full refs: base_ref).
+    Every path is listed and quoted, since he runs them outside the sandbox."""
     cfg = repo.config()
     base = base_ref(cfg)
     verb = "rebase" if cfg.get("next_rebase") is True else "merge --no-edit"
     lane_git = f"git -C {shlex.quote(repo.toplevel)}"
+    subs = gitlinks(repo, "HEAD", stale)
+    files = [p for p in stale if p not in subs]
     heal = []
-    if stale:
+    if files:
         heal.append(f"`{lane_git} restore --source=HEAD --worktree -- "
-                    f"{' '.join(shlex.quote(p) for p in stale)}`")
+                    f"{' '.join(shlex.quote(p) for p in files)}`")
+    if subs:
+        heal.append(submodule_update(repo, subs))
     if extra:
         heal.append(f"`{lane_git} clean -f -- {' '.join(shlex.quote(p) for p in extra)}` "
                     f"(files {branch} drops)")
@@ -8871,10 +8904,41 @@ def lane_changes(repo: Repo) -> list[str]:
     return sorted(item[3:] for item in p.stdout.split("\0") if item)
 
 
+def result_tree(repo: Repo, mark: MoveMark) -> tuple[str, set[str]]:
+    """(what the adopt leads to, the paths a merge leaves to Hayden): a move's commit, which is
+    the merge already; after a switch, the merge of the base it read into the branch (merge
+    drivers off, as adopt_plan's), whose conflicted paths he resolves by hand. A rebase's
+    result has the same files where nothing conflicts."""
+    if mark.kind == "move":
+        return mark.to, set()
+    p = next_git(repo, [*drivers_off(repo), "merge-tree", "--write-tree", "-z", "--name-only",
+                        "--no-messages", "--end-of-options", mark.to, mark.base], ok=(0, 1))
+    tree, *paths = p.stdout.split("\0")
+    if not lanelib.SHA_RE.fullmatch(tree):
+        raise LaneError(f"git merge-tree gave no tree merging {mark.base[:12]} into "
+                        f"{mark.to[:12]}, so adopt stopped: ask Hayden")
+    return tree, {x for x in paths if x}
+
+
+def reverted(repo: Repo, mark: MoveMark, head: str) -> tuple[list[str], str, dict]:
+    """(the paths commits since the move or switch put back to the old commit's entry, mode
+    included, where the adopt's result has another; that result; its entries). A base merge done
+    by hand after a switch brings the queued PR's files back as the old commit had them: that
+    is the result, not a revert, so the check reads the result, not the branch's tip."""
+    result, conflicted = result_tree(repo, mark)
+    changed = next_names(repo, ["diff", "--name-only", "--no-renames", mark.to, head],
+                         repo.toplevel) - conflicted
+    if not changed:
+        return [], result, {}
+    now, old, want = (entries(repo, c) for c in (head, mark.head, result))
+    return sorted(r for r in changed if now.get(r) == old.get(r) != want.get(r)), result, want
+
+
 def finish_checks(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) -> None:
     """Refuse, naming no commit of anything adopt left, unless the lane at the move's (or
     switch's) end is safe to finish: .lane-next/tree holds nothing beyond its index (whose old
-    tip the branch has left behind), the lane's index is its HEAD, and its files are HEAD's."""
+    tip the branch has left behind), the lane's index is its HEAD, no commit since put an old
+    file back (reverted), and its files are HEAD's."""
     if (next_git(repo, ["diff-files", "--quiet"], tree, ok=(0, 1)).returncode != 0
             or next_names(repo, ["ls-files", "--others", "--exclude-standard"], tree)):
         work = sorted(next_names(repo, ["diff-files", "--name-only"], tree)
@@ -8890,18 +8954,17 @@ def finish_checks(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark
             f"({some_names(staged)}): don't commit it. A commit made in {lanelib.NEXT_DIR} after "
             f"the move carries the merge's reverse (`git show HEAD` shows it): ask Hayden"))
     head = rev(repo, "HEAD")
-    if head != mark.to:  # commits since the move or switch: none may put an old file back
-        blob = lambda c, r: next_git(repo, ["rev-parse", "--verify", "-q", "--end-of-options",
-                                            f"{c}:{r}"], ok=(0, 1)).stdout.strip()
-        back = sorted(r for r in next_names(repo, ["diff", "--name-only", "--no-renames",
-                                                   mark.to, head], repo.toplevel)
-                      if blob(head, r) == blob(mark.head, r) != blob(mark.to, r))
+    if head != mark.to:
+        back, result, want = reverted(repo, mark, head)
         if back:
+            subs = [r for r in back if want.get(r, ("",))[0] == "160000"]
             raise LaneError(shown(
                 f"commits since the adopt put {some_names(back)} back to the old file the adopt "
                 f"couldn't overwrite, undoing {branch}'s change: in Hayden's own terminal, `git "
-                f"-C {shlex.quote(repo.toplevel)} restore --source={mark.to} --staged --worktree "
-                f"-- {' '.join(shlex.quote(r) for r in back)}`, commit that, then rerun"))
+                f"-C {shlex.quote(repo.toplevel)} restore --source={result} "
+                f"--staged --worktree -- {' '.join(shlex.quote(r) for r in back)}`, commit that"
+                + (f", then {submodule_update(repo, subs)}" if subs else "")
+                + ", then rerun (a revert meant on purpose goes in once the adopt is done)"))
     dropped = next_names(repo, ["diff", "--name-only", "--no-renames", "--diff-filter=D",
                                 mark.head, mark.to], repo.toplevel)
     stale, extra = switch_leftovers(repo, dropped)
