@@ -1074,8 +1074,11 @@ any lane's sandbox can write and land in exactly the files whose hooks run outsi
 at the next session (LR7's risk, as for `start` above). After the switch, adopt checks that the
 tree matches HEAD before it removes `.lane-next` or merges: when it doesn't (macOS's sandbox may
 deny a write these reads allow, unmeasured), it stops there, keeps `.lane-next`, and names the
-`git restore --source=HEAD --worktree` that heals the stale paths. The check reads untracked
-files too: git only warns when it can't delete a file the branch drops, and leaves it behind. `lane next start` writes only
+`git restore --source=HEAD --worktree` that heals the stale paths. The check reads the files
+the branch drops too: git only warns when it can't delete one, and leaves it untracked (other
+untracked files don't count, since an ignore rule the queued PR added is missing from `<b>`
+until the merge). A rerun on a lane left that way names the same way out, never "commit": what
+`git status` shows there is old files. `lane next start` writes only
 under `.lane-next/tree`, where the sandbox mounts nothing, and removes the dir when any of its git
 steps fails; `drop` only removes `.lane-next`, and finishes a removal cut short.
 

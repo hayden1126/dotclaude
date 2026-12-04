@@ -309,6 +309,18 @@ class Adopt(NextBase):
         self.assertIn("README.md", self.git("diff", "--name-only", "--diff-filter=U",
                                             cwd=self.path))
 
+    def test_an_ignore_rule_the_queued_pr_adds_lets_adopt_through(self):
+        # <b> branched before the rule merged: its switch shows out/ untracked until the merge.
+        self.commit(".gitignore", "out/\n", cwd=self.path)
+        self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.write(os.path.join(self.path, "out", "build.log"), "x")
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.read(os.path.join(self.path, "out", "build.log")), "x")
+
     def test_no_checkout_refuses(self):
         self.merge_queued()
         self.assertRefused(self.next("adopt"), "no second checkout")
@@ -419,6 +431,12 @@ class AdoptReadOnly(NextBase):
         self.assertTrue(os.path.isdir(self.tree))
         self.assertEqual(self.read(os.path.join(self.guard, "check.sh")), "v1\n")
         self.assertNotIn("Merge", self.git("log", "-1", "--format=%s", cwd=self.path))
+        # A rerun (agents retry) repeats the way out, never "commit" the stale file.
+        p = self.next("adopt")
+        self.assertRefused(p, "an earlier adopt stopped after its switch")
+        self.assertIn("restore --source=HEAD --worktree -- guard/check.sh", p.stderr)
+        self.assertIn("Don't commit", p.stderr)
+        self.assertNotIn("commit or clear", p.stderr)
         # The way out it names: drop the clean checkout, then the hand restore heals the file.
         p = self.next("drop")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -450,8 +468,7 @@ class AdoptReadOnly(NextBase):
         self.merge_queued()
         self.lock()
         msg = self.in_process_adopt()
-        self.assertIn("guard/", msg)
-        self.assertIn("delete", msg)
+        self.assertIn("clean -f -- guard/check.sh", msg)
         self.assertEqual(self.branch_of(self.path), NEXT)
         self.assertTrue(os.path.isdir(self.tree))
         self.assertNotIn("Merge", self.git("log", "-1", "--format=%s", cwd=self.path))

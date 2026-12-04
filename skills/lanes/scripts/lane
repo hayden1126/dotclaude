@@ -8642,19 +8642,44 @@ def adopt_paths(repo: Repo, branch: str, base: str,
     return switch, names(ref, p.stdout.split("\n", 1)[0].strip())
 
 
-def switch_leftovers(repo: Repo) -> tuple[list[str], list[str]]:
-    """After the switch: (tracked paths unlike HEAD, untracked paths), from git status in the
-    lane, which was clean before it. git's switch exits 0 when a write fails partway (checkout
-    ignores unpack_trees' write errors), leaving HEAD and the index on the branch and the file at
-    the old blob; and it only warns when it can't delete a file the branch drops, which then
-    stays untracked."""
+def switch_leftovers(repo: Repo, dropped: set[str]) -> tuple[list[str], list[str]]:
+    """After the switch: (tracked paths unlike HEAD, paths of dropped still there, untracked),
+    from git status in the lane, which was clean before it. git's switch exits 0 when a write
+    fails partway (checkout ignores unpack_trees' write errors), leaving HEAD and the index on
+    the branch and the file at the old blob; and it only warns when it can't delete a file the
+    branch drops (dropped: the switch's deletions). Only those count among the untracked: an
+    ignore rule the queued PR added, which the branch lacks until the merge, shows others."""
     p = next_git(repo, ["-c", "core.fsmonitor=false", "status", "--porcelain", "-z",
                         "--no-renames", "--untracked-files=all"])
     stale, extra = [], []
     for item in p.stdout.split("\0"):
-        if item:
-            (extra if item[:2] == "??" else stale).append(item[3:])
+        if item[:2] == "??":
+            if item[3:] in dropped:
+                extra.append(item[3:])
+        elif item:
+            stale.append(item[3:])
     return sorted(stale), sorted(extra)
+
+
+def adopt_heal(repo: Repo, branch: str, stale: list[str], extra: list[str]) -> list[str]:
+    """The commands, for Hayden's own terminal, that finish an adopt stopped after its switch:
+    restore the stale paths, clean the files the branch drops, merge or rebase the base (full
+    refs: base_ref). Every path is listed and quoted, since he runs them outside the sandbox."""
+    cfg = repo.config()
+    base = base_ref(cfg)
+    verb = "rebase" if cfg.get("next_rebase") is True else "merge --no-edit"
+    lane_git = f"git -C {shlex.quote(repo.toplevel)}"
+    heal = []
+    if stale:
+        heal.append(f"`{lane_git} restore --source=HEAD --worktree -- "
+                    f"{' '.join(shlex.quote(p) for p in stale)}`")
+    if extra:
+        heal.append(f"`{lane_git} clean -f -- {' '.join(shlex.quote(p) for p in extra)}` "
+                    f"(files {branch} drops)")
+    if next_git(repo, ["merge-base", "--is-ancestor", base, f"refs/heads/{branch}"],
+                ok=(0, 1)).returncode != 0:
+        heal.append(f"`{lane_git} {verb} {base}`")
+    return heal
 
 
 def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
@@ -8662,6 +8687,17 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
     if dirty := next_dirty(repo, tree):
         raise LaneError(f"uncommitted in {lanelib.NEXT_DIR}/tree: {some_names(dirty)}: commit "
                         "them there (adopt takes the branch, not the files), then rerun")
+    on = next_git(repo, ["symbolic-ref", "-q", "HEAD"], ok=(0, 1)).stdout.strip()
+    if on == f"refs/heads/{branch}":
+        # Only an adopt stopped after its switch leaves the lane on <b> with .lane-next there:
+        # what status shows is the old files the switch couldn't write, never work to commit.
+        stale = sorted(next_names(repo, ["diff", "--name-only", "--no-renames", "HEAD"],
+                                  repo.toplevel))
+        raise LaneError(shown(
+            f"lane {lane['id']} is on {branch} already, with {lanelib.NEXT_DIR} still there: an "
+            f"earlier adopt stopped after its switch. Don't commit what `git status` shows (old "
+            f"files the switch couldn't write): (1) here, `lane next drop`; (2) in Hayden's own "
+            f"terminal, " + ", then ".join(adopt_heal(repo, branch, stale, []))))
     if dirty := next_dirty(repo, repo.toplevel):
         raise LaneError(f"lane {lane['id']} has uncommitted or untracked files "
                         f"({some_names(dirty)}): commit or clear them, then rerun")
@@ -8688,6 +8724,8 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
     verb = "rebase" if rebase else "merge --no-edit"
     lane_git = f"git -C {shlex.quote(repo.toplevel)}"
     finish = f"`{lane_git} {verb} {base}`"
+    dropped = next_names(repo, ["diff", "--name-only", "--no-renames", "--diff-filter=D", "HEAD",
+                                f"refs/heads/{branch}"], repo.toplevel)
     switch, later = adopt_paths(repo, branch, base, rebase)
     stuck_switch = unwritable(repo.toplevel, switch)
     stuck_later = unwritable(repo.toplevel, later or ())
@@ -8704,22 +8742,15 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
             + f", then run `{lane_git} switch {branch}`"
             + (f" and {finish}" if later is not None else "")))
     next_git(repo, ["switch", "-q", branch])
-    stale, extra = switch_leftovers(repo)
+    stale, extra = switch_leftovers(repo, dropped)
     on = next_git(repo, ["symbolic-ref", "-q", "HEAD"], ok=(0, 1)).stdout.strip()
     if stale or extra or on != f"refs/heads/{branch}":
-        heal = []
-        if stale:
-            heal.append(f"`{lane_git} restore --source=HEAD --worktree -- "
-                        f"{' '.join(shlex.quote(p) for p in stale)}`")
-        if extra:
-            heal.append(f"delete {some_names(extra)} (files {branch} drops)")
-        if later is not None:
-            heal.append(finish)
         raise LaneError(shown(
             f"the switch to {branch} left "
             f"{some_names(stale + extra) or 'HEAD off the branch'} unlike HEAD (a write git "
             f"couldn't make here), so {lanelib.NEXT_DIR} stays and nothing was merged: (1) here, "
-            f"`lane next drop`; (2) in Hayden's own terminal, " + ", then ".join(heal)))
+            f"`lane next drop`; (2) in Hayden's own terminal, "
+            + ", then ".join(adopt_heal(repo, branch, stale, extra))))
     removed = f"{lanelib.NEXT_DIR} removed"
     try:
         remove_next(repo)
