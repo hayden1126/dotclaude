@@ -290,7 +290,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     a `Bash(claude accept-program*)` deny rule and `"accept-program": "deny"` in the table, so
     no session runs it, the list form included; Hayden runs it from a plain terminal. It rides
     in the next PC lane PR to merge (bash-overwrite #206, which already changes settings.json
-    and tests/delegation/test_settings.py): tell it when it unparks for its turn. (2) `tests/setup`'s
+    and tests/delegation/test_settings.py): tell it when it unparks for its turn. Interim: Hayden
+    added the same deny to the PC's `~/.claude/settings.machine.json` (2026-12-04, live after
+    setup); he drops it there once #206 is installed. (2) `tests/setup`'s
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
