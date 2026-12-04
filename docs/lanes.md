@@ -1070,8 +1070,10 @@ a merge commit in place of a fast-forward, `merge.ff=only` refuses one,
 ORIG_HEAD names the branch's old tip. It runs no merge hooks and ignores `merge.log`. Once `<b>`
 has moved and the lane's files match it, `.lane-next` goes, since its index still holds the old
 tip. A rebase repo fast-forwards a branch with no commits of its own the same way, pushed or not.
-adopt's own switch and read-tree pass `--no-recurse-submodules`, and every command it names for
-Hayden's terminal starts `git -C <lane> --literal-pathspecs`, so a path is read as a name. A conflicted merge, and a
+adopt's own switch and read-tree pass `--no-recurse-submodules`. Every command it names for
+Hayden's terminal starts `git -C <lane>`, and one that names paths adds `--literal-pathspecs`, so a
+path is read as a name; the switch, merge and rebase go without it, since git passes it on to
+their hooks. A conflicted merge, and a
 rebase, keep the switch first and the merge or rebase after it.
 
 Before writing anything, adopt lists every path it would write, from git alone: the move's diff,

@@ -746,6 +746,22 @@ class Adopt(NextBase):
         self.assertRefused(p, "-- notes.md")
         self.assertEqual(self.read(os.path.join(self.path, "notes.md")), "mine\n")
 
+    def test_the_printed_stash_takes_only_the_lanes_own_paths(self):
+        # n[e]xt.txt is a glob matching next.txt, a path the cut-short move wrote (here cut
+        # mid-write): the printed stash reads its paths literally, so it takes the lane's file
+        # alone and leaves next.txt for the undo to judge.
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.kill_at("update-ref")
+        self.write(os.path.join(self.path, "next.txt"), "mo")
+        self.write(os.path.join(self.path, "n[e]xt.txt"), "mine\n")
+        p = self.next("adopt")
+        cmd = next(c for c in p.stderr.split("`") if "stash push" in c)
+        self.git(*shlex.split(cmd)[1:], cwd=self.path)
+        self.assertEqual(self.read(os.path.join(self.path, "next.txt")), "mo")
+        self.assertFalse(os.path.lexists(os.path.join(self.path, "n[e]xt.txt")))
+
     def in_lane(self, fn):
         lane_mod = test_cli.load_lane_script()
         cwd = os.getcwd()
@@ -1411,6 +1427,7 @@ class AdoptReadOnly(NextBase):
         self.started()
         self.git("rm", "-q", "guard/check.sh", cwd=self.tree)
         self.git("commit", "-q", "-m", "drop the guard", cwd=self.tree)
+        tip = self.git("rev-parse", NEXT, cwd=self.tree)
         self.merge_queued()
         self.lock()
         msg = self.in_process_adopt()
@@ -1425,6 +1442,7 @@ class AdoptReadOnly(NextBase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
         self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+        self.assertEqual(self.git("rev-parse", "ORIG_HEAD", cwd=self.path), tip)
 
     def test_a_rebase_repo_fast_forwards_a_pushed_branch_the_base_holds(self):
         # No commits of its own: the rebase is a fast-forward, which needs no force push.

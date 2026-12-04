@@ -8712,10 +8712,13 @@ def entries(repo: Repo, commit: str) -> dict[str, tuple[str, str]]:
     return out
 
 
-def hand_git(repo: Repo) -> str:
+def hand_git(repo: Repo, paths: bool = True) -> str:
     """The git that starts each command adopt names for Hayden's own terminal: in the lane, and
-    reading paths as names (a leading ':' or a '[' is pathspec magic or a glob otherwise)."""
-    return f"git -C {shlex.quote(repo.toplevel)} --literal-pathspecs"
+    for one that names paths, reading them as names (a leading ':' or a '[' is pathspec magic or
+    a glob otherwise). Not for a switch, merge or rebase: git passes --literal-pathspecs on to
+    their hooks (GIT_LITERAL_PATHSPECS), which may use globs."""
+    return (f"git -C {shlex.quote(repo.toplevel)}"
+            + (" --literal-pathspecs" if paths else ""))
 
 
 def submodule_update(repo: Repo, subs: list[str]) -> str:
@@ -8770,14 +8773,13 @@ def adopt_heal(repo: Repo, branch: str, stale: list[str], extra: list[str],
     cfg = repo.config()
     base = base_ref(cfg)
     verb = "rebase" if cfg.get("next_rebase") is True else "merge --no-edit"
-    lane_git = hand_git(repo)
     heal = hand_restore(repo, "HEAD", stale) if stale else []
     if extra:
-        heal.append(f"`{lane_git} clean -f -- {' '.join(shlex.quote(p) for p in extra)}` "
-                    f"(files {branch} drops)")
+        heal.append(f"`{hand_git(repo)} clean -f -- "
+                    f"{' '.join(shlex.quote(p) for p in extra)}` (files {branch} drops)")
     if merge and next_git(repo, ["merge-base", "--is-ancestor", base, f"refs/heads/{branch}"],
                           ok=(0, 1)).returncode != 0:
-        heal.append(f"`{lane_git} {verb} {base}`")
+        heal.append(f"`{hand_git(repo, paths=False)} {verb} {base}`")
     return heal
 
 
@@ -9075,7 +9077,7 @@ def resume_move(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) 
         if mark.kind == "switch":
             return "merge"
         removed = remove_next_reported(repo)
-        if head == mark.to and next_git(
+        if next_git(
                 repo, ["update-ref", "-m", "lane next adopt", "ORIG_HEAD", mark.tip],
                 ok=(0, 1, 128)).returncode != 0:
             warn(f"couldn't set ORIG_HEAD to {branch}'s old tip {mark.tip[:12]}")
@@ -9094,7 +9096,8 @@ def resume_move(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) 
             quoted = " ".join(shlex.quote(r) for r in own)
             raise LaneError(shown(
                 f"an adopt was cut short, and lane {lane['id']} has changes of its own since "
-                f"({some_names(own)}): stash just those (`git stash push -u -m "
+                f"({some_names(own)}): stash just those (`git --literal-pathspecs stash push "
+                f"-u -m "
                 f"adopt-{lane['id']}-{secrets.token_hex(3)} -- {quoted}`), rerun, then apply "
                 f"that entry by the sha `git stash list` shows for it"))
         # A file at a moved path holding neither HEAD's content nor the target's is git's write
@@ -9236,7 +9239,7 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
                         f"{short} into it by hand, or ask Hayden")
     # The commands Hayden runs outside the sandbox name full refs: a short one would also read a
     # tag of that name, which any lane's sandbox can make (base_ref).
-    lane_git = hand_git(repo)
+    lane_git = hand_git(repo, paths=False)
     by_hand = (f"`{lane_git} switch {branch}`"
                + (f" and `{lane_git} {verb} {base}`" if plan.later is not None or plan.merged
                   or plan.to == sha else ""))
@@ -9248,8 +9251,8 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
             f"adopting {branch} rewrites {len(stuck)} path(s) this sandbox won't write, so "
             f"nothing was changed: {some_names(stuck)}. Hayden finishes it outside the sandbox: "
             f"(1) here, `lane next drop` (removes the clean {lanelib.NEXT_DIR}, keeps {branch}); "
-            f"(2) in his own terminal, read `{lane_git} diff HEAD {ref} -- {quoted}`"
-            + (f" and `{lane_git} diff {ref} {base} -- {quoted}`"
+            f"(2) in his own terminal, read `{hand_git(repo)} diff HEAD {ref} -- {quoted}`"
+            + (f" and `{hand_git(repo)} diff {ref} {base} -- {quoted}`"
                if plan.later is not None or plan.merged or plan.to == sha else "")
             + f", then run {by_hand}"))
     queued = f"refs/heads/{queued_branch(repo, lane)}"  # a detached lane refuses here
@@ -9323,7 +9326,8 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
                 + (f"{some_names(stale + extra)} is still unlike HEAD, and "
                    if stale or extra else "its files are back, but ")
                 + f"{branch} still names the merge {to[:12]}: rerun, or put it back with "
-                f"`git update-ref refs/heads/{branch} {tip} {to}` (here, or in Hayden's own "
+                f"`{hand_git(repo, paths=False)} update-ref refs/heads/{branch} {tip} {to}` "
+                f"(here, or in Hayden's own "
                 f"terminal if the sandbox refuses)"))
         drop_adopt_mark(repo)
         raise LaneError(shown(
