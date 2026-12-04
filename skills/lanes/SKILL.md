@@ -303,8 +303,9 @@ an unregistered worktree: `lane whoami` tells you which.
    marker on the planned item when Hayden approved it in this session (the handoff skill, step
    6). The fresh session, in default mode, runs `lane next adopt` (fetch first, bare; `--merged`
    after a squash merge main has changed since) or branches from main when nothing was built,
-   and builds. Adopt refuses, with nothing changed, when its switch or the base's merge would
-   write a path the sandbox keeps read-only: the lane runs `lane next drop`, and Hayden runs the
+   and builds. On a clean merge adopt moves the lane straight to the merge, writing only the
+   files that differ. It refuses, with nothing changed, when it would write a path the sandbox
+   keeps read-only: the lane runs `lane next drop`, and Hayden runs the
    printed git commands in his own terminal (no sandbox-off adopt: docs/lanes.md, "Adopting past
    the sandbox's read-only paths"). In a repo set with `lane init --next-rebase`, adopt rebases
    onto the base instead of merging it. If another message drops the pass (a `[pass]` notice), it runs the skill again

@@ -1052,35 +1052,52 @@ reported an adopt that switched the lane while the sandbox held 7 tracked files 
 fails partway (checkout ignores unpack_trees' write errors), so HEAD and the index moved, the
 files kept the old blobs, `.lane-next` was removed, and the merge stopped on "fatal: read-tree
 failed". A test with a 0555 dir showed worse: when only the switch is blocked, adopt reported
-success with the file stale. Now adopt first lists, from git alone, every path the switch and
-the base's merge (or rebase) would write: the switch's diff, then the diff to the result tree
-`git merge-tree --write-tree` builds (conflicted or not), or for a rebase the diff to the base
-plus each replayed commit's paths. It reads the branch as `refs/heads/<b>`, since a tag of that
-name (any lane's sandbox can make one) would otherwise win. It refuses, with nothing changed,
-when any of those paths can't be written here. It walks each path one name at a time without
-following links, as git does: a dir git creates in must pass `access(W_OK)`; an entry git
-deletes must be no device, no mount point and on no read-only mount (statvfs's `ST_RDONLY`), in
-a dir that passes `access(W_OK)`. Those rules come from a probe in the sandbox (Linux): a protected path the lane
-lacks is a `/dev/null` mount (a char device, a mount point, `access(W_OK)` true), and one it has
-is a read-only bind (`ST_RDONLY`, `access(W_OK)` false).
+success with the file stale.
+
+Now adopt moves the lane directly when it can (Hayden's pick, 2026-12-04, from review round 2):
+when `<b>` holds the base, when the base holds `<b>` (a fast-forward), or when
+`git merge-tree --write-tree` merges the two with no conflict. It writes the merge commit into
+the object store first (`commit-tree`, with git merge's own message), then moves the lane's
+files from HEAD straight to the result (`read-tree -m -u`), points `<b>` at it (`update-ref`,
+refused if `<b>` moved meanwhile) and HEAD at `<b>`. That writes only the files that differ
+between the queued branch and the result, so a read-only file the queued PR changed and the
+merge keeps is never touched; a switch would put the base's old copy back and the merge bring
+the new one again. The direct move runs no merge hooks. A conflicted merge, and a rebase, keep
+the switch first and the merge or rebase after it.
+
+Before writing anything, adopt lists every path it would write, from git alone: the move's diff,
+or the switch's diff plus the diff to merge-tree's result (conflict markers included), or for a
+rebase the diff to the base plus each replayed commit's paths. It reads the branch as
+`refs/heads/<b>`, since a tag of that name (any lane's sandbox can make one) would otherwise win.
+It refuses, with nothing changed, when any of those paths can't be written here. It walks each
+path one name at a time without following links, as git does: a dir git creates in must pass
+`access(W_OK)`; an entry git deletes must be no device, no mount point and on no read-only mount
+(statvfs's `ST_RDONLY`), in a dir that passes `access(W_OK)`. Those rules come from a probe in
+the sandbox (Linux): a protected path the lane lacks is a `/dev/null` mount (a char device, a
+mount point, `access(W_OK)` true), and one it has is a read-only bind (`ST_RDONLY`,
+`access(W_OK)` false).
 
 The refusal names the paths and hands the rest to Hayden, in his own terminal: `lane next drop`
 in the lane first (the checkout is clean, and its branch hasn't moved yet), then the printed
 `git diff` to read, then `git -C <lane> switch <b>` and the merge or rebase. Those commands name
 full refs (`refs/remotes/origin/main`), because they run outside the sandbox, where a planted
-tag named `origin/main` would otherwise be what gets merged. Hayden's pick
-(2026-12-04): no sandbox-off adopt, since its bytes would come from the shared objects and refs
-any lane's sandbox can write and land in exactly the files whose hooks run outside the sandbox
-at the next session (LR7's risk, as for `start` above). After the switch, adopt checks that the
-tree matches HEAD before it removes `.lane-next` or merges: when it doesn't (macOS's sandbox may
-deny a write these reads allow, unmeasured), it stops there, keeps `.lane-next`, and names the
-`git restore --source=HEAD --worktree` that heals the stale paths. The check reads the files
-the branch drops too: git only warns when it can't delete one, and leaves it untracked (other
-untracked files don't count, since an ignore rule the queued PR added is missing from `<b>`
-until the merge). A rerun on a lane left that way names the same way out, never "commit": what
-`git status` shows there is old files. `lane next start` writes only
-under `.lane-next/tree`, where the sandbox mounts nothing, and removes the dir when any of its git
-steps fails; `drop` only removes `.lane-next`, and finishes a removal cut short.
+tag named `origin/main` would otherwise be what gets merged. Hayden's pick (2026-12-04): no
+sandbox-off adopt, since its bytes would come from the shared objects and refs any lane's sandbox
+can write and land in exactly the files whose hooks run outside the sandbox at the next session
+(LR7's risk, as for `start` above).
+
+The checks can miss a write (macOS's sandbox may deny one these reads allow, unmeasured), so
+adopt also checks the result. A direct move that `read-tree` stops partway left the index on
+HEAD, so adopt puts HEAD's files back (`read-tree --reset -u HEAD`, lossless since the lane was
+clean) and deletes what the result added, then refuses as above. After a switch or a move, adopt
+checks that the tree matches HEAD before it removes `.lane-next` or merges: when it doesn't, it
+stops there, keeps `.lane-next`, and names the `git restore --source=HEAD --worktree` that heals
+the stale paths. The check reads the files the branch drops too: git only warns when it can't
+delete one, and leaves it untracked (other untracked files don't count, since an ignore rule the
+queued PR added is missing from `<b>` until the merge). A rerun on a lane left that way names the
+same way out, never "commit": what `git status` shows there is old files. `lane next start`
+writes only under `.lane-next/tree`, where the sandbox mounts nothing, and removes the dir when
+any of its git steps fails; `drop` only removes `.lane-next`, and finishes a removal cut short.
 
 **Rebase on adopt.** `lane init --next-rebase` (Hayden's pick, 2026-12-04, for repos whose
 CLAUDE.md wants linear history) stores `next_rebase` in the lanes config, which no lane's sandbox

@@ -309,6 +309,16 @@ class Adopt(NextBase):
         self.assertIn("README.md", self.git("diff", "--name-only", "--diff-filter=U",
                                             cwd=self.path))
 
+    def test_a_branch_with_nothing_of_its_own_fast_forwards(self):
+        self.started()
+        self.merge_queued()
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("fast-forwarded to origin/main", p.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.path),
+                         self.git("rev-parse", "origin/main", cwd=self.path))
+        self.assertEqual(self.branch_of(self.path), NEXT)
+
     def test_an_ignore_rule_the_queued_pr_adds_lets_adopt_through(self):
         # <b> branched before the rule merged: its switch shows out/ untracked until the merge.
         self.commit(".gitignore", "out/\n", cwd=self.path)
@@ -416,9 +426,11 @@ class AdoptReadOnly(NextBase):
         self.assertIn("rebase refs/remotes/origin/main", p.stderr)
         self.assertUntouched(head)
 
-    def test_a_switch_git_leaves_stale_refuses_before_the_merge(self):
+    def test_a_switch_git_leaves_stale_refuses_before_the_rebase(self):
         # The check above missed it (patched out here, as macOS's sandbox may): git's switch
         # exits 0 with guard/check.sh at the old blob, and adopt stops there with .lane-next kept.
+        # A rebase repo switches first (a clean merge moves directly).
+        self.lane("init", "--next-rebase")
         self.started()
         self.commit("guard/check.sh", "v2\n", cwd=self.tree)
         self.merge_queued()
@@ -430,7 +442,8 @@ class AdoptReadOnly(NextBase):
         self.assertEqual(self.branch_of(self.path), NEXT)
         self.assertTrue(os.path.isdir(self.tree))
         self.assertEqual(self.read(os.path.join(self.guard, "check.sh")), "v1\n")
-        self.assertNotIn("Merge", self.git("log", "-1", "--format=%s", cwd=self.path))
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.path),
+                         self.git("rev-parse", NEXT, cwd=self.tree))  # nothing rebased
         # A rerun (agents retry) repeats the way out, never "commit" the stale file.
         p = self.next("adopt")
         self.assertRefused(p, "an earlier adopt stopped after its switch")
@@ -459,9 +472,10 @@ class AdoptReadOnly(NextBase):
             os.chdir(cwd)
         return str(refused.exception)
 
-    def test_a_file_the_switch_couldnt_delete_refuses_before_the_merge(self):
+    def test_a_file_the_switch_couldnt_delete_refuses_before_the_rebase(self):
         # git only warns when it can't unlink a file the branch deletes: the index drops it and
         # the file stays, untracked.
+        self.lane("init", "--next-rebase")
         self.started()
         self.git("rm", "-q", "guard/check.sh", cwd=self.tree)
         self.git("commit", "-q", "-m", "drop the guard", cwd=self.tree)
@@ -471,7 +485,47 @@ class AdoptReadOnly(NextBase):
         self.assertIn("clean -f -- guard/check.sh", msg)
         self.assertEqual(self.branch_of(self.path), NEXT)
         self.assertTrue(os.path.isdir(self.tree))
-        self.assertNotIn("Merge", self.git("log", "-1", "--format=%s", cwd=self.path))
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.path),
+                         self.git("rev-parse", NEXT, cwd=self.tree))  # nothing rebased
+
+    def test_a_read_only_file_the_queued_pr_changed_moves_directly(self):
+        # A switch would put guard/check.sh back to the base's old copy and the merge bring the
+        # new one again; the direct move writes neither, since HEAD and the result agree on it.
+        self.commit("guard/check.sh", "v2\n", cwd=self.path)
+        self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.lock()
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("merged in origin/main", p.stdout)
+        self.assertEqual(self.branch_of(self.path), NEXT)
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+        self.assertEqual(self.read(os.path.join(self.guard, "check.sh")), "v2\n")
+        self.assertEqual(self.read(os.path.join(self.path, "next.txt")), "more\n")
+        self.assertEqual(self.git("log", "-1", "--format=%s", cwd=self.path).strip(),
+                         f"Merge remote-tracking branch 'origin/main' into {NEXT}")
+        self.assertEqual(self.git("rev-parse", "HEAD^2", cwd=self.path),
+                         self.git("rev-parse", "origin/main", cwd=self.path))
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_direct_move_cut_short_is_undone(self):
+        # The check missed guard/check.sh (patched out, as macOS's sandbox may): read-tree stops
+        # with some files written, and adopt puts the lane back as it was.
+        self.started()
+        self.commit("guard/check.sh", "v2\n", cwd=self.tree)
+        self.commit("next-a.txt", "a\n", cwd=self.tree)
+        tip = self.git("rev-parse", NEXT, cwd=self.tree)
+        self.merge_queued()
+        head = self.git("rev-parse", "HEAD", cwd=self.path)
+        self.lock()
+        msg = self.in_process_adopt()
+        self.assertIn("it was undone", msg)
+        self.assertIn(f"switch {NEXT}", msg)
+        self.assertUntouched(head)
+        self.assertFalse(os.path.exists(os.path.join(self.path, "next-a.txt")))
+        self.assertEqual(self.git("rev-parse", NEXT, cwd=self.tree), tip)
 
     def test_a_read_only_dir_nothing_rewrites_lets_adopt_through(self):
         self.started()
