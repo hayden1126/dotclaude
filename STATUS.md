@@ -987,7 +987,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     PR #205 is draft and parked), #203 (merge-admin, closed). Live: bash-overwrite and
     two-machine (#204 draft), both told main moved to 63b697b and touched their files (merge
     now). Merge order: mac-tests (Mac), the gh merge-ask lane (opens after mac-tests merges),
-    bash-overwrite, two-machine, practices' research gate #205, demo-av; stop-check reopens
+    bash-overwrite (#206, parked), two-machine, practices' research gate #205, next-adopt
+    (opened 2026-12-04 on Hayden's pick: `lane next adopt`'s sandboxed switch, the backlog row),
+    demo-av; stop-check reopens
     2026-12-06. mac-tests is unreachable from the lead: lead session c4bc6489's Remote Control is off and
     its old bridge id 404s; it hasn't heard main moved past f987007 (asked Hayden to run
     `/remote-control` here). compact-check's rerun passed 2026-12-03 (the #199 backlog row).
