@@ -8651,6 +8651,8 @@ def adopt_plan(repo: Repo, branch: str, base: str, rebase: bool, ff: str) -> Ado
                                   ok=(0, 1)).returncode == 0
     if holds(base, ref):
         return AdoptPlan(True, ref, False, names("HEAD", ref), None)
+    if rebase and holds(ref, base):  # no commits of its own: the rebase is a fast-forward
+        return AdoptPlan(True, base, False, names("HEAD", base), None)
     if rebase:
         later = names(ref, base)
         for line in next_git(repo, ["log", "-m", "--format=", "--name-only", "--no-renames",
@@ -8710,10 +8712,16 @@ def entries(repo: Repo, commit: str) -> dict[str, tuple[str, str]]:
     return out
 
 
+def hand_git(repo: Repo) -> str:
+    """The git that starts each command adopt names for Hayden's own terminal: in the lane, and
+    reading paths as names (a leading ':' or a '[' is pathspec magic or a glob otherwise)."""
+    return f"git -C {shlex.quote(repo.toplevel)} --literal-pathspecs"
+
+
 def submodule_update(repo: Repo, subs: list[str]) -> str:
     """The command that moves submodule checkouts to the lane's index: restore never does.
     --checkout beats a submodule.<name>.update command, which would run in Hayden's terminal."""
-    return (f"`git -C {shlex.quote(repo.toplevel)} submodule update --checkout -- "
+    return (f"`{hand_git(repo)} submodule update --checkout -- "
             f"{' '.join(shlex.quote(p) for p in sorted(subs))}`")
 
 
@@ -8736,7 +8744,7 @@ def hand_restore(repo: Repo, source: str, paths, staged: bool = False) -> list[s
         steps.append(f"move {' '.join(shlex.quote(x) for x in moves)} out of the lane (the "
                      f"restore deletes the dir there with all it holds: a repository, the lane's "
                      f"own files)")
-    steps.append(f"`git -C {shlex.quote(repo.toplevel)} restore --no-recurse-submodules "
+    steps.append(f"`{hand_git(repo)} restore --no-recurse-submodules "
                  f"--source={source} {'--staged ' if staged else ''}--worktree -- "
                  f"{' '.join(shlex.quote(x) for x in paths)}`")
     return steps
@@ -8748,7 +8756,7 @@ def undo_steps(repo: Repo, stale: list[str], extra: list[str]) -> list[str]:
     refuses (a path in neither HEAD nor the index) and would never delete anyway."""
     steps = hand_restore(repo, "HEAD", stale, staged=True) if stale else []
     if extra:
-        steps.append(f"`git -C {shlex.quote(repo.toplevel)} clean -f -- "
+        steps.append(f"`{hand_git(repo)} clean -f -- "
                      f"{' '.join(shlex.quote(x) for x in sorted(extra))}`")
     return steps
 
@@ -8762,7 +8770,7 @@ def adopt_heal(repo: Repo, branch: str, stale: list[str], extra: list[str],
     cfg = repo.config()
     base = base_ref(cfg)
     verb = "rebase" if cfg.get("next_rebase") is True else "merge --no-edit"
-    lane_git = f"git -C {shlex.quote(repo.toplevel)}"
+    lane_git = hand_git(repo)
     heal = hand_restore(repo, "HEAD", stale) if stale else []
     if extra:
         heal.append(f"`{lane_git} clean -f -- {' '.join(shlex.quote(p) for p in extra)}` "
@@ -8779,7 +8787,8 @@ def move_back(repo: Repo, added: set[str]) -> tuple[list[str], list[str]]:
     and delete the files the result added that weren't there before (added: the caller leaves
     out the ignored files the lane held there). The lane was clean before, so HEAD's files are
     all it held. Returns what is still unlike HEAD (switch_leftovers), for Hayden by hand."""
-    next_git(repo, ["read-tree", "--reset", "-u", "HEAD"], ok=(0, 1, 128))
+    next_git(repo, ["read-tree", "--no-recurse-submodules", "--reset", "-u", "HEAD"],
+             ok=(0, 1, 128))
     for rel in added:
         path = os.path.join(repo.toplevel, rel)
         with contextlib.suppress(OSError):
@@ -9227,7 +9236,7 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
                         f"{short} into it by hand, or ask Hayden")
     # The commands Hayden runs outside the sandbox name full refs: a short one would also read a
     # tag of that name, which any lane's sandbox can make (base_ref).
-    lane_git = f"git -C {shlex.quote(repo.toplevel)}"
+    lane_git = hand_git(repo)
     by_hand = (f"`{lane_git} switch {branch}`"
                + (f" and `{lane_git} {verb} {base}`" if plan.later is not None or plan.merged
                   or plan.to == sha else ""))
@@ -9249,7 +9258,7 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
         dropped = next_names(repo, ["diff", "--name-only", "--no-renames", "--diff-filter=D",
                                     "HEAD", ref], repo.toplevel)
         write_adopt_mark(repo, MoveMark("switch", tip, tip, queued, head, sha))
-        next_git(repo, ["switch", "-q", branch])
+        next_git(repo, ["switch", "-q", "--no-recurse-submodules", branch])
         stale, extra = switch_leftovers(repo, dropped)
         on = next_git(repo, ["symbolic-ref", "-q", "HEAD"], ok=(0, 1)).stdout.strip()
         if stale or extra or on != ref:  # the mark stays: a rerun merges once these are healed
@@ -9282,7 +9291,8 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
     next_git(repo, ["update-index", "-q", "--refresh"], ok=(0, 1))  # stat-only changes
     # Every refusal below that undid the move takes the mark out; one that couldn't keeps it.
     write_adopt_mark(repo, MoveMark("move", tip, to, queued, head, sha))
-    p = next_git(repo, ["read-tree", "-m", "-u", "HEAD", to], ok=(0, 1, 128))
+    p = next_git(repo, ["read-tree", "--no-recurse-submodules", "-m", "-u", "HEAD", to],
+                 ok=(0, 1, 128))
     q = None
     if p.returncode == 0:
         q = next_git(repo, ["update-ref", "-m", "lane next adopt", ref, to, tip],
@@ -9318,24 +9328,27 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
         drop_adopt_mark(repo)
         raise LaneError(shown(
             f"moving lane {lane['id']} to {branch} stopped ({e}), and it was undone"
-            + (f", but for {some_names(stale + extra)}" if stale or extra else "")
-            + f": rerun once that is fixed, or (1) here, `lane next drop`; (2) in Hayden's "
-            f"own terminal, {by_hand}"))
+            + (f", but {some_names(stale + extra)} is still unlike HEAD: don't commit it; in "
+               f"Hayden's own terminal, {', then '.join(undo_steps(repo, stale, extra))}"
+               if stale or extra else "")
+            + f". Then rerun once the cause is fixed, or (1) here, `lane next drop`; (2) in "
+            f"Hayden's own terminal, {by_hand}"))
     how = (f"merged in {short} ({sha[:12]})" if plan.merged
            else f"fast-forwarded to {short} ({sha[:12]})" if plan.to == sha
            else f"which holds {short} ({sha[:12]}) already")
+    stale, extra = switch_leftovers(repo, dropped)
+    if stale or extra:  # the mark stays: a rerun finishes once these are healed (resume_move)
+        raise LaneError(shown(
+            f"the move to {branch} left {some_names(stale + extra)} unlike HEAD (a write git "
+            f"couldn't make here). Don't commit what `git status` shows (old files): in "
+            f"Hayden's own terminal, "
+            + ", then ".join(adopt_heal(repo, branch, stale, extra, merge=False))
+            + ", then rerun `lane next adopt`"))
     # <b> has moved, so .lane-next (its index on the old tip) has nothing left to keep.
     removed = remove_next_reported(repo)
     if next_git(repo, ["update-ref", "-m", "lane next adopt", "ORIG_HEAD", tip],
                 ok=(0, 1, 128)).returncode != 0:  # as git merge sets it; not worth a stop
         warn(f"couldn't set ORIG_HEAD to {branch}'s old tip {tip[:12]}")
-    stale, extra = switch_leftovers(repo, dropped)
-    if stale or extra:
-        raise LaneError(shown(
-            f"the move to {branch} left {some_names(stale + extra)} unlike HEAD (a write git "
-            f"couldn't make here); {removed}. Don't commit what `git status` shows (old "
-            f"files): in Hayden's own terminal, "
-            + ", then ".join(adopt_heal(repo, branch, stale, extra))))
     say(f"lane next: lane {lane['id']} on branch {branch}, {how}; {removed}")
 
 

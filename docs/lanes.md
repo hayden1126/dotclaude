@@ -1068,7 +1068,10 @@ the merge commit a parent its tree lacks. It follows git merge where the lane's 
 a merge commit in place of a fast-forward, `merge.ff=only` refuses one,
 `commit.gpgSign` signs it (`commit-tree` reads no such setting, so adopt passes `-S`), and
 ORIG_HEAD names the branch's old tip. It runs no merge hooks and ignores `merge.log`. Once `<b>`
-has moved, `.lane-next` goes, since its index still holds the old tip. A conflicted merge, and a
+has moved and the lane's files match it, `.lane-next` goes, since its index still holds the old
+tip. A rebase repo fast-forwards a branch with no commits of its own the same way, pushed or not.
+adopt's own switch and read-tree pass `--no-recurse-submodules`, and every command it names for
+Hayden's terminal starts `git -C <lane> --literal-pathspecs`, so a path is read as a name. A conflicted merge, and a
 rebase, keep the switch first and the merge or rebase after it.
 
 Before writing anything, adopt lists every path it would write, from git alone: the move's diff,

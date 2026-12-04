@@ -369,6 +369,34 @@ class Adopt(NextBase):
         self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
         self.assertTrue(os.path.isdir(self.tree))
 
+    def test_a_failed_symbolic_ref_names_the_undo_for_what_is_left(self):
+        # The undo put the branch back, but a file stayed unlike HEAD: the message names the
+        # commands for Hayden's terminal, not just "rerun".
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+
+        def failing(lane_mod):
+            real = lane_mod.next_git
+
+            def g(repo, args, cwd=None, ok=(0,)):
+                if args[:1] == ["symbolic-ref"] and "-m" in args:
+                    raise lane_mod.LaneError("git symbolic-ref failed: boom")
+                return real(repo, args, cwd, ok)
+            return g
+
+        def left(lane_mod):
+            real = lane_mod.move_back
+            return lambda repo, added: (real(repo, added), (["chart.txt"], ["next.txt"]))[1]
+        with self.assertRaises(Exception) as refused:
+            self.patched(argparse.Namespace(verb="adopt", merged=False), next_git=failing,
+                         move_back=left)
+        msg = str(refused.exception)
+        self.assertIn("don't commit it", msg)
+        self.assertIn("restore --no-recurse-submodules --source=HEAD --staged --worktree -- "
+                      "chart.txt`", msg)
+        self.assertIn("clean -f -- next.txt`", msg)
+
     def test_merge_ff_false_makes_a_merge_commit(self):
         self.git("config", "merge.ff", "false")
         self.started()
@@ -742,8 +770,9 @@ class Adopt(NextBase):
         self.in_lane(check)
 
     def test_a_submodule_checkout_the_switch_leaves_is_no_failed_write(self):
-        # git never moves a submodule's checkout on a switch or read-tree (submodule update
-        # does), so a gitlink unlike its checkout is no write git couldn't make.
+        # adopt's switch and read-tree never move a submodule's checkout (it passes
+        # --no-recurse-submodules; submodule update does), so a gitlink unlike its checkout is
+        # no write git couldn't make.
         self.started()
         sub = os.path.join(self.path, "sub")
         os.makedirs(sub)
@@ -829,16 +858,23 @@ class Adopt(NextBase):
         # A tracked file unlike HEAD and an untracked one the move added: restore refuses a path
         # in neither HEAD nor the index, so the added file gets clean, and the printed commands
         # run (as Hayden would) leave the lane clean.
+        # ':odd' is pathspec magic unless the printed git reads paths literally.
         self.started()
+        self.write(os.path.join(self.path, ":odd"), "odd\n")
+        self.git("--literal-pathspecs", "add", ":odd", cwd=self.path)
+        self.git("commit", "-qm", "odd name", cwd=self.path)
         self.write(os.path.join(self.path, "chart.txt"), "stale\n")
+        self.write(os.path.join(self.path, ":odd"), "stale\n")
         self.write(os.path.join(self.path, "added.txt"), "from the move\n")
-        steps = self.in_lane(lambda m, repo: m.undo_steps(repo, ["chart.txt"], ["added.txt"]))
+        steps = self.in_lane(lambda m, repo: m.undo_steps(repo, ["chart.txt", ":odd"],
+                                                          ["added.txt"]))
         for step in steps:
             cmd = step.split("`")[1]
             p = subprocess.run(shlex.split(cmd), env=self.env, capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, cmd + "\n" + p.stderr)
         self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
         self.assertEqual(self.read(os.path.join(self.path, "chart.txt")), "axis\n")
+        self.assertEqual(self.read(os.path.join(self.path, ":odd")), "odd\n")
 
     def test_content_is_reads_the_commits_own_attributes(self):
         self.started()
@@ -895,7 +931,7 @@ class Adopt(NextBase):
             real = lane_mod.next_git
 
             def g(repo, args, cwd=None, ok=(0,)):
-                if args[:3] == ["read-tree", "-m", "-u"]:
+                if args[:1] == ["read-tree"] and "-m" in args:
                     self.write(os.path.join(self.path, "next.txt"), "mo")  # cut mid-write
                     raise KeyboardInterrupt
                 return real(repo, args, cwd, ok)
@@ -1370,8 +1406,8 @@ class AdoptReadOnly(NextBase):
         self.assertEqual(self.git("rev-parse", NEXT, cwd=self.tree), tip)
 
     def test_a_file_the_direct_move_couldnt_delete_leaves_a_way_out(self):
-        # read-tree only warns on a delete it can't make; by then <b> has moved, so .lane-next
-        # (whose index holds the old tip) is gone, and nothing says to commit.
+        # read-tree only warns on a delete it can't make; by then <b> has moved. .lane-next and
+        # its mark stay until the files match, so the rerun after the hand fix finishes it.
         self.started()
         self.git("rm", "-q", "guard/check.sh", cwd=self.tree)
         self.git("commit", "-q", "-m", "drop the guard", cwd=self.tree)
@@ -1382,7 +1418,24 @@ class AdoptReadOnly(NextBase):
         self.assertIn("clean -f -- guard/check.sh", msg)
         self.assertIn("Don't commit", msg)
         self.assertEqual(self.branch_of(self.path), NEXT)
+        self.assertTrue(os.path.lexists(os.path.join(self.path, ".lane-next", "adopting")))
+        os.chmod(self.guard, 0o755)
+        self.git("--literal-pathspecs", "clean", "-f", "--", "guard/check.sh", cwd=self.path)
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+
+    def test_a_rebase_repo_fast_forwards_a_pushed_branch_the_base_holds(self):
+        # No commits of its own: the rebase is a fast-forward, which needs no force push.
+        self.lane("init", "--next-rebase")
+        self.started()
+        self.git("push", "-q", "origin", NEXT, cwd=self.tree)
+        self.merge_queued()
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.path),
+                         self.git("rev-parse", "refs/remotes/origin/main", cwd=self.path))
 
     def test_a_read_only_dir_nothing_rewrites_lets_adopt_through(self):
         self.started()
