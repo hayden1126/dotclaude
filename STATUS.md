@@ -282,6 +282,15 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     of the 306 had an autopass soft or hard notice first; then fix the tiers or the threshold.
     Hayden keeps auto-compact on at 600k as the net behind autopass (2026-12-01: he declined
     Claude Code's new 400k default; on the Mac too, 2026-12-02, per a Mac session).
+  - **Two failures every trial now shows (seen 2026-12-04, next-adopt's trial on 7b39014):**
+    (1) `tests/delegation` fails on main's baseline too: claude 2.1.337 added the subcommand
+    `accept-program [path]` ("Let Claude Code run a moved or newly installed program, such as
+    git or bwrap"), unclassified in `CLAUDE_COMMANDS` (`tests/delegation/command_inventory.py`).
+    It changes which program binaries Claude Code trusts, so its class (ask or deny, plus a
+    `Bash(claude accept-program*)` rule) is Hayden's pick. (2) `tests/setup`'s
+    `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
+    timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
+    the trial's load and fails 1 run in 15 alone with no merge.
   - **`lane next adopt` switches the lane inside the sandbox** (reported 2026-12-04 ~06:41Z by
     another repo's lane relguard, session a018b668; not reproduced here). `next` runs sandboxed by
     design, so adopt's switch to the .lane-next branch could not rewrite the files the sandbox
