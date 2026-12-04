@@ -7,6 +7,7 @@ import contextlib
 import fcntl
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -808,6 +809,7 @@ class Adopt(NextBase):
         for d in ("lib", "tools"):
             os.makedirs(os.path.join(self.path, d))
         self.commit("lib/a.txt", "a\n", cwd=self.path)
+        self.commit("tools/t.sh", "t\n", cwd=self.path)  # the branch lacks tools/
         self.write(os.path.join(self.path, "lib", "new.py"), "mine\n")
         self.write(os.path.join(self.path, "tools", "mine.sh"), "mine\n")
         self.write(os.path.join(self.tree, "lib"), "a file now\n")
@@ -822,6 +824,21 @@ class Adopt(NextBase):
         self.assertTrue(got[0].startswith("move lib tools out of the lane"), got)
         self.assertIn(f"restore --no-recurse-submodules --source=refs/heads/{NEXT} --staged "
                       "--worktree -- chart.txt lib tools`", got[1])
+
+    def test_the_undo_steps_run_as_printed(self):
+        # A tracked file unlike HEAD and an untracked one the move added: restore refuses a path
+        # in neither HEAD nor the index, so the added file gets clean, and the printed commands
+        # run (as Hayden would) leave the lane clean.
+        self.started()
+        self.write(os.path.join(self.path, "chart.txt"), "stale\n")
+        self.write(os.path.join(self.path, "added.txt"), "from the move\n")
+        steps = self.in_lane(lambda m, repo: m.undo_steps(repo, ["chart.txt"], ["added.txt"]))
+        for step in steps:
+            cmd = step.split("`")[1]
+            p = subprocess.run(shlex.split(cmd), env=self.env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, cmd + "\n" + p.stderr)
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+        self.assertEqual(self.read(os.path.join(self.path, "chart.txt")), "axis\n")
 
     def test_content_is_reads_the_commits_own_attributes(self):
         self.started()

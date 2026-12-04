@@ -1138,7 +1138,8 @@ judged against `<b>`'s tip: a resolution to exactly the old file refuses, asking
 to be resolved again. When the lane already holds the base (a merge made by hand), adopt merges
 or rebases nothing, since a rebase would flatten that merge. Anything else refuses, naming no commit. After a switch or a move, adopt also checks that the tree matches
 HEAD before it removes `.lane-next` or merges: when it doesn't,
-it stops there with the mark kept, names the `git restore --source=HEAD --worktree` that heals
+it stops there with the mark kept, names the `git restore --no-recurse-submodules --source=HEAD
+--worktree` that heals
 the stale paths, and a rerun goes on once they are healed. The check reads the files the branch
 drops too: git only warns when it can't delete one, and leaves it untracked (other untracked
 files don't count, since an ignore rule the queued PR added is missing from `<b>` until the

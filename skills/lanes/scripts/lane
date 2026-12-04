@@ -8724,7 +8724,7 @@ def hand_restore(repo: Repo, source: str, paths, staged: bool = False) -> list[s
     all it holds, a repository or the lane's untracked files included, which git status may not
     even list (measured, git 2.43). --no-recurse-submodules: with submodule.recurse set, the
     restore force-moves a submodule's checkout, losing its uncommitted work (measured)."""
-    paths = sorted(paths)
+    paths = sorted(paths)  # each in source or the index: git restore refuses one in neither
     have = entries(repo, source)
     trees = {"/".join(parts[:i]) for parts in (x.split("/") for x in have)
              for i in range(1, len(parts))}
@@ -8739,6 +8739,17 @@ def hand_restore(repo: Repo, source: str, paths, staged: bool = False) -> list[s
     steps.append(f"`git -C {shlex.quote(repo.toplevel)} restore --no-recurse-submodules "
                  f"--source={source} {'--staged ' if staged else ''}--worktree -- "
                  f"{' '.join(shlex.quote(x) for x in paths)}`")
+    return steps
+
+
+def undo_steps(repo: Repo, stale: list[str], extra: list[str]) -> list[str]:
+    """The steps, for Hayden's own terminal, that finish an undo back to HEAD: restore the
+    tracked paths still unlike it, and clean the untracked files the move added, which restore
+    refuses (a path in neither HEAD nor the index) and would never delete anyway."""
+    steps = hand_restore(repo, "HEAD", stale, staged=True) if stale else []
+    if extra:
+        steps.append(f"`git -C {shlex.quote(repo.toplevel)} clean -f -- "
+                     f"{' '.join(shlex.quote(x) for x in sorted(extra))}`")
     return steps
 
 
@@ -9103,7 +9114,7 @@ def resume_move(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) 
             raise LaneError(shown(
                 f"an adopt was cut short before it finished; undoing it left "
                 f"{some_names(stale + extra)} unlike HEAD{kept}: in Hayden's own terminal, "
-                + ", then ".join(hand_restore(repo, "HEAD", stale + extra, staged=True))
+                + ", then ".join(undo_steps(repo, stale, extra))
                 + ", then rerun"))
         drop_adopt_mark(repo)
         if kept:
@@ -9284,9 +9295,7 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
         drop_adopt_mark(repo)
         if locks := git_locks(repo, branch):
             why += f"; git left {some_names(locks)}: `rm` once no git runs in the lane"
-        undo = hand_restore(repo, "HEAD", stale, staged=True) if stale else []
-        if extra:
-            undo.append(f"`{lane_git} clean -f -- {' '.join(shlex.quote(x) for x in extra)}`")
+        undo = undo_steps(repo, stale, extra)
         raise LaneError(shown(
             f"moving lane {lane['id']} to {branch} stopped ({why}), and "
             + (f"undoing it left {some_names(stale + extra)} unlike HEAD: in Hayden's own "
