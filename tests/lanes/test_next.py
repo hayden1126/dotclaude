@@ -386,6 +386,16 @@ class Adopt(NextBase):
                 plan = self.plan_of_a_fast_forward()
                 self.assertTrue(plan.merged, value)
 
+    def test_merge_ff_ignores_what_git_cant_read(self):
+        # git merge skips a value it can't parse, so the last one it can read wins.
+        self.git("config", "--add", "merge.ff", "false")
+        self.git("config", "--add", "merge.ff", "maybe")
+        self.assertTrue(self.plan_of_a_fast_forward().merged)
+        self.git("config", "--unset-all", "merge.ff")
+        self.git("config", "merge.ff", " only")  # git compares "only" exactly
+        lane_mod = test_cli.load_lane_script()
+        self.assertEqual(self.plan_of_a_fast_forward().merged, False)
+
     def plan_of_a_fast_forward(self):
         if not os.path.isdir(self.tree):
             self.started()
@@ -439,6 +449,64 @@ class Adopt(NextBase):
         self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
         self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
 
+    def test_a_rerun_finishes_a_cut_short_move_after_main_moved(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+
+        def killed(lane_mod):
+            def k(repo):
+                raise KeyboardInterrupt
+            return k
+        with self.assertRaises(KeyboardInterrupt):
+            self.patched(argparse.Namespace(verb="adopt", merged=False),
+                         remove_next_reported=killed)
+        self.commit("late.txt", "late\n")
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin", cwd=self.path)
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def kill_at(self, git_verb):
+        def killed(lane_mod):
+            real = lane_mod.next_git
+
+            def g(repo, args, cwd=None, ok=(0,)):
+                if args[:1] == [git_verb] and "lane next adopt" in args:
+                    raise KeyboardInterrupt
+                return real(repo, args, cwd, ok)
+            return g
+        with self.assertRaises(KeyboardInterrupt):
+            self.patched(argparse.Namespace(verb="adopt", merged=False), next_git=killed)
+
+    def test_a_rerun_after_a_kill_before_symbolic_ref_finishes(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.kill_at("symbolic-ref")
+        p = self.next("drop")
+        self.assertRefused(p, "rerun `lane next adopt`, which finishes or undoes it")
+        self.assertNotIn("commit or clear", p.stderr)
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.branch_of(self.path), NEXT)
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_rerun_after_a_kill_before_update_ref_undoes_then_adopts(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        tip = self.git("rev-parse", NEXT, cwd=self.tree)
+        self.merge_queued()
+        self.kill_at("update-ref")
+        self.assertEqual(self.git("rev-parse", NEXT, cwd=self.path), tip)
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.branch_of(self.path), NEXT)
+        self.assertEqual(self.git("rev-parse", "HEAD^1", cwd=self.path), tip)
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+
     def test_a_failed_put_back_of_the_branch_says_so(self):
         self.started()
         self.commit("next.txt", "more\n", cwd=self.tree)
@@ -459,6 +527,10 @@ class Adopt(NextBase):
             self.patched(argparse.Namespace(verb="adopt", merged=False), next_git=failing)
         self.assertNotIn("it was undone", str(refused.exception))
         self.assertIn(f"update-ref refs/heads/{NEXT} {tip}", str(refused.exception))
+        # The marker stays: a rerun puts the branch back and adopts.
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD^1", cwd=self.path).strip(), tip)
 
     def test_an_ignored_file_where_the_result_adds_one_is_overwritten_as_merge_does(self):
         self.commit(".gitignore", "late.txt\n", cwd=self.path)
