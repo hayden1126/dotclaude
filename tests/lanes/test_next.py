@@ -740,18 +740,18 @@ class Adopt(NextBase):
             self.assertFalse(m.content_is(repo, "sub", head))  # no checkout there: not its sha
         self.in_lane(check)
 
-    def test_a_stale_submodule_gets_submodule_update_not_restore(self):
-        # git restore --worktree never moves a submodule's checkout; submodule update does, and
-        # --checkout beats a configured update command, which would run in Hayden's terminal.
+    def test_a_submodule_checkout_the_switch_leaves_is_no_failed_write(self):
+        # git never moves a submodule's checkout on a switch or read-tree (submodule update
+        # does), so a gitlink unlike its checkout is no write git couldn't make.
         self.started()
+        sub = os.path.join(self.path, "sub")
+        os.makedirs(sub)
+        self.git("init", "-q", cwd=sub)
+        self.commit("s.txt", "s\n", cwd=sub)
         self.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},sub", cwd=self.path)
         self.git("commit", "-qm", "gitlink", cwd=self.path)
-
-        def heal(m, repo):
-            return " ".join(m.adopt_heal(repo, NEXT, ["chart.txt", "sub"], [], merge=False))
-        cmds = self.in_lane(heal)
-        self.assertIn("submodule update --checkout -- sub`", cmds)
-        self.assertIn("restore --source=HEAD --worktree -- chart.txt`", cmds)
+        self.assertIn("sub", self.git("status", "--porcelain", cwd=self.path))
+        self.assertEqual(self.in_lane(lambda m, repo: m.switch_leftovers(repo, set())), ([], []))
 
     def test_content_is_reads_the_commits_own_attributes(self):
         self.started()
@@ -1113,12 +1113,53 @@ class AdoptReadOnly(NextBase):
         os.chmod(self.guard, 0o755)
         self.git("restore", "--source=HEAD", "--worktree", "--", "guard/check.sh", cwd=self.path)
         self.git("merge", "-q", "--no-edit", "refs/remotes/origin/main", cwd=self.path)
+        merged = self.git("rev-parse", "HEAD", cwd=self.path)
         p = self.next("adopt")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        # The base is in already: a rebase now would flatten his merge, so none runs.
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.path), merged)
         self.assertEqual(self.read(os.path.join(self.path, "chart.txt")), "axis\n")
         self.assertEqual(self.read(os.path.join(self.guard, "check.sh")), "v2\n")
         self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
         self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_stale_commit_on_a_path_both_change_refuses_before_the_merge(self):
+        # The queued PR and the branch both change guard/check.sh, so merging the base into
+        # the branch conflicts there. Before any hand merge, a commit of the stale file must
+        # still refuse: the base merge would otherwise keep it cleanly, losing the branch's v2.
+        self.commit("guard/check.sh", "v1b\n", cwd=self.path)
+        self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
+        self.started()
+        self.commit("guard/check.sh", "v2\n", cwd=self.tree)
+        self.merge_queued()
+        self.lock()
+        self.in_process_adopt()
+        self.git("commit", "-qam", "stale", cwd=self.path)
+        p = self.next("adopt")
+        self.assertRefused(p, "guard/check.sh")
+        self.assertEqual(self.read(os.path.join(self.guard, "check.sh")), "v1b\n")
+
+    def test_a_hand_merge_resolved_to_the_old_file_refuses(self):
+        # Both change guard/check.sh; Hayden heals the switch, merges the base and resolves the
+        # conflict to the queued PR's side, exactly the old file: refused, never restored from
+        # the merge's tree, which holds the conflict markers there.
+        self.commit("guard/check.sh", "v1b\n", cwd=self.path)
+        self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
+        self.started()
+        self.commit("guard/check.sh", "v2\n", cwd=self.tree)
+        self.merge_queued()
+        self.lock()
+        self.in_process_adopt()
+        os.chmod(self.guard, 0o755)
+        self.git("restore", "--source=HEAD", "--worktree", "--", "guard/check.sh", cwd=self.path)
+        m = subprocess.run(["git", "merge", "-q", "--no-edit", "refs/remotes/origin/main"],
+                           cwd=self.path, env=self.env, capture_output=True, text=True)
+        self.assertEqual(m.returncode, 1, m.stdout + m.stderr)  # the conflict
+        self.git("checkout", "--theirs", "--", "guard/check.sh", cwd=self.path)
+        self.git("commit", "-qam", "resolved", cwd=self.path)
+        p = self.next("adopt")
+        self.assertRefused(p, "resolve the base merge's conflict in guard/check.sh again")
+        self.assertNotIn("restore --source=", p.stderr)
 
     def test_a_mode_only_revert_since_the_switch_refuses(self):
         # The branch makes tool.sh executable; a commit since puts the old mode back.

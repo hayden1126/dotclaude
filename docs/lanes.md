@@ -1123,12 +1123,14 @@ Before it finishes, work in `.lane-next/tree`, a lane index unlike HEAD (a commi
 `.lane-next` after the move carries the merge's reverse) and the lane's own edits each refuse,
 naming the paths; a file still at the old commit's content (absent where that commit lacks the
 path, a dir where it has a tree, a link by its target, a file hashed under that commit's own
-`.gitattributes`, a submodule by its checkout's commit) is named as old, with the `git restore`
-that heals it (for a submodule, `git submodule update --checkout`, since a restore never moves its
-checkout). A commit made since that puts an old file back (its mode too), undoing `<b>`'s change,
-refuses too, naming the restore from the adopt's result: the move's commit, or after a switch the
-merge of the base adopt read into `<b>`, so a base merge made by hand passes, and the paths that
-merge leaves conflicted are not judged. Anything else refuses, naming no commit. After a switch or a move, adopt also checks that the tree matches
+`.gitattributes`) is named as old, with the `git restore` that heals it. Submodule checkouts
+don't count: git never moves them on a switch (`git submodule update` does). A commit made since
+that puts an old file back (its mode too), undoing `<b>`'s change, refuses too, naming the restore
+from the adopt's result: the move's commit, or after a switch `<b>`'s tip until the base is merged
+in, then that merge, so a base merge made by hand passes. A path that merge leaves conflicted is
+judged against `<b>`'s tip: a resolution to exactly the old file refuses, asking for the conflict
+to be resolved again. When the lane already holds the base (a merge made by hand), adopt merges
+or rebases nothing, since a rebase would flatten that merge. Anything else refuses, naming no commit. After a switch or a move, adopt also checks that the tree matches
 HEAD before it removes `.lane-next` or merges: when it doesn't,
 it stops there with the mark kept, names the `git restore --source=HEAD --worktree` that heals
 the stale paths, and a rerun goes on once they are healed. The check reads the files the branch

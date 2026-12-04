@@ -8674,9 +8674,11 @@ def switch_leftovers(repo: Repo, dropped: set[str]) -> tuple[list[str], list[str
     fails partway (checkout ignores unpack_trees' write errors), leaving HEAD and the index on
     the branch and the file at the old blob; and it only warns when it can't delete a file the
     branch drops (dropped: the switch's deletions). Only those count among the untracked: an
-    ignore rule the queued PR added, which the branch lacks until the merge, shows others."""
+    ignore rule the queued PR added, which the branch lacks until the merge, shows others.
+    Submodules don't count: git never moves their checkouts on a switch (`git submodule update`
+    does), so a gitlink the branch changes is no failed write."""
     p = next_git(repo, ["-c", "core.fsmonitor=false", "status", "--porcelain", "-z",
-                        "--no-renames", "--untracked-files=all"])
+                        "--no-renames", "--untracked-files=all", "--ignore-submodules=all"])
     stale, extra = [], []
     for item in p.stdout.split("\0"):
         if item[:2] == "??":
@@ -8700,14 +8702,6 @@ def entries(repo: Repo, commit: str) -> dict[str, tuple[str, str]]:
     return out
 
 
-def gitlinks(repo: Repo, commit: str, paths) -> list[str]:
-    """The paths commit holds as submodules (mode 160000)."""
-    if not paths:
-        return []
-    have = entries(repo, commit)
-    return sorted(p for p in paths if have.get(p, ("",))[0] == "160000")
-
-
 def submodule_update(repo: Repo, subs: list[str]) -> str:
     """The command that moves submodule checkouts to the lane's index: restore never does.
     --checkout beats a submodule.<name>.update command, which would run in Hayden's terminal."""
@@ -8718,21 +8712,16 @@ def submodule_update(repo: Repo, subs: list[str]) -> str:
 def adopt_heal(repo: Repo, branch: str, stale: list[str], extra: list[str],
                merge: bool = True) -> list[str]:
     """The commands, for Hayden's own terminal, that finish an adopt stopped after its switch:
-    restore the stale paths (a submodule: submodule update, since restore never moves its
-    checkout), clean the files the branch drops, merge or rebase the base (full refs: base_ref).
-    Every path is listed and quoted, since he runs them outside the sandbox."""
+    restore the stale paths, clean the files the branch drops, merge or rebase the base (full
+    refs: base_ref). Every path is listed and quoted, since he runs them outside the sandbox."""
     cfg = repo.config()
     base = base_ref(cfg)
     verb = "rebase" if cfg.get("next_rebase") is True else "merge --no-edit"
     lane_git = f"git -C {shlex.quote(repo.toplevel)}"
-    subs = gitlinks(repo, "HEAD", stale)
-    files = [p for p in stale if p not in subs]
     heal = []
-    if files:
+    if stale:
         heal.append(f"`{lane_git} restore --source=HEAD --worktree -- "
-                    f"{' '.join(shlex.quote(p) for p in files)}`")
-    if subs:
-        heal.append(submodule_update(repo, subs))
+                    f"{' '.join(shlex.quote(p) for p in stale)}`")
     if extra:
         heal.append(f"`{lane_git} clean -f -- {' '.join(shlex.quote(p) for p in extra)}` "
                     f"(files {branch} drops)")
@@ -8920,18 +8909,27 @@ def result_tree(repo: Repo, mark: MoveMark) -> tuple[str, set[str]]:
     return tree, {x for x in paths if x}
 
 
-def reverted(repo: Repo, mark: MoveMark, head: str) -> tuple[list[str], str, dict]:
-    """(the paths commits since the move or switch put back to the old commit's entry, mode
-    included, where the adopt's result has another; that result; its entries). A base merge done
-    by hand after a switch brings the queued PR's files back as the old commit had them: that
-    is the result, not a revert, so the check reads the result, not the branch's tip."""
-    result, conflicted = result_tree(repo, mark)
+def reverted(repo: Repo, mark: MoveMark, head: str) -> tuple[list[str], list[str], str, dict]:
+    """Commits since the move or switch that put a path back to the old commit's entry (mode
+    included) where the adopt's result has another: (such paths a restore from the result heals,
+    such paths of a merge resolved by hand, the result, its entries). The result is the move's
+    commit; after a switch, the branch's tip until the base is merged in, then that merge
+    (result_tree), since a base merge brings the queued PR's files back as the old commit had
+    them. A path the merge leaves conflicted is judged against the branch's tip: a resolution
+    to exactly the old entry refuses, the safe side."""
+    merged = mark.kind == "switch" and next_git(
+        repo, ["merge-base", "--is-ancestor", mark.base, head], ok=(0, 1)).returncode == 0
+    result, conflicted = result_tree(repo, mark) if merged else (mark.to, set())
     changed = next_names(repo, ["diff", "--name-only", "--no-renames", mark.to, head],
-                         repo.toplevel) - conflicted
+                         repo.toplevel)
     if not changed:
-        return [], result, {}
+        return [], [], result, {}
     now, old, want = (entries(repo, c) for c in (head, mark.head, result))
-    return sorted(r for r in changed if now.get(r) == old.get(r) != want.get(r)), result, want
+    tip = entries(repo, mark.to) if conflicted else want
+    back = sorted(r for r in changed
+                  if now.get(r) == old.get(r) != (tip if r in conflicted else want).get(r))
+    return ([r for r in back if r not in conflicted], [r for r in back if r in conflicted],
+            result, want)
 
 
 def finish_checks(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) -> None:
@@ -8955,14 +8953,20 @@ def finish_checks(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark
             f"the move carries the merge's reverse (`git show HEAD` shows it): ask Hayden"))
     head = rev(repo, "HEAD")
     if head != mark.to:
-        back, result, want = reverted(repo, mark, head)
-        if back:
+        back, redo, result, want = reverted(repo, mark, head)
+        if back or redo:
             subs = [r for r in back if want.get(r, ("",))[0] == "160000"]
+            heal = []
+            if back:
+                heal.append(f"`git -C {shlex.quote(repo.toplevel)} restore --source={result} "
+                            f"--staged --worktree -- {' '.join(shlex.quote(r) for r in back)}`")
+            if redo:
+                heal.append(f"resolve the base merge's conflict in {some_names(redo)} again, "
+                            f"keeping {branch}'s change")
             raise LaneError(shown(
-                f"commits since the adopt put {some_names(back)} back to the old file the adopt "
-                f"couldn't overwrite, undoing {branch}'s change: in Hayden's own terminal, `git "
-                f"-C {shlex.quote(repo.toplevel)} restore --source={result} "
-                f"--staged --worktree -- {' '.join(shlex.quote(r) for r in back)}`, commit that"
+                f"commits since the adopt put {some_names(back + redo)} back to the old file the "
+                f"adopt couldn't overwrite, undoing {branch}'s change: in Hayden's own terminal, "
+                + ", and ".join(heal) + ", commit that"
                 + (f", then {submodule_update(repo, subs)}" if subs else "")
                 + ", then rerun (a revert meant on purpose goes in once the adopt is done)"))
     dropped = next_names(repo, ["diff", "--name-only", "--no-renames", "--diff-filter=D",
@@ -9091,6 +9095,12 @@ def adopt_merge(repo: Repo, lane: dict, branch: str, rebase: bool, sha: str) -> 
     A conflict is left for the lane to resolve."""
     short = base_ref(repo.config()).removeprefix("refs/remotes/")
     removed = remove_next_reported(repo)
+    if next_git(repo, ["merge-base", "--is-ancestor", sha, "HEAD"], ok=(0, 1)).returncode == 0:
+        # Hayden merged it by hand: a rebase now would flatten his merge (git rebases a history
+        # with a merge in it even when the base is in), and a merge has nothing to do.
+        say(f"lane next: lane {lane['id']} on branch {branch}, which holds {short} "
+            f"({sha[:12]}) already; {removed}")
+        return
     if rebase:
         p = next_git(repo, ["rebase", "-q", sha], ok=(0, 1, 128))
     else:
