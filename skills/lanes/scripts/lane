@@ -8742,11 +8742,17 @@ def merge_ff(repo: Repo) -> str:
         elif value.lower() in ("true", "yes", "on"):
             ff = ""
         else:
-            # git's integer: decimal, octal (0...) or hex (0x...), with an optional k, m or g
-            m = re.fullmatch(r"([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)[kKmMgG]?", value)
+            # git's int: strtoimax (leading space, decimal, 0 octal or 0x hex), then an
+            # optional k, m or g, and it must fit an int
+            m = re.fullmatch(r"\s*([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)([kKmMgG]?)",
+                             value)
             if m:  # one git can't read is skipped
-                ff = "" if int(m[2], 0 if m[2][:2].lower() == "0x" or m[2] == "0" else
-                               8 if m[2][0] == "0" else 10) else "false"
+                digits = m[2]
+                n = int(digits, 16 if digits[:2].lower() == "0x" else
+                        8 if digits[0] == "0" and len(digits) > 1 else 10)
+                n *= {"": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[m[3].lower()]
+                if n <= 2**31 - 1 + (m[1] == "-"):
+                    ff = "" if n else "false"
     return ff
 
 
@@ -8819,20 +8825,37 @@ def git_locks(repo: Repo, branch: str) -> list[str]:
     return [p for p in paths if os.path.lexists(p)]
 
 
+def content_is(repo: Repo, rel: str, commit: str) -> bool:
+    """Whether the lane's file at rel is commit's: absent where commit lacks it, else the same
+    blob (a link by its target, a file through git's clean filters, as git hashes it)."""
+    path = os.path.join(repo.toplevel, rel)
+    blob = next_git(repo, ["rev-parse", "--verify", "-q", "--end-of-options", f"{commit}:{rel}"],
+                    ok=(0, 1)).stdout.strip()
+    if not blob:
+        return not os.path.lexists(path)
+    if os.path.islink(path):
+        algo = next_git(repo, ["rev-parse", "--show-object-format"]).stdout.strip() or "sha1"
+        target = os.fsencode(os.readlink(path))
+        return hashlib.new(algo, b"blob %d\0" % len(target) + target).hexdigest() == blob
+    if not os.path.isfile(path):
+        return False
+    return next_git(repo, ["hash-object", "--end-of-options", rel]).stdout.strip() == blob
+
+
 def own_or_old(repo: Repo, mark: MoveMark, paths) -> tuple[list[str], list[str]]:
     """(paths whose file is the lane's own edit, paths whose file is still the one from before
-    the move: the old commit's blob, or for a path that commit lacks, absent)."""
+    the move: the old commit's, absent where that commit lacks it)."""
     own, old = [], []
     for rel in sorted(paths):
-        was = next_git(repo, ["rev-parse", "--verify", "-q", "--end-of-options",
-                              f"{mark.head}:{rel}"], ok=(0, 1)).stdout.strip()
-        path = os.path.join(repo.toplevel, rel)
-        if os.path.isfile(path) and not os.path.islink(path):
-            now = next_git(repo, ["hash-object", "--end-of-options", rel]).stdout.strip()
-        else:
-            now = ""
-        (old if was and now == was else own).append(rel)
+        (old if content_is(repo, rel, mark.head) else own).append(rel)
     return own, old
+
+
+def lane_changes(repo: Repo) -> list[str]:
+    """Every path git status shows in the lane: changed, staged, deleted or untracked."""
+    p = next_git(repo, ["-c", "core.fsmonitor=false", "status", "--porcelain", "-z",
+                        "--no-renames", "--untracked-files=all"])
+    return sorted(item[3:] for item in p.stdout.split("\0") if item)
 
 
 def finish_checks(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) -> None:
@@ -8910,6 +8933,14 @@ def resume_move(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) 
             f"{removed}")
         return "done"
     if rev(repo, ref) == mark.tip and on == mark.queued and head == mark.head:
+        # Undo only what the cut-short adopt wrote: every changed file is HEAD's or the
+        # target's; anything else is the lane's own, made since, and stays.
+        own = [r for r in lane_changes(repo)
+               if not content_is(repo, r, mark.head) and not content_is(repo, r, mark.to)]
+        if own:
+            raise LaneError(f"an adopt was cut short, and lane {lane['id']} has edits of its own "
+                            f"since ({some_names(own)}): stash them (`git stash push -u -m "
+                            f"adopt`), rerun, then `git stash apply` the entry")
         added = next_names(repo, ["diff", "--name-only", "--no-renames", "--diff-filter=A",
                                   "HEAD", mark.to], repo.toplevel)
         move_back(repo, set())
@@ -9054,12 +9085,13 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
         stale, extra = switch_leftovers(repo, dropped)
         on = next_git(repo, ["symbolic-ref", "-q", "HEAD"], ok=(0, 1)).stdout.strip()
         if stale or extra or on != ref:  # the mark stays: a rerun merges once these are healed
+            heal = (adopt_heal(repo, branch, stale, extra, merge=False) if on == ref
+                    else [f"`{lane_git} switch {branch}`"])
             raise LaneError(shown(
                 f"the switch to {branch} left "
                 f"{some_names(stale + extra) or 'HEAD off the branch'} unlike HEAD (a write git "
                 f"couldn't make here), so nothing was merged. Don't commit what `git status` "
-                f"shows (old files): in Hayden's own terminal, "
-                + ", then ".join(adopt_heal(repo, branch, stale, extra, merge=False))
+                f"shows (old files): in Hayden's own terminal, " + ", then ".join(heal)
                 + ", then rerun `lane next adopt` here"))
         return adopt_merge(repo, lane, branch, rebase, sha)
     to = plan.to
@@ -9093,6 +9125,8 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
         why = shown(next((x for x in lines if x.startswith(("fatal:", "error:"))), lines[-1]))
         stale, extra = move_back(repo, added)
         drop_adopt_mark(repo)
+        if locks := git_locks(repo, branch):
+            why += f"; git left {some_names(locks)}: `rm` once no git runs in the lane"
         undo = [f"`{lane_git} restore --source=HEAD --staged --worktree -- "
                 f"{' '.join(shlex.quote(x) for x in stale)}`"] if stale else []
         if extra:

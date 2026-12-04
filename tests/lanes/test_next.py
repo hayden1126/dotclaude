@@ -404,6 +404,13 @@ class Adopt(NextBase):
                 self.git("config", "--add", "merge.ff", value)  # true, after the false
                 self.assertFalse(self.plan_of_a_fast_forward().merged, value)
 
+    def test_merge_ff_reads_spaces_and_bounds_as_git_does(self):
+        self.git("config", "merge.ff", "false")
+        self.git("config", "--add", "merge.ff", "3g")  # past an int: git skips it
+        self.assertTrue(self.plan_of_a_fast_forward().merged)
+        self.git("config", "--add", "merge.ff", " 1")  # strtoimax skips the space: true
+        self.assertFalse(self.plan_of_a_fast_forward().merged)
+
     def test_merge_ff_only_with_spaces_is_not_only(self):
         self.git("config", "merge.ff", " only")  # git compares "only" exactly, so ignores it
         self.started()
@@ -632,6 +639,39 @@ class Adopt(NextBase):
         self.assertRefused(p, "conflict")  # undone, then adopted as before: the merge conflicts
         self.assertEqual(self.branch_of(self.path), NEXT)
 
+    def test_a_restart_keeps_the_lanes_own_edit_made_after_a_kill(self):
+        self.started()
+        self.commit("README.md", "next's words\n", cwd=self.tree)
+        self.commit("README.md", "main's words\n")
+        self.git("push", "-q", "origin", "main")
+        self.merge_queued()
+
+        def killed(lane_mod):
+            real = lane_mod.next_git
+
+            def g(repo, args, cwd=None, ok=(0,)):
+                if args[:1] == ["switch"]:
+                    raise KeyboardInterrupt
+                return real(repo, args, cwd, ok)
+            return g
+        with self.assertRaises(KeyboardInterrupt):
+            self.patched(argparse.Namespace(verb="adopt", merged=False), next_git=killed)
+        self.write(os.path.join(self.path, "chart.txt"), "my edit\n")
+        p = self.next("adopt")
+        self.assertRefused(p, "chart.txt")
+        self.assertEqual(self.read(os.path.join(self.path, "chart.txt")), "my edit\n")
+
+    def test_a_lock_named_on_a_rerun_includes_the_branchs(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.kill_at("update-ref")
+        lock = os.path.join(self.common, "refs", "heads", NEXT + ".lock")
+        self.write(lock, "")
+        self.addCleanup(lambda: os.path.exists(lock) and os.remove(lock))
+        p = self.next("adopt")
+        self.assertRefused(p, NEXT + ".lock")
+
     def test_a_rerun_after_the_switch_but_before_the_merge_names_the_merge(self):
         self.started()
         self.commit("README.md", "next's words\n", cwd=self.tree)
@@ -660,7 +700,7 @@ class Adopt(NextBase):
 
             def g(repo, args, cwd=None, ok=(0,)):
                 if args[:3] == ["read-tree", "-m", "-u"]:
-                    self.write(os.path.join(self.path, "next.txt"), "half\n")  # one file written
+                    self.write(os.path.join(self.path, "next.txt"), "more\n")  # one file written
                     raise KeyboardInterrupt
                 return real(repo, args, cwd, ok)
             return g
@@ -924,6 +964,17 @@ class AdoptReadOnly(NextBase):
         self.assertIn("rebased onto", p.stdout)
         self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
         self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_file_the_switch_couldnt_create_is_old_not_the_lanes(self):
+        self.lane("init", "--next-rebase")
+        self.started()
+        self.commit("guard/new.sh", "new\n", cwd=self.tree)
+        self.merge_queued()
+        self.lock()
+        self.in_process_adopt()
+        p = self.next("adopt")
+        self.assertNotIn("commit or stash", p.stderr)
+        self.assertIn("restore --source=HEAD --worktree -- guard/new.sh", p.stderr)
 
     def in_process_adopt(self):
         """adopt run in this process with its up-front check patched out (as macOS's sandbox

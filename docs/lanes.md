@@ -1111,13 +1111,14 @@ may have moved it):
 - `<b>` and the lane at the move's end, or past it on commits made in the lane: it removes
   `.lane-next` (a switch's end goes on to the merge or rebase of the base the mark names);
 - read-tree and the branch move finished but HEAD wasn't pointed: it points it;
-- `<b>` never moved: it undoes the files and starts over;
+- `<b>` never moved: it undoes the files and starts over, once every changed file holds HEAD's
+  content or the target's (anything else is the lane's own edit since, which it asks to stash);
 - a lock file a killed git left (the lane's index or HEADs, or `<b>`'s ref): it names it.
 
 Before it finishes, work in `.lane-next/tree`, a lane index unlike HEAD (a commit made in
 `.lane-next` after the move carries the merge's reverse) and the lane's own edits each refuse,
-naming the paths; a file still at the old commit's content is named as old, with the `git
-restore` that heals it. Anything else refuses, naming no commit. After a switch or a move, adopt
+naming the paths; a file still at the old commit's content (absent where that commit lacks the
+path, a link by its target) is named as old, with the `git restore` that heals it. Anything else refuses, naming no commit. After a switch or a move, adopt
 also checks that the tree matches HEAD before it removes `.lane-next` or merges: when it doesn't,
 it stops there with the mark kept, names the `git restore --source=HEAD --worktree` that heals
 the stale paths, and a rerun goes on once they are healed. The check reads the files the branch
