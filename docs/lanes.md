@@ -1064,7 +1064,8 @@ between the queued branch and the result, so a read-only file the queued PR chan
 merge keeps is never touched; a switch would put the base's old copy back and the merge bring
 the new one again. It reads the base's commit once, so a sibling's fetch meanwhile can't give
 the merge commit a parent its tree lacks. It follows git merge where the lane's config asks:
-`merge.ff=false` makes a merge commit in place of a fast-forward, `merge.ff=only` refuses one,
+`merge.ff=false` (in any spelling git reads as false) makes a merge commit in place of a
+fast-forward, `merge.ff=only` refuses one,
 `commit.gpgSign` signs it (`commit-tree` reads no such setting, so adopt passes `-S`), and
 ORIG_HEAD names the branch's old tip. It runs no merge hooks and ignores `merge.log`. Once `<b>`
 has moved, `.lane-next` goes, since its index still holds the old tip. A conflicted merge, and a
@@ -1095,7 +1096,12 @@ The checks can miss a write (macOS's sandbox may deny one these reads allow, unm
 adopt also checks the result. A direct move that `read-tree` stops partway left the index on
 HEAD, so adopt puts HEAD's files back (`read-tree --reset -u HEAD`, lossless since the lane was
 clean) and deletes what the result added (never an ignored file that was there before), then
-refuses as above. A move whose `symbolic-ref` fails after `<b>` moved puts `<b>` back first. After a switch or a move, adopt
+refuses as above. A move whose `symbolic-ref` fails after `<b>` moved puts `<b>` back first, and
+names the `git update-ref` that does it when that fails too. An adopt killed after the move but
+before `.lane-next` went leaves `.lane-next`'s index on the old tip, so its status shows the
+merge's reverse: a rerun finds the lane on `<b>` with the base merged and `.lane-next` holding
+nothing but the old tip (its reflog's previous value, or the merge's first parent), and removes
+it. After a switch or a move, adopt
 checks that the tree matches HEAD before it removes `.lane-next` or merges: when it doesn't, it
 stops there, keeps `.lane-next`, and names the `git restore --source=HEAD --worktree` that heals
 the stale paths. The check reads the files the branch drops too: git only warns when it can't

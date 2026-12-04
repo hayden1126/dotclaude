@@ -379,6 +379,98 @@ class Adopt(NextBase):
         self.assertEqual(self.git("rev-parse", "ORIG_HEAD", cwd=self.path),
                          self.git("rev-parse", "HEAD^1", cwd=self.path))
 
+    def test_merge_ff_spelled_no_makes_a_merge_commit(self):
+        for value in ("no", "off", "0", "False"):
+            with self.subTest(value=value):
+                self.git("config", "merge.ff", value)
+                plan = self.plan_of_a_fast_forward()
+                self.assertTrue(plan.merged, value)
+
+    def plan_of_a_fast_forward(self):
+        if not os.path.isdir(self.tree):
+            self.started()
+            self.merge_queued()
+        lane_mod = test_cli.load_lane_script()
+        cwd = os.getcwd()
+        os.chdir(self.path)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True):
+                repo = lane_mod.lanes_repo()
+                sha = lane_mod.rev(repo, "refs/remotes/origin/main")
+                return lane_mod.adopt_plan(repo, NEXT, sha, False, lane_mod.merge_ff(repo))
+        finally:
+            os.chdir(cwd)
+
+    def test_a_failed_orig_head_write_still_finishes(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+
+        def failing(lane_mod):
+            real = lane_mod.next_git
+
+            def g(repo, args, cwd=None, ok=(0,)):
+                if args[:1] == ["update-ref"] and "ORIG_HEAD" in args:
+                    return subprocess.CompletedProcess(args, 128, "", "fatal: ORIG_HEAD.lock")
+                return real(repo, args, cwd, ok)
+            return g
+        self.patched(argparse.Namespace(verb="adopt", merged=False), next_git=failing)
+        self.assertEqual(self.branch_of(self.path), NEXT)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_a_rerun_finishes_an_adopt_cut_short_after_the_move(self):
+        # Killed between symbolic-ref and the removal: <b> moved, .lane-next's index holds the
+        # old tip. A rerun removes it instead of saying to commit the merge's reverse.
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+
+        def killed(lane_mod):
+            def k(repo):
+                raise KeyboardInterrupt
+            return k
+        with self.assertRaises(KeyboardInterrupt):
+            self.patched(argparse.Namespace(verb="adopt", merged=False),
+                         remove_next_reported=killed)
+        self.assertTrue(os.path.isdir(self.tree))
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("finished", p.stdout)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+
+    def test_a_failed_put_back_of_the_branch_says_so(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        tip = self.git("rev-parse", NEXT, cwd=self.tree).strip()
+        self.merge_queued()
+
+        def failing(lane_mod):
+            real = lane_mod.next_git
+
+            def g(repo, args, cwd=None, ok=(0,)):
+                if args[:1] == ["symbolic-ref"] and "-m" in args:
+                    raise lane_mod.LaneError("git symbolic-ref failed: boom")
+                if args[:1] == ["update-ref"] and "lane next adopt: undone" in args:
+                    return subprocess.CompletedProcess(args, 1, "", "error: cannot lock ref")
+                return real(repo, args, cwd, ok)
+            return g
+        with self.assertRaises(Exception) as refused:
+            self.patched(argparse.Namespace(verb="adopt", merged=False), next_git=failing)
+        self.assertNotIn("it was undone", str(refused.exception))
+        self.assertIn(f"update-ref refs/heads/{NEXT} {tip}", str(refused.exception))
+
+    def test_an_ignored_file_where_the_result_adds_one_is_overwritten_as_merge_does(self):
+        self.commit(".gitignore", "late.txt\n", cwd=self.path)
+        self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
+        self.started()
+        self.commit("late.txt", "tracked\n", cwd=self.tree)
+        self.merge_queued()
+        self.write(os.path.join(self.path, "late.txt"), "mine\n")
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.read(os.path.join(self.path, "late.txt")), "tracked\n")
+
     def test_merge_ff_only_refuses_a_merge_commit(self):
         self.git("config", "merge.ff", "only")
         self.started()
@@ -555,7 +647,7 @@ class AdoptReadOnly(NextBase):
                          self.git("rev-parse", NEXT, cwd=self.tree))  # nothing rebased
         # A rerun (agents retry) repeats the way out, never "commit" the stale file.
         p = self.next("adopt")
-        self.assertRefused(p, "an earlier adopt stopped after its switch")
+        self.assertRefused(p, "an earlier adopt stopped partway")
         self.assertIn("restore --source=HEAD --worktree -- guard/check.sh", p.stderr)
         self.assertIn("Don't commit", p.stderr)
         self.assertNotIn("commit or clear", p.stderr)

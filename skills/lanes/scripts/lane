@@ -8720,6 +8720,31 @@ def move_back(repo: Repo, added: set[str]) -> tuple[list[str], list[str]]:
     return switch_leftovers(repo, added)
 
 
+def merge_ff(repo: Repo) -> str:
+    """merge.ff as git merge reads it: "only", "false" (any spelling git takes as false: no,
+    off, 0, empty), or "" (unset, or true)."""
+    raw = next_git(repo, ["config", "--get", "merge.ff"], ok=(0, 1))
+    if raw.returncode != 0:
+        return ""
+    if raw.stdout.strip() == "only":
+        return "only"
+    p = next_git(repo, ["config", "--type=bool", "--get", "merge.ff"], ok=(0, 1, 128))
+    return "false" if p.returncode == 0 and p.stdout.strip() == "false" else ""
+
+
+def tree_on_old_tip(repo: Repo, tree: str, ref: str) -> bool:
+    """Whether .lane-next/tree holds nothing but the branch's tip from before adopt moved it (its
+    previous reflog value, or the merge's first parent): no change in its files against its
+    index, nothing untracked, and its index that commit's tree."""
+    if next_git(repo, ["diff-files", "--quiet"], tree, ok=(0, 1)).returncode != 0:
+        return False
+    if next_names(repo, ["ls-files", "--others", "--exclude-standard"], tree):
+        return False
+    olds = {c for c in (rev(repo, f"{ref}@{{1}}"), rev(repo, f"{ref}^1")) if c}
+    return any(next_git(repo, ["diff", "--cached", "--quiet", c], tree, ok=(0, 1)).returncode == 0
+               for c in olds)
+
+
 def remove_next_reported(repo: Repo) -> str:
     """remove_next, for adopt: what became of .lane-next, with a warning when the removal was cut
     short."""
@@ -8735,20 +8760,33 @@ def remove_next_reported(repo: Repo) -> str:
 
 def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
     tree, branch = next_tree(repo, lane)
+    on = next_git(repo, ["symbolic-ref", "-q", "HEAD"], ok=(0, 1)).stdout.strip()
+    if on == f"refs/heads/{branch}":
+        # Only an adopt stopped partway leaves the lane on <b> with .lane-next there: what
+        # status shows is old files git couldn't write, or (after a direct move, <b> moved) the
+        # merge's reverse in .lane-next, never work to commit.
+        ref = f"refs/heads/{branch}"
+        stale = sorted(next_names(repo, ["diff", "--name-only", "--no-renames", "HEAD"],
+                                  repo.toplevel))
+        base = base_ref(repo.config())
+        done = next_git(repo, ["merge-base", "--is-ancestor", base, ref],
+                        ok=(0, 1)).returncode == 0
+        if not stale and done and tree_on_old_tip(repo, tree, ref):
+            removed = remove_next_reported(repo)
+            say(f"lane next: finished an adopt cut short after its move: lane {lane['id']} on "
+                f"branch {branch}, which holds {base.removeprefix('refs/remotes/')}; {removed}")
+            return
+        heal = adopt_heal(repo, branch, stale, [])
+        raise LaneError(shown(
+            f"lane {lane['id']} is on {branch} already, with {lanelib.NEXT_DIR} still there: an "
+            f"earlier adopt stopped partway. Don't commit what `git status` shows here or in "
+            f"{lanelib.NEXT_DIR}/tree (old files, or the merge's reverse): "
+            + (f"(1) here, `lane next drop`; (2) in Hayden's own terminal, " + ", then ".join(heal)
+               if heal else f"ask Hayden to look at both before anything removes "
+               f"{lanelib.NEXT_DIR}")))
     if dirty := next_dirty(repo, tree):
         raise LaneError(f"uncommitted in {lanelib.NEXT_DIR}/tree: {some_names(dirty)}: commit "
                         "them there (adopt takes the branch, not the files), then rerun")
-    on = next_git(repo, ["symbolic-ref", "-q", "HEAD"], ok=(0, 1)).stdout.strip()
-    if on == f"refs/heads/{branch}":
-        # Only an adopt stopped after its switch leaves the lane on <b> with .lane-next there:
-        # what status shows is the old files the switch couldn't write, never work to commit.
-        stale = sorted(next_names(repo, ["diff", "--name-only", "--no-renames", "HEAD"],
-                                  repo.toplevel))
-        raise LaneError(shown(
-            f"lane {lane['id']} is on {branch} already, with {lanelib.NEXT_DIR} still there: an "
-            f"earlier adopt stopped after its switch. Don't commit what `git status` shows (old "
-            f"files the switch couldn't write): (1) here, `lane next drop`; (2) in Hayden's own "
-            f"terminal, " + ", then ".join(adopt_heal(repo, branch, stale, []))))
     if dirty := next_dirty(repo, repo.toplevel):
         raise LaneError(f"lane {lane['id']} has uncommitted or untracked files "
                         f"({some_names(dirty)}): commit or clear them, then rerun")
@@ -8770,7 +8808,7 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
     if not sha:
         raise LaneError(f"the base {short} names no commit here: fetch it, then rerun")
     setting = lambda *a: next_git(repo, ["config", *a], ok=(0, 1)).stdout.strip()
-    ff = setting("--get", "merge.ff")
+    ff = merge_ff(repo)
     plan = adopt_plan(repo, branch, sha, rebase, ff)
     if ff == "only" and not rebase and (plan.merged or plan.later is not None):
         raise LaneError(f"merge.ff is `only` here, and {branch} can't fast-forward to {short}: "
@@ -8837,20 +8875,27 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
         try:
             next_git(repo, ["symbolic-ref", "-m", "lane next adopt", "HEAD", ref])
         except LaneError as e:  # put <b> back (only from to), then the files and index
-            next_git(repo, ["update-ref", "-m", "lane next adopt: undone", ref, tip, to],
-                     ok=(0, 1, 128))
+            back = next_git(repo, ["update-ref", "-m", "lane next adopt: undone", ref, tip, to],
+                            ok=(0, 1, 128)).returncode == 0
             stale, extra = move_back(repo, added)
+            if not back:
+                raise LaneError(shown(
+                    f"moving lane {lane['id']} to {branch} stopped ({e}); its files are back, "
+                    f"but {branch} still names the merge {to[:12]}: put it back with `git "
+                    f"update-ref refs/heads/{branch} {tip} {to}` here, then rerun"))
             raise LaneError(shown(
                 f"moving lane {lane['id']} to {branch} stopped ({e}), and it was undone"
                 + (f", but for {some_names(stale + extra)}" if stale or extra else "")
                 + f": rerun once that is fixed, or (1) here, `lane next drop`; (2) in Hayden's "
                 f"own terminal, {by_hand}"))
-        next_git(repo, ["update-ref", "-m", "lane next adopt", "ORIG_HEAD", tip])  # as git merge
         how = (f"merged in {short} ({sha[:12]})" if plan.merged
                else f"fast-forwarded to {short} ({sha[:12]})" if plan.to == sha
                else f"which holds {short} ({sha[:12]}) already")
         # <b> has moved, so .lane-next (its index on the old tip) has nothing left to keep.
         removed = remove_next_reported(repo)
+        if next_git(repo, ["update-ref", "-m", "lane next adopt", "ORIG_HEAD", tip],
+                    ok=(0, 1, 128)).returncode != 0:  # as git merge sets it; not worth a stop
+            warn(f"couldn't set ORIG_HEAD to {branch}'s old tip {tip[:12]}")
         stale, extra = switch_leftovers(repo, dropped)
         if stale or extra:
             raise LaneError(shown(
