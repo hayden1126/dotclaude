@@ -411,6 +411,11 @@ class Adopt(NextBase):
         self.git("config", "--add", "merge.ff", " 1")  # strtoimax skips the space: true
         self.assertFalse(self.plan_of_a_fast_forward().merged)
 
+    def test_merge_ff_negative_bound_is_gits(self):
+        self.git("config", "merge.ff", "false")
+        self.git("config", "--add", "merge.ff", "-2147483648")  # git skips it
+        self.assertTrue(self.plan_of_a_fast_forward().merged)
+
     def test_merge_ff_only_with_spaces_is_not_only(self):
         self.git("config", "merge.ff", " only")  # git compares "only" exactly, so ignores it
         self.started()
@@ -656,10 +661,78 @@ class Adopt(NextBase):
             return g
         with self.assertRaises(KeyboardInterrupt):
             self.patched(argparse.Namespace(verb="adopt", merged=False), next_git=killed)
+        # chart.txt is a path the switch writes: the edit can't be told from git's, so the undo
+        # copies it aside and names it; it is never lost.
         self.write(os.path.join(self.path, "chart.txt"), "my edit\n")
         p = self.next("adopt")
-        self.assertRefused(p, "chart.txt")
-        self.assertEqual(self.read(os.path.join(self.path, "chart.txt")), "my edit\n")
+        self.assertIn("kept in", p.stderr)
+        kept = [os.path.join(r, f) for r, _, fs in os.walk(os.path.join(self.path, ".lane"))
+                for f in fs if f == "chart.txt"]
+        self.assertEqual([self.read(k) for k in kept], ["my edit\n"])
+
+    def test_a_commit_after_a_cut_short_switch_still_merges(self):
+        self.started()
+        self.commit("README.md", "next's words\n", cwd=self.tree)
+        self.commit("other.txt", "o\n")
+        self.git("push", "-q", "origin", "main")
+        self.merge_queued()
+
+        def killed(lane_mod):
+            def k(*a):
+                raise KeyboardInterrupt
+            return k
+        lane_mod = test_cli.load_lane_script()
+        with self.assertRaises(KeyboardInterrupt):  # a switch: force the plan's switch path
+            self.patched(argparse.Namespace(verb="adopt", merged=False), adopt_merge=killed,
+                         adopt_plan=lambda m: (lambda *a: m.AdoptPlan(
+                             False, f"refs/heads/{NEXT}", False, set(), set())))
+        self.commit("x.txt", "x\n", cwd=self.path)
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("merged in", p.stdout)
+        self.assertTrue(os.path.exists(os.path.join(self.path, "x.txt")))
+
+    def test_a_file_the_target_makes_a_dir_is_the_targets_on_restart(self):
+        self.commit("docs.txt", "d\n")
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin", cwd=self.path)
+        self.git("merge", "-q", "--no-edit", "origin/main", cwd=self.path)
+        self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
+        self.started()
+        self.git("rm", "-q", "docs.txt", cwd=self.tree)
+        self.commit("docs.txt/a.txt", "a\n", cwd=self.tree) if os.makedirs(
+            os.path.join(self.tree, "docs.txt")) is None else None
+        self.merge_queued()
+        self.kill_at("update-ref")
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_the_lanes_edit_outside_the_move_gets_a_stash_of_its_paths(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.kill_at("update-ref")
+        self.write(os.path.join(self.path, "notes.md"), "mine\n")
+        p = self.next("adopt")
+        self.assertRefused(p, "-- notes.md")
+        self.assertEqual(self.read(os.path.join(self.path, "notes.md")), "mine\n")
+
+    def test_content_is_reads_the_commits_own_attributes(self):
+        self.started()
+        self.write(os.path.join(self.path, "w.sh"), "a\r\n")
+        self.git("add", "w.sh", cwd=self.path)
+        self.git("commit", "-q", "-m", "crlf", cwd=self.path)
+        before = self.git("rev-parse", "HEAD", cwd=self.path).strip()
+        self.commit(".gitattributes", "*.sh text\n", cwd=self.path)
+        lane_mod = test_cli.load_lane_script()
+        cwd = os.getcwd()
+        os.chdir(self.path)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True):
+                repo = lane_mod.lanes_repo()
+                self.assertTrue(lane_mod.content_is(repo, "w.sh", before))
+        finally:
+            os.chdir(cwd)
 
     def test_a_lock_named_on_a_rerun_includes_the_branchs(self):
         self.started()
@@ -700,7 +773,7 @@ class Adopt(NextBase):
 
             def g(repo, args, cwd=None, ok=(0,)):
                 if args[:3] == ["read-tree", "-m", "-u"]:
-                    self.write(os.path.join(self.path, "next.txt"), "more\n")  # one file written
+                    self.write(os.path.join(self.path, "next.txt"), "mo")  # cut mid-write
                     raise KeyboardInterrupt
                 return real(repo, args, cwd, ok)
             return g
@@ -710,6 +783,10 @@ class Adopt(NextBase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.read(os.path.join(self.path, "next.txt")), "more\n")
         self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+        # What it couldn't tell from the lane's own is kept, never lost.
+        kept = [os.path.join(r, f) for r, _, fs in os.walk(os.path.join(self.path, ".lane"))
+                for f in fs if f == "next.txt"]
+        self.assertEqual([self.read(k) for k in kept], ["mo"], p.stdout)
 
     def test_a_lock_left_by_a_kill_is_named(self):
         self.started()

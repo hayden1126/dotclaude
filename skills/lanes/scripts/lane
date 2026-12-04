@@ -8744,14 +8744,14 @@ def merge_ff(repo: Repo) -> str:
         else:
             # git's int: strtoimax (leading space, decimal, 0 octal or 0x hex), then an
             # optional k, m or g, and it must fit an int
-            m = re.fullmatch(r"\s*([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)([kKmMgG]?)",
-                             value)
+            m = re.fullmatch(r"[ \t\n\v\f\r]*([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)"
+                             r"([kKmMgG]?)", value)
             if m:  # one git can't read is skipped
                 digits = m[2]
                 n = int(digits, 16 if digits[:2].lower() == "0x" else
                         8 if digits[0] == "0" and len(digits) > 1 else 10)
                 n *= {"": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[m[3].lower()]
-                if n <= 2**31 - 1 + (m[1] == "-"):
+                if n <= 2**31 - 1:  # git bounds both signs by INT_MAX
                     ff = "" if n else "false"
     return ff
 
@@ -8826,20 +8826,25 @@ def git_locks(repo: Repo, branch: str) -> list[str]:
 
 
 def content_is(repo: Repo, rel: str, commit: str) -> bool:
-    """Whether the lane's file at rel is commit's: absent where commit lacks it, else the same
-    blob (a link by its target, a file through git's clean filters, as git hashes it)."""
+    """Whether the lane's entry at rel is commit's: absent where commit lacks it, a dir where it
+    has a tree, else the same blob (a link by its target, a file through the clean filters of
+    commit's own attributes, as git hashed it into commit; on a git before 2.43 the worktree's)."""
     path = os.path.join(repo.toplevel, rel)
-    blob = next_git(repo, ["rev-parse", "--verify", "-q", "--end-of-options", f"{commit}:{rel}"],
-                    ok=(0, 1)).stdout.strip()
-    if not blob:
+    obj = next_git(repo, ["rev-parse", "--verify", "-q", "--end-of-options", f"{commit}:{rel}"],
+                   ok=(0, 1)).stdout.strip()
+    if not obj:
         return not os.path.lexists(path)
+    if next_git(repo, ["cat-file", "-t", obj]).stdout.strip() == "tree":
+        return os.path.isdir(path) and not os.path.islink(path)
     if os.path.islink(path):
         algo = next_git(repo, ["rev-parse", "--show-object-format"]).stdout.strip() or "sha1"
         target = os.fsencode(os.readlink(path))
-        return hashlib.new(algo, b"blob %d\0" % len(target) + target).hexdigest() == blob
+        return hashlib.new(algo, b"blob %d\0" % len(target) + target).hexdigest() == obj
     if not os.path.isfile(path):
         return False
-    return next_git(repo, ["hash-object", "--end-of-options", rel]).stdout.strip() == blob
+    attrs = ([f"--attr-source={commit}"]
+             if (git_version(trial_git(repo, ["version"]).stdout) or (0,)) >= (2, 43) else [])
+    return next_git(repo, [*attrs, "hash-object", "--end-of-options", rel]).stdout.strip() == obj
 
 
 def own_or_old(repo: Repo, mark: MoveMark, paths) -> tuple[list[str], list[str]]:
@@ -8920,7 +8925,7 @@ def resume_move(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) 
     at_end = (on == ref and head and rev(repo, ref) == head
               and next_git(repo, ["merge-base", "--is-ancestor", mark.to, head],
                            ok=(0, 1)).returncode == 0)
-    if at_end and (mark.kind == "move" or head == mark.to):
+    if at_end:
         finish_checks(repo, lane, branch, tree, mark)
         if mark.kind == "switch":
             return "merge"
@@ -8933,14 +8938,33 @@ def resume_move(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) 
             f"{removed}")
         return "done"
     if rev(repo, ref) == mark.tip and on == mark.queued and head == mark.head:
-        # Undo only what the cut-short adopt wrote: every changed file is HEAD's or the
-        # target's; anything else is the lane's own, made since, and stays.
-        own = [r for r in lane_changes(repo)
-               if not content_is(repo, r, mark.head) and not content_is(repo, r, mark.to)]
+        # Undo only what the cut-short adopt could have written: the paths that differ between
+        # HEAD and the target. A change anywhere else is the lane's own, made since, and stays.
+        moved = next_names(repo, ["diff", "--name-only", "--no-renames", "HEAD", mark.to],
+                           repo.toplevel)
+        changes = lane_changes(repo)
+        own = [r for r in changes if r not in moved
+               and not any(r.startswith(m + "/") for m in moved)]
         if own:
-            raise LaneError(f"an adopt was cut short, and lane {lane['id']} has edits of its own "
-                            f"since ({some_names(own)}): stash them (`git stash push -u -m "
-                            f"adopt`), rerun, then `git stash apply` the entry")
+            quoted = " ".join(shlex.quote(r) for r in own)
+            raise LaneError(shown(
+                f"an adopt was cut short, and lane {lane['id']} has changes of its own since "
+                f"({some_names(own)}): stash just those (`git stash push -u -m "
+                f"adopt-{lane['id']}-{secrets.token_hex(3)} -- {quoted}`), rerun, then apply "
+                f"that entry by the sha `git stash list` shows for it"))
+        # A file at a moved path holding neither HEAD's content nor the target's is git's write
+        # cut mid-file, or the lane's edit since: copy it aside before the undo, never lose it.
+        keep = [r for r in changes if os.path.isfile(os.path.join(repo.toplevel, r))
+                and not content_is(repo, r, mark.head) and not content_is(repo, r, mark.to)]
+        kept = ""
+        if keep:
+            dest = os.path.join(repo.toplevel, ".lane", "artifacts",
+                                f"adopt-kept-{time.strftime('%Y%m%dT%H%M%S')}")
+            for rel in keep:
+                os.makedirs(os.path.dirname(os.path.join(dest, rel)), exist_ok=True)
+                shutil.copy2(os.path.join(repo.toplevel, rel), os.path.join(dest, rel),
+                             follow_symlinks=False)
+            kept = f"; {some_names(keep)} kept in {dest}"
         added = next_names(repo, ["diff", "--name-only", "--no-renames", "--diff-filter=A",
                                   "HEAD", mark.to], repo.toplevel)
         move_back(repo, set())
@@ -8957,6 +8981,8 @@ def resume_move(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) 
                 f"{shlex.quote(repo.toplevel)} restore --source=HEAD --staged --worktree -- "
                 f"{' '.join(shlex.quote(x) for x in stale + extra)}`, then rerun"))
         drop_adopt_mark(repo)
+        if kept:
+            warn(f"undid an adopt cut short{kept}")
         return "restart"
     raise LaneError(f"an adopt was cut short ({lanelib.NEXT_DIR}/{ADOPTING}), and the lane and "
                     f"{branch} match neither its start nor its end: don't commit anything; ask "
