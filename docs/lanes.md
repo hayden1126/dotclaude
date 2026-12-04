@@ -1123,8 +1123,9 @@ Before it finishes, work in `.lane-next/tree`, a lane index unlike HEAD (a commi
 `.lane-next` after the move carries the merge's reverse) and the lane's own edits each refuse,
 naming the paths; a file still at the old commit's content (absent where that commit lacks the
 path, a dir where it has a tree, a link by its target, a file hashed under that commit's own
-`.gitattributes`) is named as old, with the `git restore` that heals it. Anything else
-refuses, naming no commit. After a switch or a move, adopt also checks that the tree matches
+`.gitattributes`, a submodule by its checkout's commit) is named as old, with the `git restore`
+that heals it. A commit made since that puts an old file back, undoing `<b>`'s change, refuses
+too, naming the restore from the target. Anything else refuses, naming no commit. After a switch or a move, adopt also checks that the tree matches
 HEAD before it removes `.lane-next` or merges: when it doesn't,
 it stops there with the mark kept, names the `git restore --source=HEAD --worktree` that heals
 the stale paths, and a rerun goes on once they are healed. The check reads the files the branch

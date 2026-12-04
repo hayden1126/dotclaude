@@ -8830,12 +8830,20 @@ def content_is(repo: Repo, rel: str, commit: str) -> bool:
     has a tree, else the same blob (a link by its target, a file through the clean filters of
     commit's own attributes, as git hashed it into commit; on a git before 2.43 the worktree's)."""
     path = os.path.join(repo.toplevel, rel)
-    obj = next_git(repo, ["rev-parse", "--verify", "-q", "--end-of-options", f"{commit}:{rel}"],
-                   ok=(0, 1)).stdout.strip()
-    if not obj:
+    # ls-tree's entry: "<mode> <type> <object>\t<path>", or nothing where commit lacks rel
+    entry = next_git(repo, ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--",
+                            rel]).stdout
+    if not entry:
         return not os.path.lexists(path)
-    if next_git(repo, ["cat-file", "-t", obj]).stdout.strip() == "tree":
+    mode, _, obj = entry.partition("\t")[0].split(" ")
+    if mode == "040000":
         return os.path.isdir(path) and not os.path.islink(path)
+    if mode == "160000":  # a submodule: its checkout's commit, never an object of the lane's
+        if (not os.path.isdir(path) or os.path.islink(path)
+                or not os.path.lexists(os.path.join(path, ".git"))):  # else git reads the lane's
+            return False
+        sub = next_git(repo, ["rev-parse", "--verify", "-q", "HEAD"], path, ok=(0, 1, 128))
+        return sub.returncode == 0 and sub.stdout.strip() == obj
     if os.path.islink(path):
         algo = next_git(repo, ["rev-parse", "--show-object-format"]).stdout.strip() or "sha1"
         target = os.fsencode(os.readlink(path))
@@ -8881,6 +8889,19 @@ def finish_checks(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark
             f"an adopt was cut short, and lane {lane['id']}'s index differs from HEAD "
             f"({some_names(staged)}): don't commit it. A commit made in {lanelib.NEXT_DIR} after "
             f"the move carries the merge's reverse (`git show HEAD` shows it): ask Hayden"))
+    head = rev(repo, "HEAD")
+    if head != mark.to:  # commits since the move or switch: none may put an old file back
+        blob = lambda c, r: next_git(repo, ["rev-parse", "--verify", "-q", "--end-of-options",
+                                            f"{c}:{r}"], ok=(0, 1)).stdout.strip()
+        back = sorted(r for r in next_names(repo, ["diff", "--name-only", "--no-renames",
+                                                   mark.to, head], repo.toplevel)
+                      if blob(head, r) == blob(mark.head, r) != blob(mark.to, r))
+        if back:
+            raise LaneError(shown(
+                f"commits since the adopt put {some_names(back)} back to the old file the adopt "
+                f"couldn't overwrite, undoing {branch}'s change: in Hayden's own terminal, `git "
+                f"-C {shlex.quote(repo.toplevel)} restore --source={mark.to} --staged --worktree "
+                f"-- {' '.join(shlex.quote(r) for r in back)}`, commit that, then rerun"))
     dropped = next_names(repo, ["diff", "--name-only", "--no-renames", "--diff-filter=D",
                                 mark.head, mark.to], repo.toplevel)
     stale, extra = switch_leftovers(repo, dropped)
@@ -8977,8 +8998,8 @@ def resume_move(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) 
         if stale or extra:
             raise LaneError(shown(
                 f"an adopt was cut short before it finished; undoing it left "
-                f"{some_names(stale + extra)} unlike HEAD: in Hayden's own terminal, `git -C "
-                f"{shlex.quote(repo.toplevel)} restore --source=HEAD --staged --worktree -- "
+                f"{some_names(stale + extra)} unlike HEAD{kept}: in Hayden's own terminal, `git "
+                f"-C {shlex.quote(repo.toplevel)} restore --source=HEAD --staged --worktree -- "
                 f"{' '.join(shlex.quote(x) for x in stale + extra)}`, then rerun"))
         drop_adopt_mark(repo)
         if kept:

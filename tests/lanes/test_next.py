@@ -717,6 +717,29 @@ class Adopt(NextBase):
         self.assertRefused(p, "-- notes.md")
         self.assertEqual(self.read(os.path.join(self.path, "notes.md")), "mine\n")
 
+    def in_lane(self, fn):
+        lane_mod = test_cli.load_lane_script()
+        cwd = os.getcwd()
+        os.chdir(self.path)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True):
+                return fn(lane_mod, lane_mod.lanes_repo())
+        finally:
+            os.chdir(cwd)
+
+    def test_content_is_reads_a_tree_as_a_dir_and_a_gitlink_without_its_object(self):
+        self.started()
+        os.makedirs(os.path.join(self.path, "d"))
+        self.commit("d/a.txt", "a\n", cwd=self.path)
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},sub", cwd=self.path)
+        self.git("commit", "-qm", "gitlink", cwd=self.path)
+        head = self.git("rev-parse", "HEAD", cwd=self.path).strip()
+
+        def check(m, repo):
+            self.assertTrue(m.content_is(repo, "d", head))
+            self.assertFalse(m.content_is(repo, "sub", head))  # no checkout there: not its sha
+        self.in_lane(check)
+
     def test_content_is_reads_the_commits_own_attributes(self):
         self.started()
         self.write(os.path.join(self.path, "w.sh"), "a\r\n")
@@ -1052,6 +1075,18 @@ class AdoptReadOnly(NextBase):
         p = self.next("adopt")
         self.assertNotIn("commit or stash", p.stderr)
         self.assertIn("restore --source=HEAD --worktree -- guard/new.sh", p.stderr)
+
+    def test_a_commit_of_the_stale_file_after_a_switch_refuses(self):
+        self.lane("init", "--next-rebase")
+        self.started()
+        self.commit("guard/check.sh", "v2\n", cwd=self.tree)
+        self.merge_queued()
+        self.lock()
+        self.in_process_adopt()
+        self.git("commit", "-qam", "stale", cwd=self.path)  # what the refusal forbids
+        p = self.next("adopt")
+        self.assertRefused(p, "guard/check.sh")
+        self.assertIn("old", p.stderr)
 
     def in_process_adopt(self):
         """adopt run in this process with its up-front check patched out (as macOS's sandbox
