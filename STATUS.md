@@ -286,8 +286,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     (1) `tests/delegation` fails on main's baseline too: claude 2.1.337 added the subcommand
     `accept-program [path]` ("Let Claude Code run a moved or newly installed program, such as
     git or bwrap"), unclassified in `CLAUDE_COMMANDS` (`tests/delegation/command_inventory.py`).
-    It changes which program binaries Claude Code trusts, so its class (ask or deny, plus a
-    `Bash(claude accept-program*)` rule) is Hayden's pick. (2) `tests/setup`'s
+    It changes which program binaries Claude Code trusts. **Hayden picked deny (2026-12-04):**
+    a `Bash(claude accept-program*)` deny rule and `"accept-program": "deny"` in the table, so
+    no session runs it, the list form included; Hayden runs it from a plain terminal. It rides
+    in the next PC lane PR to merge (bash-overwrite #206, which already changes settings.json
+    and tests/delegation/test_settings.py): tell it when it unparks for its turn. (2) `tests/setup`'s
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
@@ -997,7 +1000,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     two-machine (#204 draft), both told main moved to 63b697b and touched their files (merge
     now). Merge order: mac-tests (Mac), the gh merge-ask lane (opens after mac-tests merges),
     bash-overwrite (#206, parked), two-machine, practices' research gate #205, next-adopt
-    (opened 2026-12-04 on Hayden's pick: `lane next adopt`'s sandboxed switch, the backlog row),
+    (opened 2026-12-04 on Hayden's pick: `lane next adopt`'s sandboxed switch, the backlog row;
+    draft #207 at 7b39014, parked; trial accepted 2026-12-04 with the two baseline failures),
     demo-av; stop-check reopens
     2026-12-06. mac-tests is unreachable from the lead: lead session c4bc6489's Remote Control is off and
     its old bridge id 404s; it hasn't heard main moved past f987007 (asked Hayden to run
