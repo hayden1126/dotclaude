@@ -1055,22 +1055,27 @@ failed". A test with a 0555 dir showed worse: when only the switch is blocked, a
 success with the file stale. Now adopt first lists, from git alone, every path the switch and
 the base's merge (or rebase) would write: the switch's diff, then the diff to the result tree
 `git merge-tree --write-tree` builds (conflicted or not), or for a rebase the diff to the base
-plus each replayed commit's paths. It refuses, with nothing changed, when any of them can't be
-written here. A dir git creates in must pass `access(W_OK)`; an entry git deletes must be no
-device, no mount point and on no read-only mount (statvfs's `ST_RDONLY`), in a dir that passes
-`access(W_OK)`. Those rules come from a probe in the sandbox (Linux): a protected path the lane
+plus each replayed commit's paths. It reads the branch as `refs/heads/<b>`, since a tag of that
+name (any lane's sandbox can make one) would otherwise win. It refuses, with nothing changed,
+when any of those paths can't be written here. It walks each path one name at a time without
+following links, as git does: a dir git creates in must pass `access(W_OK)`; an entry git
+deletes must be no device, no mount point and on no read-only mount (statvfs's `ST_RDONLY`), in
+a dir that passes `access(W_OK)`. Those rules come from a probe in the sandbox (Linux): a protected path the lane
 lacks is a `/dev/null` mount (a char device, a mount point, `access(W_OK)` true), and one it has
 is a read-only bind (`ST_RDONLY`, `access(W_OK)` false).
 
 The refusal names the paths and hands the rest to Hayden, in his own terminal: `lane next drop`
 in the lane first (the checkout is clean, and its branch hasn't moved yet), then the printed
-`git diff` to read, then `git -C <lane> switch <b>` and the merge or rebase. Hayden's pick
+`git diff` to read, then `git -C <lane> switch <b>` and the merge or rebase. Those commands name
+full refs (`refs/remotes/origin/main`), because they run outside the sandbox, where a planted
+tag named `origin/main` would otherwise be what gets merged. Hayden's pick
 (2026-12-04): no sandbox-off adopt, since its bytes would come from the shared objects and refs
 any lane's sandbox can write and land in exactly the files whose hooks run outside the sandbox
 at the next session (LR7's risk, as for `start` above). After the switch, adopt checks that the
 tree matches HEAD before it removes `.lane-next` or merges: when it doesn't (macOS's sandbox may
 deny a write these reads allow, unmeasured), it stops there, keeps `.lane-next`, and names the
-`git restore --source=HEAD --worktree` that heals the stale paths. `lane next start` writes only
+`git restore --source=HEAD --worktree` that heals the stale paths. The check reads untracked
+files too: git only warns when it can't delete a file the branch drops, and leaves it behind. `lane next start` writes only
 under `.lane-next/tree`, where the sandbox mounts nothing, and removes the dir when any of its git
 steps fails; `drop` only removes `.lane-next`, and finishes a removal cut short.
 
