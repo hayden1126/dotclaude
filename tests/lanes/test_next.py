@@ -3,6 +3,7 @@ queued PR waits for the merge (start, check, adopt, drop), the install-release w
 runs on, and the gates that keep that checkout's work from being lost (`lane done`,
 handoff-check)."""
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -309,6 +310,114 @@ class Adopt(NextBase):
         self.assertIn("README.md", self.git("diff", "--name-only", "--diff-filter=U",
                                             cwd=self.path))
 
+    def patched(self, ns, **patches):
+        lane_mod = test_cli.load_lane_script()
+        cwd = os.getcwd()
+        os.chdir(self.path)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True), contextlib.ExitStack() as st:
+                for name, value in patches.items():
+                    st.enter_context(mock.patch.object(lane_mod, name, value(lane_mod)))
+                return lane_mod.cmd_next(ns)
+        finally:
+            os.chdir(cwd)
+
+    def test_a_fetch_during_adopt_changes_neither_parent_nor_tree(self):
+        # The base is read once: a sibling's fetch mid-adopt can't make the merge commit claim a
+        # base commit whose changes its tree lacks.
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        before = self.git("rev-parse", "origin/main", cwd=self.path).strip()
+
+        def late(lane_mod):
+            real = lane_mod.unwritable
+
+            def f(top, paths):
+                if not os.path.exists(os.path.join(self.main, "late.txt")):
+                    self.commit("late.txt", "late\n")
+                    self.git("push", "-q", "origin", "main")
+                    self.git("fetch", "-q", "origin", cwd=self.path)
+                return real(top, paths)
+            return f
+        self.patched(argparse.Namespace(verb="adopt", merged=False), unwritable=late)
+        self.assertEqual(self.git("rev-parse", "HEAD^2", cwd=self.path).strip(), before)
+        self.assertFalse(os.path.exists(os.path.join(self.path, "late.txt")))
+
+    def test_a_failed_symbolic_ref_puts_everything_back(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        tip = self.git("rev-parse", NEXT, cwd=self.tree)
+        self.merge_queued()
+        head = self.git("rev-parse", "HEAD", cwd=self.path)
+
+        def failing(lane_mod):
+            real = lane_mod.next_git
+
+            def g(repo, args, cwd=None, ok=(0,)):
+                if args[:1] == ["symbolic-ref"] and "-m" in args:
+                    raise lane_mod.LaneError("git symbolic-ref failed: boom")
+                return real(repo, args, cwd, ok)
+            return g
+        with self.assertRaises(Exception) as refused:
+            self.patched(argparse.Namespace(verb="adopt", merged=False), next_git=failing)
+        self.assertIn("boom", str(refused.exception))
+        self.assertEqual(self.branch_of(self.path), "chart-fix")
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.path), head)
+        self.assertEqual(self.git("rev-parse", NEXT, cwd=self.tree), tip)
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+        self.assertTrue(os.path.isdir(self.tree))
+
+    def test_merge_ff_false_makes_a_merge_commit(self):
+        self.git("config", "merge.ff", "false")
+        self.started()
+        self.merge_queued()
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD^2", cwd=self.path),
+                         self.git("rev-parse", "origin/main", cwd=self.path))
+        self.assertEqual(self.git("rev-parse", "ORIG_HEAD", cwd=self.path),
+                         self.git("rev-parse", "HEAD^1", cwd=self.path))
+
+    def test_merge_ff_only_refuses_a_merge_commit(self):
+        self.git("config", "merge.ff", "only")
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        p = self.next("adopt")
+        self.assertRefused(p, "merge.ff")
+        self.assertEqual(self.branch_of(self.path), "chart-fix")
+
+    def test_commit_gpgsign_signs_the_merge(self):
+        # commit-tree ignores commit.gpgSign: adopt passes -S, so a failing gpg refuses.
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.git("config", "commit.gpgSign", "true")
+        self.git("config", "gpg.program", "false")
+        head = self.git("rev-parse", "HEAD", cwd=self.path)
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.path), head)
+        self.assertEqual(self.branch_of(self.path), "chart-fix")
+
+    def test_an_ignored_file_where_the_result_adds_one_survives_a_refused_move(self):
+        # read-tree refuses before writing (index.lock held): the undo deletes nothing it
+        # didn't write.
+        self.commit(".gitignore", "late.txt\n", cwd=self.path)
+        self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
+        self.started()
+        self.commit("late.txt", "tracked\n", cwd=self.tree)  # -f not needed: tree lacks the rule
+        self.merge_queued()
+        self.write(os.path.join(self.path, "late.txt"), "mine\n")
+        gitdir = self.git("rev-parse", "--git-dir", cwd=self.path).strip()
+        lock = os.path.join(self.path, gitdir, "index.lock")
+        self.write(lock, "")
+        self.addCleanup(lambda: os.path.exists(lock) and os.remove(lock))
+        p = self.next("adopt")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(self.read(os.path.join(self.path, "late.txt")), "mine\n")
+
     def test_a_branch_with_nothing_of_its_own_fast_forwards(self):
         self.started()
         self.merge_queued()
@@ -526,6 +635,21 @@ class AdoptReadOnly(NextBase):
         self.assertUntouched(head)
         self.assertFalse(os.path.exists(os.path.join(self.path, "next-a.txt")))
         self.assertEqual(self.git("rev-parse", NEXT, cwd=self.tree), tip)
+
+    def test_a_file_the_direct_move_couldnt_delete_leaves_a_way_out(self):
+        # read-tree only warns on a delete it can't make; by then <b> has moved, so .lane-next
+        # (whose index holds the old tip) is gone, and nothing says to commit.
+        self.started()
+        self.git("rm", "-q", "guard/check.sh", cwd=self.tree)
+        self.git("commit", "-q", "-m", "drop the guard", cwd=self.tree)
+        self.merge_queued()
+        self.lock()
+        msg = self.in_process_adopt()
+        self.assertIn("the move to", msg)
+        self.assertIn("clean -f -- guard/check.sh", msg)
+        self.assertIn("Don't commit", msg)
+        self.assertEqual(self.branch_of(self.path), NEXT)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
 
     def test_a_read_only_dir_nothing_rewrites_lets_adopt_through(self):
         self.started()
