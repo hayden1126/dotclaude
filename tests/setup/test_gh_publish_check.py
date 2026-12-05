@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -568,6 +569,9 @@ class Merges(Base):
                         "gh api -X POST 'graphql?query=%6Dutation%7BmergePullRequest(input:"
                         "%7B%7D)%7Bx%7D%7D'",
                         f"gh api -X POST 'graphql?query=mutation+{{{m}}}'",
+                        # Review round 3: a GET (no -X, no field) with literal braces read as a
+                        # blind endpoint, whose own text went unscanned.
+                        f"gh api 'graphql?query=mutation{{{m}}}'",
                         f"gh api graphql.json -f query='mutation {{ {m} }}'",
                         f"gh api 'graphql;x' -f query='mutation {{ {m} }}'"):
             with self.subTest(command=command):
@@ -601,6 +605,17 @@ class Merges(Base):
         # The owner and repo slots hold a placeholder in every ordinary call: no ask on a read.
         self.assertIsNone(self.judge("gh api 'repos/{owner}/{repo}/pulls/5/merge'"))
         self.assertIsNone(self.judge("gh api -X POST 'repos/{owner}/{repo}/issues' -f title=t"))
+
+    def test_naming_a_merge_mutation_stays_linear(self):
+        # Review round 3: MERGE_FIELD's leading \w* backtracked quadratically on a long word
+        # run (a base64 blob in createCommitOnBranch), past the shim's 4 s kill.
+        for blob in ("A" * 200000, "merge" * 40000, "enqueue" * 30000):
+            with self.subTest(blob=blob[:10]):
+                self.write("proj/big.json", json.dumps({"query": f"mutation {{ x(c: \"{blob}\") }}"}))
+                t = time.monotonic()
+                got = self.judge("gh api graphql --input big.json")
+                self.assertLess(time.monotonic() - t, 1.0)
+                self.assertEqual(got and got[0], "ask", got)
 
     def test_deeply_nested_input_json_never_raises(self):
         # Review round 1: json_strings recursed outside the try, so a deep --input raised

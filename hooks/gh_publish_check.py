@@ -38,8 +38,9 @@ substitutions and literal `bash -c` scripts, read with hooks/bash_words.py), thr
    `Bash(gh pr merge*)` stays in settings.json. A deny wins over an ask.
    - GraphQL (an endpoint whose last path segment starts with `graphql`, or one that can't be
      read): ASKS when a field value, the --input, a read file or the endpoint's own decoded text
-     (a query may ride in `graphql?query=`) holds the token `mutation`, or when one can't be
-     read. GraphQL writes only through a mutation, so every merge mutation
+     (a query may ride in `graphql?query=`; not scanned when an expansion builds the endpoint,
+     since a GET mutation breaks the GraphQL-over-HTTP spec) holds the token `mutation`, or
+     when one can't be read. GraphQL writes only through a mutation, so every merge mutation
      (mergePullRequest, mergeBranch, enqueuePullRequest, enablePullRequestAutoMerge) asks; the
      reason names the merge when the text calls one. An --input that parses as JSON is also
      read decoded, since an escape such as \\u006d can spell the token.
@@ -119,9 +120,11 @@ TAG = "[gh-publish]"
 
 GH_WORD = re.compile(r"(?<![\w.-])gh(?![\w-])")
 MUTATION = re.compile(r"\bmutation\b")
-# A mutation field that merges or queues a merge (mergePullRequest, mergeBranch,
+# A called field name, to spot one that merges or queues a merge (mergePullRequest, mergeBranch,
 # enqueuePullRequest, enablePullRequestAutoMerge): it only names the case in the ask's reason.
-MERGE_FIELD = re.compile(r"\w*(?:merge|enqueue)\w*\s*\(", re.IGNORECASE)
+# Anchored at a word start, so a long word run is tried once, never from each of its letters
+# (review round 3: a leading \w* took 6 s on 30,000 letters, past the shim's 4 s kill).
+CALLED_FIELD = re.compile(r"\b\w+(?=\s*\()")
 # gh fills {owner}, {repo} and {branch} (and :owner, :repo, :branch) in the endpoint after this
 # check reads it. An owner or repo placeholder outside its own slot, or any other brace (bash
 # may expand {m..m} or {a,b} unquoted), leaves the path unknown; {branch} may hold slashes.
@@ -553,6 +556,12 @@ def api_method(opts):
     return "GET"
 
 
+def merge_field(text):
+    """Whether text calls a field whose name holds merge or enqueue."""
+    return any(w in m.group().casefold() for m in CALLED_FIELD.finditer(text)
+               for w in ("merge", "enqueue"))
+
+
 def json_strings(value):
     """Every string in a decoded JSON value, keys included. A stack, not recursion: Python
     3.12's decoder takes nesting deeper than the interpreter's recursion limit (review round 1:
@@ -804,7 +813,10 @@ def judge_call(v, call, bw):
     # GitHub routes one there is unprobed, so fail closed (review round 1).
     graphql = blind or any(segs[-1:] and segs[-1].startswith("graphql") for segs in paths)
     query = []  # (text, readable) of each field and input, for the graphql check
-    if graphql and not blind:  # a query may ride in the URL (graphql?query=...)
+    # A query may ride in the URL (graphql?query=...), braces and all. An endpoint built by an
+    # expansion isn't scanned: with a method other than GET it asks below, and a GET mutation
+    # breaks the GraphQL-over-HTTP spec (unprobed against GitHub), so a GET read stays quiet.
+    if graphql and not unreadable(endpoint):
         query.append((unquote_plus(endpoint), True))
     for name, value, _ in opts:
         if value is None or name == "--repo":  # where it goes, never what it says
@@ -845,7 +857,7 @@ def judge_call(v, call, bw):
                           f"(`{method or 'an unknown method'} {shown}`)")
     if graphql:
         mutations = [t for t, _ in query if MUTATION.search(t)]
-        if any(MERGE_FIELD.search(t) for t in mutations):
+        if any(merge_field(t) for t in mutations):
             v.asks.append("This `gh api graphql` call sends a mutation that merges or queues a "
                           "merge on GitHub")
         elif mutations:
