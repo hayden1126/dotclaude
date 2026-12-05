@@ -813,11 +813,14 @@ def judge_call(v, call, bw):
     # GitHub routes one there is unprobed, so fail closed (review round 1).
     graphql = blind or any(segs[-1:] and segs[-1].startswith("graphql") for segs in paths)
     query = []  # (text, readable) of each field and input, for the graphql check
-    # A query may ride in the URL (graphql?query=...), braces and all. An endpoint built by an
-    # expansion isn't scanned: with a method other than GET it asks below, and a GET mutation
-    # breaks the GraphQL-over-HTTP spec (unprobed against GitHub), so a GET read stays quiet.
-    if graphql and not unreadable(endpoint):
-        query.append((unquote_plus(endpoint), True))
+    # A query may ride in the URL (graphql?query=...), braces and all. Only an endpoint that
+    # names graphql is scanned, so a REST read made blind by {branch} whose path says mutation
+    # stays quiet (review round 4). An endpoint built by an expansion isn't scanned: with a
+    # method other than GET it asks below, and a GET mutation breaks the GraphQL-over-HTTP spec
+    # (unprobed against GitHub), so a GET read stays quiet.
+    url_text = unquote_plus(endpoint) if graphql and not unreadable(endpoint) else ""
+    if "graphql" in url_text.casefold():
+        query.append((url_text, True))
     for name, value, _ in opts:
         if value is None or name == "--repo":  # where it goes, never what it says
             continue

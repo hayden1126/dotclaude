@@ -602,7 +602,10 @@ class Merges(Base):
             with self.subTest(endpoint=endpoint):
                 self.asks(f"gh api -X PUT '{endpoint}'")
         self.asks("gh api -X POST '{branch}' -f query='mutation { x }'")
-        # The owner and repo slots hold a placeholder in every ordinary call: no ask on a read.
+        # The owner and repo slots hold a placeholder in every ordinary call: no ask on a read,
+        # and a read whose URL only names a mutation is no GraphQL call (review round 4).
+        self.assertIsNone(self.judge(
+            "gh api 'repos/{owner}/{repo}/contents/docs/mutation.md?ref={branch}'"))
         self.assertIsNone(self.judge("gh api 'repos/{owner}/{repo}/pulls/5/merge'"))
         self.assertIsNone(self.judge("gh api -X POST 'repos/{owner}/{repo}/issues' -f title=t"))
 
