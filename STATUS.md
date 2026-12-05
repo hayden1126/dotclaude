@@ -1005,9 +1005,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     (opened 2026-12-04 on Hayden's pick: `lane next adopt`'s sandboxed switch, the backlog row;
     draft #207 at 7b39014, parked; trial accepted 2026-12-04 with the two baseline failures),
     demo-av; stop-check reopens
-    2026-12-06. mac-tests is unreachable from the lead: lead session c4bc6489's Remote Control is off and
-    its old bridge id 404s; it hasn't heard main moved past f987007 (asked Hayden to run
-    `/remote-control` here). compact-check's rerun passed 2026-12-03 (the #199 backlog row).
+    2026-12-06. mac-tests: reached over Remote Control 2026-12-04 (row `mac-tests · You are lane ...`,
+    re-list before each send) and told its merge turn: merge main 63b697b, push fix/mac-tests
+    on Hayden's approval (not on GitHub yet), send END; then a PC lane takes the branch with
+    `--reuse-branch` for the Linux trial, install and merge. Hayden kept mac-tests first
+    (2026-12-04) over letting the PC lanes go ahead. compact-check's rerun passed 2026-12-03 (the #199 backlog row).
     bash-overwrite parked 2026-12-03 with draft #206 pushed (its trial exit 0 at 81043e7; later
     commits only touch overwrite_guard.py's unseen() and its tests): at its turn it merges
     main, reruns the trial on the lead's slot, and asks before its install.
