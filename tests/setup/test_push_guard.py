@@ -301,6 +301,35 @@ class LeadPushes(Base):
         reason = self.assertKind("ask", "git push origin chore/lead", cwd=self.main)
         self.assertIn("swept.txt", reason)
 
+    def test_commits_already_on_origin_are_not_rechecked(self):
+        """A swept commit pushed once with Hayden's ok is public: later lead pushes pass."""
+        self.write("swept.txt", "x\n")
+        self.commit("swept")
+        os.remove(os.path.join(self.main, "swept.txt"))
+        self.commit("unsweep")
+        git("push", "-q", "origin", "chore/lead", cwd=self.main)
+        git("fetch", "-q", "origin", cwd=self.main)
+        self.write("STATUS.md", "Lead branch: `chore/lead`\n\nmore notes\n")
+        self.commit("STATUS")
+        self.assertKind("pass", "git push origin chore/lead", cwd=self.main)
+
+    def test_a_merge_adding_a_file_later_deleted_asks(self):
+        """Only the per-commit read of a merge (--cc) sees a file the merge itself adds."""
+        git("switch", "-q", "main", cwd=self.main)
+        self.write("code.py", "y = 2\n")
+        self.commit("main moves")
+        git("push", "-q", "origin", "main", cwd=self.main)
+        git("fetch", "-q", "origin", cwd=self.main)
+        git("switch", "-q", "chore/lead", cwd=self.main)
+        git("merge", "-q", "--no-commit", "origin/main", cwd=self.main)
+        self.write("evil.txt", "x\n")
+        git("add", "evil.txt", cwd=self.main)
+        git("commit", "-q", "--no-edit", cwd=self.main)
+        git("rm", "-q", "evil.txt", cwd=self.main)
+        git("commit", "-q", "-m", "drop it", cwd=self.main)
+        reason = self.assertKind("ask", "git push origin chore/lead", cwd=self.main)
+        self.assertIn("evil.txt", reason)
+
     def test_a_merge_of_a_fresh_origin_main_passes(self):
         git("switch", "-q", "main", cwd=self.main)
         self.write("code.py", "y = 2\n")

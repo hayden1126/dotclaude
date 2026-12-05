@@ -394,9 +394,11 @@ def check_lead(pl, branch, tip):
                     "--no-textconv", f"{base}...{tip}", "--")
         # each commit's own paths too: a file committed and then deleted in the range is still
         # published (a swept `commit -a`); --cc lists a merge's paths only where it differs
-        # from every parent, so merging a fresh base adds nothing
+        # from every parent, so merging a fresh base adds nothing; commits already on origin
+        # are public, and rechecking them would ask on every later push
         per_commit = git(pl.top, "log", "--format=%x01%H", "--name-only", "-z", "--no-renames",
-                         "--cc", "--no-ext-diff", "--no-textconv", f"{base}..{tip}", "--")
+                         "--cc", "--no-ext-diff", "--no-textconv", f"{base}..{tip}",
+                         "--not", f"--remotes={REMOTE}", "--")
     except GitFail as e:
         raise Ask(f"its diff from {base} can't be read ({e})") from None
     paths = {n for n in names.decode("utf-8", "replace").split("\0") if n}
