@@ -481,6 +481,116 @@ class GraphQL(Base):
         self.assertEqual(got[0], "deny")
 
 
+class Merges(Base):
+    """The merge ask lives here, not in a settings rule (Hayden, 2026-12-02): a gh api call that
+    merges or queues a merge asks, and a read that names merge passes."""
+
+    MUTATIONS = ("mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId }",
+                 "enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId }",
+                 "enqueuePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId }",
+                 "mergeBranch(input: {repositoryId: \"x\", base: \"main\", head: \"f\"}) { "
+                 "clientMutationId }")
+
+    def asks(self, command, cwd=None):
+        got = self.judge(command, cwd)
+        self.assertEqual(got and got[0], "ask", (command, got))
+        return got[1]
+
+    def test_rest_merges_ask_in_every_method_spelling(self):
+        self.write("proj/b.json", '{"merge_method": "merge"}\n')
+        for command in ("gh api -X PUT repos/o/r/pulls/5/merge",
+                        "gh api -XPUT repos/o/r/pulls/5/merge",
+                        "gh api -X=PUT repos/o/r/pulls/5/merge",
+                        "gh api --method PUT repos/o/r/pulls/5/merge",
+                        "gh api --method=put repos/o/r/pulls/5/merge",
+                        "gh api --method PATCH repos/o/r/pulls/5/merge",
+                        "gh api -X GET -X PUT repos/o/r/pulls/5/merge",  # the last one wins
+                        "gh api repos/o/r/pulls/5/merge -f merge_method=squash",
+                        "gh api repos/o/r/pulls/5/merge -F merge_method=squash",
+                        "gh api repos/o/r/pulls/5/merge --field merge_method=squash",
+                        "gh api repos/o/r/pulls/5/merge --raw-field merge_method=squash",
+                        "gh api repos/o/r/pulls/5/merge --input b.json",
+                        "gh api -X $M repos/o/r/pulls/5/merge",
+                        "gh api -H 'X-HTTP-Method-Override: PUT' repos/o/r/pulls/5/merge",
+                        "cd sub && gh api -X PUT repos/o/r/pulls/5/merge",
+                        "bash -c 'gh api -X PUT repos/o/r/pulls/5/merge'"):
+            with self.subTest(command=command):
+                self.asks(command)
+
+    def test_rest_merges_ask_in_every_path_spelling(self):
+        for path in ("repos/o/r/pulls/5/merge", "/repos/o/r/pulls/5/merge",
+                     "https://api.github.com/repos/o/r/pulls/5/merge",
+                     "https://ghe.example/api/v3/repos/o/r/pulls/5/merge",
+                     "api/v3/repos/o/r/pulls/5/merge",
+                     "repos/{owner}/{repo}/pulls/5/merge", "repos/o/r/pulls/5/merge?x=1",
+                     "repos/o/r/pulls/5/merge/", "repos/o/r/pulls/5/merge#x",
+                     "repos/o/r/pulls/5/%6Derge", "REPOS/o/r/PULLS/5/MERGE",
+                     "repos//o/r/pulls/5/merge", "repos/o/r/pulls/5/x/../merge",
+                     "repos/o/r/merges", "repos/o/r/merge-upstream", "merges", "$EP"):
+            with self.subTest(path=path):
+                self.asks(f"gh api -X PUT '{path}'" if "$" not in path
+                          else f"gh api -X PUT {path}")
+        self.assertIn("merge", self.asks("gh api -X PUT repos/o/r/pulls/5/merge"))
+
+    def test_an_unreadable_endpoint_with_fields_asks(self):
+        for command in ("gh api $EP -f base=main -f head=f",
+                        "gh api \"$EP\" --input b.json", "gh api ${EP} -X POST"):
+            with self.subTest(command=command):
+                self.write("proj/b.json", '{"base": "main"}\n')
+                self.asks(command)
+
+    def test_graphql_merge_mutations_ask_in_every_spelling(self):
+        esc = "\\" + "u006d"  # a JSON escape for m, built here so no tool rewrites it
+        for n, m in enumerate(self.MUTATIONS):
+            doc = f"mutation {{ {m} }}"
+            self.write(f"proj/q{n}.graphql", doc + "\n")
+            self.write(f"proj/i{n}.json", json.dumps({"query": doc}) + "\n")
+            self.write(f"proj/e{n}.json",
+                       json.dumps({"query": doc}).replace('"mutation', '"' + esc + "utation")
+                       + "\n")
+            for command in (f"gh api graphql -f query='{doc}'",
+                            f"gh api graphql -F query=@q{n}.graphql",
+                            f"gh api graphql --input i{n}.json",
+                            f"gh api graphql --input e{n}.json",
+                            f"gh api graphql/ -f query='{doc}'",
+                            f"gh api 'graphql?x=1' -f query='{doc}'",
+                            f"gh api https://api.github.com/graphql/ --input e{n}.json",
+                            f"gh api api/graphql -f query='{doc}'"):
+                with self.subTest(command=command):
+                    reason = self.asks(command)
+                    self.assertIn("merge", reason)
+
+    def test_reads_that_name_merge_pass(self):
+        with open(os.path.join(REPO, "skills", "lanes", "SKILL.md")) as f:
+            read = next(line.strip() for line in f if line.strip().startswith("gh api graphql "))
+        read = (read.replace("<owner>", "merge-o").replace("<repo>", "merge-x")
+                .replace("<n>", "5").replace("<sha>", "0123abcd" * 5))
+        for command in (read,
+                        "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { "
+                        "mergeQueue { entries(first: 5) { nodes { position } } } } }'",
+                        "gh api graphql -f query='{ x { mergeStateStatus mergedAt } }' "
+                        "--jq .data",
+                        "gh api repos/o/r/pulls/5/merge",
+                        "gh api -X GET repos/o/r/pulls/5/merge",
+                        "gh api -X GET repos/o/r/pulls/5/merge -f x=1",
+                        "gh api repos/o/r/issues/5/timeline --paginate --jq "
+                        "'.[] | select(.event == \"removed_from_merge_queue\")'",
+                        "gh api repos/o/r/pulls/5 --jq .merged_at",
+                        "gh api repos/merge/merge-tools/issues -f title=t -f body=b",
+                        "gh api repos/o/r/issues/5/comments -f body='merge it'"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.judge(command))
+
+    def test_an_unreadable_merge_file_denies(self):
+        for command in ("gh api graphql --input missing.json",
+                        "gh api graphql -F query=@missing.graphql",
+                        "gh api repos/o/r/pulls/5/merge --input missing.json",
+                        "gh api graphql --input /etc/hostname",
+                        "gh api -X PUT repos/o/r/pulls/5/merge --bogus"):
+            with self.subTest(command=command):
+                self.denied(command)
+
+
 class PinnedToGh(unittest.TestCase):
     """Each flag the installed gh's help lists for a form sits in VALUE_FLAGS or BOOL_FLAGS, as
     the kind gh gives it and with its short. The tables may list more (a newer gh's flags, which
