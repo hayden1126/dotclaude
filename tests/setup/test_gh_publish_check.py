@@ -604,8 +604,17 @@ class Merges(Base):
         self.asks("gh api -X POST '{branch}' -f query='mutation { x }'")
         # The owner and repo slots hold a placeholder in every ordinary call: no ask on a read,
         # and a read whose URL only names a mutation is no GraphQL call (review round 4).
-        self.assertIsNone(self.judge(
-            "gh api 'repos/{owner}/{repo}/contents/docs/mutation.md?ref={branch}'"))
+        # Review round 5: GraphQL is told from the path's shape, never a substring of the URL.
+        for read in ("repos/{owner}/{repo}/contents/docs/mutation.md?ref={branch}",
+                     "repos/{owner}/{repo}/contents/graphql/mutation.md?ref={branch}",
+                     "repos/{owner}/{repo}/contents/mutation.md?ref=graphql-{branch}"):
+            with self.subTest(read=read):
+                self.assertIsNone(self.judge(f"gh api '{read}'"))
+        # A fill gh makes later in the last segment, or before a `..`, may be graphql.
+        m = "mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}"
+        for endpoint in ("{branch}", "api/{branch}", "{branch}/..", "x/:branch"):
+            with self.subTest(endpoint=endpoint):
+                self.assertIn("merge", self.asks(f"gh api '{endpoint}?query={m}'"))
         self.assertIsNone(self.judge("gh api 'repos/{owner}/{repo}/pulls/5/merge'"))
         self.assertIsNone(self.judge("gh api -X POST 'repos/{owner}/{repo}/issues' -f title=t"))
 

@@ -36,8 +36,9 @@ substitutions and literal `bash -c` scripts, read with hooks/bash_words.py), thr
 3. Writes that need Hayden's click. The merge ask lives here, not in a settings rule, which
    matched any call whose text said "merge" and so prompted on reads (Hayden, 2026-12-02);
    `Bash(gh pr merge*)` stays in settings.json. A deny wins over an ask.
-   - GraphQL (an endpoint whose last path segment starts with `graphql`, or one that can't be
-     read): ASKS when a field value, the --input, a read file or the endpoint's own decoded text
+   - GraphQL (an endpoint built by an expansion, or a path whose last segment starts with
+     `graphql` or holds a fill gh makes later, or with such a fill before a `..`; told from the
+     path's shape, never a substring of the URL): ASKS when a field value, the --input, a read file or the endpoint's own decoded text
      (a query may ride in `graphql?query=`; not scanned when an expansion builds the endpoint,
      since a GET mutation breaks the GraphQL-over-HTTP spec) holds the token `mutation`, or
      when one can't be read. GraphQL writes only through a mutation, so every merge mutation
@@ -535,6 +536,19 @@ def endpoint_paths(endpoint):
     return [segs[2:] if segs[:2] == ["api", "v3"] else segs for segs in (raw, resolved)]
 
 
+def graphql_path(segs):
+    """Whether a path's segments may reach GraphQL: the last starts with graphql (graphql.json
+    and graphql;x too, since GitHub's routing there is unprobed; review round 1), or holds a fill
+    gh makes later ({branch}, which may become graphql), or such a fill comes before a `..` (it
+    may hold slashes). Judged on the path's shape, never a substring of the URL (review rounds
+    4 and 5: a REST read with mutation or graphql in its path or query string asked)."""
+    last = segs[-1] if segs else ""
+    if last.startswith("graphql") or UNKNOWN_FILL.search(last):
+        return True
+    fills = [i for i, s in enumerate(segs) if UNKNOWN_FILL.search(s)]
+    return bool(fills) and ".." in segs[fills[0]:]
+
+
 def merge_path(segs):
     """Whether a path's segments name a merge: under `repos/<owner>/<repo>/`, a later segment
     starting with `merge` (pulls/N/merge, merges, merge-upstream); on any other shape, any
@@ -808,19 +822,15 @@ def judge_call(v, call, bw):
     api = form == ("api",)
     endpoint = pos[0][1] if api and pos else None
     blind = endpoint is not None and (unreadable(endpoint) or bool(UNKNOWN_FILL.search(endpoint)))
-    paths = endpoint_paths(endpoint) if endpoint is not None and not blind else []
-    # A last segment that only starts with graphql (graphql.json, graphql;x) counts too: whether
-    # GitHub routes one there is unprobed, so fail closed (review round 1).
-    graphql = blind or any(segs[-1:] and segs[-1].startswith("graphql") for segs in paths)
+    shown_path = endpoint is not None and not unreadable(endpoint)  # braces and all
+    paths = endpoint_paths(endpoint) if shown_path else []
+    graphql = (endpoint is not None and not shown_path) or any(graphql_path(s) for s in paths)
     query = []  # (text, readable) of each field and input, for the graphql check
-    # A query may ride in the URL (graphql?query=...), braces and all. Only an endpoint that
-    # names graphql is scanned, so a REST read made blind by {branch} whose path says mutation
-    # stays quiet (review round 4). An endpoint built by an expansion isn't scanned: with a
-    # method other than GET it asks below, and a GET mutation breaks the GraphQL-over-HTTP spec
-    # (unprobed against GitHub), so a GET read stays quiet.
-    url_text = unquote_plus(endpoint) if graphql and not unreadable(endpoint) else ""
-    if "graphql" in url_text.casefold():
-        query.append((url_text, True))
+    # A query may ride in the URL (graphql?query=...), braces and all. An endpoint built by an
+    # expansion isn't scanned: with a method other than GET it asks below, and a GET mutation
+    # breaks the GraphQL-over-HTTP spec (unprobed against GitHub), so a GET read stays quiet.
+    if graphql and shown_path:
+        query.append((unquote_plus(endpoint), True))
     for name, value, _ in opts:
         if value is None or name == "--repo":  # where it goes, never what it says
             continue
