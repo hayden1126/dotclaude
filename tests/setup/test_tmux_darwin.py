@@ -26,6 +26,7 @@ import unittest
 from unittest import mock
 
 import test_claude_saved as saved_tests
+from _host import host_bash, host_timeout
 import test_tmux_claude_status as status_tests
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -109,27 +110,6 @@ exec /usr/bin/stat %s "$3"
 """ % ("-f %m" if sys.platform == "darwin" else "-c %Y")
 
 GATE = "needs bash 5 or newer: brew install bash"
-
-
-def host_bash():
-    """The host's bash 5 or newer, the first on the real PATH: the scripts refuse an older one,
-    and a real Mac's /bin/bash is 3.2 (Homebrew's sits in /opt/homebrew/bin)."""
-    for d in os.environ.get("PATH", "").split(os.pathsep):
-        path = os.path.join(d, "bash")
-        if d and os.access(path, os.X_OK):
-            p = subprocess.run([path, "-c", 'echo "${BASH_VERSINFO[0]}"'], capture_output=True,
-                               text=True, timeout=10)
-            if p.stdout.strip().isdigit() and int(p.stdout) >= 5:
-                return path
-    return None
-
-
-def host_timeout():
-    """The host's timeout, else Homebrew's gtimeout (macOS), on the real PATH: /usr/bin:/bin has
-    none on a Mac, and the scripts' bounded calls run only through one."""
-    return shutil.which("timeout") or shutil.which("gtimeout")
-
-
 HOST_BASH, HOST_TIMEOUT = host_bash(), host_timeout()
 
 

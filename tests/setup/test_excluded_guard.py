@@ -20,10 +20,13 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 from unittest import mock
+
+import _host
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HOOK = os.path.join(REPO, "hooks", "excluded-guard.sh")
@@ -34,6 +37,19 @@ EXCLUDED = ["git push", "git push origin *", "gh pr *", "lane ls", "lane ls *", 
 HEADS = ("git", "gh", "lane", "claude", "codex")
 MARKER = "#!/bin/sh\necho marker\n"
 GIT_HELP = os.path.join(REPO, "tests", "setup", "data", "git-help")
+
+
+def _deep_json_error():
+    """What json raises on "[" * 100000: RecursionError up to Python 3.14, a JSONDecodeError
+    from 3.15, whose decoder no longer recurses. Either takes the unread-file path."""
+    try:
+        json.loads("[" * 100000)
+    except Exception as e:  # noqa: BLE001 - the type is the answer
+        return type(e).__name__
+    return None
+
+
+DEEP = _deep_json_error()
 
 
 def load_guard():
@@ -75,6 +91,12 @@ class Guard(unittest.TestCase):
         self.git("worktree", "add", "-q", "-b", "lane", self.lane, cwd=self.proj)
         self.bin = self.make_bin("bin")
         self.wbin = self.make_bin("wbin", protect=False)
+        # A Mac's /usr/bin/python3 (3.9) can't load lanelib (tomllib), and the shim runs
+        # python3 from PATH: fire() puts this protected dir, holding a link to the test's own
+        # interpreter, first. Linux's /usr/bin/python3 loads it, so there PATH stays as given.
+        self.pybin = _host.python_dir(self.tmp) if _host.SYSTEM_PYTHON_OLD else None
+        if self.pybin:
+            self.deny_write.append(self.pybin)
         self.write_settings()
         self.env = {"HOME": self.home, "PATH": f"{self.bin}:/usr/bin:/bin",
                     "CLAUDE_PROJECT_DIR": self.proj, "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
@@ -105,6 +127,10 @@ class Guard(unittest.TestCase):
         self.write(os.path.join(self.home, ".claude", "settings.json"),
                    json.dumps({"sandbox": sandbox, "permissions": {"deny": deny}}))
 
+    def pybin_rules(self):
+        """The deny rule that keeps self.pybin protected, for a test writing its own rules."""
+        return [f"Edit(/{self.pybin}/**)"] if self.pybin else []
+
     def git(self, *args, cwd):
         env = {"PATH": "/usr/bin:/bin", "HOME": self.home, "GIT_CONFIG_NOSYSTEM": "1",
                "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
@@ -126,11 +152,27 @@ class Guard(unittest.TestCase):
             self.deny_write.append(d)
         return d
 
+    def host_env(self, env):
+        """(bash, env) to run a hook shim under: env as given on Linux. On a Mac its python3
+        comes from self.pybin, put first, and /bin goes last when missing: the cases strip PATH
+        to Linux's /usr/bin, which holds the core tools there (usrmerge), where a Mac keeps
+        them in /bin only. Last, so no head resolves through it."""
+        env = dict(env)
+        path = env.get("PATH", "")
+        bash = _host.bash_on(path)
+        if self.pybin:
+            path = f"{self.pybin}:{path}"
+        if _host.DARWIN and "/bin" not in path.split(":"):
+            path += ":/bin"
+        env["PATH"] = path
+        return bash, env
+
     def fire(self, command, cwd=None, raw=None, hook=HOOK, env=None):
         event = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash",
                  "cwd": cwd or self.proj, "tool_input": {"command": command}}
-        p = subprocess.run(["bash", hook], input=raw if raw is not None else json.dumps(event),
-                           capture_output=True, text=True, env=env or self.env, timeout=20,
+        bash, env = self.host_env(env or self.env)
+        p = subprocess.run([bash, hook], input=raw if raw is not None else json.dumps(event),
+                           capture_output=True, text=True, env=env, timeout=20,
                            cwd=cwd or self.proj)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.last_stdout = p.stdout
@@ -2086,6 +2128,8 @@ class GitOptionTables(unittest.TestCase):
                 self.assertEqual(guard.GIT_OPTIONS[sub],
                                  ({**long, **self.HIDDEN.get(sub, {})}, short))
 
+    @unittest.skipIf(_host.DARWIN, "the captures are of the PC's git (data/git-help/VERSION); "
+                     "a Mac's git differs, and an option the tables lack is refused")
     def test_the_captures_are_of_the_installed_git(self):
         # A git upgrade fails this until the captures are retaken (`git <sub> -h`, exit 129)
         # and the tables updated.
@@ -2361,7 +2405,7 @@ class Rule2Path(Guard):
             with self.subTest(rules=rules):
                 self.write(os.path.join(self.home, ".claude", "settings.json"), json.dumps(
                     {"sandbox": {"excludedCommands": EXCLUDED},
-                     "permissions": {"deny": rules}}))
+                     "permissions": {"deny": rules + self.pybin_rules()}}))
                 if ok:
                     self.allowed("git push")
                 else:
@@ -2553,13 +2597,13 @@ class Matching(Guard):
         self.denied("gh issue list", "rule2")
 
     def test_a_settings_file_too_deep_for_json_makes_the_call_a_candidate(self):
-        # "[" * 100000: RecursionError in json, not ValueError. It takes the unread-settings
-        # path a "{not json" file takes, not the match-error fallback.
+        # "[" * 100000: too deep for json (DEEP), not a plain syntax error. It takes the
+        # unread-settings path a "{not json" file takes, not the match-error fallback.
         self.env["PATH"] = f"{self.wbin}:/usr/bin"
         self.write(os.path.join(self.proj, ".claude", "settings.json"), "[" * 100000)
         self.denied("gh issue list", "rule2")
         self.assertIn("unread settings", self.log())
-        self.assertIn("RecursionError", self.log())
+        self.assertIn(DEEP, self.log())
         self.assertNotIn("match error", self.log())
 
     def test_an_empty_settings_file_is_no_settings(self):
@@ -2870,7 +2914,7 @@ class RulesNaming(Guard):
         lane = self.mkdir("home", "lanes", "chart-fix")
         rule = "Edit(~/lanes/chart-fix/**)"
         self.write(os.path.join(self.home, ".claude", "settings.machine.json"),
-                   "[" * 100000)   # RecursionError in json, not ValueError
+                   "[" * 100000)   # DEEP: too deep for json
         user = self.write(os.path.join(self.home, ".claude", "settings.json"),
                           json.dumps({"permissions": {"deny": [rule]}}))
         self.assertEqual(guard.rules_naming(lane, self.env), [(user, rule)])
@@ -2878,11 +2922,11 @@ class RulesNaming(Guard):
     def test_a_machine_file_too_deep_for_json_gets_the_rules_by_hand(self):
         guard = load_guard()
         machine = self.write(os.path.join(self.home, ".claude", "settings.machine.json"),
-                             "[" * 100000)   # RecursionError in json, not ValueError
+                             "[" * 100000)   # DEEP: too deep for json
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             guard.print_paste(machine, ["Edit(~/lanes/x/**)"])
-        self.assertIn("not read (RecursionError); add these", out.getvalue())
+        self.assertIn(f"not read ({DEEP}); add these", out.getvalue())
         self.assertIn('"Edit(~/lanes/x/**)",', out.getvalue())
 
 
@@ -2894,8 +2938,8 @@ class Session(Guard):
         project = project or self.proj
         event = {"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup",
                  "cwd": project, **payload}
-        env = dict(self.env, CLAUDE_PROJECT_DIR=project)
-        p = subprocess.run(["bash", hook], input=raw if raw is not None else json.dumps(event),
+        bash, env = self.host_env(dict(self.env, CLAUDE_PROJECT_DIR=project))
+        p = subprocess.run([bash, hook], input=raw if raw is not None else json.dumps(event),
                            capture_output=True, text=True, env=env, timeout=20, cwd=project)
         self.assertEqual(p.returncode, 0, p.stderr)
         return json.loads(p.stdout) if p.stdout.strip() else None
@@ -3036,10 +3080,10 @@ class Session(Guard):
         guard = load_guard()
         d = self.mkdir("state", "dotclaude")
         self.write(os.path.join(d, "excluded-check.json"),
-                   "[" * 100000)   # RecursionError in json, not ValueError
+                   "[" * 100000)   # DEEP: too deep for json
         with mock.patch.dict(os.environ, XDG_STATE_HOME=os.path.join(self.tmp, "state")):
             self.assertEqual(guard.unseen({"machine:x": ["a"]}), {"machine:x": ["a"]})
-        self.assertIn("state not read (RecursionError", self.log())
+        self.assertIn(f"state not read ({DEEP}", self.log())
         with open(os.path.join(d, "excluded-check.json")) as f:
             self.assertIn("machine:x", json.load(f))
 
@@ -3059,8 +3103,9 @@ class Session(Guard):
         self.env["PATH"] = f"{self.wbin}:/usr/bin"
         event = json.dumps({"session_id": "s1", "hook_event_name": "SessionStart",
                             "cwd": self.proj})
-        procs = [subprocess.Popen(["bash", SESSION_HOOK], stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, text=True, env=self.env, cwd=self.proj)
+        bash, env = self.host_env(self.env)
+        procs = [subprocess.Popen([bash, SESSION_HOOK], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True, env=env, cwd=self.proj)
                  for _ in range(4)]
         outs = [p.communicate(event, timeout=30)[0] for p in procs]
         self.assertEqual(sum(bool(o.strip()) for o in outs), 1, outs)
@@ -3092,8 +3137,9 @@ class Session(Guard):
         self.git("config", "core.hooksPath", ".githooks", cwd=self.proj)
         del self.env["CLAUDE_PROJECT_DIR"]
         event = {"session_id": "s1", "hook_event_name": "SessionStart", "cwd": self.proj}
-        p = subprocess.run(["bash", SESSION_HOOK], input=json.dumps(event), capture_output=True,
-                           text=True, env=self.env, timeout=20, cwd=self.tmp)
+        bash, env = self.host_env(self.env)
+        p = subprocess.run([bash, SESSION_HOOK], input=json.dumps(event), capture_output=True,
+                           text=True, env=env, timeout=20, cwd=self.tmp)
         self.assertIn(os.path.join(self.proj, ".githooks"), json.loads(p.stdout)["systemMessage"])
 
     def test_it_fails_open(self):
@@ -3111,6 +3157,32 @@ class Session(Guard):
 
 
 class FailsClosed(Guard):
+    def test_a_path_without_cat_still_judges_the_event(self):
+        # The shim reads the event with a builtin: a PATH holding no cat (a Mac's /usr/bin;
+        # here a writable dir plus one holding only python3 and readlink) still gets it read.
+        tools = self.protect(self.mkdir("tools"))
+        for name in ("python3", "readlink"):
+            target = sys.executable if name == "python3" else shutil.which(name)
+            os.symlink(target, os.path.join(tools, name))
+        self.assertIsNone(shutil.which("cat", path=f"{self.wbin}:{tools}"))
+        event = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                 "cwd": self.proj, "tool_input": {"command": "git push"}}
+        p = subprocess.run([_host.bash_on(os.environ.get("PATH", "")), HOOK],
+                           input=json.dumps(event), capture_output=True, text=True, timeout=20,
+                           env=dict(self.env, PATH=f"{self.wbin}:{tools}"), cwd=self.proj)
+        out = json.loads(p.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("(rule2)", out["permissionDecisionReason"])
+
+    def test_an_empty_event_is_refused(self):
+        # A PreToolUse(Bash) event is never empty, so one that reads empty names no command
+        # the shim could let through.
+        for raw in ("", "   \n", " \t\n" * 20000):  # the last within the hook's timeout
+            with self.subTest(raw=raw[:8]):
+                out = self.fire(None, raw=raw)
+                self.assertEqual(out["permissionDecision"], "deny")
+                self.assertIn("got no hook event", out["permissionDecisionReason"])
+
     def test_an_unparsable_payload_falls_back_to_the_head_word(self):
         for command, deny in (("git push", True), ("  FOO=1 gh pr view", True),
                               ("\\n\\tlane ls", True), ("codex;ls", True), ("ls", False),
