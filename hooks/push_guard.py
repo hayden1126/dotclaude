@@ -34,9 +34,11 @@ too. Removed lines are skipped: they were added in the range (scanned there) or 
 published.
 
 From the main checkout or such a lane, every other `git push` (another branch, a flag, a
-second command, a `cd`, `git -C`, a push inside a shell's -c, stdin or eval text, a --exec,
-git-push), and any check that fails or can't run (git failing to say where the push runs, or a
-lanes config or lane record that exists but can't be read, included), gets "ask": the
+second command, a `cd`, `git -C`), any call with the sandbox off whose text holds the words git
+and push (a push in a one-liner, a pipe into a shell or git-push publishes only from such a
+call: inside the sandbox it has no GitHub login, so it gets no output there), and any check
+that fails or can't run (git failing to say where the push runs, or a lanes config or lane
+record that exists but can't be read, included), gets "ask": the
 standing OK becomes a permission prompt, never a silent run. A passing push gets no output, so
 settings' `Bash(git push origin *)` allow runs it and its asks (`*main*`, `*HEAD*`, `*+*`, a
 leading flag) still win. A repo not opted in, a lane without the machine prefix, or a cwd
@@ -53,9 +55,9 @@ command whose text has the word git followed later by the word push asks.
 Accepted limits (accidents, not an adversary, are the target): the range's lower bound is
 origin's remote-tracking refs, which sandboxed git can write, so a planted refs/remotes/origin/x
 could hide commits from the scan; config from the Bash command's own env (GIT_CONFIG_PARAMETERS,
-GIT_CONFIG_COUNT) never reaches the hook; a push run from a script file, or nested in a
-spelling nested_push doesn't know, isn't seen (it runs sandboxed, with no GitHub credential:
-only the bare form runs outside); a UTF-16 file is matched for ASCII entries only; the state dir is <passwd home>/.local/state/dotclaude, so a lane CLI
+GIT_CONFIG_COUNT) never reaches the hook; a sandbox-off call that runs a script file holding
+a push isn't seen; the sandbox-off rule assumes the sandbox is on (it is on both machines),
+since with it off every call holds the login; a UTF-16 file is matched for ASCII entries only; the state dir is <passwd home>/.local/state/dotclaude, so a lane CLI
 run with $XDG_STATE_HOME set writes a config this guard never reads (opt-in reads as off);
 gh's host and token come from the hook's environment. tests/setup/test_push_guard.py holds
 the cases.
@@ -83,9 +85,6 @@ MACHINE_LANE = re.compile(r"(?:mac|pc)-[A-Za-z0-9._-]+")
 PUSH_OK = re.compile(r"^push-ok[ \t]*=[ \t]*true[ \t]*$", re.MULTILINE)
 BASE_LINE = re.compile(r'^base[ \t]*=[ \t]*"([^"\\\n]+)"[ \t]*$', re.MULTILINE)
 PUSH_WORDS = re.compile(r"(?<![\w.-])git(?:(?![\w-]).*(?<![\w-])|-)push(?![\w-])", re.DOTALL)
-SHELLS = frozenset(("bash", "sh", "zsh", "dash", "ksh", "mksh", "fish", "busybox", "eval"))
-RUN_FLAG = re.compile(r"-[A-Za-z]*[cexS][A-Za-z]*|--exec|--command")  # the next word is run
-RUN_OPTION = re.compile(r"--(?:exec|command)=.*", re.DOTALL)  # git rebase --exec=<cmd>
 SHA_START = re.compile(r"(?:^|\n)\x01([0-9a-f]{40}|[0-9a-f]{64})\n")
 GIT_WAIT = 5
 GH_WAIT = 6
@@ -303,9 +302,6 @@ def the_push(command):
     except Exception as e:  # noqa: BLE001 (a lexer refusal or a bug: either way, can't read it)
         raise Ask(f"the command can't be read ({type(e).__name__})") from None
     if not pushes:
-        if nested_push(pieces):
-            raise Ask("a push runs inside another command's text (a shell's -c or stdin, "
-                      "eval, --exec) or as git-push, where it can't be checked")
         return None
     argv = pushes[0]
     if len(pushes) > 1 or len(pieces) != 1 or pieces[0][1] or pieces[0][0] != argv:
@@ -331,31 +327,6 @@ def the_push(command):
     if src.startswith("refs/") or not eg.branch_name_ok(src):
         raise Ask(f"{refspecs[0]!r} isn't a plain branch name")
     return src
-
-
-def nested_push(pieces):
-    """Whether a push hides in a piece's text: git-push named, push text after a shell or a
-    flag that runs its next word, as a --exec= value or a redirect target (a here-string), or
-    anywhere in a command one of whose pieces is a shell reading stdin (`echo ... | sh`).
-    Plain mentions (`grep "git push" f`, `echo git push > f`) stay quiet. Not every spelling:
-    the guard's job is the bare push, the one form that runs outside the sandbox with the
-    GitHub credential; a nested one runs sandboxed and fails without it."""
-    texts = [w for words, targets in pieces for w in words + targets if PUSH_WORDS.search(w)]
-    if not texts:
-        return False
-    for words, targets in pieces:
-        if words and os.path.basename(words[0]) in SHELLS:
-            return True  # a shell in the command reads text the command holds (a pipe)
-        for i, w in enumerate(words):
-            if os.path.basename(w) == "git-push":
-                return True
-            if PUSH_WORDS.search(w) and (RUN_OPTION.fullmatch(w) or any(
-                    os.path.basename(v) in SHELLS or RUN_FLAG.fullmatch(v) for v in words[:i])):
-                return True
-        if any(PUSH_WORDS.search(t) for t in targets) and any(
-                os.path.basename(v) in SHELLS for v in words):
-            return True
-    return False
 
 
 def check_branch(cwd, branch):
@@ -600,7 +571,13 @@ def classify(event):
     except Ask as e:
         branch, refusal = None, e
     if branch is None and refusal is None:
-        return "none", ""
+        # push text the parser doesn't read as a git push (a one-liner, a pipe into a shell,
+        # git-push): only the bare form runs outside the sandbox with the GitHub login, so such
+        # a push can publish only from a sandbox-off call (Hayden's pick, 2026-12-05)
+        if inp.get("dangerouslyDisableSandbox") is not True:
+            return "none", ""
+        refusal = Ask("the command holds push text and runs with the sandbox off, so a push "
+                      "inside it would reach GitHub unchecked")
     try:
         pl = place(cwd)
     except GitFail as e:

@@ -681,28 +681,52 @@ class Failures(Base):
 
 
 class Nested(Base):
-    """A push inside a shell's -c string or through git-push runs without the parser seeing
-    it as a git push: it asks rather than slipping past."""
+    """A push the parser doesn't see as a git push (inside a one-liner, piped or fed to a
+    shell, git-push) can publish only with the sandbox off: the bare form is the one call that
+    runs outside with the GitHub login. So push text asks only on a sandbox-off call (Hayden's
+    pick, 2026-12-05); inside the sandbox it gets no output and fails on the missing login."""
 
-    def test_nested_and_direct_git_push_ask(self):
-        for c in ('bash -c "git push origin feat/pc"', "sh -c 'git push origin main'",
-                  "zsh -c 'cd x && git push origin main'", 'python3 -c "git push"',
-                  "git-push origin main", "/usr/lib/git-core/git-push origin main",
-                  "$(git --exec-path)/git-push origin main",
-                  'eval "git push origin main"', "xargs sh -c 'git push origin main'",
-                  "bash <<< 'git push origin main'", "echo 'git push origin main' | sh",
-                  "printf '%s\\n' 'git push origin main' | bash -s",
-                  "env -S 'git push origin main'",
-                  "git rebase -x 'git push origin main' HEAD~1",
-                  "git rebase --exec 'git push origin main' HEAD~1",
-                  "git rebase --exec='git push origin main' HEAD~1"):
-            self.assertKind("ask", c)
+    HIDDEN = ('bash -c "git push origin feat/pc"', "sh -c 'git push origin main'",
+              "zsh -c 'cd x && git push origin main'", "git-push origin main",
+              "/usr/lib/git-core/git-push origin main", "$(git --exec-path)/git-push origin main",
+              'eval "git push origin main"', "bash <<< 'git push origin main'",
+              "echo 'git push origin main' | sh", "bash <<'EOF'\ngit push origin main\nEOF",
+              "cat <<'EOF' | sh\ngit push origin main\nEOF", "env -S 'git push origin main'",
+              "git rebase --exec='git push origin main' HEAD~1")
+    MENTIONS = ("git commit -m push", "git log --grep push", 'grep -n "git push" notes.md',
+                "rg -S 'git push' hooks", "git log -S 'git push' --oneline",
+                "bash -n hooks/push-guard.sh && grep -n 'git push' CLAUDE.md",
+                "echo 'git push' > notes.md")
 
-    def test_text_that_only_mentions_a_push_stays_quiet(self):
-        for c in ("git commit -m push", "git log --grep push",
-                  'grep -n "push" notes.md', "git status && echo pushed",
-                  'grep -n "git push" notes.md', "echo 'git push' > notes.md"):
+    def sandbox_off(self, command, cwd=None):
+        return P.classify({"tool_name": "Bash", "cwd": cwd or self.lanes["pc-feat"],
+                           "tool_input": {"command": command,
+                                          "dangerouslyDisableSandbox": True}})
+
+    def test_inside_the_sandbox_push_text_gets_no_output(self):
+        for c in self.HIDDEN + self.MENTIONS:
             self.assertKind("none", c)
+
+    def test_sandbox_off_push_text_asks(self):
+        for c in self.HIDDEN + self.MENTIONS:
+            self.assertEqual(self.sandbox_off(c)[0], "ask", c)
+            self.assertEqual(self.sandbox_off(c, cwd=self.main)[0], "ask", c)
+
+    def test_sandbox_off_needs_an_opted_in_place_and_push_text(self):
+        self.assertEqual(self.sandbox_off("ls -la")[0], "none")
+        self.assertEqual(self.sandbox_off('bash -c "git push origin x"',
+                                          cwd=self.lanes["feat-x"])[0], "none")
+        self.opt_in(False)
+        self.assertEqual(self.sandbox_off('bash -c "git push origin x"')[0], "none")
+
+    def test_sandbox_off_plain_push_is_judged_as_usual(self):
+        self.assertEqual(self.sandbox_off("git push origin feat/pc")[0], "pass")
+        self.assertEqual(self.sandbox_off("git push origin main")[0], "ask")
+
+    def test_a_parsed_push_that_isnt_plain_asks_in_the_sandbox_too(self):
+        for c in ("git push -u origin feat/pc", "cd . && git push origin feat/pc",
+                  "eval git push origin feat/pc"):
+            self.assertKind("ask", c)
 
 
 class Paths(unittest.TestCase):
