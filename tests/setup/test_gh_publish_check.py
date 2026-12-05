@@ -361,6 +361,13 @@ class Attach(Base):
             with self.subTest(command=command):
                 self.assertIsNone(self.judge(command))
 
+    def test_the_alt_text_is_checked_as_posted_text(self):
+        self.active()
+        reason = self.denied(f"gh pr comment 3 --attach 'shot.png#{WORD}'")
+        self.assertIn("`--attach` alt text", reason)
+        self.assertIn("`--attach` alt text", self.denied('gh pr comment 3 --attach "shot.png#$X"'))
+        self.assertIsNone(self.judge("gh pr comment 3 --attach 'shot.png#fine'"))
+
     def test_every_attach_is_checked(self):
         reason = self.denied(f"gh pr comment 3 --attach shot.png --attach {self.secret}#x")
         self.assertIn("lies under the sandbox read deny", reason)
@@ -582,10 +589,10 @@ class Shim(unittest.TestCase):
         self.assertIn("could not run", out["hookSpecificOutput"]["permissionDecisionReason"])
 
     def test_an_empty_event_is_refused(self):
-        for raw in ("", "   \n"):
-            with self.subTest(raw=raw):
+        for raw in ("", "   \n", " \t\n" * 20000):  # the last within the hook's timeout
+            with self.subTest(raw=raw[:8]):
                 p = subprocess.run(["bash", SHIM], input=raw, capture_output=True, text=True,
-                                   timeout=30)
+                                   timeout=4)
                 out = json.loads(p.stdout)["hookSpecificOutput"]
                 self.assertEqual(out["permissionDecision"], "deny")
                 self.assertIn("got no hook event", out["permissionDecisionReason"])

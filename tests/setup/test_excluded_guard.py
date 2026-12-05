@@ -3177,8 +3177,8 @@ class FailsClosed(Guard):
     def test_an_empty_event_is_refused(self):
         # A PreToolUse(Bash) event is never empty, so one that reads empty names no command
         # the shim could let through.
-        for raw in ("", "   \n"):
-            with self.subTest(raw=raw):
+        for raw in ("", "   \n", " \t\n" * 20000):  # the last within the hook's timeout
+            with self.subTest(raw=raw[:8]):
                 out = self.fire(None, raw=raw)
                 self.assertEqual(out["permissionDecision"], "deny")
                 self.assertIn("got no hook event", out["permissionDecisionReason"])

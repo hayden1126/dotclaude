@@ -940,7 +940,7 @@ need nothing extra.
   denied. A deny names the field, the list's line in the index and the entry's line, never the word or the list's path. On `gh api graphql` it asks
   when the query holds a `mutation` or can't be read. A flag its tables (gh 2.106.0's help) don't
   list is refused, since gh's next flag may name a file it uploads; `--attach`'s `<file>#<alt>`
-  is read as the file before the `#`, and a value with two `#` is refused. The practices gate yields to it on a call
+  is read as the file before the `#` (so a file whose name holds a `#` can't be attached), its alt text is scanned like a body, and a value with two `#` is refused. The practices gate yields to it on a call
   both would deny, so its once-only review message isn't lost. Fails closed: a missing, failing
   or slow shim blocks every call the prefilter passes.
 - **SessionStart: `excluded-check.sh`** (in this repo). The same guard's view of the session's

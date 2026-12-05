@@ -697,6 +697,9 @@ def judge_call(v, call, bw):
             if got:
                 check_text(v, *got)
                 query.append(got[1:])
+            alt = value.partition("#")[2] if name == "--attach" else ""
+            if alt:  # gh posts it as the image's alt text
+                check_text(v, "`--attach` alt text", alt, not unreadable(alt))
             continue
         label = f"`{name}`"
         if api and name in ("--field", "--raw-field"):
