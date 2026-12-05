@@ -651,6 +651,16 @@
         ]
       },
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "i=$(cat); printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*([^[:alnum:]_.\"\\\\-]|\\\\.))?gh([^[:alnum:]_-]|$)' || exit 0; t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 14 bash \"$HOME/.claude/hooks/handoff-gate.sh\" || { echo \"handoff-gate missing, failed or timed out: this gh call is blocked\" >&2; exit 2; }",
+            "timeout": 15
+          }
+        ]
+      },
+      {
         "hooks": [
           {
             "type": "command",
