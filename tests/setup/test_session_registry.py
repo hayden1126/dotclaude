@@ -79,23 +79,12 @@ VERSIONED = os.path.join("versions", "2.1.302")   # a claude exec'd by its versi
 LAUNCH = ["--model", "sonnet", "--effort=low", "--permission-mode", "plan", "Read STATUS.md"]
 
 
-def _sees_its_parent():
-    """Whether lanelib can read a process above this one: the launch-flag cases need the hook
-    to find its claude. Claude Code's macOS sandbox hides every process a command didn't start
-    from libproc, so there the ancestry stops at the reader itself."""
-    sys.path.insert(0, os.path.join(REPO, "skills", "lanes", "scripts"))
-    try:
-        import lanelib
-        return len(list(lanelib.ancestry(os.getpid()))) > 1
-    except Exception:  # noqa: BLE001 - any failure is "can't see it"
-        return False
-    finally:
-        sys.path.pop(0)
-
-
-SEES_CLAUDE = unittest.skipUnless(_sees_its_parent(), "this sandbox hides other processes from "
-                                  "libproc (macOS), so the hook can't find its claude; runs "
-                                  "outside it")
+# The launch-flag cases find their stub claude the Linux way: a shebang script's comm is its file
+# name there. On macOS it is the interpreter's, and libproc returns no argv for a fresh /bin/bash
+# process, so a stub can't stand in for claude; a real one is read (a registry entry on the Mac
+# carries its effort). They run on Linux.
+SEES_CLAUDE = unittest.skipIf(sys.platform == "darwin", "macOS names a shebang script's process "
+                              "for its interpreter, so a stub can't stand in for claude")
 
 
 class Registry(unittest.TestCase):
