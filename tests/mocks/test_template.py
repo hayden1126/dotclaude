@@ -739,6 +739,9 @@ class Template(unittest.TestCase):
         self.assertTrue(self.shown(tab, pop), "keyboard focus opens it")
         tab.evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
         self.assertFalse(self.shown(tab, pop), "Escape shuts it while focus stays")
+        self.assertEqual(tab.evaluate('document.querySelectorAll(".m-info.m-shut").length'), 1, "only the one shown")
+        tab.evaluate(f'document.querySelector("{box(2)} .m-info").focus()')
+        self.assertTrue(self.shown(tab, f"{box(2)} .m-pop"), "another mark still opens on focus")
         tab.evaluate(f'document.querySelector("{info}").blur()')
         tab.evaluate(f'document.querySelector("{info}").focus()')
         self.assertTrue(self.shown(tab, pop), "coming back opens it again")
@@ -782,7 +785,7 @@ class Template(unittest.TestCase):
         plain = f'[...document.querySelectorAll("{question(1)}")].find((b) => b.textContent === "Plain text")'
         tip = tab.evaluate(f'{plain}.dataset.tip')
         self.assertTrue(tip)
-        self.assertIn("attr(data-tip)", self.mouse_rule(tab, ".m-box .m-seg button[data-tip]:hover::after"))
+        self.assertIn("attr(data-tip)", self.mouse_rule(tab, ".m-box .m-seg button[data-tip]:not(.m-shut):hover::after"))
         self.hover(tab, f"{question(1)}:nth-child(2)")
         self.assertEqual(tab.evaluate(f'getComputedStyle({plain}, "::after").content'), "none",
                          "a touch screen's sticky hover shows no overlay")
@@ -938,6 +941,29 @@ class Template(unittest.TestCase):
         self.assertEqual(self.outlined(tab, 2), ["Drop it"])
         self.assertEqual(self.outlined(tab, 1), [])
         self.assertIn("1 of 1 lines match", tab_text(tab, "#sets"))
+
+    def test_escape_shuts_an_option_s_tip_that_focus_shows(self):
+        tab = self.open()
+        pill = f"{question(1)}:nth-child(1)"
+        tab.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9})
+        tab.evaluate(f'document.querySelector("{pill}").focus()')
+        after = f'getComputedStyle(document.querySelector("{pill}"), "::after").content'
+        self.assertIn("grey rounded label", tab.evaluate(after))
+        tab.evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
+        self.assertEqual(tab.evaluate(after), "none")
+
+    def test_a_first_line_that_names_a_gone_question_is_listed(self):
+        tab = self.open()
+        self.paste(tab, f"1. A gone question: x\n2. {STATUS_QUESTION}: Plain text", "Ann")
+        self.assertIn("1 of 2 lines match", tab_text(tab, "#sets"))
+        self.assertIn("1. A gone question: x", tab_text(tab, "#sets li"))
+
+    def test_sets_stay_in_the_tab_when_storage_cannot_write(self):
+        tab = self.open([(SCREENS_LINE, SCREENS_LINE + FULL_STORAGE)])
+        self.paste(tab, self.theirs(), "Ann")
+        self.paste(tab, self.theirs(last="Leave it out"), "Bob")
+        self.assertEqual(tab_text(tab, "#c-view .m-seg"), "MineAnnBob")
+        self.assertEqual(self.errors(tab), [])
 
     def test_a_title_that_starts_with_a_number_is_still_the_title(self):
         tab = self.open([("<title>Orders page mock</title>", "<title>2. Checkout</title>")])
