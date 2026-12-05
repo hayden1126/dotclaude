@@ -1006,6 +1006,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `Bash(gh api *merge*)` into the gh hook. Order now: gh-merge-ask, bash-overwrite #206,
     two-machine #204, practices #205, next-adopt #207, mocks-sidebar, demo-av; mac-tests
     PR 2 after the PC lanes.
+    Lane handoff-gate opened (main:18, 2026-12-05, Hayden's pick): ready and merge refuse
+    on a failing handoff in lane repos; ready and non-draft create refuse in every other repo,
+    one with no status file too (Hayden: every repo should have one, it is a norm); a
+    per-repo setting may name the file; forks to others' repos are its own fork. Order: after
+    mocks-sidebar, before demo-av.
   - **2026-12-03 ~05:05Z, the lead passed at 483k.** Merged and installed from main since
     the last pass: #197, #201, #198, #199, #202, #172 (practices, kept open; its research-gate
     PR #205 is draft and parked), #203 (merge-admin, closed). Live: bash-overwrite and
