@@ -573,6 +573,35 @@ class Merges(Base):
             with self.subTest(command=command):
                 self.assertIn("merge", self.asks(command))
 
+    def test_a_flag_before_the_command_word_is_refused(self):
+        # Review round 2: cobra hands a flag before `api` on to the api command (gh 2.89.0,
+        # probed 2026-12-05: `gh -X POST api rate_limit` reached the auth step, and `gh -Z api
+        # rate_limit` read api as -Z's value), which this parser can't place.
+        for command in ("gh -XPUT api repos/o/r/pulls/5/merge",
+                        "gh -X PUT api repos/o/r/pulls/5/merge",
+                        "gh -fquery='mutation { mergePullRequest { x } }' api graphql",
+                        "gh --method PUT api repos/o/r/pulls/5/merge",
+                        "gh -b x pr comment 5", "gh -R o/r -X PUT api repos/o/r/pulls/5/merge"):
+            with self.subTest(command=command):
+                self.assertIn("before", self.denied(command))
+        for command in ("gh -R o/r api repos/o/r/pulls/5", "gh --repo=o/r pr view 5",
+                        "gh --version", "gh -R o/r issue comment 5 --body x"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.judge(command))
+
+    def test_placeholders_and_braces_gh_or_bash_fill_ask(self):
+        # Review round 2: gh fills {branch} (which may hold slashes), {owner} and {repo} after
+        # this check reads the path, and a brace sequence like {m..m} reads as a literal word.
+        for endpoint in ("repos/{owner}/{repo}/pulls/5/{branch}", "repos/{branch}/merge",
+                         "repos/:owner/:repo/pulls/5/:branch", "repos/o/r/pulls/5/{repo}",
+                         "repos/o/r/pulls/5/{m..m}erge", "repos/o/r/pulls/5/{merge,x}"):
+            with self.subTest(endpoint=endpoint):
+                self.asks(f"gh api -X PUT '{endpoint}'")
+        self.asks("gh api -X POST '{branch}' -f query='mutation { x }'")
+        # The owner and repo slots hold a placeholder in every ordinary call: no ask on a read.
+        self.assertIsNone(self.judge("gh api 'repos/{owner}/{repo}/pulls/5/merge'"))
+        self.assertIsNone(self.judge("gh api -X POST 'repos/{owner}/{repo}/issues' -f title=t"))
+
     def test_deeply_nested_input_json_never_raises(self):
         # Review round 1: json_strings recursed outside the try, so a deep --input raised
         # RecursionError out of judge (the shim then denies every gh call).

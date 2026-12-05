@@ -50,7 +50,12 @@ substitutions and literal `bash -c` scripts, read with hooks/bash_words.py), thr
      `GET` reads, and a method built by an expansion or a method-override header is unknown.
      The path is judged with any scheme and host, query and fragment dropped, percent-decoded,
      casefolded, and both as written and with `..` resolved. An endpoint that can't be read
-     ASKS whenever the method isn't GET. A GET (the "is it merged" read of pulls/N/merge, a
+     ASKS whenever the method isn't GET; so does one gh or bash fills in later ({branch} or
+     :branch, which may hold slashes, or any brace but {owner} and {repo}), and an {owner} or
+     {repo} placeholder past the owner and repo slots counts as a merge segment.
+   A flag before gh's command word other than -R/--repo DENIES when a later word is pr, issue or
+   api: cobra hands it on to the command (`gh -X PUT api ...` runs api with -X PUT), and which
+   word it takes can't be told. A GET (the "is it merged" read of pulls/N/merge, a
      timeline read naming merge_queue) passes; REST still has no allow rule, so it meets the
      usual prompt or classifier, never a forced ask.
 
@@ -117,6 +122,11 @@ MUTATION = re.compile(r"\bmutation\b")
 # A mutation field that merges or queues a merge (mergePullRequest, mergeBranch,
 # enqueuePullRequest, enablePullRequestAutoMerge): it only names the case in the ask's reason.
 MERGE_FIELD = re.compile(r"\w*(?:merge|enqueue)\w*\s*\(", re.IGNORECASE)
+# gh fills {owner}, {repo} and {branch} (and :owner, :repo, :branch) in the endpoint after this
+# check reads it. An owner or repo placeholder outside its own slot, or any other brace (bash
+# may expand {m..m} or {a,b} unquoted), leaves the path unknown; {branch} may hold slashes.
+PLACEHOLDER = re.compile(r"\{(?:owner|repo)\}|:(?:owner|repo)\b")
+UNKNOWN_FILL = re.compile(r"\{(?!(?:owner|repo)\})|:branch\b")
 SCHEME_HOST = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*")
 EXPANSION = re.compile(r"\$[A-Za-z_{(0-9@*#?!$]")
 STDIN_REASON = ("gh can't read a body from stdin here: a redirect or heredoc runs gh inside the "
@@ -527,7 +537,7 @@ def merge_path(segs):
     starting with `merge` (pulls/N/merge, merges, merge-upstream); on any other shape, any
     segment that does (fail closed). Owner and repo are skipped: a repo may be named merge-x."""
     rest = segs[3:] if len(segs) >= 3 and segs[0] == "repos" else segs
-    return any(s.startswith("merge") for s in rest)
+    return any(s.startswith("merge") or PLACEHOLDER.search(s) for s in rest)
 
 
 def api_method(opts):
@@ -557,6 +567,26 @@ def json_strings(value):
             stack.extend(item.values())
         elif isinstance(item, list):
             stack.extend(item)
+
+
+def leading_flag(args):
+    """The first flag before gh's command word, other than -R/--repo, when a later word is pr,
+    issue or api; else None. Cobra hands it on to the command (gh 2.89.0, probed 2026-12-05:
+    `gh -X POST api rate_limit` reached the auth step, and `gh -Z api rate_limit` read api as
+    -Z's value), and form_of can't tell which word such a flag takes (review round 2)."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-R", "--repo"):
+            i += 2
+            continue
+        if a.startswith("--repo=") or (a.startswith("-R") and len(a) > 2):
+            i += 1
+            continue
+        if a.startswith("-") and a != "-":
+            return a if any(w in ("pr", "issue", "api") for w in args[i + 1:]) else None
+        return None
+    return None
 
 
 def form_of(args):
@@ -751,6 +781,12 @@ def judge_call(v, call, bw):
     if any(bw.SUBST in a for a in call.args):
         v.denies.append(SUBST_REASON)
         return
+    lead = leading_flag(call.args)
+    if lead is not None:
+        v.denies.append(f"`{v.safe(lead)}` comes before gh's command word, where this check "
+                        "can't tell which word it takes: put every flag after the command "
+                        "(`gh api -X PUT ...`, not `gh -X PUT api ...`)")
+        return
     form, words = form_of(call.args)
     opts, pos = parse_flags(words, VALUE_FLAGS[form], BOOL_FLAGS[form])
     known = VALUE_FLAGS[form].keys() | BOOL_FLAGS[form].keys()
@@ -762,7 +798,7 @@ def judge_call(v, call, bw):
         return
     api = form == ("api",)
     endpoint = pos[0][1] if api and pos else None
-    blind = endpoint is not None and unreadable(endpoint)
+    blind = endpoint is not None and (unreadable(endpoint) or bool(UNKNOWN_FILL.search(endpoint)))
     paths = endpoint_paths(endpoint) if endpoint is not None and not blind else []
     # A last segment that only starts with graphql (graphql.json, graphql;x) counts too: whether
     # GitHub routes one there is unprobed, so fail closed (review round 1).
@@ -820,7 +856,7 @@ def judge_call(v, call, bw):
 
 
 def publishing(call):
-    return form_of(call.args) is not None
+    return form_of(call.args) is not None or leading_flag(call.args) is not None
 
 
 def deny_reason(problems):

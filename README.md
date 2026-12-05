@@ -948,7 +948,8 @@ need nothing extra.
   REST call it asks when gh's method (the last `-X`, else POST with a field or `--input`, else GET)
   isn't GET and the path, decoded and casefolded, has a segment starting `merge` after
   `repos/<owner>/<repo>/` (anywhere, on another path shape), or when the endpoint can't be read
-  and the method isn't GET. A flag its tables (gh 2.106.0's help) don't
+  (a `{branch}` gh fills in later counts) and the method isn't GET. A flag before gh's command
+  word other than `-R` is refused (`gh -X PUT api ...`: gh hands it on to the command). A flag its tables (gh 2.106.0's help) don't
   list is refused, since gh's next flag may name a file it uploads; `--attach`'s `<file>#<alt>`
   is read as the file before the `#` (so a file whose name holds a `#` can't be attached), its alt text is scanned like a body, and a value with two `#` is refused. The practices gate yields to it on a call
   both would deny, so its once-only review message isn't lost. Fails closed: a missing, failing
