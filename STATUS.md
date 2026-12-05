@@ -1013,7 +1013,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     tests/delegation left on the Mac), so **Hayden picked a split (2026-12-04):** PR 1 = MT1,
     MT2, paste-inbox, setup.sh and claude-mute fixes plus tests/setup, first in order; PR 2
     (tests/lanes, tests/delegation) after the PC lanes. The gh merge-ask lane opens after PR 1.
-    mac-tests replies from `bridge:session_01WdHsGfEYXBUHZLYSQEZX46` (send there, or re-list). compact-check's rerun passed 2026-12-03 (the #199 backlog row).
+    mac-tests replies from `bridge:session_01WdHsGfEYXBUHZLYSQEZX46` (send there, or re-list).
+    PR 1 is draft #208 at 065dff5e (2026-12-05; Mac: tests/setup 2737 OK, delegation's one
+    failure the accept-program gap, two review rounds, Mac install and smoke done). PC lane
+    `mac-tests` (same id, branch fix/mac-tests via `--reuse-branch`, opened 2026-12-05 in
+    main:14) fast-forwards to it for the Linux trial, PC install, ready and merge. After the
+    merge: Mac reinstall from main plus setup-tmux (paste-inbox link), Hayden drops the Mac's
+    interim `--attach` deny, the real `--attach` smoke rides in PR 2. compact-check's rerun passed 2026-12-03 (the #199 backlog row).
     bash-overwrite parked 2026-12-03 with draft #206 pushed (its trial exit 0 at 81043e7; later
     commits only touch overwrite_guard.py's unseen() and its tests): at its turn it merges
     main, reruns the trial on the lead's slot, and asks before its install.
