@@ -313,8 +313,13 @@ class LeadPushes(Base):
         self.commit("STATUS")
         self.assertKind("pass", "git push origin chore/lead", cwd=self.main)
 
-    def test_a_merge_adding_a_file_later_deleted_asks(self):
-        """Only the per-commit read of a merge (--cc) sees a file the merge itself adds."""
+    def test_a_merge_adding_a_file_a_later_merge_drops_asks(self):
+        """Only the per-commit --cc read of the first merge sees a file it adds: the net diff
+        lacks it, and the merge that drops it matches a parent there, so lists nothing."""
+        git("branch", "side", "chore/lead", cwd=self.main)
+        git("switch", "-q", "side", cwd=self.main)
+        self.write("STATUS.md", "Lead branch: `chore/lead`\n\nside notes\n")
+        self.commit("STATUS on side")
         git("switch", "-q", "main", cwd=self.main)
         self.write("code.py", "y = 2\n")
         self.commit("main moves")
@@ -325,8 +330,10 @@ class LeadPushes(Base):
         self.write("evil.txt", "x\n")
         git("add", "evil.txt", cwd=self.main)
         git("commit", "-q", "--no-edit", cwd=self.main)
+        git("merge", "-q", "--no-commit", "side", cwd=self.main)
         git("rm", "-q", "evil.txt", cwd=self.main)
-        git("commit", "-q", "-m", "drop it", cwd=self.main)
+        git("commit", "-q", "--no-edit", cwd=self.main)
+        self.assertEqual(len(git("log", "-1", "--format=%P", cwd=self.main).split()), 2)
         reason = self.assertKind("ask", "git push origin chore/lead", cwd=self.main)
         self.assertIn("evil.txt", reason)
 
@@ -693,10 +700,14 @@ class Nested(Base):
               "echo 'git push origin main' | sh", "bash <<'EOF'\ngit push origin main\nEOF",
               "cat <<'EOF' | sh\ngit push origin main\nEOF", "env -S 'git push origin main'",
               "git rebase --exec='git push origin main' HEAD~1")
-    MENTIONS = ("git commit -m push", "git log --grep push", 'grep -n "git push" notes.md',
-                "rg -S 'git push' hooks", "git log -S 'git push' --oneline",
+    MENTIONS = ('grep -n "git push" notes.md', "rg -S 'git push' hooks",
+                "git log -S 'git push' --oneline",
                 "bash -n hooks/push-guard.sh && grep -n 'git push' CLAUDE.md",
                 "echo 'git push' > notes.md")
+    PROSE = ("git commit -m push", "git log --grep push",
+             "gh pr create --title t --body \"$(cat <<'EOF'\nRuns git status first.\n"
+             "Then we push the branch.\nEOF\n)\"",
+             "git status && echo pushed")
 
     def sandbox_off(self, command, cwd=None):
         return P.classify({"tool_name": "Bash", "cwd": cwd or self.lanes["pc-feat"],
@@ -711,6 +722,15 @@ class Nested(Base):
         for c in self.HIDDEN + self.MENTIONS:
             self.assertEqual(self.sandbox_off(c)[0], "ask", c)
             self.assertEqual(self.sandbox_off(c, cwd=self.main)[0], "ask", c)
+
+    def test_sandbox_off_prose_naming_git_and_push_apart_gets_no_output(self):
+        """Push text is the push command's shape (git, options, push), so a PR body that says
+        git in one sentence and push in another stays quiet."""
+        for c in self.PROSE:
+            self.assertEqual(self.sandbox_off(c)[0], "none", c)
+        for c in ("git -C x push origin main", "bash -c 'git -c a=b --no-pager push'",
+                  "sh -c 'git --git-dir=x push origin main'"):
+            self.assertEqual(self.sandbox_off(c)[0], "ask", c)
 
     def test_sandbox_off_needs_an_opted_in_place_and_push_text(self):
         self.assertEqual(self.sandbox_off("ls -la")[0], "none")

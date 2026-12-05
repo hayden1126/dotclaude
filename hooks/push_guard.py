@@ -34,9 +34,10 @@ too. Removed lines are skipped: they were added in the range (scanned there) or 
 published.
 
 From the main checkout or such a lane, every other `git push` (another branch, a flag, a
-second command, a `cd`, `git -C`), any call with the sandbox off whose text holds the words git
-and push (a push in a one-liner, a pipe into a shell or git-push publishes only from such a
-call: inside the sandbox it has no GitHub login, so it gets no output there), and any check
+second command, a `cd`, `git -C`), any call with the sandbox off whose text holds a push
+command (a push in a one-liner, a pipe into a shell or git-push publishes only from such a
+call: inside the sandbox it has no GitHub login, so it gets no output there; the text must
+have the push command's shape, git and options then push, so prose doesn't), and any check
 that fails or can't run (git failing to say where the push runs, or a lanes config or lane
 record that exists but can't be read, included), gets "ask": the
 standing OK becomes a permission prompt, never a silent run. A passing push gets no output, so
@@ -84,6 +85,11 @@ LEAD_LINE = re.compile(r"^Lead branch: `([^`\n]+)`", re.MULTILINE)  # lane's LEA
 MACHINE_LANE = re.compile(r"(?:mac|pc)-[A-Za-z0-9._-]+")
 PUSH_OK = re.compile(r"^push-ok[ \t]*=[ \t]*true[ \t]*$", re.MULTILINE)
 BASE_LINE = re.compile(r'^base[ \t]*=[ \t]*"([^"\\\n]+)"[ \t]*$', re.MULTILINE)
+# the push command's shape: git, then only options (an option's value may follow it), then
+# push; or git-push. What a sandbox-off call must hold to ask (prose naming git in one sentence
+# and push in another doesn't)
+PUSH_SHAPE = re.compile(r"(?<![\w.-])git(?:\s+-[^\s]*(?:\s+[^\s-][^\s]*)?)*\s+push(?![\w-])"
+                        r"|(?<![\w.-])git-push(?![\w-])")
 PUSH_WORDS = re.compile(r"(?<![\w.-])git(?:(?![\w-]).*(?<![\w-])|-)push(?![\w-])", re.DOTALL)
 SHA_START = re.compile(r"(?:^|\n)\x01([0-9a-f]{40}|[0-9a-f]{64})\n")
 GIT_WAIT = 5
@@ -574,7 +580,7 @@ def classify(event):
         # push text the parser doesn't read as a git push (a one-liner, a pipe into a shell,
         # git-push): only the bare form runs outside the sandbox with the GitHub login, so such
         # a push can publish only from a sandbox-off call (Hayden's pick, 2026-12-05)
-        if inp.get("dangerouslyDisableSandbox") is not True:
+        if inp.get("dangerouslyDisableSandbox") is not True or not PUSH_SHAPE.search(command):
             return "none", ""
         refusal = Ask("the command holds push text and runs with the sandbox off, so a push "
                       "inside it would reach GitHub unchecked")
