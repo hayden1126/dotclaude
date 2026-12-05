@@ -564,7 +564,7 @@ function addDetail(head, title, text, i) {
       mark.setAttribute("aria-expanded", String(open));
       mark.classList.toggle("m-shut", !open);
     });
-    reopenOnLeave(mark);
+    reopenOnVisit(mark);
     title.after(mark, pop);
     return;
   }
@@ -592,18 +592,19 @@ function addDetail(head, title, text, i) {
 }
 
 // A tip opened by a tap stays until another opens, a tap lands elsewhere, or Escape. Escape also shuts
-// the tip that hover or focus shows, until the pointer or focus leaves it.
+// the tip that hover or focus shows, until the next visit to it.
 const SHOWN_BY_HOVER_OR_FOCUS = ".m-info:hover, .m-info:focus-visible, .m-seg button[data-tip]:hover, .m-seg button[data-tip]:focus-visible";
 function closeTips(e) {
   for (const mark of document.querySelectorAll('.m-info[aria-expanded="true"]')) mark.setAttribute("aria-expanded", "false");
   if (e?.key === "Escape") for (const el of document.querySelectorAll(SHOWN_BY_HOVER_OR_FOCUS)) el.classList.add("m-shut");
 }
 
-// What Escape shut shows again once the pointer or focus leaves it.
-function reopenOnLeave(el) {
+// What Escape shut shows again on the next visit: the pointer coming in or focus arriving. Leaving never
+// reopens it, since hover or focus may still hold it (a touch screen's :hover outlives its pointerleave).
+function reopenOnVisit(el) {
   const reopen = () => el.classList.remove("m-shut");
-  el.addEventListener("pointerleave", reopen);
-  el.addEventListener("blur", reopen);
+  el.addEventListener("pointerenter", reopen);
+  el.addEventListener("focus", reopen);
 }
 
 function buildPanel() {
@@ -650,7 +651,7 @@ function buildPanel() {
         if (!tip) continue;
         b.dataset.tip = tip;
         b.setAttribute("aria-description", tip);
-        reopenOnLeave(b);
+        reopenOnVisit(b);
       }
       box.append(seg);
       if (q.options.some((o) => shellTip(q, o))) {
@@ -773,7 +774,8 @@ function storedSets() {
 function changeSets(change) {
   const sets = storedSets();
   change(sets);
-  if (COMPARE_KEY) {
+  // After a failed write, storage may hold another tab's later sets, which this tab's list lacks.
+  if (COMPARE_KEY && setsStored) {
     try {
       if (sets.length) localStorage.setItem(COMPARE_KEY, JSON.stringify(sets));
       else localStorage.removeItem(COMPARE_KEY);

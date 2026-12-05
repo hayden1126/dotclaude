@@ -8,6 +8,7 @@ which stands for the same viewer coming back. Browser cases skip with the reason
 printed to stderr when no chrome-headless-shell is found.
 """
 import importlib.util
+import json
 import pathlib
 import sys
 import tempfile
@@ -951,6 +952,35 @@ class Template(unittest.TestCase):
         self.assertIn("grey rounded label", tab.evaluate(after))
         tab.evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
         self.assertEqual(tab.evaluate(after), "none")
+
+    def test_a_shut_tip_stays_shut_until_the_next_visit(self):
+        tab = self.open()
+        pill = f"{question(1)}:nth-child(1)"
+        after = f'getComputedStyle(document.querySelector("{pill}"), "::after").content'
+        at = tab.evaluate(f'(() => {{ const r = document.querySelector("{pill}").getBoundingClientRect();'
+                          ' return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()')
+        self.mouse(tab, "mousePressed", at["x"], at["y"], 1)
+        self.mouse(tab, "mouseReleased", at["x"], at["y"], 0)
+        tab.call("Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": "Escape", "code": "Escape",
+                                            "windowsVirtualKeyCode": 27})
+        self.hover(tab, "#caption")
+        tab.evaluate(FRAMES_JS)
+        self.assertEqual(tab.evaluate(after), "none", "leaving with focus still on it keeps it shut")
+        tab.evaluate(f'document.querySelector("{pill}").blur()')
+        tab.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9})
+        tab.evaluate(f'document.querySelector("{pill}").focus()')
+        self.assertIn("grey rounded label", tab.evaluate(after), "a new visit opens it")
+
+    def test_a_tab_that_failed_a_write_never_wipes_another_tab_s_sets(self):
+        tab = self.open()
+        tab.evaluate("window.__setItem = Storage.prototype.setItem;"
+                     ' Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };')
+        self.paste(tab, self.theirs(), "Ann")
+        bob = [{"name": "Bob", "text": self.theirs(last="Leave it out")}]
+        tab.evaluate(f"Storage.prototype.setItem = window.__setItem;"
+                     f" localStorage.setItem({'mocks:compare:orders-page-mock'!r}, {json.dumps(json.dumps(bob))})")
+        tab.evaluate('document.querySelector(\'#sets .m-drop[aria-label="Remove Ann"]\').click()')
+        self.assertIn("Bob", tab.evaluate("localStorage.getItem('mocks:compare:orders-page-mock')") or "")
 
     def test_a_first_line_that_names_a_gone_question_is_listed(self):
         tab = self.open()
