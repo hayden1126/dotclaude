@@ -36,9 +36,10 @@ substitutions and literal `bash -c` scripts, read with hooks/bash_words.py), thr
 3. Writes that need Hayden's click. The merge ask lives here, not in a settings rule, which
    matched any call whose text said "merge" and so prompted on reads (Hayden, 2026-12-02);
    `Bash(gh pr merge*)` stays in settings.json. A deny wins over an ask.
-   - GraphQL (an endpoint whose last path segment is `graphql`, or one that can't be read):
-     ASKS when a field value, the --input or a read file holds the token `mutation`, or when
-     one can't be read. GraphQL writes only through a mutation, so every merge mutation
+   - GraphQL (an endpoint whose last path segment starts with `graphql`, or one that can't be
+     read): ASKS when a field value, the --input, a read file or the endpoint's own decoded text
+     (a query may ride in `graphql?query=`) holds the token `mutation`, or when one can't be
+     read. GraphQL writes only through a mutation, so every merge mutation
      (mergePullRequest, mergeBranch, enqueuePullRequest, enablePullRequestAutoMerge) asks; the
      reason names the merge when the text calls one. An --input that parses as JSON is also
      read decoded, since an escape such as \\u006d can spell the token.
@@ -84,7 +85,7 @@ import re
 import stat
 import sys
 import time
-from urllib.parse import unquote
+from urllib.parse import unquote, unquote_plus
 
 try:
     import tomllib
@@ -543,16 +544,19 @@ def api_method(opts):
 
 
 def json_strings(value):
-    """Every string in a decoded JSON value, keys included."""
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for k, v in value.items():
-            yield k
-            yield from json_strings(v)
-    elif isinstance(value, list):
-        for v in value:
-            yield from json_strings(v)
+    """Every string in a decoded JSON value, keys included. A stack, not recursion: Python
+    3.12's decoder takes nesting deeper than the interpreter's recursion limit (review round 1:
+    a RecursionError here escaped judge, and the shim then denied every gh call)."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
 
 
 def form_of(args):
@@ -760,8 +764,12 @@ def judge_call(v, call, bw):
     endpoint = pos[0][1] if api and pos else None
     blind = endpoint is not None and unreadable(endpoint)
     paths = endpoint_paths(endpoint) if endpoint is not None and not blind else []
-    graphql = blind or any(segs[-1:] == ["graphql"] for segs in paths)
+    # A last segment that only starts with graphql (graphql.json, graphql;x) counts too: whether
+    # GitHub routes one there is unprobed, so fail closed (review round 1).
+    graphql = blind or any(segs[-1:] and segs[-1].startswith("graphql") for segs in paths)
     query = []  # (text, readable) of each field and input, for the graphql check
+    if graphql and not blind:  # a query may ride in the URL (graphql?query=...)
+        query.append((unquote_plus(endpoint), True))
     for name, value, _ in opts:
         if value is None or name == "--repo":  # where it goes, never what it says
             continue

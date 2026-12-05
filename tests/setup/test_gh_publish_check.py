@@ -560,6 +560,27 @@ class Merges(Base):
                     reason = self.asks(command)
                     self.assertIn("merge", reason)
 
+    def test_graphql_in_the_url_or_a_suffixed_endpoint_asks(self):
+        # Review round 1: a query in the endpoint's own query string, and an endpoint such as
+        # graphql.json, got no ask. Whether GitHub accepts either is unprobed; fail closed.
+        m = self.MUTATIONS[0]
+        for command in (f"gh api -X POST 'graphql?query=mutation{{{m}}}'",
+                        "gh api -X POST 'graphql?query=%6Dutation%7BmergePullRequest(input:"
+                        "%7B%7D)%7Bx%7D%7D'",
+                        f"gh api -X POST 'graphql?query=mutation+{{{m}}}'",
+                        f"gh api graphql.json -f query='mutation {{ {m} }}'",
+                        f"gh api 'graphql;x' -f query='mutation {{ {m} }}'"):
+            with self.subTest(command=command):
+                self.assertIn("merge", self.asks(command))
+
+    def test_deeply_nested_input_json_never_raises(self):
+        # Review round 1: json_strings recursed outside the try, so a deep --input raised
+        # RecursionError out of judge (the shim then denies every gh call).
+        for n in (1000, 5000, 50000):
+            with self.subTest(depth=n):
+                self.write("proj/d.json", "[" * n + "]" * n)
+                self.assertIsNone(self.judge("gh api graphql --input d.json"))
+
     def test_reads_that_name_merge_pass(self):
         with open(os.path.join(REPO, "skills", "lanes", "SKILL.md")) as f:
             read = next(line.strip() for line in f if line.strip().startswith("gh api graphql "))
