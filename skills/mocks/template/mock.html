@@ -755,55 +755,51 @@ function parseChoices(text) {
   return { answers, unmatched, total, matched };
 }
 
-// The stored sets as [{ name, text }], or this tab's own when storage is missing, throws or once failed
-// a write (a full quota), since what it holds then lacks this tab's sets.
-let setsStored = true;
+// The sets kept in storage, as [{ name, text }]. Throws when storage does or holds something else.
 function storedSets() {
-  const own = shellSets.map(({ name, text }) => ({ name, text }));
-  if (!COMPARE_KEY || !setsStored) return own;
-  try {
-    const saved = JSON.parse(localStorage.getItem(COMPARE_KEY) ?? "[]");
-    return Array.isArray(saved) ? saved.filter((s) => typeof s?.name === "string" && typeof s.text === "string") : [];
-  } catch {
-    return own;
-  }
+  const saved = JSON.parse(localStorage.getItem(COMPARE_KEY) ?? "[]");
+  if (!Array.isArray(saved)) throw new TypeError("not a list of sets");
+  return saved.filter((s) => typeof s?.name === "string" && typeof s.text === "string");
 }
 
-// Applies `change` to the stored sets and writes them back, re-read first so a second tab keeps the sets
-// it added, then matches every set against this version's questions.
-function changeSets(change) {
-  const sets = storedSets();
-  change(sets);
-  // After a failed write, storage may hold another tab's later sets, which this tab's list lacks.
-  if (COMPARE_KEY && setsStored) {
-    try {
-      if (sets.length) localStorage.setItem(COMPARE_KEY, JSON.stringify(sets));
-      else localStorage.removeItem(COMPARE_KEY);
-    } catch {
-      setsStored = false;
-    }
-  }
-  shellSets.splice(0, Infinity, ...sets.map((s) => ({ name: s.name, text: s.text, ...parseChoices(s.text) })));
-  if (!shellSets.some((s) => s.name === shellView)) shellView = null;
-  if (!shellSets.some((s) => s.name === shellCompare)) shellCompare = shellView ?? shellSets.at(-1)?.name ?? null;
+// Applies one add or remove to the stored sets, re-read first so a second tab keeps the sets it added,
+// as savePick does for picks. A write that fails (a full quota) loses only this change; the tab's own
+// list, which the panel shows, already has it.
+function storeChange(change) {
+  if (!COMPARE_KEY) return;
+  try {
+    const sets = storedSets();
+    change(sets);
+    if (sets.length) localStorage.setItem(COMPARE_KEY, JSON.stringify(sets));
+    else localStorage.removeItem(COMPARE_KEY);
+  } catch {}
+}
+
+function loadSets() {
+  if (!COMPARE_KEY) return;
+  try {
+    for (const { name, text } of storedSets()) shellSets.push({ name, text, ...parseChoices(text) });
+  } catch {}
+  shellCompare = shellSets.at(-1)?.name ?? null;
 }
 
 function pasteChoices() {
   const area = document.getElementById("paste"), name = document.getElementById("paste-name");
-  const note = document.getElementById("paste-note");
-  if (!parseChoices(area.value).total) {
+  const note = document.getElementById("paste-note"), text = area.value;
+  const parsed = parseChoices(text);
+  if (!parsed.total) {
     note.textContent = "That text has no numbered choice lines.";
     return;
   }
-  // A name no other set has, nor "Mine".
-  let added;
-  changeSets((sets) => {
-    const taken = new Set(["Mine", ...sets.map((s) => s.name)]);
-    const base = name.value.trim() || `Pasted ${sets.length + 1}`;
-    added = base;
-    for (let n = 2; taken.has(added); n++) added = `${base} ${n}`;
-    sets.push({ name: added, text: area.value });
-  });
+  // A name no set has, here or stored by another tab, nor "Mine".
+  let stored = [];
+  if (COMPARE_KEY) try { stored = storedSets(); } catch {}
+  const taken = new Set(["Mine", ...shellSets.map((s) => s.name), ...stored.map((s) => s.name)]);
+  const base = name.value.trim() || `Pasted ${shellSets.length + 1}`;
+  let added = base;
+  for (let n = 2; taken.has(added); n++) added = `${base} ${n}`;
+  shellSets.push({ name: added, text, ...parsed });
+  storeChange((sets) => sets.push({ name: added, text }));
   area.value = name.value = note.textContent = "";
   shellView = shellCompare = added;
   drawSets();
@@ -811,10 +807,13 @@ function pasteChoices() {
 }
 
 function removeSet(set) {
-  changeSets((sets) => {
+  shellSets.splice(shellSets.indexOf(set), 1);
+  storeChange((sets) => {
     const at = sets.findIndex((s) => s.name === set.name);
     if (at >= 0) sets.splice(at, 1);
   });
+  if (shellView === set.name) shellView = null;
+  if (shellCompare === set.name) shellCompare = shellView ?? shellSets.at(-1)?.name ?? null;
   drawSets();
   update();
 }
@@ -1056,7 +1055,7 @@ document.addEventListener("pointerup", panEnd);
 
 buildControls();
 buildPanel();
-changeSets(() => {});
+loadSets();
 drawSets();
 update();
 addEventListener("resize", refit);

@@ -982,6 +982,21 @@ class Template(unittest.TestCase):
         tab.evaluate('document.querySelector(\'#sets .m-drop[aria-label="Remove Ann"]\').click()')
         self.assertIn("Bob", tab.evaluate("localStorage.getItem('mocks:compare:orders-page-mock')") or "")
 
+    def test_after_a_failed_write_later_changes_still_store(self):
+        tab = self.open()
+        key = "mocks:compare:orders-page-mock"
+        self.paste(tab, self.theirs(), "Ann")
+        tab.evaluate("window.__setItem = Storage.prototype.setItem;"
+                     ' Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };')
+        self.paste(tab, self.theirs(last="Leave it out"), "Bob")
+        tab.evaluate("Storage.prototype.setItem = window.__setItem")
+        self.assertEqual(tab_text(tab, "#c-view .m-seg"), "MineAnnBob", "the tab keeps what it couldn't store")
+        tab.evaluate('document.querySelector(\'#sets .m-drop[aria-label="Remove Bob"]\').click()')
+        tab.evaluate('document.querySelector(\'#sets .m-drop[aria-label="Remove Ann"]\').click()')
+        self.assertIsNone(tab.evaluate(f"localStorage.getItem({key!r})"), "the removal sticks")
+        self.paste(tab, self.theirs(), "Carol")
+        self.assertIn("Carol", tab.evaluate(f"localStorage.getItem({key!r})"), "a later paste stores")
+
     def test_a_first_line_that_names_a_gone_question_is_listed(self):
         tab = self.open()
         self.paste(tab, f"1. A gone question: x\n2. {STATUS_QUESTION}: Plain text", "Ann")
