@@ -296,6 +296,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
+  - **A sandboxed git rebase, merge or switch over protected paths** (reported 2026-12-05 from
+    the Mac by another repo's lane, session dad93d91; not checked here): when the target
+    changes `.claude/skills`, `.claude/hooks` or `.claude/settings.json`, a sandboxed rebase
+    fails with "could not detach HEAD" after writing the target's other files over the lane's
+    commits (79 modified, 3 deleted, 11 new; recovery took two of Hayden's OKs), and a switch
+    succeeds leaving the protected files stale. Fix: a PreToolUse check that refuses such a
+    sandboxed git call before it starts, naming the files. Lane `git-protected` is briefed and
+    opens at the next free slot (cap 4 of 4 on 2026-12-05); order after handoff-gate.
   - **`lane next adopt` switches the lane inside the sandbox** (reported 2026-12-04 ~06:41Z by
     another repo's lane relguard, session a018b668; not reproduced here). `next` runs sandboxed by
     design, so adopt's switch to the .lane-next branch could not rewrite the files the sandbox
