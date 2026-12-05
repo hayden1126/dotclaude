@@ -37,8 +37,7 @@ substitutions and literal `bash -c` scripts, read with hooks/bash_words.py), thr
    matched any call whose text said "merge" and so prompted on reads (Hayden, 2026-12-02);
    `Bash(gh pr merge*)` stays in settings.json. A deny wins over an ask.
    - GraphQL (an endpoint built by an expansion, or a path whose last segment starts with
-     `graphql` or holds a fill gh makes later, or with such a fill before a `..`; told from the
-     path's shape, never a substring of the URL): ASKS when a field value, the --input, a read file or the endpoint's own decoded text
+     `graphql`; told from the path's shape, never a substring of the URL): ASKS when a field value, the --input, a read file or the endpoint's own decoded text
      (a query may ride in `graphql?query=`; not scanned when an expansion builds the endpoint,
      since a GET mutation breaks the GraphQL-over-HTTP spec) holds the token `mutation`, or
      when one can't be read. GraphQL writes only through a mutation, so every merge mutation
@@ -537,16 +536,12 @@ def endpoint_paths(endpoint):
 
 
 def graphql_path(segs):
-    """Whether a path's segments may reach GraphQL: the last starts with graphql (graphql.json
-    and graphql;x too, since GitHub's routing there is unprobed; review round 1), or holds a fill
-    gh makes later ({branch}, which may become graphql), or such a fill comes before a `..` (it
-    may hold slashes). Judged on the path's shape, never a substring of the URL (review rounds
-    4 and 5: a REST read with mutation or graphql in its path or query string asked)."""
-    last = segs[-1] if segs else ""
-    if last.startswith("graphql") or UNKNOWN_FILL.search(last):
-        return True
-    fills = [i for i, s in enumerate(segs) if UNKNOWN_FILL.search(s)]
-    return bool(fills) and ".." in segs[fills[0]:]
+    """Whether a path's last segment starts with graphql (graphql.json and graphql;x too, since
+    GitHub's routing there is unprobed; review round 1). Told from the path's shape, never a
+    substring of the URL. A fill gh makes later ({branch}) isn't counted: with a method other
+    than GET a blind endpoint asks anyway, and a GET mutation needs both a crafted branch name
+    and GitHub breaking the GraphQL-over-HTTP spec (review rounds 4 to 6; accepted limit)."""
+    return bool(segs) and segs[-1].startswith("graphql")
 
 
 def merge_path(segs):

@@ -610,11 +610,15 @@ class Merges(Base):
                      "repos/{owner}/{repo}/contents/mutation.md?ref=graphql-{branch}"):
             with self.subTest(read=read):
                 self.assertIsNone(self.judge(f"gh api '{read}'"))
-        # A fill gh makes later in the last segment, or before a `..`, may be graphql.
+        # Accepted limit (review rounds 4 to 6): a GET whose {branch} fill gh may turn into
+        # graphql gets no ask. It needs a crafted branch name and GitHub running a GET mutation,
+        # which the GraphQL-over-HTTP spec forbids; any other method asks as a blind endpoint.
         m = "mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}"
-        for endpoint in ("{branch}", "api/{branch}", "{branch}/..", "x/:branch"):
+        for endpoint in ("{branch}", "https://{branch}", "repos/acme/mutation-testing/branches/"
+                         "{branch}"):
             with self.subTest(endpoint=endpoint):
-                self.assertIn("merge", self.asks(f"gh api '{endpoint}?query={m}'"))
+                self.assertIsNone(self.judge(f"gh api '{endpoint}?query={m}'"))
+                self.asks(f"gh api -X POST '{endpoint}?query={m}'")
         self.assertIsNone(self.judge("gh api 'repos/{owner}/{repo}/pulls/5/merge'"))
         self.assertIsNone(self.judge("gh api -X POST 'repos/{owner}/{repo}/issues' -f title=t"))
 
