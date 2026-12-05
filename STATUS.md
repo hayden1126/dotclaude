@@ -1009,7 +1009,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     re-list before each send) and told its merge turn: merge main 63b697b, push fix/mac-tests
     on Hayden's approval (not on GitHub yet), send END; then a PC lane takes the branch with
     `--reuse-branch` for the Linux trial, install and merge. Hayden kept mac-tests first
-    (2026-12-04) over letting the PC lanes go ahead. compact-check's rerun passed 2026-12-03 (the #199 backlog row).
+    (2026-12-04) over letting the PC lanes go ahead. It wasn't ready (tests/lanes and
+    tests/delegation left on the Mac), so **Hayden picked a split (2026-12-04):** PR 1 = MT1,
+    MT2, paste-inbox, setup.sh and claude-mute fixes plus tests/setup, first in order; PR 2
+    (tests/lanes, tests/delegation) after the PC lanes. The gh merge-ask lane opens after PR 1.
+    mac-tests' lead address is the bridge `session_01WdHsGfEYXBUHZLYSQEZX46` reply route. compact-check's rerun passed 2026-12-03 (the #199 backlog row).
     bash-overwrite parked 2026-12-03 with draft #206 pushed (its trial exit 0 at 81043e7; later
     commits only touch overwrite_guard.py's unseen() and its tests): at its turn it merges
     main, reruns the trial on the lead's slot, and asks before its install.
