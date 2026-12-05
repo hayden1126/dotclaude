@@ -996,6 +996,16 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-05: #208 (mac-tests PR 1) merged as 2553a1e**, chain done: DA15 pre-check clean,
+    `lane sync-main 208`, reinstalled from main (install hold released, settings diff only
+    dropped the lane's paths), CLAUDE.md link checked, PC lane mac-tests closed. Mac told to
+    pull, `./setup.sh` and `./setup-tmux.sh`, then Hayden drops the interim `--attach` deny;
+    PR 2 (tests/lanes) waits the lead's call, after the PC lanes. two-machine told to merge
+    main now (test_install_state.py); bash-overwrite and practices merge it at their turns.
+    Lane gh-merge-ask opened (main:17), next in order: the merge ask moves from
+    `Bash(gh api *merge*)` into the gh hook. Order now: gh-merge-ask, bash-overwrite #206,
+    two-machine #204, practices #205, next-adopt #207, mocks-sidebar, demo-av; mac-tests
+    PR 2 after the PC lanes.
   - **2026-12-03 ~05:05Z, the lead passed at 483k.** Merged and installed from main since
     the last pass: #197, #201, #198, #199, #202, #172 (practices, kept open; its research-gate
     PR #205 is draft and parked), #203 (merge-admin, closed). Live: bash-overwrite and
