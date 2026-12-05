@@ -1004,7 +1004,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     bash-overwrite (#206, parked), two-machine, practices' research gate #205, next-adopt
     (opened 2026-12-04 on Hayden's pick: `lane next adopt`'s sandboxed switch, the backlog row;
     draft #207 at 7b39014, parked; trial accepted 2026-12-04 with the two baseline failures),
-    demo-av; stop-check reopens
+    demo-av, then mocks-sidebar (opened 2026-12-05: seven mocks shell and pattern features
+    Hayden asked for while reviewing a mock in another repo; brief in its record);
+    stop-check reopens
     2026-12-06. mac-tests: reached over Remote Control 2026-12-04 (row `mac-tests · You are lane ...`,
     re-list before each send) and told its merge turn: merge main 63b697b, push fix/mac-tests
     on Hayden's approval (not on GitHub yet), send END; then a PC lane takes the branch with
