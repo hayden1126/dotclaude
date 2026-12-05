@@ -687,6 +687,16 @@ class Template(unittest.TestCase):
         return tab.evaluate(f'(() => {{ const e = document.querySelector({selector!r});'
                             ' return !!e && getComputedStyle(e).display !== "none"; })()')
 
+    def mouse_rule(self, tab, selector: str) -> str:
+        """The declarations a (hover: hover) block gives `selector`: what a mouse sees and a touch screen
+        never does. Headless Chromium reports no hover, and CDP can't emulate the feature (measured
+        2026-12-05), so these rules are read from the sheet."""
+        return tab.evaluate(f"""(() => {{
+          for (const r of document.styleSheets[0].cssRules) if (r.conditionText === "(hover: hover)")
+            for (const c of r.cssRules) if (c.selectorText === {selector!r}) return c.style.cssText;
+          return "";
+        }})()""")
+
     def hover(self, tab, selector: str):
         at = tab.evaluate(f'(() => {{ const r = document.querySelector({selector!r}).getBoundingClientRect();'
                           ' return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()')
@@ -700,10 +710,11 @@ class Template(unittest.TestCase):
         self.assertEqual(tab.evaluate(f'document.querySelector("{pop}").textContent'),
                          "Pills stand out in a long list; plain text keeps the row quiet.")
         self.assertFalse(self.shown(tab, pop))
+        self.assertIn("display: block", self.mouse_rule(tab, ".m-info:hover:not(.m-shut) + .m-pop"))
         self.hover(tab, info)
-        self.assertTrue(self.shown(tab, pop), "hover opens it")
-        self.hover(tab, "#caption")
-        self.assertFalse(self.shown(tab, pop))
+        self.assertFalse(self.shown(tab, pop), "a touch screen's hover shows nothing")
+        self.assertEqual(tab.evaluate(f'document.querySelector("{info}").getAttribute("aria-describedby")'),
+                         tab.evaluate(f'document.querySelector("{pop}").id'), "a screen reader reads the detail")
         tab.evaluate(f'document.querySelector("{info}").click()')
         self.assertTrue(self.shown(tab, pop), "a tap opens it and it stays")
         self.assertEqual(tab.evaluate(f'document.querySelector("{info}").getAttribute("aria-expanded")'), "true")
@@ -714,7 +725,23 @@ class Template(unittest.TestCase):
         tab.evaluate(f'document.querySelector("{info}").click()')
         tab.evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
         self.assertFalse(self.shown(tab, pop), "Escape closes it")
+        tab.evaluate(f'document.querySelector("{info}").click()')
+        tab.evaluate(f'document.querySelector("{info}").click()')
+        self.assertFalse(self.shown(tab, pop), "a second tap closes it")
         self.assertEqual(self.errors(tab), [])
+
+    def test_escape_shuts_a_tip_that_focus_opened(self):
+        tab = self.open()
+        info, pop = f"{box(1)} .m-info", f"{box(1)} .m-pop"
+        tab.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9})
+        tab.evaluate(f'document.querySelector("{info}").focus()')
+        self.assertTrue(tab.evaluate(f'document.querySelector("{info}").matches(":focus-visible")'))
+        self.assertTrue(self.shown(tab, pop), "keyboard focus opens it")
+        tab.evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
+        self.assertFalse(self.shown(tab, pop), "Escape shuts it while focus stays")
+        tab.evaluate(f'document.querySelector("{info}").blur()')
+        tab.evaluate(f'document.querySelector("{info}").focus()')
+        self.assertTrue(self.shown(tab, pop), "coming back opens it again")
 
     def test_a_config_without_details_gets_tips(self):
         tab = self.open([(DETAILS_LINE, "")])
@@ -755,11 +782,11 @@ class Template(unittest.TestCase):
         plain = f'[...document.querySelectorAll("{question(1)}")].find((b) => b.textContent === "Plain text")'
         tip = tab.evaluate(f'{plain}.dataset.tip')
         self.assertTrue(tip)
+        self.assertIn("attr(data-tip)", self.mouse_rule(tab, ".m-box .m-seg button[data-tip]:hover::after"))
         self.hover(tab, f"{question(1)}:nth-child(2)")
-        self.assertIn(tip, tab.evaluate(f'getComputedStyle({plain}, "::after").content'))
-        self.assertTrue(tab.evaluate("""[...document.styleSheets[0].cssRules].some((r) => r.conditionText === "(hover: hover)"
-          && [...r.cssRules].some((c) => c.selectorText === ".m-ptip" && c.style.display === "none"))"""),
-                        "a mouse never sees the line")
+        self.assertEqual(tab.evaluate(f'getComputedStyle({plain}, "::after").content'), "none",
+                         "a touch screen's sticky hover shows no overlay")
+        self.assertEqual(self.mouse_rule(tab, ".m-ptip"), "display: none;", "a mouse never sees the line")
         self.assertTrue(self.shown(tab, f"{box(1)} .m-ptip"))
         self.assertNotIn(tip, tab.evaluate(f'document.querySelector("{box(1)} .m-ptip").textContent'))
         self.click(tab, question(1), "Plain text")
@@ -791,6 +818,37 @@ class Template(unittest.TestCase):
                                       ' : e.querySelector("h2").textContent)'),
                          ["# First", "1. One", "2. Two", "# Second", "3. Three", "4. Four"])
         self.assertEqual(self.pressed(tab, question(3)), ["a"])
+
+    def test_a_group_heading_starts_a_new_pair(self):
+        entries = """
+  { title: "A", options: ["a", "b"], group: "First" },
+  { title: "B", options: ["a", "b"], group: "Second" },
+  { title: "C", options: ["a", "b"], group: "Second" },"""
+        tab = self.open([questions_edit(entries)])
+        self.assertEqual(self.halves(tab), ["2. B", "3. C"], "A is alone in its group, so it stays full")
+
+    def test_the_template_pairs_within_its_groups(self):
+        tab = self.open()
+        self.assertEqual(self.halves(tab), ["1. How should an order's status read?",
+                                            "2. Is the summary strip worth its height?",
+                                            "4. Which order should the list open with?",
+                                            "5. Should a phone lose the customer's name?",
+                                            "6. Does the side menu need labels on an iPad?",
+                                            "7. What should an empty list say?"])
+
+    def test_answering_low_in_a_long_panel_keeps_its_scroll(self):
+        # Long options keep every box full width, so measuring at half width halves the panel's height.
+        # Chromium keeps the scroll across that measuring layout on its own (probed 2026-12-05); this pins
+        # the behaviour for the shell's own restore and its measure-on-width-change rule.
+        entries = "\n".join(f'  {{ title: "Question {n}", options: {LONG} }},' for n in range(1, 21))
+        for size, scroller in (((1300, 700), 'document.querySelector(".m-panel")'),
+                               ((900, 700), "document.scrollingElement")):
+            with self.subTest(size):
+                tab = self.open([questions_edit(entries)], size=size)
+                top = tab.evaluate(f"(() => {{ const s = {scroller}; s.scrollTop = 1e6; return s.scrollTop; }})()")
+                self.assertGreater(top, 0)
+                self.click(tab, question(20), "The second long option")
+                self.assertEqual(tab.evaluate(f"{scroller}.scrollTop"), top)
 
     def test_shows_on_sits_on_the_title_line(self):
         tab = self.open()
@@ -873,6 +931,35 @@ class Template(unittest.TestCase):
         self.paste(tab, f"x\n1. {title}: Plain text", "Ann")
         self.assertEqual(self.outlined(tab, 1), ["Plain text"])
         self.assertEqual(tab.evaluate('document.querySelectorAll("#sets li").length'), 0)
+
+    def test_the_longest_matching_title_wins(self):
+        tab = self.open([(f'"{STATUS_QUESTION}"', '"Status"'), (f'"{SUMMARY_QUESTION}"', '"Status: summary"')])
+        self.paste(tab, "x\n2. Status: summary: Drop it", "Ann")
+        self.assertEqual(self.outlined(tab, 2), ["Drop it"])
+        self.assertEqual(self.outlined(tab, 1), [])
+        self.assertIn("1 of 1 lines match", tab_text(tab, "#sets"))
+
+    def test_a_title_that_starts_with_a_number_is_still_the_title(self):
+        tab = self.open([("<title>Orders page mock</title>", "<title>2. Checkout</title>")])
+        self.paste(tab, self.theirs().replace("Orders page mock", "2. Checkout"), "Ann")
+        self.assertIn("3 of 3 lines match", tab_text(tab, "#sets"))
+        self.assertEqual(tab.evaluate('document.querySelectorAll("#sets li").length'), 0)
+
+    def test_two_tabs_keep_each_other_s_pasted_sets(self):
+        path = self.write()
+        first, second = self.open_path(path), self.come_back(path)
+        self.paste(first, self.theirs(), "Ann")
+        self.paste(second, self.theirs(last="Leave it out"), "Bob")
+        self.assertEqual(tab_text(self.come_back(path), "#c-view .m-seg"), "MineAnnBob")
+
+    def test_their_outline_keeps_the_focus_ring_and_is_named(self):
+        tab = self.open()
+        self.paste(tab, self.theirs(), "Ann")
+        theirs = f"{question(1)}.m-theirs"
+        tab.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9})
+        tab.evaluate(f'document.querySelector("{theirs}").focus()')
+        self.assertEqual(tab.evaluate(f'getComputedStyle(document.querySelector("{theirs}")).outlineStyle'), "solid")
+        self.assertIn("Ann's pick", tab.evaluate(f'document.querySelector("{theirs}").getAttribute("aria-description")'))
 
     def test_text_copied_from_an_older_mock_pastes(self):
         # The Copy choices format every shell since saved picks has written, pinned here.

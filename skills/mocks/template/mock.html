@@ -69,14 +69,21 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .m-box .m-qt h2 { display: inline; margin: 0; font-size: inherit; }
 .m-info, .m-more { font: inherit; font-size: 12px; line-height: 1; border: 0; background: none; color: var(--muted); padding: 0 2px; cursor: pointer; }
 .m-pop { display: none; position: absolute; left: -4px; right: -4px; top: calc(100% + 4px); z-index: 3; padding: 7px 9px; border-radius: 8px; background: var(--ink); color: var(--card); font-size: 12px; line-height: 1.4; box-shadow: 0 4px 14px rgb(0 0 0 / .25); pointer-events: none; }
-.m-info:hover + .m-pop, .m-info:focus-visible + .m-pop, .m-info[aria-expanded="true"] + .m-pop { display: block; }
+.m-info:focus-visible + .m-pop, .m-info[aria-expanded="true"] + .m-pop { display: block; }
+.m-info.m-shut + .m-pop { display: none; }
 .m-where { float: right; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; margin: 1px 0 2px 6px; }
 .m-where button { font: inherit; font-size: 11px; line-height: 16px; border: 1px solid var(--line); background: none; color: var(--muted); padding: 0 6px; border-radius: 99px; cursor: pointer; }
 .m-where button[aria-pressed="true"] { background: var(--chip); color: var(--ink); font-weight: 600; }
-.m-box .m-seg button[data-tip]:hover::after, .m-box .m-seg button[data-tip]:focus-visible::after { content: attr(data-tip); position: absolute; left: 6px; right: 6px; top: calc(100% + 4px); z-index: 3; padding: 7px 9px; border-radius: 8px; background: var(--ink); color: var(--card); font-size: 12px; font-weight: 500; line-height: 1.4; white-space: normal; text-align: left; box-shadow: 0 4px 14px rgb(0 0 0 / .25); pointer-events: none; }
+.m-box .m-seg button[data-tip]:focus-visible::after { content: attr(data-tip); position: absolute; left: 6px; right: 6px; top: calc(100% + 4px); z-index: 3; padding: 7px 9px; border-radius: 8px; background: var(--ink); color: var(--card); font-size: 12px; font-weight: 500; line-height: 1.4; white-space: normal; text-align: left; box-shadow: 0 4px 14px rgb(0 0 0 / .25); pointer-events: none; }
 .m-seg button.m-theirs { outline: 1.5px dashed var(--ink); outline-offset: -2px; }
+.m-seg button.m-theirs:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .m-box p.m-ptip { margin: 6px 0 0; font-size: 12px; }
-@media (hover: hover) { .m-ptip { display: none; } }
+/* A touch screen keeps :hover on the last thing tapped, so hover shows tips only where there is a mouse. */
+@media (hover: hover) {
+  .m-ptip { display: none; }
+  .m-info:hover:not(.m-shut) + .m-pop { display: block; }
+  .m-box .m-seg button[data-tip]:hover::after { content: attr(data-tip); position: absolute; left: 6px; right: 6px; top: calc(100% + 4px); z-index: 3; padding: 7px 9px; border-radius: 8px; background: var(--ink); color: var(--card); font-size: 12px; font-weight: 500; line-height: 1.4; white-space: normal; text-align: left; box-shadow: 0 4px 14px rgb(0 0 0 / .25); pointer-events: none; }
+}
 .m-copy { font: inherit; font-size: 12px; font-weight: 600; border: 0; background: var(--mark); color: var(--mark-ink); padding: 5px 12px; border-radius: 7px; cursor: pointer; }
 .m-reset { font: inherit; font-size: 12px; font-weight: 600; border: 1px solid var(--line); background: none; color: var(--ink); padding: 4px 11px; border-radius: 7px; cursor: pointer; margin-left: 6px; }
 .m-copied { margin-left: 8px; color: var(--muted); font-size: 12px; }
@@ -105,7 +112,7 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   .m-main { flex: 1 1 0; min-height: 0; grid-template-columns: minmax(0, max-content) minmax(var(--m-panel-min), 1fr); grid-template-rows: minmax(0, 1fr); align-items: stretch; }
   .m-stage { min-height: 0; }
   .m-frame { max-height: 100%; }
-  .m-panel { min-height: 0; overflow-y: auto; padding: 1px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  .m-panel { min-height: 0; overflow-y: auto; padding: 1px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; scrollbar-gutter: stable; }
 }
 /* Stacked, a scrollbar narrows the page, which lowers the scale and shortens the page, which removes
    the scrollbar: at the right height that repeats every frame. A fixed gutter stops the width moving. */
@@ -546,6 +553,7 @@ function addDetail(head, title, text, i) {
     mark.setAttribute("aria-label", `About question ${i + 1}`);
     mark.setAttribute("aria-expanded", "false");
     mark.setAttribute("aria-controls", id);
+    mark.setAttribute("aria-describedby", id);
     const pop = document.createElement("div");
     pop.className = "m-pop";
     pop.id = id;
@@ -554,7 +562,12 @@ function addDetail(head, title, text, i) {
       const open = mark.getAttribute("aria-expanded") !== "true";
       closeTips();
       mark.setAttribute("aria-expanded", String(open));
+      mark.classList.toggle("m-shut", !open);
     });
+    // A pop that hover or focus showed and Escape or a tap closed stays shut until they leave the mark.
+    const reopen = () => mark.classList.remove("m-shut");
+    mark.addEventListener("pointerleave", reopen);
+    mark.addEventListener("blur", reopen);
     title.after(mark, pop);
     return;
   }
@@ -581,9 +594,11 @@ function addDetail(head, title, text, i) {
   title.before(more);
 }
 
-// A tip opened by a tap stays until another opens, a tap lands elsewhere, or Escape.
-function closeTips() {
+// A tip opened by a tap stays until another opens, a tap lands elsewhere, or Escape. Escape also shuts
+// one that hover or focus showed.
+function closeTips(e) {
   for (const mark of document.querySelectorAll('.m-info[aria-expanded="true"]')) mark.setAttribute("aria-expanded", "false");
+  if (e?.key === "Escape") for (const mark of document.querySelectorAll(".m-info")) mark.classList.add("m-shut");
 }
 
 function buildPanel() {
@@ -648,7 +663,7 @@ function buildPanel() {
   document.getElementById("kept").hidden = !storageWorks;
   document.getElementById("about").innerHTML = ABOUT;
   document.addEventListener("click", (e) => { if (!e.target.closest?.(".m-info")) closeTips(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeTips(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeTips(e); });
 }
 
 // On a touch screen, with no hover, each picked option's tip shows as a line under its row.
@@ -662,8 +677,16 @@ function showPickedTips() {
 
 // Two boxes in a row share a line when each one's buttons fit on PAIR_LINES lines at half width, or its
 // config says half; "full" never pairs. A group heading starts a new run, and a lone short box stays full.
+// It measures with every box at half width, so only when the questions' width changes, and it puts back
+// the panel's and the page's scroll, which the shorter measuring layout can cut short.
+let pairedWidth = -1;
 function pairBoxes() {
-  const boxes = [...document.querySelectorAll("#questions > .m-box")];
+  const holder = document.getElementById("questions");
+  if (holder.clientWidth === pairedWidth) return;
+  pairedWidth = holder.clientWidth;
+  const panel = document.querySelector(".m-panel"), page = document.scrollingElement;
+  const panelTop = panel.scrollTop, pageTop = page.scrollTop;
+  const boxes = [...holder.querySelectorAll(":scope > .m-box")];
   for (const b of boxes) b.classList.add("m-half");
   const fits = boxes.map((b) => {
     const width = QUESTIONS[Number(b.dataset.q)].width;
@@ -686,6 +709,8 @@ function pairBoxes() {
     b.classList.add("m-half");
     waiting = null;
   });
+  panel.scrollTop = panelTop;
+  page.scrollTop = pageTop;
 }
 
 // Pasted choices: another viewer's Copy choices text, matched to the questions by title, so a set still
@@ -696,23 +721,22 @@ const COMPARE_KEY = PICKS_KEY && `mocks:compare:${MOCK_ID}`;
 const shellSets = [];
 let shellView = null, shellCompare = null;
 
-// Lines of "N. title: option". The first line is the mock's title; other lines that aren't choices are
-// listed. The longest title that starts a line wins, so a title holding ": " still matches.
+// Lines of "N. title: option". The first line is the mock's title, even one that starts with a number,
+// unless it names a question; other lines that aren't choices are listed. The longest title that starts a
+// line wins, so a title holding ": " still matches.
 function parseChoices(text) {
   const answers = QUESTIONS.map(() => undefined), unmatched = [];
   let total = 0, matched = 0;
   text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).forEach((line, n) => {
     const choice = /^\d+\.\s+(.*)$/.exec(line);
-    if (!choice) {
-      if (n > 0) unmatched.push([line, "is not a choice line"]);
-      return;
-    }
-    total += 1;
     let found = -1;
-    QUESTIONS.forEach((q, i) => {
+    if (choice) QUESTIONS.forEach((q, i) => {
       if (q.options && typeof q.title === "string" && choice[1].startsWith(`${q.title}:`)
         && (found < 0 || q.title.length > QUESTIONS[found].title.length)) found = i;
     });
+    if (n === 0 && found < 0) return;
+    if (!choice) return unmatched.push([line, "is not a choice line"]);
+    total += 1;
     if (found < 0) return unmatched.push([line, "no question has this title now"]);
     const said = choice[1].slice(QUESTIONS[found].title.length + 1).trim();
     const option = QUESTIONS[found].options.find((o) => String(o) === said);
@@ -723,56 +747,61 @@ function parseChoices(text) {
   return { answers, unmatched, total, matched };
 }
 
-// A set under a name no other set has (nor "Mine"), or null when the text has no choice lines.
-function addSet(name, text) {
-  const parsed = parseChoices(text);
-  if (!parsed.total) return null;
-  const taken = new Set(["Mine", ...shellSets.map((s) => s.name)]);
-  const base = name.trim() || `Pasted ${shellSets.length + 1}`;
-  let unique = base;
-  for (let n = 2; taken.has(unique); n++) unique = `${base} ${n}`;
-  const set = { name: unique, text, ...parsed };
-  shellSets.push(set);
-  return set;
-}
-
-function saveSets() {
-  if (!COMPARE_KEY) return;
-  try {
-    if (shellSets.length) localStorage.setItem(COMPARE_KEY, JSON.stringify(shellSets.map(({ name, text }) => ({ name, text }))));
-    else localStorage.removeItem(COMPARE_KEY);
-  } catch {}
-}
-
-function loadSets() {
-  if (!COMPARE_KEY) return;
+// The stored sets as [{ name, text }], or this tab's own when storage is missing or throws.
+function storedSets() {
+  const own = shellSets.map(({ name, text }) => ({ name, text }));
+  if (!COMPARE_KEY) return own;
   try {
     const saved = JSON.parse(localStorage.getItem(COMPARE_KEY) ?? "[]");
-    if (Array.isArray(saved)) for (const s of saved) if (typeof s?.name === "string" && typeof s.text === "string") addSet(s.name, s.text);
-  } catch {}
-  shellCompare = shellSets.at(-1)?.name ?? null;
+    return Array.isArray(saved) ? saved.filter((s) => typeof s?.name === "string" && typeof s.text === "string") : [];
+  } catch {
+    return own;
+  }
+}
+
+// Applies `change` to the stored sets and writes them back, re-read first so a second tab keeps the sets
+// it added, then matches every set against this version's questions.
+function changeSets(change) {
+  const sets = storedSets();
+  change(sets);
+  if (COMPARE_KEY) {
+    try {
+      if (sets.length) localStorage.setItem(COMPARE_KEY, JSON.stringify(sets));
+      else localStorage.removeItem(COMPARE_KEY);
+    } catch {}
+  }
+  shellSets.splice(0, Infinity, ...sets.map((s) => ({ name: s.name, text: s.text, ...parseChoices(s.text) })));
+  if (!shellSets.some((s) => s.name === shellView)) shellView = null;
+  if (!shellSets.some((s) => s.name === shellCompare)) shellCompare = shellView ?? shellSets.at(-1)?.name ?? null;
 }
 
 function pasteChoices() {
   const area = document.getElementById("paste"), name = document.getElementById("paste-name");
   const note = document.getElementById("paste-note");
-  const set = addSet(name.value, area.value);
-  if (!set) {
+  if (!parseChoices(area.value).total) {
     note.textContent = "That text has no numbered choice lines.";
     return;
   }
+  // A name no other set has, nor "Mine".
+  let added;
+  changeSets((sets) => {
+    const taken = new Set(["Mine", ...sets.map((s) => s.name)]);
+    const base = name.value.trim() || `Pasted ${sets.length + 1}`;
+    added = base;
+    for (let n = 2; taken.has(added); n++) added = `${base} ${n}`;
+    sets.push({ name: added, text: area.value });
+  });
   area.value = name.value = note.textContent = "";
-  shellView = shellCompare = set.name;
-  saveSets();
+  shellView = shellCompare = added;
   drawSets();
   update();
 }
 
 function removeSet(set) {
-  shellSets.splice(shellSets.indexOf(set), 1);
-  if (shellView === set.name) shellView = null;
-  if (shellCompare === set.name) shellCompare = shellView ?? shellSets.at(-1)?.name ?? null;
-  saveSets();
+  changeSets((sets) => {
+    const at = sets.findIndex((s) => s.name === set.name);
+    if (at >= 0) sets.splice(at, 1);
+  });
   drawSets();
   update();
 }
@@ -835,7 +864,11 @@ function syncCompare() {
   for (const box of document.querySelectorAll("#questions > .m-box")) {
     const i = Number(box.dataset.q), theirs = set?.answers[i];
     for (const b of box.querySelectorAll(".m-seg button")) {
-      b.classList.toggle("m-theirs", theirs !== undefined && theirs !== shellMine[i] && b.mockOption === theirs);
+      const marked = theirs !== undefined && theirs !== shellMine[i] && b.mockOption === theirs;
+      b.classList.toggle("m-theirs", marked);
+      const note = [marked ? `${set.name}'s pick` : "", b.dataset.tip ?? ""].filter(Boolean).join(". ");
+      if (note) b.setAttribute("aria-description", note);
+      else b.removeAttribute("aria-description");
     }
   }
 }
@@ -1002,7 +1035,7 @@ app.addEventListener("load", () => {
     else if (e.target.nodeType === 1) savedScroll.inner[scrollPath(e.target)] = [e.target.scrollLeft, e.target.scrollTop];
   }, { capture: true, passive: true });
   attachPan(doc);
-  doc.addEventListener("pointerdown", closeTips);
+  doc.addEventListener("pointerdown", () => closeTips());
   setGrab();
 });
 document.addEventListener("pointermove", panMove);
@@ -1010,11 +1043,12 @@ document.addEventListener("pointerup", panEnd);
 
 buildControls();
 buildPanel();
-loadSets();
+changeSets(() => {});
 drawSets();
 update();
 addEventListener("resize", refit);
 new ResizeObserver(refit).observe(document.querySelector(".m-main"));
+new ResizeObserver(pairBoxes).observe(document.getElementById("questions"));
 document.fonts.ready.then(refit);
 if (shellProblems.length) throw new Error(`Mock config: ${shellProblems.join("; ")}`);
 })();
