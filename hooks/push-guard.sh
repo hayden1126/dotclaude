@@ -8,7 +8,8 @@
 # This shim passes the event on stdin to the module beside this script's real path, run by
 # python3 -I, only when the event's text holds both words git and push. It FAILS CLOSED: if
 # Python exits non-zero or prints output that isn't JSON, it asks when the command's text has
-# the word git followed later by the word push (`cd x && git push` too), and allows the rest.
+# the word git followed later by the word push (`cd x && git push` too) or the word git-push,
+# and allows the rest.
 set -uo pipefail
 
 input=$(cat)
@@ -16,7 +17,7 @@ input=$(cat)
 
 fallback() {
     local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)' cmd=""
-    local push='(^|[^[:alnum:]_.-])git([^[:alnum:]_-].*[^[:alnum:]_-]|[^[:alnum:]_-])push([^[:alnum:]_-]|$)'
+    local push='(^|[^[:alnum:]_.-])git([^[:alnum:]_-].*[^[:alnum:]_-]|[^[:alnum:]_-]|-)push([^[:alnum:]_-]|$)'
     [[ $input =~ $re ]] && cmd=${BASH_REMATCH[1]}
     cmd=${cmd//\\n/ }
     cmd=${cmd//\\t/ }

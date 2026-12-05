@@ -393,11 +393,196 @@ class Denylist(Base):
         self.commit("STATUS")
         self.assertKind("deny", "git push origin chore/lead", cwd=self.main)
 
+    def fake_gh(self, script):
+        path = os.path.join(self.tmp, "fake-gh-" + hashlib.sha256(script.encode()).hexdigest()[:8])
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + script + "\n")
+        os.chmod(path, 0o755)
+        return path
+
     def test_a_gh_failure_counts_as_public(self):
+        """The real repo_private runs gh for a github.com URL: an error, a missing gh and a
+        'false' all scan; only 'true' skips the scan."""
         self.lane_commit("notes.md", f"{WORD}\n")
-        with mock.patch.object(P, "repo_private", REAL_REPO_PRIVATE), \
-                mock.patch.object(P, "GH", os.path.join(self.tmp, "no-gh")):
-            self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+        git("remote", "set-url", "origin", "https://github.com/o/n.git", cwd=self.main)
+        for gh, kind in ((self.fake_gh("exit 1"), "deny"), (os.path.join(self.tmp, "no-gh"), "deny"),
+                         (self.fake_gh("echo false"), "deny"), (self.fake_gh("echo true"), "pass")):
+            with mock.patch.object(P, "repo_private", REAL_REPO_PRIVATE), \
+                    mock.patch.object(P, "GH", gh):
+                self.assertKind(kind, "git push origin feat/pc", cwd=self.lane)
+
+    def test_a_binary_file_holding_the_split_byte_is_scanned_whole(self):
+        path = os.path.join(self.lane, "blob.bin")
+        with open(path, "wb") as f:
+            f.write(b"\x00\x01head\n\x01" + b"a" * 40 + b"\n" + WORD.encode() + b"\n")
+        self.commit("a binary file", cwd=self.lane)
+        reason = self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+        self.assertNotIn("a" * 12, reason)  # the label is the commit's sha, never file bytes
+        self.assertRegex(reason, r"commit [0-9a-f]{12}'s patch")
+
+    def test_a_message_holding_the_split_byte_is_scanned_whole(self):
+        self.lane_commit("notes.md", "plain\n", message=f"first line\n\x01MIDMARK\x01 then {WORD}")
+        reason = self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+        self.assertNotIn("MIDMARK", reason)
+
+    def test_a_commit_already_on_a_second_remote_is_still_scanned(self):
+        """Only origin's refs bound the range: a private second remote's commits go public
+        with this push."""
+        priv = os.path.join(self.tmp, "priv.git")
+        git("init", "-q", "--bare", "-b", "main", priv, cwd=self.tmp)
+        git("remote", "add", "priv", priv, cwd=self.main)
+        git("switch", "-q", "-c", "secret", "main", cwd=self.main)
+        self.write("secret.md", f"{WORD}\n")
+        self.commit("secret work")
+        git("push", "-q", "priv", "secret", cwd=self.main)
+        git("fetch", "-q", "priv", cwd=self.main)
+        git("switch", "-q", "chore/lead", cwd=self.main)
+        git("merge", "-q", "--no-edit", "priv/secret", cwd=self.lane)
+        self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+
+    def test_an_octopus_merge_adding_text_is_scanned(self):
+        for b in ("o1", "o2"):
+            git("switch", "-q", "-c", b, "feat/pc", cwd=self.lane)
+            self.lane_commit(f"{b}.md", "plain\n")
+        git("switch", "-q", "feat/pc", cwd=self.lane)
+        self.lane_commit("base.md", "plain\n")
+        git("merge", "-q", "--no-edit", "o1", "o2", cwd=self.lane)
+        self.write("base.md", f"plain\n{WORD}\n", cwd=self.lane)
+        git("add", "base.md", cwd=self.lane)
+        git("commit", "-q", "--amend", "--no-edit", cwd=self.lane)
+        self.assertEqual(len(git("log", "-1", "--format=%P", cwd=self.lane).split()), 3)
+        self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+
+    def test_the_scan_runs_no_merge_driver(self):
+        """A merge driver the repo's config names never runs from the hook (it runs outside
+        the sandbox; sandboxed git can write .git/config)."""
+        marker = os.path.join(self.tmp, "driver-ran")
+        git("config", "merge.evil.driver", f"touch {marker}; false", cwd=self.main)
+        self.write(".gitattributes", "*.md merge=evil\n", cwd=self.lane)
+        self.lane_commit("both.md", "lane side\n")
+        git("switch", "-q", "-c", "side", "main", cwd=self.lane)
+        self.write(".gitattributes", "*.md merge=evil\n", cwd=self.lane)
+        self.lane_commit("both.md", "side side\n")
+        git("switch", "-q", "feat/pc", cwd=self.lane)
+        p = subprocess.run(["git", "merge", "-q", "side"], cwd=self.lane, env=GIT_ENV,
+                           capture_output=True, text=True)
+        self.assertNotEqual(p.returncode, 0)
+        if os.path.exists(marker):
+            os.remove(marker)  # the test's own merge ran it; the hook must not
+        self.write("both.md", "resolved\n", cwd=self.lane)
+        git("add", "both.md", cwd=self.lane)
+        git("commit", "-q", "--no-edit", cwd=self.lane)
+        self.verdict("git push origin feat/pc", cwd=self.lane)
+        self.assertFalse(os.path.exists(marker))
+
+
+class PushConfig(Base):
+    """Config the real push reads can send a plain `git push origin <b>` somewhere else, or add
+    refs to it (each measured on git 2.43): those ask. Global config counts, since the push
+    reads it."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = os.path.join(self.tmp, "home")
+        os.makedirs(self.home)
+        patch = mock.patch.dict(os.environ, {"HOME": self.home, "XDG_CONFIG_HOME":
+                                             os.path.join(self.home, ".config")})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def cfg(self, *args):
+        git("config", *args, cwd=self.main)
+
+    def test_a_push_refmap_asks(self):
+        for value in ("refs/heads/feat/pc:refs/heads/main", "refs/heads/*:refs/heads/x/*"):
+            self.cfg("remote.origin.push", value)
+            reason = self.assertKind("ask", "git push origin feat/pc")
+            self.assertIn("remote.origin.push", reason)
+            self.assertKind("ask", "git push origin chore/lead", cwd=self.main)
+            self.cfg("--unset-all", "remote.origin.push")
+        self.assertKind("pass", "git push origin feat/pc")
+
+    def test_push_default_upstream_to_another_branch_asks(self):
+        self.cfg("branch.feat/pc.remote", "origin")
+        self.cfg("branch.feat/pc.merge", "refs/heads/main")
+        for mode in ("upstream", "tracking", "UpStream"):
+            self.cfg("push.default", mode)
+            self.assertKind("ask", "git push origin feat/pc")
+        for mode in ("simple", "current", "matching", "nothing"):
+            self.cfg("push.default", mode)
+            self.assertKind("pass", "git push origin feat/pc")
+        self.cfg("push.default", "upstream")
+        self.cfg("branch.feat/pc.merge", "refs/heads/feat/pc")
+        self.assertKind("pass", "git push origin feat/pc")
+
+    def test_follow_tags_asks(self):
+        for value in ("true", "yes", "1"):
+            self.cfg("push.followTags", value)
+            self.assertKind("ask", "git push origin feat/pc")
+        self.cfg("push.followTags", "false")
+        self.assertKind("pass", "git push origin feat/pc")
+
+    def test_submodule_pushes_ask(self):
+        for value in ("on-demand", "only"):
+            self.cfg("push.recurseSubmodules", value)
+            self.assertKind("ask", "git push origin feat/pc")
+        self.cfg("push.recurseSubmodules", "check")
+        self.assertKind("pass", "git push origin feat/pc")
+        self.cfg("submodule.recurse", "true")  # push.recurseSubmodules, when set, wins
+        self.assertKind("pass", "git push origin feat/pc")
+        self.cfg("--unset", "push.recurseSubmodules")
+        self.assertKind("ask", "git push origin feat/pc")
+
+    def test_a_push_url_other_than_the_fetch_url_asks(self):
+        other = os.path.join(self.tmp, "other.git")
+        self.cfg("remote.origin.pushurl", other)
+        self.assertKind("ask", "git push origin feat/pc")
+        self.cfg("--unset", "remote.origin.pushurl")
+        with open(os.path.join(self.home, ".gitconfig"), "w") as f:
+            f.write(f'[url "{other}"]\n\tpushInsteadOf = {os.path.join(self.tmp, "origin.git")}\n')
+        self.assertKind("ask", "git push origin feat/pc")
+
+    def test_a_second_url_asks(self):
+        self.cfg("--add", "remote.origin.url", os.path.join(self.tmp, "other.git"))
+        self.assertKind("ask", "git push origin feat/pc")
+
+    def test_global_config_counts(self):
+        with open(os.path.join(self.home, ".gitconfig"), "w") as f:
+            f.write("[push]\n\tfollowTags = true\n")
+        self.assertKind("ask", "git push origin feat/pc")
+
+    def test_a_config_that_cant_be_read_asks(self):
+        with open(os.path.join(self.home, ".gitconfig"), "w") as f:
+            f.write("[push\n")
+        self.assertKind("ask", "git push origin feat/pc")
+
+
+class Failures(Base):
+    def test_a_git_failure_after_a_push_matched_asks(self):
+        with mock.patch.object(P, "GIT_WAIT", 1e-6):
+            for cwd in (self.lanes["pc-feat"], self.main):
+                self.assertKind("ask", "git push origin feat/x", cwd=cwd)
+
+    def test_outside_a_repo_stays_quiet(self):
+        self.assertKind("none", "git push origin feat/pc", cwd=self.tmp)
+
+
+class Nested(Base):
+    """A push inside a shell's -c string or through git-push runs without the parser seeing
+    it as a git push: it asks rather than slipping past."""
+
+    def test_nested_and_direct_git_push_ask(self):
+        for c in ('bash -c "git push origin feat/pc"', "sh -c 'git push origin main'",
+                  "zsh -c 'cd x && git push origin main'", 'python3 -c "git push"',
+                  "git-push origin main", "/usr/lib/git-core/git-push origin main",
+                  "$(git --exec-path)/git-push origin main",
+                  'eval "git push origin main"', "xargs sh -c 'git push origin main'"):
+            self.assertKind("ask", c)
+
+    def test_text_that_only_mentions_a_push_stays_quiet(self):
+        for c in ("git commit -m push", "git log --grep push",
+                  'grep -n "push" notes.md', "git status && echo pushed"):
+            self.assertKind("none", c)
 
 
 class Paths(unittest.TestCase):
@@ -446,7 +631,8 @@ class Shim(unittest.TestCase):
 
     def test_a_broken_module_asks_on_a_push(self):
         for c in ("git push origin feat/pc", "cd x && git  push origin y",
-                  "git -C . push origin y"):
+                  "git -C . push origin y", "git-push origin y",
+                  "/usr/lib/git-core/git-push origin y"):
             out = self.run_shim(c)
             self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask", c)
 
