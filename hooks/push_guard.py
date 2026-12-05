@@ -5,9 +5,10 @@ the state dir no sandboxed command can write), CLAUDE.md lets two pushes run wit
 ok in chat, and this guard checks each:
 
 1. The lead branch, from the main checkout: `git push origin <b>` where <b>'s own STATUS.md has
-   the line "Lead branch: `<b>`" and `git diff --name-only <base>...<b>` (the lanes config's
-   base, origin/main by default) lists only STATUS.md and PLAN.md, the lead's docs (lane's
-   SYNC_CARRY). A stale base can only add paths, so it errs toward the ask.
+   the line "Lead branch: `<b>`", and both `git diff --name-only <base>...<b>` (the lanes
+   config's base, origin/main by default) and each commit in <base>..<b> (a merge by `--cc`)
+   touch only STATUS.md and PLAN.md, the lead's docs (lane's SYNC_CARRY): a file committed and
+   then deleted is still published. A stale base can only add paths, so it errs toward the ask.
 2. A lane's own branch, from a lane whose id starts `mac-` or `pc-`: `git push origin <b>`
    where <b> is the branch the lane has checked out, and the lane carries no private-fix flag
    (`lane new --private-fix`, in the state dir beside the config; `lane done` clears it).
@@ -25,16 +26,17 @@ the one fetch URL (pushurl, pushInsteadOf, a second url).
 When the push's own remote isn't private on GitHub (asked of `gh api repos/<o>/<n>` at each
 push; a non-GitHub URL, any error or a timeout counts as public), the pushed range (`<b> --not
 --remotes=origin`: a second remote's commits go public too) is scanned with gh_publish_check's
-private denylists: every commit message, every added line of each commit's patch (file names
-included; a merge shows only the lines it adds over every parent, `--cc`, which runs no merge
+private denylists: every commit message, author and committer, every added line of each
+commit's patch (file names included; UTF-16 text read with its NULs dropped too; a merge shows only the lines it adds over every parent, `--cc`, which runs no merge
 driver and covers octopus merges), and the branch name. A hit is refused ("deny"), naming the commit, the
 field, its line and the entry's place, never the word; a list that can't be read is refused
 too. Removed lines are skipped: they were added in the range (scanned there) or are already
 published.
 
 From the main checkout or such a lane, every other `git push` (another branch, a flag, a
-second command, a `cd`, `git -C`, a push inside a shell's -c or eval text, git-push), and any
-check that fails or can't run (git failing to say where the push runs included), gets "ask": the
+second command, a `cd`, `git -C`, a push inside a shell's -c, stdin or eval text, a --exec,
+git-push), and any check that fails or can't run (git failing to say where the push runs, or a
+lanes config or lane record that exists but can't be read, included), gets "ask": the
 standing OK becomes a permission prompt, never a silent run. A passing push gets no output, so
 settings' `Bash(git push origin *)` allow runs it and its asks (`*main*`, `*HEAD*`, `*+*`, a
 leading flag) still win. A repo not opted in, a lane without the machine prefix, or a cwd
@@ -51,7 +53,9 @@ command whose text has the word git followed later by the word push asks.
 Accepted limits (accidents, not an adversary, are the target): the range's lower bound is
 origin's remote-tracking refs, which sandboxed git can write, so a planted refs/remotes/origin/x
 could hide commits from the scan; config from the Bash command's own env (GIT_CONFIG_PARAMETERS,
-GIT_CONFIG_COUNT) never reaches the hook; a push run from a script file isn't seen; the state dir is <passwd home>/.local/state/dotclaude, so a lane CLI
+GIT_CONFIG_COUNT) never reaches the hook; a push run from a script file, or nested in a
+spelling nested_push doesn't know, isn't seen (it runs sandboxed, with no GitHub credential:
+only the bare form runs outside); a UTF-16 file is matched for ASCII entries only; the state dir is <passwd home>/.local/state/dotclaude, so a lane CLI
 run with $XDG_STATE_HOME set writes a config this guard never reads (opt-in reads as off);
 gh's host and token come from the hook's environment. tests/setup/test_push_guard.py holds
 the cases.
@@ -69,6 +73,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 TAG = "[push-guard]"
 STATE = None  # tests patch it; None: <passwd home>/.local/state/dotclaude
 GH = None  # tests patch it; None: the first of SYSTEM_GHS that exists
+SYSTEM_CONFIG = True  # tests patch it off, to keep the runner's /etc/gitconfig out
 SYSTEM_GITS = ("/usr/bin/git", "/usr/local/bin/git", "/opt/homebrew/bin/git")
 SYSTEM_GHS = ("/usr/bin/gh", "/usr/local/bin/gh", "/opt/homebrew/bin/gh")
 REMOTE = "origin"
@@ -79,7 +84,8 @@ PUSH_OK = re.compile(r"^push-ok[ \t]*=[ \t]*true[ \t]*$", re.MULTILINE)
 BASE_LINE = re.compile(r'^base[ \t]*=[ \t]*"([^"\\\n]+)"[ \t]*$', re.MULTILINE)
 PUSH_WORDS = re.compile(r"(?<![\w.-])git(?:(?![\w-]).*(?<![\w-])|-)push(?![\w-])", re.DOTALL)
 SHELLS = frozenset(("bash", "sh", "zsh", "dash", "ksh", "mksh", "fish", "busybox", "eval"))
-RUN_FLAG = re.compile(r"-[A-Za-z]*[ce][A-Za-z]*")  # -c, -lc, -e: the next word is run
+RUN_FLAG = re.compile(r"-[A-Za-z]*[cexS][A-Za-z]*|--exec|--command")  # the next word is run
+RUN_OPTION = re.compile(r"--(?:exec|command)=.*", re.DOTALL)  # git rebase --exec=<cmd>
 SHA_START = re.compile(r"(?:^|\n)\x01([0-9a-f]{40}|[0-9a-f]{64})\n")
 GIT_WAIT = 5
 GH_WAIT = 6
@@ -121,6 +127,10 @@ class Ask(Exception):
 
 class Deny(Exception):
     """The push is refused; the message says why."""
+
+
+class Unsure(Exception):
+    """A file that says where the push runs exists but can't be read: the push asks."""
 
 
 class GitFail(Exception):
@@ -171,15 +181,18 @@ def read_small(path):
     return data.decode("utf-8", "replace")
 
 
-def git_env(real_config=False):
+def git_env(real_config=False, system=None):
     """The env for a git call: no GIT_* from the hook's env, and with real_config False no
     system or global config either. real_config keeps them for the config and URL reads, since
-    the push itself reads them; reading config runs nothing."""
+    the push itself reads them; reading config runs nothing. system (SYSTEM_CONFIG when None)
+    False drops system config from a real_config read: the tests' switch."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_ALLOW_PROTOCOL="none", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1",
                GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_ATTR_NOSYSTEM="1", LC_ALL="C")
     if not real_config:
         env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    elif not (SYSTEM_CONFIG if system is None else system):
+        env.update(GIT_CONFIG_NOSYSTEM="1")
     return env
 
 
@@ -231,8 +244,8 @@ def place(cwd):
     path = config_path(common)
     try:
         config = read_small(path) if path else None
-    except OSError:
-        return None
+    except OSError as e:
+        raise Unsure(f"the lanes config can't be read ({e})") from None
     if not config or not PUSH_OK.search(config):
         return None
     if top == os.path.dirname(common):
@@ -246,13 +259,18 @@ def place(cwd):
 
 
 def registered(common, lane_id, top):
-    """Whether <common>/lanes/<id>/lane.json registers lane_id at top."""
+    """Whether <common>/lanes/<id>/lane.json registers lane_id at top: False when there is no
+    record or it names another lane or path, Unsure when it can't be read."""
     try:
         text = read_small(os.path.join(common, "lanes", lane_id, "lane.json"))
-        rec = json.loads(text) if text else None
-    except (OSError, ValueError):
+        rec = json.loads(text) if text is not None else None
+    except (OSError, ValueError) as e:
+        raise Unsure(f"lane {lane_id}'s record can't be read ({type(e).__name__})") from None
+    if rec is None:
         return False
-    if not isinstance(rec, dict) or rec.get("id") != lane_id:
+    if not isinstance(rec, dict):
+        raise Unsure(f"lane {lane_id}'s record isn't a JSON object")
+    if rec.get("id") != lane_id:
         return False
     path = rec.get("path")
     return isinstance(path, str) and os.path.realpath(path) == top
@@ -285,13 +303,9 @@ def the_push(command):
     except Exception as e:  # noqa: BLE001 (a lexer refusal or a bug: either way, can't read it)
         raise Ask(f"the command can't be read ({type(e).__name__})") from None
     if not pushes:
-        for words, _ in pieces:
-            for i, w in enumerate(words):
-                if os.path.basename(w) == "git-push" or PUSH_WORDS.search(w) and any(
-                        os.path.basename(v) in SHELLS or RUN_FLAG.fullmatch(v)
-                        for v in words[:i]):
-                    raise Ask("a push runs inside another command's text (a shell's -c, eval) "
-                              "or as git-push, where it can't be checked")
+        if nested_push(pieces):
+            raise Ask("a push runs inside another command's text (a shell's -c or stdin, "
+                      "eval, --exec) or as git-push, where it can't be checked")
         return None
     argv = pushes[0]
     if len(pushes) > 1 or len(pieces) != 1 or pieces[0][1] or pieces[0][0] != argv:
@@ -317,6 +331,31 @@ def the_push(command):
     if src.startswith("refs/") or not eg.branch_name_ok(src):
         raise Ask(f"{refspecs[0]!r} isn't a plain branch name")
     return src
+
+
+def nested_push(pieces):
+    """Whether a push hides in a piece's text: git-push named, push text after a shell or a
+    flag that runs its next word, as a --exec= value or a redirect target (a here-string), or
+    anywhere in a command one of whose pieces is a shell reading stdin (`echo ... | sh`).
+    Plain mentions (`grep "git push" f`, `echo git push > f`) stay quiet. Not every spelling:
+    the guard's job is the bare push, the one form that runs outside the sandbox with the
+    GitHub credential; a nested one runs sandboxed and fails without it."""
+    texts = [w for words, targets in pieces for w in words + targets if PUSH_WORDS.search(w)]
+    if not texts:
+        return False
+    for words, targets in pieces:
+        if words and os.path.basename(words[0]) in SHELLS:
+            return True  # a shell in the command reads text the command holds (a pipe)
+        for i, w in enumerate(words):
+            if os.path.basename(w) == "git-push":
+                return True
+            if PUSH_WORDS.search(w) and (RUN_OPTION.fullmatch(w) or any(
+                    os.path.basename(v) in SHELLS or RUN_FLAG.fullmatch(v) for v in words[:i])):
+                return True
+        if any(PUSH_WORDS.search(t) for t in targets) and any(
+                os.path.basename(v) in SHELLS for v in words):
+            return True
+    return False
 
 
 def check_branch(cwd, branch):
@@ -353,10 +392,16 @@ def check_lead(pl, branch, tip):
     try:
         names = git(pl.top, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
                     "--no-textconv", f"{base}...{tip}", "--")
+        # each commit's own paths too: a file committed and then deleted in the range is still
+        # published (a swept `commit -a`); --cc lists a merge's paths only where it differs
+        # from every parent, so merging a fresh base adds nothing
+        per_commit = git(pl.top, "log", "--format=%x01%H", "--name-only", "-z", "--no-renames",
+                         "--cc", "--no-ext-diff", "--no-textconv", f"{base}..{tip}", "--")
     except GitFail as e:
         raise Ask(f"its diff from {base} can't be read ({e})") from None
-    other = sorted({n for n in names.decode("utf-8", "replace").split("\0") if n}
-                   - set(LEAD_DOCS))
+    paths = {n for n in names.decode("utf-8", "replace").split("\0") if n}
+    paths |= commit_paths(per_commit)
+    other = sorted(paths - set(LEAD_DOCS))
     if other:
         shown = ", ".join(other[:SHOWN]) + (f" and {len(other) - SHOWN} more"
                                             if len(other) > SHOWN else "")
@@ -395,11 +440,17 @@ def check_config(pl, branch):
                 .decode("utf-8", "replace").split("\n") for flag in ((), ("--push",))]
     except GitFail as e:
         raise Ask(f"the push's git config can't be read ({e})") from None
-    last = {}
+    last, submodules = {}, "no"
     for item in out.decode("utf-8", "surrogateescape").split("\0"):
         key, nl, value = item.partition("\n")
+        value = value if nl else None
         if key and CONFIG_KEYS.fullmatch(key):
-            last.setdefault(key, []).append(value if nl else None)
+            last.setdefault(key, []).append(value)
+        # whichever of the two comes last in config order wins (measured, git 2.43)
+        if key == "push.recursesubmodules":
+            submodules = (value or "").lower()
+        elif key == "submodule.recurse":
+            submodules = "no" if as_bool(value) is False else "on-demand"
     why = []
     if "remote.origin.push" in last:
         why.append("remote.origin.push maps pushed branches to other names")
@@ -409,10 +460,7 @@ def check_config(pl, branch):
         why.append(f"push.default={default} with {branch}'s upstream {merge}")
     if "push.followtags" in last and as_bool(last["push.followtags"][-1]) is not False:
         why.append("push.followTags adds tags")
-    sub = last.get("push.recursesubmodules")
-    if (sub and (sub[-1] or "").lower() not in ("no", "check", "false", "off", "0")) or (
-            not sub and "submodule.recurse" in last
-            and as_bool(last["submodule.recurse"][-1]) is not False):
+    if submodules not in ("no", "check", "false", "off", "0"):
         why.append("submodule pushes are on (push.recurseSubmodules, submodule.recurse)")
     fetch, push = ([u for u in us if u] for us in urls)
     if len(push) != 1:
@@ -422,6 +470,22 @@ def check_config(pl, branch):
     if why:
         raise Ask("git config changes what this push sends: " + "; ".join(why))
     return push[0]
+
+
+def commit_paths(out):
+    """The paths in `git log --format=%x01%H --name-only -z` output: each commit is \\x01, its
+    name and NUL, then its paths NUL-separated, the first after one newline."""
+    paths, after_header = set(), False
+    for token in out.decode("utf-8", "replace").split("\0"):
+        if token.startswith("\x01") and re.fullmatch(r"\x01[0-9a-f]{40,64}", token):
+            after_header = True
+            continue
+        if after_header and token.startswith("\n"):
+            token = token[1:]
+        after_header = False
+        if token:
+            paths.add(token)
+    return paths
 
 
 # --- public or private ------------------------------------------------------------------------
@@ -474,13 +538,16 @@ def scan(pl, branch, tip):
 
     def look(label, text):
         hit = G.first_hit(text, entries)
+        if not hit and "\0" in text:  # UTF-16 under -a: ASCII letters with NULs between
+            hit = G.first_hit(text.replace("\0", ""), entries)
         if hit:
             found.append(f"{label}, line {hit[0]}, matches the entry at {v.at(hit[1])}")
 
     look("the branch name", branch)
     rng = [tip, "--not", f"--remotes={REMOTE}"]
     try:
-        messages = git(pl.top, "log", "--no-show-signature", "--format=%x01%H%n%B", *rng)
+        messages = git(pl.top, "log", "--no-show-signature",
+                       "--format=%x01%H%n%an <%ae>%n%cn <%ce>%n%B", *rng)
         patches = git(pl.top, "log", "-p", "-U0", "-a", "--no-ext-diff", "--no-textconv",
                       "--no-color", "--cc", "--no-show-signature", "--format=%x01%H", *rng)
     except GitFail as e:
@@ -488,7 +555,7 @@ def scan(pl, branch, tip):
     if len(messages) + len(patches) > TEXT_MAX:
         raise Ask(f"the pushed range is over {TEXT_MAX >> 20} MiB, too big to scan")
     for sha, body in records(messages):
-        look(f"commit {sha[:12]}'s message" if sha else "the range's log", body)
+        look(f"commit {sha[:12]}'s message or identities" if sha else "the range's log", body)
     for sha, body in records(patches):
         kept = "\n".join(line if not line.startswith("-") else ""
                          for line in body.split("\n"))
@@ -536,6 +603,8 @@ def classify(event):
         pl = place(cwd)
     except GitFail as e:
         return "ask", f"{TAG} {STANDING} Why: git can't tell where this push runs ({e})."
+    except Unsure as e:
+        return "ask", f"{TAG} {STANDING} Why: {e}."
     if pl is None:
         return "none", ""
     try:
