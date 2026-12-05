@@ -38,6 +38,19 @@ def run(*args, env=None):
     return subprocess.run([sys.executable, *args], capture_output=True, text=True, env=env)
 
 
+
+
+def _dumps_2000():
+    """Whether json writes back 2000 levels: up to 3.14 its encoder recurses and can't."""
+    try:
+        json.dumps(json.loads("[" * 2000 + "]" * 2000))
+    except RecursionError:
+        return False
+    return True
+
+
+DUMPS_2000 = _dumps_2000()
+
 class MergeRule(unittest.TestCase):
     CASES = [
         # (name, baseline, overlay, expected)
@@ -552,6 +565,8 @@ class CcstatuslineSettings(unittest.TestCase):
                 self.assertEqual(len(self.backups(dst)), 1)
                 self.assertIn("has a malformed lines list; backed up to", p.stdout)
 
+    @unittest.skipIf(DUMPS_2000, "this Python's json writes 2000 levels back (3.15 no longer "
+                                 "recurses), so no file read nests too deep to write")
     def test_a_file_too_deep_to_write_back_is_backed_up(self):
         # json reads 2000 levels but can't write them back: the write would crash after
         # truncating the file.
@@ -1179,8 +1194,10 @@ class VerifiedWindow(unittest.TestCase):
         script = ('set -euo pipefail; say() { echo "$*"; }\nwarn() { echo "!! $*" >&2; }\n'
                   f'verified_dir="{self.verified}"\n' + self.detect + "\n"
                   + ("exit 0\n" if stop_after_detect else copy + self.demote))
-        env = {"HOME": self.home, "PATH": "/usr/bin:/bin", "REPO_DIR": REPO,
-               "CLAUDE_DIR": self.claude}
+        # The test's python3 first: the block runs python3 -I, which /usr/bin:/bin finds as
+        # Apple's 3.9 on a Mac, too old for lanelib.
+        env = {"HOME": self.home, "PATH": os.path.dirname(sys.executable) + ":/usr/bin:/bin",
+               "REPO_DIR": REPO, "CLAUDE_DIR": self.claude}
         return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True,
                               timeout=60)
 
