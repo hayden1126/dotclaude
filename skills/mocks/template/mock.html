@@ -755,11 +755,15 @@ function parseChoices(text) {
   return { answers, unmatched, total, matched };
 }
 
-// The sets kept in storage, as [{ name, text }]. Throws when storage does or holds something else.
+// The sets kept in storage, as [{ name, text }]. A stored value that isn't a list of sets, such as one
+// another page wrote under this key, reads as none, as picks do. Throws when storage does.
 function storedSets() {
-  const saved = JSON.parse(localStorage.getItem(COMPARE_KEY) ?? "[]");
-  if (!Array.isArray(saved)) throw new TypeError("not a list of sets");
-  return saved.filter((s) => typeof s?.name === "string" && typeof s.text === "string");
+  const raw = localStorage.getItem(COMPARE_KEY);
+  let saved = [];
+  try {
+    saved = JSON.parse(raw ?? "[]");
+  } catch {}
+  return Array.isArray(saved) ? saved.filter((s) => typeof s?.name === "string" && typeof s.text === "string") : [];
 }
 
 // Applies one add or remove to the stored sets, re-read first so a second tab keeps the sets it added,
@@ -809,7 +813,8 @@ function pasteChoices() {
 function removeSet(set) {
   shellSets.splice(shellSets.indexOf(set), 1);
   storeChange((sets) => {
-    const at = sets.findIndex((s) => s.name === set.name);
+    // By name and text: another tab may since have stored a new set under the same name.
+    const at = sets.findIndex((s) => s.name === set.name && s.text === set.text);
     if (at >= 0) sets.splice(at, 1);
   });
   if (shellView === set.name) shellView = null;

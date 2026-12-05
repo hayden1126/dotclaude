@@ -997,6 +997,28 @@ class Template(unittest.TestCase):
         self.paste(tab, self.theirs(), "Carol")
         self.assertIn("Carol", tab.evaluate(f"localStorage.getItem({key!r})"), "a later paste stores")
 
+    def test_removing_an_old_copy_keeps_another_tab_s_newer_set(self):
+        tab = self.open()
+        key = "mocks:compare:orders-page-mock"
+        self.paste(tab, self.theirs(), "Ann")
+        newer = [{"name": "Ann", "text": self.theirs(last="Leave it out")}]
+        tab.evaluate(f"localStorage.setItem({key!r}, {json.dumps(json.dumps(newer))})")
+        tab.evaluate('document.querySelector(\'#sets .m-drop[aria-label="Remove Ann"]\').click()')
+        self.assertIn("Leave it out", tab.evaluate(f"localStorage.getItem({key!r})") or "")
+
+    def test_a_stored_value_that_is_not_a_list_is_replaced(self):
+        path = self.write()
+        key = "mocks:compare:orders-page-mock"
+        tab = self.open_path(path)
+        for bad in ("{}", "not json"):
+            with self.subTest(bad):
+                tab.evaluate(f"localStorage.setItem({key!r}, {bad!r})")
+                again = self.come_back(path)
+                self.assertEqual(self.errors(again), [])
+                self.assertTrue(again.evaluate('document.getElementById("c-view").hidden'))
+                self.paste(again, self.theirs(), "Carol")
+                self.assertIn("Carol", again.evaluate(f"localStorage.getItem({key!r})"))
+
     def test_a_first_line_that_names_a_gone_question_is_listed(self):
         tab = self.open()
         self.paste(tab, f"1. A gone question: x\n2. {STATUS_QUESTION}: Plain text", "Ann")
