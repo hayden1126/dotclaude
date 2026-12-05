@@ -233,6 +233,7 @@ class CacheUnlink(Base):
         self.link(a, os.path.join(self.code, "py", "m.py"))
         self.assertIn("    ~/code/py/m.py\n", self.run_tool("--files", self.code).stdout)
 
+    @unittest.skipIf(sys.platform == "darwin", "APFS (macOS) refuses a file name that isn't UTF-8")
     def test_a_dir_name_that_isnt_utf8_is_printed_escaped(self):
         a = self.put(os.path.join(self.uv, "archive-v0", "h1", "m.py"))
         odd = os.path.join(os.fsencode(self.code), b"\xff")

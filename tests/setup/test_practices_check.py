@@ -1012,7 +1012,9 @@ class OffFile(Base):
             self.assertEqual(gate.off_file(), want)
 
     def test_engine_and_command_both_refuse_a_dir_above_a_linked_home(self):
-        top = tempfile.mkdtemp(dir=self.tmp)
+        # Resolved: a Mac's temp dir sits under /tmp, itself a link to /private/tmp, and an entry
+        # names a real dir (one written through a link matches no project, so it is inert).
+        top = os.path.realpath(tempfile.mkdtemp(dir=self.tmp))
         os.makedirs(os.path.join(top, "real", "h"))
         os.makedirs(os.path.join(top, "links"))
         home = os.path.join(top, "links", "h")
@@ -1293,6 +1295,7 @@ class RepoFilesCantSilenceIt(Base):
         self.fired()
         self.assertIn("config-malformed", self.log())
 
+    @unittest.skipIf(sys.platform == "darwin", "APFS (macOS) refuses a file name that isn't UTF-8")
     def test_a_skill_folder_whose_name_isn_t_utf_8(self):
         d = os.path.join(self.proj.encode(), b".claude", b"skills", b"\xff")
         os.makedirs(d)
