@@ -26,15 +26,21 @@ run exempt. Re-probe after a Claude Code update. So (route):
               word holds only [A-Za-z0-9_./:,@%+=-] (no `=` first); single-quoted text is literal;
               double-quoted text holds no `$`, backtick or backslash. Commands are split at `|`,
               `||`, `&&`, `;` and newlines; a redirect is `>`, `>>`, `1>` or `2>` with a target
-              of word characters alone, or `2>&1` or `>&2`; a line starting with `#` is a
-              comment. Nothing else reads: `$` in any form, a backtick, parentheses, braces, `!`,
+              of word characters, which may start with a bare `$NAME` or `${NAME}` (`>
+              $TMPDIR/b.md`: zsh neither splits nor globs it, and a redirect can't change gh's
+              argv), or `2>&1` or `>&2`; a line starting with `#` is a comment. Nothing else
+              reads: `$` in any other place or form, a backtick, parentheses, braces, `!`,
               a glob, `~`, `^`, a `#` mid-line, a lone `&`, any `<` (zsh reads `<1-1>` as a
               numeric-range glob: review 6), a backslash, a character outside printable ASCII
               outside quotes (an NBSP or \\r is a blank to some readers and part of a word to
               zsh).
   segments    A segment whose first word is a bare gh is a gh call, judged in full, below.
               Sandbox-off, a first word that is no gh builtin or alias is an extension, which
-              runs with gh's login: it refuses. A `cd <literal>` sets the cwd of the gh calls
+              runs with gh's login: it refuses, as does `gh extension exec <ext>`, and so does
+              `gh config set` of browser, pager, editor, prompt or http_unix_socket, or of a key
+              it can't read: a later exempt call (`gh pr view --web`) would run what it names
+              with the login (config_or_exec). Sandboxed, gh config is no exempt pattern and
+              gh's config dir is unwritable. A `cd <literal>` sets the cwd of the gh calls
               after it when it starts its and-or list or follows only `&&`s in it, and `&&`, `;`,
               a newline or the end follows it; any other cd leaves the cwd unknown, which refuses
               a gated call (zsh runs a cd in a pipeline in a subshell). Any other segment refuses
@@ -68,8 +74,10 @@ ParseBool rejects reads as off, the stricter reading.
           pushed as it stands (check_pushed), else "push first".
 A REST path is read without host, query and fragment, percent-decoded and casefolded, from
 `repos/<o>/<r>/` or `repositories/<id>/`; a non-GET path with a `.` or `..` segment or a `%2e`
-in any case refuses. The body is --input's top-level JSON when there is
-one (gh then sends -f/-F fields in the query string), else the -f/-F fields. Any endpoint whose
+in any case refuses. The body is --input's top-level JSON when there is one (gh then sends
+-f/-F fields in the query string), else the -f/-F fields. A gated call that sets one field key
+twice (across -f and -F, in either order; a `key[]` array aside) refuses: gh 2.89.0 refuses it
+too ("unexpected override existing field"), and the gate never picks a winner. Any endpoint whose
 path is or ends in `graphql` is GraphQL; its query is read inline, from `-F query=@file` or from
 `--input`, with JSON escapes decoded. Each GraphQL pullRequestId must be a literal node id or a
 `$var` bound to one, every literal PR node id is judged, and a mutation with any part this can't
@@ -694,6 +702,7 @@ SETTERS = {".", "source", "exec", "command", "builtin", "noglob", "nocorrect", "
            "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "foreach",
            "end", "case", "esac", "select", "function"}
 CHAINS = ("&&", "||", "|")
+TARGET_PARAM = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})")
 # An assignment word: NAME=, NAME+= or NAME[...]= (review 6).
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*(\[[^\]]*\])?\+?=")
 
@@ -793,6 +802,16 @@ def strict_segments(command, one=False):
             if nxt and nxt in "<>|!&(":
                 return None
             target, i, at_line = True, i + k, False
+            continue
+        elif c == "$" and target and not inword:
+            # A redirect target may start with a bare $NAME or ${NAME}: zsh neither splits nor
+            # globs it, and a redirect can't change gh's argv (review 9). $ anywhere else, or
+            # in any other form, doesn't read.
+            m = TARGET_PARAM.match(command, i)
+            if not m:
+                return None
+            word.append(m.group(0))
+            inword, i, at_line = True, m.end(), False
             continue
         elif c in ";|&":
             if c == "&" and not command.startswith("&&", i):
@@ -965,6 +984,8 @@ def call_actions(call, env_repo, local, depth, off=False):
         if unreadable(sub) and VERBS.search(" ".join(args)):
             raise Refuse(f"`gh pr {sub}` is built by an expansion: write the command out")
         return pr_actions(sub, args[j + 1:], call, pre_repo, env_repo)
+    if off and w1 in ("extension", "extensions", "ext", "config"):
+        config_or_exec(w1, args[i + 1:])
     if w1 in BUILTINS or local or not off:
         return []
     if i > 0 and w1 in alias_table():
@@ -982,6 +1003,44 @@ def call_actions(call, env_repo, local, depth, off=False):
     for c in expanded:
         out += call_actions(c, env_repo, local, depth + 1, off)
     return out
+
+
+# gh config keys whose value is a command or socket a later gh call uses: a call exempt from the
+# sandbox, such as `gh pr view --web`, would run it with gh's login (review 9, finding 3).
+CONFIG_RUNS = {"browser", "pager", "editor", "prompt", "http_unix_socket"}
+
+
+def config_or_exec(w1, rest):
+    """Sandbox-off: deny `gh extension exec <ext>`, which runs an extension with gh's login,
+    and `gh config set` of a CONFIG_RUNS key or a key that can't be read. Sandboxed, gh config
+    is no exempt pattern and gh's config dir is unwritable, so neither is judged there."""
+    words = [w for w in rest if not w.startswith("-")]
+    sub = words[0] if words else None
+    if w1 != "config" and sub == "exec":
+        raise Deny(f"{TAG} `gh {w1} exec` runs an extension, which runs outside the sandbox "
+                   "with gh's login where the gate can't judge it. Run it sandboxed, or run "
+                   "the gh calls it makes as plain gh calls.")
+    if w1 != "config" or sub != "set":
+        return
+    after = rest[rest.index("set") + 1:]
+    key, j = None, 0
+    while j < len(after):
+        a = after[j]
+        if a in ("-h", "--host"):
+            j += 2
+            continue
+        if a.startswith(("--host=", "-h")) or a == "--":
+            j += 1
+            continue
+        if a.startswith("-"):
+            break  # a flag this doesn't know may take a value: the key can't be read
+        key = a
+        break
+    if key is None or unreadable(key) or key in CONFIG_RUNS:
+        what = f"sets {key}, which names a command or socket" if key in CONFIG_RUNS else \
+            "sets a key the gate can't read, which may name a command"
+        raise Deny(f"{TAG} This `gh config set` {what} a later gh call outside the sandbox "
+                   "would run with gh's login. Set it yourself, outside Claude Code.")
 
 
 def pr_actions(sub, rest, call, pre_repo, env_repo):
@@ -1110,6 +1169,12 @@ def api_actions(rest, call, env_repo):
     if re.search(r"(?i)%2e", path) or any(s in (".", "..") for s in segs):
         raise Refuse("`gh api`'s endpoint path holds a dot segment (`.`, `..` or an encoded dot, "
                      "%2e), which can hide what it names: write the path out plainly")
+    keys = [value.partition("=")[0] for _, value in fields]
+    twice = next((k for k in keys if keys.count(k) > 1 and not k.endswith("[]")), None)
+    if twice is not None:
+        raise Refuse(f"this `gh api` call sets the field {twice} twice, which gh refuses "
+                     "(\"unexpected override existing field\", gh 2.89.0), and the gate won't "
+                     "pick a winner either: set it once")
     v = gp.Verdict([], None)
     texts, named, jsons = [], {}, []
     for name, value in fields:

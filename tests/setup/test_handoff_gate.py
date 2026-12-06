@@ -8,6 +8,7 @@ config dir in the temp dir."""
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -225,7 +226,11 @@ class Spellings(Base):
               "gh pr ready 5 >! /dev/null", "gh pr ready 5(N)", "gh pr ready(N) 5",
               "gh pr ready 5 # c", "gh pr ready ~", "gh pr ready 5 >| out", "gh pr ready 5 &> out",
               "gh pr ready 5 <<< x", "gh pr ready =5", "gh pr ready 5 !", "gh pr ready 5 |& cat",
-              "gh pr view 5 > $TMPDIR/b.md", "gh pr ready 'a''b'", "gh pr ready 3>x",
+              "gh pr ready 'a''b'", "gh pr ready 3>x",
+              # Review 9, finding 4: only a bare $NAME or ${NAME} starts a redirect target.
+              "gh pr view 5 > ${TMPDIR:-x}/b", "gh pr view 5 > $1", "gh pr view 5 > $(x)",
+              "gh pr view 5 > a$X", "gh pr view 5 > $X$Y", "gh pr view 5 > $TMPDIR/*.md",
+              "gh pr view 5 > ${X}${Y}", "gh pr view 5 > $", "gh pr view 5 > ${}", "gh pr $X > o",
               "gh pr ready 5 &&", "gh pr view 5; eval 'gh pr ready 5'",
               "gh pr view 5\nalias x='gh pr ready 5'", "gh pr view 5; GH_REPO=o/x gh pr ready 5",
               # Review 6, finding 1: zsh reads `<1-1>` as a numeric-range glob, so no `<` reads.
@@ -271,6 +276,8 @@ class Spellings(Base):
             "gh pr view 5 2>&1 | head", "gh pr view 5 2>/dev/null", "# gh pr ready\ngh pr view 5",
             "gh pr list --search 'is:open $x'", "gh pr view 5 -q .title >> notes.md",
             "eval ls", "ls", "gh pr view 5 >&2", "gh pr view 5 1>o", "gh pr view 5 2>err",
+            "gh pr view 5 > $TMPDIR/b.md", "gh pr view 5 > ${TMPDIR}/b.md",
+            "gh pr view 5 2>$HOME/err", "gh pr view 5 >$TMPDIR", "gh pr view 5 >> $T_1.log",
             # Review 7, finding 4: a shell name as a plain argument runs nothing.
             "gh pr diff 5 | grep bash", "gh pr diff 5 | grep sh", "gh pr diff 5 | grep 'bash'",
             "gh pr view 5 | grep -c eval", "gh pr view 5; print hi",
@@ -278,7 +285,8 @@ class Spellings(Base):
     # Read, and each gh call judged: allowed after a handoff, refused while stale.
     JUDGED = ("gh pr ready 5 && echo ok", "gh pr ready 5 | cat", "gh pr ready 5 > out",
               "gh pr merge 5\ngh pr ready 5", "gh pr view 5 | cat; gh pr ready 5",
-              "gh pr ready 5 2>&1 | tail -3", "gh pr view 5 &&\n\ngh pr ready 5")
+              "gh pr ready 5 2>&1 | tail -3", "gh pr view 5 &&\n\ngh pr ready 5",
+              "gh pr ready 5 > $TMPDIR/out")
     JUDGED_OFF = ("echo hi; gh pr ready 5", "cd . && gh pr ready 5", "cd .\ngh pr ready 5",
                   "true && cd . && gh pr ready 5", "cd . ; gh pr view 5 | cat && gh pr ready 5")
 
@@ -424,6 +432,30 @@ class Spellings(Base):
         self.assertRefused("gh myext 5", "extension", off=True)
         self.assertAllowed("gh myext 5")
         self.assertAllowed("gh run list", off=True)
+    def test_extension_exec_refuses_sandbox_off(self):
+        # Review 9, finding 2: `gh extension exec <ext>` runs an extension with the login.
+        for command in ("gh extension exec myext 5", "gh ext exec myext", "gh extensions exec x",
+                        "gh extension --help exec x"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "extension", off=True)
+                self.assertAllowed(command)
+        self.assertAllowed("gh extension list", off=True)
+
+    def test_config_writes_that_run_commands_refuse_sandbox_off(self):
+        # Review 9, finding 3: a later exempt --web read could run what these keys name.
+        for key in ("browser", "pager", "editor", "prompt", "http_unix_socket"):
+            for command in (f"gh config set {key} x", f"gh config set -h github.com {key} x",
+                            f"gh config set --host=github.com {key} x"):
+                with self.subTest(command=command):
+                    self.assertRefused(command, "gh config", off=True)
+                    self.assertAllowed(command)  # sandboxed: no exempt pattern, config unwritable
+        self.assertRefused("gh config set", "gh config", off=True)  # no key to read
+        self.assertRefused("gh config set --frob x y", "gh config", off=True)
+        for command in ("gh config set git_protocol ssh", "gh config get pager",
+                        "gh config list"):
+            with self.subTest(command=command):
+                self.assertAllowed(command, off=True)
+
     def test_ready_and_create_refuse_while_stale(self):
         self.stale()
         for command in self.READY + self.CREATE:
@@ -528,6 +560,21 @@ class Api(Base):
         self.assertAllowed("gh api repos/o/r/merges -f base=main -f head=refs/heads/feat")
         self.assertRefused("gh api repos/o/r/merges -f base=main -f head=0123abc",
                            "name the branch")
+
+    def test_a_duplicate_field_key_refuses(self):
+        # Review 9, finding 1: gh 2.89.0 refuses a key set twice across -f and -F, in either
+        # order; the gate refuses it too rather than pick a winner.
+        self.rows[0]["handoff_why"] = None
+        for command in ("gh api repos/o/r/merges -f base=main -F head=feat -f head=other",
+                        "gh api repos/o/r/merges -f base=main -f head=other -F head=feat",
+                        "gh api repos/o/r/pulls -f head=feat -f draft=true -F draft=false",
+                        "gh api repos/o/r/pulls -f head=feat -F draft=false -f draft=true",
+                        "gh api graphql -f query='mutation { x }' -F query=@q.graphql"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "twice")
+        self.assertAllowed("gh api repos/o/r/merges -f base=main -f head=feat")
+        self.assertAllowed("gh api repos/o/r/issues/5/labels -f 'labels[]=a' -f 'labels[]=b'")
+        self.assertAllowed("gh api -X GET repos/o/r/pulls -f per_page=1 -f per_page=2")
 
     def test_dot_segments_in_a_non_get_path_refuse(self):
         # Review 8, finding 4.
@@ -1045,6 +1092,39 @@ class ChildEnv(unittest.TestCase):
         self.assertFalse(keys & set(leak), keys)
         self.assertLessEqual(keys, {"HOME", "PATH", "LC_ALL", "XDG_STATE_HOME",
                                     "CLAUDE_CONFIG_DIR", "LC_CTYPE"})
+
+
+class PinnedToGh(unittest.TestCase):
+    """The flag tables the gate reads gh pr ready, merge and create with (its own PR_VALUE and
+    PR_BOOL, else gh_publish_check's) hold every flag the installed gh's help lists for them, as
+    the kind gh gives it and with its short (review 9, finding 5; as test_gh_publish_check's
+    PinnedToGh). `gh help` reads no network."""
+
+    def test_the_gated_forms_tables_hold_every_flag_of_gh_help(self):
+        gh = shutil.which("gh")
+        if not gh:
+            self.skipTest("gh is not installed")
+        cfg = tempfile.mkdtemp(prefix="gh-cfg-")
+        self.addCleanup(shutil.rmtree, cfg, ignore_errors=True)
+        env = dict(os.environ, GH_CONFIG_DIR=cfg, GH_NO_UPDATE_NOTIFIER="1", NO_COLOR="1")
+        gp = G.gh_publish()
+        for kind in ("ready", "merge", "create"):
+            values = G.PR_VALUE.get(kind) or gp.VALUE_FLAGS[("pr", kind)]
+            bools = G.PR_BOOL.get(kind) or gp.BOOL_FLAGS[("pr", kind)]
+            out = subprocess.run([gh, "help", "pr", kind], capture_output=True, text=True,
+                                 env=env, timeout=30).stdout
+            value, boolean = {}, {}
+            for sec in re.findall(r"^(?:INHERITED )?FLAGS\n(.*?)(?=^\S|\Z)", out, re.M | re.S):
+                for line in sec.splitlines():
+                    m = re.match(r"\s+(?:(-\w), )?(--[\w-]+) (\S+)\s{2,}", line + "  ")
+                    if m and not line.split(m.group(2), 1)[1].startswith("  "):
+                        value[m.group(2)] = m.group(1)
+                    elif m := re.match(r"\s+(?:(-\w), )?(--[\w-]+)", line):
+                        boolean[m.group(2)] = m.group(1)
+            with self.subTest(kind=kind):
+                self.assertTrue(value or boolean, "gh help listed no flags")
+                self.assertEqual(value, {k: values.get(k, "missing") for k in value})
+                self.assertEqual(boolean, {k: bools.get(k, "missing") for k in boolean})
 
 
 class Shim(unittest.TestCase):
