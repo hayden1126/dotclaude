@@ -245,8 +245,8 @@ class Place:
 
 
 def place(cwd):
-    """The Place for cwd, or None (not a repo, not opted in, or neither the main checkout nor a
-    shared lane). GitFail when git can't say."""
+    """The Place for cwd, or None (not a repo, not opted in, or neither the main checkout nor
+    inside a registered lane's folder). GitFail when git can't say."""
     try:
         out = git(cwd, "rev-parse", "--path-format=absolute", "--show-toplevel",
                   "--git-common-dir").decode("utf-8", "surrogateescape").splitlines()
@@ -269,15 +269,24 @@ def place(cwd):
         return None
     if top == os.path.dirname(common):
         return Place("lead", top, common, config=config)
-    lane_id = os.path.basename(top)
-    recorded = registered(common, lane_id, top)
-    if recorded is None:
-        return None
+    # the lane whose folder holds top: top itself, or an ancestor when top is a checkout nested
+    # in a lane (`lane next`'s <lane>/.lane-next/tree), which belongs to that lane
+    d = top
+    while True:
+        lane_id = os.path.basename(d)
+        recorded = registered(common, lane_id, d) if lane_id else None
+        if recorded is not None:
+            break
+        if os.path.dirname(d) == d:
+            return None
+        d = os.path.dirname(d)
+    # a lane not on lane/<its id>, or a checkout nested in one, gets no standing OK; its
+    # private-fix flag still asks
+    if d != top or recorded != LANE_BRANCH + lane_id:
+        return Place("lane", top, common, lane_id, None, config, shared=False)
     ref = git(top, "symbolic-ref", "-q", "HEAD", ok=(0, 1)).decode("utf-8", "replace").strip()
     branch = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else None
-    # a lane not on lane/<its id> gets no standing OK, but its private-fix flag still asks
-    return Place("lane", top, common, lane_id, branch, config,
-                 shared=recorded == LANE_BRANCH + lane_id)
+    return Place("lane", top, common, lane_id, branch, config)
 
 
 def registered(common, lane_id, top):

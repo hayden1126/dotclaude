@@ -199,6 +199,44 @@ class LanePushes(Base):
         self.flag_private_fix("feat-x")
         self.assertKind("ask", "git push origin feat/x", cwd=self.lanes["feat-x"])
 
+    def test_a_flagged_lane_asks_from_a_checkout_inside_it(self):
+        # `lane next` builds <lane>/.lane-next/tree, a checkout whose top isn't the lane's: it
+        # belongs to the lane, so the flag asks there too; no standing OK comes from it
+        self.add_lane("fix", "lane/fix")
+        inner = os.path.join(self.lanes["fix"], ".lane-next", "tree")
+        git("worktree", "add", "-q", "-b", "next/fix", inner, "main", cwd=self.main)
+        self.assertKind("none", "git push origin next/fix", cwd=inner)
+        self.flag_private_fix("fix")
+        for c in ("git push origin next/fix", "git push origin lane/fix"):
+            self.assertIn("private", self.assertKind("ask", c, cwd=inner))
+
+    def test_a_flagged_lane_that_isnt_shared_asks_for_every_push_form(self):
+        self.add_lane("fix", "fix")
+        lane = self.lanes["fix"]
+        cases = (("git push --force origin fix", None), ("git push origin main", None),
+                 ("bash -c 'git push origin fix'", True))
+        for c, off in cases:  # a parse refusal, a non-plain push, sandbox-off push text
+            event = {"tool_name": "Bash", "tool_input": {"command": c}, "cwd": lane}
+            if off:
+                event["tool_input"]["dangerouslyDisableSandbox"] = True
+            self.assertEqual(P.classify(event)[0], "none", c)
+        self.flag_private_fix("fix")
+        for c, off in cases:
+            event = {"tool_name": "Bash", "tool_input": {"command": c}, "cwd": lane}
+            if off:
+                event["tool_input"]["dangerouslyDisableSandbox"] = True
+            got, reason = P.classify(event)
+            self.assertEqual(got, "ask", c)
+            self.assertIn("private", reason, c)
+
+    def test_an_unreadable_flag_dir_asks_for_a_lane_that_isnt_shared(self):
+        self.add_lane("fix", "fix")
+        d = self.config_path().removesuffix(".toml") + ".private-fix"
+        with open(d, "w") as f:
+            f.write("x")
+        self.assertIn("private", self.assertKind("ask", "git push origin fix",
+                                                 cwd=self.lanes["fix"]))
+
     def test_a_flagged_lane_asks_even_for_its_own_branch(self):
         self.flag_private_fix("feat")
         reason = self.assertKind("ask", "git push origin lane/feat")
