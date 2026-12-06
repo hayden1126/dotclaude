@@ -15,9 +15,23 @@ import tempfile
 import time
 import unittest
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import _host
+
+REPO =os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HOOK = os.path.join(REPO, "hooks", "overwrite-guard.sh")
 SID = "4c9dfc5e-45ab-47c6-8a18-8c674f3ff52b"
+
+
+def old_bash():
+    """A bash older than 4 on this host (a Mac's /bin/bash is 3.2), else None: the shim cuts
+    less there."""
+    for path in ("/bin/bash", shutil.which("bash")):
+        if path and os.access(path, os.X_OK):
+            p = subprocess.run([path, "-c", 'echo "${BASH_VERSINFO[0]}"'], capture_output=True,
+                               text=True, timeout=10)
+            if p.stdout.strip().isdigit() and int(p.stdout) < 4:
+                return path
+    return None
 
 
 def use(tid, name, **inp):
@@ -832,7 +846,7 @@ class BashGuard(Fixture):
         self.entries([], path=agent_transcript)
         self.denied(f"echo x > {self.NAME}", agent_id="a1b2c3")
 
-    def hooks_copy(self, module=None, lexer=None):
+    def hooks_copy(self, module=None, lexer=None, bash="bash"):
         """A copy of the shim with its module (or the real one) and, optionally, a lexer module."""
         hooks = os.path.join(self.tmp, "hooks")
         os.makedirs(hooks, exist_ok=True)
@@ -848,7 +862,7 @@ class BashGuard(Fixture):
         def run(command):
             event = {"session_id": SID, "transcript_path": self.transcript, "cwd": self.proj,
                      "tool_name": "Bash", "tool_input": {"command": command}}
-            return subprocess.run(["bash", os.path.join(hooks, "overwrite-guard.sh")],
+            return subprocess.run([bash, os.path.join(hooks, "overwrite-guard.sh")],
                                   input=json.dumps(event), capture_output=True, text=True,
                                   env=env, timeout=10).stdout
         return run
@@ -863,6 +877,43 @@ class BashGuard(Fixture):
         for command in (f"echo x > {self.NAME}", "echo x | tee notes.md"):
             run(command)
             self.assertTrue(os.path.exists(ran), command)
+            os.remove(ran)
+
+    # `>>` and `>&2` only: every cut matches, and nothing is left for python.
+    DENSE = "x >>y >&2 ; "
+
+    def test_the_shim_cuts_up_to_16_kb_on_bash_4_and_up(self):
+        bash = _host.host_bash()
+        if not bash:
+            self.skipTest("no bash 5 or newer on PATH")
+        ran = os.path.join(self.tmp, "ran")
+        run = self.hooks_copy(module=f"open({ran!r}, 'a').write('x')\n", bash=bash)
+        for size in (1500, 3000, 15000):
+            start = time.monotonic()
+            run(self.DENSE * (size // len(self.DENSE)))
+            # 0.015 s measured at 16 KB on bash 5.2 (2026-12-06).
+            self.assertLess(time.monotonic() - start, 2, size)
+            self.assertFalse(os.path.exists(ran), size)
+        run(self.DENSE * 1500)   # past 16 KB, python judges it
+        self.assertTrue(os.path.exists(ran))
+
+    def test_the_shim_cuts_only_up_to_2_kb_on_old_bash(self):
+        # bash 3.2 on a Mac: the same 16 KB dense event took the cuts 36 s (2026-12-06), so past
+        # 2 KB the shim hands the event to python instead.
+        bash = old_bash()
+        if not bash:
+            self.skipTest("no bash older than 4 here")
+        ran = os.path.join(self.tmp, "ran")
+        run = self.hooks_copy(module=f"open({ran!r}, 'a').write('x')\n", bash=bash)
+        start = time.monotonic()
+        run(self.DENSE * (1500 // len(self.DENSE)))
+        self.assertLess(time.monotonic() - start, 2)
+        self.assertFalse(os.path.exists(ran))
+        for size in (3000, 15000):
+            start = time.monotonic()
+            run(self.DENSE * (size // len(self.DENSE)))
+            self.assertLess(time.monotonic() - start, 2, size)
+            self.assertTrue(os.path.exists(ran), size)
             os.remove(ran)
 
     def test_python_skips_the_lexer_without_a_write(self):

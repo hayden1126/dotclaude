@@ -18,9 +18,14 @@ event=$(cat)
 # a JSON string is escaped, so only the real tool_name key matches.
 # bash's ${var//...} rescans the string at each match (a 465 KB command took 67 s, 64 KB 2.2 s),
 # so an event over 16 KB goes straight to python, whose cut is linear (0.02 s at 465 KB).
+# bash 3.2 (a Mac's /bin/bash) grows far faster with the number of matches: an event dense with
+# `>>` and `>&2` took 0.59 s at 4 KB and 36 s at 16 KB there (bash 5: 0.015 s at 16 KB), so
+# below bash 4 the cuts run only on an event of 2 KB or less.
+cap=16384
+[ "${BASH_VERSINFO[0]}" -lt 4 ] && cap=2048
 case "$event" in
     *'"tool_name":"Bash"'* | *'"tool_name": "Bash"'*)
-        [ "${#event}" -gt 16384 ] && rest='>' || rest=${event//>>/}
+        [ "${#event}" -gt "$cap" ] && rest='>' || rest=${event//>>/}
         # An fd copy (>&2, >&-) only where the word ends there: `>&1.log` writes a file. In the
         # JSON the command ends at a quote and a newline or tab is \n or \t; any other backslash
         # (`>&1\.log`) is the command's own.
