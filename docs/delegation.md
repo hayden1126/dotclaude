@@ -628,9 +628,12 @@ from git's objects and index:
   or `--discard-changes` is a hard reset to its target and adds the same, except a `switch -c`,
   `-C` or `--detach` with no start point, which stays on HEAD's commit (a `switch --orphan`
   empties the tree, so a forced one adds them too);
-- merge: each rev's changes since its merge base, plus, with `--autostash` or the repo's
-  `merge.autoStash`, the staged paths and the protected files the worktree changed (git stashes
-  and hard-resets them first, unless the merge is up to date); rebase: HEAD to the new base plus
+- merge: each rev's changes since its merge base, plus, with an autostash, the staged paths
+  and the protected files the worktree changed (git stashes and hard-resets them first, unless
+  the merge is up to date). The last `--autostash` or `--no-autostash` of the current branch's
+  `branch.<name>.mergeOptions` (read ahead of the command line, split as git splits it; options
+  it can't split count as an autostash) and the command line decides, else the repo's
+  `merge.autoStash`; rebase: HEAD to the new base plus
   every path a replayed commit touches (an up-to-date rebase writes none), and always the staged
   paths and the protected files the worktree changed (an autostash resets them first, even
   before an up-to-date rebase, and without one git refuses a dirty tree); cherry-pick and
@@ -686,8 +689,8 @@ Not covered:
   `<tree-ish> -- <paths>` and restore can rewrite one unseen;
 - an untracked file: a `stash -u` or `-a` that deletes a protected one, or a checkout that writes
   over one, isn't refused;
-- a `merge.autoStash` set in global or system config, by `git -c` or by a `GIT_CONFIG_*`
-  variable: the guard's git turns those off and reads the repo's config only. A rebase doesn't
+- a `merge.autoStash` or `branch.<name>.mergeOptions` set in global or system config, by
+  `git -c` or by a `GIT_CONFIG_*` variable: the guard's git turns those off and reads the repo's config only. A rebase doesn't
   depend on its `rebase.autoStash`, since its dirty paths always count;
 - other tree writers (apply, read-tree `-u`, checkout-index).
 

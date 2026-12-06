@@ -24,9 +24,12 @@ Which paths each form writes, worked out ahead from git's objects (Repo):
     (git's --guess); for checkout, any other name is a pathspec restored from the index, which
     writes no protected path git didn't already have there.
   - merge <rev>...: what each rev changed since its merge base with HEAD (its whole tree when
-    there is none); no rev is @{upstream}. With --autostash or the repo's merge.autoStash (the
-    last of --autostash and --no-autostash wins), also what a hard reset writes back, unless
-    every rev is already merged: git stashes and resets the tree first.
+    there is none); no rev is @{upstream}. With an autostash, also what a hard reset writes
+    back, unless every rev is already merged: git stashes and resets the tree first. It
+    autostashes on the last --autostash or --no-autostash of the current branch's
+    branch.<name>.mergeOptions (which git reads ahead of the command line, split as git splits
+    it; options it can't split count as one) and the command line, else the repo's
+    merge.autoStash.
   - rebase [--onto X] [<upstream> [<branch>]], --root, --keep-base: HEAD to the new base, the
     branch's own tip, and every path a replayed commit (upstream..branch, merges dropped)
     touches. An up-to-date rebase (git's fast-forward check: plain options, upstream an
@@ -113,8 +116,8 @@ rebase -i todo edits; a worktree change that isn't staged is seen only by what r
 worktree (a stash push, a reset --hard, a forced switch or checkout, a rebase --skip or
 --abort), so checkout <tree> -- <paths> and restore can rewrite one unseen; an untracked file
 is never seen, so a stash -u or -a that deletes a protected one, or a checkout that writes over
-one, isn't refused; a merge.autoStash set in global or system config, by `git -c` or by a
-GIT_CONFIG_* variable isn't seen, since the guard's git reads the repo's config only (a rebase
+one, isn't refused; a merge.autoStash or branch.<name>.mergeOptions set in global or system
+config, by `git -c` or by a GIT_CONFIG_* variable isn't seen, since the guard's git reads the repo's config only (a rebase
 doesn't depend on it: its dirty paths always count); other tree writers (apply, read-tree -u,
 checkout-index) aren't judged.
 
@@ -700,12 +703,55 @@ def merge_paths(repo, opts, pos, paths):
         out |= set().union(*(repo.between(b, theirs) for b in bases)) if bases else \
             repo.tree(theirs)
     # An autostash stashes the dirty tree and hard-resets it, unless git finds the merge up to
-    # date first. The last of --autostash and --no-autostash wins over merge.autoStash.
-    stash = [n for n, _ in opts if n in ("autostash", "no-autostash")]
-    if not up_to_date and (stash[-1] == "autostash" if stash else
-                           repo.config_bool("merge.autoStash", False)):
+    # date first.
+    if not up_to_date and merge_autostash(repo, opts):
         out |= dirty(repo)
     return out
+
+
+def merge_autostash(repo, opts):
+    """Whether a merge autostashes: the last --autostash or --no-autostash of the current
+    branch's branch.<name>.mergeOptions (options git reads ahead of the command line's) and the
+    command line, else merge.autoStash. Options git can't read (it then refuses the merge)
+    count as an autostash."""
+    branch = repo.run("rev-parse", "--symbolic-full-name", "HEAD").removeprefix("refs/heads/")
+    text = repo.run("config", "--get", f"branch.{branch}.mergeOptions", ok=(0, 1))
+    words = split_cmdline(text) if text else []
+    if words is None:
+        return True
+    try:
+        early = parse_args("merge", words)[0]
+    except Refuse:
+        return True
+    stash = [n for n, _ in early + opts if n in ("autostash", "no-autostash")]
+    return stash[-1] == "autostash" if stash else repo.config_bool("merge.autoStash", False)
+
+
+def split_cmdline(text):
+    """The words of an option string as git's split_cmdline reads it: split at spaces, tabs and
+    newlines outside quotes, quotes removed, a backslash outside single quotes taking the next
+    character as it is. None where git refuses it (an open quote, a trailing backslash)."""
+    words, word, quoted, i = [], [], None, 0
+    while i < len(text):
+        c = text[i]
+        i += 1
+        if not quoted and c in " \t\n\r":
+            words.append("".join(word))
+            word = []
+            while i < len(text) and text[i] in " \t\n\r":
+                i += 1
+        elif not quoted and c in "'\"":
+            quoted = c
+        elif c == quoted:
+            quoted = None
+        else:
+            if c == "\\" and quoted != "'":
+                if i == len(text):
+                    return None
+                c = text[i]
+                i += 1
+            word.append(c)
+    return None if quoted else words + ["".join(word)]
 
 
 def todo_paths(repo, text, where):

@@ -499,6 +499,43 @@ class Autostash(Base):
         # Already up to date: git returns before it stashes (measured with git 2.43).
         self.allowed("git merge main~1")
 
+    def stashes(self, *args):
+        """Whether a real git merge says it made an autostash; the merge is then undone."""
+        lane = self.git("rev-parse", "HEAD")
+        p = subprocess.run(["git", "merge", *args], cwd=self.proj, env=self.genv,
+                           capture_output=True, text=True, timeout=30)
+        self.git("reset", "-q", "--hard", lane)
+        self.write(".claude/skills/x", "edited\n")
+        return "Created autostash" in p.stdout + p.stderr
+
+    def test_a_merge_reads_the_branch_s_merge_options_before_its_own(self):
+        # git reads branch.<current>.mergeOptions as options ahead of the command line's, and
+        # over merge.autoStash.
+        self.git("config", "branch.lane.mergeOptions", "--autostash")
+        self.refused("git merge plain", ".claude/skills/x")
+        self.assertTrue(self.stashes("plain"))
+        self.allowed("git merge --no-autostash plain")
+        self.assertFalse(self.stashes("--no-autostash", "plain"))
+        self.git("config", "merge.autoStash", "true")
+        self.git("config", "branch.lane.mergeOptions", "-q --no-autostash")
+        self.allowed("git merge plain")
+        self.assertFalse(self.stashes("plain"))
+        self.git("config", "--unset", "merge.autoStash")
+        # Split as git splits it: quotes, and a backslash outside single quotes.
+        for options in ('--log "--auto"stash', "-q\t--autos\\tash"):
+            with self.subTest(options=options):
+                self.git("config", "branch.lane.mergeOptions", options)
+                self.refused("git merge plain", ".claude/skills/x")
+                self.assertTrue(self.stashes("plain"))
+        # One git can't split (it then refuses the merge) counts as an autostash.
+        self.git("config", "branch.lane.mergeOptions", "'--no-autostash")
+        self.refused("git merge plain", ".claude/skills/x")
+        # Another branch's options don't apply.
+        self.git("config", "branch.lane.mergeOptions", "-q")
+        self.git("config", "branch.plain.mergeOptions", "--autostash")
+        self.allowed("git merge plain")
+        self.assertFalse(self.stashes("plain"))
+
     def conflicting(self):
         """Branches u and w off main~1 that conflict on f alone; w is checked out with the
         protected change in its worktree."""
