@@ -796,6 +796,15 @@ class Shim(Base):
                                timeout=30)
         self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
 
+    def test_the_shim_reads_a_large_event_from_a_pipe_in_one_go(self):
+        # A byte-at-a-time read takes about 1 s per MB on a pipe; 8 MB would pass the timeout.
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout plain"},
+                              "cwd": self.proj, "session_id": "s1", "pad": "x" * (8 << 20)})
+        p = subprocess.run(["bash", HOOK], input=payload, capture_output=True, text=True,
+                           env=dict(self.env(), XDG_STATE_HOME=os.path.join(self.tmp, "state")),
+                           timeout=4)
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
+
     def test_an_empty_event_is_refused(self):
         p = subprocess.run(["bash", HOOK], input="  \n", capture_output=True, text=True,
                            timeout=30)
