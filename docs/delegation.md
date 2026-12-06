@@ -660,7 +660,9 @@ It fails closed: a target that won't resolve, a git error, an expansion in a git
 `cd` lost, a command that won't parse, a missing or unreadable `policy.toml` or settings file,
 a state file in the git dir (such as `BISECT_START`) that is a symlink, isn't a regular file or
 is over 64 KiB, a patch that isn't a regular file, or a check past its 3-second budget refuses
-the call. The files it reads are opened without blocking, so a FIFO can't stall it. Its git is
+the call. The files it reads are opened without blocking, so a FIFO can't stall it. It reads
+`ORIG_HEAD` and `BISECT_HEAD` through git, as refs, since a reftable repo keeps them in its
+ref store rather than as files. Its git is
 hardened as the hook runs outside the sandbox in a repo whose config a sandboxed session may
 have written: a system git, no `GIT_*` variables, no global or system config, no transport,
 `core.fsmonitor` off, and only object, index and config reads, so no filter, driver or hook

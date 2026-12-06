@@ -298,6 +298,47 @@ class Continuations(Base):
         self.refused("git am --continue", ".claude/skills/x")
         self.refused("git am --skip", ".claude/skills/x")
 
+    def pack_pseudo_ref(self, name):
+        """Moves the pseudo-ref `name` from its file in the git dir to packed-refs. A reftable
+        repo (git 2.45+) keeps ORIG_HEAD and BISECT_HEAD in its ref store with no file; git 2.43
+        has no reftable, so this stands in: git still resolves the ref, and no file holds it."""
+        gitdir = self.git("rev-parse", "--absolute-git-dir")
+        sha = self.git("rev-parse", "--verify", name)
+        os.remove(os.path.join(gitdir, name))
+        with open(os.path.join(gitdir, "packed-refs"), "a") as f:
+            f.write(f"{sha} {name}\n")
+        self.assertFalse(os.path.exists(os.path.join(gitdir, name)))
+        self.assertEqual(self.git("rev-parse", "--verify", name), sha)
+
+    def test_am_abort_resolves_orig_head_as_a_ref(self):
+        # An am applied a protected change, then stopped on a conflict over f; its abort resets
+        # HEAD to ORIG_HEAD.
+        self.git("switch", "-q", "-c", "u", "main~1")
+        self.commit("u1", f="u\n")
+        self.git("switch", "-q", "-c", "w", "main~1")
+        self.commit("w1", **{".claude__skills__x": "w\n"})
+        self.commit("w2", f="w\n")
+        with open(os.path.join(self.tmp, "w.mbox"), "w") as f:
+            f.write(self.git("format-patch", "-2", "--stdout", "w"))
+        self.git("switch", "-q", "u")
+        self.git("am", os.path.join(self.tmp, "w.mbox"), check=False)
+        self.refused("git am --abort", ".claude/skills/x")
+        self.pack_pseudo_ref("ORIG_HEAD")
+        self.refused("git am --abort", ".claude/skills/x")
+
+    def test_a_no_checkout_bisect_is_read_from_the_bisect_head_ref(self):
+        self.git("bisect", "start", "--no-checkout")
+        self.git("bisect", "bad", "main")
+        self.pack_pseudo_ref("BISECT_HEAD")
+        self.allowed("git bisect good main~1")
+        # git checks for BISECT_HEAD by that exact name: refs/BISECT_HEAD doesn't count, and
+        # git checks the next commit out.
+        gitdir = self.git("rev-parse", "--absolute-git-dir")
+        with open(os.path.join(gitdir, "packed-refs"), "w") as f:
+            f.write("")
+        self.git("update-ref", "refs/BISECT_HEAD", "main")
+        self.refused("git bisect good main~1", ".claude/skills/x")
+
     def test_cherry_pick_continue_reads_the_sequencer(self):
         self.stop_rebase()
         self.git("switch", "-q", "u")

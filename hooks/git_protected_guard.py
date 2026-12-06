@@ -66,7 +66,9 @@ A target that won't resolve, a git error, a word holding an expansion ($X, $(...
 lost, or a command that won't parse while it names a guarded subcommand refuses (fail closed).
 So does a file the guard reads itself (read_regular) that isn't a regular file: it is opened
 without blocking and checked after the open, and a state file in the git dir, which a
-sandboxed session can write, must also be no symlink and at most STATE_MAX bytes.
+sandboxed session can write, must also be no symlink and at most STATE_MAX bytes. The
+pseudo-refs ORIG_HEAD (am --abort) and BISECT_HEAD are refs, read through git as git reads
+them, never as files: a reftable repo (git 2.45+) keeps them in its ref store.
 
 Who runs sandboxed: everything but a call with `dangerouslyDisableSandbox: true` and a line
 that is one plain call matching a sandbox.excludedCommands pattern whole (Claude Code 2.1.333
@@ -389,6 +391,13 @@ class Repo:
             return None
         return self.run("rev-parse", "--verify", "--quiet", "--end-of-options",
                         f"{name}^{{{peel}}}", ok=(0, 1)) or None
+
+    def pseudo_ref(self, name):
+        """Whether the pseudo-ref `name` (BISECT_HEAD) exists by that exact name, as git's own
+        check reads it: through the ref store, not as a file in the git dir (a reftable repo,
+        git 2.45+, has none), and not refs/<name> or another ref the name would expand to."""
+        return self.run("rev-parse", "--verify", "--quiet", "--symbolic-full-name",
+                        "--end-of-options", name, ok=(0, 1)) == name
 
     def need(self, name, peel="commit"):
         sha = self.rev(name, peel)
@@ -860,7 +869,10 @@ def am_paths(repo, opts, pos, paths, cwd):
     if has(opts, "quit", "show-current-patch"):
         return set()
     if has(opts, "abort"):
-        return abort_paths(repo, ("ORIG_HEAD",)) | staged(repo)
+        # HEAD back to ORIG_HEAD, resolved as git resolves it: a ref, which a reftable repo
+        # keeps in its ref store rather than a file.
+        orig = repo.rev("ORIG_HEAD")
+        return (repo.between(head(repo), orig) if orig else set()) | staged(repo)
     if has(opts, "continue", "skip", "resolved"):
         # A skip first drops the patch it stopped on, resetting the index to HEAD.
         return am_rest_paths(repo, opts) | (staged(repo) if has(opts, "skip") else set())
@@ -921,7 +933,7 @@ def bisect_paths(repo, opts, pos, paths):
     if action in ("run", "replay"):
         raise Refuse(f"bisect {action} checks out commit after commit, which can't be told ahead")
     started = repo.state("BISECT_START")
-    no_checkout = repo.state("BISECT_HEAD") is not None
+    no_checkout = repo.pseudo_ref("BISECT_HEAD")
     h = head(repo)
     if action == "reset":
         if started is None or no_checkout:
