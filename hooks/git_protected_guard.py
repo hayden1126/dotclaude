@@ -14,7 +14,8 @@ Which paths each form writes, worked out ahead from git's objects (Repo):
 
   - switch/checkout <rev>, switch -c/-C, checkout -b/-B with a start point, switch --orphan,
     reset --hard/--merge/--keep [<rev>]: what differs between HEAD and the target. A new
-    branch with no start point writes nothing. A name that isn't a rev but one remote's branch
+    branch with no start point writes nothing. A reset also writes back every path where the
+    index differs from HEAD, and --hard every protected file the worktree changed. A name that isn't a rev but one remote's branch
     of that name is the target (git's --guess); for checkout, any other name is a pathspec
     restored from the index, which writes no protected path git didn't already have there.
   - merge <rev>...: what each rev changed since its merge base with HEAD (its whole tree when
@@ -28,12 +29,15 @@ Which paths each form writes, worked out ahead from git's objects (Repo):
   - am <files>: the paths in each patch's `diff --git`, ---/+++, rename and copy lines (-p and
     --directory applied); a Maildir's files; a patch on stdin can't be read, so it refuses.
   - stash apply/pop/branch [<stash>]: the stash's worktree, index and untracked paths (branch
-    also HEAD to the stash's base).
+    also HEAD to the stash's base). stash, stash push [<pathspec>] and stash save: the paths
+    where the index differs from HEAD and the protected files the worktree changed.
   - restore with --source (or -S -W, whose source is HEAD) and checkout <tree-ish> -- <paths>:
     the index paths matching the pathspecs that differ from the source.
   - --continue/--skip of rebase, am, cherry-pick and revert: what the remaining steps write
-    (rebase-merge/git-rebase-todo, sequencer/todo, rebase-apply's patches); --abort: HEAD to
-    the head the operation started from. A rebase-merges todo (reset, merge) refuses.
+    (rebase-merge/git-rebase-todo, sequencer/todo, rebase-apply's patches); --abort of those
+    and of merge: HEAD to the head the operation started from, and every path where the index
+    differs from HEAD (an abort is a reset --merge). A rebase-merges todo (reset, merge)
+    refuses.
   - pull: always refused while sandboxed; the remedy is a bare `git pull`, which
     excludedCommands runs outside. What it merges isn't known before its fetch.
 
@@ -60,24 +64,29 @@ git runs hardened, since the repo's config may be one a sandboxed session wrote:
 no GIT_* variable from the hook's env, no global or system config, no transport (GIT_ALLOW_PROTOCOL
 none, no lazy fetch), --no-optional-locks, core.fsmonitor and core.untrackedCache off, and only
 object and index reads (rev-parse, rev-list, merge-base, diff-tree, diff-index --cached,
-ls-tree, for-each-ref) with --no-ext-diff --no-textconv: nothing reads the worktree, so no
-filter, driver or hook runs. The whole check has a BUDGET; running out refuses.
+ls-tree, ls-files -s, for-each-ref) with --no-ext-diff --no-textconv: git never reads the
+worktree, so no filter, driver or hook runs. A worktree file is hashed by this module
+(Repo.worktree_vs_index). The whole check has a BUDGET; running out refuses.
 
 Accepted limits (accidents, not an adversary, are the target): a git command run through
 xargs, eval, an alias, a function or a script file, or a `bash -c` script with an expansion,
 isn't seen (bash_words.calls); one call's paths are worked out from the repo as it is before
 the command, so an earlier call in the same line (`git fetch && git rebase`) isn't modeled;
-rebase -i todo edits; a worktree file modified but not committed is rewritten by some forms
-(checkout <tree> -- <paths>, restore) without showing in the index; other tree writers (apply,
-read-tree -u, checkout-index, bisect) aren't judged.
+rebase -i todo edits; a worktree change that isn't staged is seen only by a stash push and a
+reset --hard, so checkout <tree> -- <paths> and restore can rewrite one unseen; an untracked
+file is never seen, so a stash -u or -a that deletes a protected one, or a checkout that
+writes over one, isn't refused; other tree writers (apply, read-tree -u, checkout-index, bisect)
+aren't judged.
 
 Denies are logged to $XDG_STATE_HOME/dotclaude/git-protected-guard.log. judge(event) returns the
 reason or None, for in-process callers. tests/setup/test_git_protected_guard.py holds the cases.
 """
+import hashlib
 import importlib.util
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -145,7 +154,8 @@ OPTION_SPEC = {
         --patch-format= --reject --resolvemsg= -r,resolved --continue --skip --abort --quit
         --show-current-patch=? --allow-empty --committer-date-is-author-date --ignore-date
         --rerere-autoupdate -S,gpg-sign=?""",
-    "stash": """--index -q,quiet""",
+    "stash": """--index -q,quiet -p,patch -S,staged -k,keep-index -u,include-untracked -a,all
+        -m,message= --pathspec-from-file= --pathspec-file-nul""",
     "restore": """-s,source= -S,staged -W,worktree --ignore-unmerged --overlay -q,quiet
         --recurse-submodules=? --progress -m,merge --conflict= --ours --theirs -p,patch
         -U,unified= --inter-hunk-context= --ignore-skip-worktree-bits --pathspec-from-file=
@@ -300,13 +310,14 @@ def git_env():
 
 
 class Repo:
-    """The repository one git call runs in, read through objects and the index only."""
+    """The repository one git call runs in, read through objects and the index only (and the
+    protected worktree files, hashed here)."""
 
-    def __init__(self, deadline, cwd, git_dir=None, work_tree=None):
+    def __init__(self, protected, deadline, cwd, git_dir=None, work_tree=None):
         self.git = next((g for g in SYSTEM_GITS if os.path.isfile(g)), None)
         if not self.git:
             raise Refuse("no system git to read the repository with")
-        self.deadline, self.cwd, self.env = deadline, cwd, git_env()
+        self.protected, self.deadline, self.cwd, self.env = protected, deadline, cwd, git_env()
         self.base = [self.git, "--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false",
                      "-c", "core.untrackedCache=false"]
         if git_dir:
@@ -405,6 +416,50 @@ class Repo:
                                    "--no-renames", "--no-ext-diff", "--no-textconv", tree, "--",
                                    *pathspecs))
 
+    def covers(self, rel):
+        """Whether the sandbox keeps the repo path `rel` read-only."""
+        return self.protected.covers(os.path.join(self.top, rel), rel)
+
+    def worktree_vs_index(self, pathspecs):
+        """Protected index paths matching pathspecs (the whole tree with none) whose worktree
+        file isn't the index's blob and mode. The file is hashed here, unfiltered, rather than
+        by git, which would run the repo's clean filter: one a filter or eol conversion would
+        normalise counts as changed. A submodule is its own repo."""
+        algo = self.run("rev-parse", "--show-object-format")
+        out = set()
+        for entry in self.run("ls-files", "-s", "-z", "--full-name", "--",
+                              *(pathspecs or [":/"])).split("\0"):
+            if not entry:
+                continue
+            meta, rel = entry.split("\t", 1)
+            mode, sha, stage = meta.split()
+            if mode == "160000" or not self.covers(rel):
+                continue
+            if time.monotonic() > self.deadline:
+                raise Budget("hashing the worktree")
+            if stage != "0" or self.blob(os.path.join(self.top, rel), algo) != (mode, sha):
+                out.add(rel)
+        return out
+
+    @staticmethod
+    def blob(path, algo):
+        """(git mode, blob id) of a worktree file, or None for one git can't hold as a blob."""
+        try:
+            st = os.lstat(path)
+            if stat.S_ISLNK(st.st_mode):
+                mode, data = "120000", os.fsencode(os.readlink(path))
+            elif stat.S_ISREG(st.st_mode):  # never open a FIFO or device: it can block
+                mode = "100755" if st.st_mode & 0o100 else "100644"
+                with open(path, "rb") as f:
+                    data = f.read()
+            else:
+                return None
+        except OSError:
+            return None  # missing or unreadable: git would write it back
+        h = hashlib.new(algo)
+        h.update(b"blob %d\0" % len(data) + data)
+        return mode, h.hexdigest()
+
     def state(self, *parts):
         """A file of the repo's operation state (rebase-merge/orig-head), or None."""
         try:
@@ -421,6 +476,12 @@ class Repo:
 
 def head(repo):
     return repo.need("HEAD")
+
+
+def staged(repo):
+    """Paths where the index differs from HEAD: a reset --hard, --merge or --keep (and so every
+    --abort) writes them back to its target whatever that is."""
+    return repo.index_vs(head(repo), [])
 
 
 def switch_paths(repo, opts, pos, paths):
@@ -487,12 +548,15 @@ def reset_paths(repo, opts, pos, paths):
     if not has(opts, "hard", "merge", "keep"):
         return set()  # the index only
     target = pos[0] if pos else "HEAD"
-    return repo.between(head(repo), repo.need(target))
+    out = repo.between(head(repo), repo.need(target)) | staged(repo)
+    return out | repo.worktree_vs_index([]) if has(opts, "hard") else out
 
 
 def merge_paths(repo, opts, pos, paths):
-    if has(opts, "abort", "quit", "continue"):
-        return set()  # abort resets only what the merge wrote, which it could write
+    if has(opts, "abort"):
+        return staged(repo)  # a reset --merge
+    if has(opts, "quit", "continue"):
+        return set()
     h = head(repo)
     out = set()
     for name in pos or ["@{upstream}"]:
@@ -532,7 +596,8 @@ def rebase_paths(repo, opts, pos, paths):
     if has(opts, "quit", "edit-todo", "show-current-patch"):
         return set()
     if has(opts, "abort"):
-        return abort_paths(repo, ("rebase-merge", "orig-head"), ("rebase-apply", "orig-head"))
+        return abort_paths(repo, ("rebase-merge", "orig-head"), ("rebase-apply", "orig-head")) \
+            | staged(repo)
     if has(opts, "continue", "skip"):
         todo = repo.state("rebase-merge", "git-rebase-todo")
         if todo is not None:
@@ -567,7 +632,7 @@ def pick_paths(repo, opts, pos, paths):
     if has(opts, "quit"):
         return set()
     if has(opts, "abort"):
-        return abort_paths(repo, ("sequencer", "head"))
+        return abort_paths(repo, ("sequencer", "head")) | staged(repo)
     if has(opts, "continue", "skip"):
         todo = repo.state("sequencer", "todo")
         return todo_paths(repo, todo, "the sequencer's todo list") if todo else set()
@@ -663,7 +728,7 @@ def am_paths(repo, opts, pos, paths, cwd):
     if has(opts, "quit", "show-current-patch"):
         return set()
     if has(opts, "abort"):
-        return abort_paths(repo, ("ORIG_HEAD",))
+        return abort_paths(repo, ("ORIG_HEAD",)) | staged(repo)
     if has(opts, "continue", "skip", "resolved"):
         return am_rest_paths(repo, opts)
     files = pos + (paths or [])
@@ -686,7 +751,13 @@ def am_paths(repo, opts, pos, paths, cwd):
 
 
 def stash_paths(repo, opts, pos, paths):
-    if not pos or pos[0] not in ("apply", "pop", "branch"):
+    if not pos or pos[0] in ("push", "save"):
+        # A push saves the changes, then resets them: the index's and the worktree's.
+        if has(opts, "pathspec-from-file"):
+            raise Refuse("--pathspec-from-file hides which paths it writes")
+        pathspecs = [] if pos and pos[0] == "save" else pos[1:] + (paths or [])
+        return repo.index_vs(head(repo), pathspecs) | repo.worktree_vs_index(pathspecs)
+    if pos[0] not in ("apply", "pop", "branch"):
         return set()
     action, rest = pos[0], pos[1:]
     if action == "branch":
@@ -879,9 +950,8 @@ def judge(event, env=None):
                              "sandbox's read-only paths are unknown")
             if protected is None:
                 protected = Protected(env, cwd, settings, eg)
-            repo = Repo(deadline, where["cwd"], where["git_dir"], where["work_tree"])
-            hits = sorted(p for p in written(repo, sub, sargs, where["cwd"])
-                          if protected.covers(os.path.join(repo.top, p), p))
+            repo = Repo(protected, deadline, where["cwd"], where["git_dir"], where["work_tree"])
+            hits = sorted(p for p in written(repo, sub, sargs, where["cwd"]) if repo.covers(p))
             if hits:
                 found.append((what, repo.top, hits))
     except Refuse as e:

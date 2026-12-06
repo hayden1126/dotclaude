@@ -267,6 +267,54 @@ class Continuations(Base):
         self.refused("git rebase --continue", "`reset`")
 
 
+class DirtyIndex(Base):
+    """An abort, a reset and a stash rewrite every path where the index (and for --hard and a
+    stash, the worktree) differs from HEAD, whatever the target."""
+
+    def conflict(self, *op):
+        """`op` (merge or cherry-pick of main) on lane stopped on a conflict over f, with main's
+        protected changes staged."""
+        self.commit("lane2", f="lane\n")
+        self.git(*op, "main", check=False)
+
+    def test_a_stopped_merge_s_staged_paths_refuse_its_abort_a_reset_and_a_stash(self):
+        self.conflict("merge")
+        for command in ("git merge --abort", "git reset --hard", "git reset --merge",
+                        "git reset --keep", "git stash", "git stash push", "git stash save x",
+                        "git stash -u", "git stash push -m x -- .claude"):
+            with self.subTest(command=command):
+                self.refused(command, ".claude/skills/x", ".claude/settings.json")
+        self.allowed("git stash push -- p")
+        self.allowed("git merge --quit")
+
+    def test_a_stopped_single_cherry_pick_s_abort_reads_the_index(self):
+        self.conflict("cherry-pick")
+        self.refused("git cherry-pick --abort", ".claude/skills/x")
+
+    def test_a_plain_staged_change_passes(self):
+        self.write("p", "staged\n")
+        self.git("add", "p")
+        for command in ("git merge --abort", "git reset --hard", "git stash"):
+            with self.subTest(command=command):
+                self.allowed(command)
+
+    def test_a_worktree_change_refuses_a_stash_and_a_hard_reset_only(self):
+        self.write(".claude/skills/x", "edited\n")
+        for command in ("git stash", "git stash push .claude", "git reset --hard"):
+            with self.subTest(command=command):
+                self.refused(command, ".claude/skills/x")
+        for command in ("git stash push p", "git reset --merge", "git merge --abort"):
+            with self.subTest(command=command):
+                self.allowed(command)
+
+    def test_a_file_rewritten_with_its_own_content_is_unchanged(self):
+        # Hashed, not compared by stat: a new mtime alone doesn't count.
+        self.write(".claude/skills/x", "1\n")
+        self.allowed("git stash")
+        os.chmod(os.path.join(self.proj, ".claude", "skills", "x"), 0o755)
+        self.refused("git stash", ".claude/skills/x")
+
+
 class WhoRunsSandboxed(Base):
     def test_every_form_with_the_sandbox_off_is_allowed(self):
         for command in PROTECTED_FORMS + ("git pull", "git rebase $X"):
