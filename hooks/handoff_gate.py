@@ -8,7 +8,10 @@ Claude Code 2.1.337 (the shell is zsh): a bare `gh auth status` was logged in, a
 and `gh auth status $HANDOFF_GATE_PROBE_UNSET` (a `$` expansion in a gh-first line);
 `"g"h auth status | head -3`, `eval gh auth status`, a backslash continuation (`gh auth \\` then
 `status`), a brace word (`--hostname={github.com,github.com}`) and `gh auth status >! /dev/null;
-echo ...` (a chain) were not. The session env held no GH_TOKEN, GITHUB_TOKEN or
+echo ...` (a chain) were not. Nor were a quoted, escaped, pathed or env-prefixed gh, each alone
+(`"g"h auth status`, `\\gh auth status`, `/usr/bin/gh auth status`, `GH_REPO=o/r gh auth
+status`; review 7's probes): Claude Code exempts only a first word that is literally gh, which
+is what gh_first tests. The session env held no GH_TOKEN, GITHUB_TOKEN or
 GH_ENTERPRISE_TOKEN. gh_publish_check.py's probe 2 found the same on 2.1.333. The gh
 excludedCommands patterns (settings.json) are gh pr, run, issue, api and search, gh repo view
 and list, gh auth status and gh release list and view: `gh <alias>` and `gh <extension>` never
@@ -37,8 +40,10 @@ run exempt. Re-probe after a Claude Code update. So (route):
               when a word, quotes taken out, is gh or ends in /gh (a prefix, wrapper or
               precommand such as env, sudo, repeat or noglob, a quoted or pathed gh), or when it
               runs a script given as text or changes how later commands run (runs_text: a shell,
-              eval, xargs, a state builtin, a reserved word, an assignment; a wrapper or
-              interpreter that names gh). gh named only inside a quoted argument (`git commit -m
+              eval or xargs as the first word or after a launcher such as env, nice or find
+              -exec, but not as a plain argument (`| grep bash`); a state builtin, `read`,
+              `let`, `print -v`, a reserved word, an assignment; a wrapper or interpreter that
+              names gh). gh named only inside a quoted argument (`git commit -m
               "fix the gh docs"`) is text.
   too long    Over CMD_MAX, such a command refuses unread.
 The refusal names the fix: spell values out (no $ or other expansion) and run gh as plain calls;
@@ -61,9 +66,11 @@ one (gh then sends -f/-F fields in the query string), else the -f/-F fields. Any
 path is or ends in `graphql` is GraphQL; its query is read inline, from `-F query=@file` or from
 `--input`, with JSON escapes decoded. Each GraphQL pullRequestId must be a literal node id or a
 `$var` bound to one, every literal PR node id is judged, and a mutation with any part this can't
-read refuses. A gh alias (sandbox-off only) is expanded from `gh alias list` as gh does,
-$N filled in before the split (expand_alias), and its expansion must read as one command of
-words under the strict rule (alias_words: gh's google/shlex split drops a `#` comment and keeps
+read refuses. A gh alias (sandbox-off only) is expanded from `gh alias list` (expand_alias). An
+alias whose expansion holds any `$` (a $N placeholder) refuses, and so does one with a flag
+before its name (`gh -R o/x rdy 5`): how gh hands such an alias its arguments isn't modelled
+(review 7). Any other alias has its arguments appended, as gh does, and its expansion must
+read as one command of words under the strict rule (alias_words: gh's google/shlex split drops a `#` comment and keeps
 `|`, `;` and `>` in a word, so none of those reads); a `!` alias, a shell script gh runs with
 its login, must read under the strict rule (its gh calls judged) or refuses when it names gh. A
 flag before gh's command word, a non-GET endpoint built by an expansion or holding a placeholder gh fills itself
@@ -109,7 +116,7 @@ Known limits:
   gh_publish_check's api_method, endpoint_paths and merge_path once lane gh-merge-ask merges.
 - `gh alias list`'s output format is unmeasured (the sandbox hides gh's config): the parser
   reads `name: expansion` lines with YAML single or double quoted values; a line it can't read
-  makes that alias refuse when used. A `!` alias's $1.. are filled in as text before it is read.
+  makes that alias refuse when used.
 - The model rests on the probes: if Claude Code ran a command whose first word isn't gh outside
   the sandbox, it could publish unjudged.
 - Sandbox-off, gh the text never names passes: a gh hidden from the text (`${x}h pr ready 5`), a
@@ -640,14 +647,21 @@ def gh_first(command):
 # The strict alphabet (review 5): outside quotes only these make up a word.
 WORD_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./:,@%+=-")
 # A segment whose command runs a script given as text, or changes how a later command runs,
-# can't be read when the command names gh. SHELLS count as any word of the segment, so a
-# precommand (`nice sh -c ...`) can't hide one, and refuse whenever the command names gh: a
-# script can reach them on stdin (`echo '...' | sh`). WRAPPERS and interpreters (WRAPPER_RE)
+# can't be read when the command names gh. SHELLS count where they would run: as the first
+# word, or as any word after a LAUNCHER (which takes options before the command it runs, as in
+# `xargs -n1 sh` or `find . -exec sh -c ...`), so `| grep bash` reads (review 7, finding 4).
+# They refuse whenever the command names gh: a script can reach them on stdin (`echo '...' |
+# sh`). WRAPPERS and interpreters (WRAPPER_RE)
 # count as any word too, but refuse only when their own segment names gh, so `gh api user |
 # python3 -m json.tool` reads. SETTERS (state builtins, precommands and reserved words) count as
 # the first word, as does an assignment.
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "csh", "tcsh", "busybox", "eval",
           "xargs", "parallel"}
+LAUNCHERS = {"xargs", "parallel", "env", "sudo", "doas", "su", "ssh", "nohup", "time", "timeout",
+             "nice", "ionice", "chrt", "taskset", "stdbuf", "command", "exec", "builtin",
+             "noglob", "nocorrect", "-", "repeat", "coproc", "setsid", "flock", "unbuffer",
+             "script", "watch", "nsenter", "chroot", "unshare", "systemd-run", "find",
+             "busybox", "strace", "ltrace", "fakeroot", "eatmydata"}
 WRAPPERS = {"env", "sudo", "doas", "su", "ssh", "watch", "script", "flock", "setsid", "unbuffer",
             "nsenter", "chroot", "systemd-run", "find", "awk", "gawk", "nohup", "timeout"}
 WRAPPER_RE = re.compile(r"(python|perl|ruby|node|php|lua)[\d.]*")
@@ -655,7 +669,7 @@ SETTERS = {".", "source", "exec", "command", "builtin", "noglob", "nocorrect", "
            "time", "coproc", "trap", "fc", "r", "alias", "unalias", "export", "typeset", "declare",
            "local", "readonly", "integer", "float", "set", "setopt", "unsetopt", "emulate", "unset",
            "hash", "unhash", "enable", "disable", "functions", "autoload", "zmodload", "pushd",
-           "popd", "rehash",
+           "popd", "rehash", "read", "getopts", "let", "vared",
            # Reserved words: a cd after one (`if x; then cd /d; fi`) isn't followed.
            "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "foreach",
            "end", "case", "esac", "select", "function"}
@@ -794,13 +808,20 @@ def cd_target(words, cwd):
 
 def runs_text(words):
     """Whether a segment's command runs a script given as text or changes how a later command
-    runs: SHELLS, SETTERS, an assignment, or WRAPPERS when the segment names gh."""
+    runs: SHELLS where they would run, SETTERS, `print -v` or `printf -v`, an assignment, or
+    WRAPPERS when the segment names gh."""
     first = words[0][0]
     if first in SETTERS or ASSIGNMENT.match(first):
         return True
+    if first in ("print", "printf") and any(re.fullmatch(r"-[A-Za-z]*v[A-Za-z]*", w)
+                                             for w, _ in words[1:]):
+        return True  # -v assigns the output to a variable
     names = [os.path.basename(w) for w, _ in words]
-    if any(n in SHELLS for n in names):
-        return True
+    launched = False
+    for k, n in enumerate(names):
+        if n in SHELLS and (k == 0 or launched):
+            return True
+        launched = launched or n in LAUNCHERS
     return (any(n in WRAPPERS or WRAPPER_RE.fullmatch(n) for n in names)
             and bool(GH_WORD.search(" ".join(w for w, _ in words))))
 
@@ -926,6 +947,10 @@ def call_actions(call, env_repo, local, depth, off=False):
         return pr_actions(sub, args[j + 1:], call, pre_repo, env_repo)
     if w1 in BUILTINS or local or not off:
         return []
+    if i > 0 and w1 in alias_table():
+        raise Refuse(f"`{' '.join(args[:i])}` stands before the alias name {w1}, and what gh "
+                     "does with a flag there isn't modelled: put it in the alias, or run the gh "
+                     "call written out")
     expanded = expand_alias(w1, args[i + 1:], call)
     if expanded is None:
         raise Deny(f"{TAG} `gh {w1}` is no gh command or alias, so it is an extension, which runs "
@@ -1261,22 +1286,23 @@ def alias_table():
 
 
 def expand_alias(name, rest, call):
-    """The gh calls alias name runs with rest, or None when it isn't one, expanded as gh's
-    ExpandAlias does (as review 4 read it; `gh help alias set` couldn't run here): a `!` alias
-    is a shell script gh runs with its login, which must read under the strict rule
-    (strict_calls; no `$`, so no argument reaches it) for its gh calls to be judged, and
-    otherwise refuses when it names gh. Any other alias
-    has each $N filled into its text, in order, before it is split; with no `$` in it the
-    arguments are appended. With one, the arguments no $N took are judged both dropped and
-    appended, since which gh does isn't measured here. A `$N` left over makes gh fail: nothing
-    runs."""
+    """The gh calls alias name runs with rest, or None when it isn't one. An expansion holding
+    any `$` (a $N placeholder, or a shell expansion in a `!` alias) refuses: gh fills $N and
+    hands on the arguments no $N took by a rule this doesn't model (review 7, finding 1). A
+    `!` alias is a shell script gh runs with its login, which must read under the strict rule
+    (strict_calls) for its gh calls to be judged, and otherwise refuses when it names gh. Any
+    other alias is read as one command of words (alias_words) with the arguments appended, as
+    gh does."""
     table = alias_table()
     if name not in table:
         return None
     text = table[name]
     if text is None:
         raise Refuse(f"gh alias {name} can't be read from `gh alias list`")
-    gp = gh_publish()
+    if "$" in text:
+        raise Refuse(f"gh alias {name} holds a $ (a placeholder or an expansion), and how gh "
+                     "hands such an alias its arguments isn't modelled: run the gh call it "
+                     "stands for written out")
     if text.startswith("!"):
         script = text[1:]
         calls = strict_calls(script, call.cwd)
@@ -1287,25 +1313,11 @@ def expand_alias(name, rest, call):
                        "gate can't read it: spell values out (no $ or other expansion) and run "
                        "gh as plain calls.")
         return []
-    if "$" not in text:
-        return [gp.Call(alias_words(name, text) + list(rest), call.cwd)]
-    # Whether gh appends the arguments no $N took once every $ is filled isn't certain here,
-    # so both readings are judged: any refusal stands.
-    extra = []
-    for n, arg in enumerate(rest, 1):
-        if f"${n}" in text:
-            text = text.replace(f"${n}", arg)
-        else:
-            extra.append(arg)
-    if re.search(r"\$\d", text):
-        return []
-    words = alias_words(name, text)
-    readings = [words] + ([words + extra] if extra else [])
-    return [gp.Call(w, call.cwd) for w in readings]
+    return [gh_publish().Call(alias_words(name, text) + list(rest), call.cwd)]
 
 
 def alias_words(name, text):
-    """The words of a gh alias's expansion (its $N filled in), read by the strict reader as one
+    """The words of a gh alias's expansion (which holds no `$`), read by the strict reader as one
     command: gh splits it with google/shlex, which drops a `#` comment and keeps `|`, `;` and
     `>` in a word, so any of those, or anything else the reader can't read, refuses (review 6,
     finding 2)."""

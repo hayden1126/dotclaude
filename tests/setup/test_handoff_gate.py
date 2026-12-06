@@ -231,7 +231,17 @@ class Spellings(Base):
               # Review 6, finding 1: zsh reads `<1-1>` as a numeric-range glob, so no `<` reads.
               "gh pr create -t/proc/<1-1> --draft=false", "gh pr view 5 < /dev/null",
               "gh pr view 5 2>>err", "gh pr view 5 >&1", "gh pr view 5 1>&2",
-              'gh pr view 5 > "a b"', "gh pr view 5 > 'o'")
+              'gh pr view 5 > "a b"', "gh pr view 5 > 'o'",
+              # Review 7, finding 4: a shell where it would run (first, or after a launcher).
+              "gh pr view 5 | bash", "gh pr view 5 | xargs sh -c 'echo x'",
+              "gh pr view 5; find . -exec sh -c 'echo x' ';'", "gh pr view 5 | xargs -n1 bash",
+              "gh pr view 5 | env FOO=1 sh", "gh pr view 5 | nice -n 5 sh",
+              "gh pr view 5 | timeout 5 bash", "gh pr view 5 | sudo -u x zsh",
+              "gh pr view 5 | command eval x",
+              # Review 7, finding 5: setters that change state.
+              "gh pr view 5; read x", "gh pr view 5; getopts ab x", "gh pr view 5; let x=1",
+              "gh pr view 5; vared x", "gh pr view 5; print -v x hi",
+              "gh pr view 5; printf -v x hi", "gh pr view 5; print -rv x hi")
     # Sandbox-off only: the first word isn't gh, so sandboxed these have no login.
     UNREAD_OFF = ("GH_REPO=o/r gh pr ready 5", "/usr/bin/gh pr ready 5", 'eval "gh pr merge 5"',
                   "echo 5 | xargs gh pr ready", "GH=gh; $GH pr ready 5",
@@ -252,7 +262,7 @@ class Spellings(Base):
                   "python3 -c 'import os; os.system(\"gh pr ready 5\")'",
                   "if true; then cd /; fi; gh pr ready 5", "echo 'gh pr ready 5' | sh",
                   "gh pr view 5 | xargs echo", "GH_REPO+=x; gh pr ready 5",
-                  "GH_REPO+=/x gh pr ready 5")
+                  "GH_REPO+=/x gh pr ready 5", "echo x | bash; gh pr view 5")
     # Ordinary forms that read, in both modes.
     READ = ("gh pr view 5 --json mergeable | jq -r .mergeable", "gh pr checks 5 && echo ok",
             "gh api repos/o/r/pulls/5/comments --paginate | jq length",
@@ -260,7 +270,11 @@ class Spellings(Base):
             "gh run view 1 --log-failed | tail -50", "gh pr view 5 > out.json",
             "gh pr view 5 2>&1 | head", "gh pr view 5 2>/dev/null", "# gh pr ready\ngh pr view 5",
             "gh pr list --search 'is:open $x'", "gh pr view 5 -q .title >> notes.md",
-            "eval ls", "ls", "gh pr view 5 >&2", "gh pr view 5 1>o", "gh pr view 5 2>err")
+            "eval ls", "ls", "gh pr view 5 >&2", "gh pr view 5 1>o", "gh pr view 5 2>err",
+            # Review 7, finding 4: a shell name as a plain argument runs nothing.
+            "gh pr diff 5 | grep bash", "gh pr diff 5 | grep sh", "gh pr diff 5 | grep 'bash'",
+            "gh pr view 5 | grep -c eval", "gh pr view 5; print hi",
+            "gh pr view 5; printf '%s' x")
     # Read, and each gh call judged: allowed after a handoff, refused while stale.
     JUDGED = ("gh pr ready 5 && echo ok", "gh pr ready 5 | cat", "gh pr ready 5 > out",
               "gh pr merge 5\ngh pr ready 5", "gh pr view 5 | cat; gh pr ready 5",
@@ -662,36 +676,47 @@ class Aliases(Base):
         self.gh.aliases = ("co: pr checkout\nrdy: pr ready\ngo: '!gh pr ready \"$1\"'\n"
                            "mk: pr create --fill\nship: '!gh pr ready \"$1\" && echo ok'\n"
                            "ev: '!eval gh pr merge $1'\nlog: '!git log | head'\n"
-                           "r5: '!gh pr ready 5'\nrd: pr ready $1\nru: pr ready $1\n"
-                           "ok5: '!gh pr view 5 | cat && gh pr ready 5'\n")
+                           "r5: '!gh pr ready 5'\nok5: '!gh pr view 5 | cat && gh pr ready 5'\n")
         self.stale()
         # Sandbox-off only: `gh <alias>` is no excluded command, so sandboxed it has no login.
-        # Review 4, finding 3: gh fills $N before splitting and drops the extra arguments when
-        # the expansion holds a $; a `!` script must read, so it holds no $.
-        for command in ("gh rdy 5", "gh r5", "gh mk", "gh rd 5 --undo", "gh ok5"):
+        # A $-free alias has its arguments appended, as gh does.
+        for command in ("gh rdy 5", "gh r5", "gh mk", "gh ok5"):
             with self.subTest(command=command):
                 self.assertRefused(command, "older than HEAD", off=True)
                 self.assertAllowed(command)
-        # Review 2, finding 6: a `!` alias runs a shell with gh's login; review 5: its script
-        # must read under the same strict rule.
-        self.assertAllowed("gh ru '5 --undo'", off=True)
+        self.assertAllowed("gh rdy 5 --undo", off=True)
+        # Review 2, finding 6: a `!` alias runs a shell with gh's login; review 7: a `$` in it
+        # refuses before it is read.
         for command in ("gh ship 5", "gh ev 5", "gh go 5"):
             with self.subTest(command=command):
-                self.assertRefused(command, "gh's login", "can't read", off=True)
+                self.assertRefused(command, "placeholder", off=True)
         self.assertAllowed("gh co 5", off=True)
         self.assertAllowed("gh log", off=True)
         self.assertRefused("gh nosuchalias 5", "extension", off=True)
+
+    def test_an_alias_with_a_placeholder_or_a_leading_flag_refuses(self):
+        # Review 7, findings 1 and 3: how gh hands extra arguments to an alias with a $N, and
+        # what it does with a flag before the alias name, aren't modelled.
+        self.gh.aliases = ("rd: pr ready $1\nrdy: pr ready\nall: '!\"$@\"'\n")
+        for command in ("gh rd 5", "gh rd '$3' --help '5 --undo' --undo=false", "gh all x"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "placeholder", off=True)
+                self.assertAllowed(command)  # sandboxed, an alias has no login
+        for command in ("gh -R o/x rdy 5", "gh --repo=o/x rdy 5", "gh -R o/r rdy --undo"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "before the alias name", off=True)
+        self.assertAllowed("gh rdy --undo", off=True)
 
     def test_an_alias_reads_under_the_strict_rule(self):
         # Review 6, finding 2: gh splits an alias with google/shlex, which drops a `#` comment
         # and keeps `|` in a word; the gate refuses what it can't read the same way.
         self.gh.aliases = ("mc: 'pr create -t x #c --draft'\npp: 'pr view 5 | cat'\n"
-                           "rd: pr ready $1\nok: pr create -t x --draft\n")
-        for command in ("gh mc", "gh pp", "gh rd '5 #x'", "gh rd '5 $(x)'"):
+                           "rv: pr view\nok: pr create -t x --draft\n")
+        for command in ("gh mc", "gh pp"):
             with self.subTest(command=command):
                 self.assertRefused(command, "can't be read", off=True)
         self.assertAllowed("gh ok", off=True)
-        self.assertAllowed("gh rd 5", off=True)
+        self.assertAllowed("gh rv 5", off=True)
 
     def test_an_alias_list_failure_fails_closed(self):
         self.gh.fail = True
