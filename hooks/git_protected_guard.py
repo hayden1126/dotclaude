@@ -42,8 +42,9 @@ Which paths each form writes, worked out ahead from git's objects (Repo):
     drops the step it stopped on, so it adds every staged and unmerged path (and a rebase's,
     a hard reset, the protected files the worktree changed); --abort of those
     and of merge: HEAD to the head the operation started from, and every path where the index
-    differs from HEAD (an abort is a reset --merge). A rebase-merges todo (reset, merge)
-    refuses.
+    differs from HEAD (an abort is a reset --merge, a rebase's a hard reset that adds the
+    protected files the worktree changed; a --quit resets nothing). A rebase-merges todo
+    (reset, merge) refuses.
   - bisect start <bad> <good>..., good, bad, new, old, skip, next and the custom terms: HEAD
     to any commit git could check out next, which isn't known before git computes it: HEAD to
     bad, HEAD to each merge base git tests first, and every path a commit in bad ^goods
@@ -92,7 +93,7 @@ xargs, eval, an alias, a function or a script file, or a `bash -c` script with a
 isn't seen (bash_words.calls); one call's paths are worked out from the repo as it is before
 the command, so an earlier call in the same line (`git fetch && git rebase`) isn't modeled;
 rebase -i todo edits; a worktree change that isn't staged is seen only by what resets the
-worktree (a stash push, a reset --hard, a forced switch or checkout, a rebase --skip), so
+worktree (a stash push, a reset --hard, a forced switch or checkout, a rebase --skip or --abort), so
 checkout <tree> -- <paths> and restore can rewrite one unseen; an untracked
 file is never seen, so a stash -u or -a that deletes a protected one, or a checkout that
 writes over one, isn't refused; other tree writers (apply, read-tree -u, checkout-index)
@@ -642,9 +643,9 @@ def abort_paths(repo, *where):
 def rebase_paths(repo, opts, pos, paths):
     if has(opts, "quit", "edit-todo", "show-current-patch"):
         return set()
-    if has(opts, "abort"):
+    if has(opts, "abort"):  # a hard reset to where it started; --quit resets nothing
         return abort_paths(repo, ("rebase-merge", "orig-head"), ("rebase-apply", "orig-head")) \
-            | staged(repo)
+            | dirty(repo)
     if has(opts, "continue", "skip"):
         # A skip first drops the step it stopped on with a hard reset.
         out = dirty(repo) if has(opts, "skip") else set()

@@ -636,7 +636,9 @@ from git's objects and index:
   `--skip` first drops the step it stopped on, so it adds every staged and unmerged path (a
   rebase's skip is a hard reset, so the protected files the worktree changed count too);
   `--abort` of those and of merge: HEAD to where the operation started, plus every staged path
-  (an abort is a `reset --merge`, so a conflicted merge's staged protected paths count);
+  (an abort is a `reset --merge`, so a conflicted merge's staged protected paths count). A
+  rebase `--abort` is a hard reset, so the protected files the worktree changed count too; a
+  `--quit` resets nothing;
 - bisect start (with both ends), good, bad, skip and the custom terms: any commit git could
   check out next, worked out from `refs/bisect/`; reset: back to where the bisect started. A
   `--no-checkout` bisect writes nothing; `bisect run` and `replay` are refused;
@@ -662,7 +664,7 @@ changed). Not covered:
 - a second call in the same line, judged on the repo as it is before the line;
 - `rebase -i` todo edits;
 - a worktree change that isn't staged, except in what resets the worktree (a stash push, a
-  `reset --hard`, a forced switch or checkout, a rebase `--skip`): checkout
+  `reset --hard`, a forced switch or checkout, a rebase `--skip` or `--abort`): checkout
   `<tree-ish> -- <paths>` and restore can rewrite one unseen;
 - an untracked file: a `stash -u` or `-a` that deletes a protected one, or a checkout that writes
   over one, isn't refused;

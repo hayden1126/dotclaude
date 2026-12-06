@@ -266,6 +266,29 @@ class Continuations(Base):
         self.allowed("git rebase --quit")
         self.allowed("git rebase --edit-todo")
 
+    def test_a_rebase_abort_is_a_hard_reset_and_quit_resets_nothing(self):
+        # Stopped on a conflict in f only; a protected file then changed in the worktree alone.
+        self.git("switch", "-q", "-c", "u", "main~1")
+        self.commit("u1", f="u\n")
+        self.git("switch", "-q", "-c", "w", "main~1")
+        self.commit("w1", f="w\n")
+        x = os.path.join(self.proj, ".claude", "skills", "x")
+        for backend in ("--merge", "--apply"):
+            with self.subTest(backend=backend):
+                self.git("rebase", backend, "u", check=False)
+                self.write(".claude/skills/x", "edited\n")
+                self.refused("git rebase --abort", ".claude/skills/x")
+                self.git("rebase", "--abort")  # git's own: the change is gone
+                with open(x) as f:
+                    self.assertEqual(f.read(), "1\n")
+                self.git("rebase", backend, "u", check=False)
+                self.write(".claude/skills/x", "edited\n")
+                self.allowed("git rebase --quit")
+                self.git("rebase", "--quit")  # git's own: the change stays
+                with open(x) as f:
+                    self.assertEqual(f.read(), "edited\n")
+                self.git("checkout", "-qf", "w")
+
     def test_am_continue_reads_the_patches_left(self):
         self.stop_rebase()
         with open(os.path.join(self.tmp, "w.mbox"), "w") as f:
