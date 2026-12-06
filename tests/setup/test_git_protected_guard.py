@@ -329,6 +329,36 @@ class WhoRunsSandboxed(Base):
             with self.subTest(command=command):
                 self.allowed(command, off=True)
 
+    def test_the_sandbox_off_flag_counts_only_where_no_scope_disables_it(self):
+        # sandbox.allowUnsandboxedCommands false, in any scope Claude Code reads, makes it
+        # ignore the flag and run the call sandboxed, so the guard judges it.
+        project = os.path.join(self.proj, ".claude")
+        scopes = {"user": os.path.join(self.home, ".claude", "settings.json"),
+                  "managed": os.path.join(self.managed, "managed-settings.json"),
+                  "managed.d": os.path.join(self.managed, "managed-settings.d", "a.json"),
+                  "project": os.path.join(project, "settings.json"),
+                  "local": os.path.join(project, "settings.local.json")}
+        for scope, path in scopes.items():
+            with self.subTest(scope=scope):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as f:
+                    json.dump({"sandbox": {"allowUnsandboxedCommands": False}}, f)
+                for off in (True, False):
+                    reason = self.refused("git rebase origin/main", ".claude/skills/x", off=off)
+                    self.assertIn("own terminal", reason)
+                    self.assertNotIn("dangerouslyDisableSandbox: true", reason)
+                self.assertIn("own terminal", self.refused("git rebase $X", off=True))
+                self.allowed("git status", off=True)
+                os.remove(path)
+        self.settings({"sandbox": {"allowUnsandboxedCommands": True}})
+        self.allowed("git rebase origin/main", off=True)
+
+    def test_an_unreadable_settings_file_judges_a_flagged_call(self):
+        self.settings({}, raw="{")
+        reason = self.refused("git checkout plain", off=True)
+        self.assertIn("settings files can't be read", reason)
+        self.assertIn("own terminal", reason)
+
     def test_a_bare_excluded_pull_is_allowed_and_any_other_pull_refused(self):
         self.settings({"sandbox": {"excludedCommands": ["git pull", "git pull *"]}})
         for command in ("git pull", "  git pull  ", "git pull origin main", "git pull --rebase"):
@@ -447,8 +477,9 @@ class FailClosed(Base):
 
 
 class Shim(Base):
-    def run_hook(self, hook, command, env=None):
-        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
+    def run_hook(self, hook, command, env=None, off=False):
+        tool_input = {"command": command, **({"dangerouslyDisableSandbox": True} if off else {})}
+        payload = json.dumps({"tool_name": "Bash", "tool_input": tool_input,
                               "cwd": self.proj, "session_id": "s1"})
         env = env or dict(self.env(), XDG_STATE_HOME=os.path.join(self.tmp, "state"))
         return subprocess.run(["bash", hook], input=payload, capture_output=True, text=True,
@@ -479,6 +510,19 @@ class Shim(Base):
                 if denied:
                     self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]
                                      ["permissionDecision"], "deny")
+
+    def test_without_its_module_the_shim_points_a_flagged_call_to_a_terminal(self):
+        # The flag already failed to keep the call out of the sandbox (it reached the shim),
+        # so the refusal can't say to set it.
+        lone = os.path.join(self.tmp, "lone")
+        os.makedirs(lone)
+        shutil.copy(HOOK, lone)
+        hook = os.path.join(lone, os.path.basename(HOOK))
+        for off, want in ((True, "own terminal"), (False, "sandbox off")):
+            with self.subTest(off=off):
+                p = self.run_hook(hook, "git rebase main", off=off)
+                self.assertIn(want, json.loads(p.stdout)["hookSpecificOutput"]
+                              ["permissionDecisionReason"])
 
     def test_the_shim_reads_an_event_from_a_socket(self):
         # Claude Code may hand a hook its stdin as a socket, where `$(</dev/stdin)` reads nothing.

@@ -28,12 +28,17 @@ fallback() {
     local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)' cmd=""
     local subs='switch|checkout|reset|merge|rebase|cherry-pick|revert|am|stash|restore|pull'
     local git="(^|[^[:alnum:]_.-])git[^[:alnum:]_-](.*[^[:alnum:]_-])?($subs)([^[:alnum:]_-]|\$)"
+    # A flagged call may still run sandboxed (sandbox.allowUnsandboxedCommands false), and only
+    # the module reads the settings that tell, so a flagged call goes to the user's terminal.
+    local flag='"dangerouslyDisableSandbox"[[:space:]]*:[[:space:]]*true'
+    local remedy="after the user's OK, rerun with the sandbox off"
+    [[ $input =~ $flag ]] && remedy="ask the user to run it in their own terminal"
     [[ $input =~ $re ]] && cmd=${BASH_REMATCH[1]}
     cmd=${cmd//\\n/ }
     cmd=${cmd//\\t/ }
     cmd=${cmd//\\r/ }
     if [[ $cmd =~ $git ]]; then
-        printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[git-protected] The git guard could not run, so it refuses git commands that rewrite the tree until it can; after the user'"'"'s OK, rerun with the sandbox off."}}\n'
+        printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[git-protected] The git guard could not run, so it refuses git commands that rewrite the tree until it can; %s."}}\n' "$remedy"
     fi
     exit 0
 }

@@ -8,7 +8,8 @@ rebase origin/main` wrote main's files over a lane's work and died with "could n
 HEAD" (twice, each recovery took the user's OKs); a sandboxed switch "succeeds" but leaves the
 protected files at their old blobs, so the next commit silently reverts them. So, for a Bash
 call that runs sandboxed, each git call below is refused when a path it would write is
-protected, naming the paths; the remedy is a rerun with the sandbox off after the user's OK.
+protected, naming the paths; the remedy is a rerun with the sandbox off after the user's OK
+(or the user's own terminal, where settings keep the flag from taking effect).
 
 Which paths each form writes, worked out ahead from git's objects (Repo):
 
@@ -47,7 +48,9 @@ lost, or a command that won't parse while it names a guarded subcommand refuses 
 Who runs sandboxed: everything but a call with `dangerouslyDisableSandbox: true` and a line
 that is one plain call matching a sandbox.excludedCommands pattern whole (Claude Code 2.1.333
 runs any other line sandboxed: an operator, a substitution, a redirect or a quote keeps it in;
-probed in lanes guard-gaps and gh-asks). Settings are read with excluded_guard.load_settings,
+probed in lanes guard-gaps and gh-asks). The flag counts only when no settings scope sets
+sandbox.allowUnsandboxedCommands false (Claude Code then ignores it) and every settings file
+reads; otherwise a flagged call is judged, and a refusal sends it to the user's terminal. Settings are read with excluded_guard.load_settings,
 every scope: a project's denyWrite and Edit deny rules bind its sandbox too.
 
 Protected (Protected): a path whose real dir (a symlink at the leaf stays itself, since git
@@ -81,6 +84,7 @@ aren't judged.
 Denies are logged to $XDG_STATE_HOME/dotclaude/git-protected-guard.log. judge(event) returns the
 reason or None, for in-process callers. tests/setup/test_git_protected_guard.py holds the cases.
 """
+import glob
 import hashlib
 import importlib.util
 import json
@@ -891,6 +895,34 @@ def runs_outside(command, patterns, eg):
     return len(pieces) == 1 and not pieces[0][1] and not any("…" in w for w in pieces[0][0])
 
 
+def unsandboxed_allowed(env, eg):
+    """Whether Claude Code honours dangerouslyDisableSandbox: no settings scope sets
+    sandbox.allowUnsandboxedCommands false. A file that exists but won't read may, so it counts
+    as false. The files are the ones excluded_guard.load_settings reads."""
+    home = env.get("HOME") or os.path.expanduser("~")
+    managed = env.get(eg.MANAGED_ENV) or eg.MANAGED_DIR
+    files = [os.path.join(home, ".claude", "settings.json"),
+             os.path.join(managed, "managed-settings.json"),
+             *sorted(glob.glob(os.path.join(managed, "managed-settings.d", "*.json")))]
+    project = env.get("CLAUDE_PROJECT_DIR")
+    if project:
+        files += [os.path.join(project, ".claude", name)
+                  for name in ("settings.json", "settings.local.json")]
+    for path in files:
+        try:
+            with open(path) as f:
+                text = f.read()
+            data = json.loads(text) if text.strip() else {}
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, RecursionError):
+            return False
+        sandbox = data.get("sandbox") if isinstance(data, dict) else None
+        if isinstance(sandbox, dict) and sandbox.get("allowUnsandboxedCommands") is False:
+            return False
+    return True
+
+
 def label(sub, args):
     text = " ".join(["git", sub, *args])
     return text if len(text) <= 80 else text[:77] + "..."
@@ -905,13 +937,19 @@ def judge(event, env=None):
     command = inp.get("command") if isinstance(inp, dict) else None
     if not isinstance(command, str) or not NAMES_GUARDED.search(command):
         return None
-    if inp.get("dangerouslyDisableSandbox") is True:
+    eg = load("excluded_guard")
+    settings, errors = eg.load_settings(env, every_scope=True)
+    # With allowUnsandboxedCommands false the flag is ignored and the call runs sandboxed.
+    off_works = not errors and unsandboxed_allowed(env, eg)
+    if inp.get("dangerouslyDisableSandbox") is True and off_works:
         return None
+    remedy = ("Ask the user, then rerun it with the sandbox off (dangerouslyDisableSandbox: "
+              "true)." if off_works else "The sandbox can't be turned off for one call here "
+              "(a settings file sets sandbox.allowUnsandboxedCommands to false, or can't be "
+              "read), so ask the user to run it in their own terminal.")
     if len(command) > CMD_MAX:
         return (f"{TAG} This command names a git subcommand that rewrites the tree and is over "
                 f"{CMD_MAX} characters, too long to check in time; split it up.")
-    eg = load("excluded_guard")
-    settings, errors = eg.load_settings(env, every_scope=True)
     if runs_outside(command, settings["excludedCommands"], eg):
         return None
     cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else None
@@ -958,11 +996,10 @@ def judge(event, env=None):
                 found.append((what, repo.top, hits))
     except Refuse as e:
         return (f"{TAG} {e}. Sandboxed, a git command that can't be checked might half-apply "
-                "over read-only paths, so it is refused; after the user's OK, rerun it with the "
-                "sandbox off (dangerouslyDisableSandbox: true).")
+                f"over read-only paths, so it is refused. {remedy}")
     except Budget as e:
         return (f"{TAG} The check ran out of time ({BUDGET}s, in {e}), so the git command is "
-                "refused; after the user's OK, rerun it with the sandbox off.")
+                f"refused. {remedy}")
     if not found:
         return None
     parts = []
@@ -972,8 +1009,8 @@ def judge(event, env=None):
         parts.append(f"`{what}` would rewrite {len(hits)} path{'s' if len(hits) > 1 else ''} "
                      f"in {top} that the sandbox keeps read-only: {shown}")
     return (f"{TAG} " + "; ".join(parts) + ". Sandboxed, git would write the other paths, fail "
-            "on these and stop half-applied (a later commit can then silently revert them). Ask "
-            "the user, then rerun it with the sandbox off (dangerouslyDisableSandbox: true).")
+            f"on these and stop half-applied (a later commit can then silently revert them). "
+            f"{remedy}")
 
 
 def main():

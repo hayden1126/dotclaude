@@ -703,8 +703,9 @@ class Baseline(unittest.TestCase):
 
     def test_the_git_protected_guard_runs_on_sandboxed_tree_writes_and_fails_closed(self):
         # A missing shim blocks every call its prefilter passes (git and a guarded subcommand
-        # word in the command), and the prefilter starts nothing for a sandbox-off call or any
-        # other command.
+        # word in the command), and the prefilter starts nothing for any other command. A
+        # sandbox-off call passes the prefilter too: sandbox.allowUnsandboxedCommands false
+        # runs it sandboxed, and only the module reads the settings that say so.
         (entry,) = [e for e in S["hooks"]["PreToolUse"]
                     if any("git-protected-guard" in h["command"] for h in e["hooks"])]
         self.assertEqual(entry["matcher"], "Bash")
@@ -720,7 +721,8 @@ class Baseline(unittest.TestCase):
         cases = (("git rebase origin/main", False, 2), ("cd x && git -C .. switch main", False, 2),
                  ("git stash pop", False, 2), ("git cherry-pick a..b", False, 2),
                  ("git pull", False, 2), ("git\tam p.mbox", False, 2),
-                 ("git rebase origin/main", True, 0), ("git status", False, 0),
+                 ("git rebase origin/main", True, 2), ("git status", True, 0),
+                 ("git status", False, 0),
                  ("git commit -m x", False, 0), ("ls -la", False, 0),
                  ("git push origin feat/x", False, 0), ("git log --merges", False, 0))
         for command, off, rc in cases:
