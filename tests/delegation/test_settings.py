@@ -14,7 +14,9 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 import unittest
+from unittest import mock
 
 import command_inventory as inv
 from _paths import REPO, load_script
@@ -1054,7 +1056,8 @@ class Baseline(unittest.TestCase):
                  # force globs don't stop a pinned lease on it.
                  "git push origin master",
                  "git push origin master:refs/heads/master --force-with-lease=refs/heads/master:0123abcd",
-                 "gh pr merge 5 --squash", "gh api -X PUT repos/o/r/pulls/5/merge",
+                 # gh api's merges ask in hooks/gh_publish_check.py instead (inventory HOOK_ASKS).
+                 "gh pr merge 5 --squash",
                  # The lanes skill's --admin retry (lane merge-admin) asks like any merge.
                  "gh pr merge 5 --merge --admin --match-head-commit 0123abcd",
                  # --output writes a file, which the read-only git allows below must not cover.
@@ -1149,6 +1152,29 @@ class Baseline(unittest.TestCase):
         self.assertEqual(matching("allow", read), ["Bash(gh api graphql *)"])
         self.assertFalse(matching("ask", read) + matching("deny", read), read)
         self.assertTrue(excluded_by(read), read)
+
+    def test_the_gh_hook_holds_the_merge_ask_and_reads_pass(self):
+        # Hayden moved the merge ask into the gh hook (2026-12-02): `Bash(gh api *merge*)` asked
+        # on any call naming merge, reads included. Only `gh pr merge` keeps a settings rule;
+        # the hook asks on every merge sample and passes every read, which no rule asks on.
+        self.assertEqual([r for r in S["permissions"]["ask"] if "merge" in r.lower()],
+                         ["Bash(gh pr merge*)"])
+        hook = load_hook("gh_publish_check")
+        with tempfile.TemporaryDirectory() as tmp:
+            # No index, so the private denylists stay unread; no sample reads a file.
+            with mock.patch.object(hook, "INDEX", os.path.join(tmp, "no-index")):
+                def judge(command):
+                    return hook.judge({"tool_name": "Bash", "cwd": tmp,
+                                       "tool_input": {"command": command}})
+                for entry in inv.HOOK_ASKS:
+                    self.assertEqual(entry.hook, "gh_publish_check")
+                    for command in entry.samples:
+                        with self.subTest(command=command):
+                            self.assertEqual((judge(command) or ("none",))[0], "ask")
+                for command in inv.MERGE_READS:
+                    with self.subTest(command=command):
+                        self.assertIsNone(judge(command))
+                        self.assertFalse(matching("ask", command) + matching("deny", command))
 
     def test_no_rule_uses_the_colon_star_forms(self):
         # The glob model above is only true without a :*. Live probe, 2.1.293: a trailing :* is
