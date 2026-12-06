@@ -26,7 +26,7 @@ def old_cache_check():
         text = f.read()
     helpers = text[text.index("say()"):text.index("# ----", text.index("say()"))]
     start = text.index("old_cache_check() {")
-    end = text.index('MERGED_SETTINGS="$(mktemp)"', start)
+    end = text.index('MERGED_SETTINGS="$(mktemp', start)
     return helpers + text[start:end] + 'printf "%s" "$old_cache_writes"'
 
 
@@ -253,6 +253,7 @@ class CopyMode(unittest.TestCase):
                        capture_output=True, timeout=10)
 
     def test_without_xdg_config_home_it_uses_dot_config(self):
+        self.fake("uname", "echo Linux")  # a Mac's real one sends pnpm's rc to Library/Preferences
         self.run_without_xdg()
         self.assertEqual(self.read(os.path.join(self.tmp, ".config", "uv", "uv.toml")),
                          UV_LINE + "\n")

@@ -60,6 +60,16 @@ def _test_tmp_dir():
 TEST_TMP = _test_tmp_dir()
 
 
+def make_repo(path):
+    """A git repo at path, by hand (HEAD, objects and refs, which git takes as one): TEST_TMP
+    may sit in this checkout, where the macOS sandbox refuses a .git/config or .git/hooks
+    write, so `git init` can't run there, and the cases need no config."""
+    for sub in ("objects", os.path.join("refs", "heads")):
+        os.makedirs(os.path.join(path, ".git", sub), exist_ok=True)
+    with open(os.path.join(path, ".git", "HEAD"), "w") as f:
+        f.write("ref: refs/heads/main\n")
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         env = mock.patch.dict(os.environ)
@@ -964,7 +974,7 @@ class WriterInLane(Writer):
         super().setUp()
         self.lane = os.path.join(self.home, "code", "proj-lanes", "chart-fix")
         os.makedirs(os.path.join(self.lane, "src"))
-        subprocess.run(["git", "init", "-q", self.lane], check=True)
+        make_repo(self.lane)
         self.sessions = os.path.join(self.home, ".claude", "sessions")
         os.makedirs(self.sessions)
         self.session_cwd(self.lane)
@@ -1011,7 +1021,7 @@ class WriterInLane(Writer):
                           "worktree-root", "scope_down")
 
     def test_a_parent_in_the_main_checkout_adds_nothing(self):
-        subprocess.run(["git", "init", "-q", self.proj], check=True)
+        make_repo(self.proj)
         self.session_cwd(os.path.join(self.proj, "src"))
         for cmd in self.lane_writes():
             self.assertIsNone(self.wb(cmd), cmd)

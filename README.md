@@ -262,7 +262,7 @@ Asks cover what an excluded command could still be made to run or read:
   bind an excluded command. These asks match anywhere in the command, so a `-f` value whose text
   names one of these flags asks too. For `gh pr` and `gh issue`, `hooks/gh-publish-check.sh`
   parses gh's arguments instead (bundles like `-dF` too, which a glob misses) and refuses a file
-  it reads (`--body-file`, `--recover`, a `pr create -T` template) unless it is a regular file in
+  it reads (`--body-file`, `--recover`, `--attach`, a `pr create -T` template) unless it is a regular file in
   the project checkout or the sandbox's temp dir and off every denyRead path, so a draft's
   `--body-file` asks nothing (Hayden, 2026-12-01). That check holds only while
   hooks run: a project setting that turns hooks off removes it;
@@ -385,7 +385,7 @@ sees it.
 | `chrome-debug.ps1` | Windows launcher for Strategy B (Chrome with a remote-debugging port) | run on Windows when needed |
 | `chrome-bg.ps1` | The Windows half of `bin/chrome-bg`: one supervisor per run that launches Chrome through WMI, keeps its windows at the bottom of the z-order, logs their events, and kills the run's Chrome when its owner goes away; see docs/chrome-devtools-wsl.md "Background Windows Chrome for probes" | not installed: `bin/chrome-bg` runs it from beside its own real path |
 | `tmux/` | The tmux side of the indicator: `claude.conf` (titles, status bar, the ◐ busy and ✳ waiting glyphs), the optional `base.conf` (mouse, splits, the Ctrl-b Enter menu), `cheatsheet.txt`, `tmux-claude-status`, the backstop the status bar runs (it also maps background sessions to their tab and has `claude-saved track` record attach tabs for `claude-restore`), `claude-restore`, which reopens `main`'s Claude tabs after the tmux server dies, `claude-saved`, which stars and shelves a tab's chat (the tab's right-click menu, Ctrl-b S, or Ctrl-b Enter), `pass-last`, which shows what Claude said before a `/pass` (Ctrl-b Up, or either menu), `paste-inbox`, which pastes a screenshot or file sent from another device (Alt+V; see Hooks, "Paste a screenshot or file from another device"), `tmux-tab-bar`, which lays out the status bar in up to 5 rows grouped by project and moves tabs you arrange by hand, and `claude-mute`, which mutes the ring and the toasts for every Claude session on the machine (Ctrl-b Enter, Mute…; a mark on the bar; see Hooks, "The device-wide mute") | sourced and linked by `setup-tmux.sh` |
-| `setup-tmux.sh` | Opt-in tmux installer: links `tmux-claude-status`, `claude-restore`, `claude-saved`, `pass-last`, `paste-inbox`, `tmux-tab-bar` and `claude-mute` into `~/.local/bin` and keeps a marked `source-file` block in `~/.tmux.conf` (`--base` adds `base.conf` and the cheatsheet, `--no-base` drops them, and a run with neither keeps what the block has); each link and the new `~/.tmux.conf` land with one rename, as `setup.sh`'s do (Quickstart), so an installed path doesn't go missing mid-run (a symlinked `~/.tmux.conf` is written through to its target) | run once per machine that uses tmux; not called by `setup.sh` |
+| `setup-tmux.sh` | Opt-in tmux installer: links `tmux-claude-status`, `claude-restore`, `claude-saved`, `pass-last`, `paste-inbox` (WSL only), `tmux-tab-bar` and `claude-mute` into `~/.local/bin` and keeps a marked `source-file` block in `~/.tmux.conf` (`--base` adds `base.conf` and the cheatsheet, `--no-base` drops them, and a run with neither keeps what the block has); each link and the new `~/.tmux.conf` land with one rename, as `setup.sh`'s do (Quickstart), so an installed path doesn't go missing mid-run (a symlinked `~/.tmux.conf` is written through to its target) | run once per machine that uses tmux; not called by `setup.sh` |
 | `laptop/` | The Windows laptop side of Alt+V: `remote-paste.ahk` (AutoHotkey v2) turns Ctrl+V of a screenshot, or of one copied file, in a tab showing the PC's tmux into an upload plus Alt+V, `remote-paste.ps1` uploads, `install-remote-paste.ps1` installs both (see Hooks, "Paste a screenshot or file from another device") | run once on the laptop; nothing on the PC installs it |
 | `setup-chrome-wsl.sh` | Opt-in WSL2 installer: installs Chrome for Testing, points the plugin's server at it through `~/.config/cd4a/config.json`, and removes the old user-scoped `chrome-devtools` override | run once on WSL2; not called by `setup.sh` |
 | `setup.sh` | The installer | run once per machine |
@@ -711,7 +711,7 @@ need nothing extra.
   own Windows clipboard. So a screenshot copied on a laptop that SSHes into the PC's tmux never
   arrives (for an image, Windows Terminal sends an empty paste, and Claude Code answers that the
   same way). What Claude Code does attach is an image path that arrives as a bracketed paste, so
-  **Alt+V** (`tmux/paste-inbox`, linked by `setup-tmux.sh`) pastes the path of the newest image or
+  **Alt+V** (`tmux/paste-inbox`, linked by `setup-tmux.sh` on WSL only) pastes the path of the newest image or
   file that reached the PC in the last 10 minutes: from its inbox (`~/.cache/claude-paste`), or an
   image from Windows Downloads, where Taildrop saves (an upload from the last 30 seconds wins;
   otherwise the newest does, so a browser download on the PC can beat an older upload). Any other
@@ -924,8 +924,8 @@ need nothing extra.
   docs/delegation.md "The excluded-command guard" has the checks and what they don't cover.
 - **PreToolUse(`Bash`): `gh-publish-check.sh`** (in this repo), for a `gh pr` or `gh issue`
   call that publishes text (create, edit, comment, review, merge, close, reopen) and any `gh api` call.
-  A file such a call reads (`--body-file`, `--recover`, `pr create -T`, api `--input` or
-  `-F key=@path`) passes only when its resolved path sits in the project checkout or the
+  A file such a call reads (`--body-file`, `--recover`, `--attach`, `pr create -T`, api
+  `--input` or `-F key=@path`) passes only when its resolved path sits in the project checkout or the
   sandbox's temp dir (`/tmp/claude-<uid>/`, which holds `$TMPDIR` and the scratchpad), off every
   denyRead path, and is a regular file (Hayden, 2026-12-01: a body file elsewhere, such as private
   notes in `~/scratch`, would publish unasked). Write the path out: one built from a variable
@@ -938,7 +938,9 @@ need nothing extra.
   line, so this public repo names no list and no word. No index file: the word check is off and
   the file check still runs. An index naming a list it can't read: every publishing call is
   denied. A deny names the field, the list's line in the index and the entry's line, never the word or the list's path. On `gh api graphql` it asks
-  when the query holds a `mutation` or can't be read. The practices gate yields to it on a call
+  when the query holds a `mutation` or can't be read. A flag its tables (gh 2.106.0's help) don't
+  list is refused, since gh's next flag may name a file it uploads; `--attach`'s `<file>#<alt>`
+  is read as the file before the `#` (so a file whose name holds a `#` can't be attached), its alt text is scanned like a body, and a value with two `#` is refused. The practices gate yields to it on a call
   both would deny, so its once-only review message isn't lost. Fails closed: a missing, failing
   or slow shim blocks every call the prefilter passes.
 - **SessionStart: `excluded-check.sh`** (in this repo). The same guard's view of the session's

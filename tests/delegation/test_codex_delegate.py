@@ -633,6 +633,15 @@ class FullRun(unittest.TestCase):
         with open(path) as f:
             return json.load(f)
 
+    def thread_started(self):
+        """Wait until Codex has written its thread.started line: a cancel before it leaves the
+        run with no thread to resume (a slower start, as on a Mac, loses that race)."""
+        out = self.ledger()[0]["out"]
+        deadline = time.monotonic() + 10
+        while cd.dc.events_thread_id(out) is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertIsNotNone(cd.dc.events_thread_id(out), "Codex never started its thread")
+
     def test_codex_survives_a_kill_of_the_wrappers_whole_tree(self):
         # Claude Code's time-limit kill takes the command's descendants. The supervisor was
         # double-forked out of them, so Codex runs on, and the re-arm gets its exit code.
@@ -700,6 +709,7 @@ class FullRun(unittest.TestCase):
         proc = self.start(FAKE_SLEEP="60")
         run_id, _ = self.launch_ids(proc.stdout.readline())
         self.pid_file()
+        self.thread_started()
         self.assertEqual(self.run_cd("cancel", run_id).returncode, 0)
         self.assertEqual(proc.wait(timeout=20), 1)
         proc.stdout.close()
