@@ -1592,8 +1592,9 @@ class PushForce(Guard):
     def write_settings(self, extra=None):
         # `git push -*`, `git push *` and `git -C *` make the flag-first, other-remote and -C
         # forms candidates too.
-        super().write_settings({"excludedCommands": EXCLUDED + ["git push -*", "git push *",
-                                                                "git -C *"], **(extra or {})})
+        super().write_settings({"excludedCommands": EXCLUDED + [
+            "git push -*", "git push *", "git -C *", "git --attr-source *", "git --shallow-file *",
+            "git --bogus *"], **(extra or {})})
 
     def setUp(self):
         super().setUp()
@@ -1785,10 +1786,22 @@ class PushForce(Guard):
         reason = self.denied(f"git -C . push origin {pinned('feat')}", "rule1", "-C")
         self.assertNotIn("push-force", reason)
 
+    def test_every_main_level_option_with_a_value_is_read_before_push(self):
+        # --attr-source and --shallow-file take the next word as their value, so the push
+        # after it is the one judged.
+        self.forced("git --attr-source HEAD push --force origin main", "F1")
+        self.forced("git --shallow-file x push -f origin feat", "F1")
+        # An option git doesn't take before its subcommand: git rejects the call, and the
+        # guard refuses it unread.
+        self.denied("git --bogus push origin feat", "rule1", "--bogus")
+
     def test_push_args_finds_push_after_gits_global_options(self):
         args = load_guard().push_args
         self.assertEqual(args(["git", "-C", ".", "-c", "a=b", "push", "x"]), ["x"])
         self.assertEqual(args(["git", "--git-dir=.git", "push"]), [])
+        self.assertEqual(args(["git", "--attr-source", "HEAD", "push", "x"]), ["x"])
+        self.assertEqual(args(["git", "--shallow-file", "s", "--no-pager", "push"]), [])
+        self.assertIsNone(args(["git", "--bogus", "push"]))
         self.assertIsNone(args(["git", "fetch", "push"]))
         self.assertIsNone(args(["gh", "push"]))
 

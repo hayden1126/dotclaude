@@ -6,6 +6,7 @@ Each test builds a scratch repo whose `main` changes `.claude/skills/x`, `.claud
 a plain file, and a fake HOME and managed dir for the settings. The guard only reads the repo,
 so the commands under test never run.
 """
+import ast
 import importlib.util
 import json
 import os
@@ -426,6 +427,35 @@ class Shim(Base):
         p = subprocess.run(["bash", HOOK], input="  \n", capture_output=True, text=True,
                            timeout=30)
         self.assertIn('"deny"', p.stdout)
+
+
+class GitOptions(Base):
+    def test_the_hooks_main_level_git_options_equal_the_subagent_policy_s(self):
+        # One list in hooks/bash_words.py serves git_call and the excluded guard; the subagent
+        # policy keeps its own, read here from its source so the two can't drift apart.
+        with open(os.path.join(REPO, "skills", "delegation", "scripts", "subagent-policy")) as f:
+            tree = ast.parse(f.read())
+        found = {t.id: ast.literal_eval(node.value) for node in ast.walk(tree)
+                 if isinstance(node, ast.Assign) for t in node.targets
+                 if isinstance(t, ast.Name) and t.id in ("GIT_GLOBAL_VALUE", "GIT_GLOBAL_FLAG")}
+        bw = G.load("bash_words")
+        self.assertEqual(found, {"GIT_GLOBAL_VALUE": bw.GIT_GLOBAL_VALUE,
+                                 "GIT_GLOBAL_FLAG": bw.GIT_GLOBAL_FLAG})
+
+    def test_git_call_reads_each_value_option_and_refuses_an_unknown_one(self):
+        bw = G.load("bash_words")
+        for args in (["--attr-source", "HEAD", "rebase", "main"],
+                     ["--shallow-file", "s", "--no-pager", "rebase", "main"],
+                     ["--attr-source=HEAD", "-c", "a=b", "rebase", "main"]):
+            with self.subTest(args=args):
+                self.assertEqual(bw.git_call(args, [], "/w")[:2], ("rebase", ["main"]))
+        with self.assertRaises(bw.Unreadable):
+            bw.git_call(["--bogus", "HEAD", "rebase"], [], "/w")
+
+    def test_a_guarded_call_after_any_main_level_option_is_judged(self):
+        self.refused("git --attr-source HEAD rebase main", ".claude/skills/x")
+        self.refused("git --shallow-file x checkout main", ".claude/skills/x")
+        self.assertIn("can't be read", self.refused("git --bogus HEAD rebase main"))
 
 
 def mountinfo_ro_mounts():

@@ -857,8 +857,9 @@ def judge(event, env=None):
                 g = bw.git_call(args, prefix, here)
             except bw.Unreadable as e:
                 if NAMES_GUARDED.search(" ".join(["git", *args])):
-                    raise Refuse(f"`{e}` holds an expansion, so the repository can't be "
-                                 "told") from None
+                    raise Refuse(f"the git call can't be read ({e}: an expansion in its "
+                                 "location, or an option git doesn't take before its "
+                                 "subcommand)") from None
                 continue
             if g is None or g[0] not in GUARDED:
                 continue
