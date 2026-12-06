@@ -208,6 +208,14 @@ class Forms(Base):
         self.refused("git rebase -f main", ".claude/skills/x")
         self.refused("git rebase -i main", ".claude/skills/x")
 
+    def test_rebase_root_reads_its_one_positional_as_the_branch(self):
+        # `git rebase --root [--onto X] [<branch>]`: from an orphan, rebasing main's whole
+        # history (its root adds .claude) switches to main first.
+        self.git("switch", "-q", "--orphan", "o")
+        self.commit("o1", a="1\n")
+        self.refused("git rebase --root --onto o main", ".claude/skills/x")
+        self.allowed("git rebase --root --onto o")
+
     def test_a_cd_and_a_git_C_are_followed(self):
         self.refused("cd .claude && git -C .. rebase main", ".claude/skills/x")
         self.refused("cd .claude; git rebase main", ".claude/skills/x")

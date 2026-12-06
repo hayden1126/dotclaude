@@ -604,11 +604,13 @@ def rebase_paths(repo, opts, pos, paths):
             return todo_paths(repo, todo, "the rebase's todo list")
         return am_rest_paths(repo, opts)
     h = head(repo)
-    branch = pos[1] if len(pos) > 1 else None
+    root = has(opts, "root")
+    rest = pos if root else pos[1:]  # --root takes no upstream: its one positional is the branch
+    branch = rest[0] if rest else None
     tip = repo.need(branch) if branch else h
     out = repo.between(h, tip)
     onto_name = value(opts, "onto")
-    if has(opts, "root"):
+    if root:
         onto = repo.need(onto_name) if onto_name else None
         out |= repo.tree(h) if onto is None else repo.between(h, onto)
         return out | repo.commit_paths(repo.commits([tip], merges=False))
