@@ -829,6 +829,35 @@ class Shim(unittest.TestCase):
         self.assertEqual(out["hookSpecificOutput"]["permissionDecisionReason"],
                          "saw git push --force origin feat/pc")
 
+    def test_a_socket_stdin_is_read(self):
+        # Opening /dev/stdin by path fails with ENXIO on a socket (Linux's /proc/self/fd/0);
+        # the shim reads fd 0 itself, so a socketpair event reaches the module, and a large one
+        # stays well inside the settings line's 15-second timeout.
+        import socket
+        import time
+        with open(os.path.join(self.tmp, "push_guard.py"), "w") as f:
+            f.write("import json, sys\n"
+                    "cmd = json.loads(sys.stdin.read())['tool_input']['command']\n"
+                    "print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse',"
+                    " 'permissionDecision': 'ask', 'permissionDecisionReason': cmd[-40:]}}))\n")
+        for command in ("git push --force origin feat/pc", "x" * 1_000_000 + " git push"):
+            event = json.dumps({"tool_name": "Bash", "cwd": self.tmp,
+                                "tool_input": {"command": command}}).encode()
+            a, b = socket.socketpair()
+            with a, b:
+                start = time.monotonic()
+                p = subprocess.Popen(["bash", os.path.join(self.tmp, "push-guard.sh")],
+                                     stdin=b, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     text=True)
+                a.sendall(event)
+                a.shutdown(socket.SHUT_WR)
+                stdout, stderr = p.communicate(timeout=15)
+                elapsed = time.monotonic() - start
+            self.assertEqual(p.returncode, 0, stderr)
+            out = json.loads(stdout)["hookSpecificOutput"]
+            self.assertEqual(out["permissionDecisionReason"], command[-40:])
+            self.assertLess(elapsed, 5, len(command))
+
     def test_the_fallback_asks_when_grep_cannot_run(self):
         # The fallback's push match runs grep, no builtin: a PATH holding none (bash, python3
         # and readlink only) makes the match fail, which must ask on a push, not pass it.

@@ -13,8 +13,10 @@
 # refuse one.
 set -uo pipefail
 
-# A builtin read, not cat: the hook's PATH may hold no cat (a Mac keeps it in /bin only).
-input=$(</dev/stdin)
+# A builtin read, not cat: the hook's PATH may hold no cat (a Mac keeps it in /bin only). read
+# on fd 0, not $(</dev/stdin): opening /dev/stdin by path fails (ENXIO) when stdin is a socket.
+# -d '' reads to the end, since a JSON event holds no raw NUL; read's 1 at EOF is no failure.
+IFS= read -r -d '' input || true
 # A PreToolUse(Bash) event is never empty: one that reads empty names no command to judge.
 # A regex, not ${input//[[:space:]]/}: bash 3.2's substitution runs for minutes on a long
 # whitespace-heavy event.
