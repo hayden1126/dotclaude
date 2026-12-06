@@ -9,10 +9,19 @@
 # python3 -I, only when the event's text holds both words git and push. It FAILS CLOSED: if
 # Python exits non-zero or prints output that isn't JSON, it asks when the command's text has
 # the word git followed later by the word push (`cd x && git push` too) or the word git-push,
-# and allows the rest.
+# and allows the rest. An empty event is refused, as excluded-guard.sh and gh-publish-check.sh
+# refuse one.
 set -uo pipefail
 
-input=$(cat)
+# A builtin read, not cat: the hook's PATH may hold no cat (a Mac keeps it in /bin only).
+input=$(</dev/stdin)
+# A PreToolUse(Bash) event is never empty: one that reads empty names no command to judge.
+# A regex, not ${input//[[:space:]]/}: bash 3.2's substitution runs for minutes on a long
+# whitespace-heavy event.
+if ! [[ $input =~ [^[:space:]] ]]; then
+    printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[push-guard] The push guard got no hook event, so it refuses the call."}}\n'
+    exit 0
+fi
 [[ $input == *git* && $input == *push* ]] || exit 0
 
 fallback() {

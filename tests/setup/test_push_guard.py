@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -802,13 +803,41 @@ class Shim(unittest.TestCase):
         with open(os.path.join(self.tmp, "push_guard.py"), "w") as f:
             f.write("raise SystemExit(3)\n")
 
-    def run_shim(self, command):
+    def run_shim(self, command, env=None):
         event = json.dumps({"tool_name": "Bash", "cwd": self.tmp,
                             "tool_input": {"command": command}})
         p = subprocess.run(["bash", os.path.join(self.tmp, "push-guard.sh")], input=event,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
         return json.loads(p.stdout) if p.stdout.strip() else None
+
+    def test_a_path_without_cat_still_judges_the_event(self):
+        # The shim reads the event with a builtin: a PATH holding no cat (a Mac's /usr/bin;
+        # here one dir holding only bash, python3 and readlink) still hands it to the module.
+        tools = os.path.join(self.tmp, "tools")
+        os.makedirs(tools)
+        os.symlink(shutil.which("bash"), os.path.join(tools, "bash"))
+        os.symlink(sys.executable, os.path.join(tools, "python3"))
+        os.symlink(shutil.which("readlink"), os.path.join(tools, "readlink"))
+        self.assertIsNone(shutil.which("cat", path=tools))
+        with open(os.path.join(self.tmp, "push_guard.py"), "w") as f:
+            f.write("import json, sys\n"
+                    "cmd = json.loads(sys.stdin.read())['tool_input']['command']\n"
+                    "print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse',"
+                    " 'permissionDecision': 'ask', 'permissionDecisionReason': 'saw ' + cmd}}))\n")
+        out = self.run_shim("git push --force origin feat/pc", env=dict(os.environ, PATH=tools))
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecisionReason"],
+                         "saw git push --force origin feat/pc")
+
+    def test_an_empty_event_is_refused(self):
+        shim = os.path.join(self.tmp, "push-guard.sh")
+        for raw in ("", "   \n", " \t\n" * 20000):  # the last within the hook's timeout
+            with self.subTest(raw=raw[:8]):
+                p = subprocess.run(["bash", shim], input=raw, capture_output=True, text=True,
+                                   timeout=4)
+                out = json.loads(p.stdout)["hookSpecificOutput"]
+                self.assertEqual(out["permissionDecision"], "deny")
+                self.assertIn("got no hook event", out["permissionDecisionReason"])
 
     def test_a_broken_module_asks_on_a_push(self):
         for c in ("git push origin feat/pc", "cd x && git  push origin y",
