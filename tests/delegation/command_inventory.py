@@ -457,3 +457,32 @@ SKILL_ASKS = {"lane init --root": "moves where lanes live; the lead runs it once
               "gh pr merge": "a merge waits on Hayden's click (CLAUDE.md Boundaries)",
               "lane done --abandon": "closes unmerged or kept-open work, never in the lead's "
                                      "post-merge chain"}
+
+# Asks a hook makes instead of a permission rule. A settings rule can only match text, so
+# `Bash(gh api *merge*)` asked on reads that named merge (a merge queue query, a timeline read);
+# Hayden moved the merge ask into hooks/gh_publish_check.py (2026-12-02), which reads the method
+# and the path. hook: the hooks/ module. why: what the call does. samples: calls it must ask on.
+HookAsk = namedtuple("HookAsk", "hook why samples")
+HOOK_ASKS = [
+    HookAsk("gh_publish_check", "a REST call that merges or queues a merge",
+            ["gh api -X PUT repos/o/r/pulls/5/merge", "gh api --method=PUT repos/o/r/pulls/5/merge",
+             "gh api repos/o/r/pulls/5/merge -f merge_method=squash",
+             "gh api repos/o/r/merges -f base=main -f head=feat",
+             "gh api repos/o/r/merge-upstream -f branch=main"]),
+    HookAsk("gh_publish_check", "a GraphQL mutation that merges or queues a merge",
+            ["gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\"})"
+             "{clientMutationId}}'",
+             "gh api graphql -f query='mutation{enablePullRequestAutoMerge(input:"
+             "{pullRequestId:\"x\"}){clientMutationId}}'",
+             "gh api graphql -f query='mutation{enqueuePullRequest(input:{pullRequestId:\"x\"})"
+             "{clientMutationId}}'"]),
+]
+# Reads that name merge: no permission rule asks or denies on them, and the hook passes them.
+MERGE_READS = [
+    "gh api graphql -f query='{repository(owner:\"o\",name:\"r\"){mergeQueue{entries(first:5)"
+    "{nodes{position}}}}}'",
+    "gh api graphql -f query='{repository(owner:\"o\",name:\"r\"){pullRequest(number:5)"
+    "{mergeStateStatus mergedAt}}}' --jq .data",
+    "gh api repos/o/r/pulls/5/merge",
+    "gh api repos/o/r/issues/5/timeline --jq '.[] | select(.event == \"removed_from_merge_queue\")'",
+]
