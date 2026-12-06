@@ -8866,8 +8866,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--done-when", dest="done_when", help="done criteria")
     p.add_argument("--constraints")
     p.add_argument("--private-fix", dest="private_fix", action="store_true",
-                   help="the lane fixes a private finding: each push of its branch asks "
-                   "(main checkout only; `lane done` clears it)")
+                   help="the lane fixes a private finding: while it's open every push from "
+                   "the repo asks (main checkout only; `lane done` clears it)")
     p = sub.add_parser("adopt", help="register an existing worktree as a lane, or finish one "
                                      "`new` left setup-failed")
     p.add_argument("path")

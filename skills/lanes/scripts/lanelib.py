@@ -388,7 +388,7 @@ class Repo:
 
     def private_fix_path(self, lane_id: str) -> str:
         """Lane lane_id's private-fix flag (`lane new --private-fix`), beside the config: while
-        it stands, hooks/push_guard.py asks before each push of the lane's branch, so only the
+        it stands, hooks/push_guard.py asks before every push from the repo, so only the
         lead's bare `lane new` may write it and only `lane done` clears it, never a lane's
         sandboxed Bash."""
         return os.path.join(self.config_path.removesuffix(".toml") + ".private-fix",

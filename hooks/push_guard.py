@@ -248,6 +248,17 @@ class Place:
         self.lane_id, self.branch, self.config = lane_id, branch, config
 
 
+def opted_in(common):
+    """The repo's lanes config text when it opts in (push-ok = true), else None. Unsure when it
+    can't be read."""
+    path = config_path(common)
+    try:
+        config = read_small(path) if path else None
+    except OSError as e:
+        raise Unsure(f"the lanes config can't be read ({e})") from None
+    return config if config and PUSH_OK.search(config) else None
+
+
 def place(cwd):
     """The Place for cwd, or None (not a repo, or not opted in): "lead" for the main checkout,
     "lane" inside a registered lane's folder, "other" for any other checkout of the repo.
@@ -256,21 +267,27 @@ def place(cwd):
         out = git(cwd, "rev-parse", "--path-format=absolute", "--show-toplevel",
                   "--git-common-dir").decode("utf-8", "surrogateescape").splitlines()
     except GitFail as e:
-        # git's own words (LC_ALL=C) for no repo and a bare one; any other 128, such as a config
-        # git refuses to load, can't say where the push runs
-        if e.code == 128 and re.search(r"^fatal: (?:not a git repository|this operation must "
-                                       r"be run in a work tree)", e.stderr, re.MULTILINE):
+        # git's own words (LC_ALL=C) for no repo; any other 128, such as a config git refuses
+        # to load, can't say where the push runs
+        if e.code == 128 and re.search(r"^fatal: not a git repository", e.stderr,
+                                       re.MULTILINE):
             return None
-        raise
+        if not (e.code == 128 and re.search(r"^fatal: this operation must be run in a work "
+                                            r"tree", e.stderr, re.MULTILINE)):
+            raise
+        # a git dir or a bare repo: git pushes from there too, so an opted-in repo's flag
+        # must still be seen; no standing OK comes from it
+        common = os.path.realpath(git(cwd, "rev-parse", "--path-format=absolute",
+                                      "--git-common-dir").decode("utf-8", "surrogateescape")
+                                  .strip())
+        config = opted_in(common)
+        return Place("other", os.path.realpath(cwd), common, config=config, shared=False) \
+            if config else None
     if len(out) != 2:
         raise GitFail("rev-parse gave no top level and common dir")
     top, common = os.path.realpath(out[0]), os.path.realpath(out[1])
-    path = config_path(common)
-    try:
-        config = read_small(path) if path else None
-    except OSError as e:
-        raise Unsure(f"the lanes config can't be read ({e})") from None
-    if not config or not PUSH_OK.search(config):
+    config = opted_in(common)
+    if not config:
         return None
     if top == os.path.dirname(common):
         return Place("lead", top, common, config=config)
@@ -328,7 +345,8 @@ def any_flag(common):
         return None
     except OSError as e:
         raise Unsure(f"the private-fix flags can't be listed ({type(e).__name__})") from None
-    return next((n[:-len(".json")] for n in names if n.endswith(".json")), None)
+    # an entry named just ".json" still counts: its empty id would read as no flag
+    return next((n[:-len(".json")] or n for n in names if n.endswith(".json")), None)
 
 
 # --- the command ------------------------------------------------------------------------------

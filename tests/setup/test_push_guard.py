@@ -246,7 +246,7 @@ class LanePushes(Base):
         self.assertKind("none", "git push origin feat/x", cwd=self.lanes["feat-x"])
 
     def test_a_flagged_lanes_work_asks_after_a_rename_or_a_switch(self):
-        # the record still names lane/fix: the lane's own HEAD finds its work too
+        # a renamed or switched flagged lane: every push still asks (no work lookups)
         self.flagged_fix_with_work()
         lane = self.lanes["fix"]
         self.flag_private_fix("fix")
@@ -276,8 +276,33 @@ class LanePushes(Base):
         self.flag_private_fix("fix")
         self.assertIn("private", self.assertKind("ask", "git push origin side", cwd=stray))
 
+    def test_a_push_from_inside_a_git_dir_asks_while_a_flag_stands(self):
+        # git pushes from the git dir too, where --show-toplevel fails: the flag still asks
+        for cwd in (os.path.join(self.main, ".git"),
+                    os.path.join(self.common, "worktrees", "feat-x")):
+            self.assertKind("none", "git push origin feat/x", cwd=cwd)
+        self.flag_private_fix("fix")
+        for cwd in (os.path.join(self.main, ".git"),
+                    os.path.join(self.common, "worktrees", "feat-x")):
+            self.assertIn("private", self.assertKind("ask", "git push origin feat/x", cwd=cwd))
+
+    def test_every_flag_dir_entry_named_like_a_flag_counts(self):
+        d = self.config_path().removesuffix(".toml") + ".private-fix"
+        os.makedirs(d)
+        with open(os.path.join(d, "notes.txt"), "w") as f:
+            f.write("x")
+        self.assertKind("none", "git push origin feat/x", cwd=self.lanes["feat-x"])
+        for make in (lambda p: open(p, "w").close(), os.mkdir,
+                     lambda p: os.symlink("/nonexistent", p)):
+            for name in (".json", "x.json"):
+                path = os.path.join(d, name)
+                make(path)
+                self.assertKind("ask", "git push origin feat/x", cwd=self.lanes["feat-x"])
+                (os.rmdir if os.path.isdir(path) and not os.path.islink(path)
+                 else os.remove)(path)
+
     def test_a_flag_without_a_readable_lane_asks_for_every_push(self):
-        self.flag_private_fix("ghost")  # no record: its commits can't be told apart
+        self.flag_private_fix("ghost")  # a flag whose lane record is gone still counts
         reason = self.assertKind("ask", "git push origin feat/x", cwd=self.lanes["feat-x"])
         self.assertIn("ghost", reason)
 
@@ -287,8 +312,7 @@ class LanePushes(Base):
         self.assertKind("ask", "git push origin nosuch", cwd=self.lanes["feat-x"])
 
     def test_a_push_the_parser_refuses_asks_while_any_lane_is_flagged(self):
-        # a refused parse names no branch, so it can't be matched to the flagged lane's: while
-        # any lane carries the flag, every refused push asks, from every checkout
+        # a refused parse asks while any lane carries the flag, from every checkout
         self.add_lane("fix", "lane/fix")
         stray = os.path.join(self.tmp, "stray")
         git("worktree", "add", "-q", "--detach", stray, "lane/fix", cwd=self.main)
