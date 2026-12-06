@@ -50,7 +50,10 @@ Which paths each form writes, worked out ahead from git's objects (Repo):
     resolve: to the empty tree, so every path in HEAD), and every path where the index differs
     from HEAD (an abort is a reset --merge, a rebase's a hard reset that adds the protected
     files the worktree changed; a --quit resets nothing). A rebase-merges todo (reset, merge)
-    refuses.
+    refuses. A rebase's --continue, --skip and --abort and a merge's --continue and --abort
+    also apply the autostash the operation made (rebase-merge/autostash,
+    rebase-apply/autostash, the pseudo-ref MERGE_AUTOSTASH), so its paths count as a stash
+    apply's; one that won't resolve refuses, and a --quit saves it in the stash list.
   - bisect start <bad> <good>..., good, bad, new, old, skip, next and the custom terms: HEAD
     to any commit git could check out next, which isn't known before git computes it: HEAD to
     bad, HEAD to each merge base git tests first, and every path a commit in bad ^goods
@@ -69,8 +72,8 @@ lost, or a command that won't parse while it names a guarded subcommand refuses 
 So does a file the guard reads itself (read_regular) that isn't a regular file: it is opened
 without blocking and checked after the open, and a state file in the git dir, which a
 sandboxed session can write, must also be no symlink and at most STATE_MAX bytes. The
-pseudo-refs ORIG_HEAD (am --abort) and BISECT_HEAD are refs, read through git as git reads
-them, never as files: a reftable repo (git 2.45+) keeps them in its ref store.
+pseudo-refs ORIG_HEAD (am --abort), BISECT_HEAD and MERGE_AUTOSTASH are refs, read through
+git as git reads them, never as files: a reftable repo (git 2.45+) keeps them in its ref store.
 
 Who runs sandboxed: everything but a call with `dangerouslyDisableSandbox: true` and a line
 that is one plain call matching a sandbox.excludedCommands pattern whole (Claude Code 2.1.333
@@ -681,9 +684,12 @@ def reset_paths(repo, opts, pos, paths):
 
 
 def merge_paths(repo, opts, pos, paths):
+    # --abort (a reset --merge) and --continue apply the merge's autostash; --quit saves it.
     if has(opts, "abort"):
-        return staged(repo)  # a reset --merge
-    if has(opts, "quit", "continue"):
+        return staged(repo) | merge_autostash_paths(repo)
+    if has(opts, "continue"):
+        return merge_autostash_paths(repo)
+    if has(opts, "quit"):
         return set()
     h = head(repo)
     out, up_to_date = set(), True
@@ -727,15 +733,36 @@ def abort_paths(repo, *where):
     return set()
 
 
+def merge_autostash_paths(repo):
+    """What applying a stopped merge's autostash (the pseudo-ref MERGE_AUTOSTASH) writes."""
+    if repo.pseudo_ref("MERGE_AUTOSTASH"):
+        return stash_commit_paths(repo, repo.need("MERGE_AUTOSTASH"))
+    if repo.state("MERGE_AUTOSTASH") is not None:
+        raise Refuse("MERGE_AUTOSTASH doesn't resolve, so what applying it writes can't be told")
+    return set()
+
+
+def rebase_autostash_paths(repo):
+    """What applying a stopped rebase's autostash (rebase-merge/autostash or
+    rebase-apply/autostash, which name its stash commit) writes."""
+    for parts in (("rebase-merge", "autostash"), ("rebase-apply", "autostash")):
+        text = repo.state(*parts)
+        if text is not None:
+            return stash_commit_paths(repo, repo.need(text.strip()))
+    return set()
+
+
 def rebase_paths(repo, opts, pos, paths):
     if has(opts, "quit", "edit-todo", "show-current-patch"):
         return set()
+    # --abort, --continue and --skip apply the rebase's autostash when it ends; --quit saves it
+    # in the stash list.
     if has(opts, "abort"):  # a hard reset to where it started; --quit resets nothing
         return abort_paths(repo, ("rebase-merge", "orig-head"), ("rebase-apply", "orig-head")) \
-            | dirty(repo)
+            | dirty(repo) | rebase_autostash_paths(repo)
     if has(opts, "continue", "skip"):
         # A skip first drops the step it stopped on with a hard reset.
-        out = dirty(repo) if has(opts, "skip") else set()
+        out = rebase_autostash_paths(repo) | (dirty(repo) if has(opts, "skip") else set())
         todo = repo.state("rebase-merge", "git-rebase-todo")
         if todo is not None:
             return out | todo_paths(repo, todo, "the rebase's todo list")
@@ -917,14 +944,20 @@ def stash_paths(repo, opts, pos, paths):
     if name.isdigit():
         name = f"stash@{{{name}}}"
     s = repo.need(name)
+    out = stash_commit_paths(repo, s)
+    if action == "branch":
+        out |= repo.between(head(repo), repo.need(f"{s}^1"))
+    return out
+
+
+def stash_commit_paths(repo, s):
+    """What applying the stash commit s writes: its worktree, index and untracked paths."""
     base = repo.need(f"{s}^1")
     out = repo.between(base, s)
     for k in (2, 3):
         extra = repo.rev(f"{s}^{k}")
         if extra:
             out |= repo.between(base, extra) if k == 2 else repo.tree(extra)
-    if action == "branch":
-        out |= repo.between(head(repo), base)
     return out
 
 

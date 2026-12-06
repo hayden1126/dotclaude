@@ -499,6 +499,70 @@ class Autostash(Base):
         # Already up to date: git returns before it stashes (measured with git 2.43).
         self.allowed("git merge main~1")
 
+    def conflicting(self):
+        """Branches u and w off main~1 that conflict on f alone; w is checked out with the
+        protected change in its worktree."""
+        self.git("checkout", "-q", "--", ".claude/skills/x")
+        self.git("switch", "-q", "-c", "u", "main~1")
+        self.commit("u1", f="u\n")
+        self.git("switch", "-q", "-c", "w", "main~1")
+        w = self.commit("w1", f="w\n")
+        self.write(".claude/skills/x", "edited\n")
+        return w
+
+    def x(self):
+        with open(os.path.join(self.proj, ".claude", "skills", "x")) as f:
+            return f.read()
+
+    def test_an_autostash_a_stopped_rebase_holds_counts_when_it_ends(self):
+        # The autostash took the protected change out of the worktree; --continue, --skip and
+        # --abort apply it back, --quit saves it in the stash list (measured with git 2.43).
+        w = self.conflicting()
+        for backend in ("--merge", "--apply"):
+            with self.subTest(backend=backend):
+                self.git("rebase", backend, "--autostash", "u", check=False)
+                self.assertEqual(self.x(), "1\n")
+                self.write("f", "r\n")
+                self.git("add", "f")
+                for command in ("git rebase --continue", "git rebase --skip",
+                                "git rebase --abort"):
+                    self.refused(command, ".claude/skills/x")
+                self.git("-c", "core.editor=true", "rebase", "--continue")  # git's own
+                self.assertEqual(self.x(), "edited\n")
+                self.git("reset", "-q", "--hard", w)
+                self.write(".claude/skills/x", "edited\n")
+                self.git("rebase", backend, "--autostash", "u", check=False)
+                self.allowed("git rebase --quit")
+                self.git("rebase", "--quit")  # git's own: the stash list keeps it
+                self.assertEqual(self.x(), "1\n")
+                self.git("reset", "-q", "--hard", w)
+                self.git("stash", "pop")
+
+    def test_a_merge_s_autostash_counts_when_it_ends(self):
+        self.conflicting()
+        self.git("merge", "--autostash", "u", check=False)
+        self.assertEqual(self.x(), "1\n")
+        self.write("f", "r\n")
+        self.git("add", "f")
+        self.refused("git merge --continue", ".claude/skills/x")
+        self.refused("git merge --abort", ".claude/skills/x")
+        self.allowed("git merge --quit")
+        self.git("-c", "core.editor=true", "merge", "--continue")  # git's own
+        self.assertEqual(self.x(), "edited\n")
+
+    def test_an_autostash_that_won_t_resolve_refuses(self):
+        self.conflicting()
+        gitdir = self.git("rev-parse", "--absolute-git-dir")
+        self.git("merge", "--autostash", "u", check=False)
+        with open(os.path.join(gitdir, "MERGE_AUTOSTASH"), "w") as f:
+            f.write("garbage\n")
+        self.refused("git merge --continue", "MERGE_AUTOSTASH")
+        self.git("merge", "--abort")
+        self.git("rebase", "--autostash", "u", check=False)
+        with open(os.path.join(gitdir, "rebase-merge", "autostash"), "w") as f:
+            f.write("garbage\n")
+        self.refused("git rebase --continue", "garbage")
+
 
 class Skip(Base):
     """A --skip first discards the step it stopped on (rebase with a hard reset, the others with

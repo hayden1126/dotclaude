@@ -646,7 +646,9 @@ from git's objects and index:
   staged path (an abort is a `reset --merge`, so a conflicted merge's staged protected paths
   count). A
   rebase `--abort` is a hard reset, so the protected files the worktree changed count too; a
-  `--quit` resets nothing;
+  `--quit` resets nothing. A rebase's `--continue`, `--skip` and `--abort` and a merge's
+  `--continue` and `--abort` also apply the autostash the operation made, so its paths count
+  as a stash apply's (one that won't resolve refuses; a `--quit` saves it in the stash list);
 - bisect start (with both ends), good, bad, skip and the custom terms: any commit git could
   check out next, worked out from `refs/bisect/`; reset: back to where the bisect started. A
   `--no-checkout` bisect writes nothing; `bisect run` and `replay` are refused;
@@ -665,7 +667,7 @@ It fails closed: a target that won't resolve, a git error, an expansion in a git
 a state file in the git dir (such as `BISECT_START`) that is a symlink, isn't a regular file or
 is over 64 KiB, a patch that isn't a regular file, or a check past its 3-second budget refuses
 the call. The files it reads are opened without blocking, so a FIFO can't stall it. It reads
-`ORIG_HEAD` and `BISECT_HEAD` through git, as refs, since a reftable repo keeps them in its
+`ORIG_HEAD`, `BISECT_HEAD` and `MERGE_AUTOSTASH` through git, as refs, since a reftable repo keeps them in its
 ref store rather than as files. Its git is
 hardened as the hook runs outside the sandbox in a repo whose config a sandboxed session may
 have written: a system git, no `GIT_*` variables, no global or system config, no transport,
