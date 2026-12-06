@@ -169,7 +169,9 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 // each; `group` prints a heading where a run of questions starts (keep a group's questions together);
 // `tips` gives an option a line of its own, { option: "text" }, shown on hovering it, or under the row on
 // a touch screen; `width` is "half" or "full", where by default two short questions in a row share a
-// line. ABOUT: HTML for the panel's foot.
+// line. SETS (optional): picks to ship with the page, [{ name, text }], where text is what Copy choices
+// gave; each gets a button beside Mine, as a pasted set does, and no viewer can remove it. ABOUT: HTML for
+// the panel's foot.
 // render(state) returns the full HTML for the frame. It gets state.frame (a FRAMES entry), state.mode
 // (a MODES entry), state.screen (a SCREENS entry), state.zoom, one state[label] per CONTROLS group, and
 // state.answers[i], the option picked for QUESTIONS[i]. Its media queries see the frame's width, not the
@@ -186,6 +188,7 @@ const CONTROLS = [
   { label: "Density", options: ["Comfortable", "Compact"], corner: true },
 ];
 const DETAILS = "tip";
+const SETS = [];
 const QUESTIONS = [
   { title: "How should an order's status read?", detail: "Pills stand out in a long list; plain text keeps the row quiet.", options: ["Pill", "Plain text"], group: "Orders", tips: { Pill: "A grey rounded label behind the word.", "Plain text": "The word alone, in the row's own colour." }, screens: ["Orders"] },
   { title: "Is the summary strip worth its height?", detail: "It answers the first question most people bring to this page, but it pushes the list down on a laptop.", options: ["Keep it", "Drop it"], group: "Orders" },
@@ -323,6 +326,7 @@ function configProblems() {
   if (typeof DETAILS !== "undefined" && !DETAIL_FORMS.includes(DETAILS)) {
     problems.push('DETAILS must be "tip", "collapsed" or "inline"');
   }
+  problems.push(...shippedSets().problems);
   const groupsStarted = new Set();
   let lastGroup = null;
   QUESTIONS.forEach((q, i) => {
@@ -348,6 +352,25 @@ function configProblems() {
     lastGroup = q.group;
   });
   return problems;
+}
+
+// The config's SETS that the shell can show, and what is wrong with the rest. A config from before SETS
+// has none.
+function shippedSets() {
+  const sets = [], problems = [];
+  const given = typeof SETS === "undefined" ? [] : SETS;
+  if (!Array.isArray(given)) return { sets, problems: ["SETS must be a list of { name, text }"] };
+  given.forEach((set, i) => {
+    if (typeof set?.name !== "string" || !set.name.trim() || typeof set.text !== "string") {
+      return problems.push(`SETS[${i}] needs a name and the text Copy choices gave`);
+    }
+    const name = `SETS[${i}] ("${set.name}")`, first = given.findIndex((s) => s?.name === set.name);
+    if (set.name === "Mine") problems.push(`SETS[${i}]: "Mine" names the viewer's own picks; pick another name`);
+    else if (first !== i) problems.push(`${name} has the name of SETS[${first}]; their buttons would clash`);
+    else if (!parseChoices(set.text).total) problems.push(`${name} has no numbered choice lines`);
+    else sets.push({ name: set.name, text: set.text });
+  });
+  return { sets, problems };
 }
 
 const shellProblems = configProblems();
@@ -724,6 +747,9 @@ function pairBoxes() {
 // maps after questions move. The render shows one set at a time (shellView; null shows the viewer's own),
 // and the panel outlines the picks of the set shown last (shellCompare) where they differ. The sets are
 // kept as their text and matched again on each load, so a new version lists what no longer maps.
+// The config's SETS come first, marked fixed: no viewer removes one, and none is outlined until the
+// viewer shows it (seen), so a first look at the mock isn't steered by them. A pasted set keeps the name
+// it was stored under (stored) beside the name its button shows, which differs when a shipped set took it.
 const COMPARE_KEY = PICKS_KEY && `mocks:compare:${MOCK_ID}`;
 const shellSets = [];
 let shellView = null, shellCompare = null;
@@ -779,12 +805,31 @@ function storeChange(change) {
   } catch {}
 }
 
+// `base`, or `base 2`, `base 3` and on: a name no set shows, nor "Mine", nor any in `taken`.
+function freeName(base, taken = []) {
+  const used = new Set(["Mine", ...shellSets.map((s) => s.name), ...taken]);
+  let name = base;
+  for (let n = 2; used.has(name); n++) name = `${base} ${n}`;
+  return name;
+}
+
+// The set the panel outlines when the one it outlined goes: the last pasted set, or a shipped one the
+// viewer has shown.
+function lastOutlined() {
+  return shellSets.findLast((s) => !s.fixed || s.seen)?.name ?? null;
+}
+
+// A stored set with a shipped set's name and text is a copy of it, such as one a page stored before SETS
+// existed: it stays in storage but doesn't show.
 function loadSets() {
-  if (!COMPARE_KEY) return;
-  try {
-    for (const { name, text } of storedSets()) shellSets.push({ name, text, ...parseChoices(text) });
+  for (const { name, text } of shippedSets().sets) shellSets.push({ name, text, fixed: true, ...parseChoices(text) });
+  if (COMPARE_KEY) try {
+    for (const { name, text } of storedSets()) {
+      if (shellSets.some((s) => s.fixed && s.name === name && s.text === text)) continue;
+      shellSets.push({ name: freeName(name), stored: name, text, ...parseChoices(text) });
+    }
   } catch {}
-  shellCompare = shellSets.at(-1)?.name ?? null;
+  shellCompare = lastOutlined();
 }
 
 function pasteChoices() {
@@ -798,11 +843,9 @@ function pasteChoices() {
   // A name no set has, here or stored by another tab, nor "Mine".
   let stored = [];
   if (COMPARE_KEY) try { stored = storedSets(); } catch {}
-  const taken = new Set(["Mine", ...shellSets.map((s) => s.name), ...stored.map((s) => s.name)]);
-  const base = name.value.trim() || `Pasted ${shellSets.length + 1}`;
-  let added = base;
-  for (let n = 2; taken.has(added); n++) added = `${base} ${n}`;
-  shellSets.push({ name: added, text, ...parsed });
+  const added = freeName(name.value.trim() || `Pasted ${shellSets.filter((s) => !s.fixed).length + 1}`,
+    stored.map((s) => s.name));
+  shellSets.push({ name: added, stored: added, text, ...parsed });
   storeChange((sets) => sets.push({ name: added, text }));
   area.value = name.value = note.textContent = "";
   shellView = shellCompare = added;
@@ -811,14 +854,15 @@ function pasteChoices() {
 }
 
 function removeSet(set) {
+  if (set.fixed) return;
   shellSets.splice(shellSets.indexOf(set), 1);
   storeChange((sets) => {
     // By name and text: another tab may since have stored a new set under the same name.
-    const at = sets.findIndex((s) => s.name === set.name && s.text === set.text);
+    const at = sets.findIndex((s) => s.name === set.stored && s.text === set.text);
     if (at >= 0) sets.splice(at, 1);
   });
   if (shellView === set.name) shellView = null;
-  if (shellCompare === set.name) shellCompare = shellView ?? shellSets.at(-1)?.name ?? null;
+  if (shellCompare === set.name) shellCompare = shellView ?? lastOutlined();
   drawSets();
   update();
 }
@@ -833,14 +877,17 @@ function drawSets() {
     const name = document.createElement("b");
     name.textContent = set.name;
     const count = document.createElement("span");
-    count.textContent = `${set.matched} of ${set.total} lines match`;
-    const drop = document.createElement("button");
-    drop.type = "button";
-    drop.className = "m-drop";
-    drop.textContent = "×";
-    drop.setAttribute("aria-label", `Remove ${set.name}`);
-    drop.addEventListener("click", () => removeSet(set));
-    row.append(name, count, drop);
+    count.textContent = `${set.matched} of ${set.total} lines match${set.fixed ? " · in this mock" : ""}`;
+    row.append(name, count);
+    if (!set.fixed) {
+      const drop = document.createElement("button");
+      drop.type = "button";
+      drop.className = "m-drop";
+      drop.textContent = "×";
+      drop.setAttribute("aria-label", `Remove ${set.name}`);
+      drop.addEventListener("click", () => removeSet(set));
+      row.append(drop);
+    }
     list.append(row);
     if (!set.unmatched.length) continue;
     const lines = document.createElement("ul");
@@ -862,7 +909,10 @@ function drawSets() {
     b.mockOption = name;
     b.addEventListener("click", () => {
       shellView = name === "Mine" ? null : name;
-      if (shellView) shellCompare = shellView;
+      if (shellView) {
+        shellCompare = shellView;
+        shellSets.find((s) => s.name === shellView).seen = true;
+      }
       update();
     });
     return b;

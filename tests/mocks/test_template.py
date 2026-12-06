@@ -44,6 +44,8 @@ DETAIL_ONLY_A = "Which order should the list open with?"
 SUMMARY_DETAIL = 'detail: "It answers the first question most people bring to this page, but it pushes the list down on a laptop."'
 STATUS_TIPS = 'tips: { Pill: "A grey rounded label behind the word.", "Plain text": "The word alone, in the row\'s own colour." }'
 DETAILS_LINE = 'const DETAILS = "tip";\n'
+SETS_LINE = 'const SETS = [];\n'
+COMPARE_KEY = "mocks:compare:orders-page-mock"
 DETAIL_ONLY_B = "Should a phone lose the customer's name?"
 PICKS_KEY = "mocks:picks:orders-page-mock"
 LEAVE_IT_OUT = '["Show it", "Leave it out"]'
@@ -127,6 +129,11 @@ PAIRING_QUESTIONS = f"""
   {{ title: "J", options: {LONG} }},"""
 
 
+def sets_edit(sets) -> tuple:
+    """An edit that ships `sets` in the config's SETS."""
+    return (SETS_LINE, f"const SETS = {json.dumps(sets)};\n")
+
+
 def tab_has(tab, selector: str) -> bool:
     return tab.evaluate(f'!!document.getElementById("app").contentDocument.querySelector({selector!r})')
 
@@ -149,7 +156,7 @@ class StaticFiles(unittest.TestCase):
         source = TEMPLATE.read_text(encoding="utf-8")
         for target in (MAIN_OPEN, SCREENS_LINE, CUSTOMERS_SCREENS, ORDERS_SCREENS, DENSITY_ENTRY, ID_LINE,
                        f'"{STATUS_QUESTION}"', f'"{SUMMARY_QUESTION}"', LEAVE_IT_OUT, f'"{DETAIL_ONLY_A}"',
-                       DETAILS_LINE, SUMMARY_DETAIL, STATUS_TIPS):
+                       DETAILS_LINE, SUMMARY_DETAIL, STATUS_TIPS, SETS_LINE):
             with self.subTest(target):
                 self.assertEqual(source.count(target), 1)
 
@@ -1115,6 +1122,63 @@ class Template(unittest.TestCase):
         self.assertFalse(self.has_pills(tab))
         self.assertEqual(self.errors(tab), [])
 
+    # Sets shipped in the config's SETS.
+
+    def view_buttons(self, tab) -> list:
+        return tab.evaluate('[...document.querySelectorAll("#c-view button")].map((b) => b.textContent)')
+
+    def test_a_shipped_set_shows_beside_mine_and_outlines_once_clicked(self):
+        tab = self.open([sets_edit([{"name": "Ann", "text": self.theirs()}])])
+        self.assertEqual(self.view_buttons(tab), ["Mine", "Ann"])
+        self.assertEqual(self.pressed(tab, "#c-view button"), ["Mine"], "the page opens on mine")
+        self.assertTrue(self.has_pills(tab))
+        self.assertEqual(self.outlined(tab, 1), [], "no outline before the viewer asks for one")
+        self.assertIn("3 of 3 lines match", tab_text(tab, "#sets"))
+        self.assertIn("in this mock", tab_text(tab, "#sets"))
+        self.assertEqual(tab.evaluate('document.querySelectorAll("#sets .m-drop").length'), 0, "no viewer removes it")
+        self.click(tab, "#c-view button", "Ann")
+        self.assertFalse(self.has_pills(tab))
+        self.assertEqual(self.outlined(tab, 1), ["Plain text"])
+        self.click(tab, "#c-view button", "Mine")
+        self.assertEqual(self.outlined(tab, 1), ["Plain text"], "the outline stays while comparing")
+        self.assertIsNone(tab.evaluate(f"localStorage.getItem({COMPARE_KEY!r})"), "nothing stored for it")
+        self.assertEqual(self.errors(tab), [])
+
+    def test_a_shipped_set_stays_after_a_reload_and_lists_lines_that_no_longer_map(self):
+        text = self.theirs().replace(": Drop it", ": Maybe")
+        path = self.write([sets_edit([{"name": "Ann", "text": text}])])
+        self.open_path(path)
+        again = self.come_back(path)
+        self.assertEqual(self.view_buttons(again), ["Mine", "Ann"])
+        self.assertIn('"Maybe" is not one of its options now', tab_text(again, "#sets"))
+        self.assertIn("2 of 3 lines match", tab_text(again, "#sets"))
+
+    def test_a_paste_named_like_a_shipped_set_gets_the_next_name(self):
+        tab = self.open([sets_edit([{"name": "Ann", "text": self.theirs()}])])
+        self.paste(tab, self.theirs(last="Leave it out"), "Ann")
+        self.assertEqual(self.view_buttons(tab), ["Mine", "Ann", "Ann 2"])
+        self.assertEqual(self.pressed(tab, "#c-view button"), ["Ann 2"])
+
+    def test_a_stored_copy_of_a_shipped_set_is_hidden(self):
+        same = {"name": "Ann", "text": self.theirs()}
+        other = {"name": "Ann", "text": self.theirs(last="Leave it out")}
+        path = self.write([sets_edit([same])])
+        tab = self.open_path(path)
+        tab.evaluate(f"localStorage.setItem({COMPARE_KEY!r}, {json.dumps(json.dumps([same, other]))})")
+        again = self.come_back(path)
+        self.assertEqual(self.view_buttons(again), ["Mine", "Ann", "Ann 2"], "the copy hides, the other text shows")
+        self.assertEqual(self.outlined(again, 3), ["Leave it out"], "a pasted set outlines on load, as before")
+        again.evaluate('document.querySelector(\'#sets .m-drop[aria-label="Remove Ann 2"]\').click()')
+        self.assertEqual(json.loads(again.evaluate(f"localStorage.getItem({COMPARE_KEY!r})")), [same],
+                         "removing it removes its own stored entry, and the hidden copy stays")
+        self.assertEqual(self.view_buttons(again), ["Mine", "Ann"])
+        self.assertEqual(self.outlined(again, 1), [], "the shipped set still waits for a click")
+
+    def test_a_config_without_sets_shows_no_compare_buttons(self):
+        tab = self.open([(SETS_LINE, "")])
+        self.assertTrue(tab.evaluate('document.getElementById("c-view").hidden'))
+        self.assertEqual(self.errors(tab), [])
+
     def test_new_config_mistakes_are_named(self):
         cases = {
             "DETAILS value": ([(DETAILS_LINE, 'const DETAILS = "hover";\n')], 'DETAILS must be "tip", "collapsed" or "inline"'),
@@ -1132,6 +1196,15 @@ class Template(unittest.TestCase):
                                               '  { title: "Two", options: ["a"], group: "H" },\n'
                                               '  { title: "Three", options: ["a"], group: "G" },')],
                               'QUESTIONS[2] ("Three"): group "G" started earlier'),
+            "SETS not a list": ([(SETS_LINE, "const SETS = {};\n")], "SETS must be a list of { name, text }"),
+            "a set with no text": ([sets_edit([{"name": "Ann"}])], "SETS[0] needs a name and the text Copy choices gave"),
+            "a set named Mine": ([sets_edit([{"name": "Mine", "text": f"1. {STATUS_QUESTION}: Pill"}])],
+                                 'SETS[0]: "Mine" names the viewer\'s own picks'),
+            "two sets with one name": ([sets_edit([{"name": "Ann", "text": f"1. {STATUS_QUESTION}: Pill"},
+                                                   {"name": "Ann", "text": f"1. {SUMMARY_QUESTION}: Keep it"}])],
+                                       'SETS[1] ("Ann") has the name of SETS[0]'),
+            "a set with no choice lines": ([sets_edit([{"name": "Ann", "text": "hello"}])],
+                                           'SETS[0] ("Ann") has no numbered choice lines'),
         }
         for name, (edits, needle) in cases.items():
             with self.subTest(name):
