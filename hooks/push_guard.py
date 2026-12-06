@@ -85,10 +85,22 @@ LEAD_LINE = re.compile(r"^Lead branch: `([^`\n]+)`", re.MULTILINE)  # lane's LEA
 MACHINE_LANE = re.compile(r"(?:mac|pc)-[A-Za-z0-9._-]+")
 PUSH_OK = re.compile(r"^push-ok[ \t]*=[ \t]*true[ \t]*$", re.MULTILINE)
 BASE_LINE = re.compile(r'^base[ \t]*=[ \t]*"([^"\\\n]+)"[ \t]*$', re.MULTILINE)
-# the push command's shape: git, then only options (an option's value may follow it), then
-# push; or git-push. What a sandbox-off call must hold to ask (prose naming git in one sentence
-# and push in another doesn't)
-PUSH_SHAPE = re.compile(r"(?<![\w.-])git(?:\s+-[^\s]*(?:\s+[^\s-][^\s]*)?)*\s+push(?![\w-])"
+# the push command's shape: git, then only options, then push; or git-push. What a sandbox-off
+# call must hold to ask (prose naming git in one sentence and push in another doesn't). Only the
+# options git reads a separate value for (excluded_guard's GIT_GLOBAL_VALUE; a test keeps the
+# two lists equal) take one, so `git --no-pager log --grep push` keeps its subcommand; a value
+# or an option may be quoted, and a backslash-newline counts as space.
+GIT_VALUE_OPTIONS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
+                     "--super-prefix", "--exec-path")
+_SEP = r"(?:\s|\\\n)+"
+_QUOTED = r"""(?:"[^"]*"|'[^']*')"""
+_VALUE = rf"""(?:{_QUOTED}|[^\s"'])(?:{_QUOTED}|[^\s"'])*"""
+_TAKES = "|".join(re.escape(o) for o in GIT_VALUE_OPTIONS)
+# one reading per token: a value-taking option always takes the next token, and no other flag
+# may be one (two readings per token backtrack exponentially on a run of `-C`s)
+_OPTION = (rf"(?:(?:{_TAKES}){_SEP}{_VALUE}"
+           rf"""|(?!(?:{_TAKES})(?:\s|\\\n|$))-(?:{_QUOTED}|[^\s"'])*)""")
+PUSH_SHAPE = re.compile(rf"(?<![\w.-])git(?:{_SEP}{_OPTION})*{_SEP}push(?![\w-])"
                         r"|(?<![\w.-])git-push(?![\w-])")
 PUSH_WORDS = re.compile(r"(?<![\w.-])git(?:(?![\w-]).*(?<![\w-])|-)push(?![\w-])", re.DOTALL)
 SHA_START = re.compile(r"(?:^|\n)\x01([0-9a-f]{40}|[0-9a-f]{64})\n")

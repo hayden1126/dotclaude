@@ -732,6 +732,31 @@ class Nested(Base):
                   "sh -c 'git --git-dir=x push origin main'"):
             self.assertEqual(self.sandbox_off(c)[0], "ask", c)
 
+    def test_sandbox_off_push_shape_reads_quoted_values_and_continued_lines(self):
+        for c in ("bash -c 'git -C \"my dir\" push origin main'",
+                  "echo 'git -c \"user.name=A B\" push origin main' | sh",
+                  "bash <<'EOF'\ngit \\\n  push origin main\nEOF",
+                  "sh -c 'git -C\"my dir\" push origin main'",
+                  "bash -c \"git --git-dir='a b' push origin main\""):
+            self.assertEqual(self.sandbox_off(c)[0], "ask", c)
+
+    def test_sandbox_off_flag_without_a_value_keeps_its_subcommand(self):
+        for c in ("git --no-pager grep -n push hooks", "git --no-pager log --grep push",
+                  "git -P log --oneline push", "git --bare log push"):
+            self.assertEqual(self.sandbox_off(c)[0], "none", c)
+
+    def test_the_shape_reads_a_long_run_of_options_fast(self):
+        """Each token has one reading: two made a run of `-C`s backtrack exponentially (28
+        tokens took 0.34 s, each one more about 1.6 times that)."""
+        import time
+        for text in ("git " + "-C " * 5000 + "x", "git " + "-c a=b " * 3000 + "push"):
+            start = time.monotonic()
+            P.PUSH_SHAPE.search(text)
+            self.assertLess(time.monotonic() - start, 1.0)
+
+    def test_the_shapes_value_options_are_gits(self):
+        self.assertEqual(set(P.GIT_VALUE_OPTIONS), set(P.excluded_guard().GIT_GLOBAL_VALUE))
+
     def test_sandbox_off_needs_an_opted_in_place_and_push_text(self):
         self.assertEqual(self.sandbox_off("ls -la")[0], "none")
         self.assertEqual(self.sandbox_off('bash -c "git push origin x"',
