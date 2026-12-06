@@ -85,8 +85,9 @@ no GIT_* variable from the hook's env, no global or system config, no transport 
 none, no lazy fetch), --no-optional-locks, core.fsmonitor and core.untrackedCache off, and only
 object, index and config reads (rev-parse, rev-list, merge-base, diff-tree, diff-index
 --cached, ls-tree, ls-files -s, for-each-ref, config --get) with --no-ext-diff --no-textconv:
-git never reads the worktree, so no filter, driver or hook runs. A worktree file is hashed by
-this module (Repo.worktree_vs_index), compared as git compares it under the repo's
+git never reads the worktree, so no filter, driver or hook runs. A worktree file under a
+protected root (listed by literal pathspecs, so a large repo costs what its protected files
+do) is hashed by this module (Repo.worktree_vs_index), compared as git compares it under the repo's
 core.fileMode and core.symlinks. The whole check has a BUDGET; running out refuses.
 
 Accepted limits (accidents, not an adversary, are the target): a git command run through
@@ -449,20 +450,27 @@ class Repo:
         """Protected index paths matching pathspecs (the whole tree with none) whose worktree
         file isn't the index's blob and mode. The file is hashed here, unfiltered, rather than
         by git, which would run the repo's clean filter: one a filter or eol conversion would
-        normalise counts as changed. A submodule is its own repo."""
+        normalise counts as changed. A submodule is its own repo. Only the protected roots are
+        listed, so a large repo costs what its protected files do."""
+        roots = self.protected.pathspecs(self.top)
+        if not roots:
+            return set()
         algo = self.run("rev-parse", "--show-object-format")
         filemode, symlinks = self.config_bool("core.fileMode"), self.config_bool("core.symlinks")
+        # git has no pathspec intersection: the caller's pathspecs are listed on their own.
+        wanted = self.names(self.run("ls-files", "-z", "--full-name", "--", *pathspecs)) \
+            if pathspecs else None
         out = set()
-        for entry in self.run("ls-files", "-s", "-z", "--full-name", "--",
-                              *(pathspecs or [":/"])).split("\0"):
+        for entry in self.run("ls-files", "-s", "-z", "--full-name", "--", *roots).split("\0"):
+            if time.monotonic() > self.deadline:
+                raise Budget("hashing the worktree")
             if not entry:
                 continue
             meta, rel = entry.split("\t", 1)
             mode, sha, stage = meta.split()
-            if mode == "160000" or not self.covers(rel):
+            if mode == "160000" or (wanted is not None and rel not in wanted) or \
+                    not self.covers(rel):
                 continue
-            if time.monotonic() > self.deadline:
-                raise Budget("hashing the worktree")
             if stage != "0" or self.blob(os.path.join(self.top, rel), algo, mode, filemode,
                                          symlinks) != (mode, sha):
                 out.add(rel)
@@ -994,6 +1002,21 @@ class Protected:
         keep = [os.path.join(base, a) for a in allowed]
         for f in (resolved, os.path.realpath):
             self.builtin.append((f(full), [f(k) for k in keep]))
+
+    def pathspecs(self, top):
+        """ls-files pathspecs that hold every protected path of the repo at top (and maybe some
+        a root's allowed dirs keep open, which covers() drops): [":/"] when a root holds the
+        whole repo, [] when none reaches into it."""
+        under, out = self.under, set()
+        for root, keep in [(r, []) for r in self.roots] + self.builtin:
+            for t in {top, os.path.realpath(top)}:
+                if under(t, root) and not any(under(t, k) for k in keep):
+                    return [":/"]
+                if under(root, t) and root != t:
+                    out.add(":(top,literal)" + os.path.relpath(root, t))
+        if self.darwin:
+            out |= {":(top,glob)**/.vscode", ":(top,glob)**/.vscode/**"}
+        return sorted(out)
 
     def covers(self, path, rel):
         """Whether the sandbox keeps `path` (`rel` from its repo top) read-only."""

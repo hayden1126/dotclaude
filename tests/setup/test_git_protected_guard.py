@@ -452,6 +452,42 @@ class Skip(Base):
         self.refused("git rebase --skip", ".claude/skills/x")
 
 
+class LargeRepo(Base):
+    """Hashing the worktree examines the protected files only, not every tracked one."""
+
+    def test_a_stash_examines_only_the_protected_files(self):
+        for k in range(3000):
+            self.write(f"bulk/{k // 100}/{k}", f"{k}\n")
+        self.commit("bulk")
+        self.write(".claude/skills/x", "edited\n")
+        self.write("bulk/0/0", "edited\n")
+        examined = []
+        covers = G.Protected.covers
+
+        def counting(protected, path, rel):
+            examined.append(rel)
+            return covers(protected, path, rel)
+
+        with mock.patch.object(G.Protected, "covers", counting):
+            self.refused("git stash", ".claude/skills/x")
+            self.refused("git stash push -- .claude/skills", ".claude/skills/x")
+            self.allowed("git stash push -- bulk")
+            self.refused("cd .claude && git stash push skills", ".claude/skills/x")
+        self.assertFalse([p for p in examined if p.startswith("bulk/")])
+
+    def test_on_macos_a_vscode_dir_at_any_depth_is_listed(self):
+        self.commit("vs", **{"sub__.vscode__x": "1\n"})
+        self.write("sub/.vscode/x", "edited\n")
+        self.allowed("git stash")
+        with mock.patch.object(G.sys, "platform", "darwin"):
+            self.refused("git stash", "sub/.vscode/x")
+
+    def test_a_protected_root_above_the_repo_covers_all_of_it(self):
+        self.settings({"sandbox": {"filesystem": {"denyWrite": [self.tmp]}}})
+        self.write("p", "edited\n")
+        self.refused("git stash", "p")
+
+
 class Bisect(Base):
     """A bisect step checks out a commit; where git picks it, any commit in the range counts."""
 
