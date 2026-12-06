@@ -258,7 +258,8 @@ Asks cover what an excluded command could still be made to run or read:
 - `claude`: the flags that turn off a guard, widen the permission mode (`auto` included) or load
   config, tools, code or files from elsewhere, hidden flags included; the subcommands that change
   the install, config, auth or sessions; `plugin test` and `eval` (they run code from a chosen
-  path). `claude ultrareview` is denied;
+  path). `claude ultrareview` and `claude accept-program` (it changes which programs Claude
+  Code trusts) are denied;
 - git's `--upload-pack`, `--receive-pack` and `--exec`, in every prefix git accepts;
 - `gh auth status -t`; `gh run download`, which writes where it's told; and the flags that
   read a local file and send it to GitHub (`--input` and `--field` on any gh call, `-F` on
