@@ -291,7 +291,7 @@ CLAUDE_COMMANDS = {
          "gateway": "ask", "import": "ask", "install": "ask", "logs": "ok", "mcp": "group",
          "plugin|plugins": "group", "purge": "ask", "respawn": "ask", "rm": "ask",
          "setup-token": "ask", "stop|kill": "ask", "ultrareview": "deny",
-         "update|upgrade": "ask"},
+         "update|upgrade": "ask", "accept-program": "deny"},
     ("auth",): {"help": "ok", "login": "ask", "logout": "ask", "status": "ok"},
     ("auto-mode",): {"config": "ok", "critique": "ok", "defaults": "ok", "help": "ok",
                      "reset": "ask"},
@@ -343,7 +343,10 @@ CLAUDE_RULES = [
          ["claude plugin eval skills/autopass"]),
 ]
 CLAUDE_DENY = [Rule("Bash(claude *ultrareview*)", "a billed cloud review only Hayden starts",
-                    ["claude ultrareview", "claude -p x ultrareview 5"])]
+                    ["claude ultrareview", "claude -p x ultrareview 5"]),
+               Rule("Bash(claude *accept-program*)",
+                    "changes which programs Claude Code trusts; Hayden runs it from a terminal",
+                    ["claude accept-program /usr/bin/git", "claude --verbose accept-program x"])]
 
 # --- git, gh, the wrappers, Windows ---------------------------------------------------------------
 
