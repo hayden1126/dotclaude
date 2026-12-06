@@ -19,6 +19,7 @@ import random
 import re
 import shutil
 import stat
+import socket
 import subprocess
 import sys
 import tempfile
@@ -3207,6 +3208,19 @@ class FailsClosed(Guard):
                 if deny:
                     self.assertEqual(out["permissionDecision"], "deny")
                     self.assertIn("could not run", out["permissionDecisionReason"])
+
+    def test_the_shim_reads_an_event_from_a_socket(self):
+        # Claude Code may hand a hook its stdin as a socket, where `$(</dev/stdin)` reads nothing.
+        event = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                 "cwd": self.proj, "tool_input": {"command": "git push"}}
+        bash, env = self.host_env(self.env)
+        a, b = socket.socketpair()
+        with a, b:
+            a.sendall(json.dumps(event).encode())
+            a.shutdown(socket.SHUT_WR)
+            p = subprocess.run([bash, HOOK], stdin=b, capture_output=True, text=True, env=env,
+                               timeout=20, cwd=self.proj)
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
 
     def test_a_broken_module_denies_excluded_heads_and_allows_the_rest(self):
         d = self.mkdir("broken")

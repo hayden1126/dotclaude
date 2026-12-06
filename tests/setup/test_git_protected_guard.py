@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -422,6 +423,19 @@ class Shim(Base):
                 if denied:
                     self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]
                                      ["permissionDecision"], "deny")
+
+    def test_the_shim_reads_an_event_from_a_socket(self):
+        # Claude Code may hand a hook its stdin as a socket, where `$(</dev/stdin)` reads nothing.
+        a, b = socket.socketpair()
+        with a, b:
+            a.sendall(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                  "tool_input": {"command": "git checkout plain"},
+                                  "cwd": self.proj, "session_id": "s1"}).encode())
+            a.shutdown(socket.SHUT_WR)
+            p = subprocess.run(["bash", HOOK], stdin=b, capture_output=True, text=True,
+                               env=dict(self.env(), XDG_STATE_HOME=os.path.join(self.tmp, "state")),
+                               timeout=30)
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
 
     def test_an_empty_event_is_refused(self):
         p = subprocess.run(["bash", HOOK], input="  \n", capture_output=True, text=True,

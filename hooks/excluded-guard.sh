@@ -12,8 +12,11 @@
 # $XDG_STATE_HOME/dotclaude/excluded-guard.log.
 set -uo pipefail
 
-# A builtin read, not cat: the hook's PATH may hold no cat (a Mac keeps it in /bin only).
-input=$(</dev/stdin)
+# A builtin read, not cat: the hook's PATH may hold no cat (a Mac keeps it in /bin only). It
+# reads fd 0 itself: `$(</dev/stdin)` reopens /proc/self/fd/0 on Linux, which fails (ENXIO) when
+# stdin is a socket. The event is JSON, so it holds no NUL, and read stops only at EOF; its
+# non-zero status there is expected.
+IFS= read -r -d '' input || true
 # A PreToolUse(Bash) event is never empty: one that reads empty names no command to judge.
 # A regex, not ${input//[[:space:]]/}: bash 3.2's substitution runs for minutes on a long
 # whitespace-heavy event.
