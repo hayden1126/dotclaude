@@ -150,6 +150,10 @@ an unregistered worktree: `lane whoami` tells you which.
    check ran: write it with the body, since `gh pr ready` is refused without the line (the
    practices hook, rule SKIPPED-LINE).
 
+   The handoff-gate hook refuses `gh pr ready` and `gh pr merge` on a lane's PR, from the lane or
+   the main checkout, while `handoff-check` fails on its record or `lane ls` shows `handoff?`:
+   hand off (a delta handoff after a carry or a merge of main) right before each.
+
    Before marking it ready, run `lane trial --run "<suite>" ...` from the lane, one `--run` per
    suite your Done when names, in the background (it takes as long as the suites, longer when
    one fails). It merges origin/main and every other live lane's commits onto your HEAD in a
