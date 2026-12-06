@@ -331,6 +331,28 @@ class DirtyIndex(Base):
             with self.subTest(command=command):
                 self.allowed(command)
 
+    def test_a_forced_switch_or_checkout_resets_the_index_and_worktree(self):
+        # -f, --force and --discard-changes throw away local changes, as a reset --hard does,
+        # except a switch that stays on HEAD's commit by creating a branch or detaching with no
+        # start point: that one never touches the tree (measured with git 2.43).
+        forced = ("git checkout -f", "git switch -f lane", "git checkout --force lane",
+                  "git switch --discard-changes lane", "git checkout -f -b n",
+                  "git switch --force -c n lane", "git checkout -f --detach",
+                  "git switch -f --detach lane")
+        self.conflict("merge")
+        for command in forced:
+            with self.subTest(command=command):
+                self.refused(command, ".claude/skills/x", ".claude/settings.json")
+        self.git("merge", "--abort")
+        self.write(".claude/skills/x", "edited\n")
+        for command in forced:
+            with self.subTest(command=command):
+                self.refused(command, ".claude/skills/x")
+        for command in ("git checkout lane", "git checkout -f -- p", "git switch -c n",
+                        "git switch -f -c n", "git switch -f --detach"):
+            with self.subTest(command=command):
+                self.allowed(command)
+
     def test_a_file_rewritten_with_its_own_content_is_unchanged(self):
         # Hashed, not compared by stat: a new mtime alone doesn't count.
         self.write(".claude/skills/x", "1\n")

@@ -16,9 +16,12 @@ Which paths each form writes, worked out ahead from git's objects (Repo):
   - switch/checkout <rev>, switch -c/-C, checkout -b/-B with a start point, switch --orphan,
     reset --hard/--merge/--keep [<rev>]: what differs between HEAD and the target. A new
     branch with no start point writes nothing. A reset also writes back every path where the
-    index differs from HEAD, and --hard every protected file the worktree changed. A name that isn't a rev but one remote's branch
-    of that name is the target (git's --guess); for checkout, any other name is a pathspec
-    restored from the index, which writes no protected path git didn't already have there.
+    index differs from HEAD, and --hard every protected file the worktree changed; a switch or
+    checkout with -f, --force or --discard-changes is a hard reset to its target and adds the
+    same (a switch with no start point stays on HEAD's commit and touches nothing). A name that
+    isn't a rev but one remote's branch of that name is the target (git's --guess); for
+    checkout, any other name is a pathspec restored from the index, which writes no protected
+    path git didn't already have there.
   - merge <rev>...: what each rev changed since its merge base with HEAD (its whole tree when
     there is none); no rev is @{upstream}.
   - rebase [--onto X] [<upstream> [<branch>]], --root, --keep-base: HEAD to the new base, the
@@ -88,8 +91,9 @@ Accepted limits (accidents, not an adversary, are the target): a git command run
 xargs, eval, an alias, a function or a script file, or a `bash -c` script with an expansion,
 isn't seen (bash_words.calls); one call's paths are worked out from the repo as it is before
 the command, so an earlier call in the same line (`git fetch && git rebase`) isn't modeled;
-rebase -i todo edits; a worktree change that isn't staged is seen only by a stash push and a
-reset --hard, so checkout <tree> -- <paths> and restore can rewrite one unseen; an untracked
+rebase -i todo edits; a worktree change that isn't staged is seen only by what resets the
+worktree (a stash push, a reset --hard, a forced switch or checkout, a rebase --skip), so
+checkout <tree> -- <paths> and restore can rewrite one unseen; an untracked
 file is never seen, so a stash -u or -a that deletes a protected one, or a checkout that
 writes over one, isn't refused; other tree writers (apply, read-tree -u, checkout-index)
 aren't judged.
@@ -516,29 +520,40 @@ def dirty(repo):
     return staged(repo) | repo.worktree_vs_index([])
 
 
+def forced(repo, opts, out, *names):
+    """out, plus what a hard reset writes back when one of names (-f and the like) is given: a
+    forced switch or checkout throws away local changes."""
+    return out | dirty(repo) if has(opts, *names) else out
+
+
 def switch_paths(repo, opts, pos, paths):
     if paths is not None:
         pos = pos + paths  # switch takes no pathspec: `--` only ends the options
+    force = ("force", "discard-changes")
     new = value(opts, "create", "force-create")
     orphan = value(opts, "orphan")
     if orphan is not None:
-        return repo.tree(head(repo))  # --orphan empties the tree
+        return forced(repo, opts, repo.tree(head(repo)), *force)  # --orphan empties the tree
     start = pos[0] if pos else None
     if new is not None or has(opts, "detach"):
-        return repo.between(head(repo), repo.need(start)) if start else set()
+        # With no start point the switch stays on HEAD's commit and git never touches the tree,
+        # forced or not (measured with git 2.43).
+        return forced(repo, opts, repo.between(head(repo), repo.need(start)), *force) if start \
+            else set()
     if not start:
         raise Refuse("no branch named")
     target = repo.rev(previous(start)) or repo.guess(start)
     if not target:
         repo.need(previous(start))
-    return repo.between(head(repo), target)
+    return forced(repo, opts, repo.between(head(repo), target), *force)
 
 
 def checkout_paths(repo, opts, pos, paths):
     new = value(opts, "-b", "-B", "orphan")
     if new is not None:
         start = pos[0] if pos else None
-        return repo.between(head(repo), repo.need(start)) if start else set()
+        return forced(repo, opts, repo.between(head(repo), repo.need(start)) if start else set(),
+                      "force")
     if paths is not None and not paths:
         paths = None  # `git checkout main --`: a branch
     if paths is not None:
@@ -546,7 +561,7 @@ def checkout_paths(repo, opts, pos, paths):
             return set()  # from the index
         return tree_paths(repo, opts, pos[0], paths)
     if not pos:
-        return set()  # `git checkout`, `--detach`: HEAD
+        return forced(repo, opts, set(), "force")  # `git checkout`, `--detach`: HEAD
     first = previous(pos[0])
     target = repo.rev(first)
     if target and len(pos) > 1:
@@ -557,7 +572,7 @@ def checkout_paths(repo, opts, pos, paths):
         if len(pos) > 1 and repo.rev(first, "tree"):
             return tree_paths(repo, opts, pos[0], pos[1:])
         return set()  # pathspecs restored from the index
-    return repo.between(head(repo), target)
+    return forced(repo, opts, repo.between(head(repo), target), "force")
 
 
 def tree_paths(repo, opts, source, pathspecs):

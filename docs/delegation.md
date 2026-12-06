@@ -623,7 +623,9 @@ through `cd`, `-C`, `--git-dir` and substitutions) it works out the paths the ca
 from git's objects and index:
 - switch, checkout `<rev>`, a new branch with a start point, reset `--hard`/`--merge`/`--keep`:
   HEAD to the target. A new branch with no start point writes nothing. A reset adds every path
-  where the index differs from HEAD, and `--hard` the protected files the worktree changed;
+  where the index differs from HEAD, and `--hard` the protected files the worktree changed. A
+  switch or checkout with `-f`, `--force` or `--discard-changes` is a hard reset to its target
+  and adds the same, except a switch with no start point, which stays on HEAD's commit;
 - merge: each rev's changes since its merge base; rebase: HEAD to the new base plus every path
   a replayed commit touches (an up-to-date rebase writes nothing); cherry-pick and revert: each
   commit's own paths; am: the paths in each patch file. A lone `-` is the branch checked out
@@ -659,7 +661,8 @@ changed). Not covered:
 - a git call run through `xargs`, `eval`, an alias, a function or a script;
 - a second call in the same line, judged on the repo as it is before the line;
 - `rebase -i` todo edits;
-- a worktree change that isn't staged, except in a stash push and a `reset --hard`: checkout
+- a worktree change that isn't staged, except in what resets the worktree (a stash push, a
+  `reset --hard`, a forced switch or checkout, a rebase `--skip`): checkout
   `<tree-ish> -- <paths>` and restore can rewrite one unseen;
 - an untracked file: a `stash -u` or `-a` that deletes a protected one, or a checkout that writes
   over one, isn't refused;
