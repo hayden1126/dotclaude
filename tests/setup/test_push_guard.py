@@ -297,7 +297,9 @@ class LanePushes(Base):
             for name in (".json", "x.json"):
                 path = os.path.join(d, name)
                 make(path)
-                self.assertKind("ask", "git push origin feat/x", cwd=self.lanes["feat-x"])
+                self.assertIn("fixes a private finding",
+                              self.assertKind("ask", "git push origin feat/x",
+                                              cwd=self.lanes["feat-x"]))
                 (os.rmdir if os.path.isdir(path) and not os.path.islink(path)
                  else os.remove)(path)
 
