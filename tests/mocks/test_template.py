@@ -1159,6 +1159,14 @@ class Template(unittest.TestCase):
         self.assertEqual(self.view_buttons(tab), ["Mine", "Ann", "Ann 2"])
         self.assertEqual(self.pressed(tab, "#c-view button"), ["Ann 2"])
 
+    def test_a_shown_shipped_set_outlines_again_when_a_later_paste_goes(self):
+        tab = self.open([sets_edit([{"name": "Ann", "text": self.theirs()}])])
+        self.click(tab, "#c-view button", "Ann")
+        self.paste(tab, self.theirs(status="Pill", last="Leave it out"), "Bob")
+        tab.evaluate('document.querySelector(\'#sets .m-drop[aria-label="Remove Bob"]\').click()')
+        tab.evaluate(FRAMES_JS)
+        self.assertEqual(self.outlined(tab, 1), ["Plain text"], "Ann's, which the viewer showed before")
+
     def test_a_stored_copy_of_a_shipped_set_is_hidden(self):
         same = {"name": "Ann", "text": self.theirs()}
         other = {"name": "Ann", "text": self.theirs(last="Leave it out")}
