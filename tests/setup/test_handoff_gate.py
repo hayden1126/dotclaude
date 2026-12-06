@@ -150,7 +150,8 @@ class Base(unittest.TestCase):
         """A commit after the record, with the record's mtime before it."""
         cwd = cwd or self.main
         self.commit("more.py", "y = 2\n", cwd=cwd)
-        old = time.time() - 3600  # wall clock: an mtime
+        # An mtime is an epoch stamp, so it reads the wall clock.
+        old = time.time() - 3600  # wall clock
         os.utime(os.path.join(cwd, "STATUS.md"), (old, old))
         self.gh.pr["headRefOid"] = self.head(cwd)
         self.pushed(cwd)
