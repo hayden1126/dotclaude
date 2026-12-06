@@ -1043,7 +1043,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     bash-overwrite unparked for its turn (#206), carrying the accept-program deny; two-machine
     and mocks-sidebar told to merge main now (docs/lanes.md, README.md). Order: bash-overwrite,
     two-machine #204, practices #205, next-adopt #207, mocks-sidebar #209 (adds a `SETS` config
-    field, Hayden's ask via another repo 2026-12-06), handoff-gate #212, git-protected #210,
+    field, Hayden's ask via another repo 2026-12-06; that repo's mock runs on #209's shell at
+    3559737 with SETS, LAYOUT_OK, both sets 10 of 10 lines, nothing stored: real-use evidence for
+    #209's ready report), handoff-gate #212, git-protected #210,
     demo-av; mac-tests PR 2 after the PC lanes.
   - **2026-12-05: #208 (mac-tests PR 1) merged as 2553a1e**, chain done: DA15 pre-check clean,
     `lane sync-main 208`, reinstalled from main (install hold released, settings diff only
