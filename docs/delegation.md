@@ -79,6 +79,7 @@ Each layer covers what the others can't.
 | Spawn guard | `hooks/agent-spawn-guard.sh`, `skills/delegation/scripts/agent-spawn-guard` | Enforces: denies a `writer` spawn without `isolation` on the call, and a named spawn without the `team-` prefix. Fails closed |
 | Sandbox | `settings.json` `sandbox` | Enforces (OS): the write roots, `denyRead` (the credential barrier, plus tool tokens and shell history), `denyWrite` (the enforcement sources, and the repo files that run outside the sandbox: `statusline/`, `notify-toast.ps1`, `chrome-debug.ps1`, `chrome-bg.ps1` (`bin/chrome-bg` runs it on every start), `codex/`, `tmux/`, `bin/`, `setup-tmux.sh`, `tests/` (the canary runs it), and `setup.sh` with the scripts and lists it installs from; installed from a lane, that checkout's copies too), and the network allowlist. The home PATH and install dirs an excluded command resolves through are Edit deny rules in `permissions.deny` instead, which Claude Code also merges into the sandbox and which bind the Edit and Write tools too (see "The excluded-command guard"). A sandboxed `git switch` or `merge` that touches a `denyWrite` file fails; `git pull` already runs outside. `failIfUnavailable`, and `autoAllowBashIfSandboxed: false`, so Hayden's prompts stay as they were |
 | Excluded-command guard | `hooks/excluded-guard.sh`, `hooks/excluded_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: an excluded command runs only when its cwd resolves to the project's own repository, the other git config it reads and every PATH dir and file its head resolves through are write-protected, and `claude` or `codex` runs from the project root, and a git push forces only in the one pinned lease form ("Force pushes" below). See "The excluded-command guard" below. Fails closed for excluded heads |
+| Protected-path git guard | `hooks/git-protected-guard.sh`, `hooks/git_protected_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: a sandboxed switch, checkout, reset, merge, rebase, cherry-pick, revert, am, stash, restore or bisect that would rewrite a path the sandbox keeps read-only is refused before it half-applies, and a sandboxed pull is refused for a bare `git pull`. See "The protected-path git guard" below. Fails closed for those subcommands |
 | Excluded-command check | `hooks/excluded-check.sh` (`excluded_guard.py --session`), a SessionStart entry in `settings.json` (timeout 5) | Observes: what the guard would refuse from the session's project and PATH, shown once per change in its findings. Fails open |
 | Subagent policy | `hooks/subagent-policy.sh`, `skills/delegation/scripts/subagent-policy`, `skills/delegation/policy.toml` | Enforces: see "Subagent policy" below. Fails closed for the tools it polices |
 | Report check | `hooks/report-check.sh`, `skills/delegation/scripts/report-check` | Enforces acceptance: a schema-invalid report from one of our roles, or any subagent's report while one of its own background commands runs, is sent back twice at most between them; a handback (auto mode) let through while a command runs carries a note naming it. Fails open |
@@ -234,6 +235,11 @@ repo that turns the sandbox off loses subagent Bash; the policy still applies.
 - **Protected writes:** file tools and literal Bash targets are realpath-resolved, so symlinks count.
   The protected paths are:
   - `~/.claude`, the project's `.claude` (except `.claude/worktrees`) and `.mcp.json`;
+  - at the agent's root, the other names the sandbox mounts read-only there (measured
+    2026-12-05): `.gitmodules`, `.gitconfig`, `.bashrc`, `.bash_profile`, `.profile`, `.zshrc`,
+    `.zprofile`, `.ripgreprc`, `.idea` and `.vscode`. A Write could otherwise set a submodule
+    URL or a task that runs on folder open. The same list (`root_write_denied`) is the git
+    guard's read-only names ("The protected-path git guard" below);
   - git hooks and config;
   - shell rc files and other tools' startup files;
   - what unsandboxed code runs or trusts in home: `~/.local`, `~/.config`, tool dirs such as
@@ -596,6 +602,97 @@ Not covered:
 
 Allow rules on excluded commands sit behind it: an allow rule skips the classifier, and
 `test_settings.py` fails if one covers an excluded command while the guard isn't wired.
+
+### The protected-path git guard
+
+A sandboxed `git rebase origin/main` in a lane wrote main's files over the lane's work, then died
+with "could not detach HEAD", because main had changed `.claude/skills`, which the sandbox keeps
+read-only; each recovery took Hayden's OKs. A sandboxed switch is worse: it reports success and
+leaves the protected files at their old blobs, so the next commit reverts them silently.
+`hooks/git-protected-guard.sh` refuses such a command before it starts, names the paths, and
+says to rerun it with the sandbox off after the user's OK. It runs on every thread, subagents
+included.
+
+It judges a Bash call only when it runs sandboxed. A call with `dangerouslyDisableSandbox: true`
+passes, unless a settings scope sets `sandbox.allowUnsandboxedCommands` to false (Claude Code
+then ignores the flag) or a settings file can't be read; such a call is judged, and its refusal
+says to run the command in the user's own terminal. A line that is one plain call (no operator,
+redirect, substitution or quote) matching an `excludedCommands` pattern whole passes too, which
+is all Claude Code 2.1.333 runs outside. For each git call (found by `bash_words.calls()`,
+through `cd`, `-C`, `--git-dir` and substitutions) it works out the paths the call would write
+from git's objects and index:
+- switch, checkout `<rev>`, a new branch with a start point, reset `--hard`/`--merge`/`--keep`:
+  HEAD to the target. A new branch (`switch -c`/`-C`, `checkout -b`/`-B`/`--orphan`) with no
+  start point writes nothing. A reset adds every path where the index differs from HEAD, and
+  `--hard` the protected files the worktree changed. A switch or checkout with `-f`, `--force`
+  or `--discard-changes` is a hard reset to its target and adds the same, except a `switch -c`,
+  `-C` or `--detach` with no start point, which stays on HEAD's commit (a `switch --orphan`
+  empties the tree, so a forced one adds them too);
+- merge: each rev's changes since its merge base, plus, with an autostash, the staged paths
+  and the protected files the worktree changed (git stashes and hard-resets them first, unless
+  the merge is up to date). The last `--autostash` or `--no-autostash` of the current branch's
+  `branch.<name>.mergeOptions` (read ahead of the command line, split as git splits it; options
+  it can't split count as an autostash) and the command line decides, else the repo's
+  `merge.autoStash`; rebase: HEAD to the new base plus
+  every path a replayed commit touches (an up-to-date rebase writes none), and always the staged
+  paths and the protected files the worktree changed (an autostash resets them first, even
+  before an up-to-date rebase, and without one git refuses a dirty tree); cherry-pick and
+  revert: each commit's own paths; am: the paths in each patch file. A lone `-` is the branch
+  checked out before, as git reads it;
+- stash apply/pop/branch, restore `--source`, checkout `<tree-ish> -- <paths>`; a stash push
+  (`git stash`, `push`, `save`): the staged paths and the protected files the worktree changed;
+- `--continue` and `--skip` of rebase, am, cherry-pick and revert, from their state files; a
+  `--skip` first drops the step it stopped on, so it adds every staged and unmerged path (a
+  rebase's skip is a hard reset, so the protected files the worktree changed count too);
+  `--abort` of those and of merge: HEAD to where the operation started (an am whose
+  `ORIG_HEAD` won't resolve resets to the empty tree, so every path in HEAD counts), plus every
+  staged path (an abort is a `reset --merge`, so a conflicted merge's staged protected paths
+  count). A
+  rebase `--abort` is a hard reset, so the protected files the worktree changed count too; a
+  `--quit` resets nothing. A rebase's `--continue`, `--skip` and `--abort` and a merge's
+  `--continue` and `--abort` also apply the autostash the operation made, so its paths count
+  as a stash apply's (one that won't resolve refuses; a `--quit` saves it in the stash list);
+- bisect start (with both ends), good, bad, skip and the custom terms: any commit git could
+  check out next, worked out from `refs/bisect/`; reset: back to where the bisect started. A
+  `--no-checkout` bisect writes nothing; `bisect run` and `replay` are refused;
+- pull: always refused while sandboxed, pointing to a bare `git pull`.
+
+A path is protected when it sits under a `denyWrite` entry (no glob), an `Edit(...)` deny dir
+(both from every settings scope, since a project's own bind its sandbox), a name in
+`policy.toml`'s `root_write_denied` (less `root_write_allowed`) at the project dir or the
+event's cwd, or `.claude` at a parent of the project dir. That list is shared with the subagent
+policy, and `test_git_protected_guard.py` checks it against the sandbox's read-only mounts in
+`/proc/self/mountinfo` when it runs sandboxed on Linux. On macOS `.vscode` at any depth counts
+too (unmeasured there).
+
+It fails closed: a target that won't resolve, a git error, an expansion in a git word, a cwd a
+`cd` lost, a command that won't parse, a missing or unreadable `policy.toml` or settings file,
+a state file in the git dir (such as `BISECT_START`) that is a symlink, isn't a regular file or
+is over 64 KiB, a patch that isn't a regular file, or a check past its 3-second budget refuses
+the call. The files it reads are opened without blocking, so a FIFO can't stall it. It reads
+`ORIG_HEAD`, `BISECT_HEAD` and `MERGE_AUTOSTASH` through git, as refs, since a reftable repo keeps them in its
+ref store rather than as files. Its git is
+hardened as the hook runs outside the sandbox in a repo whose config a sandboxed session may
+have written: a system git, no `GIT_*` variables, no global or system config, no transport,
+`core.fsmonitor` off, and only object, index and config reads, so no filter, driver or hook
+runs. A worktree file under a protected
+root (only those are listed, so a large repo costs what its protected files do) is hashed by
+the guard itself, unfiltered (a file a clean filter or eol conversion would normalise counts as
+changed), and compared as git compares it under the repo's `core.fileMode` and `core.symlinks`;
+a sparse checkout's skip-worktree entries, absent from the worktree, count as unchanged.
+Not covered:
+- a git call run through `xargs`, `eval`, an alias, a function or a script;
+- a second call in the same line, judged on the repo as it is before the line;
+- `rebase -i` todo edits;
+- a worktree change that isn't staged, except in what resets the worktree (a stash push, a
+  `reset --hard`, a forced switch or checkout, a rebase `--skip` or `--abort`): checkout
+  `<tree-ish> -- <paths>` and restore can rewrite one unseen;
+- an untracked file: a `stash -u` or `-a` that deletes a protected one, or a checkout that writes
+  over one, isn't refused;
+- a `merge.autoStash` or `branch.<name>.mergeOptions` set in global or system config, by
+  `git -c` or by a `GIT_CONFIG_*` variable: the guard's git turns those off and reads the repo's config only. A rebase doesn't
+  depend on its `rebase.autoStash`, since its dirty paths always count;
+- other tree writers (apply, read-tree `-u`, checkout-index).
 
 ### Where enforcement stops (known gaps)
 
@@ -1855,7 +1952,12 @@ wins.
     is how the inventory's hidden flags were confirmed (2.1.296).
 - **Protected paths:** `.claude/settings*`, skills, agents, hooks, `.mcp.json`, `.git/hooks` and
   `.git/config` stay read-only for sandboxed Bash, even inside a writable root
-  ([sandboxing](https://code.claude.com/docs/en/sandboxing)).
+  ([sandboxing](https://code.claude.com/docs/en/sandboxing)). Measured from a lane's
+  `/proc/self/mountinfo` (2.1.333, 2026-12-05), the read-only mounts at the project root are
+  `.claude`, `.git` (the gitfile), `.mcp.json`, `.gitmodules`, `.gitconfig`, `.bashrc`,
+  `.bash_profile`, `.profile`, `.zshrc`, `.zprofile`, `.ripgreprc`, `.idea` and `.vscode`; at a
+  writer's worktree root, `.claude`, `.git` and `.mcp.json`. A sandboxed git command that
+  rewrites one of them half-applies, which the git guard refuses ahead.
 - **The Bash tool's shell:**
   - it runs zsh with the shell snapshot's aliases (237 here, including oh-my-zsh's `gp`, `grhh`
     and `gstc`);
