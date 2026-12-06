@@ -3209,17 +3209,23 @@ class FailsClosed(Guard):
                     self.assertEqual(out["permissionDecision"], "deny")
                     self.assertIn("could not run", out["permissionDecisionReason"])
 
-    def test_the_shim_reads_an_event_from_a_socket(self):
+    def test_the_shim_reads_a_large_event_from_a_socket_in_one_go(self):
         # Claude Code may hand a hook its stdin as a socket, where `$(</dev/stdin)` reads nothing.
+        # A byte-at-a-time read of 8 MB there takes about 6 s, past the timeout.
         event = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash",
-                 "cwd": self.proj, "tool_input": {"command": "git push"}}
+                 "cwd": self.proj, "tool_input": {"command": "git push"}, "pad": "x" * (8 << 20)}
         bash, env = self.host_env(self.env)
         a, b = socket.socketpair()
-        with a, b:
+
+        def send():
             a.sendall(json.dumps(event).encode())
             a.shutdown(socket.SHUT_WR)
+
+        # The pool closes last: closing b first ends a send the hook stopped reading.
+        with concurrent.futures.ThreadPoolExecutor(1) as pool, a, b:
+            pool.submit(send)
             p = subprocess.run([bash, HOOK], stdin=b, capture_output=True, text=True, env=env,
-                               timeout=20, cwd=self.proj)
+                               timeout=4, cwd=self.proj)
         self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
 
     def test_the_shim_reads_a_large_event_from_a_pipe_in_one_go(self):

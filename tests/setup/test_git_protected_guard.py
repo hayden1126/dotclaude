@@ -7,6 +7,7 @@ a plain file, and a fake HOME and managed dir for the settings. The guard only r
 so the commands under test never run.
 """
 import ast
+import concurrent.futures
 import importlib.util
 import json
 import os
@@ -864,17 +865,24 @@ class Shim(Base):
                 self.assertIn(want, json.loads(p.stdout)["hookSpecificOutput"]
                               ["permissionDecisionReason"])
 
-    def test_the_shim_reads_an_event_from_a_socket(self):
+    def test_the_shim_reads_a_large_event_from_a_socket_in_one_go(self):
         # Claude Code may hand a hook its stdin as a socket, where `$(</dev/stdin)` reads nothing.
+        # A byte-at-a-time read of 8 MB there takes about 6 s, past the timeout.
+        event = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                            "tool_input": {"command": "git checkout plain"},
+                            "cwd": self.proj, "session_id": "s1", "pad": "x" * (8 << 20)})
         a, b = socket.socketpair()
-        with a, b:
-            a.sendall(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
-                                  "tool_input": {"command": "git checkout plain"},
-                                  "cwd": self.proj, "session_id": "s1"}).encode())
+
+        def send():
+            a.sendall(event.encode())
             a.shutdown(socket.SHUT_WR)
+
+        # The pool closes last: closing b first ends a send the hook stopped reading.
+        with concurrent.futures.ThreadPoolExecutor(1) as pool, a, b:
+            pool.submit(send)
             p = subprocess.run(["bash", HOOK], stdin=b, capture_output=True, text=True,
                                env=dict(self.env(), XDG_STATE_HOME=os.path.join(self.tmp, "state")),
-                               timeout=30)
+                               timeout=4)
         self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
 
     def test_the_shim_reads_a_large_event_from_a_pipe_in_one_go(self):
