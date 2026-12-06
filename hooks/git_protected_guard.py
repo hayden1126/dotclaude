@@ -35,7 +35,9 @@ Which paths each form writes, worked out ahead from git's objects (Repo):
   - restore with --source (or -S -W, whose source is HEAD) and checkout <tree-ish> -- <paths>:
     the index paths matching the pathspecs that differ from the source.
   - --continue/--skip of rebase, am, cherry-pick and revert: what the remaining steps write
-    (rebase-merge/git-rebase-todo, sequencer/todo, rebase-apply's patches); --abort of those
+    (rebase-merge/git-rebase-todo, sequencer/todo, rebase-apply's patches); a --skip first
+    drops the step it stopped on, so it adds every staged and unmerged path (and a rebase's,
+    a hard reset, the protected files the worktree changed); --abort of those
     and of merge: HEAD to the head the operation started from, and every path where the index
     differs from HEAD (an abort is a reset --merge). A rebase-merges todo (reset, merge)
     refuses.
@@ -502,9 +504,16 @@ def previous(name):
 
 
 def staged(repo):
-    """Paths where the index differs from HEAD: a reset --hard, --merge or --keep (and so every
-    --abort) writes them back to its target whatever that is."""
+    """Paths where the index differs from HEAD, unmerged ones included: a reset --hard, --merge
+    or --keep (and so every --abort and --skip) writes them back to its target whatever that
+    is."""
     return repo.index_vs(head(repo), [])
+
+
+def dirty(repo):
+    """What a hard reset writes back whatever its target: the staged paths and the protected
+    files the worktree changed."""
+    return staged(repo) | repo.worktree_vs_index([])
 
 
 def switch_paths(repo, opts, pos, paths):
@@ -571,8 +580,8 @@ def reset_paths(repo, opts, pos, paths):
     if not has(opts, "hard", "merge", "keep"):
         return set()  # the index only
     target = pos[0] if pos else "HEAD"
-    out = repo.between(head(repo), repo.need(target)) | staged(repo)
-    return out | repo.worktree_vs_index([]) if has(opts, "hard") else out
+    out = repo.between(head(repo), repo.need(target))
+    return out | (dirty(repo) if has(opts, "hard") else staged(repo))
 
 
 def merge_paths(repo, opts, pos, paths):
@@ -622,10 +631,12 @@ def rebase_paths(repo, opts, pos, paths):
         return abort_paths(repo, ("rebase-merge", "orig-head"), ("rebase-apply", "orig-head")) \
             | staged(repo)
     if has(opts, "continue", "skip"):
+        # A skip first drops the step it stopped on with a hard reset.
+        out = dirty(repo) if has(opts, "skip") else set()
         todo = repo.state("rebase-merge", "git-rebase-todo")
         if todo is not None:
-            return todo_paths(repo, todo, "the rebase's todo list")
-        return am_rest_paths(repo, opts)
+            return out | todo_paths(repo, todo, "the rebase's todo list")
+        return out | am_rest_paths(repo, opts)
     h = head(repo)
     root = has(opts, "root")
     rest = pos if root else pos[1:]  # --root takes no upstream: its one positional is the branch
@@ -659,8 +670,10 @@ def pick_paths(repo, opts, pos, paths):
     if has(opts, "abort"):
         return abort_paths(repo, ("sequencer", "head")) | staged(repo)
     if has(opts, "continue", "skip"):
+        # A skip first drops the step it stopped on with a reset --merge.
+        out = staged(repo) if has(opts, "skip") else set()
         todo = repo.state("sequencer", "todo")
-        return todo_paths(repo, todo, "the sequencer's todo list") if todo else set()
+        return out | (todo_paths(repo, todo, "the sequencer's todo list") if todo else set())
     if not pos:
         raise Refuse("no commit named")
     mainline = value(opts, "mainline")
@@ -756,7 +769,8 @@ def am_paths(repo, opts, pos, paths, cwd):
     if has(opts, "abort"):
         return abort_paths(repo, ("ORIG_HEAD",)) | staged(repo)
     if has(opts, "continue", "skip", "resolved"):
-        return am_rest_paths(repo, opts)
+        # A skip first drops the patch it stopped on, resetting the index to HEAD.
+        return am_rest_paths(repo, opts) | (staged(repo) if has(opts, "skip") else set())
     files = pos + (paths or [])
     if not files or "-" in files:
         raise Refuse("am reads its patches from stdin, which this guard can't see; pass the "

@@ -339,6 +339,54 @@ class DirtyIndex(Base):
         self.refused("git stash", ".claude/skills/x")
 
 
+class Skip(Base):
+    """A --skip first discards the step it stopped on (rebase with a hard reset, the others with
+    a reset --merge), so every staged and unmerged path counts, not just the steps left."""
+
+    def both_add_y(self):
+        """main and lane each add .claude/y with their own content: replaying lane's commit over
+        main stops with `AA .claude/y`, the last step, so no step is left."""
+        self.git("switch", "-q", "main")
+        self.commit("main-y", **{".claude__y": "main\n"})
+        self.git("switch", "-q", "lane")
+        self.commit("lane-y", **{".claude__y": "lane\n"})
+
+    def test_a_rebase_skip_over_a_conflicted_protected_path_refuses(self):
+        self.both_add_y()
+        self.git("rebase", "main", check=False)
+        self.assertIn("AA .claude/y", self.git("status", "--porcelain"))
+        self.refused("git rebase --skip", ".claude/y")
+
+    def test_a_cherry_pick_skip_over_a_conflicted_protected_path_refuses(self):
+        self.both_add_y()
+        self.git("cherry-pick", "main", check=False)
+        self.refused("git cherry-pick --skip", ".claude/y")
+
+    def test_a_revert_skip_over_a_conflicted_protected_path_refuses(self):
+        self.both_add_y()
+        added = self.git("rev-parse", "HEAD")
+        self.commit("lane-y2", **{".claude__y": "lane2\n"})
+        self.git("revert", added, check=False)
+        self.refused("git revert --skip", ".claude/y")
+
+    def test_an_am_skip_over_a_conflicted_protected_path_refuses(self):
+        self.both_add_y()
+        self.mbox("main", "y.mbox")
+        self.git("am", "-3", os.path.join(self.tmp, "y.mbox"), check=False)
+        self.refused("git am --skip", ".claude/y")
+
+    def test_a_rebase_skip_resets_protected_worktree_changes(self):
+        # A rebase --skip is a hard reset: a protected file changed only in the worktree goes
+        # back too. The other skips keep worktree-only changes, as a reset --merge does.
+        self.git("switch", "-q", "-c", "u", "main~1")
+        self.commit("u1", f="u\n")
+        self.git("switch", "-q", "-c", "w", "main~1")
+        self.commit("w1", f="w\n")
+        self.git("rebase", "u", check=False)
+        self.write(".claude/skills/x", "edited\n")
+        self.refused("git rebase --skip", ".claude/skills/x")
+
+
 class Bisect(Base):
     """A bisect step checks out a commit; where git picks it, any commit in the range counts."""
 
