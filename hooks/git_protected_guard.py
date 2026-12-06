@@ -83,10 +83,11 @@ depth counts too (unmeasured there: the Mac session probes the list).
 git runs hardened, since the repo's config may be one a sandboxed session wrote: a system git,
 no GIT_* variable from the hook's env, no global or system config, no transport (GIT_ALLOW_PROTOCOL
 none, no lazy fetch), --no-optional-locks, core.fsmonitor and core.untrackedCache off, and only
-object and index reads (rev-parse, rev-list, merge-base, diff-tree, diff-index --cached,
-ls-tree, ls-files -s, for-each-ref) with --no-ext-diff --no-textconv: git never reads the
-worktree, so no filter, driver or hook runs. A worktree file is hashed by this module
-(Repo.worktree_vs_index). The whole check has a BUDGET; running out refuses.
+object, index and config reads (rev-parse, rev-list, merge-base, diff-tree, diff-index
+--cached, ls-tree, ls-files -s, for-each-ref, config --get) with --no-ext-diff --no-textconv:
+git never reads the worktree, so no filter, driver or hook runs. A worktree file is hashed by
+this module (Repo.worktree_vs_index), compared as git compares it under the repo's
+core.fileMode and core.symlinks. The whole check has a BUDGET; running out refuses.
 
 Accepted limits (accidents, not an adversary, are the target): a git command run through
 xargs, eval, an alias, a function or a script file, or a `bash -c` script with an expansion,
@@ -450,6 +451,7 @@ class Repo:
         by git, which would run the repo's clean filter: one a filter or eol conversion would
         normalise counts as changed. A submodule is its own repo."""
         algo = self.run("rev-parse", "--show-object-format")
+        filemode, symlinks = self.config_bool("core.fileMode"), self.config_bool("core.symlinks")
         out = set()
         for entry in self.run("ls-files", "-s", "-z", "--full-name", "--",
                               *(pathspecs or [":/"])).split("\0"):
@@ -461,19 +463,32 @@ class Repo:
                 continue
             if time.monotonic() > self.deadline:
                 raise Budget("hashing the worktree")
-            if stage != "0" or self.blob(os.path.join(self.top, rel), algo) != (mode, sha):
+            if stage != "0" or self.blob(os.path.join(self.top, rel), algo, mode, filemode,
+                                         symlinks) != (mode, sha):
                 out.add(rel)
         return out
 
+    def config_bool(self, key):
+        """A boolean core setting as the repo's config sets it (true when unset, as git's
+        core.fileMode and core.symlinks default)."""
+        return self.run("config", "--bool", "--get", key, ok=(0, 1)) != "false"
+
     @staticmethod
-    def blob(path, algo):
-        """(git mode, blob id) of a worktree file, or None for one git can't hold as a blob."""
+    def blob(path, algo, index_mode, filemode, symlinks):
+        """(git mode, blob id) of a worktree file as git compares it with an index entry of
+        index_mode, or None for one git can't hold as a blob. With core.fileMode false the exec
+        bit is ignored; with core.symlinks false a plain file stands for a symlink entry."""
         try:
             st = os.lstat(path)
             if stat.S_ISLNK(st.st_mode):
                 mode, data = "120000", os.fsencode(os.readlink(path))
             elif stat.S_ISREG(st.st_mode):  # never open a FIFO or device: it can block
-                mode = "100755" if st.st_mode & 0o100 else "100644"
+                if index_mode == "120000" and not symlinks:
+                    mode = index_mode
+                elif not filemode and index_mode in ("100644", "100755"):
+                    mode = index_mode
+                else:
+                    mode = "100755" if st.st_mode & 0o100 else "100644"
                 with open(path, "rb") as f:
                     data = f.read()
             else:

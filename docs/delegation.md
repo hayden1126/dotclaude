@@ -659,7 +659,8 @@ outside the sandbox in a repo whose config a sandboxed session may have written:
 no `GIT_*` variables, no global or system config, no transport, `core.fsmonitor` off, and only
 object and index reads, so no filter, driver or hook runs. A worktree file is hashed by the
 guard itself, unfiltered (a file a clean filter or eol conversion would normalise counts as
-changed). Not covered:
+changed), and compared as git compares it under the repo's `core.fileMode` and `core.symlinks`.
+Not covered:
 - a git call run through `xargs`, `eval`, an alias, a function or a script;
 - a second call in the same line, judged on the repo as it is before the line;
 - `rebase -i` todo edits;

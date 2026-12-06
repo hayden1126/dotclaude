@@ -383,6 +383,26 @@ class DirtyIndex(Base):
         os.chmod(os.path.join(self.proj, ".claude", "skills", "x"), 0o755)
         self.refused("git stash", ".claude/skills/x")
 
+    def test_files_compare_as_git_does_with_filemode_and_symlinks_off(self):
+        # core.fileMode false: git ignores the exec bit. core.symlinks false: a symlink entry is
+        # checked out as a plain file holding the target, and compared by that content.
+        os.symlink("target", os.path.join(self.proj, ".claude", "link"))
+        self.commit("link")
+        os.chmod(os.path.join(self.proj, ".claude", "skills", "x"), 0o755)
+        self.git("config", "core.fileMode", "false")
+        os.remove(os.path.join(self.proj, ".claude", "link"))
+        self.write(".claude/link", "target")
+        self.git("config", "core.symlinks", "false")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.allowed("git stash")
+        self.write(".claude/link", "elsewhere")
+        self.refused("git stash", ".claude/link")
+        self.git("config", "core.symlinks", "true")  # the plain file is a type change now
+        self.write(".claude/link", "target")
+        self.refused("git stash", ".claude/link")
+        self.git("config", "core.fileMode", "true")
+        self.refused("git stash", ".claude/skills/x")
+
 
 class Skip(Base):
     """A --skip first discards the step it stopped on (rebase with a hard reset, the others with
