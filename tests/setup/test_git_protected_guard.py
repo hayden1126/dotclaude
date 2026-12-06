@@ -339,6 +339,65 @@ class DirtyIndex(Base):
         self.refused("git stash", ".claude/skills/x")
 
 
+class Bisect(Base):
+    """A bisect step checks out a commit; where git picks it, any commit in the range counts."""
+
+    def test_a_start_with_both_ends_checks_out_the_range(self):
+        self.refused("git bisect start main main~1", ".claude/skills/x")
+        self.refused("git bisect start --term-new fixed --term-old=broke main main~1 -- f",
+                     ".claude/skills/x")
+        self.allowed("git bisect start plain main~1")
+        for command in ("git bisect start main", "git bisect start",
+                        "git bisect start --no-checkout main main~1", "git bisect start main f"):
+            with self.subTest(command=command):
+                self.allowed(command)
+
+    def test_a_step_reads_the_range_from_the_bisect_refs(self):
+        self.allowed("git bisect good")  # not bisecting: no bad end yet
+        self.git("bisect", "start")
+        self.git("bisect", "bad", "main")
+        self.allowed("git bisect skip")  # one end only: nothing checked out
+        for command in ("git bisect good main~1", "git bisect old main~1",
+                        "git bisect good plain"):
+            with self.subTest(command=command):
+                self.refused(command, ".claude/skills/x")
+        self.git("bisect", "good", "plain", check=False)
+        for command in ("git bisect skip", "git bisect bad main", "git bisect next"):
+            with self.subTest(command=command):
+                self.refused(command, ".claude/skills/x")
+
+    def test_custom_terms_are_read(self):
+        self.git("bisect", "start", "--term-new", "fixed", "--term-old", "broke")
+        self.git("bisect", "fixed", "main")
+        self.refused("git bisect broke main~1", ".claude/skills/x")
+
+    def test_reset_goes_back_to_where_it_began(self):
+        self.allowed("git bisect reset")  # not bisecting
+        self.git("bisect", "start")
+        self.allowed("git bisect reset")
+        self.refused("git bisect reset main", ".claude/skills/x")
+        self.git("bisect", "reset")
+        self.git("switch", "-q", "main")
+        self.git("bisect", "start")
+        self.git("switch", "-q", "--detach", "lane")  # as a step would have
+        self.refused("git bisect reset", ".claude/skills/x")
+        self.refused("git bisect start", ".claude/skills/x")  # a restart goes back too
+
+    def test_a_no_checkout_bisect_writes_nothing(self):
+        self.git("bisect", "start", "--no-checkout")
+        self.git("bisect", "bad", "main")
+        self.allowed("git bisect good main~1")
+        self.allowed("git bisect reset main")
+
+    def test_run_and_unknown_steps_refuse_and_reading_ones_pass(self):
+        self.assertIn("bisect run", self.refused("git bisect run make"))
+        self.assertIn("bisect frob", self.refused("git bisect frob"))
+        for command in ("git bisect log", "git bisect visualize", "git bisect view",
+                        "git bisect terms", "git bisect"):
+            with self.subTest(command=command):
+                self.allowed(command)
+
+
 class WhoRunsSandboxed(Base):
     def test_every_form_with_the_sandbox_off_is_allowed(self):
         for command in PROTECTED_FORMS + ("git pull", "git rebase $X"):
@@ -518,7 +577,8 @@ class Shim(Base):
         shutil.copy(HOOK, lone)
         hook = os.path.join(lone, os.path.basename(HOOK))
         for command, denied in (("git rebase main", True), ("cd x && git -C y switch z", True),
-                                ("git status", False), ("ls", False), ("gitk", False)):
+                                ("git bisect run x", True), ("git status", False), ("ls", False),
+                                ("gitk", False)):
             with self.subTest(command=command):
                 p = self.run_hook(hook, command)
                 self.assertEqual(p.returncode, 0, p.stderr)

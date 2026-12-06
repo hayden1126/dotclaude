@@ -39,6 +39,13 @@ Which paths each form writes, worked out ahead from git's objects (Repo):
     and of merge: HEAD to the head the operation started from, and every path where the index
     differs from HEAD (an abort is a reset --merge). A rebase-merges todo (reset, merge)
     refuses.
+  - bisect start <bad> <good>..., good, bad, new, old, skip, next and the custom terms: HEAD
+    to any commit git could check out next, which isn't known before git computes it: HEAD to
+    bad, HEAD to each merge base git tests first, and every path a commit in bad ^goods
+    changes against any parent (the ends read from refs/bisect/ and BISECT_TERMS, the step's
+    own revs applied). One end missing, or a --no-checkout bisect (BISECT_HEAD), writes
+    nothing. A restart, and reset with no commit, go back to BISECT_START. run and replay
+    check out commit after commit, so they refuse; log, visualize, view and terms pass.
   - pull: always refused while sandboxed; the remedy is a bare `git pull`, which
     excludedCommands runs outside. What it merges isn't known before its fetch.
 
@@ -53,8 +60,9 @@ that is one plain call matching a sandbox.excludedCommands pattern whole (Claude
 runs any other line sandboxed: an operator, a substitution, a redirect or a quote keeps it in;
 probed in lanes guard-gaps and gh-asks). The flag counts only when no settings scope sets
 sandbox.allowUnsandboxedCommands false (Claude Code then ignores it) and every settings file
-reads; otherwise a flagged call is judged, and a refusal sends it to the user's terminal. Settings are read with excluded_guard.load_settings,
-every scope: a project's denyWrite and Edit deny rules bind its sandbox too.
+reads; otherwise a flagged call is judged, and a refusal sends it to the user's terminal.
+Settings are read with excluded_guard.load_settings, every scope: a project's denyWrite and
+Edit deny rules bind its sandbox too.
 
 Protected (Protected): a path whose real dir (a symlink at the leaf stays itself, since git
 replaces the link) sits under a denyWrite entry with no glob character, an Edit deny dir, a
@@ -81,7 +89,7 @@ the command, so an earlier call in the same line (`git fetch && git rebase`) isn
 rebase -i todo edits; a worktree change that isn't staged is seen only by a stash push and a
 reset --hard, so checkout <tree> -- <paths> and restore can rewrite one unseen; an untracked
 file is never seen, so a stash -u or -a that deletes a protected one, or a checkout that
-writes over one, isn't refused; other tree writers (apply, read-tree -u, checkout-index, bisect)
+writes over one, isn't refused; other tree writers (apply, read-tree -u, checkout-index)
 aren't judged.
 
 Denies are logged to $XDG_STATE_HOME/dotclaude/git-protected-guard.log. judge(event) returns the
@@ -114,12 +122,13 @@ PATCH_MAX = 16 << 20  # one am patch file
 SHOWN = 10  # protected paths named in one refusal
 SYSTEM_GITS = ("/usr/bin/git", "/usr/local/bin/git", "/opt/homebrew/bin/git")
 GUARDED = {"switch", "checkout", "reset", "merge", "rebase", "cherry-pick", "revert", "am",
-           "stash", "restore", "pull"}
+           "stash", "restore", "pull", "bisect"}
 # The text names git and a guarded subcommand: a command that won't parse is refused only then.
 NAMES_GUARDED = re.compile(r"(?<![\w.-])git(?![\w-]).*?(?<![\w-])(" + "|".join(
     sorted(GUARDED, key=len, reverse=True)) + r")(?![\w-])", re.S)
 HEX = re.compile(r"[0-9a-f]{7,64}")
 TODO_WRITES = {"p", "pick", "r", "reword", "e", "edit", "s", "squash", "f", "fixup", "revert"}
+BISECT_QUIET = {"log", "visualize", "view", "terms", "help"}
 TODO_QUIET = {"d", "drop", "x", "exec", "b", "break", "l", "label", "u", "update-ref",
               "noop"}
 
@@ -168,6 +177,7 @@ OPTION_SPEC = {
         -U,unified= --inter-hunk-context= --ignore-skip-worktree-bits --pathspec-from-file=
         --pathspec-file-nul""",
     "pull": "",
+    "bisect": """--term-new= --term-bad= --term-old= --term-good= --no-checkout --first-parent""",
 }
 
 
@@ -795,9 +805,80 @@ def stash_paths(repo, opts, pos, paths):
     return out
 
 
+def bisect_paths(repo, opts, pos, paths):
+    """The commit a bisect step checks out; where git picks it (the next midpoint), every commit
+    it could pick (bisect_range)."""
+    if not pos or pos[0] in BISECT_QUIET:
+        return set()
+    action, rest = pos[0], pos[1:]
+    if action in ("run", "replay"):
+        raise Refuse(f"bisect {action} checks out commit after commit, which can't be told ahead")
+    started = repo.state("BISECT_START")
+    no_checkout = repo.state("BISECT_HEAD") is not None
+    h = head(repo)
+    if action == "reset":
+        if started is None or no_checkout:
+            return set()  # not bisecting, or nothing was checked out
+        return repo.between(h, repo.need(rest[0] if rest else started.strip()))
+    if action == "start":
+        if has(opts, "no-checkout"):
+            return set()
+        revs = []
+        for word in rest:
+            sha = repo.rev(word)
+            if sha is None:
+                if paths is not None:
+                    repo.need(word)
+                break  # with no `--`, the first word that isn't a rev starts the pathspecs
+            revs.append(sha)
+        out, base = set(), h
+        if started is not None and not no_checkout:  # a restart goes back to where it began
+            base = repo.need(started.strip())
+            out = repo.between(h, base)
+        return out | (bisect_range(repo, base, revs[0], revs[1:]) if len(revs) > 1 else set())
+    terms = (repo.state("BISECT_TERMS") or "bad\ngood\n").split()
+    if len(terms) != 2:
+        raise Refuse("BISECT_TERMS can't be read")
+    new, old = terms
+    if action not in (new, old, "bad", "good", "new", "old", "skip", "next"):
+        raise Refuse(f"`bisect {action}` isn't a bisect step this guard knows")
+    if no_checkout:
+        return set()
+    tips = dict(line.rsplit(" ", 1) for line in repo.run(
+        "for-each-ref", "--format=%(refname) %(objectname)", "refs/bisect/").splitlines())
+    bad = tips.get(f"refs/bisect/{new}")
+    goods = [sha for name, sha in tips.items() if name.startswith(f"refs/bisect/{old}-")]
+    if action in (new, "bad", "new"):
+        bad = repo.need(rest[0] if rest else "HEAD")
+    elif action in (old, "good", "old"):
+        goods += [repo.need(r) for r in rest or ["HEAD"]]
+    if bad is None or not goods:
+        return set()  # git checks nothing out until it has both ends
+    return bisect_range(repo, h, bad, goods)
+
+
+def bisect_range(repo, h, bad, goods):
+    """Paths from HEAD to any commit a bisect of bad down to goods could check out: HEAD to bad,
+    HEAD to each merge base git tests first (of a good that isn't bad's ancestor), and each
+    commit's changes against each of its parents in bad ^goods, since a midpoint differs from
+    bad only by changes made on some chain of those."""
+    out = repo.between(h, bad)
+    for g in goods:
+        for b in repo.merge_bases(bad, g):
+            if b != g:
+                out |= repo.between(h, b)
+    pairs = []
+    for line in repo.run("rev-list", "--parents", "--end-of-options", bad,
+                         *(f"^{g}" for g in goods)).splitlines():
+        c, *parents = line.split()
+        pairs += [(c, p) for p in parents] or [(c, None)]
+    return out | repo.commit_paths(pairs)
+
+
 FORMS = {"switch": switch_paths, "checkout": checkout_paths, "reset": reset_paths,
          "merge": merge_paths, "rebase": rebase_paths, "cherry-pick": pick_paths,
-         "revert": pick_paths, "stash": stash_paths, "restore": restore_paths}
+         "revert": pick_paths, "stash": stash_paths, "restore": restore_paths,
+         "bisect": bisect_paths}
 
 
 def written(repo, sub, args, cwd):

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PreToolUse(Bash) hook: refuses a sandboxed git command (switch, checkout, reset, merge, rebase,
-# cherry-pick, revert, am, stash apply/pop, restore, pull) that would rewrite a path the sandbox
+# cherry-pick, revert, am, stash, restore, bisect, pull) that would rewrite a path the sandbox
 # keeps read-only, since git would half-apply it. The rules and why are in
 # hooks/git_protected_guard.py; tests/setup/test_git_protected_guard.py holds the cases.
 #
@@ -26,7 +26,7 @@ fi
 
 fallback() {
     local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)' cmd=""
-    local subs='switch|checkout|reset|merge|rebase|cherry-pick|revert|am|stash|restore|pull'
+    local subs='switch|checkout|reset|merge|rebase|cherry-pick|revert|am|stash|restore|pull|bisect'
     local git="(^|[^[:alnum:]_.-])git[^[:alnum:]_-](.*[^[:alnum:]_-])?($subs)([^[:alnum:]_-]|\$)"
     # A flagged call may still run sandboxed (sandbox.allowUnsandboxedCommands false), and only
     # the module reads the settings that tell, so a flagged call goes to the user's terminal.

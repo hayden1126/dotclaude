@@ -721,6 +721,7 @@ class Baseline(unittest.TestCase):
         cases = (("git rebase origin/main", False, 2), ("cd x && git -C .. switch main", False, 2),
                  ("git stash pop", False, 2), ("git cherry-pick a..b", False, 2),
                  ("git pull", False, 2), ("git\tam p.mbox", False, 2),
+                 ("git bisect start a b", False, 2),
                  ("git rebase origin/main", True, 2), ("git status", True, 0),
                  ("git status", False, 0),
                  ("git commit -m x", False, 0), ("ls -la", False, 0),
