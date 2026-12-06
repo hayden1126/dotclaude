@@ -6,8 +6,8 @@
 #
 # This shim passes the event on stdin to the module beside this script's real path, run by
 # python3 -I. It FAILS CLOSED: if Python exits non-zero or prints output that isn't JSON, it
-# denies when the command's text has the word gh followed later by the word ready, merge, create,
-# new or api, and allows anything else.
+# denies when the command's text (quotes and backslashes taken out) has the word gh followed
+# later by the word ready, merge, create, new or api, and allows anything else.
 set -uo pipefail
 
 # A builtin read, not cat: the hook's PATH may hold no cat (a Mac keeps it in /bin only).
@@ -25,6 +25,7 @@ fallback() {
     cmd=${cmd//\\n/ }
     cmd=${cmd//\\t/ }
     cmd=${cmd//\\r/ }
+    cmd=${cmd//[\'\"\\]/}  # quotes and backslashes out: g''h and \gh read as gh
     if [[ $cmd =~ $gh ]]; then
         printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[handoff-gate] The handoff gate could not run, so it refuses PR ready, merge and create calls until it can."}}\n'
     fi
