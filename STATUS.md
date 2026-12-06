@@ -306,6 +306,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
+  - **`lane trial` can't tell a lane's own new failure from main's** (seen 2026-12-06, handoff-gate's
+    trial 2): its baseline is the lane's HEAD plus main, so a failure the lane itself added
+    (`test_clock_use` on its new test) reads "also fails on the baseline, so none is the
+    merge's", the same words as the accept-program gap that fails on main too. The lane caught
+    it by reading; a careless one would quote it as harmless. Fix idea: for each baseline
+    failure, say whether it also fails on origin/main alone (one more run of only the failing
+    ids). Same trial: `test_chrome_bg.Live.test_holder_ends_after_three_failed_page_reads` errored
+    once on the baseline (FileNotFoundError, a record read racing its delete); a flake to watch.
   - **A sandboxed git rebase, merge or switch over protected paths** (reported 2026-12-05 from
     the Mac by another repo's lane, session dad93d91; not checked here): when the target
     changes `.claude/skills`, `.claude/hooks` or `.claude/settings.json`, a sandboxed rebase
