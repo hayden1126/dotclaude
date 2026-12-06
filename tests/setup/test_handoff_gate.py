@@ -294,6 +294,12 @@ class Spellings(Base):
                     self.assertRefused(command, "one plain gh call")
                     self.assertRefused(command, "one plain gh", off=True)
 
+    def test_non_ascii_inside_quotes_stays_plain(self):
+        # shlex keeps quoted text in one word, as zsh does, so only unquoted bytes count.
+        self.assertIsNotNone(G.plain_call('gh pr create -t "café x --draft" -b b'))
+        self.assertIsNotNone(G.plain_call("gh pr view 5 -q '.title\r'"))
+        self.assertIsNone(G.plain_call("gh pr create -t café -b b"))
+
     def test_sandbox_off_judges_a_plain_call_as_usual(self):
         self.assertAllowed("gh pr ready 5", off=True)
         self.stale()

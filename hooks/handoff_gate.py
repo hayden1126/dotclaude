@@ -618,13 +618,12 @@ def flat(text):
 
 
 def not_plain_chars(s):
-    """Whether s holds what makes a call not plain: anywhere, a character outside printable
+    """Whether s holds what makes a call not plain: outside single quotes a `$` in any form
+    (`$x`, `$"..."`, `$'...'`) or a backtick; outside any quotes a brace, a glob character
+    (`*`, `?`, `[`), a backslash (an escape or a continuation) or a character outside printable
     ASCII other than a tab (shlex splits on NBSP and \\r where zsh doesn't, so a hidden
-    `--draft` could read as its own word); outside single quotes a `$` in any form (`$x`,
-    `$"..."`, `$'...'`) or a backtick; outside any quotes a brace, a glob character (`*`, `?`,
-    `[`) or a backslash (an escape or a continuation)."""
-    if any(not (" " <= c <= "~" or c == "\t") for c in s):
-        return True
+    `--draft` could read as its own word; inside quotes shlex keeps them in the word, as zsh
+    does, so `-t "caf\u00e9"` stays plain)."""
     i, quote = 0, None
     while i < len(s):
         c = s[i]
@@ -639,7 +638,7 @@ def not_plain_chars(s):
                 return True
         elif c in "'\"":
             quote = c
-        elif c in "$`{}*?[\\":
+        elif c in "$`{}*?[\\" or not (" " <= c <= "~" or c == "\t"):
             return True
         i += 1
     return False
