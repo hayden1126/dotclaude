@@ -21,8 +21,9 @@ run exempt. Re-probe after a Claude Code update. So (route):
               lines, is literally gh. Any other sandboxed command is allowed: gh there has no
               login, so it can't publish.
   strict      The command must read under a fixed alphabet (strict_segments), else it refuses,
-              since its text, quotes and backslashes taken out, names gh. Outside quotes a word
-              holds only [A-Za-z0-9_./:,@%+=-] (no `=` first); single-quoted text is literal;
+              since its flat text (flat: backslash-newlines, then quotes and backslashes taken
+              out, so `g\\<newline>h`, which zsh joins, reads as gh) names gh. Outside quotes a
+              word holds only [A-Za-z0-9_./:,@%+=-] (no `=` first); single-quoted text is literal;
               double-quoted text holds no `$`, backtick or backslash. Commands are split at `|`,
               `||`, `&&`, `;` and newlines; a redirect is `>`, `>>`, `1>` or `2>` with a target
               of word characters alone, or `2>&1` or `>&2`; a line starting with `#` is a
@@ -50,18 +51,24 @@ The refusal names the fix: spell values out (no $ or other expansion) and run gh
 with a brace outside quotes it adds: quote the word, as in 'repos/{owner}/{repo}/pulls'.
 
 Gated calls in a gh call, read with gh_publish_check.py's parse_flags (argv order kept, so
-pflag's last spelling wins):
+pflag's last spelling wins). A flag that turns a call off (`--undo`, `--disable-auto`,
+`--draft`/`-d`, `--dry-run`, `--help`) counts by its last value as pflag's ParseBool reads it,
+never by its presence: gh runs a command given --help=false (review 8, gh 2.89.0), and a value
+ParseBool rejects reads as off, the stricter reading.
   ready   `gh pr ready` (not `--undo`); GraphQL markPullRequestReadyForReview
   merge   `gh pr merge` (not `--disable-auto`); GraphQL mergePullRequest,
           enablePullRequestAutoMerge, enqueuePullRequest, mergeBranch; REST: a non-GET whose
           path has `pulls`, a number, then a segment starting `merge`, or ends in `merges` (a
-          branch merge, its head from the body's literal `head`)
+          branch merge, its head from the body's literal `head`). A branch merge's head of
+          refs/heads/<b> is read as <b>; a SHA or another refs/ form names no branch and
+          refuses in a repo with lanes (branch_head)
   create  `gh pr create|new` without `--draft`/`-d` (and not `--dry-run`); GraphQL
           createPullRequest, always; REST: a non-GET whose path ends in `pulls`, unless the
           body's own `draft` is true. Under the plain or fork rule the head branch must be
           pushed as it stands (check_pushed), else "push first".
 A REST path is read without host, query and fragment, percent-decoded and casefolded, from
-`repos/<o>/<r>/` or `repositories/<id>/`. The body is --input's top-level JSON when there is
+`repos/<o>/<r>/` or `repositories/<id>/`; a non-GET path with a `.` or `..` segment or a `%2e`
+in any case refuses. The body is --input's top-level JSON when there is
 one (gh then sends -f/-F fields in the query string), else the -f/-F fields. Any endpoint whose
 path is or ends in `graphql` is GraphQL; its query is read inline, from `-F query=@file` or from
 `--input`, with JSON escapes decoded. Each GraphQL pullRequestId must be a literal node id or a
@@ -70,11 +77,11 @@ read refuses. A gh alias (sandbox-off only) is expanded from `gh alias list` (ex
 alias whose expansion holds any `$` (a $N placeholder) refuses, and so does one with a flag
 before its name (`gh -R o/x rdy 5`): how gh hands such an alias its arguments isn't modelled
 (review 7). Any other alias has its arguments appended, as gh does, and its expansion must
-read as one command of words under the strict rule (alias_words: gh's google/shlex split drops a `#` comment and keeps
-`|`, `;` and `>` in a word, so none of those reads); a `!` alias, a shell script gh runs with
-its login, must read under the strict rule (its gh calls judged) or refuses when it names gh. A
-flag before gh's command word, a non-GET endpoint built by an expansion or holding a placeholder gh fills itself
-other than {owner}/{repo}, refuses.
+read as one command of words under the strict rule (alias_words: gh's google/shlex split drops
+a `#` comment and keeps `|`, `;` and `>` in a word, so none of those reads); a `!` alias, a
+shell script gh runs with its login, must read under the strict rule (its gh calls judged) or
+refuses when it names gh. A flag before gh's command word, a non-GET endpoint built by an
+expansion or holding a placeholder gh fills itself other than {owner}/{repo}, refuses.
 
 Rules:
   lane    When the PR's repo has lanes on this machine (a lanes config in the state dir whose
@@ -139,6 +146,10 @@ Known limits:
 - The fork rule reads `gh pr view --json files`, which may stop short on a very large PR.
 - lane.json's `path` (sandbox-writable) names the lane checkout handoff-check runs in.
 - Lanes homes read only `<common>/config` for remotes (no includes, no config.worktree).
+- A remote's repo is read from any https, ssh or scp-like URL whose path is <owner>/<repo>
+  [.git], on any host (an ssh host alias such as `git@github-work:o/r.git` included), and the
+  default repo falls back to any remote by name as gh's does: a remote on another host with
+  the same path matches too, which only widens what is judged.
 - Merges outside gh aren't seen: the web UI, a push to the base, a `PATCH .../git/refs/...`
   through gh api, and curl with a token.
 - A `!` line runs no hook, so `! gh pr ready` bypasses (Hayden's escape, by design).
@@ -171,17 +182,21 @@ RULES = {"ready": "A PR goes ready for review only after a current handoff",
 GH_WORD = re.compile(r"(?<![\w.-])gh(?![\w-])")
 VERBS = re.compile(GH_WORD.pattern + r"[\s\S]*?(?<![\w-])(ready|merge|create|new|api)(?![\w-])")
 LITERAL_ARG = r'\s*:\s*(?:"([^"\\]*)"|\$([A-Za-z_]\w*)|(\S))'
-PR_ID_ARG = re.compile(r"(?<!\w)pullRequestId" + LITERAL_ARG)
-HEAD_ARG = re.compile(r"(?<!\w)head" + LITERAL_ARG)
-REPO_ID_ARG = re.compile(r"(?<!\w)repositoryId" + LITERAL_ARG)
+# An argument's use inside the input object; `$pullRequestId: ID!` declares a variable instead.
+PR_ID_ARG = re.compile(r"(?<![\w$])pullRequestId" + LITERAL_ARG)
+HEAD_ARG = re.compile(r"(?<![\w$])head" + LITERAL_ARG)
+REPO_ID_ARG = re.compile(r"(?<![\w$])repositoryId" + LITERAL_ARG)
 # Every git the gate runs: it runs sandbox-off, in a repo whose config the session can write.
 GIT_SAFE = ["--no-optional-locks", "-c", "core.fsmonitor=false"]
 PLACEHOLDERS = {"{owner}", "{repo}", ":owner", ":repo"}
 REPO_NAME = re.compile(r"[A-Za-z0-9][\w.-]*/[\w.][\w.-]*", re.A)
 PR_SELECTOR = re.compile(r"\w[\w./-]*", re.A)
 PR_URL = re.compile(r"https?://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)(?:[/?#]\S*)?")
-REMOTE_URL = re.compile(r"(?:https://(?:[^/@\s]+@)?|ssh://git@|git@)github\.com[:/]"
-                        r"([^/\s]+/[^/\s]+?)(?:\.git)?/?")
+# An https, ssh or scp-like URL on any host (an ssh host alias such as github-work included)
+# whose path is <owner>/<repo>[.git]: matching more remotes only widens what is judged (review
+# 8, finding 6).
+REMOTE_URL = re.compile(r"(?:(?:https?|ssh|git)://(?:[^/@\s]+@)?[^/\s]+/|(?:[^/@\s:]+@)?[^/\s:]+:)"
+                        r"([^/\s:]+/[^/\s]+?)(?:\.git)?/?")
 MUTATIONS = {"markPullRequestReadyForReview": "ready", "mergePullRequest": "merge",
              "enablePullRequestAutoMerge": "merge", "enqueuePullRequest": "merge",
              "createPullRequest": "create", "mergeBranch": "branch"}
@@ -401,13 +416,14 @@ def remotes(top, common=None):
 
 def default_repo(top):
     """The owner/name gh would use from this checkout: a `gh repo set-default` mark, else the
-    upstream, github and origin remotes in gh's order (practices_check.base_repo_name's)."""
+    upstream, github and origin remotes in gh's order (practices_check.base_repo_name's), else
+    any other remote, in config order, as gh's `*` does (review 8, finding 6)."""
     found = remotes(top)
     marked = [r for _, r in found.values() if r]
     if marked and marked[0] != "base":
         return marked[0]
     order = [n for n, (_, r) in found.items() if r == "base"]
-    for name in (*order, "upstream", "github", "origin"):
+    for name in (*order, "upstream", "github", "origin", *found):
         if found.get(name, (None,))[0]:
             return found[name][0]
     return None
@@ -533,6 +549,9 @@ def unreadable(word):
 
 
 def truthy(value):
+    """A boolean flag's value as pflag reads it: bare is true, else ParseBool's true spellings;
+    anything else (false, or a value ParseBool rejects) is false, the stricter reading for a
+    flag that turns a gated call off."""
     return value is None or value in TRUE
 
 
@@ -580,7 +599,7 @@ def read_flags(words, value, boolean, how):
     for name, v, _ in sorted(opts + short_bools(words, value, boolean), key=lambda o: o[2]):
         flags.setdefault(name, []).append(v)
     unknown = [n for n in flags if n not in value and n not in boolean]
-    if unknown and "--help" not in flags:
+    if unknown and not flag_on(flags, "--help"):
         raise Refuse(f"`{unknown[0]}` is a flag this gate doesn't know for `{how}`, so it can't "
                      "tell which PR the call names")
     return flags, [w for _, w in pos]
@@ -626,8 +645,9 @@ def first_words(args):
 
 
 def flat(text):
-    """text with quotes and backslashes taken out: `g''h` and `\\gh` read as gh."""
-    return re.sub(r"[\"'\\]", "", text)
+    """text with each backslash-newline, then quotes and backslashes, taken out: `g''h`, `\\gh`
+    and `g\\<newline>h` (which zsh joins; review 8) read as gh."""
+    return re.sub(r"[\"'\\]", "", text.replace("\\\n", ""))
 
 
 def strip_lead(command):
@@ -885,7 +905,7 @@ def route(event, command):
     """(refusal or None, [Call] to judge). Wherever gh can run with its login (sandbox-off: any
     command; sandboxed: one whose first word, after leading blank and comment lines, is gh) the
     command must read under the strict rule (strict_calls), and each gh call in it is judged;
-    one that can't be read refuses when its text, quotes and backslashes taken out, names gh.
+    one that can't be read refuses when its flat text names gh.
     A sandboxed command whose first word isn't gh is allowed: gh there has no login. Over
     CMD_MAX, such a command refuses unread."""
     if not sandbox_off(event) and not gh_first(command):
@@ -974,7 +994,10 @@ def pr_actions(sub, rest, call, pre_repo, env_repo):
     value = PR_VALUE.get(kind) or gp.VALUE_FLAGS[form]
     boolean = PR_BOOL.get(kind) or gp.BOOL_FLAGS[form]
     flags, pos = read_flags(list(enumerate(rest)), value, boolean, how)
-    if "--help" in flags:
+    # Each flag that turns the call off counts by its last value, never by its presence: gh
+    # runs a command given --help=false (review 8, gh 2.89.0). A value pflag's ParseBool
+    # rejects reads as off, the stricter reading (gh then fails, and nothing runs).
+    if flag_on(flags, "--help"):
         return []
     if kind == "ready" and flag_on(flags, "--undo"):
         return []
@@ -1083,6 +1106,10 @@ def api_actions(rest, call, env_repo):
     graphql = bool(low) and low[-1] == "graphql"
     if method == "GET" and not graphql:
         return []
+    path = re.split(r"[?#]", re.sub(r"^[A-Za-z][\w+.-]*://[^/]*", "", endpoint), maxsplit=1)[0]
+    if re.search(r"(?i)%2e", path) or any(s in (".", "..") for s in segs):
+        raise Refuse("`gh api`'s endpoint path holds a dot segment (`.`, `..` or an encoded dot, "
+                     "%2e), which can hide what it names: write the path out plainly")
     v = gp.Verdict([], None)
     texts, named, jsons = [], {}, []
     for name, value in fields:
@@ -1159,10 +1186,24 @@ def api_actions(rest, call, env_repo):
         raise Refuse(f"`{how}` names no head branch this gate can read: write it out as the "
                      "body's head field")
     kind = "create" if create else "merge"
-    action = Action(kind, how, call.cwd, repo=repo, head=head.rpartition(":")[2], base=None,
-                    local=False)
+    name, named = head.rpartition(":")[2], True
+    if branch:
+        name, named = branch_head(name)
+    action = Action(kind, how, call.cwd, repo=repo, head=name, base=None, local=False)
     action.head_owner = head.rpartition(":")[0]
+    action.unnamed = not named
     return [action]
+
+
+def branch_head(head):
+    """(branch, named) for a branch merge's head: refs/heads/<b> is <b>; a SHA (7 to 40 hex
+    characters) or another refs/ form names no branch (review 8, finding 3), which check
+    refuses in a repo with lanes, since no lane can be found by it."""
+    if head.startswith("refs/heads/"):
+        return head[len("refs/heads/"):], True
+    if head.startswith("refs/") or re.fullmatch(r"[0-9a-fA-F]{7,40}", head):
+        return head, False
+    return head, True
 
 
 def literal_args(pattern, ps, bindings, what, how):
@@ -1231,9 +1272,13 @@ def graphql_actions(texts, named, jsons, denies, call):
         names = [node(r, "gh api repos/<o>/<r>/merges").get("nameWithOwner") for r in repos]
         if not all(isinstance(n, str) for n in names):
             raise Refuse("a mergeBranch's repositoryId isn't a repository gh can read")
-        actions += [Action("merge", "gh api graphql (mergeBranch)", call.cwd, repo=n,
-                           head=h.rpartition(":")[2], local=False)
-                    for n in dict.fromkeys(names) for h in dict.fromkeys(heads)]
+        for n in dict.fromkeys(names):
+            for h in dict.fromkeys(heads):
+                name, named = branch_head(h.rpartition(":")[2])
+                a = Action("merge", "gh api graphql (mergeBranch)", call.cwd, repo=n, head=name,
+                           local=False)
+                a.unnamed = not named
+                actions.append(a)
     kinds = [k for k in found if k != "branch"]
     if not kinds:
         return actions
@@ -1504,6 +1549,10 @@ def check(a, session, local=False):
     homes = lanes_homes(repo)  # by the PR's repo: the call may run from any clone of it
     for home in homes:
         left_out(home, rule)
+    if getattr(a, "unnamed", False) and homes:
+        raise Deny(f"{TAG} {rule}. `{a.how}` merges {a.head}, which names no branch, so no "
+                   "lane can be found by it: name the branch (its name or refs/heads/<name>), "
+                   "then rerun.")
     if a.kind == "merge" and not homes:
         return
     pr = None

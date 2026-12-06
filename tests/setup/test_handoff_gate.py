@@ -350,6 +350,13 @@ class Spellings(Base):
                 self.assertRefused(command, "a cd before the gh call can't be followed", off=True)
         self.assertAllowed(f"cd {other} | gh pr view 5", off=True)
 
+    def test_a_backslash_newline_never_hides_gh(self):
+        # Review 8, finding 2: zsh joins `g\<newline>h` into gh.
+        for command in ("g\\\nh pr ready 5", "echo x; g\\\nh pr ready 5", "gh pr \\\nready 5"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "can't read this command", off=True)
+        self.assertEqual(G.flat("g\\\nh"), "gh")
+
     def test_hidden_bytes_cant_be_read(self):
         # Review 4, finding 1: shlex splits on NBSP and \r, zsh doesn't.
         self.stale()
@@ -483,6 +490,66 @@ class Api(Base):
         with open(path, "w") as f:
             f.write(text)
         return path
+
+    # Review 8, finding 1: gh runs a command given --help=false, so every flag that turns a
+    # gated call off counts by its last value (pflag's ParseBool), never by its presence.
+    SKIPS = {"gh pr ready 5": ("--undo", "--help"),
+             "gh pr merge 5": ("--disable-auto", "--help"),
+             "gh pr create -t x -b y": ("--draft", "-d", "--dry-run", "--help")}
+
+    def test_a_skip_flag_counts_by_its_value(self):
+        for form, flags in self.SKIPS.items():
+            for flag in flags:
+                with self.subTest(form=form, flag=flag):
+                    for off in ("false", "0", "F", "junk", ""):
+                        self.assertRefused(f"{form} {flag}={off}", "handoff?")
+                    for on in (f"{flag}=true", f"{flag}=1", flag, f"{flag}=false {flag}"):
+                        self.assertAllowed(f"{form} {on}")
+                    self.assertRefused(f"{form} {flag} {flag}=false", "handoff?")
+        # An unknown flag refuses unless help is on.
+        self.assertRefused("gh pr ready 5 --frob --help=false", "--frob")
+        self.assertAllowed("gh pr ready 5 --frob --help")
+
+    def test_a_branch_merge_head_names_the_branch(self):
+        # Review 8, finding 3: refs/heads/<b> is <b>; a SHA or another ref names no branch.
+        self.assertRefused("gh api repos/o/r/merges -f base=main -f head=refs/heads/feat",
+                           "handoff?")
+        for head in ("0123abc", "0123abc0123abc0123abc0123abc0123abc0123", "refs/tags/v1",
+                     "refs/remotes/origin/feat"):
+            with self.subTest(head=head):
+                self.assertRefused(f"gh api repos/o/r/merges -f base=main -f head={head}",
+                                   "name the branch")
+        merge = ("mutation { mergeBranch(input: {repositoryId: \"R_kgDOrepo\", base: \"main\", "
+                 "head: %s}) { mergeCommit { oid } } }")
+        by_ref, by_sha = merge % '"refs/heads/feat"', merge % '"deadbeef12"'
+        self.assertRefused(f"gh api graphql -f query='{by_ref}'", "handoff?")
+        self.assertRefused(f"gh api graphql -f query='{by_sha}'", "name the branch")
+        self.rows[0]["handoff_why"] = None
+        self.assertAllowed("gh api repos/o/r/merges -f base=main -f head=refs/heads/feat")
+        self.assertRefused("gh api repos/o/r/merges -f base=main -f head=0123abc",
+                           "name the branch")
+
+    def test_dot_segments_in_a_non_get_path_refuse(self):
+        # Review 8, finding 4.
+        for endpoint in ("repos/o/r/pulls/./5/merge", "repos/o/r/x/../pulls/5/merge",
+                         "repos/o/r/pulls/%2E/5/merge", "repos/o/r/pulls/5/merge%2e",
+                         "repos/o/r/%2e%2e/r/pulls/5/merge"):
+            with self.subTest(endpoint=endpoint):
+                self.assertRefused(f"gh api -X PUT {endpoint}", "dot segment")
+        self.assertAllowed("gh api repos/o/r/./pulls")  # GET
+
+    def test_a_variable_declaration_is_no_argument(self):
+        # Review 8, finding 5: `$pullRequestId: ID!` declares; only the input's use counts.
+        q = ("mutation($pullRequestId: ID!) { mergePullRequest(input: "
+             "{pullRequestId: $pullRequestId}) { x } }")
+        self.assertAllowed(f"gh api graphql -f query='{q}' -f pullRequestId=PR_kwDOgood")
+        self.assertRefused(f"gh api graphql -f query='{q}' -f pullRequestId=PR_kwDOabc",
+                           "handoff?")
+        b = ("mutation($head: String!) { mergeBranch(input: {repositoryId: \"R_kgDOrepo\", "
+             "base: \"main\", head: $head}) { mergeCommit { oid } } }")
+        self.assertRefused(f"gh api graphql -f query='{b}' -f head=feat", "handoff?")
+        self.rows[0]["handoff_why"] = None
+        self.assertAllowed(f"gh api graphql -f query='{b}' -f head=feat")
 
     def test_graphql_mutations_refuse(self):
         q = self.write("q.graphql", 'mutation { markPullRequestReadyForReview(input: '
@@ -853,6 +920,23 @@ class PlainRules(Base):
         self.git("config", "branch.feat.pushRemote", "mine")
         self.assertRefused("gh pr create -t x -b y", "push first")
 
+    def test_any_remote_name_and_url_host_are_read(self):
+        # Review 8, finding 6: gh reads every remote, and an ssh host alias still names o/r.
+        self.git("remote", "rename", "origin", "work")
+        self.assertAllowed("gh pr ready 5")
+        self.assertAllowed("gh pr create -t x -b y")
+        for url in ("git@github-work:o/r.git", "ssh://git@github-work:22/o/r",
+                    "https://ghe.example.com/o/r.git"):
+            with self.subTest(url=url):
+                self.git("remote", "set-url", "work", url)
+                G.reset()
+                self.assertAllowed("gh pr ready 5 -R o/r")
+        self.stale()
+        self.assertRefused("gh pr ready 5", "older than HEAD")
+        self.git("remote", "set-url", "work", "/srv/git/o/r")  # a local path names no repo
+        G.reset()
+        self.assertRefused("gh pr ready 5 -R o/r", "run it from a checkout of o/r")
+
     def test_a_branch_no_worktree_holds_refuses(self):
         self.gh.pr["headRefName"] = "elsewhere"
         self.assertRefused("gh pr ready 5", "No worktree", "elsewhere", "git switch elsewhere")
@@ -992,7 +1076,7 @@ class Shim(unittest.TestCase):
             with self.subTest(source=source):
                 for command in ("gh pr ready 5", "gh pr merge 5", "cd x && gh pr create",
                                 "gh api -X PUT repos/o/r/pulls/5/merge", "gh pr new",
-                                "g''h pr ready 5", '"gh" pr merge 5'):
+                                "g''h pr ready 5", '"gh" pr merge 5', "g\\\nh pr ready 5"):
                     out = json.loads(self.run_shim(command))["hookSpecificOutput"]
                     self.assertEqual(out["permissionDecision"], "deny", command)
                     self.assertIn("could not run", out["permissionDecisionReason"])

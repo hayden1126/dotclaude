@@ -723,6 +723,7 @@ class Baseline(unittest.TestCase):
                  ("cd x && gh pr create", 2), ("echo hi\ngh pr ready", 2), ("(gh pr ready)", 2),
                  ("/usr/bin/gh pr ready", 2), ("\\gh pr ready", 2), ('"gh" pr ready', 2),
                  ("gh", 2), ("g''h pr ready", 2), ('g""h pr ready', 2), ("g\\h pr ready", 2),
+                 ("g\\\nh pr ready", 2), ("x; g\\\nh pr ready", 2),
                  ("ls -la", 0), ("log high", 0), ("git push origin feat/x", 0), ("gh-pr ready", 0),
                  ("echo high right", 0), ("cat a.gh", 0), ("ghost ready", 0))
         for command, rc in cases:

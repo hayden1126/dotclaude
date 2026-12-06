@@ -6,8 +6,9 @@
 #
 # This shim passes the event on stdin to the module beside this script's real path, run by
 # python3 -I. It FAILS CLOSED: if Python exits non-zero or prints output that isn't JSON, it
-# denies when the command's text (quotes and backslashes taken out) has the word gh followed
-# later by the word ready, merge, create, new or api, and allows anything else.
+# denies when the command's text (backslash-newlines, then quotes and backslashes taken out)
+# has the word gh followed later by the word ready, merge, create, new or api, and allows
+# anything else.
 set -uo pipefail
 
 # A builtin read, not cat: the hook's PATH may hold no cat (a Mac keeps it in /bin only).
@@ -22,6 +23,7 @@ fallback() {
     local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)' cmd=""
     local gh='(^|[^[:alnum:]_.-])gh[^[:alnum:]_-](.*[^[:alnum:]_-])?(ready|merge|create|new|api)([^[:alnum:]_-]|$)'
     [[ $input =~ $re ]] && cmd=${BASH_REMATCH[1]}
+    cmd=${cmd//'\\\n'/}  # a backslash-newline (JSON \\\n) first: zsh joins g\<newline>h into gh
     cmd=${cmd//\\n/ }
     cmd=${cmd//\\t/ }
     cmd=${cmd//\\r/ }
