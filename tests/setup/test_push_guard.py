@@ -858,6 +858,22 @@ class Shim(unittest.TestCase):
             self.assertEqual(out["permissionDecisionReason"], command[-40:])
             self.assertLess(elapsed, 5, len(command))
 
+    def test_a_read_error_or_a_nul_byte_is_refused(self):
+        # A failed read (here a closed fd 0) leaves read's variable unset, which set -u turned
+        # into exit 1 and no output; read -d '' stops at a NUL, which hid the rest of the
+        # command (JSON writes NUL as \u0000, so no real event holds one). Both deny.
+        shim = os.path.join(self.tmp, "push-guard.sh")
+        p = subprocess.run(["bash", "-c", 'exec bash "$0" <&-', shim], capture_output=True,
+                           text=True, timeout=10, env=dict(os.environ, input="x"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+        event = b'{"tool_input": {"command": "echo \x00; git push origin main"}}'
+        p = subprocess.run(["bash", shim], input=event, capture_output=True, timeout=10)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        out = json.loads(p.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("NUL", out["permissionDecisionReason"])
+
     def test_the_fallback_asks_when_grep_cannot_run(self):
         # The fallback's push match runs grep, no builtin: a PATH holding none (bash, python3
         # and readlink only) makes the match fail, which must ask on a push, not pass it.

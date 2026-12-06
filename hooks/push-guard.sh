@@ -15,8 +15,14 @@ set -uo pipefail
 
 # A builtin read, not cat: the hook's PATH may hold no cat (a Mac keeps it in /bin only). read
 # on fd 0, not $(</dev/stdin): opening /dev/stdin by path fails (ENXIO) when stdin is a socket.
-# -d '' reads to the end, since a JSON event holds no raw NUL; read's 1 at EOF is no failure.
-IFS= read -r -d '' input || true
+# -d '' reads to the end, since a JSON event holds no raw NUL (JSON writes it \u0000): read's
+# 0 means it stopped at one, hiding the rest, so that denies. A failed read leaves the variable
+# as it was, hence the reset: it then reads as empty and denies below.
+input=''
+if IFS= read -r -d '' input; then
+    printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[push-guard] The hook event holds a NUL byte, which no JSON event has, so the push guard refuses the call."}}\n'
+    exit 0
+fi
 # A PreToolUse(Bash) event is never empty: one that reads empty names no command to judge.
 # A regex, not ${input//[[:space:]]/}: bash 3.2's substitution runs for minutes on a long
 # whitespace-heavy event.
