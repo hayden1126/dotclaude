@@ -318,6 +318,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     shared list of git's main-level options in hooks/bash_words.py for every guard; and the
     hook shims' event read (`$(</dev/stdin)` fails on a socket stdin and denies, fail-closed,
     masked by settings' `printf | timeout` pipe) in excluded-guard.sh and gh-publish-check.sh.
+    Parked 2026-12-05 with draft #210 at cc61d24 (trial accepted: setup 2913 OK, only the
+    accept-program baseline failure; conflicts with gh-merge-ask on README and handoff-gate on
+    settings.json and test_settings.py, both earlier in order, resolved keeping both sides at
+    its turn).
   - **`lane next adopt` switches the lane inside the sandbox** (reported 2026-12-04 ~06:41Z by
     another repo's lane relguard, session a018b668; not reproduced here). `next` runs sandboxed by
     design, so adopt's switch to the .lane-next branch could not rewrite the files the sandbox
