@@ -188,6 +188,17 @@ class LanePushes(Base):
                   "git push origin feat/p?", "git push origin @"):
             self.assertKind("ask", c)
 
+    def test_a_flagged_lane_asks_even_when_it_isnt_shared(self):
+        # `lane new <id> --private-fix` names the branch <id> by default: the flag still asks
+        # for each push, as CLAUDE.md promises, shared lane or not
+        self.add_lane("fix", "fix")
+        self.flag_private_fix("fix")
+        for c in ("git push origin fix", "git push origin lane/fix"):
+            reason = self.assertKind("ask", c, cwd=self.lanes["fix"])
+            self.assertIn("private", reason)
+        self.flag_private_fix("feat-x")
+        self.assertKind("ask", "git push origin feat/x", cwd=self.lanes["feat-x"])
+
     def test_a_flagged_lane_asks_even_for_its_own_branch(self):
         self.flag_private_fix("feat")
         reason = self.assertKind("ask", "git push origin lane/feat")
@@ -256,7 +267,7 @@ class LanePushes(Base):
     def test_a_record_naming_another_path_is_no_lane(self):
         rec = os.path.join(self.common, "lanes", "feat", "lane.json")
         with open(rec, "w") as f:
-            json.dump({"id": "feat", "path": self.main}, f)
+            json.dump({"id": "feat", "path": self.main, "branch": "lane/feat"}, f)
         self.assertKind("none", "git push origin lane/feat")
 
 

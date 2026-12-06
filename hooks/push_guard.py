@@ -46,7 +46,8 @@ record that exists but can't be read, included), gets "ask": the
 standing OK becomes a permission prompt, never a silent run. A passing push gets no output, so
 settings' `Bash(git push origin *)` allow runs it and its asks (`*main*`, `*HEAD*`, `*+*`, a
 leading flag) still win. A repo not opted in, a lane not on its lane/<id> branch, or a cwd
-outside a repo gets no output: CLAUDE.md's prose rule stands there.
+outside a repo gets no output: CLAUDE.md's prose rule stands there. The one exception is a
+lane with the private-fix flag: each of its pushes asks, shared lane or not.
 
 Reuse by path, never by sys.path: excluded_guard's zsh lexer, git option table and branch
 checks, and gh_publish_check's denylist reader and matcher. Every git call runs a system git
@@ -235,10 +236,11 @@ def git(cwd, *args, ok=(0,), real_config=False):
 
 class Place:
     """Where a push runs from, when the standing OK can apply there: the main checkout of an
-    opted-in repo ("lead"), or a shared lane of one ("lane"): registered, on lane/<its id>."""
+    opted-in repo ("lead"), or a registered lane of one ("lane"; shared when its record names
+    lane/<its id>, the only kind with a standing OK)."""
 
-    def __init__(self, kind, top, common, lane_id=None, branch=None, config=""):
-        self.kind, self.top, self.common = kind, top, common
+    def __init__(self, kind, top, common, lane_id=None, branch=None, config="", shared=True):
+        self.kind, self.top, self.common, self.shared = kind, top, common, shared
         self.lane_id, self.branch, self.config = lane_id, branch, config
 
 
@@ -268,11 +270,14 @@ def place(cwd):
     if top == os.path.dirname(common):
         return Place("lead", top, common, config=config)
     lane_id = os.path.basename(top)
-    if registered(common, lane_id, top) != LANE_BRANCH + lane_id:
+    recorded = registered(common, lane_id, top)
+    if recorded is None:
         return None
     ref = git(top, "symbolic-ref", "-q", "HEAD", ok=(0, 1)).decode("utf-8", "replace").strip()
     branch = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else None
-    return Place("lane", top, common, lane_id, branch, config)
+    # a lane not on lane/<its id> gets no standing OK, but its private-fix flag still asks
+    return Place("lane", top, common, lane_id, branch, config,
+                 shared=recorded == LANE_BRANCH + lane_id)
 
 
 def registered(common, lane_id, top):
@@ -606,6 +611,11 @@ def classify(event):
         return "ask", f"{TAG} {STANDING} Why: {e}."
     if pl is None:
         return "none", ""
+    if not pl.shared:
+        if not private_flagged(pl.common, pl.lane_id):
+            return "none", ""
+        return "ask", (f"{TAG} {STANDING} Why: lane {pl.lane_id} fixes a private finding "
+                       "(`lane new --private-fix`), so each of its pushes asks.")
     try:
         if refusal:
             raise refusal
