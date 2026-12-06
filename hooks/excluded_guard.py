@@ -271,10 +271,11 @@ def expand(path, home):
     return path
 
 
-def load_settings(env):
+def load_settings(env, every_scope=False):
     """Union of excludedCommands and allowWrite from user, managed, project and project-local
-    settings; denyWrite and Edit deny rules (editDeny, as paths) from user and managed only.
-    Returns (settings, errors): a file that
+    settings; denyWrite and Edit deny rules (editDeny, as paths) from user and managed only, or
+    with every_scope from all four (what binds this session's sandbox, for
+    git_protected_guard.py). Returns (settings, errors): a file that
     exists but can't be read makes the call a candidate (we may have missed a pattern); an empty
     one holds none."""
     home = env.get("HOME") or os.path.expanduser("~")
@@ -304,7 +305,7 @@ def load_settings(env):
             continue
         perms = data.get("permissions") if isinstance(data, dict) else None
         deny = perms.get("deny") if isinstance(perms, dict) else None
-        if machine_wide and isinstance(deny, list):
+        if (machine_wide or every_scope) and isinstance(deny, list):
             # `~` as Claude Code is likely to expand it: $HOME as given, so a symlinked home
             # fails Machine's no-symlink check rather than counting through the link.
             for parsed in (edit_rule_path(r, os.path.abspath(home)) for r in deny):
@@ -315,7 +316,7 @@ def load_settings(env):
             continue
         fs = sandbox.get("filesystem") if isinstance(sandbox.get("filesystem"), dict) else {}
         keys = [("excludedCommands", sandbox), ("allowWrite", fs)]
-        if machine_wide:
+        if machine_wide or every_scope:
             keys.append(("denyWrite", fs))
         for key, src in keys:
             values = src.get(key)
