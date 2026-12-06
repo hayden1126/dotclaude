@@ -39,6 +39,7 @@ def load():
 
 
 G = load()
+REAL_CHILD_ENV = G.child_env  # Base patches it; ChildEnv runs the real one
 
 
 class FakeGh:
@@ -50,7 +51,8 @@ class FakeGh:
         self.perm, self.default = "WRITE", "main"
         self.aliases = ""
         self.nodes = {"PR_kwDOabc": {"number": 5, "repository": {"nameWithOwner": "o/r"}},
-                      "PR_kwDOgood": {"number": 6, "repository": {"nameWithOwner": "o/r"}}}
+                      "PR_kwDOgood": {"number": 6, "repository": {"nameWithOwner": "o/r"}},
+                      "R_kgDOrepo": {"nameWithOwner": "o/r"}}
         # PR 6 is a decoy: its branch is no lane's, so its merge isn't gated.
         self.prs = {"6": {"number": 6, "headRefName": "other", "headRefOid": "0" * 40,
                           "isCrossRepository": False, "files": []}}
@@ -114,6 +116,7 @@ class Base(unittest.TestCase):
     def lane_rows(self, top):
         if self.rows is None:
             raise AssertionError("lane ls ran in a repo with no lanes")
+        self.board_reads = getattr(self, "board_reads", 0) + 1
         return self.rows
 
     def git(self, *args, cwd=None):
@@ -155,15 +158,19 @@ class Base(unittest.TestCase):
                     f"# repo: {repo.common_dir}\nroot = \"/nonexistent\"\n")
         return repo
 
-    def event(self, command, cwd=None):
-        return {"tool_name": "Bash", "tool_input": {"command": command},
-                "cwd": cwd or self.main, "session_id": "sess-0001"}
+    def event(self, command, cwd=None, off=False):
+        """A Bash event; off: dangerouslyDisableSandbox set."""
+        inp = {"command": command}
+        if off:
+            inp["dangerouslyDisableSandbox"] = True
+        return {"tool_name": "Bash", "tool_input": inp, "cwd": cwd or self.main,
+                "session_id": "sess-0001"}
 
-    def judge(self, command, cwd=None):
-        return G.judge(self.event(command, cwd))
+    def judge(self, command, cwd=None, off=False):
+        return G.judge(self.event(command, cwd, off))
 
-    def assertRefused(self, command, *words, cwd=None):
-        verdict = self.judge(command, cwd)
+    def assertRefused(self, command, *words, cwd=None, off=False):
+        verdict = self.judge(command, cwd, off)
         self.assertIsNotNone(verdict, command)
         decision, reason = verdict
         self.assertEqual(decision, "deny", command)
@@ -172,19 +179,30 @@ class Base(unittest.TestCase):
             self.assertIn(w, reason, command)
         return reason
 
-    def assertAllowed(self, command, cwd=None):
-        self.assertIsNone(self.judge(command, cwd), command)
+    def assertAllowed(self, command, cwd=None, off=False):
+        self.assertIsNone(self.judge(command, cwd, off), command)
 
 
 class Spellings(Base):
     READY = ("gh pr ready", "gh pr ready 5", "gh pr ready '#5'", "gh pr ready feat",
              "gh pr ready https://github.com/o/r/pull/5", "gh pr ready 5 -R o/r",
-             "gh pr ready 5 --repo=o/r", "gh -R o/r pr ready 5", "GH_REPO=o/r gh pr ready 5",
-             "cd . && gh pr ready 5", "echo hi; gh pr ready 5", "/usr/bin/gh pr ready 5",
+             "gh pr ready 5 --repo=o/r", "gh -R o/r pr ready 5", "  gh pr ready 5",
              "gh pr ready 5 --undo=false")
     CREATE = ("gh pr create -t x -b y", "gh pr new -t x -b y", "gh pr create --fill",
               "gh pr create -t x -b y --draft=false", "gh pr create -H feat -t x -b y",
-              "gh pr create --web")
+              "gh pr create --web", "gh pr create -d --draft=false -t x",
+              "gh pr create -d -t x --draft=0")
+    # Not one plain gh call: sandboxed, gh has no login there (the probe in the docstring).
+    NOT_PLAIN = ("GH_REPO=o/r gh pr ready 5", "cd . && gh pr ready 5", "echo hi; gh pr ready 5",
+                 "/usr/bin/gh pr ready 5", "gh pr ready 5 | cat", "gh pr ready 5 > out",
+                 "gh pr ready $N", 'gh pr ready "$(cat n)"', "gh pr ready 5 -R $R",
+                 'eval "gh pr merge 5"', "echo 5 | xargs gh pr ready", "GH=gh; $GH pr ready 5",
+                 "bash -c 'gh pr ready 5'", "gh api -X PUT \"$EP\"", "g''h pr ready 5",
+                 '"gh" pr ready 5', "\\gh pr ready 5", "(gh pr ready 5)", "gh pr ready 5 &",
+                 "gh pr ready 'unclosed", "gh pr merge 5\ngh pr ready 5",
+                 "gh api graphql -f query=\"mutation { mergePullRequest(input: "
+                 "{pullRequestId: $ID}) { x } }\"",
+                 "env -S 'gh pr ready 5'", "dash -c 'gh pr ready 5'")
 
     def test_ready_and_create_refuse_while_stale(self):
         self.stale()
@@ -195,6 +213,36 @@ class Spellings(Base):
 
     def test_ready_and_create_pass_after_a_handoff(self):
         for command in self.READY + self.CREATE:
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+
+    def test_a_sandboxed_command_that_is_not_one_plain_gh_call_passes(self):
+        # Hayden's pick (review 2): judge what can log in. Sandboxed, gh has no login.
+        self.stale()
+        for command in self.NOT_PLAIN:
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+
+    def test_sandbox_off_refuses_a_gated_call_that_is_not_one_plain_gh_call(self):
+        for command in self.NOT_PLAIN:
+            with self.subTest(command=command):
+                self.assertRefused(command, "one bare gh command", off=True)
+        for command in ("eval ls", 'git commit -m "fix the gh docs"', "echo 5 | xargs echo",
+                        "gh api \"$EP\"", "gh pr view 5 | cat", "gh api user | jq .",
+                        "cd x && gh run list"):
+            with self.subTest(command=command):
+                self.assertAllowed(command, off=True)
+
+    def test_sandbox_off_judges_a_plain_call_as_usual(self):
+        self.assertAllowed("gh pr ready 5", off=True)
+        self.stale()
+        self.assertRefused("gh pr ready 5", "older than HEAD", off=True)
+
+    def test_flag_order_is_kept(self):
+        # Review 2, finding 2: pflag's last spelling wins.
+        self.stale()
+        for command in ("gh pr create --draft=false -d -t x", "gh pr create -d=false -d -t x",
+                        "gh pr ready 5 --undo=false --undo"):
             with self.subTest(command=command):
                 self.assertAllowed(command)
 
@@ -220,42 +268,15 @@ class Spellings(Base):
     def test_an_unknown_flag_on_a_gated_form_refuses(self):
         self.assertRefused("gh pr ready 5 --frobnicate", "--frobnicate")
 
-    def test_an_unreadable_selector_refuses(self):
-        for command in ("gh pr ready $N", "gh pr ready \"$(cat n)\"", "gh pr ready 5 -R $R"):
-            with self.subTest(command=command):
-                self.assertRefused(command, "write")
-
-    def test_indirect_spellings_refuse(self):
-        # Review 1, finding 6: the handoff is current, so only the spelling refuses.
-        for command in ('eval "gh pr merge 5"', "echo 5 | xargs gh pr ready",
-                        "GH=gh; $GH pr ready 5", "bash -c 'gh pr ready $1' _ 5",
-                        "gh api -X PUT \"$EP\"", "find . -exec gh pr merge 5 \\;"):
-            with self.subTest(command=command):
-                self.assertRefused(command, "can't")
-        for command in ("eval ls", 'git commit -m "gh pr merge later"', "echo 5 | xargs echo",
-                        "gh api \"$EP\""):
-            with self.subTest(command=command):
-                self.assertAllowed(command)
-
-    def test_quote_split_gh_is_read(self):
-        self.stale()
-        for command in ("g''h pr ready 5", 'g""h pr ready 5', "\\gh pr ready 5"):
-            with self.subTest(command=command):
-                self.assertRefused(command, "older than HEAD")
-
-    def test_gh_repo_from_export_and_bash_c(self):
-        for command in ("export GH_REPO=other/repo; gh pr ready 5",
-                        "GH_REPO=other/repo; gh pr ready 5",
-                        "bash -c 'GH_REPO=other/repo gh pr ready 5'",
-                        "bash -c 'export GH_REPO=other/repo; gh pr ready 5'"):
-            with self.subTest(command=command):
-                self.assertRefused(command, "run it from a checkout of other/repo")
+    def test_gh_repo_from_the_hooks_environment(self):
+        # A bare gh call inherits the session's GH_REPO.
         with mock.patch.dict(os.environ, {"GH_REPO": "other/repo"}):
             self.assertRefused("gh pr ready 5", "run it from a checkout of other/repo")
 
-    def test_an_unparsable_command_that_names_a_verb_refuses(self):
-        self.assertRefused("gh pr ready 'unclosed", "parsed")
-        self.assertAllowed("gh pr view 'unclosed")
+    def test_the_exception_fallback_reads_the_flat_text(self):
+        # Review 2, finding 10.
+        with mock.patch.object(G, "plain_call", side_effect=RuntimeError("boom")):
+            self.assertRefused("g''h pr ready 5", "RuntimeError", off=True)
 
 
 class Api(Base):
@@ -316,8 +337,9 @@ class Api(Base):
         # comes from somewhere this gate can't read, or from a variable bound to nothing.
         merge = "mutation { mergePullRequest(input: {pullRequestId: %s}) { x } }"
         by_shell, by_var, literal = merge % "$ID", merge % "$id", merge % '"PR_kwDOgood"'
+        self.assertRefused(f'gh api graphql -f query="{by_shell}" -f d=PR_kwDOgood',
+                           "one bare gh command", off=True)  # not plain: judged by its text
         for command in (
-                f'gh api graphql -f query="{by_shell}" -f d=PR_kwDOgood',
                 f"gh api graphql -f query='{by_var}' -F id=@- -f d=PR_kwDOgood",
                 f"gh api graphql -f query='{by_var}' -f d=PR_kwDOgood",
                 f"gh api graphql -f query='{by_var}' --input - -f id=PR_kwDOgood"):
@@ -343,6 +365,33 @@ class Api(Base):
         with open(body, "w") as f:
             json.dump({"title": "draft=true", "head": "feat"}, f)
         self.assertRefused(f"gh api repos/o/r/pulls --input {body}", "handoff?")
+        # Review 2, finding 3: with --input, -f/-F fields go to the query string.
+        self.assertRefused(f"gh api repos/o/r/pulls --input {body} -F draft=true", "handoff?")
+        with open(body, "w") as f:
+            json.dump({"title": "x"}, f)
+        self.assertRefused(f"gh api repos/o/r/pulls --input {body} -f head=feat", "no head")
+
+    def test_branch_merges(self):
+        # Review 2, finding 8: mergeBranch and REST merges take the head branch literally.
+        self.assertRefused("gh api repos/o/r/merges -f base=main -f head=feat", "handoff?")
+        self.assertRefused("gh api -X POST repos/o/r/merges -f base=main", "no head")
+        merge = ("mutation { mergeBranch(input: {repositoryId: \"R_kgDOrepo\", base: \"main\", "
+                 "head: %s}) { mergeCommit { oid } } }")
+        literal, unbound = merge % '"feat"', merge % "$h"
+        self.assertRefused(f"gh api graphql -f query='{literal}'", "handoff?")
+        self.assertRefused(f"gh api graphql -f query='{unbound}'", "head")
+        self.rows[0]["handoff_why"] = None
+        self.assertAllowed("gh api repos/o/r/merges -f base=main -f head=feat")
+        self.assertAllowed(f"gh api graphql -f query='{literal}'")
+
+    def test_lane_rows_are_read_once_per_call(self):
+        # Review 2, finding 9.
+        self.rows[0]["handoff_why"] = None
+        both = ("mutation { a: mergePullRequest(input: {pullRequestId: \"PR_kwDOgood\"}) { x } "
+                "b: mergePullRequest(input: {pullRequestId: \"PR_kwDOabc\"}) { x } }")
+        self.board_reads = 0
+        self.assertAllowed(f"gh api graphql -f query='{both}'")
+        self.assertEqual(self.board_reads, 1)
 
     def test_rest_endpoint_spellings(self):
         # Review 1, finding 7.
@@ -400,7 +449,7 @@ class Api(Base):
 
     def test_a_graphql_mutation_with_no_literal_id_refuses(self):
         self.assertRefused("gh api graphql -f query='mutation($id: ID!) { "
-                           "mergePullRequest(input: {pullRequestId: $id}) { x } }' -f id=$ID",
+                           "mergePullRequest(input: {pullRequestId: $id}) { x } }' -f other=x",
                            "gh pr merge")
 
     def test_rest_merge_and_create(self):
@@ -431,13 +480,19 @@ class Api(Base):
 
 class Aliases(Base):
     def test_aliases_expand(self):
-        self.gh.aliases = ("co: pr checkout\nrdy: pr ready\nship: '!gh pr ready \"$1\" && echo ok'\n"
-                           "mk: pr create --fill\n")
+        self.gh.aliases = ("co: pr checkout\nrdy: pr ready\ngo: '!gh pr ready \"$1\"'\n"
+                           "mk: pr create --fill\nship: '!gh pr ready \"$1\" && echo ok'\n"
+                           "ev: '!eval gh pr merge $1'\nlog: '!git log | head'\n")
         self.stale()
-        for command in ("gh rdy 5", "gh ship 5", "gh mk"):
+        for command in ("gh rdy 5", "gh go 5", "gh mk"):
             with self.subTest(command=command):
                 self.assertRefused(command, "older than HEAD")
+        # Review 2, finding 6: a `!` alias runs a shell with gh's login.
+        for command in ("gh ship 5", "gh ev 5"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "one bare gh command")
         self.assertAllowed("gh co 5")
+        self.assertAllowed("gh log")
         self.assertAllowed("gh nosuchalias 5")
 
     def test_an_alias_list_failure_fails_closed(self):
@@ -480,6 +535,35 @@ class PlainRules(Base):
         self.assertRefused("gh pr ready 5", "commit STATUS.md, then push")
         self.assertRefused("gh pr create -t x -b y", "commit STATUS.md, then push")
 
+    def test_status_edits_hidden_from_git_status_refuse(self):
+        # Review 2, finding 7: assume-unchanged and skip-worktree hide an edit from diff.
+        path = os.path.join(self.main, "STATUS.md")
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            with self.subTest(flag=flag):
+                self.git("update-index", flag, "STATUS.md")
+                with open(path, "w") as f:
+                    f.write(GOOD + "- STATUS.md is being edited.\n")
+                self.assertRefused("gh pr ready 5", "commit STATUS.md, then push")
+                self.git("update-index", flag.replace("--", "--no-"), "STATUS.md")
+                self.git("checkout", "--", "STATUS.md")
+
+    def test_no_git_the_gate_runs_starts_the_repos_fsmonitor_or_diff_driver(self):
+        # Review 2, finding 1: the gate runs sandbox-off, and the repo's config is the session's.
+        marker = os.path.join(self.tmp, "fired")
+        hook = os.path.join(self.tmp, "fsmon.sh")
+        with open(hook, "w") as f:
+            f.write(f"#!/bin/sh\ntouch {marker}\n")
+        os.chmod(hook, 0o755)
+        self.git("config", "core.fsmonitor", hook)
+        self.git("config", "diff.external", hook)
+        self.gh.perm = "READ"  # the fork rule runs its diff too
+        with open(os.path.join(self.main, "STATUS.md"), "a") as f:
+            f.write("- STATUS.md is being edited.\n")
+        self.assertRefused("gh pr ready 5", "commit STATUS.md")
+        self.git("-c", "core.fsmonitor=false", "checkout", "--", "STATUS.md")
+        self.assertRefused("gh pr create -t x -b y", "info/exclude")
+        self.assertFalse(os.path.exists(marker))
+
     def test_a_branch_no_worktree_holds_refuses(self):
         self.gh.pr["headRefName"] = "elsewhere"
         self.assertRefused("gh pr ready 5", "No worktree", "elsewhere", "git switch elsewhere")
@@ -496,7 +580,7 @@ class PlainRules(Base):
     def test_an_unreachable_repo_refuses(self):
         for command in ("gh pr ready 5 -R other/repo",
                         "gh pr ready https://github.com/other/repo/pull/5",
-                        "GH_REPO=other/repo gh pr ready 5", "gh pr create -R other/repo -t x"):
+                        "gh pr create -R other/repo -t x"):
             with self.subTest(command=command):
                 self.assertRefused(command, "run it from a checkout of other/repo")
 
@@ -558,6 +642,27 @@ class Local(Base):
 
     def test_local_denies_passes_a_current_handoff(self):
         self.assertIsNone(G.local_denies(self.event("gh pr ready")))
+
+    def test_local_denies_follows_the_plain_call_model(self):
+        self.stale()
+        self.assertIsNone(G.local_denies(self.event("cd . && gh pr ready")))
+        self.assertIn("one bare gh command",
+                      G.local_denies(self.event("cd . && gh pr ready", off=True)) or "")
+
+
+class ChildEnv(unittest.TestCase):
+    def test_the_hooks_own_env_never_reaches_a_child(self):
+        # Review 2, finding 11: the real child_env, unpatched.
+        leak = {"GIT_DIR": "/nonexistent", "GIT_CONFIG_PARAMETERS": "'core.fsmonitor=x'",
+                "PYTHONPATH": "/x", "GH_TOKEN": "x", "FOO_HOOK": "1"}
+        with mock.patch.dict(os.environ, leak):
+            env = REAL_CHILD_ENV()
+            p = G.run([sys.executable, "-I", "-c",
+                       "import json, os; print(json.dumps(sorted(os.environ)))"], "/", env)
+        keys = set(json.loads(p.stdout))
+        self.assertFalse(keys & set(leak), keys)
+        self.assertLessEqual(keys, {"HOME", "PATH", "LC_ALL", "XDG_STATE_HOME",
+                                    "CLAUDE_CONFIG_DIR", "LC_CTYPE"})
 
 
 class Shim(unittest.TestCase):

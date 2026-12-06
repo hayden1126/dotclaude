@@ -1,51 +1,94 @@
 """PreToolUse(Bash) gate: a PR goes ready, merges or opens non-draft only after a current
 handoff; hooks/handoff-gate.sh runs it.
 
-Gated calls, read through hooks/bash_words.py (chains, `cd x &&`, wrappers, substitutions and
-literal `bash -c` scripts) with gh_publish_check.py's gh_calls and parse_flags:
+What it judges: what can log in. Claude Code runs a Bash command outside the sandbox, where gh
+has its login, only when the whole line is one plain excluded call. Probed 2026-12-05 on Claude
+Code 2.1.337: a bare `gh auth status` was logged in, while `"g"h auth status | head -3` and
+`eval gh auth status` were not, and the session env held no GH_TOKEN, GITHUB_TOKEN or
+GH_ENTERPRISE_TOKEN; gh_publish_check.py's probe 2 found the same on 2.1.333. Re-probe after a
+Claude Code update. So:
+  plain       One plain gh call (plain_call: one simple command whose first word is literally
+              gh, with no operator, redirect, heredoc, substitution, expansion, backtick or
+              env-assignment prefix) is judged in full, below.
+  sandbox-off A command run with dangerouslyDisableSandbox that isn't one plain gh call refuses
+              when its text, quotes and backslashes taken out, names gh and then ready, merge,
+              create, new, a PR mutation, or api with a sign of a non-GET (gated_text): run it
+              as one bare gh command, which the gate can judge.
+  anything else is allowed: sandboxed, gh has no login, so it can't publish.
+
+Gated calls in a plain gh call, read with gh_publish_check.py's parse_flags (argv order kept, so
+pflag's last spelling wins):
   ready   `gh pr ready` (not `--undo`); GraphQL markPullRequestReadyForReview
   merge   `gh pr merge` (not `--disable-auto`); GraphQL mergePullRequest,
-          enablePullRequestAutoMerge, enqueuePullRequest; REST: a non-GET whose path has
-          `pulls`, a number, then a segment starting `merge`
+          enablePullRequestAutoMerge, enqueuePullRequest, mergeBranch; REST: a non-GET whose
+          path has `pulls`, a number, then a segment starting `merge`, or ends in `merges` (a
+          branch merge, its head from the body's literal `head`)
   create  `gh pr create|new` without `--draft`/`-d` (and not `--dry-run`); GraphQL
-          createPullRequest, always; REST: a non-GET whose path ends in `pulls`, unless its
-          own `draft` field (or --input's top-level `draft`) is true
+          createPullRequest, always; REST: a non-GET whose path ends in `pulls`, unless the
+          body's own `draft` is true
 A REST path is read without host, query and fragment, percent-decoded and casefolded, from
-`repos/<o>/<r>/` or `repositories/<id>/`. Any endpoint whose path is or ends in `graphql` is
-GraphQL; its query is read inline, from `-F query=@file` or from `--input`, with JSON escapes
-decoded. Each GraphQL pullRequestId must be a literal node id or a `$var` bound to one, and every
-literal PR node id is judged. A gh alias is expanded from `gh alias list`. A gh call run where
-this can't read it (eval, xargs, find, a variable or substitution as the command word, a shell
-script with an expansion), a flag before gh's command word, an endpoint built by an expansion
-or holding a placeholder gh fills itself, refuses when it could be a gated call.
+`repos/<o>/<r>/` or `repositories/<id>/`. The body is --input's top-level JSON when there is
+one (gh then sends -f/-F fields in the query string), else the -f/-F fields. Any endpoint whose
+path is or ends in `graphql` is GraphQL; its query is read inline, from `-F query=@file` or from
+`--input`, with JSON escapes decoded. Each GraphQL pullRequestId must be a literal node id or a
+`$var` bound to one, every literal PR node id is judged, and a mutation with any part this can't
+read refuses. A gh alias is expanded from `gh alias list`; a `!` alias, a shell script gh runs
+with its login, must be one plain gh call (judged) or name no gated call. A flag before gh's
+command word, a non-GET endpoint built by an expansion or holding a placeholder gh fills itself
+other than {owner}/{repo}, refuses.
 
 Rules:
   lane    When the PR's repo has lanes on this machine (a lanes config in the state dir whose
           `# repo:` common dir has a remote pointing at it; from any clone) and the head branch
           is a lane's (its row in that repo's `lane ls --json`, by `branch` or
-          `registered_branch`): ready, merge and create refuse while `handoff-check -C <lane
-          path>` fails or the row's handoff_why is set. A lane record `lane ls` leaves out
-          (lanelib's rejected) refuses every gated call in that repo.
+          `registered_branch`, read once per call): ready, merge and create refuse while
+          `handoff-check -C <lane path>` fails or the row's handoff_why is set. A lane record
+          `lane ls` leaves out (lanelib's rejected) refuses every gated call in that repo. A
+          config that can't be read or names no repo refuses ("can't tell").
   plain   Any other PR: ready and create refuse while handoff-check fails in the worktree (`git
           worktree list`) that has the head branch checked out, or while a tracked STATUS.md
-          there has uncommitted changes; for ready that worktree's HEAD must be the PR's
-          headRefOid. No such worktree refuses. Merge isn't gated here.
+          there differs from HEAD's (its content hashed, so assume-unchanged and skip-worktree
+          can't hide an edit); for ready that worktree's HEAD must be the PR's headRefOid. No
+          such worktree refuses. Merge isn't gated here.
   fork    When the gh login can't push to the base repo (viewerPermission not ADMIN, MAINTAIN
           or WRITE), ready and create also refuse a PR that changes STATUS.md: the PR's files for
           ready, the local diff <remote>/<base>...<head> for create.
-  repo    A --repo, URL or GH_REPO (the call's prefix, an assignment or export anywhere in the
-          command or its `bash -c` scripts, else the hook's environment) naming a repo no
-          remote of the cwd's checkout points at refuses: run it from a checkout of that repo.
+  repo    A --repo, URL or GH_REPO (the hook's environment, which a bare gh call inherits)
+          naming a repo no remote of the cwd's checkout points at refuses: run it from a
+          checkout of that repo.
 The status file is the root STATUS.md (.lane/STATUS.md in a lane), as handoff-check reads it;
 an untracked one (in .git/info/exclude) is fine. There is no setting and no off switch.
 
-Fails closed: a gh failure, a timeout, an unreadable file, or a call this can't parse that names
-gh plus ready, merge, create, new or api refuses with the reason. The shim refuses the same
-text when Python fails or prints non-JSON.
+Fails closed: a gh failure, a timeout, an unreadable file, or an exception on a command whose
+flat text names gh plus ready, merge, create, new or api refuses with the reason. The shim
+refuses the same flat text when Python fails or prints non-JSON.
 
-gh runs from GH_PATHS with cwd / and --repo spelled out, in the environment child_env() builds
-(tests patch it and run_gh). local_denies(event) is the part that needs no network, for
+Every child runs in child_env() (the passwd home, a fixed PATH, the state and config dirs; no
+GIT_* or other hook env). Every git gets --no-optional-locks and core.fsmonitor=false, the diff
+--no-ext-diff --no-textconv, hash-object --no-filters: the gate runs sandbox-off in a repo whose
+config the session can write. gh runs from GH_PATHS with cwd / and --repo spelled out (tests
+patch run_gh). local_denies(event) is the part that needs no network, for
 hooks/practices_check.py. Stdlib only.
+
+Known limits:
+- An upstream repo that tracks its own STATUS.md can't take a fork PR through this gate: the
+  fork rule refuses any PR that changes STATUS.md, and handoff-check needs one in the checkout.
+- REST merge detection is a local check (endpoint_segments, api_actions). Swap for
+  gh_publish_check's api_method, endpoint_paths and merge_path once lane gh-merge-ask merges.
+- `gh alias list`'s output format is unmeasured (the sandbox hides gh's config): the parser
+  reads `name: expansion` lines with YAML single or double quoted values; a line it can't read
+  makes that alias refuse when used. A `!` alias's $1.. are filled in as text before it is read.
+- The model rests on the probe: if Claude Code ran more than one plain call outside the
+  sandbox, a sandboxed chain could publish unjudged. A plain call with a `#` comment or an
+  unquoted glob counts as plain.
+- With no selector, the PR is the cwd's current branch's by name; gh itself also follows the
+  branch's push and merge config.
+- The fork rule reads `gh pr view --json files`, which may stop short on a very large PR.
+- lane.json's `path` (sandbox-writable) names the lane checkout handoff-check runs in.
+- Lanes homes read only `<common>/config` for remotes (no includes, no config.worktree).
+- Merges outside gh aren't seen: the web UI, a push to the base, a `PATCH .../git/refs/...`
+  through gh api, and curl with a token.
+- A `!` line runs no hook, so `! gh pr ready` bypasses (Hayden's escape, by design).
 """
 import glob
 import hashlib
@@ -75,13 +118,20 @@ RULES = {"ready": "A PR goes ready for review only after a current handoff",
 
 GH_WORD = re.compile(r"(?<![\w.-])gh(?![\w-])")
 VERBS = re.compile(GH_WORD.pattern + r"[\s\S]*?(?<![\w-])(ready|merge|create|new|api)(?![\w-])")
-# What a command word built by an expansion (`$GH`) runs gated calls with.
-ARG_VERBS = re.compile(r"(?<![\w-])(pr\s+(ready|merge|create|new)|api)(?![\w-])")
-# Commands that run another command this parser can't read as one.
-LAUNCHERS = {"eval", "xargs", "parallel", "watch", "find", "su", "script", "flock", "setsid",
-             "unbuffer", "ssh", "busybox", "nsenter", "chroot", "systemd-run"}
-EXPORTS = {"export", "declare", "typeset", "local", "readonly"}
-PR_ID_ARG = re.compile(r'(?<!\w)pullRequestId\s*:\s*(?:"([^"\\]*)"|\$([A-Za-z_]\w*)|(\S))')
+# The text test for a command that isn't one plain gh call: gh, then a gated verb, or gh api
+# with a mutation name or a sign of a non-GET (-X, --method, a field or --input).
+TEXT_VERB = re.compile(r"(?<![\w-])(ready|merge|create|new)(?![\w-])")
+TEXT_API = re.compile(r"(?<![\w-])api(?![\w-])")
+NON_GET = re.compile(r"(?<![\w-])(-[A-Za-z]*[fFX]|--field|--raw-field|--input|--method)"
+                     r"(?![\w-])|(?<![\w-])-[A-Za-z]*X[A-Za-z]")
+# A plain call's own operators: anything bash would read as more than one simple command.
+OPERATORS = set(";&|()<>\n")
+LITERAL_ARG = r'\s*:\s*(?:"([^"\\]*)"|\$([A-Za-z_]\w*)|(\S))'
+PR_ID_ARG = re.compile(r"(?<!\w)pullRequestId" + LITERAL_ARG)
+HEAD_ARG = re.compile(r"(?<!\w)head" + LITERAL_ARG)
+REPO_ID_ARG = re.compile(r"(?<!\w)repositoryId" + LITERAL_ARG)
+# Every git the gate runs: it runs sandbox-off, in a repo whose config the session can write.
+GIT_SAFE = ["--no-optional-locks", "-c", "core.fsmonitor=false"]
 PLACEHOLDERS = {"{owner}", "{repo}", ":owner", ":repo"}
 REPO_NAME = re.compile(r"[A-Za-z0-9][\w.-]*/[\w.][\w.-]*", re.A)
 PR_SELECTOR = re.compile(r"\w[\w./-]*", re.A)
@@ -90,11 +140,11 @@ REMOTE_URL = re.compile(r"(?:https://(?:[^/@\s]+@)?|ssh://git@|git@)github\.com[
                         r"([^/\s]+/[^/\s]+?)(?:\.git)?/?")
 MUTATIONS = {"markPullRequestReadyForReview": "ready", "mergePullRequest": "merge",
              "enablePullRequestAutoMerge": "merge", "enqueuePullRequest": "merge",
-             "createPullRequest": "create"}
+             "createPullRequest": "create", "mergeBranch": "branch"}
 MUTATION = re.compile(r"(?<!\w)(" + "|".join(MUTATIONS) + r")(?!\w)")
 NODE_ID = re.compile(r"(?<![\w])(PR_[A-Za-z0-9_-]{4,}|MDExOlB1bGxSZXF1ZXN0[A-Za-z0-9+/=]*)")
 NODE_QUERY = ("query($id: ID!) { node(id: $id) { ... on PullRequest { number repository "
-              "{ nameWithOwner } } } }")
+              "{ nameWithOwner } } ... on Repository { nameWithOwner } } }")
 PR_FIELDS = "number,headRefName,headRefOid,isCrossRepository,files"
 # gh's own top-level commands; any other first word may be an alias.
 BUILTINS = {"agent-task", "agent-tasks", "agent", "agents", "alias", "api", "at", "attestation",
@@ -238,7 +288,8 @@ def gh_json(args, what):
 
 
 def git(args, cwd):
-    return run(["git", *args], cwd)
+    """git, with GIT_SAFE first (no fsmonitor, no optional lock), in child_env."""
+    return run(["git", *GIT_SAFE, *args], cwd)
 
 
 def lane_rows(toplevel):
@@ -445,8 +496,9 @@ def truthy(value):
 
 
 def short_bools(words, value, boolean):
-    """The boolean short flags parse_flags passes over in silence, as [(long, value or None)]:
-    `-d`, and each in a bundle such as `-dt x`, walked as parse_flags walks it."""
+    """The boolean short flags parse_flags passes over in silence, as [(long, value or None,
+    index of the word)]: `-d`, and each in a bundle such as `-dt x`, walked as parse_flags walks
+    it."""
     shorts = {s[1] for s in value.values() if s}
     longs = {s[1]: name for name, s in boolean.items() if s}
     out, i = [], 0
@@ -467,7 +519,8 @@ def short_bools(words, value, boolean):
                         i += 1
                     break
                 if c in longs:
-                    out.append((longs[c], a[j + 2:] if a[j + 1:j + 2] == "=" else None))
+                    out.append((longs[c], a[j + 2:] if a[j + 1:j + 2] == "=" else None,
+                                words[i][0]))
                 if a[j + 1:j + 2] == "=":
                     break
                 j += 1
@@ -476,14 +529,14 @@ def short_bools(words, value, boolean):
 
 
 def read_flags(words, value, boolean, how):
-    """({long flag: [values]} for value and boolean flags alike, [positional words]). Refuse on
-    a flag the tables don't hold: it may take a value and move the selector."""
+    """({long flag: [values]} for value and boolean flags alike, in argv order, [positional
+    words]). Refuse on a flag the tables don't hold: it may take a value and move the selector.
+    Argv order keeps pflag's last-wins reading: `-d --draft=false` is no draft."""
     gp = gh_publish()
     opts, pos = gp.parse_flags(words, value, boolean)
     flags = {}
-    for name, v, _ in opts:
-        flags.setdefault(name, []).append(v)
-    for name, v in short_bools(words, value, boolean):
+    # sorted is stable: a bundle's own flags keep their order (`-dF x`: F's value word is later).
+    for name, v, _ in sorted(opts + short_bools(words, value, boolean), key=lambda o: o[2]):
         flags.setdefault(name, []).append(v)
     unknown = [n for n in flags if n not in value and n not in boolean]
     if unknown and "--help" not in flags:
@@ -557,92 +610,95 @@ def shell_expands(command):
     return False
 
 
-def walk(command, depth=0):
-    """(name, args, prefix) of each simple command in command, through substitution bodies and
-    the literal `bash -c` scripts bash_words.shell_script reads. Raises ValueError when the
-    command can't be parsed."""
+def plain_call(command):
+    """The args after `gh` when command is one plain gh call, else None: one simple command whose
+    first word is literally gh, with no operator, redirect, heredoc, substitution, expansion,
+    backtick or env-assignment prefix. Only such a line runs outside the sandbox with gh's login
+    (the probe in the docstring). Quotes around an argument are fine."""
+    s = command.strip(" \t")
+    if not re.match(r"gh(?=[ \t]|$)", s) or "\n" in s.rstrip("\n") or shell_expands(s):
+        return None
     bw = bash_words()
-    if depth > bw.NEST_MAX:
-        raise ValueError(f"substitutions nested over {bw.NEST_MAX} deep")
-    bodies = []
-    for kind, words, _, _ in bw._split(bw.prepass(command, bodies)):
-        if kind != "words" or not words:
-            continue
-        name, args, prefix = bw.command_words(words, {"gh"} | bw.SHELLS)
-        yield name, args, prefix
-        script = bw.shell_script(args) if name in bw.SHELLS else None
-        if script is not None:
-            yield from walk(script, depth + 1)
-    for body in bodies:
-        yield from walk(body, depth + 1)
+    bodies, docs = [], []
+    try:
+        pre = bw.prepass(s, bodies, docs)
+        parts = list(bw._split(pre))
+    except ValueError:
+        return None
+    if bodies or docs or len(parts) != 1 or parts[0][0] != "words":
+        return None
+    if any(p in pre for p in (bw.SUBST, bw.ANSI, bw.ARITH, bw.REDIR, bw.DOC, bw.HERESTR)):
+        return None
+    if operator_outside_quotes(pre):
+        return None
+    words = parts[0][1]
+    return words[1:] if words and words[0] == "gh" else None
 
 
-def indirect(command):
-    """Why a gated gh call in command may run where this parser can't read it, or None: through
-    a launcher (eval, xargs, find), a shell script it can't read (one with an expansion, or one
-    on stdin), or a command word built by an expansion. Only when the command's text (quotes
-    and backslashes out) names gh plus a gated verb, or the expanded word's own arguments do."""
-    bw, why = bash_words(), None
-    for name, args, _ in walk(command):
-        if name is None:
-            continue
-        if unreadable(name):
-            if ARG_VERBS.search(flat(" ".join(args))):
-                return f"its command word `{name}` is built by an expansion"
-            continue
-        if name in LAUNCHERS:
-            why = why or f"it runs a command through `{name}`"
-        elif name in bw.SHELLS and bw.shell_script(args) is None:
-            why = why or f"it runs a `{name}` script this gate can't read"
-    return why if why and VERBS.search(flat(command)) else None
+def operator_outside_quotes(text):
+    """Whether text holds one of OPERATORS outside quotes (a backslash escapes one)."""
+    i, quote = 0, None
+    while i < len(text):
+        c = text[i]
+        if quote:
+            quote = None if c == quote else quote
+            if c == "\\" and quote == '"':
+                i += 1
+        elif c == "\\":
+            i += 1
+        elif c in "'\"":
+            quote = c
+        elif c in OPERATORS:
+            return True
+        i += 1
+    return False
 
 
-def repo_settings(command):
-    """([(args, GH_REPO)] for each gh call with a GH_REPO= prefix, [GH_REPO values set by an
-    assignment or export anywhere else]), through `bash -c` scripts too."""
-    prefixed, plain = [], []
-    for name, args, prefix in walk(command):
-        values = dict(prefix)
-        if name == "gh" and "GH_REPO" in values:
-            prefixed.append((args, values["GH_REPO"]))
-        elif name is None and "GH_REPO" in values:
-            plain.append(values["GH_REPO"])
-        elif name in EXPORTS:
-            plain += [a[len("GH_REPO="):] for a in args if a.startswith("GH_REPO=")]
-    return prefixed, plain
+def gated_text(command):
+    """Whether command's text, quotes and backslashes taken out, names gh and then a gated verb
+    (ready, merge, create, new), or gh api with a mutation name or a sign of a non-GET."""
+    text = flat(command)
+    for m in GH_WORD.finditer(text):
+        rest = text[m.end():]
+        if TEXT_VERB.search(rest) or MUTATION.search(rest):
+            return True
+        if TEXT_API.search(rest) and NON_GET.search(rest):
+            return True
+    return False
+
+
+def sandbox_off(event):
+    inp = event.get("tool_input")
+    return isinstance(inp, dict) and inp.get("dangerouslyDisableSandbox") is True
+
+
+NOT_PLAIN = ("This command runs outside the sandbox, where gh has its login, and names a PR "
+             "ready, merge or create in a form the gate can't read (a chain, pipe, redirect, "
+             "variable, substitution, wrapper or prefix). Run that gh call as one bare gh "
+             "command, which the gate can judge")
 
 
 def read_actions(event, command, local=False):
-    """The gated actions in command. local: aliases and gh api calls are left out (each needs
-    gh), so nothing runs but the parser."""
-    gp, bw = gh_publish(), bash_words()
-    cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else None
-    calls = []
+    """The gated actions in command. Only one plain gh call is read (plain_call): any other
+    command is judged by sandbox_refusal. local: aliases and gh api calls are left out (each
+    needs gh), so nothing runs but the parser."""
     if len(command) > CMD_MAX:
-        if VERBS.search(flat(command)):
-            raise Refuse(f"the command is over {CMD_MAX} characters, too long to read in time")
         return []
-    try:
-        gp.gh_calls(command, cwd, bw, calls)
-        why = indirect(command)
-        prefixed, plain = repo_settings(command)
-    except (ValueError, RecursionError) as e:
-        if VERBS.search(flat(command)):
-            raise Refuse(f"the command can't be parsed ({type(e).__name__})") from None
+    args = plain_call(command)
+    if args is None:
         return []
-    if why:
-        raise Refuse(f"{why}, so a PR ready, merge or create in it can't be read: run gh "
-                     "directly, with each value written out")
-    _CACHE["expands"] = shell_expands(command)
-    plain = list(dict.fromkeys(plain))
-    if len(plain) > 1:
-        raise Refuse(f"GH_REPO is set to more than one repo ({', '.join(plain)})")
-    fallback = plain[0] if plain else (os.environ.get("GH_REPO") or None)
-    actions = []
-    for call in calls:
-        env_repo = next((r for args, r in prefixed if args == call.args), fallback)
-        actions += call_actions(call, env_repo, local, 0)
-    return actions
+    cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else None
+    env_repo = os.environ.get("GH_REPO") or None  # a bare gh call inherits the session's
+    return call_actions(gh_publish().Call(args, cwd), env_repo, local, 0)
+
+
+def sandbox_refusal(event, command):
+    """The refusal for a command that isn't one plain gh call, run sandbox-off, whose text names
+    a gated call; else None. Sandboxed, such a command runs gh with no login: allowed."""
+    if sandbox_off(event) and gated_text(command) and (
+            len(command) > CMD_MAX or plain_call(command) is None):
+        return f"{TAG} {NOT_PLAIN}."
+    return None
 
 
 def call_actions(call, env_repo, local, depth):
@@ -819,10 +875,10 @@ def api_actions(rest, call, env_repo):
             if isinstance(data, dict):
                 jsons.append(data)
     if graphql:
-        return graphql_actions(texts, named, jsons, v.denies, call)
+        return graphql_actions(texts, {} if inputs else named, jsons, v.denies, call)
     sent = "\n".join(pieces(texts))
     if method is None:
-        if "pulls" in low or MUTATION.search(sent):
+        if "pulls" in low or "merges" in low or MUTATION.search(sent):
             raise Refuse("`gh api`'s --method is built by an expansion: write it out")
         return []
     odd = odd_placeholder(segs)
@@ -839,7 +895,8 @@ def api_actions(rest, call, env_repo):
     merge = next((tail[k + 1] for k in range(len(tail) - 2) if tail[k] == "pulls"
                   and tail[k + 1].isdigit() and tail[k + 2].startswith("merge")), None)
     create = bool(tail) and tail[-1] == "pulls"
-    if not (merge or create):
+    branch = tail == ["merges"]  # a branch merged into another, no PR
+    if not (merge or create or branch):
         m = MUTATION.search(sent)
         if m:
             raise Refuse(f"this `gh api` call sends the PR mutation {m.group(1)} to {endpoint}, "
@@ -860,25 +917,56 @@ def api_actions(rest, call, env_repo):
     repo = repo or env_repo
     if merge:
         return [Action("merge", how, call.cwd, selector=merge, repo=repo, local=False)]
-    # Only the request's own draft and head count: -f/-F fields of those names, or --input's
-    # top-level keys. Text in a title or body never does.
-    draft = named.get("draft") == "true" or any(d.get("draft") is True for d in jsons)
-    if draft:
+    # Only the request body's own draft and head count. With --input the body is the file and
+    # gh sends -f/-F fields in the query string (gh api --help), so only its top-level keys
+    # count; without, the -f/-F fields of those names. Text in a title or body never does.
+    body = jsons if inputs else [named]
+    draft = any(d.get("draft") is True or d.get("draft") == "true" for d in body)
+    if create and draft:
         return []
-    heads = [named["head"]] if "head" in named else []
-    heads += [d["head"] for d in jsons if isinstance(d.get("head"), str)]
+    heads = [d["head"] for d in body if isinstance(d.get("head"), str)]
     head = heads[-1] if heads else None
     if not head or unreadable(head):
-        raise Refuse(f"`{how}` names no head branch this gate can read")
-    return [Action("create", how, call.cwd, repo=repo, head=head.rpartition(":")[2],
-                   base=None, local=False)]
+        raise Refuse(f"`{how}` names no head branch this gate can read: write it out as the "
+                     "body's head field")
+    kind = "create" if create else "merge"
+    return [Action(kind, how, call.cwd, repo=repo, head=head.rpartition(":")[2], base=None,
+                   local=False)]
+
+
+def literal_args(pattern, ps, bindings, what, how):
+    """Each value pattern's argument takes in the GraphQL pieces: a literal, or a `$var` bound
+    to a literal. Refuse on anything else."""
+    out = []
+    for p in ps:
+        for m in pattern.finditer(p):
+            literal, var = m.group(1), m.group(2)
+            if var is not None:
+                literal = bindings.get(var)
+                if not isinstance(literal, str) or not literal:
+                    raise Refuse(f"{what} ${var} is bound to no literal value: bind it with "
+                                 f"-f {var}=<value>, or use `{how}`")
+            if not literal:
+                raise Refuse(f"a {what} isn't a literal or a $variable: use `{how}`")
+            out.append(literal)
+    return out
+
+
+def node(node_id, how):
+    data = gh_json(["api", "graphql", "-f", f"query={NODE_QUERY}", "-f", f"id={node_id}"],
+                   f"look up node {node_id}")
+    found = (data.get("data") or {}).get("node")
+    if not isinstance(found, dict):
+        raise Refuse(f"node {node_id} isn't one gh can read: use `{how}` instead")
+    return found
 
 
 def graphql_actions(texts, named, jsons, denies, call):
     """The actions a GraphQL call's mutations take. A createPullRequest always refuses. For the
-    rest, every pullRequestId must be a literal or a `$var` bound to a literal (a -f/-F field or
-    --input's variables), nothing may be read from a part this can't read, and every literal PR
-    node id anywhere in the call is judged."""
+    rest, nothing may be read from a part this can't read; every pullRequestId must be a literal
+    or a `$var` bound to a literal (a -f/-F field without --input, or --input's variables), and
+    every literal PR node id anywhere in the call is judged. A mergeBranch's head and
+    repositoryId must be read the same way."""
     ps = pieces(texts)
     found = {}
     for p in ps:
@@ -892,54 +980,48 @@ def graphql_actions(texts, named, jsons, denies, call):
         raise Deny(f"{TAG} {RULES['create']}. A GraphQL createPullRequest names its head and repo "
                    "by node ids this gate doesn't read: open the PR with `gh pr create --draft` "
                    "instead, then rerun.")
-    kind = next(iter(found))
-    how = {"ready": "gh pr ready", "merge": "gh pr merge"}[kind]
-    unread = list(denies)
-    if _CACHE.get("expands") or any(p in a for a in call.args
-                                    for p in ("%SUBST%", "%ANSI%", "%ARITH%")):
-        unread.append("the shell expands part of the command")
-    if unread:
+    how = "gh pr ready <number>" if "ready" in found and len(found) == 1 else "gh pr merge <number>"
+    if denies or any(p in a for a in call.args for p in ("%SUBST%", "%ANSI%", "%ARITH%")):
         raise Refuse(f"this GraphQL call sends a PR mutation, and part of it can't be read "
-                     f"({'; '.join(unread)}): write each value out, or use `{how} <number>`")
-    bindings = {k: val for k, val in named.items()}
+                     f"({'; '.join(denies) or 'a substitution'}): write each value out, or use "
+                     f"`{how}`")
+    bindings = dict(named)
     for d in jsons:
         if isinstance(d.get("variables"), dict):
             bindings.update(d["variables"])
-    ids, args = [], 0
-    for p in ps:
-        for m in PR_ID_ARG.finditer(p):
-            args += 1
-            literal, var = m.group(1), m.group(2)
-            if var is not None:
-                literal = bindings.get(var)
-                if not isinstance(literal, str) or not literal:
-                    raise Refuse(f"pullRequestId ${var} is bound to no literal value: bind it "
-                                 f"with -f {var}=<node id>, or use `{how} <number>`")
-            if not literal:
-                raise Refuse(f"a pullRequestId isn't a literal or a $variable: use `{how} "
-                             "<number>`")
-            ids.append(literal)
-    gated = sum(len(names) for names in found.values())
-    if args < gated:
+    actions = []
+    if "branch" in found:
+        heads = literal_args(HEAD_ARG, ps, bindings, "head", "gh api repos/<o>/<r>/merges")
+        repos = literal_args(REPO_ID_ARG, ps, bindings, "repositoryId",
+                             "gh api repos/<o>/<r>/merges")
+        if len(heads) < len(found["branch"]) or len(repos) < len(found["branch"]):
+            raise Refuse("a mergeBranch names its head or repository other than by a literal: "
+                         "write them out")
+        names = [node(r, "gh api repos/<o>/<r>/merges").get("nameWithOwner") for r in repos]
+        if not all(isinstance(n, str) for n in names):
+            raise Refuse("a mergeBranch's repositoryId isn't a repository gh can read")
+        actions += [Action("merge", "gh api graphql (mergeBranch)", call.cwd, repo=n,
+                           head=h.rpartition(":")[2], local=False)
+                    for n in dict.fromkeys(names) for h in dict.fromkeys(heads)]
+    kinds = [k for k in found if k != "branch"]
+    if not kinds:
+        return actions
+    ids = literal_args(PR_ID_ARG, ps, bindings, "pullRequestId", how)
+    if len(ids) < sum(len(found[k]) for k in kinds):
         raise Refuse(f"this GraphQL mutation names its PR other than by a pullRequestId this "
-                     f"gate can read: use `{how} <number>` instead")
+                     f"gate can read: use `{how}` instead")
     for p in ps:
         ids += NODE_ID.findall(p)
     for s in (str(val) for val in bindings.values()):
         ids += NODE_ID.findall(s)
-    actions = []  # each id under each mutation kind the call holds
-    for node in dict.fromkeys(ids):
-        data = gh_json(["api", "graphql", "-f", f"query={NODE_QUERY}", "-f", f"id={node}"],
-                       f"look up node {node}")
-        pr = (data.get("data") or {}).get("node") or {}
+    for node_id in dict.fromkeys(ids):  # each id under each mutation kind the call holds
+        pr = node(node_id, how)
         number = pr.get("number")
         repo = (pr.get("repository") or {}).get("nameWithOwner")
         if not isinstance(number, int) or not isinstance(repo, str):
-            raise Refuse(f"node {node} isn't a pull request gh can read: use `{how} "
-                         "<number>` instead")
-        for k in found:
-            actions.append(Action(k, f"gh api graphql (pr {k})", call.cwd,
-                                  selector=str(number), repo=repo, local=False))
+            raise Refuse(f"node {node_id} isn't a pull request gh can read: use `{how}` instead")
+        actions += [Action(k, f"gh api graphql (pr {k})", call.cwd, selector=str(number),
+                           repo=repo, local=False) for k in kinds]
     return actions
 
 
@@ -974,28 +1056,30 @@ def alias_table():
 
 def expand_alias(name, rest, call):
     """The gh calls alias name runs with rest, or None when it isn't one. A `!` alias is a
-    shell script, read with its $1.. and $@ filled in; any other is gh's own words, each $N
-    filled in and the rest of the arguments appended, as gh expands it."""
+    shell script that gh runs outside the sandbox with its login: with its $1.. and $@ filled in
+    it must be one plain gh call, judged as one, or name no gated call (gated_text); else it
+    refuses. Any other alias is gh's own words, each $N filled in and the rest of the arguments
+    appended, as gh expands it."""
     table = alias_table()
     if name not in table:
         return None
     text = table[name]
     if text is None:
         raise Refuse(f"gh alias {name} can't be read from `gh alias list`")
-    gp, bw = gh_publish(), bash_words()
+    gp = gh_publish()
     if text.startswith("!"):
         script = re.sub(r"\$@|\$\*", " ".join(shlex.quote(a) for a in rest), text[1:])
         script = re.sub(r"\$\{?([1-9])\}?",
                         lambda m: shlex.quote(rest[int(m.group(1)) - 1])
                         if int(m.group(1)) <= len(rest) else "", script)
-        calls = []
-        try:
-            gp.gh_calls(script, call.cwd, bw, calls)
-        except (ValueError, RecursionError) as e:
-            if VERBS.search(script):
-                raise Refuse(f"gh alias {name} can't be parsed ({type(e).__name__})") from None
-            return []
-        return calls
+        args = plain_call(script)
+        if args is not None:
+            return [gp.Call(args, call.cwd)]
+        if gated_text(script):
+            raise Deny(f"{TAG} gh alias {name} runs a shell script with gh's login, and the "
+                       "script names a PR ready, merge or create in a form the gate can't read. "
+                       "Run that gh call as one bare gh command, which the gate can judge.")
+        return []
     try:
         words = shlex.split(text)
     except ValueError:
@@ -1074,14 +1158,15 @@ def plain_check(a, rule, top, repo, head, pr, session, local):
                    f"{pr['headRefOid'][:12]}, so its STATUS.md isn't the one in the PR: push or "
                    "pull first, then rerun the same command.")
     # A tracked STATUS.md with uncommitted edits: handoff-check passes when the record names
-    # itself as a leftover, but the PR carries the committed one.
+    # itself as a leftover, but the PR carries the committed one. The file's own content is
+    # hashed against HEAD's blob, so assume-unchanged and skip-worktree can't hide an edit.
     tracked = git(["ls-files", "--error-unmatch", "--", "STATUS.md"], path).returncode == 0
     if tracked:
-        p = git(["-c", "core.fsmonitor=false", "diff", "--quiet", "HEAD", "--", "STATUS.md"],
-                path)
-        if p.returncode not in (0, 1):
-            raise Refuse(f"git diff of STATUS.md failed in {path}")
-        if p.returncode == 1:
+        blob = git(["rev-parse", "--verify", "-q", "HEAD:STATUS.md"], path)
+        here = git(["hash-object", "--no-filters", "--", "STATUS.md"], path)
+        if here.returncode != 0:
+            raise Refuse(f"git hash-object of STATUS.md failed in {path}")
+        if blob.returncode != 0 or blob.stdout.strip() != here.stdout.strip():
             raise Deny(f"{TAG} {rule}. {path}/STATUS.md has changes that aren't committed, so the "
                        "PR carries the old one: commit STATUS.md, then push, then rerun the same "
                        "command.")
@@ -1103,7 +1188,8 @@ def fork_check(a, rule, top, repo, head, pr):
             raise Deny(f"{TAG} {rule}. This fork PR's base {ref} isn't fetched, so its change "
                        f"to STATUS.md can't be read: run `git fetch {remote or '<remote>'}` "
                        "first, then rerun the same command.")
-        p = git(["diff", "--name-only", "--end-of-options", f"{ref}...refs/heads/{head}"], top)
+        p = git(["diff", "--no-ext-diff", "--no-textconv", "--name-only", "--end-of-options",
+                 f"{ref}...refs/heads/{head}"], top)
         if p.returncode != 0:
             raise Refuse(f"git diff {ref}...{head} failed in {top}")
         files = p.stdout.splitlines()
@@ -1127,7 +1213,7 @@ def check(a, session, local=False):
     if a.kind == "merge" and not homes:
         return
     pr = None
-    if a.kind == "create":
+    if a.kind == "create" or a.head:  # a branch merge names its head itself
         head = a.head or current_branch(a.cwd, a)
     elif local:
         head = a.selector or current_branch(a.cwd, a)
@@ -1136,8 +1222,10 @@ def check(a, session, local=False):
         head = pr["headRefName"]
     rows = []
     for home in homes:
-        board = local_lane_rows(home) if local else lane_rows(home.main)
-        rows += [r for r in board if head in (r.get("branch"), r.get("registered_branch"))]
+        key = ("board", home.main, local)  # read once per call, however many actions it holds
+        if key not in _CACHE:
+            _CACHE[key] = local_lane_rows(home) if local else lane_rows(home.main)
+        rows += [r for r in _CACHE[key] if head in (r.get("branch"), r.get("registered_branch"))]
     for row in rows:
         lane_check(a, rule, row)
     if not rows:
@@ -1171,6 +1259,9 @@ def judge(event):
     reset()
     _DEADLINE[0] = time.monotonic() + BUDGET
     try:
+        refusal = sandbox_refusal(event, command)
+        if refusal:
+            return "deny", refusal
         reasons = []
         for a in read_actions(event, command):
             try:
@@ -1183,7 +1274,7 @@ def judge(event):
     except Refuse as e:
         return "deny", f"{TAG} The handoff gate can't check this call, so it refuses it: {e}."
     except Exception as e:  # noqa: BLE001 (fail closed for the gated verbs)
-        if not VERBS.search(command):
+        if not VERBS.search(flat(command)):
             return None
         return "deny", (f"{TAG} The handoff gate failed ({type(e).__name__}: {e}), so it "
                         "refuses this call.")
@@ -1192,16 +1283,21 @@ def judge(event):
 
 
 def local_denies(event, budget=1.5):
-    """The deny reason judge would give that needs no network, or None: `gh pr ready|merge|
-    create` with no selector or a branch selector, judged by parse, the local lane records,
-    `git worktree list` and handoff-check. Aliases, gh api, handoff_why, the HEAD match and the
-    fork rule are left to judge. Any failure returns None: the hook fails closed on its own."""
+    """The deny reason judge would give that needs no network, or None. The same model: a
+    command that isn't one plain gh call is refused only sandbox-off (sandbox_refusal); a plain
+    `gh pr ready|merge|create` with no selector or a branch selector is judged by parse, the
+    local lane records, `git worktree list` and handoff-check. Aliases, gh api, handoff_why, the
+    HEAD match and the fork rule are left to judge. Any failure returns None: the hook fails
+    closed on its own."""
     command = command_of(event)
     if command is None:
         return None
     reset()
     _DEADLINE[0] = time.monotonic() + budget
     try:
+        refusal = sandbox_refusal(event, command)
+        if refusal:
+            return refusal
         for a in read_actions(event, command, local=True):
             if not a.local:
                 continue
