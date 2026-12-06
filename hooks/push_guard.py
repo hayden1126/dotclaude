@@ -12,13 +12,17 @@ ok in chat, and this guard checks each:
 2. A shared lane's own branch, from that lane: a shared lane is a registered lane whose record
    names the branch `lane/<its id>` (lane ids carry no machine name, so a lane keeps its branch
    when it moves between devices or people). `git push origin lane/<id>` passes while the lane
-   has lane/<id> checked out and carries no private-fix flag (`lane new --private-fix`, in the
-   state dir beside the config; `lane done` clears it); any other push from it asks.
+   has lane/<id> checked out; any other push from it asks.
 
 Both take only `<b>`, `<b>:<b>` or `<b>:refs/heads/<b>` as the one refspec, to `origin` named
 once, with no option, as the whole command in plain words (the one form that runs outside the
 sandbox), and never main, master, HEAD, a name in the protected-branches list, or the remote's
 default branch (excluded_guard's F4 sources, unreadable ones included).
+
+While any lane of the repo carries a private-fix flag (`lane new --private-fix`, in the state
+dir beside the config; `lane done` clears it), every push from the repo asks, from every
+checkout, whatever it sends (Hayden's pick, 2026-12-05: following the lane's work by branch
+name, then by commit, kept missing places it lives, four review rounds running).
 
 Config the real push reads (system, global and the repo's) can send that plain push elsewhere
 or add refs to it, so these ask: a remote.origin.push refmap, push.default upstream or tracking
@@ -46,12 +50,8 @@ record that exists but can't be read, included), gets "ask": the
 standing OK becomes a permission prompt, never a silent run. A passing push gets no output, so
 settings' `Bash(git push origin *)` allow runs it and its asks (`*main*`, `*HEAD*`, `*+*`, a
 leading flag) still win. A repo not opted in, a lane not on its lane/<id> branch, or a cwd
-outside a repo gets no output: CLAUDE.md's prose rule stands there. The one exception is a
-lane with the private-fix flag: each of its pushes asks, shared lane or not, and while any lane
-is flagged, a push from any checkout asks when what it sends holds commits of a flagged lane's
-branch that origin lacks (resolved by commit, so HEAD, heads/<b> or a renamed branch count;
-Hayden's pick, 2026-12-05), or when its branch can't be read or resolved. Known limit: a
-rebased or cherry-picked copy has new commit ids and passes.
+outside a repo gets no output: CLAUDE.md's prose rule stands there, except while a lane is
+flagged (above).
 
 Reuse by path, never by sys.path: excluded_guard's zsh lexer, git option table and branch
 checks, and gh_publish_check's denylist reader and matcher. Every git call runs a system git
@@ -63,8 +63,7 @@ command whose text has the word git followed later by the word push asks.
 
 Accepted limits (accidents, not an adversary, are the target): the range's lower bound is
 origin's remote-tracking refs, which sandboxed git can write, so a planted refs/remotes/origin/x
-could hide commits from the scan and from the private-fix check (which also trusts lane records
-under the git dir, equally writable); config from the Bash command's own env (GIT_CONFIG_PARAMETERS,
+could hide commits from the scan; config from the Bash command's own env (GIT_CONFIG_PARAMETERS,
 GIT_CONFIG_COUNT) never reaches the hook; a sandbox-off call that runs a script file holding
 a push isn't seen; the sandbox-off rule assumes the sandbox is on (it is on both machines),
 since with it off every call holds the login; a UTF-16 file is matched for ASCII entries only; the state dir is <passwd home>/.local/state/dotclaude, so a lane CLI
@@ -286,8 +285,7 @@ def place(cwd):
         if os.path.dirname(d) == d:
             return Place("other", top, common, config=config, shared=False)
         d = os.path.dirname(d)
-    # a lane not on lane/<its id>, or a checkout nested in one, gets no standing OK; its
-    # private-fix flag still asks
+    # a lane not on lane/<its id>, or a checkout nested in one, gets no standing OK
     if d != top or recorded != LANE_BRANCH + lane_id:
         return Place("lane", top, common, lane_id, None, config, shared=False)
     ref = git(top, "symbolic-ref", "-q", "HEAD", ok=(0, 1)).decode("utf-8", "replace").strip()
@@ -315,123 +313,22 @@ def registered(common, lane_id, top):
     return branch if isinstance(branch, str) else None
 
 
-def flagged_lanes(common):
-    """[(lane id, recorded branch or None, recorded path or None)] for each lane with a
-    private-fix flag, listed from
-    the flag dir itself, so a flag whose record is gone still counts. Unsure when the flags or
-    a flagged lane's record can't be read."""
+def any_flag(common):
+    """A lane id with a private-fix flag in this repo, or None. While one exists every push from
+    the repo asks (Hayden's pick, 2026-12-05): following the lane's work by branch name, then
+    by commit, kept missing places it lives (a rename, a switch, `lane next`'s own git folder),
+    four review rounds running. Listed from the flag dir itself, so a flag whose lane record is
+    gone still counts. Unsure when the flags can't be listed."""
     path = private_fix_path(common, "x")
     if not path:
         raise Unsure("the lanes state dir is unknown, so private-fix flags can't be listed")
     try:
         names = sorted(os.listdir(os.path.dirname(path)))
     except FileNotFoundError:
-        return []
+        return None
     except OSError as e:
         raise Unsure(f"the private-fix flags can't be listed ({type(e).__name__})") from None
-    out = []
-    for name in names:
-        if not name.endswith(".json"):
-            continue
-        lane_id = name[:-len(".json")]
-        try:
-            text = read_small(os.path.join(common, "lanes", lane_id, "lane.json"))
-            rec = json.loads(text) if text is not None else None
-        except (OSError, ValueError) as e:
-            raise Unsure(f"lane {lane_id}'s record can't be read ({type(e).__name__})") from None
-        branch, path = (rec.get("branch"), rec.get("path")) if isinstance(rec, dict) \
-            else (None, None)
-        out.append((lane_id, branch if isinstance(branch, str) else None,
-                    path if isinstance(path, str) else None))
-    return out
-
-
-def flagged_in_push(pl, branch):
-    """(lane id, why) when the push may send a flagged lane's unpushed work, else None. The
-    flag follows commits, not names: every commit the push's source can name where it runs
-    (so HEAD, heads/<b>, a copy under another name, or a branch named like a pseudo-ref all
-    count) is checked against the work of each flagged lane, its recorded branch and its own
-    HEAD (a rename or a switch keeps the record's name), and the push asks when it would send a
-    commit of that work origin lacks. A refused parse (branch None), a source git can't
-    resolve, a flag whose record names no branch or folder, or an unreadable lane HEAD asks
-    too. Known limits: a rebased or cherry-picked copy has new commit ids and passes, and so
-    does work on a third branch the lane neither records nor has checked out. Only runs while
-    a flag exists."""
-    flagged = flagged_lanes(pl.common)
-    if not flagged:
-        return None
-    first = flagged[0][0]
-    if branch is None:
-        return first, "this push's branch can't be read"
-    # every commit the source can name: push matches a name against refs before rev-parse's
-    # pseudo-refs (a branch ORIG_HEAD is pushed, not the ORIG_HEAD file), so take each reading
-    names = [branch] if branch.startswith("refs/") else \
-        [branch] + [f"refs/{p}{branch}" for p in ("", "heads/", "tags/", "remotes/")]
-    srcs = {c for c in (commit_of(pl.top, n) for n in names) if c}
-    if not srcs:
-        return first, f"git can't say which commits {branch} names"
-    not_public = ["--not", f"--remotes={REMOTE}", "--"]
-    sent = set(git(pl.top, "rev-list", *sorted(srcs), *not_public).split())
-    for lane_id, lane_branch, lane_path in flagged:
-        if lane_branch is None or lane_path is None:
-            return lane_id, "its lane record names no branch or folder to tell its commits by"
-        # its recorded branch, and its own HEAD: a rename or a switch keeps the record's name
-        tips = {commit_of(pl.top, f"refs/heads/{lane_branch}")}
-        try:
-            tips.add(commit_of(lane_path, "HEAD"))
-        except GitFail as e:
-            return lane_id, f"its folder's HEAD can't be read ({e})"
-        tips.discard(None)
-        if tips and sent & set(git(pl.top, "rev-list", *sorted(tips), *not_public).split()):
-            return lane_id, f"{branch} sends commits of lane {lane_id}'s work that origin lacks"
-    return None
-
-
-def commit_of(cwd, name):
-    """The commit name resolves to in cwd, or None when it names nothing (rev-parse --verify
-    --quiet's exit 1, no output). GitFail on any other failure."""
-    try:
-        return git(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options",
-                   f"{name}^{{commit}}").decode().strip() or None
-    except GitFail as e:
-        if e.code == 1 and not e.stderr.strip():
-            return None
-        raise
-    first = flagged[0][0]
-    if branch is None:
-        return first, "this push's branch can't be read"
-    try:
-        src = git(pl.top, "rev-parse", "--verify", "--quiet", "--end-of-options",
-                  f"{branch}^{{commit}}").decode().strip()
-    except GitFail:
-        return first, f"git can't say which commits {branch} names"
-    not_public = ["--not", f"--remotes={REMOTE}", "--"]
-    sent = set(git(pl.top, "rev-list", src, *not_public).split())
-    for lane_id, lane_branch in flagged:
-        if lane_branch is None:
-            return lane_id, "its lane record names no branch to tell its commits by"
-        try:
-            tip = git(pl.top, "rev-parse", "--verify", "--quiet", "--end-of-options",
-                      f"refs/heads/{lane_branch}^{{commit}}").decode().strip()
-        except GitFail:
-            continue  # no such local branch: none of its unpushed work is here to send
-        if sent & set(git(pl.top, "rev-list", tip, *not_public).split()):
-            return lane_id, f"{branch} sends commits of {lane_branch} that origin lacks"
-    return None
-
-
-def private_flagged(common, lane_id):
-    """Whether the lane carries a private-fix flag; True when that can't be told."""
-    path = private_fix_path(common, lane_id)
-    if not path:
-        return True
-    try:
-        os.lstat(path)
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    return True
+    return next((n[:-len(".json")] for n in names if n.endswith(".json")), None)
 
 
 # --- the command ------------------------------------------------------------------------------
@@ -731,18 +628,16 @@ def classify(event):
         return "ask", f"{TAG} {STANDING} Why: {e}."
     if pl is None:
         return "none", ""
-    try:  # branch is None only with a refusal: a push whose branch can't be read
-        hit = flagged_in_push(pl, branch)
-    except (Unsure, GitFail) as e:
+    try:
+        flagged = any_flag(pl.common)
+    except Unsure as e:
         return "ask", f"{TAG} {STANDING} Why: {e}."
-    if hit:
-        return "ask", (f"{TAG} {STANDING} Why: lane {hit[0]} fixes a private finding (`lane new "
-                       f"--private-fix`), and {hit[1]}, so this push asks.")
+    if flagged:
+        return "ask", (f"{TAG} {STANDING} Why: lane {flagged} fixes a private finding (`lane new "
+                       "--private-fix`), so every push from this repo asks until `lane done` "
+                       "clears its flag.")
     if not pl.shared:
-        if pl.kind != "lane" or not private_flagged(pl.common, pl.lane_id):
-            return "none", ""
-        return "ask", (f"{TAG} {STANDING} Why: lane {pl.lane_id} fixes a private finding "
-                       "(`lane new --private-fix`), so each of its pushes asks.")
+        return "none", ""
     try:
         if refusal:
             raise refusal
@@ -760,9 +655,6 @@ def classify(event):
                 raise Ask(f"lane {pl.lane_id} has "
                           + (f"{pl.branch} checked out" if pl.branch else "no branch checked out")
                           + f", not {own}")
-            if private_flagged(pl.common, pl.lane_id):
-                raise Ask(f"lane {pl.lane_id} fixes a private finding (`lane new "
-                          "--private-fix`), so each of its pushes asks")
         else:
             check_lead(pl, branch, tip)
         url = check_config(pl, branch)

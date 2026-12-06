@@ -220,8 +220,8 @@ class LanePushes(Base):
         git("worktree", "add", "-q", "-b", "side", stray, "lane/fix", cwd=self.main)
         return stray
 
-    def test_a_flagged_lanes_commits_ask_from_anywhere_in_any_spelling(self):
-        # the flag follows the lane's unpushed commits, whatever name or checkout sends them
+    def test_every_push_asks_from_anywhere_while_a_flag_stands(self):
+        # while any lane is flagged, every push from the repo asks, whatever it sends
         stray = self.flagged_fix_with_work()
         git("branch", "copy", "lane/fix", cwd=self.main)
         cases = ((self.lanes["feat-x"], "git push origin lane/fix"),
@@ -235,6 +235,14 @@ class LanePushes(Base):
         self.flag_private_fix("fix")
         for cwd, c in cases:
             self.assertIn("private", self.assertKind("ask", c, cwd=cwd), (cwd, c))
+        for cwd, c in ((self.lanes["feat-x"], "git push origin feat/x"),
+                       (self.main, "git push origin chore/lead"),
+                       (self.lanes["feat"], "git push origin lane/feat")):
+            self.assertIn("private", self.assertKind("ask", c, cwd=cwd), (cwd, c))
+        # `lane done` removes the flag: the standing OKs and silence come back
+        os.remove(P.private_fix_path(self.common, "fix"))
+        self.assertKind("pass", "git push origin chore/lead", cwd=self.main)
+        self.assertKind("pass", "git push origin lane/feat", cwd=self.lanes["feat"])
         self.assertKind("none", "git push origin feat/x", cwd=self.lanes["feat-x"])
 
     def test_a_flagged_lanes_work_asks_after_a_rename_or_a_switch(self):
@@ -260,13 +268,13 @@ class LanePushes(Base):
         self.flag_private_fix("fix")
         self.assertIn("private", self.assertKind("ask", "git push origin ORIG_HEAD", cwd=stray))
 
-    def test_a_flagged_lanes_published_commits_pass(self):
-        # commits already on origin publish nothing new: pushing them under any name passes
+    def test_even_published_commits_ask_while_a_flag_stands(self):
+        # no commit lookups: a push that sends nothing new asks too
         stray = self.flagged_fix_with_work()
         git("push", "-q", "origin", "lane/fix", cwd=self.main)
         git("fetch", "-q", "origin", cwd=self.main)
         self.flag_private_fix("fix")
-        self.assertKind("none", "git push origin side", cwd=stray)
+        self.assertIn("private", self.assertKind("ask", "git push origin side", cwd=stray))
 
     def test_a_flag_without_a_readable_lane_asks_for_every_push(self):
         self.flag_private_fix("ghost")  # no record: its commits can't be told apart
