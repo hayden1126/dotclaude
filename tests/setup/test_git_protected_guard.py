@@ -404,6 +404,37 @@ class DirtyIndex(Base):
         self.refused("git stash", ".claude/skills/x")
 
 
+class Autostash(Base):
+    """An autostash stashes the dirty tree, then hard-resets it, before a rebase or merge writes
+    anything; a protected file changed in the worktree then stops it half-applied."""
+
+    def setUp(self):
+        super().setUp()
+        self.write(".claude/skills/x", "edited\n")
+
+    def test_a_rebase_counts_the_dirty_tree_with_or_without_autostash(self):
+        # Without autostash git refuses a dirty tree before writing anything ("cannot rebase:
+        # You have unstaged changes"), so counting it always refuses nothing that would apply.
+        # An up-to-date rebase stashes too: git creates the autostash before that check.
+        for command in ("git rebase --autostash plain", "git rebase plain",
+                        "git rebase --autostash main~1",
+                        "git -c rebase.autoStash=true rebase plain"):
+            with self.subTest(command=command):
+                self.refused(command, ".claude/skills/x")
+        self.git("config", "rebase.autoStash", "true")
+        self.refused("git rebase plain", ".claude/skills/x")
+
+    def test_a_merge_counts_the_dirty_tree_only_with_autostash(self):
+        self.allowed("git merge plain")
+        self.refused("git merge --autostash plain", ".claude/skills/x")
+        self.allowed("git merge --autostash --no-autostash plain")
+        self.git("config", "merge.autoStash", "true")
+        self.refused("git merge plain", ".claude/skills/x")
+        self.allowed("git merge --no-autostash plain")
+        # Already up to date: git returns before it stashes (measured with git 2.43).
+        self.allowed("git merge main~1")
+
+
 class Skip(Base):
     """A --skip first discards the step it stopped on (rebase with a hard reset, the others with
     a reset --merge), so every staged and unmerged path counts, not just the steps left."""

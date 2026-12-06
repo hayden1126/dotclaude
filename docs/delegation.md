@@ -626,10 +626,14 @@ from git's objects and index:
   where the index differs from HEAD, and `--hard` the protected files the worktree changed. A
   switch or checkout with `-f`, `--force` or `--discard-changes` is a hard reset to its target
   and adds the same, except a switch with no start point, which stays on HEAD's commit;
-- merge: each rev's changes since its merge base; rebase: HEAD to the new base plus every path
-  a replayed commit touches (an up-to-date rebase writes nothing); cherry-pick and revert: each
-  commit's own paths; am: the paths in each patch file. A lone `-` is the branch checked out
-  before, as git reads it;
+- merge: each rev's changes since its merge base, plus, with `--autostash` or the repo's
+  `merge.autoStash`, the staged paths and the protected files the worktree changed (git stashes
+  and hard-resets them first, unless the merge is up to date); rebase: HEAD to the new base plus
+  every path a replayed commit touches (an up-to-date rebase writes none), and always the staged
+  paths and the protected files the worktree changed (an autostash resets them first, even
+  before an up-to-date rebase, and without one git refuses a dirty tree); cherry-pick and
+  revert: each commit's own paths; am: the paths in each patch file. A lone `-` is the branch
+  checked out before, as git reads it;
 - stash apply/pop/branch, restore `--source`, checkout `<tree-ish> -- <paths>`; a stash push
   (`git stash`, `push`, `save`): the staged paths and the protected files the worktree changed;
 - `--continue` and `--skip` of rebase, am, cherry-pick and revert, from their state files; a
@@ -673,6 +677,9 @@ Not covered:
   `<tree-ish> -- <paths>` and restore can rewrite one unseen;
 - an untracked file: a `stash -u` or `-a` that deletes a protected one, or a checkout that writes
   over one, isn't refused;
+- a `merge.autoStash` set in global or system config, by `git -c` or by a `GIT_CONFIG_*`
+  variable: the guard's git turns those off and reads the repo's config only. A rebase doesn't
+  depend on its `rebase.autoStash`, since its dirty paths always count;
 - other tree writers (apply, read-tree `-u`, checkout-index).
 
 ### Where enforcement stops (known gaps)

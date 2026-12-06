@@ -23,11 +23,15 @@ Which paths each form writes, worked out ahead from git's objects (Repo):
     checkout, any other name is a pathspec restored from the index, which writes no protected
     path git didn't already have there.
   - merge <rev>...: what each rev changed since its merge base with HEAD (its whole tree when
-    there is none); no rev is @{upstream}.
+    there is none); no rev is @{upstream}. With --autostash or the repo's merge.autoStash (the
+    last of --autostash and --no-autostash wins), also what a hard reset writes back, unless
+    every rev is already merged: git stashes and resets the tree first.
   - rebase [--onto X] [<upstream> [<branch>]], --root, --keep-base: HEAD to the new base, the
     branch's own tip, and every path a replayed commit (upstream..branch, merges dropped)
     touches. An up-to-date rebase (git's fast-forward check: plain options, upstream an
-    ancestor of HEAD, onto that upstream) writes nothing.
+    ancestor of HEAD, onto that upstream) writes nothing more. Every rebase also counts what a
+    hard reset writes back: an autostash stashes and resets the tree first, even before an
+    up-to-date rebase, and without one git refuses a dirty tree before writing anything.
   - cherry-pick/revert <revs>: each commit's own paths against its mainline parent (-m, else
     the first), ranges walked as git walks them (rev-list --no-walk).
   - am <files>: the paths in each patch's `diff --git`, ---/+++, rename and copy lines (-p and
@@ -101,7 +105,10 @@ rebase -i todo edits; a worktree change that isn't staged is seen only by what r
 worktree (a stash push, a reset --hard, a forced switch or checkout, a rebase --skip or
 --abort), so checkout <tree> -- <paths> and restore can rewrite one unseen; an untracked file
 is never seen, so a stash -u or -a that deletes a protected one, or a checkout that writes over
-one, isn't refused; other tree writers (apply, read-tree -u, checkout-index) aren't judged.
+one, isn't refused; a merge.autoStash set in global or system config, by `git -c` or by a
+GIT_CONFIG_* variable isn't seen, since the guard's git reads the repo's config only (a rebase
+doesn't depend on it: its dirty paths always count); other tree writers (apply, read-tree -u,
+checkout-index) aren't judged.
 
 Denies are logged to $XDG_STATE_HOME/dotclaude/git-protected-guard.log. judge(event) returns the
 reason or None, for in-process callers. tests/setup/test_git_protected_guard.py holds the cases.
@@ -480,10 +487,11 @@ class Repo:
                 out.add(rel)
         return out
 
-    def config_bool(self, key):
-        """A boolean core setting as the repo's config sets it (true when unset, as git's
+    def config_bool(self, key, default=True):
+        """A boolean setting as the repo's config sets it, or default when unset (true, as git's
         core.fileMode and core.symlinks default)."""
-        return self.run("config", "--bool", "--get", key, ok=(0, 1)) != "false"
+        found = self.run("config", "--bool", "--get", key, ok=(0, 1))
+        return found == "true" if found else default
 
     def blob(self, path, algo, index_mode, filemode, symlinks):
         """(git mode, blob id) of a worktree file as git compares it with an index entry of
@@ -662,12 +670,19 @@ def merge_paths(repo, opts, pos, paths):
     if has(opts, "quit", "continue"):
         return set()
     h = head(repo)
-    out = set()
+    out, up_to_date = set(), True
     for name in pos or ["@{upstream}"]:
         theirs = repo.need(previous(name))
         bases = repo.merge_bases(h, theirs)
+        up_to_date = up_to_date and bases == [theirs]
         out |= set().union(*(repo.between(b, theirs) for b in bases)) if bases else \
             repo.tree(theirs)
+    # An autostash stashes the dirty tree and hard-resets it, unless git finds the merge up to
+    # date first. The last of --autostash and --no-autostash wins over merge.autoStash.
+    stash = [n for n, _ in opts if n in ("autostash", "no-autostash")]
+    if not up_to_date and (stash[-1] == "autostash" if stash else
+                           repo.config_bool("merge.autoStash", False)):
+        out |= dirty(repo)
     return out
 
 
@@ -710,6 +725,10 @@ def rebase_paths(repo, opts, pos, paths):
             return out | todo_paths(repo, todo, "the rebase's todo list")
         return out | am_rest_paths(repo, opts)
     h = head(repo)
+    # Without an autostash git refuses a dirty tree before it writes; with one (an option, or a
+    # rebase.autoStash this guard's git may not see) it stashes and hard-resets the tree first,
+    # even for a rebase it then finds up to date. So the dirty tree always counts.
+    stash = dirty(repo)
     root = has(opts, "root")
     rest = pos if root else pos[1:]  # --root takes no upstream: its one positional is the branch
     branch = rest[0] if rest else None
@@ -719,7 +738,7 @@ def rebase_paths(repo, opts, pos, paths):
     if root:
         onto = repo.need(onto_name) if onto_name else None
         out |= repo.tree(h) if onto is None else repo.between(h, onto)
-        return out | repo.commit_paths(repo.commits([tip], merges=False))
+        return stash | out | repo.commit_paths(repo.commits([tip], merges=False))
     upstream = repo.need(previous(pos[0]) if pos else "@{upstream}")
     onto = repo.need(onto_name) if onto_name else upstream
     if has(opts, "keep-base"):
@@ -732,8 +751,8 @@ def rebase_paths(repo, opts, pos, paths):
     replayed = repo.commits([tip, f"^{upstream}"], merges=False)
     if plain and onto == upstream and repo.ancestor(upstream, h) and \
             len(replayed) == len(repo.commits([tip, f"^{upstream}"])):
-        return set()  # up to date (linear on its upstream): git rewrites nothing
-    return out | repo.between(h, onto) | repo.commit_paths(replayed)
+        return stash  # up to date (linear on its upstream): git rewrites nothing else
+    return stash | out | repo.between(h, onto) | repo.commit_paths(replayed)
 
 
 def pick_paths(repo, opts, pos, paths):
