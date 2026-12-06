@@ -63,7 +63,8 @@ command whose text has the word git followed later by the word push asks.
 
 Accepted limits (accidents, not an adversary, are the target): the range's lower bound is
 origin's remote-tracking refs, which sandboxed git can write, so a planted refs/remotes/origin/x
-could hide commits from the scan; config from the Bash command's own env (GIT_CONFIG_PARAMETERS,
+could hide commits from the scan and from the private-fix check (which also trusts lane records
+under the git dir, equally writable); config from the Bash command's own env (GIT_CONFIG_PARAMETERS,
 GIT_CONFIG_COUNT) never reaches the hook; a sandbox-off call that runs a script file holding
 a push isn't seen; the sandbox-off rule assumes the sandbox is on (it is on both machines),
 since with it off every call holds the login; a UTF-16 file is matched for ASCII entries only; the state dir is <passwd home>/.local/state/dotclaude, so a lane CLI
@@ -315,7 +316,8 @@ def registered(common, lane_id, top):
 
 
 def flagged_lanes(common):
-    """[(lane id, recorded branch or None)] for each lane with a private-fix flag, listed from
+    """[(lane id, recorded branch or None, recorded path or None)] for each lane with a
+    private-fix flag, listed from
     the flag dir itself, so a flag whose record is gone still counts. Unsure when the flags or
     a flagged lane's record can't be read."""
     path = private_fix_path(common, "x")
@@ -337,21 +339,64 @@ def flagged_lanes(common):
             rec = json.loads(text) if text is not None else None
         except (OSError, ValueError) as e:
             raise Unsure(f"lane {lane_id}'s record can't be read ({type(e).__name__})") from None
-        branch = rec.get("branch") if isinstance(rec, dict) else None
-        out.append((lane_id, branch if isinstance(branch, str) else None))
+        branch, path = (rec.get("branch"), rec.get("path")) if isinstance(rec, dict) \
+            else (None, None)
+        out.append((lane_id, branch if isinstance(branch, str) else None,
+                    path if isinstance(path, str) else None))
     return out
 
 
 def flagged_in_push(pl, branch):
     """(lane id, why) when the push may send a flagged lane's unpushed work, else None. The
-    flag follows commits, not names: the push's source is resolved where it runs (so HEAD,
-    heads/<b>, @ or a renamed branch all count), and it asks when that range holds any commit
-    of a flagged lane's branch that origin lacks. A refused parse (branch None), a source git
-    can't resolve, or a flag with no recorded branch asks too. Known limit: a rebased or
-    cherry-picked copy has new commit ids and passes. Only runs while a flag exists."""
+    flag follows commits, not names: every commit the push's source can name where it runs
+    (so HEAD, heads/<b>, a copy under another name, or a branch named like a pseudo-ref all
+    count) is checked against the work of each flagged lane, its recorded branch and its own
+    HEAD (a rename or a switch keeps the record's name), and the push asks when it would send a
+    commit of that work origin lacks. A refused parse (branch None), a source git can't
+    resolve, a flag whose record names no branch or folder, or an unreadable lane HEAD asks
+    too. Known limits: a rebased or cherry-picked copy has new commit ids and passes, and so
+    does work on a third branch the lane neither records nor has checked out. Only runs while
+    a flag exists."""
     flagged = flagged_lanes(pl.common)
     if not flagged:
         return None
+    first = flagged[0][0]
+    if branch is None:
+        return first, "this push's branch can't be read"
+    # every commit the source can name: push matches a name against refs before rev-parse's
+    # pseudo-refs (a branch ORIG_HEAD is pushed, not the ORIG_HEAD file), so take each reading
+    names = [branch] if branch.startswith("refs/") else \
+        [branch] + [f"refs/{p}{branch}" for p in ("", "heads/", "tags/", "remotes/")]
+    srcs = {c for c in (commit_of(pl.top, n) for n in names) if c}
+    if not srcs:
+        return first, f"git can't say which commits {branch} names"
+    not_public = ["--not", f"--remotes={REMOTE}", "--"]
+    sent = set(git(pl.top, "rev-list", *sorted(srcs), *not_public).split())
+    for lane_id, lane_branch, lane_path in flagged:
+        if lane_branch is None or lane_path is None:
+            return lane_id, "its lane record names no branch or folder to tell its commits by"
+        # its recorded branch, and its own HEAD: a rename or a switch keeps the record's name
+        tips = {commit_of(pl.top, f"refs/heads/{lane_branch}")}
+        try:
+            tips.add(commit_of(lane_path, "HEAD"))
+        except GitFail as e:
+            return lane_id, f"its folder's HEAD can't be read ({e})"
+        tips.discard(None)
+        if tips and sent & set(git(pl.top, "rev-list", *sorted(tips), *not_public).split()):
+            return lane_id, f"{branch} sends commits of lane {lane_id}'s work that origin lacks"
+    return None
+
+
+def commit_of(cwd, name):
+    """The commit name resolves to in cwd, or None when it names nothing (rev-parse --verify
+    --quiet's exit 1, no output). GitFail on any other failure."""
+    try:
+        return git(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options",
+                   f"{name}^{{commit}}").decode().strip() or None
+    except GitFail as e:
+        if e.code == 1 and not e.stderr.strip():
+            return None
+        raise
     first = flagged[0][0]
     if branch is None:
         return first, "this push's branch can't be read"

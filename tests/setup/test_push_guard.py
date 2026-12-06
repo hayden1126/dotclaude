@@ -237,6 +237,29 @@ class LanePushes(Base):
             self.assertIn("private", self.assertKind("ask", c, cwd=cwd), (cwd, c))
         self.assertKind("none", "git push origin feat/x", cwd=self.lanes["feat-x"])
 
+    def test_a_flagged_lanes_work_asks_after_a_rename_or_a_switch(self):
+        # the record still names lane/fix: the lane's own HEAD finds its work too
+        self.flagged_fix_with_work()
+        lane = self.lanes["fix"]
+        self.flag_private_fix("fix")
+        git("branch", "-m", "lane/fix", "wip", cwd=lane)
+        self.assertIn("private", self.assertKind("ask", "git push origin wip",
+                                                 cwd=self.lanes["feat-x"]))
+        git("switch", "-q", "-c", "other", cwd=lane)
+        self.write("more.md", "more\n", cwd=lane)
+        self.commit("more", cwd=lane)
+        git("branch", "-D", "-q", "wip", cwd=lane)
+        self.assertIn("private", self.assertKind("ask", "git push origin other",
+                                                 cwd=self.lanes["feat-x"]))
+
+    def test_a_branch_named_like_a_pseudo_ref_is_judged_by_what_push_sends(self):
+        # push sends refs/heads/ORIG_HEAD; rev-parse alone reads the ORIG_HEAD pseudo-ref
+        stray = self.flagged_fix_with_work()
+        git("branch", "ORIG_HEAD", "lane/fix", cwd=stray)
+        git("update-ref", "--no-deref", "ORIG_HEAD", "main", cwd=stray)
+        self.flag_private_fix("fix")
+        self.assertIn("private", self.assertKind("ask", "git push origin ORIG_HEAD", cwd=stray))
+
     def test_a_flagged_lanes_published_commits_pass(self):
         # commits already on origin publish nothing new: pushing them under any name passes
         stray = self.flagged_fix_with_work()
