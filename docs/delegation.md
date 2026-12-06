@@ -79,7 +79,7 @@ Each layer covers what the others can't.
 | Spawn guard | `hooks/agent-spawn-guard.sh`, `skills/delegation/scripts/agent-spawn-guard` | Enforces: denies a `writer` spawn without `isolation` on the call, and a named spawn without the `team-` prefix. Fails closed |
 | Sandbox | `settings.json` `sandbox` | Enforces (OS): the write roots, `denyRead` (the credential barrier, plus tool tokens and shell history), `denyWrite` (the enforcement sources, and the repo files that run outside the sandbox: `statusline/`, `notify-toast.ps1`, `chrome-debug.ps1`, `chrome-bg.ps1` (`bin/chrome-bg` runs it on every start), `codex/`, `tmux/`, `bin/`, `setup-tmux.sh`, `tests/` (the canary runs it), and `setup.sh` with the scripts and lists it installs from; installed from a lane, that checkout's copies too), and the network allowlist. The home PATH and install dirs an excluded command resolves through are Edit deny rules in `permissions.deny` instead, which Claude Code also merges into the sandbox and which bind the Edit and Write tools too (see "The excluded-command guard"). A sandboxed `git switch` or `merge` that touches a `denyWrite` file fails; `git pull` already runs outside. `failIfUnavailable`, and `autoAllowBashIfSandboxed: false`, so Hayden's prompts stay as they were |
 | Excluded-command guard | `hooks/excluded-guard.sh`, `hooks/excluded_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: an excluded command runs only when its cwd resolves to the project's own repository, the other git config it reads and every PATH dir and file its head resolves through are write-protected, and `claude` or `codex` runs from the project root, and a git push forces only in the one pinned lease form ("Force pushes" below). See "The excluded-command guard" below. Fails closed for excluded heads |
-| Protected-path git guard | `hooks/git-protected-guard.sh`, `hooks/git_protected_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: a sandboxed switch, checkout, reset, merge, rebase, cherry-pick, revert, am, stash apply/pop or restore that would rewrite a path the sandbox keeps read-only is refused before it half-applies, and a sandboxed pull is refused for a bare `git pull`. See "The protected-path git guard" below. Fails closed for those subcommands |
+| Protected-path git guard | `hooks/git-protected-guard.sh`, `hooks/git_protected_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: a sandboxed switch, checkout, reset, merge, rebase, cherry-pick, revert, am, stash, restore or bisect that would rewrite a path the sandbox keeps read-only is refused before it half-applies, and a sandboxed pull is refused for a bare `git pull`. See "The protected-path git guard" below. Fails closed for those subcommands |
 | Excluded-command check | `hooks/excluded-check.sh` (`excluded_guard.py --session`), a SessionStart entry in `settings.json` (timeout 5) | Observes: what the guard would refuse from the session's project and PATH, shown once per change in its findings. Fails open |
 | Subagent policy | `hooks/subagent-policy.sh`, `skills/delegation/scripts/subagent-policy`, `skills/delegation/policy.toml` | Enforces: see "Subagent policy" below. Fails closed for the tools it polices |
 | Report check | `hooks/report-check.sh`, `skills/delegation/scripts/report-check` | Enforces acceptance: a schema-invalid report from one of our roles, or any subagent's report while one of its own background commands runs, is sent back twice at most between them; a handback (auto mode) let through while a command runs carries a note naming it. Fails open |
@@ -613,19 +613,29 @@ leaves the protected files at their old blobs, so the next commit reverts them s
 says to rerun it with the sandbox off after the user's OK. It runs on every thread, subagents
 included.
 
-It judges a Bash call only when it runs sandboxed: not with `dangerouslyDisableSandbox: true`,
-and not on a line that is one plain call (no operator, redirect, substitution or quote) matching
-an `excludedCommands` pattern whole, which is all Claude Code 2.1.333 runs outside. For each
-git call (found by `bash_words.calls()`, through `cd`, `-C`, `--git-dir` and substitutions) it
-works out the paths the call would write from git's objects alone:
+It judges a Bash call only when it runs sandboxed. A call with `dangerouslyDisableSandbox: true`
+passes, unless a settings scope sets `sandbox.allowUnsandboxedCommands` to false (Claude Code
+then ignores the flag) or a settings file can't be read; such a call is judged, and its refusal
+says to run the command in the user's own terminal. A line that is one plain call (no operator,
+redirect, substitution or quote) matching an `excludedCommands` pattern whole passes too, which
+is all Claude Code 2.1.333 runs outside. For each git call (found by `bash_words.calls()`,
+through `cd`, `-C`, `--git-dir` and substitutions) it works out the paths the call would write
+from git's objects and index:
 - switch, checkout `<rev>`, a new branch with a start point, reset `--hard`/`--merge`/`--keep`:
-  HEAD to the target. A new branch with no start point writes nothing;
+  HEAD to the target. A new branch with no start point writes nothing. A reset adds every path
+  where the index differs from HEAD, and `--hard` the protected files the worktree changed;
 - merge: each rev's changes since its merge base; rebase: HEAD to the new base plus every path
   a replayed commit touches (an up-to-date rebase writes nothing); cherry-pick and revert: each
-  commit's own paths; am: the paths in each patch file;
-- stash apply/pop/branch, restore `--source`, checkout `<tree-ish> -- <paths>`;
-- `--continue`, `--skip` and `--abort` of rebase, am, cherry-pick and revert, from their state
-  files;
+  commit's own paths; am: the paths in each patch file. A lone `-` is the branch checked out
+  before, as git reads it;
+- stash apply/pop/branch, restore `--source`, checkout `<tree-ish> -- <paths>`; a stash push
+  (`git stash`, `push`, `save`): the staged paths and the protected files the worktree changed;
+- `--continue` and `--skip` of rebase, am, cherry-pick and revert, from their state files;
+  `--abort` of those and of merge: HEAD to where the operation started, plus every staged path
+  (an abort is a `reset --merge`, so a conflicted merge's staged protected paths count);
+- bisect start (with both ends), good, bad, skip and the custom terms: any commit git could
+  check out next, worked out from `refs/bisect/`; reset: back to where the bisect started. A
+  `--no-checkout` bisect writes nothing; `bisect run` and `replay` are refused;
 - pull: always refused while sandboxed, pointing to a bare `git pull`.
 
 A path is protected when it sits under a `denyWrite` entry (no glob), an `Edit(...)` deny dir
@@ -641,9 +651,17 @@ It fails closed: a target that won't resolve, a git error, an expansion in a git
 or a check past its 3-second budget refuses the call. Its git is hardened as the hook runs
 outside the sandbox in a repo whose config a sandboxed session may have written: a system git,
 no `GIT_*` variables, no global or system config, no transport, `core.fsmonitor` off, and only
-object and index reads, so no filter, driver or hook runs. Not covered: a git call run through
-`xargs`, `eval`, an alias or a script; a second call in the same line, judged on the repo as it
-is before the line; other tree writers (apply, read-tree `-u`, checkout-index, bisect).
+object and index reads, so no filter, driver or hook runs. A worktree file is hashed by the
+guard itself, unfiltered (a file a clean filter or eol conversion would normalise counts as
+changed). Not covered:
+- a git call run through `xargs`, `eval`, an alias, a function or a script;
+- a second call in the same line, judged on the repo as it is before the line;
+- `rebase -i` todo edits;
+- a worktree change that isn't staged, except in a stash push and a `reset --hard`: checkout
+  `<tree-ish> -- <paths>` and restore can rewrite one unseen;
+- an untracked file: a `stash -u` or `-a` that deletes a protected one, or a checkout that writes
+  over one, isn't refused;
+- other tree writers (apply, read-tree `-u`, checkout-index).
 
 ### Where enforcement stops (known gaps)
 
