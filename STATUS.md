@@ -257,6 +257,16 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - Once pushed, a lane merges `origin/main` into its branch, since force pushes are denied.
 
   Backlog:
+  - **Try T3 Code as a session UI (backlog, Hayden 2026-12-05).** T3 Code (pingdotgg/t3code, MIT,
+    v0.1.14 on 2026-12-05, pre-1.0) drives the installed `claude` through the Claude Agent SDK
+    with the subscription login; desktop, web and phone apps, per-thread worktrees, a diff view,
+    push notices on "needs approval". Read from its source, not run: new threads default to
+    Full access (`bypassPermissions`), so `ask` rules stop prompting; settings, hooks and skills
+    should load by the SDK's default; whether deny rules, PreToolUse hooks and the sandbox hold
+    under it is unverified; its SECURITY.md says it is not a sandbox and a paired device is a
+    shell as the user; telemetry on by default (`DO_NOT_TRACK=1`). It doesn't see lanes or the
+    tmux bar. If picked up: a disposable repo, Supervised mode, LAN, T3 Connect and activity
+    publishing off, then probe a deny rule, a PreToolUse hook and the sandbox before any real use.
   - **Guards for general skills that sessions skip, and a kept-open lane idling after its merge:**
     fixed in #181 (2026-11-17; the kept-open pass gets its first live run at the next Keep open merge). Evidence for the guards, capella-studio session af16c38c's audit:
     `long-runs` triggered in 12 sessions and loaded in 5, `coding-practices` 9 and 2, while
