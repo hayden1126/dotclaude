@@ -91,7 +91,6 @@
       "Bash(git -C * push)",
       "Bash(git -C * push *)",
       "Bash(gh pr merge*)",
-      "Bash(gh api *merge*)",
       "Bash(git *--output*)",
       "Bash(tmux)",
       "Bash(tmux -*)",

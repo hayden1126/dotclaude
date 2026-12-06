@@ -257,6 +257,16 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - Once pushed, a lane merges `origin/main` into its branch, since force pushes are denied.
 
   Backlog:
+  - **Try T3 Code as a session UI (backlog, Hayden 2026-12-05).** T3 Code (pingdotgg/t3code, MIT,
+    v0.1.14 on 2026-12-05, pre-1.0) drives the installed `claude` through the Claude Agent SDK
+    with the subscription login; desktop, web and phone apps, per-thread worktrees, a diff view,
+    push notices on "needs approval". Read from its source, not run: new threads default to
+    Full access (`bypassPermissions`), so `ask` rules stop prompting; settings, hooks and skills
+    should load by the SDK's default; whether deny rules, PreToolUse hooks and the sandbox hold
+    under it is unverified; its SECURITY.md says it is not a sandbox and a paired device is a
+    shell as the user; telemetry on by default (`DO_NOT_TRACK=1`). It doesn't see lanes or the
+    tmux bar. If picked up: a disposable repo, Supervised mode, LAN, T3 Connect and activity
+    publishing off, then probe a deny rule, a PreToolUse hook and the sandbox before any real use.
   - **Guards for general skills that sessions skip, and a kept-open lane idling after its merge:**
     fixed in #181 (2026-11-17; the kept-open pass gets its first live run at the next Keep open merge). Evidence for the guards, capella-studio session af16c38c's audit:
     `long-runs` triggered in 12 sessions and loaded in 5, `coding-practices` 9 and 2, while
@@ -296,6 +306,30 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
+  - **`lane trial` can't tell a lane's own new failure from main's** (seen 2026-12-06, handoff-gate's
+    trial 2): its baseline is the lane's HEAD plus main, so a failure the lane itself added
+    (`test_clock_use` on its new test) reads "also fails on the baseline, so none is the
+    merge's", the same words as the accept-program gap that fails on main too. The lane caught
+    it by reading; a careless one would quote it as harmless. Fix idea: for each baseline
+    failure, say whether it also fails on origin/main alone (one more run of only the failing
+    ids). Same trial: `test_chrome_bg.Live.test_holder_ends_after_three_failed_page_reads` errored
+    once on the baseline (FileNotFoundError, a record read racing its delete); a flake to watch.
+  - **A sandboxed git rebase, merge or switch over protected paths** (reported 2026-12-05 from
+    the Mac by another repo's lane, session dad93d91; not checked here): when the target
+    changes `.claude/skills`, `.claude/hooks` or `.claude/settings.json`, a sandboxed rebase
+    fails with "could not detach HEAD" after writing the target's other files over the lane's
+    commits (79 modified, 3 deleted, 11 new; recovery took two of Hayden's OKs), and a switch
+    succeeds leaving the protected files stale. Fix: a PreToolUse check that refuses such a
+    sandboxed git call before it starts, naming the files. Lane `git-protected` opened
+    2026-12-05 once mocks-sidebar parked (draft #209); order after handoff-gate.
+    The lead grew its scope (2026-12-05): private finding XG1 (sandbox-audit FINDINGS), one
+    shared list of git's main-level options in hooks/bash_words.py for every guard; and the
+    hook shims' event read (`$(</dev/stdin)` fails on a socket stdin and denies, fail-closed,
+    masked by settings' `printf | timeout` pipe) in excluded-guard.sh and gh-publish-check.sh.
+    Parked 2026-12-05 with draft #210 at cc61d24 (trial accepted: setup 2913 OK, only the
+    accept-program baseline failure; conflicts with gh-merge-ask on README and handoff-gate on
+    settings.json and test_settings.py, both earlier in order, resolved keeping both sides at
+    its turn).
   - **`lane next adopt` switches the lane inside the sandbox** (reported 2026-12-04 ~06:41Z by
     another repo's lane relguard, session a018b668; not reproduced here). `next` runs sandboxed by
     design, so adopt's switch to the .lane-next branch could not rewrite the files the sandbox
@@ -446,15 +480,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     dotclaude's included. Hayden's decisions (2026-12-01, relayed by the Mac session; goal: more
     compute and RAM, less lock contention, not both machines always on, a lane's work sometimes
     moves between them):
-    1. No lane record leaves its machine (the repo is public; `.lane/` is ignored). Lanes are named
-       `mac-*` / `pc-*` and push their branch at start and at checkpoints. `lane ls` and overlap
+    1. No lane record leaves its machine (the repo is public; `.lane/` is ignored). Lanes were to be
+       named `mac-*` / `pc-*` (replaced 2026-12-05: branches `lane/<id>`, ids free, and per-device
+       ledgers in a private repo via `lane sync`) and push their branch at start and at checkpoints. `lane ls` and overlap
        read the other machine's pushed lane branches and PRs; `lane trial` can opt in to merge them.
     2. The PC leads when both are on, by choice, not detection: a pushed "lead machine" line in the
        lead branch's STATUS (default pc); `lane lead` pulls the lead branch, takes the role, pushes.
     3. Standing OK to push the lead branch only, guarded: refused if its commits touch anything but
        STATUS.md and the lead's docs.
-    4. Standing OK to push a lane's own `mac-*`/`pc-*` branch only, guarded (never main or another
-       branch). 3 and 4 need CLAUDE.md's push rule amended and the guards built; until they merge,
+    4. Standing OK to push a lane's own branch only, guarded (never main or another branch); keyed
+       on `mac-*`/`pc-*` names at first, on branch `lane/<its id>` since Hayden's 2026-12-05 re-approval
+       (two-machine 70213f1). 3 and 4 need CLAUDE.md's push rule amended and the guards built; until they merge,
        pushes still ask. Other repos (Hayden, 2026-12-01, in the lead's dialog): the mechanism is
        `lane`'s, so every repo gets it; 3 and 4 are a per-repo opt-in, and dotclaude and two other
        repos' lanes opt in. In a public repo (Hayden's pick B, 2026-12-02, relayed by the Mac
@@ -996,6 +1032,34 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-05: #208 (mac-tests PR 1) merged as 2553a1e**, chain done: DA15 pre-check clean,
+    `lane sync-main 208`, reinstalled from main (install hold released, settings diff only
+    dropped the lane's paths), CLAUDE.md link checked, PC lane mac-tests closed. Mac told to
+    pull, `./setup.sh` and `./setup-tmux.sh`, then Hayden drops the interim `--attach` deny;
+    PR 2 (tests/lanes) waits the lead's call, after the PC lanes. two-machine told to merge
+    main now (test_install_state.py); bash-overwrite and practices merge it at their turns.
+    Lane gh-merge-ask opened (main:17), next in order: the merge ask moves from
+    `Bash(gh api *merge*)` into the gh hook. Order now: gh-merge-ask, bash-overwrite #206,
+    two-machine #204, practices #205, next-adopt #207, mocks-sidebar, demo-av; mac-tests
+    PR 2 after the PC lanes.
+    Lane handoff-gate opened (main:18, 2026-12-05, Hayden's pick): ready and merge refuse
+    on a failing handoff in lane repos; ready and non-draft create refuse in every other repo,
+    one with no status file too (Hayden: every repo should have one, it is a norm); a
+    per-repo setting may name the file; forks to others' repos are its own fork. Order: after
+    mocks-sidebar, before demo-av. Parked 2026-12-06 with draft #212 at 0ae6900 (trial 2
+    accepted: lanes 1330 OK, delegation only accept-program; its own clock-marker failure fixed
+    after the trial, to be named in its ready report).
+    two-machine's brief grew (Hayden's PR 3 picks, 2026-12-05): 3-4 devices on one Tailscale
+    network, lanes handed between devices and people; per-device ledgers and each project's
+    lead-device line in one private repo of Hayden's (not public origin), read and written by a
+    new bare `lane sync`; branches `lane/<id>`; fixed session names
+    `dotclaude/lead` and `dotclaude/<lane id>` messaged by name (after a Mac-to-PC spike);
+    settings.json sets `crossSessionInbound` accept. PR 2's no-prompt push keys on branch
+    `lane/<id>` (CLAUDE.md sentence re-approved), and while any lane carries a private-fix flag
+    every push from that repo asks until `lane done`. PR 2 head 2c09d6d, review clean, waits
+    #204. PR 3 splits: 3a coordination (`lane sync`), 3b messaging (fixed names, spike first),
+    3c lifecycle (`lane park --self`, `lane handover`, `lane lead` take-over). Its record has the
+    rest.
   - **2026-12-03 ~05:05Z, the lead passed at 483k.** Merged and installed from main since
     the last pass: #197, #201, #198, #199, #202, #172 (practices, kept open; its research-gate
     PR #205 is draft and parked), #203 (merge-admin, closed). Live: bash-overwrite and
