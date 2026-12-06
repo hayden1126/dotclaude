@@ -15,13 +15,14 @@ Which paths each form writes, worked out ahead from git's objects (Repo):
 
   - switch/checkout <rev>, switch -c/-C, checkout -b/-B with a start point, switch --orphan,
     reset --hard/--merge/--keep [<rev>]: what differs between HEAD and the target. A new
-    branch with no start point writes nothing. A reset also writes back every path where the
-    index differs from HEAD, and --hard every protected file the worktree changed; a switch or
-    checkout with -f, --force or --discard-changes is a hard reset to its target and adds the
-    same (a switch with no start point stays on HEAD's commit and touches nothing). A name that
-    isn't a rev but one remote's branch of that name is the target (git's --guess); for
-    checkout, any other name is a pathspec restored from the index, which writes no protected
-    path git didn't already have there.
+    branch (switch -c/-C, checkout -b/-B/--orphan) with no start point writes nothing. A reset
+    also writes back every path where the index differs from HEAD, and --hard every protected
+    file the worktree changed; a switch or checkout with -f, --force or --discard-changes is a
+    hard reset to its target and adds the same (a switch -c, -C or --detach with no start point
+    stays on HEAD's commit and touches nothing; a forced switch --orphan empties the tree and
+    adds them). A name that isn't a rev but one remote's branch of that name is the target
+    (git's --guess); for checkout, any other name is a pathspec restored from the index, which
+    writes no protected path git didn't already have there.
   - merge <rev>...: what each rev changed since its merge base with HEAD (its whole tree when
     there is none); no rev is @{upstream}. With --autostash or the repo's merge.autoStash (the
     last of --autostash and --no-autostash wins), also what a hard reset writes back, unless
@@ -615,8 +616,8 @@ def switch_paths(repo, opts, pos, paths):
         return forced(repo, opts, repo.tree(head(repo)), *force)  # --orphan empties the tree
     start = pos[0] if pos else None
     if new is not None or has(opts, "detach"):
-        # With no start point the switch stays on HEAD's commit and git never touches the tree,
-        # forced or not (measured with git 2.43).
+        # -c, -C or --detach with no start point stays on HEAD's commit and git never touches
+        # the tree, forced or not (measured with git 2.43).
         return forced(repo, opts, repo.between(head(repo), repo.need(start)), *force) if start \
             else set()
     if not start:

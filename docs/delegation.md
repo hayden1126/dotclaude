@@ -622,10 +622,12 @@ is all Claude Code 2.1.333 runs outside. For each git call (found by `bash_words
 through `cd`, `-C`, `--git-dir` and substitutions) it works out the paths the call would write
 from git's objects and index:
 - switch, checkout `<rev>`, a new branch with a start point, reset `--hard`/`--merge`/`--keep`:
-  HEAD to the target. A new branch with no start point writes nothing. A reset adds every path
-  where the index differs from HEAD, and `--hard` the protected files the worktree changed. A
-  switch or checkout with `-f`, `--force` or `--discard-changes` is a hard reset to its target
-  and adds the same, except a switch with no start point, which stays on HEAD's commit;
+  HEAD to the target. A new branch (`switch -c`/`-C`, `checkout -b`/`-B`/`--orphan`) with no
+  start point writes nothing. A reset adds every path where the index differs from HEAD, and
+  `--hard` the protected files the worktree changed. A switch or checkout with `-f`, `--force`
+  or `--discard-changes` is a hard reset to its target and adds the same, except a `switch -c`,
+  `-C` or `--detach` with no start point, which stays on HEAD's commit (a `switch --orphan`
+  empties the tree, so a forced one adds them too);
 - merge: each rev's changes since its merge base, plus, with `--autostash` or the repo's
   `merge.autoStash`, the staged paths and the protected files the worktree changed (git stashes
   and hard-resets them first, unless the merge is up to date); rebase: HEAD to the new base plus
