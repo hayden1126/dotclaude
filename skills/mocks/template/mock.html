@@ -823,10 +823,14 @@ function lastOutlined() {
 // existed: it stays in storage but doesn't show.
 function loadSets() {
   for (const { name, text } of shippedSets().sets) shellSets.push({ name, text, fixed: true, ...parseChoices(text) });
+  // A stored set keeps its name unless a set already shown has it; one renamed skips every stored name,
+  // so it never takes the name of a set the viewer stored later.
   if (COMPARE_KEY) try {
-    for (const { name, text } of storedSets()) {
+    const stored = storedSets(), names = stored.map((s) => s.name);
+    for (const { name, text } of stored) {
       if (shellSets.some((s) => s.fixed && s.name === name && s.text === text)) continue;
-      shellSets.push({ name: freeName(name), stored: name, text, ...parseChoices(text) });
+      const shown = freeName(name) === name ? name : freeName(name, names);
+      shellSets.push({ name: shown, stored: name, text, ...parseChoices(text) });
     }
   } catch {}
   shellCompare = lastOutlined();

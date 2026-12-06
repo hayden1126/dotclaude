@@ -1182,6 +1182,30 @@ class Template(unittest.TestCase):
         self.assertEqual(self.view_buttons(again), ["Mine", "Ann"])
         self.assertEqual(self.outlined(again, 1), [], "the shipped set still waits for a click")
 
+    def test_a_renamed_stored_set_never_takes_another_stored_set_s_name(self):
+        # Pasted before SETS existed: Ann's older text as "Ann", her newer one as "Ann 2".
+        older = {"name": "Ann", "text": self.theirs(summary="Keep it")}
+        newer = {"name": "Ann 2", "text": self.theirs(last="Leave it out")}
+        path = self.write([sets_edit([{"name": "Ann", "text": self.theirs()}])])
+        tab = self.open_path(path)
+        tab.evaluate(f"localStorage.setItem({COMPARE_KEY!r}, {json.dumps(json.dumps([older, newer]))})")
+        again = self.come_back(path)
+        self.assertEqual(self.view_buttons(again), ["Mine", "Ann", "Ann 3", "Ann 2"])
+        self.click(again, "#c-view button", "Ann 2")
+        self.assertEqual(self.outlined(again, 3), ["Leave it out"], "Ann 2 is still the viewer's newer set")
+
+    def test_shipped_sets_show_without_storage_or_an_id(self):
+        ann = sets_edit([{"name": "Ann", "text": self.theirs()}])
+        cases = {"storage throws": [ann, (SCREENS_LINE, SCREENS_LINE + THROWING_STORAGE)],
+                 "no MOCK_ID": [ann, (ID_LINE, "")]}
+        for name, edits in cases.items():
+            with self.subTest(name):
+                tab = self.open(edits)
+                self.assertEqual(self.view_buttons(tab), ["Mine", "Ann"])
+                self.click(tab, "#c-view button", "Ann")
+                self.assertFalse(self.has_pills(tab))
+                self.assertEqual([e for e in self.errors(tab) if "MOCK_ID" not in e], [])
+
     def test_a_config_without_sets_shows_no_compare_buttons(self):
         tab = self.open([(SETS_LINE, "")])
         self.assertTrue(tab.evaluate('document.getElementById("c-view").hidden'))
