@@ -32,8 +32,11 @@ fallback() {
     # character: \n \t \r, and \f \b \u000b, whose last letter would glue git to push
     cmd=${cmd//\\[bfnrt]/ }
     cmd=${cmd//\\u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]/ }
-    # grep -E, not [[ =~ ]]: bash's matcher backtracks on the `.*`, 6 s at 64 KiB
-    if printf '%s\n' "$cmd" | LC_ALL=C grep -qE "$push"; then
+    # grep -E, not [[ =~ ]]: bash's matcher backtracks on the `.*`, 6 s at 64 KiB. Only grep's
+    # 1 (no match) passes: a missing or failing grep (127, 2) asks, as a match does.
+    local rc=0
+    printf '%s\n' "$cmd" | LC_ALL=C grep -qE "$push" || rc=$?
+    if (( rc != 1 )); then
         printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "[push-guard] The push guard could not run, so every git push asks until it can."}}\n'
     fi
     exit 0

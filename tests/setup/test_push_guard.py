@@ -829,6 +829,18 @@ class Shim(unittest.TestCase):
         self.assertEqual(out["hookSpecificOutput"]["permissionDecisionReason"],
                          "saw git push --force origin feat/pc")
 
+    def test_the_fallback_asks_when_grep_cannot_run(self):
+        # The fallback's push match runs grep, no builtin: a PATH holding none (bash, python3
+        # and readlink only) makes the match fail, which must ask on a push, not pass it.
+        tools = os.path.join(self.tmp, "tools")
+        os.makedirs(tools)
+        for name, path in (("bash", shutil.which("bash")), ("python3", sys.executable),
+                           ("readlink", shutil.which("readlink"))):
+            os.symlink(path, os.path.join(tools, name))
+        self.assertIsNone(shutil.which("grep", path=tools))
+        out = self.run_shim("git push origin feat/pc", env=dict(os.environ, PATH=tools))
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+
     def test_an_empty_event_is_refused(self):
         shim = os.path.join(self.tmp, "push-guard.sh")
         for raw in ("", "   \n", " \t\n" * 20000):  # the last within the hook's timeout
