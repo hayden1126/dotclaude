@@ -306,6 +306,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
+  - **`lane trial` can't tell a lane's own new failure from main's** (seen 2026-12-06, handoff-gate's
+    trial 2): its baseline is the lane's HEAD plus main, so a failure the lane itself added
+    (`test_clock_use` on its new test) reads "also fails on the baseline, so none is the
+    merge's", the same words as the accept-program gap that fails on main too. The lane caught
+    it by reading; a careless one would quote it as harmless. Fix idea: for each baseline
+    failure, say whether it also fails on origin/main alone (one more run of only the failing
+    ids). Same trial: `test_chrome_bg.Live.test_holder_ends_after_three_failed_page_reads` errored
+    once on the baseline (FileNotFoundError, a record read racing its delete); a flake to watch.
   - **A sandboxed git rebase, merge or switch over protected paths** (reported 2026-12-05 from
     the Mac by another repo's lane, session dad93d91; not checked here): when the target
     changes `.claude/skills`, `.claude/hooks` or `.claude/settings.json`, a sandboxed rebase
@@ -318,6 +326,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     shared list of git's main-level options in hooks/bash_words.py for every guard; and the
     hook shims' event read (`$(</dev/stdin)` fails on a socket stdin and denies, fail-closed,
     masked by settings' `printf | timeout` pipe) in excluded-guard.sh and gh-publish-check.sh.
+    Parked 2026-12-05 with draft #210 at cc61d24 (trial accepted: setup 2913 OK, only the
+    accept-program baseline failure; conflicts with gh-merge-ask on README and handoff-gate on
+    settings.json and test_settings.py, both earlier in order, resolved keeping both sides at
+    its turn).
   - **`lane next adopt` switches the lane inside the sandbox** (reported 2026-12-04 ~06:41Z by
     another repo's lane relguard, session a018b668; not reproduced here). `next` runs sandboxed by
     design, so adopt's switch to the .lane-next branch could not rewrite the files the sandbox
@@ -470,7 +482,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     moves between them):
     1. No lane record leaves its machine (the repo is public; `.lane/` is ignored). Lanes were to be
        named `mac-*` / `pc-*` (replaced 2026-12-05: branches `lane/<id>`, ids free, and per-device
-       ledger refs `refs/lanes/<device>` on origin) and push their branch at start and at checkpoints. `lane ls` and overlap
+       ledgers in a private repo via `lane sync`) and push their branch at start and at checkpoints. `lane ls` and overlap
        read the other machine's pushed lane branches and PRs; `lane trial` can opt in to merge them.
     2. The PC leads when both are on, by choice, not detection: a pushed "lead machine" line in the
        lead branch's STATUS (default pc); `lane lead` pulls the lead branch, takes the role, pushes.
@@ -1034,13 +1046,20 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     on a failing handoff in lane repos; ready and non-draft create refuse in every other repo,
     one with no status file too (Hayden: every repo should have one, it is a norm); a
     per-repo setting may name the file; forks to others' repos are its own fork. Order: after
-    mocks-sidebar, before demo-av.
+    mocks-sidebar, before demo-av. Parked 2026-12-06 with draft #212 at 0ae6900 (trial 2
+    accepted: lanes 1330 OK, delegation only accept-program; its own clock-marker failure fixed
+    after the trial, to be named in its ready report).
     two-machine's brief grew (Hayden's PR 3 picks, 2026-12-05): 3-4 devices on one Tailscale
-    network, lanes handed between devices and people; per-device ledger refs
-    `refs/lanes/<device>` on origin; branches `lane/<id>`; fixed session names
+    network, lanes handed between devices and people; per-device ledgers and each project's
+    lead-device line in one private repo of Hayden's (not public origin), read and written by a
+    new bare `lane sync`; branches `lane/<id>`; fixed session names
     `dotclaude/lead` and `dotclaude/<lane id>` messaged by name (after a Mac-to-PC spike);
     settings.json sets `crossSessionInbound` accept. PR 2's no-prompt push keys on branch
-    `lane/<id>` (Hayden re-approves the CLAUDE.md sentence). Its record has the open forks.
+    `lane/<id>` (CLAUDE.md sentence re-approved), and while any lane carries a private-fix flag
+    every push from that repo asks until `lane done`. PR 2 head 2c09d6d, review clean, waits
+    #204. PR 3 splits: 3a coordination (`lane sync`), 3b messaging (fixed names, spike first),
+    3c lifecycle (`lane park --self`, `lane handover`, `lane lead` take-over). Its record has the
+    rest.
   - **2026-12-03 ~05:05Z, the lead passed at 483k.** Merged and installed from main since
     the last pass: #197, #201, #198, #199, #202, #172 (practices, kept open; its research-gate
     PR #205 is draft and parked), #203 (merge-admin, closed). Live: bash-overwrite and
