@@ -15,17 +15,26 @@ run exempt. Re-probe after a Claude Code update. So:
   plain       One plain gh call (plain_call: after leading whitespace, blank lines and
               comment-only lines, one simple command whose first word is literally gh, with no
               operator, redirect, heredoc, substitution, `$` in any form, backtick, brace, glob
-              character, backslash or continuation, newline after it or env-assignment prefix)
-              is judged in full, below, in either mode. Sandbox-off, a first word that is no gh
-              builtin or alias is an extension, which runs with gh's login: it refuses.
+              character, backslash or continuation, character outside printable ASCII (a tab
+              aside: shlex splits on NBSP and \\r where zsh doesn't), newline after it or
+              env-assignment prefix) is judged in full, below, in either mode. Sandbox-off, a
+              first word that is no gh builtin or alias is an extension, which runs with gh's
+              login: it refuses.
   sandboxed   Any other command whose first word (after those leading lines) is gh refuses when
               its text, quotes and backslashes taken out, names gh and then ready, merge,
               create, new, a PR mutation, or api with a sign of a non-GET (gated_text): Claude
               Code may still run it with gh's login, so run it as one plain gh call. Any other
               command is allowed: sandboxed, gh has no login, so it can't publish.
-  sandbox-off Any other command whose flattened text names the word gh refuses: run gh as one
-              plain gh call, which the gate can judge.
-  too long    A command over CMD_MAX that names gh refuses, in either mode.
+  sandbox-off Read it or refuse (read_or_refuse): split at its top-level `;`, `&&`, `||`, `|`,
+              `&`, parentheses and newlines. A part this can't read refuses, since the text
+              names gh: a substitution, eval, a shell (`bash -c`, a script, a heredoc fed to
+              one), a command word built by an expansion, xargs, find -exec, `env -S`, or a
+              segment that won't split. Each command that runs gh must be one plain gh call (a
+              redirect allowed; a prefix, a wrapper such as env, command, exec or sudo, a quoted
+              or pathed gh refuses) and is judged in full, after any `cd` before it. gh named only
+              in another command's arguments (`git commit -m "fix the gh docs"`) is text.
+  too long    Over CMD_MAX, a gh-first command, or any sandbox-off one, refuses; a long
+              sandboxed command whose first word isn't gh can't log in.
 
 Gated calls in a plain gh call, read with gh_publish_check.py's parse_flags (argv order kept, so
 pflag's last spelling wins):
@@ -36,15 +45,17 @@ pflag's last spelling wins):
           branch merge, its head from the body's literal `head`)
   create  `gh pr create|new` without `--draft`/`-d` (and not `--dry-run`); GraphQL
           createPullRequest, always; REST: a non-GET whose path ends in `pulls`, unless the
-          body's own `draft` is true
+          body's own `draft` is true. Under the plain or fork rule the head branch must be
+          pushed as it stands (check_pushed), else "push first".
 A REST path is read without host, query and fragment, percent-decoded and casefolded, from
 `repos/<o>/<r>/` or `repositories/<id>/`. The body is --input's top-level JSON when there is
 one (gh then sends -f/-F fields in the query string), else the -f/-F fields. Any endpoint whose
 path is or ends in `graphql` is GraphQL; its query is read inline, from `-F query=@file` or from
 `--input`, with JSON escapes decoded. Each GraphQL pullRequestId must be a literal node id or a
 `$var` bound to one, every literal PR node id is judged, and a mutation with any part this can't
-read refuses. A gh alias is expanded from `gh alias list`; a `!` alias, a shell script gh runs
-with its login, must be one plain gh call (judged) or name no gated call. A flag before gh's
+read refuses. A gh alias (sandbox-off only) is expanded from `gh alias list` as gh does,
+$N filled in before the split (expand_alias); a `!` alias, a shell script gh runs with its
+login, must be one plain gh call (judged) or refuses when it names gh. A flag before gh's
 command word, a non-GET endpoint built by an expansion or holding a placeholder gh fills itself
 other than {owner}/{repo}, refuses.
 
@@ -192,6 +203,7 @@ class Action:
         self.kind, self.how, self.cwd = kind, how, cwd
         self.selector, self.repo, self.head, self.base = selector, repo, head, base
         self.local = local  # whether its PR can be found without gh (a `gh pr` call)
+        self.head_owner = None  # create: the owner in --head owner:branch
 
 
 # --- modules, loaded by path ------------------------------------------------------------------
@@ -606,9 +618,13 @@ def flat(text):
 
 
 def not_plain_chars(s):
-    """Whether s holds what makes a call not plain: outside single quotes a `$` in any form
-    (`$x`, `$"..."`, `$'...'`) or a backtick; outside any quotes a brace, a glob character
-    (`*`, `?`, `[`) or a backslash (an escape or a continuation)."""
+    """Whether s holds what makes a call not plain: anywhere, a character outside printable
+    ASCII other than a tab (shlex splits on NBSP and \\r where zsh doesn't, so a hidden
+    `--draft` could read as its own word); outside single quotes a `$` in any form (`$x`,
+    `$"..."`, `$'...'`) or a backtick; outside any quotes a brace, a glob character (`*`, `?`,
+    `[`) or a backslash (an escape or a continuation)."""
+    if any(not (" " <= c <= "~" or c == "\t") for c in s):
+        return True
     i, quote = 0, None
     while i < len(s):
         c = s[i]
@@ -643,13 +659,15 @@ def gh_first(command):
     return bool(re.match(r"gh(?![^\s;&|()<>])", strip_lead(command)))
 
 
-def plain_call(command):
+def plain_call(command, redirects=False):
     """The args after `gh` when command is one plain gh call, else None: after leading blank
     and comment lines, one simple command whose first word is literally gh, with no operator,
     redirect, heredoc, substitution, `$` in any form, backtick, brace, glob character,
-    backslash or continuation, or newline after it, and no env-assignment prefix. Quotes around
-    an argument are fine. Claude Code runs gh outside the sandbox with its login only on such a
-    line (the probes in the docstring)."""
+    backslash or continuation, character outside printable ASCII, or newline after it, and no
+    env-assignment prefix. Quotes around an argument are fine. Claude Code runs gh outside the
+    sandbox with its login only on such a line (the probes in the docstring). redirects: a
+    redirect (prepass's REDIR or HERESTR placeholder) is allowed, for one command of a
+    sandbox-off line (read_or_refuse)."""
     s = strip_lead(command).rstrip(" \t\n")
     if not re.match(r"gh(?=[ \t]|$)", s) or "\n" in s or not_plain_chars(s):
         return None
@@ -662,9 +680,11 @@ def plain_call(command):
         return None
     if bodies or docs or len(parts) != 1 or parts[0][0] != "words":
         return None
-    if any(p in pre for p in (bw.SUBST, bw.ANSI, bw.ARITH, bw.REDIR, bw.DOC, bw.HERESTR)):
+    if any(p in pre for p in (bw.SUBST, bw.ANSI, bw.ARITH, bw.DOC)):
         return None
-    if operator_outside_quotes(pre):
+    if not redirects and any(p in pre for p in (bw.REDIR, bw.HERESTR)):
+        return None
+    if operator_outside_quotes(pre.replace(bw.REDIR, "").replace(bw.HERESTR, "")):
         return None
     words = parts[0][1]
     return words[1:] if words and words[0] == "gh" else None
@@ -709,38 +729,134 @@ def sandbox_off(event):
 
 TOO_LONG = (f"This command names gh and is over {CMD_MAX} characters, too long to read in "
             "time: run gh as one plain gh call, with any body in a file")
-NOT_PLAIN_OFF = ("This command runs outside the sandbox, where gh has its login, and names gh, "
-                 "but it isn't one plain gh call the gate can read (a chain, pipe, redirect, "
-                 "variable, brace, glob, continuation, wrapper or prefix). Run gh as one plain "
-                 "gh call, which the gate can judge")
+NOT_PLAIN_OFF = ("This command runs outside the sandbox, where gh has its login, and a gh call "
+                 "in it isn't one plain gh call the gate can read (a variable, brace, glob, "
+                 "backslash, hidden byte, quoted or pathed gh, prefix or wrapper). Write each "
+                 "gh call as one plain gh call, which the gate can judge")
+UNREAD_OFF = ("This command runs outside the sandbox, where gh has its login, names gh, and "
+              "holds a part the gate can't read (a substitution, eval, a shell or shell "
+              "script, a command word built by an expansion, xargs or find -exec). Run gh as "
+              "one plain gh call, which the gate can judge")
 NOT_PLAIN_IN = ("This command starts with gh but isn't one plain gh call, and Claude Code may "
                 "still run it outside the sandbox with gh's login; it names a PR ready, merge or "
                 "create. Run it as one plain gh call, which the gate can judge")
+# Commands that run a command or script this parser can't read as one simple command.
+SHELL_NAMES = {"sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "csh", "tcsh"}
+LAUNCHERS = {"eval", "xargs", "parallel", "watch", "su", "script", "flock", "setsid",
+             "unbuffer", "ssh", "busybox", "nsenter", "chroot", "systemd-run", "coproc", "trap",
+             "source", ".", "fc"}
+
+
+def top_level(pre):
+    """prepass's text split into its top-level commands, at `;`, `&`, `|`, `(`, `)` and newlines
+    outside quotes."""
+    out, cur, i, quote = [], [], 0, None
+    while i < len(pre):
+        c = pre[i]
+        if quote:
+            cur.append(c)
+            if c == quote:
+                quote = None
+            elif c == "\\" and quote == '"' and i + 1 < len(pre):
+                i += 1
+                cur.append(pre[i])
+        elif c == "\\" and i + 1 < len(pre):
+            cur += [c, pre[i + 1]]
+            i += 1
+        elif c in "'\"":
+            quote = c
+            cur.append(c)
+        elif c in ";&|()\n":
+            out.append("".join(cur))
+            cur = []
+        else:
+            cur.append(c)
+        i += 1
+    out.append("".join(cur))
+    return [x for x in out if x.strip()]
+
+
+def unread_command(name, words, args):
+    """Whether a simple command runs a command or script this parser can't read."""
+    if unreadable(name) or name in LAUNCHERS or name in SHELL_NAMES:
+        return True
+    if name == "find" and any(a.startswith(("-exec", "-ok")) for a in args):
+        return True
+    if os.path.basename(words[0]) == "env" and any(
+            w in ("-S", "--split-string") or w.startswith(("-S", "--split-string="))
+            for w in words):
+        return True
+    return False
+
+
+def read_or_refuse(event, command):
+    """(refusal or None, [Call]) for a sandbox-off command that isn't one plain gh call: read
+    it or refuse. A substitution, a segment the splitter can't read, or a command that runs
+    something unreadable (unread_command) refuses: the command names gh (command_of). Each
+    top-level command that runs gh must be one plain gh call, a redirect allowed
+    (plain_call(redirects=True)): a prefix, a wrapper (env, command, exec, sudo), a quoted or
+    pathed gh, or any character a plain call can't hold refuses. The gh calls, with the cwd a
+    `cd` before each leaves (gh_publish_check.gh_calls), are then judged like a plain call. gh
+    named only in another command's arguments (`git commit -m "fix the gh docs"`) is text."""
+    bw, gp = bash_words(), gh_publish()
+    unread = f"{TAG} {UNREAD_OFF}.", []
+    bodies, docs = [], []
+    try:
+        pre = bw.prepass(command, bodies, docs)
+    except ValueError:
+        return unread
+    if bodies:
+        return unread
+    runs_gh = 0
+    for seg in top_level(pre):
+        try:
+            parts = [p for p in bw._split(seg) if p[0] == "words" and p[1]]
+        except ValueError:
+            return unread
+        for _, words, _, _ in parts:
+            name, args, _ = bw.command_words(words, {"gh"} | SHELL_NAMES)
+            if unread_command(name or "", words, args):
+                return unread
+            if name and os.path.basename(name) == "gh":
+                runs_gh += 1
+                if plain_call(seg, redirects=True) is None:
+                    return f"{TAG} {NOT_PLAIN_OFF}.", []
+    cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else None
+    calls = []
+    try:
+        gp.gh_calls(command, cwd, bw, calls)
+    except (ValueError, RecursionError):
+        return unread
+    if len(calls) != runs_gh:
+        return unread
+    return None, calls
 
 
 def route(event, command):
-    """(refusal or None, the plain call's args or None). Over CMD_MAX refuses. One plain gh call
-    is judged. Sandbox-off, any other command naming gh refuses. Sandboxed, one whose first word
-    is gh refuses when its text names a gated call (gated_text), and the rest is allowed: gh
-    there has no login."""
+    """(refusal or None, [Call] to judge). One plain gh call is judged in either mode.
+    Sandbox-off, any other command is read or refused (read_or_refuse). Sandboxed, one whose
+    first word is gh refuses when its text names a gated call (gated_text), and the rest is
+    allowed: gh there has no login. Over CMD_MAX, a gh-first command, or any sandbox-off one,
+    refuses; a long sandboxed command whose first word isn't gh can't log in."""
+    off = sandbox_off(event)
     if len(command) > CMD_MAX:
-        return f"{TAG} {TOO_LONG}.", None
+        return (f"{TAG} {TOO_LONG}." if off or gh_first(command) else None), []
     args = plain_call(command)
     if args is not None:
-        return None, args
-    if sandbox_off(event):
-        return f"{TAG} {NOT_PLAIN_OFF}.", None
+        cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else None
+        return None, [gh_publish().Call(args, cwd)]
+    if off:
+        return read_or_refuse(event, command)
     if gh_first(command) and gated_text(command):
-        return f"{TAG} {NOT_PLAIN_IN}.", None
-    return None, None
+        return f"{TAG} {NOT_PLAIN_IN}.", []
+    return None, []
 
 
-def read_actions(event, args, local=False):
-    """The gated actions of one plain gh call's args. local: aliases and gh api calls are left
-    out (each needs gh), so nothing runs but the parser."""
-    cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else None
+def read_actions(event, call, local=False):
+    """The gated actions of one gh call. local: aliases and gh api calls are left out (each
+    needs gh), so nothing runs but the parser."""
     env_repo = os.environ.get("GH_REPO") or None  # a bare gh call inherits the session's
-    return call_actions(gh_publish().Call(args, cwd), env_repo, local, 0, sandbox_off(event))
+    return call_actions(call, env_repo, local, 0, sandbox_off(event))
 
 
 def call_actions(call, env_repo, local, depth, off=False):
@@ -810,6 +926,7 @@ def pr_actions(sub, rest, call, pre_repo, env_repo):
     if kind == "create":
         head = last_value(flags, "--head", how)
         a.head = head.rpartition(":")[2] if head else None
+        a.head_owner = head.rpartition(":")[0] if head else None
         a.base = last_value(flags, "--base", how)
         return [a]
     if pos:
@@ -977,8 +1094,10 @@ def api_actions(rest, call, env_repo):
         raise Refuse(f"`{how}` names no head branch this gate can read: write it out as the "
                      "body's head field")
     kind = "create" if create else "merge"
-    return [Action(kind, how, call.cwd, repo=repo, head=head.rpartition(":")[2], base=None,
-                   local=False)]
+    action = Action(kind, how, call.cwd, repo=repo, head=head.rpartition(":")[2], base=None,
+                    local=False)
+    action.head_owner = head.rpartition(":")[0]
+    return [action]
 
 
 def literal_args(pattern, ps, bindings, what, how):
@@ -1102,11 +1221,14 @@ def alias_table():
 
 
 def expand_alias(name, rest, call):
-    """The gh calls alias name runs with rest, or None when it isn't one. A `!` alias is a
-    shell script that gh runs outside the sandbox with its login: with its $1.. and $@ filled in
-    it must be one plain gh call, judged as one, or name no gated call (gated_text); else it
-    refuses. Any other alias is gh's own words, each $N filled in and the rest of the arguments
-    appended, as gh expands it."""
+    """The gh calls alias name runs with rest, or None when it isn't one, expanded as gh's
+    ExpandAlias does (as review 4 read it; `gh help alias set` couldn't run here): a `!` alias
+    is a shell script gh runs with its login, which must be one plain gh call (no `$`, so no
+    argument reaches it) to be judged, and otherwise refuses when it names gh. Any other alias
+    has each $N filled into its text, in order, before it is split; with no `$` in it the
+    arguments are appended. With one, the arguments no $N took are judged both dropped and
+    appended, since which gh does isn't measured here. A `$N` left over makes gh fail: nothing
+    runs."""
     table = alias_table()
     if name not in table:
         return None
@@ -1115,29 +1237,36 @@ def expand_alias(name, rest, call):
         raise Refuse(f"gh alias {name} can't be read from `gh alias list`")
     gp = gh_publish()
     if text.startswith("!"):
-        script = re.sub(r"\$@|\$\*", " ".join(shlex.quote(a) for a in rest), text[1:])
-        script = re.sub(r"\$\{?([1-9])\}?",
-                        lambda m: shlex.quote(rest[int(m.group(1)) - 1])
-                        if int(m.group(1)) <= len(rest) else "", script)
+        script = text[1:]
         args = plain_call(script)
         if args is not None:
             return [gp.Call(args, call.cwd)]
-        if gated_text(script):
+        if GH_WORD.search(flat(script)):
             raise Deny(f"{TAG} gh alias {name} runs a shell script with gh's login, and the "
-                       "script names a PR ready, merge or create in a form the gate can't read. "
-                       "Run that gh call as one plain gh call, which the gate can judge.")
+                       "script isn't one plain gh call the gate can read. Run that gh call as "
+                       "one plain gh call, which the gate can judge.")
+        return []
+    if "$" not in text:
+        try:
+            return [gp.Call(shlex.split(text) + list(rest), call.cwd)]
+        except ValueError:
+            raise Refuse(f"gh alias {name} can't be parsed") from None
+    # Whether gh appends the arguments no $N took once every $ is filled isn't certain here,
+    # so both readings are judged: any refusal stands.
+    extra = []
+    for n, arg in enumerate(rest, 1):
+        if f"${n}" in text:
+            text = text.replace(f"${n}", arg)
+        else:
+            extra.append(arg)
+    if re.search(r"\$\d", text):
         return []
     try:
         words = shlex.split(text)
     except ValueError:
         raise Refuse(f"gh alias {name} can't be parsed") from None
-    extra = []
-    for n, arg in enumerate(rest, 1):
-        if any(f"${n}" in w for w in words):
-            words = [w.replace(f"${n}", arg) for w in words]
-        else:
-            extra.append(arg)
-    return [gp.Call(words + extra, call.cwd)]
+    readings = [words] + ([words + extra] if extra else [])
+    return [gp.Call(w, call.cwd) for w in readings]
 
 
 # --- the rules --------------------------------------------------------------------------------
@@ -1240,6 +1369,33 @@ def same_but_line_ends(path, blob):
     return p.stdout.replace(b"\r\n", b"\n") == here.replace(b"\r\n", b"\n")
 
 
+def check_pushed(a, rule, top, repo, head):
+    """Deny a non-draft create (plain or fork rule) whose head branch isn't pushed as it stands:
+    the remote-tracking ref of the remote that points at the head repo (the --head owner's, else
+    the branch's configured remote, else the base repo's) must exist and equal the branch's
+    tip. gh opens the PR on the pushed branch, so a handoff after the last push isn't in it."""
+    found = remotes(top)
+    owner = getattr(a, "head_owner", None)
+    if owner:
+        remote = next((n for n, (r, _) in found.items()
+                       if r and r.split("/")[0].lower() == owner.lower()), None)
+    else:
+        p = git(["config", "--get", f"branch.{head}.remote"], top)
+        remote = p.stdout.strip() if p.returncode == 0 else ""
+        remote = remote if remote in found else remote_for(top, repo)
+    tip = git(["rev-parse", "--verify", "-q", "--end-of-options", f"refs/heads/{head}^{{commit}}"],
+              top)
+    ref = f"refs/remotes/{remote}/{head}" if remote else None
+    pushed = (git(["rev-parse", "--verify", "-q", "--end-of-options", f"{ref}^{{commit}}"], top)
+              if ref else None)
+    if (pushed is None or pushed.returncode or tip.returncode
+            or pushed.stdout.strip() != tip.stdout.strip()):
+        where = ref or "no remote that points at its head repo"
+        raise Deny(f"{TAG} {rule}. Branch {head} isn't pushed as it stands ({where}), so the PR "
+                   "wouldn't carry its last commits and handoff: push first, then rerun the "
+                   "same command.")
+
+
 def fork_check(a, rule, top, repo, head, pr):
     if a.kind not in ("ready", "create") or not is_fork(repo):
         return
@@ -1299,6 +1455,8 @@ def check(a, session, local=False):
         plain_check(a, rule, top, repo, head, pr, session, local)
     if not local:
         fork_check(a, rule, top, repo, head, pr)
+    if a.kind == "create" and (not rows or (not local and is_fork(repo))):
+        check_pushed(a, rule, top, repo, head)
 
 
 def session_of(event):
@@ -1324,13 +1482,11 @@ def judge(event):
     reset()
     _DEADLINE[0] = time.monotonic() + BUDGET
     try:
-        refusal, args = route(event, command)
+        refusal, calls = route(event, command)
         if refusal:
             return "deny", refusal
-        if args is None:
-            return None
         reasons = []
-        for a in read_actions(event, args):
+        for a in [a for call in calls for a in read_actions(event, call)]:
             try:
                 check(a, session_of(event))
             except Deny as e:
@@ -1362,12 +1518,10 @@ def local_denies(event, budget=1.5):
     reset()
     _DEADLINE[0] = time.monotonic() + budget
     try:
-        refusal, args = route(event, command)
+        refusal, calls = route(event, command)
         if refusal:
             return refusal
-        if args is None:
-            return None
-        for a in read_actions(event, args, local=True):
+        for a in [a for call in calls for a in read_actions(event, call, local=True)]:
             if not a.local:
                 continue
             try:

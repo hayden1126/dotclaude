@@ -133,10 +133,17 @@ class Base(unittest.TestCase):
     def head(self, cwd=None):
         return self.git("rev-parse", "HEAD", cwd=cwd)
 
-    def status(self, cwd=None, text=GOOD):
-        """A passing STATUS.md, committed, and the PR's head at it."""
+    def status(self, cwd=None, text=GOOD, push=True):
+        """A passing STATUS.md, committed, the PR's head at it, and (push) the branch pushed."""
         self.commit("STATUS.md", text, cwd=cwd)
         self.gh.pr["headRefOid"] = self.head(cwd)
+        if push:
+            self.pushed(cwd)
+
+    def pushed(self, cwd=None):
+        """origin's remote-tracking ref for the current branch at HEAD, as a push leaves it."""
+        branch = self.git("symbolic-ref", "--short", "HEAD", cwd=cwd)
+        self.git("update-ref", f"refs/remotes/origin/{branch}", "HEAD", cwd=cwd)
 
     def stale(self, cwd=None):
         """A commit after the record, with the record's mtime before it."""
@@ -145,6 +152,7 @@ class Base(unittest.TestCase):
         old = time.time() - 3600  # wall clock: an mtime
         os.utime(os.path.join(cwd, "STATUS.md"), (old, old))
         self.gh.pr["headRefOid"] = self.head(cwd)
+        self.pushed(cwd)
 
     def lanes(self):
         """Make this a lanes repo for lanelib: a config file where `lane init` writes one, with
@@ -238,16 +246,53 @@ class Spellings(Base):
             with self.subTest(command=command):
                 self.assertAllowed(command)
 
-    def test_sandbox_off_refuses_any_command_naming_gh_but_one_plain_call(self):
-        for command in self.NOT_GH_FIRST + self.GH_FIRST + (
-                "gh pr view 5 | cat", 'git commit -m "fix the gh docs"', "cd x && gh run list",
-                "gh pr ${X:-ready} 5", "v=ready; gh pr $v 5",
-                "gh pr re?dy 5"):
+    # Sandbox-off (review 4, "read it or refuse"): each command that runs gh must be one plain
+    # gh call, and is judged; a part this can't read refuses when the text names gh.
+    UNREAD_OFF = ("GH_REPO=o/r gh pr ready 5", "/usr/bin/gh pr ready 5", 'eval "gh pr merge 5"',
+                  "echo 5 | xargs gh pr ready", "GH=gh; $GH pr ready 5",
+                  "bash -c 'gh pr ready 5'", "g''h pr ready 5", '"gh" pr ready 5',
+                  "\\gh pr ready 5", "env -S 'gh pr ready 5'", "dash -c 'gh pr ready 5'",
+                  'gh pr ready "$(cat n)"', "gh pr ready 5 -R $R", "gh pr {ready,} 5",
+                  "gh pr ready 5*", "gh pr ready [5]", 'gh pr ready $"5"', "gh pr ready $'5'",
+                  "gh pr ${X:-ready} 5", "v=ready; gh pr $v 5", "eval gh pr view 5",
+                  "echo $(gh pr ready 5)", "find . -exec gh pr view 5 \\;",
+                  "command gh pr ready 5", "env gh pr ready 5", "exec gh pr ready 5",
+                  "gh pr ready 'unclosed", "sudo gh pr ready 5", "echo `gh pr ready 5`",
+                  "cat <<EOF | sh\ngh pr ready 5\nEOF")
+    READ_OFF = ("gh pr view 5 --json mergeable | jq -r .mergeable",
+                "gh run view 1 --log-failed | tail -50", 'git commit -m "fix the gh docs"',
+                'grep "gh pr ready" README.md', "eval ls", "echo 5 | xargs echo", "ls",
+                "gh pr view 5 > out.json", "cat <<EOF\ngh pr ready 5\nEOF")
+    JUDGED_OFF = ("gh pr ready 5 && echo ok", "echo hi; gh pr ready 5", "cd . && gh pr ready 5",
+                  "(gh pr ready 5)", "gh pr view 5 | cat; gh pr ready 5",
+                  "gh pr merge 5\ngh pr ready 5")
+
+    def test_sandbox_off_reads_each_gh_call_or_refuses(self):
+        for command in self.UNREAD_OFF:
             with self.subTest(command=command):
                 self.assertRefused(command, "one plain gh", off=True)
-        for command in ("eval ls", "echo 5 | xargs echo", "ls", "gh pr view 5"):
+        for command in self.READ_OFF + self.JUDGED_OFF:
             with self.subTest(command=command):
                 self.assertAllowed(command, off=True)
+        self.stale()
+        for command in self.JUDGED_OFF:
+            with self.subTest(command=command):
+                self.assertRefused(command, "older than HEAD", off=True)
+
+    def test_a_cd_before_a_judged_call_is_followed(self):
+        other = os.path.join(self.tmp, "other")
+        os.makedirs(other)
+        self.assertRefused(f"cd {other} && gh pr ready 5", "outside a git checkout", off=True)
+
+    def test_hidden_bytes_make_a_call_not_plain(self):
+        # Review 4, finding 1: shlex splits on NBSP and \r, zsh doesn't.
+        self.stale()
+        for sep in ("\u00a0", "\r", "\x0b"):
+            for command in (f"gh pr create -t x{sep}--draft", f"gh pr merge 5{sep}--disable-auto",
+                            f"gh pr ready 5{sep}--undo"):
+                with self.subTest(command=command):
+                    self.assertRefused(command, "one plain gh call")
+                    self.assertRefused(command, "one plain gh", off=True)
 
     def test_sandbox_off_judges_a_plain_call_as_usual(self):
         self.assertAllowed("gh pr ready 5", off=True)
@@ -259,6 +304,8 @@ class Spellings(Base):
         command = "gh pr view 5 -q '" + "a" * (70 << 10) + "'"
         self.assertRefused(command, "too long")
         self.assertRefused(command, "too long", off=True)
+        # Review 4, finding 5: a long sandboxed command whose first word isn't gh can't log in.
+        self.assertAllowed("echo gh " + "a" * (70 << 10))
 
     def test_an_extension_refuses_sandbox_off(self):
         # Review 3, finding 8: an extension runs with gh's login. Sandboxed, gh <ext> is no
@@ -524,15 +571,19 @@ class Aliases(Base):
     def test_aliases_expand(self):
         self.gh.aliases = ("co: pr checkout\nrdy: pr ready\ngo: '!gh pr ready \"$1\"'\n"
                            "mk: pr create --fill\nship: '!gh pr ready \"$1\" && echo ok'\n"
-                           "ev: '!eval gh pr merge $1'\nlog: '!git log | head'\n")
+                           "ev: '!eval gh pr merge $1'\nlog: '!git log | head'\n"
+                           "r5: '!gh pr ready 5'\nrd: pr ready $1\nru: pr ready $1\n")
         self.stale()
         # Sandbox-off only: `gh <alias>` is no excluded command, so sandboxed it has no login.
-        for command in ("gh rdy 5", "gh go 5", "gh mk"):
+        # Review 4, finding 3: gh fills $N before splitting and drops the extra arguments when
+        # the expansion holds a $; a `!` script must be one plain gh call with no $.
+        for command in ("gh rdy 5", "gh r5", "gh mk", "gh rd 5 --undo"):
             with self.subTest(command=command):
                 self.assertRefused(command, "older than HEAD", off=True)
                 self.assertAllowed(command)
         # Review 2, finding 6: a `!` alias runs a shell with gh's login.
-        for command in ("gh ship 5", "gh ev 5"):
+        self.assertAllowed("gh ru '5 --undo'", off=True)
+        for command in ("gh ship 5", "gh ev 5", "gh go 5"):
             with self.subTest(command=command):
                 self.assertRefused(command, "one plain gh", off=True)
         self.assertAllowed("gh co 5", off=True)
@@ -624,6 +675,16 @@ class PlainRules(Base):
         self.assertRefused("gh pr create -t x -b y", "info/exclude")
         self.assertFalse(os.path.exists(marker))
 
+    def test_create_needs_the_pushed_tip(self):
+        # Review 4, finding 4: the PR gh opens is the pushed branch's, not the checkout's.
+        self.status(text=GOOD + "- Push the branch.\n", push=False)
+        self.assertRefused("gh pr create -t x -b y", "push first")
+        self.pushed()
+        self.assertAllowed("gh pr create -t x -b y")
+        self.git("update-ref", "-d", "refs/remotes/origin/feat")
+        self.assertRefused("gh pr create -t x -b y", "push first")
+        self.assertAllowed("gh pr create -d -t x -b y")  # a draft needs no handoff
+
     def test_a_branch_no_worktree_holds_refuses(self):
         self.gh.pr["headRefName"] = "elsewhere"
         self.assertRefused("gh pr ready 5", "No worktree", "elsewhere", "git switch elsewhere")
@@ -677,6 +738,7 @@ class Fork(Base):
         with open(os.path.join(self.main, "STATUS.md"), "w") as f:
             f.write(GOOD)
         # STATUS.md went in and out again: the diff from main holds no change to it.
+        self.pushed()
         self.assertAllowed("gh pr create -t x -b y")
 
     def test_a_fork_missing_file_names_the_exclude_line(self):
@@ -706,8 +768,10 @@ class Local(Base):
     def test_local_denies_follows_the_plain_call_model(self):
         self.stale()
         self.assertIsNone(G.local_denies(self.event("cd . && gh pr ready")))
-        self.assertIn("one plain gh",
+        self.assertIn("older than HEAD",
                       G.local_denies(self.event("cd . && gh pr ready", off=True)) or "")
+        self.assertIn("one plain gh",
+                      G.local_denies(self.event("eval gh pr ready", off=True)) or "")
         self.assertIn("one plain gh", G.local_denies(self.event("gh pr ready | cat")) or "")
         self.assertIn("older than HEAD", G.local_denies(self.event("# c\ngh pr ready")) or "")
         self.assertIn("too long", G.local_denies(self.event("gh pr ready " + "x" * (70 << 10)))
