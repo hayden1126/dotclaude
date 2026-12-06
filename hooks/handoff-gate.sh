@@ -2,7 +2,7 @@
 # PreToolUse(Bash) hook: a PR goes ready (gh pr ready), merges (gh pr merge, in a lanes repo on a
 # lane's branch) or opens without --draft (gh pr create|new) only after a current handoff, in
 # every spelling gh api and gh aliases give them. The rules and why are in hooks/handoff_gate.py;
-# tests/setup/test_handoff_gate.py and tests/lanes/test_handoff_gate.py hold the cases.
+# tests/setup/test_handoff_gate.py and tests/lanes/test_lane_handoff_gate.py hold the cases.
 #
 # This shim passes the event on stdin to the module beside this script's real path, run by
 # python3 -I. It FAILS CLOSED: if Python exits non-zero or prints output that isn't JSON, it
