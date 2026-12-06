@@ -1032,6 +1032,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-06: #211 (gh-merge-ask) merged as f40af44**, chain done: DA15 pre-check clean,
+    `lane sync-main 211`, reinstalled from main (install hold released; `Bash(gh api *merge*)` is
+    gone, the gh hook asks only on real merges), CLAUDE.md link checked, lane closed.
+    bash-overwrite unparked for its turn (#206), carrying the accept-program deny; two-machine
+    and mocks-sidebar told to merge main now (docs/lanes.md, README.md). Order: bash-overwrite,
+    two-machine #204, practices #205, next-adopt #207, mocks-sidebar #209 (adds a `SETS` config
+    field, Hayden's ask via another repo 2026-12-06), handoff-gate #212, git-protected #210,
+    demo-av; mac-tests PR 2 after the PC lanes.
   - **2026-12-05: #208 (mac-tests PR 1) merged as 2553a1e**, chain done: DA15 pre-check clean,
     `lane sync-main 208`, reinstalled from main (install hold released, settings diff only
     dropped the lane's paths), CLAUDE.md link checked, PC lane mac-tests closed. Mac told to
