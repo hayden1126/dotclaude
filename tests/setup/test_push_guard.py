@@ -210,6 +210,20 @@ class LanePushes(Base):
         for c in ("git push origin next/fix", "git push origin lane/fix"):
             self.assertIn("private", self.assertKind("ask", c, cwd=inner))
 
+    def test_a_flagged_lanes_branch_asks_from_anywhere(self):
+        # the flag follows the lane's branch too: another lane, or a worktree no lane owns,
+        # pushing it asks (a copy under a new name is past this check: a documented limit)
+        self.add_lane("fix", "lane/fix")
+        stray = os.path.join(self.tmp, "stray")
+        git("worktree", "add", "-q", "--detach", stray, "lane/fix", cwd=self.main)
+        places = (self.lanes["feat-x"], stray, self.lanes["feat"])
+        self.assertKind("none", "git push origin lane/fix", cwd=self.lanes["feat-x"])
+        self.assertKind("none", "git push origin lane/fix", cwd=stray)
+        self.flag_private_fix("fix")
+        for cwd in places:
+            self.assertIn("private", self.assertKind("ask", "git push origin lane/fix", cwd=cwd))
+        self.assertKind("none", "git push origin feat/x", cwd=self.lanes["feat-x"])
+
     def test_a_flagged_lane_that_isnt_shared_asks_for_every_push_form(self):
         self.add_lane("fix", "fix")
         lane = self.lanes["fix"]

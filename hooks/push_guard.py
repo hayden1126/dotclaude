@@ -47,7 +47,10 @@ standing OK becomes a permission prompt, never a silent run. A passing push gets
 settings' `Bash(git push origin *)` allow runs it and its asks (`*main*`, `*HEAD*`, `*+*`, a
 leading flag) still win. A repo not opted in, a lane not on its lane/<id> branch, or a cwd
 outside a repo gets no output: CLAUDE.md's prose rule stands there. The one exception is a
-lane with the private-fix flag: each of its pushes asks, shared lane or not.
+lane with the private-fix flag: each of its pushes asks, shared lane or not, and so does a push
+of its recorded branch from any other checkout of the repo. Known limit: the same commits
+pushed under another branch name from elsewhere pass that check (the denylist scan still runs
+only for the standing OKs).
 
 Reuse by path, never by sys.path: excluded_guard's zsh lexer, git option table and branch
 checks, and gh_publish_check's denylist reader and matcher. Every git call runs a system git
@@ -245,8 +248,9 @@ class Place:
 
 
 def place(cwd):
-    """The Place for cwd, or None (not a repo, not opted in, or neither the main checkout nor
-    inside a registered lane's folder). GitFail when git can't say."""
+    """The Place for cwd, or None (not a repo, or not opted in): "lead" for the main checkout,
+    "lane" inside a registered lane's folder, "other" for any other checkout of the repo.
+    GitFail when git can't say."""
     try:
         out = git(cwd, "rev-parse", "--path-format=absolute", "--show-toplevel",
                   "--git-common-dir").decode("utf-8", "surrogateescape").splitlines()
@@ -278,7 +282,7 @@ def place(cwd):
         if recorded is not None:
             break
         if os.path.dirname(d) == d:
-            return None
+            return Place("other", top, common, config=config, shared=False)
         d = os.path.dirname(d)
     # a lane not on lane/<its id>, or a checkout nested in one, gets no standing OK; its
     # private-fix flag still asks
@@ -307,6 +311,30 @@ def registered(common, lane_id, top):
     if not (isinstance(path, str) and os.path.realpath(path) == top):
         return None
     return branch if isinstance(branch, str) else None
+
+
+def flagged_owner(common, branch):
+    """The flagged lane whose record names branch, or None: the private-fix flag follows the
+    lane's branch wherever it is pushed from. Unsure when a lane record can't be read."""
+    lanes = os.path.join(common, "lanes")
+    try:
+        names = sorted(os.listdir(lanes))
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise Unsure(f"the lane records can't be listed ({type(e).__name__})") from None
+    for lane_id in names:
+        if lane_id.startswith("_"):  # lanelib's own entries (locks), never a lane
+            continue
+        try:
+            text = read_small(os.path.join(lanes, lane_id, "lane.json"))
+            rec = json.loads(text) if text is not None else None
+        except (OSError, ValueError) as e:
+            raise Unsure(f"lane {lane_id}'s record can't be read ({type(e).__name__})") from None
+        if isinstance(rec, dict) and rec.get("branch") == branch \
+                and private_flagged(common, lane_id):
+            return lane_id
+    return None
 
 
 def private_flagged(common, lane_id):
@@ -620,8 +648,16 @@ def classify(event):
         return "ask", f"{TAG} {STANDING} Why: {e}."
     if pl is None:
         return "none", ""
+    try:
+        owner = flagged_owner(pl.common, branch) if branch else None
+    except Unsure as e:
+        return "ask", f"{TAG} {STANDING} Why: {e}."
+    if owner:
+        return "ask", (f"{TAG} {STANDING} Why: {branch} is lane {owner}'s branch, and that lane "
+                       "fixes a private finding (`lane new --private-fix`), so each push of it "
+                       "asks.")
     if not pl.shared:
-        if not private_flagged(pl.common, pl.lane_id):
+        if pl.kind != "lane" or not private_flagged(pl.common, pl.lane_id):
             return "none", ""
         return "ask", (f"{TAG} {STANDING} Why: lane {pl.lane_id} fixes a private finding "
                        "(`lane new --private-fix`), so each of its pushes asks.")
