@@ -1033,6 +1033,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     one with no status file too (Hayden: every repo should have one, it is a norm); a
     per-repo setting may name the file; forks to others' repos are its own fork. Order: after
     mocks-sidebar, before demo-av.
+    two-machine's brief grew (Hayden's PR 3 picks, 2026-12-05): 3-4 devices on one Tailscale
+    network, lanes handed between devices and people; per-device ledger refs
+    `refs/lanes/<device>` on origin; branches `lane/<id>`; fixed session names
+    `dotclaude/lead` and `dotclaude/<lane id>` messaged by name (after a Mac-to-PC spike);
+    settings.json sets `crossSessionInbound` accept. PR 2's no-prompt push keys on branch
+    `lane/<id>` (Hayden re-approves the CLAUDE.md sentence). Its record has the open forks.
   - **2026-12-03 ~05:05Z, the lead passed at 483k.** Merged and installed from main since
     the last pass: #197, #201, #198, #199, #202, #172 (practices, kept open; its research-gate
     PR #205 is draft and parked), #203 (merge-admin, closed). Live: bash-overwrite and
