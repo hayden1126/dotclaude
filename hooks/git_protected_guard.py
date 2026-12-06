@@ -90,19 +90,18 @@ object, index and config reads (rev-parse, rev-list, merge-base, diff-tree, diff
 --cached, ls-tree, ls-files -s, for-each-ref, config --get) with --no-ext-diff --no-textconv:
 git never reads the worktree, so no filter, driver or hook runs. A worktree file under a
 protected root (listed by literal pathspecs, so a large repo costs what its protected files
-do) is hashed by this module (Repo.worktree_vs_index), compared as git compares it under the repo's
-core.fileMode and core.symlinks. The whole check has a BUDGET; running out refuses.
+do) is hashed by this module (Repo.worktree_vs_index), compared as git compares it under the
+repo's core.fileMode and core.symlinks. The whole check has a BUDGET; running out refuses.
 
 Accepted limits (accidents, not an adversary, are the target): a git command run through
 xargs, eval, an alias, a function or a script file, or a `bash -c` script with an expansion,
 isn't seen (bash_words.calls); one call's paths are worked out from the repo as it is before
 the command, so an earlier call in the same line (`git fetch && git rebase`) isn't modeled;
 rebase -i todo edits; a worktree change that isn't staged is seen only by what resets the
-worktree (a stash push, a reset --hard, a forced switch or checkout, a rebase --skip or --abort), so
-checkout <tree> -- <paths> and restore can rewrite one unseen; an untracked
-file is never seen, so a stash -u or -a that deletes a protected one, or a checkout that
-writes over one, isn't refused; other tree writers (apply, read-tree -u, checkout-index)
-aren't judged.
+worktree (a stash push, a reset --hard, a forced switch or checkout, a rebase --skip or
+--abort), so checkout <tree> -- <paths> and restore can rewrite one unseen; an untracked file
+is never seen, so a stash -u or -a that deletes a protected one, or a checkout that writes over
+one, isn't refused; other tree writers (apply, read-tree -u, checkout-index) aren't judged.
 
 Denies are logged to $XDG_STATE_HOME/dotclaude/git-protected-guard.log. judge(event) returns the
 reason or None, for in-process callers. tests/setup/test_git_protected_guard.py holds the cases.

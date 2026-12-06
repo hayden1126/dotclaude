@@ -656,10 +656,11 @@ It fails closed: a target that won't resolve, a git error, an expansion in a git
 `cd` lost, a command that won't parse, a missing or unreadable `policy.toml` or settings file,
 a state file in the git dir (such as `BISECT_START`) that is a symlink, isn't a regular file or
 is over 64 KiB, a patch that isn't a regular file, or a check past its 3-second budget refuses
-the call. The files it reads are opened without blocking, so a FIFO can't stall it. Its git is hardened as the hook runs
-outside the sandbox in a repo whose config a sandboxed session may have written: a system git,
-no `GIT_*` variables, no global or system config, no transport, `core.fsmonitor` off, and only
-object and index reads, so no filter, driver or hook runs. A worktree file under a protected
+the call. The files it reads are opened without blocking, so a FIFO can't stall it. Its git is
+hardened as the hook runs outside the sandbox in a repo whose config a sandboxed session may
+have written: a system git, no `GIT_*` variables, no global or system config, no transport,
+`core.fsmonitor` off, and only object, index and config reads, so no filter, driver or hook
+runs. A worktree file under a protected
 root (only those are listed, so a large repo costs what its protected files do) is hashed by
 the guard itself, unfiltered (a file a clean filter or eol conversion would normalise counts as
 changed), and compared as git compares it under the repo's `core.fileMode` and `core.symlinks`.
