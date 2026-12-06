@@ -216,13 +216,31 @@ class LanePushes(Base):
         self.add_lane("fix", "lane/fix")
         stray = os.path.join(self.tmp, "stray")
         git("worktree", "add", "-q", "--detach", stray, "lane/fix", cwd=self.main)
-        places = (self.lanes["feat-x"], stray, self.lanes["feat"])
+        places = (self.lanes["feat-x"], stray, self.lanes["feat"], self.main)
         self.assertKind("none", "git push origin lane/fix", cwd=self.lanes["feat-x"])
         self.assertKind("none", "git push origin lane/fix", cwd=stray)
         self.flag_private_fix("fix")
         for cwd in places:
             self.assertIn("private", self.assertKind("ask", "git push origin lane/fix", cwd=cwd))
         self.assertKind("none", "git push origin feat/x", cwd=self.lanes["feat-x"])
+
+    def test_a_push_the_parser_refuses_asks_while_any_lane_is_flagged(self):
+        # a refused parse names no branch, so it can't be matched to the flagged lane's: while
+        # any lane carries the flag, every refused push asks, from every checkout
+        self.add_lane("fix", "lane/fix")
+        stray = os.path.join(self.tmp, "stray")
+        git("worktree", "add", "-q", "--detach", stray, "lane/fix", cwd=self.main)
+        refused = ("git push origin lane/fix:refs/heads/lane/fix "
+                   "--force-with-lease=refs/heads/lane/fix:abcdef1",
+                   "git push origin refs/heads/lane/fix", "git push origin lane/fix feat/x",
+                   "git push origin  lane/fix")
+        for c in refused:
+            for cwd in (self.lanes["feat-x"], stray):
+                self.assertKind("none", c, cwd=cwd)
+        self.flag_private_fix("fix")
+        for c in refused:
+            for cwd in (self.lanes["feat-x"], stray, self.lanes["feat"], self.main):
+                self.assertKind("ask", c, cwd=cwd)
 
     def test_a_flagged_lane_that_isnt_shared_asks_for_every_push_form(self):
         self.add_lane("fix", "fix")

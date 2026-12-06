@@ -48,7 +48,8 @@ settings' `Bash(git push origin *)` allow runs it and its asks (`*main*`, `*HEAD
 leading flag) still win. A repo not opted in, a lane not on its lane/<id> branch, or a cwd
 outside a repo gets no output: CLAUDE.md's prose rule stands there. The one exception is a
 lane with the private-fix flag: each of its pushes asks, shared lane or not, and so does a push
-of its recorded branch from any other checkout of the repo. Known limit: the same commits
+of its recorded branch from any other checkout of the repo; while any lane is flagged, a push
+the parser refuses (no branch to match) asks from every checkout. Known limit: the same commits
 pushed under another branch name from elsewhere pass that check (the denylist scan still runs
 only for the standing OKs).
 
@@ -315,7 +316,8 @@ def registered(common, lane_id, top):
 
 def flagged_owner(common, branch):
     """The flagged lane whose record names branch, or None: the private-fix flag follows the
-    lane's branch wherever it is pushed from. Unsure when a lane record can't be read."""
+    lane's branch wherever it is pushed from. With branch None (a push the parser refused, so
+    no branch to match) any flagged lane counts. Unsure when a lane record can't be read."""
     lanes = os.path.join(common, "lanes")
     try:
         names = sorted(os.listdir(lanes))
@@ -331,7 +333,7 @@ def flagged_owner(common, branch):
             rec = json.loads(text) if text is not None else None
         except (OSError, ValueError) as e:
             raise Unsure(f"lane {lane_id}'s record can't be read ({type(e).__name__})") from None
-        if isinstance(rec, dict) and rec.get("branch") == branch \
+        if isinstance(rec, dict) and (branch is None or rec.get("branch") == branch) \
                 and private_flagged(common, lane_id):
             return lane_id
     return None
@@ -648,14 +650,16 @@ def classify(event):
         return "ask", f"{TAG} {STANDING} Why: {e}."
     if pl is None:
         return "none", ""
-    try:
-        owner = flagged_owner(pl.common, branch) if branch else None
+    try:  # branch is None only with a refusal: a push whose branch can't be read
+        owner = flagged_owner(pl.common, branch)
     except Unsure as e:
         return "ask", f"{TAG} {STANDING} Why: {e}."
     if owner:
-        return "ask", (f"{TAG} {STANDING} Why: {branch} is lane {owner}'s branch, and that lane "
-                       "fixes a private finding (`lane new --private-fix`), so each push of it "
-                       "asks.")
+        what = (f"{branch} is lane {owner}'s branch" if branch else
+                f"this push's branch can't be read ({refusal}), and lane {owner}")
+        return "ask", (f"{TAG} {STANDING} Why: {what}" + (", and that lane" if branch else "")
+                       + " fixes a private finding (`lane new --private-fix`), so each push of "
+                       "its branch asks.")
     if not pl.shared:
         if pl.kind != "lane" or not private_flagged(pl.common, pl.lane_id):
             return "none", ""
