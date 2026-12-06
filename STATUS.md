@@ -1043,6 +1043,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-06: #206 (bash-overwrite) merged as 329fc18**, chain done: DA15 pre-check clean,
+    `lane sync-main 206`, reinstalled from main (the wide `Bash(claude *accept-program*)` deny is
+    live, so the accept-program inventory failure is gone from every trial; Hayden's interim
+    machine deny can go), CLAUDE.md link checked. Mac gate passed first: on bash 3.2 the shim's
+    `${var//}` passes cost 36 s on a dense 16 KB event at 8dc3ee8; 8152811 caps the bash cut at
+    2 KB below bash 5 (0.12-0.14 s), larger events go to python (0.05-0.07 s). `lane done`
+    refused once (a Waiting line after its record write); the lane rewrites and resends.
+    two-machine told its turn (#204).
   - **2026-12-06: #211 (gh-merge-ask) merged as f40af44**, chain done: DA15 pre-check clean,
     `lane sync-main 211`, reinstalled from main (install hold released; `Bash(gh api *merge*)` is
     gone, the gh hook asks only on real merges), CLAUDE.md link checked, lane closed.
