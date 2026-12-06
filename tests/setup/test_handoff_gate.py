@@ -451,6 +451,11 @@ class Spellings(Base):
                     self.assertAllowed(command)  # sandboxed: no exempt pattern, config unwritable
         self.assertRefused("gh config set", "gh config", off=True)  # no key to read
         self.assertRefused("gh config set --frob x y", "gh config", off=True)
+        # Round-9 delta review: a flag before the subcommand hides it (cobra strips it).
+        for command in ("gh config --host github.com set browser x", "gh config -h x set pager y"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "gh config", off=True)
+                self.assertAllowed(command)
         for command in ("gh config set git_protocol ssh", "gh config get pager",
                         "gh config list"):
             with self.subTest(command=command):

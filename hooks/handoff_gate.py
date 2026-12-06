@@ -139,6 +139,9 @@ Known limits:
   ready 5` with `alias g=gh`), or a program not in runs_text's lists that runs a script given
   as text (`git -c alias.x='!gh pr ready 5' x`, sed's `e`, make). Claude Code shows every
   sandbox-off call to the owner or the auto-mode classifier first.
+- Sandbox-off, a file write can set what gh runs later: config_or_exec refuses gh's own
+  `gh config set browser ...`, but `printf 'browser: x' >> $HOME/.config/gh/config.yml` (any
+  program writing any file) isn't a gh call, and a gate on gh can't see it.
 - The reader is checked against `zsh -f` by a differential over random commands built from a
   fixed set of about 50 atoms (words, quotes, redirects, operators, `<1-1>`, `%1`, `a:b` and
   the like): about 3,100 readable ones on 2026-12-05 gave gh the same args, with a file `1` in
@@ -1020,6 +1023,10 @@ def config_or_exec(w1, rest):
         raise Deny(f"{TAG} `gh {w1} exec` runs an extension, which runs outside the sandbox "
                    "with gh's login where the gate can't judge it. Run it sandboxed, or run "
                    "the gh calls it makes as plain gh calls.")
+    if w1 == "config" and rest and rest[0].startswith("-"):
+        raise Deny(f"{TAG} A flag before `gh config`'s subcommand hides which one runs (cobra "
+                   "takes an unknown flag's value as its own), so the gate can't tell a `set` "
+                   "that names a command. Put the subcommand first: `gh config set ...`.")
     if w1 != "config" or sub != "set":
         return
     after = rest[rest.index("set") + 1:]
