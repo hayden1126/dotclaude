@@ -468,15 +468,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     dotclaude's included. Hayden's decisions (2026-12-01, relayed by the Mac session; goal: more
     compute and RAM, less lock contention, not both machines always on, a lane's work sometimes
     moves between them):
-    1. No lane record leaves its machine (the repo is public; `.lane/` is ignored). Lanes are named
-       `mac-*` / `pc-*` and push their branch at start and at checkpoints. `lane ls` and overlap
+    1. No lane record leaves its machine (the repo is public; `.lane/` is ignored). Lanes were to be
+       named `mac-*` / `pc-*` (replaced 2026-12-05: branches `lane/<id>`, ids free, and per-device
+       ledger refs `refs/lanes/<device>` on origin) and push their branch at start and at checkpoints. `lane ls` and overlap
        read the other machine's pushed lane branches and PRs; `lane trial` can opt in to merge them.
     2. The PC leads when both are on, by choice, not detection: a pushed "lead machine" line in the
        lead branch's STATUS (default pc); `lane lead` pulls the lead branch, takes the role, pushes.
     3. Standing OK to push the lead branch only, guarded: refused if its commits touch anything but
        STATUS.md and the lead's docs.
-    4. Standing OK to push a lane's own `mac-*`/`pc-*` branch only, guarded (never main or another
-       branch). 3 and 4 need CLAUDE.md's push rule amended and the guards built; until they merge,
+    4. Standing OK to push a lane's own branch only, guarded (never main or another branch); keyed
+       on `mac-*`/`pc-*` names at first, on branch `lane/<its id>` since Hayden's 2026-12-05 re-approval
+       (two-machine 70213f1). 3 and 4 need CLAUDE.md's push rule amended and the guards built; until they merge,
        pushes still ask. Other repos (Hayden, 2026-12-01, in the lead's dialog): the mechanism is
        `lane`'s, so every repo gets it; 3 and 4 are a per-repo opt-in, and dotclaude and two other
        repos' lanes opt in. In a public repo (Hayden's pick B, 2026-12-02, relayed by the Mac
