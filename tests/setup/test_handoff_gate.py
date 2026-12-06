@@ -227,7 +227,11 @@ class Spellings(Base):
               "gh pr ready 5 <<< x", "gh pr ready =5", "gh pr ready 5 !", "gh pr ready 5 |& cat",
               "gh pr view 5 > $TMPDIR/b.md", "gh pr ready 'a''b'", "gh pr ready 3>x",
               "gh pr ready 5 &&", "gh pr view 5; eval 'gh pr ready 5'",
-              "gh pr view 5\nalias x='gh pr ready 5'", "gh pr view 5; GH_REPO=o/x gh pr ready 5")
+              "gh pr view 5\nalias x='gh pr ready 5'", "gh pr view 5; GH_REPO=o/x gh pr ready 5",
+              # Review 6, finding 1: zsh reads `<1-1>` as a numeric-range glob, so no `<` reads.
+              "gh pr create -t/proc/<1-1> --draft=false", "gh pr view 5 < /dev/null",
+              "gh pr view 5 2>>err", "gh pr view 5 >&1", "gh pr view 5 1>&2",
+              'gh pr view 5 > "a b"', "gh pr view 5 > 'o'")
     # Sandbox-off only: the first word isn't gh, so sandboxed these have no login.
     UNREAD_OFF = ("GH_REPO=o/r gh pr ready 5", "/usr/bin/gh pr ready 5", 'eval "gh pr merge 5"',
                   "echo 5 | xargs gh pr ready", "GH=gh; $GH pr ready 5",
@@ -247,7 +251,8 @@ class Spellings(Base):
                   "GH_REPO=o/x; gh pr ready 5", "alias g='gh pr ready 5'\ng",
                   "python3 -c 'import os; os.system(\"gh pr ready 5\")'",
                   "if true; then cd /; fi; gh pr ready 5", "echo 'gh pr ready 5' | sh",
-                  "gh pr view 5 | xargs echo")
+                  "gh pr view 5 | xargs echo", "GH_REPO+=x; gh pr ready 5",
+                  "GH_REPO+=/x gh pr ready 5")
     # Ordinary forms that read, in both modes.
     READ = ("gh pr view 5 --json mergeable | jq -r .mergeable", "gh pr checks 5 && echo ok",
             "gh api repos/o/r/pulls/5/comments --paginate | jq length",
@@ -255,7 +260,7 @@ class Spellings(Base):
             "gh run view 1 --log-failed | tail -50", "gh pr view 5 > out.json",
             "gh pr view 5 2>&1 | head", "gh pr view 5 2>/dev/null", "# gh pr ready\ngh pr view 5",
             "gh pr list --search 'is:open $x'", "gh pr view 5 -q .title >> notes.md",
-            "eval ls", "ls")
+            "eval ls", "ls", "gh pr view 5 >&2", "gh pr view 5 1>o", "gh pr view 5 2>err")
     # Read, and each gh call judged: allowed after a handoff, refused while stale.
     JUDGED = ("gh pr ready 5 && echo ok", "gh pr ready 5 | cat", "gh pr ready 5 > out",
               "gh pr merge 5\ngh pr ready 5", "gh pr view 5 | cat; gh pr ready 5",
@@ -340,6 +345,37 @@ class Spellings(Base):
                 with self.subTest(command=command):
                     self.assertRefused(command, "can't read this command")
                     self.assertRefused(command, "can't read this command", off=True)
+
+    # The strict alphabet, spelled out here so that loosening the gate's fails this test.
+    WORD = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./:,@%+=-"
+
+    def test_the_alphabet_table(self):
+        # Review 6, finding 5: every printable ASCII character outside the word alphabet and the
+        # read operators refuses unquoted; inside double quotes `\`, `$` and backtick refuse.
+        ops = " |;>'\""
+        for c in map(chr, range(0x21, 0x7f)):
+            command = f"gh pr view 5 x{c}y"
+            with self.subTest(c=c):
+                if c in self.WORD:
+                    self.assertAllowed(command)
+                    self.assertAllowed(command, off=True)
+                elif c not in ops:
+                    self.assertRefused(command, "can't read this command")
+                    self.assertRefused(command, "can't read this command", off=True)
+        for c in "\\$`":
+            with self.subTest(c=c):
+                self.assertRefused(f'gh pr view 5 "x{c}y"', "can't read this command")
+        for command in ("gh pr view 5 <1", "gh pr view 5 x<1-1>", "gh pr view 5 ?",
+                        "gh pr view 5 ^x", "gh pr view 5 x^y", "gh pr view 5 x?"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "can't read this command")
+
+    def test_unquoted_braces_say_to_quote_the_word(self):
+        # Review 6, finding 7.
+        reason = self.assertRefused("gh api repos/{owner}/{repo}/pulls", "can't read")
+        self.assertIn("'repos/{owner}/{repo}/pulls'", reason)
+        self.assertAllowed("gh api 'repos/{owner}/{repo}/pulls'")
+        self.assertNotIn("brace", self.assertRefused("gh pr view $X", "can't read"))
 
     def test_non_ascii_counts_only_outside_quotes(self):
         # A quoted title stays one word, as zsh reads it, so the --draft in it is no flag.
@@ -646,6 +682,17 @@ class Aliases(Base):
         self.assertAllowed("gh log", off=True)
         self.assertRefused("gh nosuchalias 5", "extension", off=True)
 
+    def test_an_alias_reads_under_the_strict_rule(self):
+        # Review 6, finding 2: gh splits an alias with google/shlex, which drops a `#` comment
+        # and keeps `|` in a word; the gate refuses what it can't read the same way.
+        self.gh.aliases = ("mc: 'pr create -t x #c --draft'\npp: 'pr view 5 | cat'\n"
+                           "rd: pr ready $1\nok: pr create -t x --draft\n")
+        for command in ("gh mc", "gh pp", "gh rd '5 #x'", "gh rd '5 $(x)'"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "can't be read", off=True)
+        self.assertAllowed("gh ok", off=True)
+        self.assertAllowed("gh rd 5", off=True)
+
     def test_an_alias_list_failure_fails_closed(self):
         self.gh.fail = True
         self.assertRefused("gh rdy 5", "gh", off=True)
@@ -760,6 +807,26 @@ class PlainRules(Base):
         self.git("remote", "add", "same", "https://github.com/o/r.git")
         self.git("update-ref", "refs/remotes/same/feat", "HEAD")
         self.assertAllowed("gh pr create -t x -b y")
+
+    def test_create_looks_where_git_pushes(self):
+        # Review 6, finding 6: a triangular setup pushes to pushRemote or remote.pushDefault,
+        # not to the remote the branch pulls from.
+        self.git("remote", "add", "mine", "https://github.com/me/r.git")
+        self.git("config", "branch.feat.remote", "origin")  # origin/feat is at the tip
+        self.git("update-ref", "refs/remotes/mine/feat", "HEAD~1")
+        self.assertAllowed("gh pr create -t x -b y")
+        for key in ("remote.pushDefault", "branch.feat.pushRemote"):
+            with self.subTest(key=key):
+                self.git("config", key, "mine")
+                self.assertRefused("gh pr create -t x -b y", "push first", "refs/remotes/mine/feat")
+                self.git("update-ref", "refs/remotes/mine/feat", "HEAD")
+                self.assertAllowed("gh pr create -t x -b y")
+                self.git("update-ref", "refs/remotes/mine/feat", "HEAD~1")
+                self.git("config", "--unset", key)
+        # pushRemote wins over remote.pushDefault.
+        self.git("config", "remote.pushDefault", "origin")
+        self.git("config", "branch.feat.pushRemote", "mine")
+        self.assertRefused("gh pr create -t x -b y", "push first")
 
     def test_a_branch_no_worktree_holds_refuses(self):
         self.gh.pr["headRefName"] = "elsewhere"

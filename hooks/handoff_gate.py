@@ -21,11 +21,13 @@ run exempt. Re-probe after a Claude Code update. So (route):
               since its text, quotes and backslashes taken out, names gh. Outside quotes a word
               holds only [A-Za-z0-9_./:,@%+=-] (no `=` first); single-quoted text is literal;
               double-quoted text holds no `$`, backtick or backslash. Commands are split at `|`,
-              `||`, `&&`, `;` and newlines; a redirect is `>`, `>>`, `2>`, `2>&1` or `<` with a
-              literal target; a line starting with `#` is a comment. Nothing else reads: `$` in
-              any form, a backtick, parentheses, braces, `!`, a glob, `~`, `^`, a `#` mid-line, a
-              lone `&`, a heredoc, a backslash, a character outside printable ASCII outside
-              quotes (an NBSP or \\r is a blank to some readers and part of a word to zsh).
+              `||`, `&&`, `;` and newlines; a redirect is `>`, `>>`, `1>` or `2>` with a target
+              of word characters alone, or `2>&1` or `>&2`; a line starting with `#` is a
+              comment. Nothing else reads: `$` in any form, a backtick, parentheses, braces, `!`,
+              a glob, `~`, `^`, a `#` mid-line, a lone `&`, any `<` (zsh reads `<1-1>` as a
+              numeric-range glob: review 6), a backslash, a character outside printable ASCII
+              outside quotes (an NBSP or \\r is a blank to some readers and part of a word to
+              zsh).
   segments    A segment whose first word is a bare gh is a gh call, judged in full, below.
               Sandbox-off, a first word that is no gh builtin or alias is an extension, which
               runs with gh's login: it refuses. A `cd <literal>` sets the cwd of the gh calls
@@ -39,7 +41,8 @@ run exempt. Re-probe after a Claude Code update. So (route):
               interpreter that names gh). gh named only inside a quoted argument (`git commit -m
               "fix the gh docs"`) is text.
   too long    Over CMD_MAX, such a command refuses unread.
-The refusal names the fix: spell values out (no $ or other expansion) and run gh as plain calls.
+The refusal names the fix: spell values out (no $ or other expansion) and run gh as plain calls;
+with a brace outside quotes it adds: quote the word, as in 'repos/{owner}/{repo}/pulls'.
 
 Gated calls in a gh call, read with gh_publish_check.py's parse_flags (argv order kept, so
 pflag's last spelling wins):
@@ -59,10 +62,11 @@ path is or ends in `graphql` is GraphQL; its query is read inline, from `-F quer
 `--input`, with JSON escapes decoded. Each GraphQL pullRequestId must be a literal node id or a
 `$var` bound to one, every literal PR node id is judged, and a mutation with any part this can't
 read refuses. A gh alias (sandbox-off only) is expanded from `gh alias list` as gh does,
-$N filled in before the split (expand_alias); a `!` alias, a shell script gh runs with its
-login, must read under the strict rule (its gh calls judged) or refuses when it names gh. A
-flag before gh's
-command word, a non-GET endpoint built by an expansion or holding a placeholder gh fills itself
+$N filled in before the split (expand_alias), and its expansion must read as one command of
+words under the strict rule (alias_words: gh's google/shlex split drops a `#` comment and keeps
+`|`, `;` and `>` in a word, so none of those reads); a `!` alias, a shell script gh runs with
+its login, must read under the strict rule (its gh calls judged) or refuses when it names gh. A
+flag before gh's command word, a non-GET endpoint built by an expansion or holding a placeholder gh fills itself
 other than {owner}/{repo}, refuses.
 
 Rules:
@@ -113,9 +117,13 @@ Known limits:
   ready 5` with `alias g=gh`), or a program not in runs_text's lists that runs a script given
   as text (`git -c alias.x='!gh pr ready 5' x`, sed's `e`, make). Claude Code shows every
   sandbox-off call to the owner or the auto-mode classifier first.
-- The reader matches `zsh -f` (a differential of about 3,500 random readable commands, 2026-12-05,
-  found no difference in gh's args); an option set in the user's shell snapshot that changes
-  word splitting or quoting other than rc_quotes (whose `''` is refused) isn't modelled. A cd's
+- The reader is checked against `zsh -f` by a differential over random commands built from a
+  fixed set of about 50 atoms (words, quotes, redirects, operators, `<1-1>`, `%1`, `a:b` and
+  the like): about 3,100 readable ones on 2026-12-05 gave gh the same args, with a file `1` in
+  the cwd. That covers those atoms only: round 5's run had no `<n-m>` atom and missed the
+  numeric-range glob review 6 found. An option set in the user's shell snapshot that changes
+  word splitting, quoting or globbing other than rc_quotes (whose `''` is refused) isn't
+  modelled. A cd's
   relative target is joined to the cwd: CDPATH and cdable_vars aren't read.
 - STATUS.md is compared with HEAD's blob by content, CRLF read as LF; another eol or filter
   conversion reads as an uncommitted edit and refuses.
@@ -133,7 +141,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import time
@@ -653,20 +660,24 @@ SETTERS = {".", "source", "exec", "command", "builtin", "noglob", "nocorrect", "
            "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "foreach",
            "end", "case", "esac", "select", "function"}
 CHAINS = ("&&", "||", "|")
+# An assignment word: NAME=, NAME+= or NAME[...]= (review 6).
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*(\[[^\]]*\])?\+?=")
 
 
-def strict_segments(command):
+def strict_segments(command, one=False):
     """command split into [(words, op)] when it reads under the strict alphabet, else None.
     words: [(text, bare)], quotes taken out, bare when the word had none; op: the `|`, `||`,
     `&&`, `;` or newline after it ("" at the end). Outside quotes a word holds only WORD_CHARS
     (no `=` first); single-quoted text is literal (but `''` right after a closing quote, which
     zsh's rc_quotes reads as a quote, isn't read), double-quoted text holds no `$`, backtick or
-    backslash; blanks are spaces and tabs. A redirect is `<`, `>` or `>>` (after a bare 1 or 2
-    for `>`) with a literal target, which isn't a word, or `>&1`/`>&2`. A line whose first
+    backslash; blanks are spaces and tabs. A redirect is `>`, `>>`, `1>` or `2>` with a target
+    of WORD_CHARS alone, which isn't a word, or `2>&1` or `>&2`. No `<` reads: zsh reads `<1-1>`
+    as a numeric-range glob (review 6), and gh needs no input redirect. A line whose first
     non-blank is `#` is a comment. Newlines after `|`, `||` or `&&` continue the command, as in
     the shell. Anything else ($ in any form, a backtick, parentheses, braces, `!`, a glob, `~`,
     `^`, a `#` mid-line, a lone `&`, a heredoc, a backslash, a character outside printable ASCII,
-    an operator with an empty side) can't be read."""
+    an operator with an empty side) can't be read. one: words alone, with no operator,
+    redirect, comment or newline (a gh alias's expansion, which gh splits itself)."""
     segs, words, word = [], [], []
     inword, bare, target, at_line, chained = False, True, False, True, False
     i, n = 0, len(command)
@@ -692,12 +703,12 @@ def strict_segments(command):
         c = command[i]
         if c == "'":
             j = command.find("'", i + 1)
-            if j < 0 or command.startswith("'", j + 1):
+            if j < 0 or command.startswith("'", j + 1) or target:
                 return None
             word.append(command[i + 1:j])
         elif c == '"':
             j = command.find('"', i + 1)
-            if j < 0 or any(ch in command[i + 1:j] for ch in "$`\\"):
+            if j < 0 or any(ch in command[i + 1:j] for ch in "$`\\") or target:
                 return None
             word.append(command[i + 1:j])
         elif c in WORD_CHARS:
@@ -706,6 +717,8 @@ def strict_segments(command):
             word.append(c)
             inword, i, at_line = True, i + 1, False
             continue
+        elif c in "#\n;|&>" and one:
+            return None
         elif c == "#" and at_line and not inword:
             j = command.find("\n", i)
             i = n if j < 0 else j
@@ -722,23 +735,27 @@ def strict_segments(command):
                 return None
             at_line, chained, i = True, False, i + 1
             continue
-        elif c in "<>":
+        elif c == ">":
             text = "".join(word)
             fd = inword and bare and text.isdigit()
-            if fd and not (c == ">" and text in ("1", "2")):
+            if fd and text not in ("1", "2"):
                 return None  # another fd: zsh reads it as one, the args would differ
             if fd:
                 word, inword = [], False
             close()
             if target:
                 return None
-            k = 2 if command.startswith(">>", i) else 1
-            nxt = command[i + k:i + k + 1]
-            if c == ">" and k == 1 and nxt == "&":
-                if not re.match(r"&[12](?:[ \t\n;|&]|$)", command[i + 1:i + 4]):
+            if command.startswith(">&", i):
+                pair = (text if fd else "") + command[i:i + 3]
+                if pair not in ("2>&1", ">&2") or not re.match(r"[ \t\n;|&]|$",
+                                                                command[i + 3:i + 4]):
                     return None
                 i += 3
                 continue
+            k = 2 if command.startswith(">>", i) else 1
+            nxt = command[i + k:i + k + 1]
+            if k == 2 and fd:
+                return None  # `2>>` and `1>>` aren't in the alphabet
             if nxt and nxt in "<>|!&(":
                 return None
             target, i, at_line = True, i + k, False
@@ -779,7 +796,7 @@ def runs_text(words):
     """Whether a segment's command runs a script given as text or changes how a later command
     runs: SHELLS, SETTERS, an assignment, or WRAPPERS when the segment names gh."""
     first = words[0][0]
-    if first in SETTERS or re.match(r"[A-Za-z_]\w*=", first):
+    if first in SETTERS or ASSIGNMENT.match(first):
         return True
     names = [os.path.basename(w) for w, _ in words]
     if any(n in SHELLS for n in names):
@@ -839,6 +856,8 @@ TOO_LONG = (f"This command names gh and is over {CMD_MAX} characters, too long t
             "time: run gh as plain calls, with any body in a file")
 UNREAD = ("The gate can't read this command, and gh in it may run with your login: spell "
           "values out (no $ or other expansion) and run gh as plain calls")
+BRACES = ("; a word with braces must be quoted, as in 'repos/{owner}/{repo}/pulls' (still "
+          "refused unquoted, since zsh may expand it)")
 
 
 def route(event, command):
@@ -855,8 +874,23 @@ def route(event, command):
     cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else None
     calls = strict_calls(command, cwd)
     if calls is None:
-        return (f"{TAG} {UNREAD}." if GH_WORD.search(flat(command)) else None), []
+        if not GH_WORD.search(flat(command)):
+            return None, []
+        return f"{TAG} {UNREAD}{BRACES if unquoted_brace(command) else ''}.", []
     return None, calls
+
+
+def unquoted_brace(command):
+    """Whether command holds a brace outside quotes."""
+    quote = None
+    for c in command:
+        if quote:
+            quote = None if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c in "{}":
+            return True
+    return False
 
 def read_actions(event, call, local=False):
     """The gated actions of one gh call. local: aliases and gh api calls are left out (each
@@ -1254,10 +1288,7 @@ def expand_alias(name, rest, call):
                        "gh as plain calls.")
         return []
     if "$" not in text:
-        try:
-            return [gp.Call(shlex.split(text) + list(rest), call.cwd)]
-        except ValueError:
-            raise Refuse(f"gh alias {name} can't be parsed") from None
+        return [gp.Call(alias_words(name, text) + list(rest), call.cwd)]
     # Whether gh appends the arguments no $N took once every $ is filled isn't certain here,
     # so both readings are judged: any refusal stands.
     extra = []
@@ -1268,12 +1299,21 @@ def expand_alias(name, rest, call):
             extra.append(arg)
     if re.search(r"\$\d", text):
         return []
-    try:
-        words = shlex.split(text)
-    except ValueError:
-        raise Refuse(f"gh alias {name} can't be parsed") from None
+    words = alias_words(name, text)
     readings = [words] + ([words + extra] if extra else [])
     return [gp.Call(w, call.cwd) for w in readings]
+
+
+def alias_words(name, text):
+    """The words of a gh alias's expansion (its $N filled in), read by the strict reader as one
+    command: gh splits it with google/shlex, which drops a `#` comment and keeps `|`, `;` and
+    `>` in a word, so any of those, or anything else the reader can't read, refuses (review 6,
+    finding 2)."""
+    segs = strict_segments(text, one=True)
+    if segs is None or len(segs) != 1:
+        raise Refuse(f"gh alias {name}'s expansion can't be read (gh splits it its own way): "
+                     "run the gh call it stands for written out")
+    return [w for w, _ in segs[0][0]]
 
 
 # --- the rules --------------------------------------------------------------------------------
@@ -1379,23 +1419,29 @@ def same_but_line_ends(path, blob):
 def check_pushed(a, rule, top, repo, head):
     """Deny a non-draft create (plain or fork rule) whose head branch isn't pushed as it stands:
     a remote-tracking ref of a remote that points at the head repo must exist and equal the
-    branch's tip. The head repo is the --head owner's, else the branch's configured remote's
-    (any remote with that remote's URL repo counts); with neither, any remote counts, as gh
-    looks for the pushed branch on every remote (review 5, finding 7: a fork checkout pushed to
-    its own remote with no branch.<b>.remote). gh opens the PR on the pushed branch, so a
-    handoff after the last push isn't in it."""
+    branch's tip. The head repo is the --head owner's; else the remote git pushes the branch to
+    (branch.<b>.pushRemote, then remote.pushDefault, then branch.<b>.remote; review 6, finding
+    6), any remote with that remote's URL repo counting too; with none of them set, any remote
+    counts, as gh looks for the pushed branch on every remote (review 5, finding 7: a fork
+    checkout pushed to its own remote). A push remote no remote section names (a URL) has no
+    remote-tracking ref, so it refuses. gh opens the PR on the pushed branch, so a handoff after
+    the last push isn't in it."""
     found = remotes(top)
     owner = getattr(a, "head_owner", None)
     if owner:
         names = [n for n, (r, _) in found.items()
                  if r and r.split("/")[0].lower() == owner.lower()]
     else:
-        p = git(["config", "--get", f"branch.{head}.remote"], top)
-        conf = p.stdout.strip() if p.returncode == 0 else ""
-        if conf in found:
-            url = found[conf][0]
-            names = [n for n, (r, _) in found.items()
-                     if n == conf or (url and r and r.lower() == url.lower())]
+        conf = ""
+        for key in (f"branch.{head}.pushRemote", "remote.pushDefault", f"branch.{head}.remote"):
+            p = git(["config", "--get", key], top)
+            if p.returncode == 0 and p.stdout.strip():
+                conf = p.stdout.strip()
+                break
+        if conf:
+            url = found.get(conf, (None, None))[0]
+            names = [conf] + [n for n, (r, _) in found.items()
+                              if n != conf and url and r and r.lower() == url.lower()]
         else:
             names = list(found)
     tip = git(["rev-parse", "--verify", "-q", "--end-of-options", f"refs/heads/{head}^{{commit}}"],
