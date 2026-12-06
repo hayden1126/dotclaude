@@ -19,9 +19,10 @@ fallback() {
     local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)' cmd=""
     local push='(^|[^[:alnum:]_.-])git([^[:alnum:]_-].*[^[:alnum:]_-]|[^[:alnum:]_-]|-)push([^[:alnum:]_-]|$)'
     [[ $input =~ $re ]] && cmd=${BASH_REMATCH[1]}
-    cmd=${cmd//\\n/ }
-    cmd=${cmd//\\t/ }
-    cmd=${cmd//\\r/ }
+    # every JSON escape of a control character reads as space, as the module reads the raw
+    # character: \n \t \r, and \f \b \u000b, whose last letter would glue git to push
+    cmd=${cmd//\\[bfnrt]/ }
+    cmd=${cmd//\\u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]/ }
     # grep -E, not [[ =~ ]]: bash's matcher backtracks on the `.*`, 6 s at 64 KiB
     if printf '%s\n' "$cmd" | LC_ALL=C grep -qE "$push"; then
         printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "[push-guard] The push guard could not run, so every git push asks until it can."}}\n'

@@ -820,10 +820,21 @@ class Shim(unittest.TestCase):
     def test_the_fallback_reads_a_long_command_fast(self):
         import time
         start = time.monotonic()
-        self.assertIsNone(self.run_shim("git " * 16000))
+        self.assertIsNone(self.run_shim("git " * 16000 + "pushx"))  # past the *push* prefilter
         self.assertLess(time.monotonic() - start, 3)
         out = self.run_shim("git " * 16000 + "push")
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+
+    def test_the_fallback_reads_every_json_control_escape_as_space(self):
+        """JSON writes a form feed, backspace or vertical tab as \\f, \\b or \\u000b, whose last
+        letter would glue the words together; the module reads them as space."""
+        for sep in ("\x0c", "\x08", "\x0b", "\x1f", "\x7f"):
+            out = self.run_shim(f"git{sep}push origin main")
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask", repr(sep))
+        import time
+        start = time.monotonic()
+        self.run_shim('\\"' * 16000 + " git push")
+        self.assertLess(time.monotonic() - start, 3)
 
     def test_a_broken_module_leaves_the_rest_alone(self):
         for c in ("ls", "git status", "git pushx", "echo pushed"):
