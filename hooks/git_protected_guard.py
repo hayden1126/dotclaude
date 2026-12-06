@@ -60,6 +60,9 @@ checkout, merge, rebase, cherry-pick).
 
 A target that won't resolve, a git error, a word holding an expansion ($X, $(...)), a cwd a cd
 lost, or a command that won't parse while it names a guarded subcommand refuses (fail closed).
+So does a file the guard reads itself (read_regular) that isn't a regular file: it is opened
+without blocking and checked after the open, and a state file in the git dir, which a
+sandboxed session can write, must also be no symlink and at most STATE_MAX bytes.
 
 Who runs sandboxed: everything but a call with `dangerouslyDisableSandbox: true` and a line
 that is one plain call matching a sandbox.excludedCommands pattern whole (Claude Code 2.1.333
@@ -104,6 +107,7 @@ aren't judged.
 Denies are logged to $XDG_STATE_HOME/dotclaude/git-protected-guard.log. judge(event) returns the
 reason or None, for in-process callers. tests/setup/test_git_protected_guard.py holds the cases.
 """
+import errno
 import glob
 import hashlib
 import importlib.util
@@ -128,6 +132,7 @@ TAG = "[git-protected]"
 BUDGET = 3.0  # seconds; the settings entry kills the shim at 4
 CMD_MAX = 64 << 10  # practices_check.py's CMD_MAX
 PATCH_MAX = 16 << 20  # one am patch file
+STATE_MAX = 64 << 10  # one file of an operation's state in the git dir
 SHOWN = 10  # protected paths named in one refusal
 SYSTEM_GITS = ("/usr/bin/git", "/usr/local/bin/git", "/opt/homebrew/bin/git")
 GUARDED = {"switch", "checkout", "reset", "merge", "rebase", "cherry-pick", "revert", "am",
@@ -481,42 +486,71 @@ class Repo:
         core.fileMode and core.symlinks default)."""
         return self.run("config", "--bool", "--get", key, ok=(0, 1)) != "false"
 
-    @staticmethod
-    def blob(path, algo, index_mode, filemode, symlinks):
+    def blob(self, path, algo, index_mode, filemode, symlinks):
         """(git mode, blob id) of a worktree file as git compares it with an index entry of
         index_mode, or None for one git can't hold as a blob. With core.fileMode false the exec
-        bit is ignored; with core.symlinks false a plain file stands for a symlink entry."""
-        try:
-            st = os.lstat(path)
-            if stat.S_ISLNK(st.st_mode):
-                mode, data = "120000", os.fsencode(os.readlink(path))
-            elif stat.S_ISREG(st.st_mode):  # never open a FIFO or device: it can block
-                if index_mode == "120000" and not symlinks:
-                    mode = index_mode
-                elif not filemode and index_mode in ("100644", "100755"):
-                    mode = index_mode
-                else:
-                    mode = "100755" if st.st_mode & 0o100 else "100644"
-                with open(path, "rb") as f:
-                    data = f.read()
-            else:
-                return None
-        except OSError:
-            return None  # missing or unreadable: git would write it back
+        bit is ignored; with core.symlinks false a plain file stands for a symlink entry. The
+        file is opened, never through a symlink and without blocking, then checked (fstat) to
+        be a regular file, and hashed in chunks against the deadline."""
         h = hashlib.new(algo)
-        h.update(b"blob %d\0" % len(data) + data)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError as e:
+            if e.errno != errno.ELOOP:
+                return None  # missing or unreadable: git would write it back
+            try:  # a symlink: git holds its target
+                target = os.fsencode(os.readlink(path))
+            except OSError:
+                return None
+            h.update(b"blob %d\0" % len(target) + target)
+            return "120000", h.hexdigest()
+        with open(fd, "rb") as f:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):  # a FIFO or device: git can't hold it either
+                return None
+            if index_mode == "120000" and not symlinks:
+                mode = index_mode
+            elif not filemode and index_mode in ("100644", "100755"):
+                mode = index_mode
+            else:
+                mode = "100755" if st.st_mode & 0o100 else "100644"
+            h.update(b"blob %d\0" % st.st_size)
+            seen = 0
+            while chunk := f.read(1 << 20):
+                if time.monotonic() > self.deadline:
+                    raise Budget("hashing the worktree")
+                seen += len(chunk)
+                h.update(chunk)
+        if seen != st.st_size:
+            return None  # it changed while read: count it as changed
         return mode, h.hexdigest()
 
     def state(self, *parts):
-        """A file of the repo's operation state (rebase-merge/orig-head), or None."""
-        try:
-            with open(os.path.join(self.git_dir, *parts), encoding="utf-8",
-                      errors="surrogateescape") as f:
-                return f.read()
-        except FileNotFoundError:
-            return None
-        except OSError as e:
-            raise Refuse(f"can't read {'/'.join(parts)} ({type(e).__name__})") from e
+        """A file of the repo's operation state (rebase-merge/orig-head), or None. A sandboxed
+        session can write the git dir, so it must be a regular file (not a symlink) of at most
+        STATE_MAX bytes."""
+        return read_regular(os.path.join(self.git_dir, *parts), STATE_MAX, "/".join(parts))
+
+
+def read_regular(path, cap, what, follow=False):
+    """The text of the regular file at path, of at most cap bytes, or None when it is missing.
+    It is opened without blocking (a FIFO would block) and, unless follow, never through a
+    symlink at the leaf; anything else refuses."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | (0 if follow else os.O_NOFOLLOW))
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        if e.errno == errno.ELOOP and not follow:
+            raise Refuse(f"{what} is a symlink") from e
+        raise Refuse(f"can't read {what} ({type(e).__name__})") from e
+    with open(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Refuse(f"{what} isn't a regular file")
+        data = f.read(cap + 1)
+    if len(data) > cap:
+        raise Refuse(f"{what} is over {cap >> 10} KiB, too big to read in time")
+    return data.decode("utf-8", "surrogateescape")
 
 
 # --- What each form writes --------------------------------------------------------------------
@@ -772,13 +806,10 @@ def patch_paths(text, strip_n, directory):
 
 
 def read_patch(path):
-    try:
-        if os.path.getsize(path) > PATCH_MAX:
-            raise Refuse(f"{path} is over {PATCH_MAX >> 20} MiB, too big to read in time")
-        with open(path, encoding="utf-8", errors="surrogateescape") as f:
-            return f.read()
-    except OSError as e:
-        raise Refuse(f"can't read the patch {path} ({type(e).__name__})") from e
+    text = read_regular(path, PATCH_MAX, f"the patch {path}", follow=True)
+    if text is None:
+        raise Refuse(f"can't read the patch {path} (FileNotFoundError)")
+    return text
 
 
 def am_options(opts):

@@ -695,6 +695,40 @@ class FailClosed(Base):
         self.refused("git rebase main", "not a git repository", cwd=self.tmp,
                      env=self.env(CLAUDE_PROJECT_DIR=self.tmp))
 
+    def judge_in_child(self, command):
+        """The module's output for command, run as the shim runs it, in a child killed after
+        20 s: a read that blocks fails the case rather than hanging the suite."""
+        event = json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
+                            "cwd": self.proj, "session_id": "s1"})
+        p = subprocess.run([sys.executable, "-I", MODULE], input=event, capture_output=True,
+                           text=True, timeout=20,
+                           env=dict(self.env(), XDG_STATE_HOME=os.path.join(self.tmp, "state")))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+
+    def test_a_state_file_that_isn_t_a_small_regular_file_refuses(self):
+        start = os.path.join(self.git("rev-parse", "--absolute-git-dir"), "BISECT_START")
+        os.mkfifo(start)
+        self.assertIn("BISECT_START", self.judge_in_child("git bisect reset"))
+        os.remove(start)
+        os.symlink(os.path.join(self.tmp, "main.mbox"), start)
+        self.assertIn("BISECT_START", self.refused("git bisect reset"))
+        os.remove(start)
+        with open(start, "w") as f:
+            f.write("lane\n" + "x" * (64 << 10))
+        self.assertIn("BISECT_START", self.refused("git bisect reset"))
+
+    def test_a_patch_that_isn_t_a_regular_file_refuses(self):
+        fifo = os.path.join(self.tmp, "fifo.mbox")
+        os.mkfifo(fifo)
+        self.assertIn("fifo.mbox", self.judge_in_child(f"git am {fifo}"))
+
+    def test_a_protected_fifo_in_the_worktree_counts_as_changed(self):
+        x = os.path.join(self.proj, ".claude", "skills", "x")
+        os.remove(x)
+        os.mkfifo(x)
+        self.assertIn(".claude/skills/x", self.judge_in_child("git stash"))
+
     def test_a_spent_budget_refuses(self):
         with mock.patch.object(G, "BUDGET", 0):
             self.assertIn("ran out of time", self.refused("git checkout plain"))
