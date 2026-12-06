@@ -830,6 +830,21 @@ class Files(Base):
             self.assertDenied(self.bash(f"tee {rel} < x"), "protected-path", msg=rel)
         self.assertDenied(self.bash("sed -i s/a/b/ .claude/settings.json"), "protected-path")
 
+    def test_the_sandbox_s_read_only_root_names_are_protected_at_the_root_only(self):
+        # The names the sandbox mounts read-only at the project root (2026-12-05): a submodule
+        # URL, a shell rc or a task that runs on folder open is otherwise one Write away.
+        for rel in (".gitmodules", ".gitconfig", ".bashrc", ".bash_profile", ".profile",
+                    ".zshrc", ".zprofile", ".ripgreprc", ".idea/workspace.xml",
+                    ".vscode/tasks.json"):
+            p = os.path.join(self.proj, rel)
+            for tool in ("Write", "Edit"):
+                self.assertDenied(self.decide(tool, {"file_path": p, "content": ""}),
+                                  "protected-path", "hard_stop", f"{tool} {rel}")
+            self.assertDenied(self.bash(f"echo x > {rel}"), "protected-path", msg=rel)
+        for rel in ("sub/.vscode/tasks.json", "sub/.gitmodules", "docs/.bashrc"):
+            p = os.path.join(self.proj, rel)
+            self.assertIsNone(self.decide("Write", {"file_path": p, "content": ""}), rel)
+
     def test_worktrees_under_dot_claude_are_not_protected(self):
         p = os.path.join(self.proj, ".claude", "worktrees", "agent-w1", "src.py")
         self.assertIsNone(self.decide("Write", {"file_path": p, "content": ""}))
