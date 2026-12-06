@@ -78,6 +78,11 @@ GIT_WAIT = 5  # seconds for merged_refusal's git: hold must finish inside tests/
 SOURCES = ("CLAUDE.md", "notify-toast.ps1", "hooks/*.sh", "hooks/*.py", "skills/*",
            "skills/*/scripts/*", "agents/*.md", "templates/*.md", "bin/*", "statusline/*.py",
            "codex/AGENTS.md")
+# The SOURCES whose setup.sh line takes a dir too (a bare link, or a loop testing -e or -d), so an
+# untracked dir there gets linked, empty or not; bin/* and skills/*/scripts/* take files only (-f).
+# `lane sync-main` refuses such a dir in a checkout it installs from.
+DIR_LINKS = ("CLAUDE.md", "notify-toast.ps1", "hooks/*.sh", "hooks/*.py", "skills/*", "agents/*.md",
+             "templates/*.md", "statusline/*.py", "codex/AGENTS.md")
 TMUX_SOURCES = ("tmux/*",)  # what setup-tmux.sh links into ~/.local/bin (and $HOME)
 TMUX_START, TMUX_END = "# >>> dotclaude tmux (setup-tmux.sh) >>>", "# <<< dotclaude tmux <<<"
 DOTCLAUDE = ("install-state.py", "setup.sh")  # a checkout holding both is a dotclaude checkout
@@ -470,6 +475,22 @@ def links_into(path: str, env=None) -> list[str]:
             words = line.split()
         if any(os.path.isabs(w) and "\0" not in w and inside(pointed(w), root) for w in words):
             out.append(f"~/.tmux.conf: {line.strip()} (setup-tmux.sh)")
+    return out
+
+
+def unreadable_dirs(env=None) -> list[str]:
+    """The managed dirs that exist but can't be listed, each with why: links() skips them, so a
+    link there is unseen. A dir that is missing, or not a dir, holds no link and isn't listed.
+    `lane sync-main` reads a non-empty answer as "can't tell whether this repo installs from its
+    checkout", and stays strict."""
+    out = []
+    for d in managed_dirs(places(env)):
+        try:
+            os.listdir(d)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as e:
+            out.append(f"{d} ({type(e).__name__}: {e.strerror or e})")
     return out
 
 
