@@ -46,10 +46,11 @@ Which paths each form writes, worked out ahead from git's objects (Repo):
     (rebase-merge/git-rebase-todo, sequencer/todo, rebase-apply's patches); a --skip first
     drops the step it stopped on, so it adds every staged and unmerged path (and a rebase's,
     a hard reset, the protected files the worktree changed); --abort of those
-    and of merge: HEAD to the head the operation started from, and every path where the index
-    differs from HEAD (an abort is a reset --merge, a rebase's a hard reset that adds the
-    protected files the worktree changed; a --quit resets nothing). A rebase-merges todo
-    (reset, merge) refuses.
+    and of merge: HEAD to the head the operation started from (an am whose ORIG_HEAD won't
+    resolve: to the empty tree, so every path in HEAD), and every path where the index differs
+    from HEAD (an abort is a reset --merge, a rebase's a hard reset that adds the protected
+    files the worktree changed; a --quit resets nothing). A rebase-merges todo (reset, merge)
+    refuses.
   - bisect start <bad> <good>..., good, bad, new, old, skip, next and the custom terms: HEAD
     to any commit git could check out next, which isn't known before git computes it: HEAD to
     bad, HEAD to each merge base git tests first, and every path a commit in bad ^goods
@@ -871,9 +872,11 @@ def am_paths(repo, opts, pos, paths, cwd):
         return set()
     if has(opts, "abort"):
         # HEAD back to ORIG_HEAD, resolved as git resolves it: a ref, which a reftable repo
-        # keeps in its ref store rather than a file.
-        orig = repo.rev("ORIG_HEAD")
-        return (repo.between(head(repo), orig) if orig else set()) | staged(repo)
+        # keeps in its ref store rather than a file, and peeled to a tree as git peels it. One
+        # that won't resolve (an am begun on an unborn branch has none) resets to the empty
+        # tree: every path in HEAD's.
+        h, orig = head(repo), repo.rev("ORIG_HEAD", "tree")
+        return (repo.between(h, orig) if orig else repo.tree(h)) | staged(repo)
     if has(opts, "continue", "skip", "resolved"):
         # A skip first drops the patch it stopped on, resetting the index to HEAD.
         return am_rest_paths(repo, opts) | (staged(repo) if has(opts, "skip") else set())

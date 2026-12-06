@@ -327,6 +327,20 @@ class Continuations(Base):
         self.pack_pseudo_ref("ORIG_HEAD")
         self.refused("git am --abort", ".claude/skills/x")
 
+    def test_am_abort_with_no_orig_head_resets_to_the_empty_tree(self):
+        # An am stopped on its first patch (a conflict over f), so HEAD is still ORIG_HEAD.
+        self.git("switch", "-q", "-c", "u", "main~1")
+        self.commit("u1", f="u\n")
+        self.git("am", os.path.join(self.tmp, "main.mbox"), check=False)
+        self.allowed("git am --abort")
+        # An ORIG_HEAD that won't resolve: git resets to the empty tree, deleting every path.
+        gitdir = self.git("rev-parse", "--absolute-git-dir")
+        with open(os.path.join(gitdir, "ORIG_HEAD"), "w") as f:
+            f.write("garbage\n")
+        self.refused("git am --abort", ".claude/skills/x", ".claude/hooks/y")
+        self.git("am", "--abort")  # git's own: the tree is gone
+        self.assertEqual(self.git("ls-files"), "")
+
     def test_a_no_checkout_bisect_is_read_from_the_bisect_head_ref(self):
         self.git("bisect", "start", "--no-checkout")
         self.git("bisect", "bad", "main")

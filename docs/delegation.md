@@ -641,8 +641,10 @@ from git's objects and index:
 - `--continue` and `--skip` of rebase, am, cherry-pick and revert, from their state files; a
   `--skip` first drops the step it stopped on, so it adds every staged and unmerged path (a
   rebase's skip is a hard reset, so the protected files the worktree changed count too);
-  `--abort` of those and of merge: HEAD to where the operation started, plus every staged path
-  (an abort is a `reset --merge`, so a conflicted merge's staged protected paths count). A
+  `--abort` of those and of merge: HEAD to where the operation started (an am whose
+  `ORIG_HEAD` won't resolve resets to the empty tree, so every path in HEAD counts), plus every
+  staged path (an abort is a `reset --merge`, so a conflicted merge's staged protected paths
+  count). A
   rebase `--abort` is a hard reset, so the protected files the worktree changed count too; a
   `--quit` resets nothing;
 - bisect start (with both ends), good, bad, skip and the custom terms: any commit git could
