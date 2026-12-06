@@ -474,7 +474,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     moves between them):
     1. No lane record leaves its machine (the repo is public; `.lane/` is ignored). Lanes were to be
        named `mac-*` / `pc-*` (replaced 2026-12-05: branches `lane/<id>`, ids free, and per-device
-       ledger refs `refs/lanes/<device>` on origin) and push their branch at start and at checkpoints. `lane ls` and overlap
+       ledgers in a private repo via `lane sync`) and push their branch at start and at checkpoints. `lane ls` and overlap
        read the other machine's pushed lane branches and PRs; `lane trial` can opt in to merge them.
     2. The PC leads when both are on, by choice, not detection: a pushed "lead machine" line in the
        lead branch's STATUS (default pc); `lane lead` pulls the lead branch, takes the role, pushes.
@@ -1040,11 +1040,16 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     per-repo setting may name the file; forks to others' repos are its own fork. Order: after
     mocks-sidebar, before demo-av.
     two-machine's brief grew (Hayden's PR 3 picks, 2026-12-05): 3-4 devices on one Tailscale
-    network, lanes handed between devices and people; per-device ledger refs
-    `refs/lanes/<device>` on origin; branches `lane/<id>`; fixed session names
+    network, lanes handed between devices and people; per-device ledgers and each project's
+    lead-device line in one private repo of Hayden's (not public origin), read and written by a
+    new bare `lane sync`; branches `lane/<id>`; fixed session names
     `dotclaude/lead` and `dotclaude/<lane id>` messaged by name (after a Mac-to-PC spike);
     settings.json sets `crossSessionInbound` accept. PR 2's no-prompt push keys on branch
-    `lane/<id>` (Hayden re-approves the CLAUDE.md sentence). Its record has the open forks.
+    `lane/<id>` (CLAUDE.md sentence re-approved), and while any lane carries a private-fix flag
+    every push from that repo asks until `lane done`. PR 2 head 2c09d6d, review clean, waits
+    #204. PR 3 splits: 3a coordination (`lane sync`), 3b messaging (fixed names, spike first),
+    3c lifecycle (`lane park --self`, `lane handover`, `lane lead` take-over). Its record has the
+    rest.
   - **2026-12-03 ~05:05Z, the lead passed at 483k.** Merged and installed from main since
     the last pass: #197, #201, #198, #199, #202, #172 (practices, kept open; its research-gate
     PR #205 is draft and parked), #203 (merge-admin, closed). Live: bash-overwrite and
