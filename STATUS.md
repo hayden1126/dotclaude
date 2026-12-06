@@ -304,6 +304,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     succeeds leaving the protected files stale. Fix: a PreToolUse check that refuses such a
     sandboxed git call before it starts, naming the files. Lane `git-protected` opened
     2026-12-05 once mocks-sidebar parked (draft #209); order after handoff-gate.
+    The lead grew its scope (2026-12-05): private finding XG1 (sandbox-audit FINDINGS), one
+    shared list of git's main-level options in hooks/bash_words.py for every guard; and the
+    hook shims' event read (`$(</dev/stdin)` fails on a socket stdin and denies, fail-closed,
+    masked by settings' `printf | timeout` pipe) in excluded-guard.sh and gh-publish-check.sh.
   - **`lane next adopt` switches the lane inside the sandbox** (reported 2026-12-04 ~06:41Z by
     another repo's lane relguard, session a018b668; not reproduced here). `next` runs sandboxed by
     design, so adopt's switch to the .lane-next branch could not rewrite the files the sandbox
