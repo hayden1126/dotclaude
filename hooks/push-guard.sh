@@ -22,7 +22,8 @@ fallback() {
     cmd=${cmd//\\n/ }
     cmd=${cmd//\\t/ }
     cmd=${cmd//\\r/ }
-    if [[ $cmd =~ $push ]]; then
+    # grep -E, not [[ =~ ]]: bash's matcher backtracks on the `.*`, 6 s at 64 KiB
+    if printf '%s\n' "$cmd" | LC_ALL=C grep -qE "$push"; then
         printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "[push-guard] The push guard could not run, so every git push asks until it can."}}\n'
     fi
     exit 0

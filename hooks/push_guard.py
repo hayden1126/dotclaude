@@ -36,8 +36,9 @@ published.
 From the main checkout or such a lane, every other `git push` (another branch, a flag, a
 second command, a `cd`, `git -C`), any call with the sandbox off whose text holds a push
 command (a push in a one-liner, a pipe into a shell or git-push publishes only from such a
-call: inside the sandbox it has no GitHub login, so it gets no output there; the text must
-have the push command's shape, git and options then push, so prose doesn't), and any check
+call: inside the sandbox it has no GitHub login, so it gets no output there; push text is the
+word git with the word push anywhere after it, so prose naming both asks too, and a PR body
+goes by --body-file), and any check
 that fails or can't run (git failing to say where the push runs, or a lanes config or lane
 record that exists but can't be read, included), gets "ask": the
 standing OK becomes a permission prompt, never a silent run. A passing push gets no output, so
@@ -85,24 +86,13 @@ LEAD_LINE = re.compile(r"^Lead branch: `([^`\n]+)`", re.MULTILINE)  # lane's LEA
 MACHINE_LANE = re.compile(r"(?:mac|pc)-[A-Za-z0-9._-]+")
 PUSH_OK = re.compile(r"^push-ok[ \t]*=[ \t]*true[ \t]*$", re.MULTILINE)
 BASE_LINE = re.compile(r'^base[ \t]*=[ \t]*"([^"\\\n]+)"[ \t]*$', re.MULTILINE)
-# the push command's shape: git, then only options, then push; or git-push. What a sandbox-off
-# call must hold to ask (prose naming git in one sentence and push in another doesn't). Only the
-# options git reads a separate value for (excluded_guard's GIT_GLOBAL_VALUE; a test keeps the
-# two lists equal) take one, so `git --no-pager log --grep push` keeps its subcommand; a value
-# or an option may be quoted, and a backslash-newline counts as space.
-GIT_VALUE_OPTIONS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
-                     "--super-prefix", "--exec-path")
-_SEP = r"(?:\s|\\\n)+"
-_QUOTED = r"""(?:"[^"]*"|'[^']*')"""
-_VALUE = rf"""(?:{_QUOTED}|[^\s"'])(?:{_QUOTED}|[^\s"'])*"""
-_TAKES = "|".join(re.escape(o) for o in GIT_VALUE_OPTIONS)
-# one reading per token: a value-taking option always takes the next token, and no other flag
-# may be one (two readings per token backtrack exponentially on a run of `-C`s)
-_OPTION = (rf"(?:(?:{_TAKES}){_SEP}{_VALUE}"
-           rf"""|(?!(?:{_TAKES})(?:\s|\\\n|$))-(?:{_QUOTED}|[^\s"'])*)""")
-PUSH_SHAPE = re.compile(rf"(?<![\w.-])git(?:{_SEP}{_OPTION})*{_SEP}push(?![\w-])"
-                        r"|(?<![\w.-])git-push(?![\w-])")
-PUSH_WORDS = re.compile(r"(?<![\w.-])git(?:(?![\w-]).*(?<![\w-])|-)push(?![\w-])", re.DOTALL)
+# the words git and, anywhere after it, push (or git-push): what makes the guard look at a
+# command, and what a sandbox-off call must hold to ask (Hayden's pick, 2026-12-05: the loose
+# rule, since a command-shape pattern drew findings three review rounds running). Read in one
+# pass (push_words): a `.*` between the words rescanned the text from each git, 5 s at 64 KiB.
+GIT_WORD = re.compile(r"(?<![\w.-])git(?![\w-])")
+PUSH_WORD = re.compile(r"(?<![\w-])push(?![\w-])")
+GIT_PUSH_WORD = re.compile(r"(?<![\w.-])git-push(?![\w-])")
 SHA_START = re.compile(r"(?:^|\n)\x01([0-9a-f]{40}|[0-9a-f]{64})\n")
 GIT_WAIT = 5
 GH_WAIT = 6
@@ -136,6 +126,14 @@ def excluded_guard():
 
 def publish_check():
     return _load("gh_publish_check")
+
+
+def push_words(text):
+    """Whether text holds the word git with the word push somewhere after it, or git-push."""
+    if GIT_PUSH_WORD.search(text):
+        return True
+    git_word = GIT_WORD.search(text)
+    return bool(git_word and PUSH_WORD.search(text, git_word.end()))
 
 
 class Ask(Exception):
@@ -579,7 +577,7 @@ def classify(event):
     inp = event.get("tool_input")
     command = inp.get("command") if isinstance(inp, dict) else None
     cwd = event.get("cwd")
-    if not isinstance(command, str) or not PUSH_WORDS.search(command) \
+    if not isinstance(command, str) or not push_words(command) \
             or not isinstance(cwd, str) or not os.path.isabs(cwd):
         return "none", ""
     try:
@@ -592,7 +590,7 @@ def classify(event):
         # push text the parser doesn't read as a git push (a one-liner, a pipe into a shell,
         # git-push): only the bare form runs outside the sandbox with the GitHub login, so such
         # a push can publish only from a sandbox-off call (Hayden's pick, 2026-12-05)
-        if inp.get("dangerouslyDisableSandbox") is not True or not PUSH_SHAPE.search(command):
+        if inp.get("dangerouslyDisableSandbox") is not True:
             return "none", ""
         refusal = Ask("the command holds push text and runs with the sandbox off, so a push "
                       "inside it would reach GitHub unchecked")

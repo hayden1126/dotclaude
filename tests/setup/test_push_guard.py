@@ -706,8 +706,7 @@ class Nested(Base):
                 "echo 'git push' > notes.md")
     PROSE = ("git commit -m push", "git log --grep push",
              "gh pr create --title t --body \"$(cat <<'EOF'\nRuns git status first.\n"
-             "Then we push the branch.\nEOF\n)\"",
-             "git status && echo pushed")
+             "Then we push the branch.\nEOF\n)\"")
 
     def sandbox_off(self, command, cwd=None):
         return P.classify({"tool_name": "Bash", "cwd": cwd or self.lanes["pc-feat"],
@@ -723,39 +722,32 @@ class Nested(Base):
             self.assertEqual(self.sandbox_off(c)[0], "ask", c)
             self.assertEqual(self.sandbox_off(c, cwd=self.main)[0], "ask", c)
 
-    def test_sandbox_off_prose_naming_git_and_push_apart_gets_no_output(self):
-        """Push text is the push command's shape (git, options, push), so a PR body that says
-        git in one sentence and push in another stays quiet."""
-        for c in self.PROSE:
-            self.assertEqual(self.sandbox_off(c)[0], "none", c)
-        for c in ("git -C x push origin main", "bash -c 'git -c a=b --no-pager push'",
-                  "sh -c 'git --git-dir=x push origin main'"):
+    def test_sandbox_off_push_text_is_git_then_push_anywhere(self):
+        """Hayden's pick (2026-12-05): the word git with the word push anywhere after it, the
+        loose rule, after a stricter command-shape pattern drew findings three rounds running.
+        Prose naming both asks with the sandbox off; a PR body goes by --body-file instead,
+        which runs bare and leaves the body out of the command text."""
+        for c in self.PROSE + (
+                "bash -c 'git -C \"my dir\" push origin main'",
+                "bash -c 'git -C my\\ dir push origin main'",
+                "bash <<'EOF'\ngit \\\n  push origin main\nEOF",
+                "git --no-pager -c a=b push origin main",
+                "git --no-pager log --grep push"):
             self.assertEqual(self.sandbox_off(c)[0], "ask", c)
-
-    def test_sandbox_off_push_shape_reads_quoted_values_and_continued_lines(self):
-        for c in ("bash -c 'git -C \"my dir\" push origin main'",
-                  "echo 'git -c \"user.name=A B\" push origin main' | sh",
-                  "bash <<'EOF'\ngit \\\n  push origin main\nEOF",
-                  "sh -c 'git -C\"my dir\" push origin main'",
-                  "bash -c \"git --git-dir='a b' push origin main\""):
-            self.assertEqual(self.sandbox_off(c)[0], "ask", c)
-
-    def test_sandbox_off_flag_without_a_value_keeps_its_subcommand(self):
-        for c in ("git --no-pager grep -n push hooks", "git --no-pager log --grep push",
-                  "git -P log --oneline push", "git --bare log push"):
+        for c in ("gh pr create --draft --title t --body-file body.md", "git status",
+                  "git status && echo pushed",
+                  "echo pushed", "gitpush x", "git pushx", "legit push"):
             self.assertEqual(self.sandbox_off(c)[0], "none", c)
 
-    def test_the_shape_reads_a_long_run_of_options_fast(self):
-        """Each token has one reading: two made a run of `-C`s backtrack exponentially (28
-        tokens took 0.34 s, each one more about 1.6 times that)."""
+    def test_push_text_is_read_in_linear_time(self):
+        """A pattern with `.*` between the words rescanned the text from each git word: 64 KiB
+        of them took 5 s, in the hook and in the shim's fallback."""
         import time
-        for text in ("git " + "-C " * 5000 + "x", "git " + "-c a=b " * 3000 + "push"):
+        for text in ("git " * 16000, "git\n" * 16000 + "pus", "push " * 12000 + "git"):
             start = time.monotonic()
-            P.PUSH_SHAPE.search(text)
-            self.assertLess(time.monotonic() - start, 1.0)
-
-    def test_the_shapes_value_options_are_gits(self):
-        self.assertEqual(set(P.GIT_VALUE_OPTIONS), set(P.excluded_guard().GIT_GLOBAL_VALUE))
+            self.assertFalse(P.push_words(text))
+            self.assertLess(time.monotonic() - start, 0.5)
+        self.assertTrue(P.push_words("git " * 16000 + "push"))
 
     def test_sandbox_off_needs_an_opted_in_place_and_push_text(self):
         self.assertEqual(self.sandbox_off("ls -la")[0], "none")
@@ -824,6 +816,14 @@ class Shim(unittest.TestCase):
                   "/usr/lib/git-core/git-push origin y"):
             out = self.run_shim(c)
             self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask", c)
+
+    def test_the_fallback_reads_a_long_command_fast(self):
+        import time
+        start = time.monotonic()
+        self.assertIsNone(self.run_shim("git " * 16000))
+        self.assertLess(time.monotonic() - start, 3)
+        out = self.run_shim("git " * 16000 + "push")
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
 
     def test_a_broken_module_leaves_the_rest_alone(self):
         for c in ("ls", "git status", "git pushx", "echo pushed"):
