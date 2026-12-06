@@ -306,6 +306,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
+  - **tests/mocks storage flake under load** (mocks-sidebar, 2026-12-06): under heavy CPU load,
+    cross-tab localStorage in headless Chromium lags, so the reload and two-tab cases fail now
+    and then on main too (4 failures in 3 loaded runs, 0 in 9 at normal load; evidence in that
+    lane's .lane/artifacts/storage-flake/). A trial on a busy machine can hit it. The repro ran a
+    full-CPU stressor outside the machine locks (07:25-07:45Z); both other leads were warned.
   - **`lane trial` can't tell a lane's own new failure from main's** (seen 2026-12-06, handoff-gate's
     trial 2): its baseline is the lane's HEAD plus main, so a failure the lane itself added
     (`test_clock_use` on its new test) reads "also fails on the baseline, so none is the
