@@ -1,4 +1,4 @@
-"""hooks/push_guard.py and its shim: the standing OK to push the lead branch, or a mac-/pc- lane's
+"""hooks/push_guard.py and its shim: the standing OK to push the lead branch, or a shared lane's
 own branch, holds only for the plain pushes the guard checks; every other push from those places
 asks, and a private denylist hit in a public repo's pushed range is refused.
 
@@ -49,10 +49,10 @@ def git(*args, cwd):
 
 class Base(unittest.TestCase):
     """A main checkout (`main`) cloned from a bare origin, the lanes config opting it in, a lane
-    pc-feat on branch feat/pc, a lane feat-x (no machine prefix) on branch feat/x, and the lead
+    feat on branch lane/feat (shared), a lane feat-x on branch feat/x (not shared), and the lead
     branch chore/lead holding one STATUS.md commit that names it."""
 
-    lane_ids = ("pc-feat", "feat-x")
+    lane_ids = ("feat", "feat-x")
 
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="push-guard-"))
@@ -73,7 +73,7 @@ class Base(unittest.TestCase):
         git("remote", "set-head", "origin", "main", cwd=self.main)
         self.common = os.path.realpath(os.path.join(self.main, ".git"))
         self.lanes = {}
-        for lane_id, branch in zip(self.lane_ids, ("feat/pc", "feat/x")):
+        for lane_id, branch in zip(self.lane_ids, ("lane/feat", "feat/x")):
             self.add_lane(lane_id, branch)
         git("switch", "-q", "-c", "chore/lead", cwd=self.main)
         self.write("STATUS.md", "# Status\n\nLead branch: `chore/lead` (the lead's notes)\n")
@@ -147,7 +147,7 @@ class Base(unittest.TestCase):
 
     def verdict(self, command, cwd=None):
         return P.classify({"tool_name": "Bash", "tool_input": {"command": command},
-                           "cwd": cwd or self.lanes["pc-feat"]})
+                           "cwd": cwd or self.lanes["feat"]})
 
     def assertKind(self, kind, command, cwd=None):
         got, reason = self.verdict(command, cwd)
@@ -157,123 +157,134 @@ class Base(unittest.TestCase):
 
 class LanePushes(Base):
     def test_own_branch_in_its_plain_spellings_passes(self):
-        for c in ("git push origin feat/pc", "git push origin feat/pc:feat/pc",
-                  "git push origin feat/pc:refs/heads/feat/pc"):
+        for c in ("git push origin lane/feat", "git push origin lane/feat:lane/feat",
+                  "git push origin lane/feat:refs/heads/lane/feat"):
             self.assertKind("pass", c)
 
     def test_every_other_spelling_asks(self):
-        lane = self.lanes["pc-feat"]
+        lane = self.lanes["feat"]
         git("tag", "v1", cwd=lane)
         for c in ("git push origin main", "git push origin master",
                   "git push origin HEAD:refs/heads/main", "git push origin HEAD",
-                  "git push origin feat/pc:refs/heads/main", "git push origin feat/pc:main",
-                  "git push origin refs/heads/feat/pc:refs/heads/other",
-                  "git push origin feat/pc:other", "git push origin feat/x",
-                  "git push origin +feat/pc", "git push --force origin feat/pc",
-                  "git push origin feat/pc --force",
-                  "git push origin feat/pc:refs/heads/feat/pc "
-                  "--force-with-lease=refs/heads/feat/pc:abcdef1",
+                  "git push origin lane/feat:refs/heads/main", "git push origin lane/feat:main",
+                  "git push origin refs/heads/lane/feat:refs/heads/other",
+                  "git push origin lane/feat:other", "git push origin feat/x",
+                  "git push origin +lane/feat", "git push --force origin lane/feat",
+                  "git push origin lane/feat --force",
+                  "git push origin lane/feat:refs/heads/lane/feat "
+                  "--force-with-lease=refs/heads/lane/feat:abcdef1",
                   "git push --all origin", "git push --mirror origin", "git push --tags origin",
-                  "git push origin feat/pc --tags", "git push origin v1",
-                  "git push origin refs/tags/v1", "git push origin feat/pc:refs/tags/feat/pc",
-                  "git push origin :feat/pc", "git push origin --delete feat/pc",
-                  "git push -u origin feat/pc", "git push origin feat/pc -u",
-                  "git push --dry-run origin feat/pc", "git -C . push origin feat/pc",
-                  "git -c push.default=matching push origin feat/pc",
-                  "git push upstream feat/pc", "git push origin feat/pc feat/x",
-                  "git push --repo=origin feat/pc", "git push origin", "git push",
-                  "cd . && git push origin feat/pc", "git push origin feat/pc; true",
-                  "git push origin feat/pc > out.txt", "FOO=1 git push origin feat/pc",
-                  "echo $(git push origin feat/pc)", "git push origin 'feat/pc'",
+                  "git push origin lane/feat --tags", "git push origin v1",
+                  "git push origin refs/tags/v1", "git push origin lane/feat:refs/tags/lane/feat",
+                  "git push origin :lane/feat", "git push origin --delete lane/feat",
+                  "git push -u origin lane/feat", "git push origin lane/feat -u",
+                  "git push --dry-run origin lane/feat", "git -C . push origin lane/feat",
+                  "git -c push.default=matching push origin lane/feat",
+                  "git push upstream lane/feat", "git push origin lane/feat feat/x",
+                  "git push --repo=origin lane/feat", "git push origin", "git push",
+                  "cd . && git push origin lane/feat", "git push origin lane/feat; true",
+                  "git push origin lane/feat > out.txt", "FOO=1 git push origin lane/feat",
+                  "echo $(git push origin lane/feat)", "git push origin 'lane/feat'",
                   "git push origin feat/p?", "git push origin @"):
             self.assertKind("ask", c)
 
     def test_a_flagged_lane_asks_even_for_its_own_branch(self):
-        self.flag_private_fix("pc-feat")
-        reason = self.assertKind("ask", "git push origin feat/pc")
+        self.flag_private_fix("feat")
+        reason = self.assertKind("ask", "git push origin lane/feat")
         self.assertIn("private", reason)
 
     def test_an_unreadable_flag_dir_asks(self):
         d = self.config_path().removesuffix(".toml") + ".private-fix"
         with open(d, "w") as f:  # a file where the dir should be: can't tell, so ask
             f.write("x")
-        self.assertKind("ask", "git push origin feat/pc")
+        self.assertKind("ask", "git push origin lane/feat")
 
-    def test_mac_lanes_count_too(self):
-        self.add_lane("mac-feat", "feat/mac")
-        self.assertKind("pass", "git push origin feat/mac", cwd=self.lanes["mac-feat"])
+    def test_any_lane_on_its_own_lane_branch_counts(self):
+        self.add_lane("other", "lane/other")
+        self.assertKind("pass", "git push origin lane/other", cwd=self.lanes["other"])
+
+    def test_a_machine_prefix_alone_counts_for_nothing(self):
+        # the mac-/pc- id prefix was the rule before lane/<id> branches (Hayden, 2026-12-05)
+        self.add_lane("pc-old", "feat/pc")
+        self.assertKind("none", "git push origin feat/pc", cwd=self.lanes["pc-old"])
+
+    def test_a_lane_branch_of_another_id_is_no_shared_lane(self):
+        self.add_lane("mine", "lane/theirs")
+        self.assertKind("none", "git push origin lane/theirs", cwd=self.lanes["mine"])
 
     def test_a_listed_protected_branch_asks(self):
         with open(self.protected, "w") as f:
-            f.write("feat/pc\n")
-        self.assertKind("ask", "git push origin feat/pc")
+            f.write("lane/feat\n")
+        self.assertKind("ask", "git push origin lane/feat")
 
     def test_an_unreadable_protected_list_asks(self):
         os.makedirs(self.protected)
-        self.assertKind("ask", "git push origin feat/pc")
+        self.assertKind("ask", "git push origin lane/feat")
 
     def test_the_remote_default_branch_asks(self):
-        lane = self.lanes["pc-feat"]
+        lane = self.lanes["feat"]
         head = os.path.join(self.common, "refs", "remotes", "origin", "HEAD")
         with open(head, "w") as f:
-            f.write("ref: refs/remotes/origin/feat/pc\n")
-        self.assertKind("ask", "git push origin feat/pc", cwd=lane)
+            f.write("ref: refs/remotes/origin/lane/feat\n")
+        self.assertKind("ask", "git push origin lane/feat", cwd=lane)
         os.remove(head)  # unreadable: can't tell it from the default, so ask
-        self.assertKind("ask", "git push origin feat/pc", cwd=lane)
+        self.assertKind("ask", "git push origin lane/feat", cwd=lane)
 
     def test_a_subdir_of_the_lane_counts(self):
-        sub = os.path.join(self.lanes["pc-feat"], "sub")
+        sub = os.path.join(self.lanes["feat"], "sub")
         os.makedirs(sub)
-        self.assertKind("pass", "git push origin feat/pc", cwd=sub)
+        self.assertKind("pass", "git push origin lane/feat", cwd=sub)
 
-    def test_a_lane_switched_to_another_branch_judges_that_branch(self):
-        lane = self.lanes["pc-feat"]
-        git("switch", "-q", "-c", "feat/pc2", cwd=lane)
-        self.assertKind("pass", "git push origin feat/pc2", cwd=lane)
-        self.assertKind("ask", "git push origin feat/pc", cwd=lane)
+    def test_a_lane_switched_to_another_branch_asks_for_both(self):
+        # the standing OK is for lane/<id> only: another branch, even a lane/ one, asks
+        lane = self.lanes["feat"]
+        for other in ("lane/feat2", "feat/side"):
+            git("switch", "-q", "-c", other, cwd=lane)
+            self.assertKind("ask", f"git push origin {other}", cwd=lane)
+            self.assertKind("ask", "git push origin lane/feat", cwd=lane)
 
     def test_a_detached_lane_asks(self):
-        lane = self.lanes["pc-feat"]
+        lane = self.lanes["feat"]
         git("switch", "-q", "--detach", cwd=lane)
-        self.assertKind("ask", "git push origin feat/pc", cwd=lane)
+        self.assertKind("ask", "git push origin lane/feat", cwd=lane)
 
-    def test_an_unregistered_worktree_named_pc_is_no_lane(self):
-        path = os.path.join(self.tmp, "repo-lanes", "pc-stray")
+    def test_an_unregistered_worktree_is_no_lane(self):
+        path = os.path.join(self.tmp, "repo-lanes", "stray")
         git("worktree", "add", "-q", "-b", "feat/stray", path, "main", cwd=self.main)
         self.assertKind("none", "git push origin feat/stray", cwd=path)
 
     def test_a_record_naming_another_path_is_no_lane(self):
-        rec = os.path.join(self.common, "lanes", "pc-feat", "lane.json")
+        rec = os.path.join(self.common, "lanes", "feat", "lane.json")
         with open(rec, "w") as f:
-            json.dump({"id": "pc-feat", "path": self.main}, f)
-        self.assertKind("none", "git push origin feat/pc")
+            json.dump({"id": "feat", "path": self.main}, f)
+        self.assertKind("none", "git push origin lane/feat")
 
 
 class OutOfScope(Base):
-    def test_a_lane_without_a_machine_prefix_is_left_to_todays_rules(self):
+    def test_a_lane_not_on_a_lane_branch_is_left_to_todays_rules(self):
         for c in ("git push origin feat/x", "git push origin main"):
             self.assertKind("none", c, cwd=self.lanes["feat-x"])
 
     def test_a_repo_not_opted_in_is_left_alone(self):
         for on in (False, None):
             self.opt_in(on)
-            self.assertKind("none", "git push origin feat/pc")
+            self.assertKind("none", "git push origin lane/feat")
             self.assertKind("none", "git push origin main", cwd=self.main)
 
     def test_a_config_that_isnt_flat_true_is_off(self):
         with open(self.config_path(), "w") as f:
             f.write('push-ok = "true"\n')
-        self.assertKind("none", "git push origin feat/pc")
+        self.assertKind("none", "git push origin lane/feat")
 
     def test_outside_a_repo_and_other_commands_get_nothing(self):
-        self.assertKind("none", "git push origin feat/pc", cwd=self.tmp)
+        self.assertKind("none", "git push origin lane/feat", cwd=self.tmp)
         for c in ("git status", "ls", "git commit -m push", "lane ls"):
             self.assertKind("none", c)
 
     def test_judge_gives_no_output_for_a_pass(self):
-        self.assertIsNone(P.judge({"tool_name": "Bash", "cwd": self.lanes["pc-feat"],
-                                   "tool_input": {"command": "git push origin feat/pc"}}))
-        out = P.judge({"tool_name": "Bash", "cwd": self.lanes["pc-feat"],
+        self.assertIsNone(P.judge({"tool_name": "Bash", "cwd": self.lanes["feat"],
+                                   "tool_input": {"command": "git push origin lane/feat"}}))
+        out = P.judge({"tool_name": "Bash", "cwd": self.lanes["feat"],
                        "tool_input": {"command": "git push origin main"}})
         self.assertEqual(out[0], "ask")
         self.assertIsNone(P.judge({"tool_name": "Edit", "tool_input": {}}))
@@ -392,7 +403,7 @@ class Denylist(Base):
     def setUp(self):
         super().setUp()
         self.lists(WORD)
-        self.lane = self.lanes["pc-feat"]
+        self.lane = self.lanes["feat"]
 
     def lane_commit(self, name, text, message="work"):
         self.write(name, text, cwd=self.lane)
@@ -400,22 +411,22 @@ class Denylist(Base):
 
     def test_a_hit_in_the_diff_is_refused_without_the_word(self):
         self.lane_commit("notes.md", f"line one\nthe {WORD.lower()} client\n")
-        reason = self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+        reason = self.assertKind("deny", "git push origin lane/feat", cwd=self.lane)
         self.assertNotIn(WORD.casefold(), reason.casefold())
         self.assertNotIn(os.path.join(self.tmp, "list"), reason)
         self.assertIn("line 1 of", reason)
 
     def test_a_hit_in_a_commit_message_is_refused(self):
         self.lane_commit("notes.md", "plain\n", message=f"fix for {WORD}")
-        self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+        self.assertKind("deny", "git push origin lane/feat", cwd=self.lane)
 
     def test_a_hit_in_a_file_name_is_refused(self):
         self.lane_commit(f"{WORD}.md", "plain\n")
-        self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+        self.assertKind("deny", "git push origin lane/feat", cwd=self.lane)
 
     def test_a_hit_in_the_branch_name_is_refused(self):
-        self.add_lane("pc-two", f"feat/{WORD}")
-        self.assertKind("deny", f"git push origin feat/{WORD}", cwd=self.lanes["pc-two"])
+        self.add_lane(WORD, f"lane/{WORD}")
+        self.assertKind("deny", f"git push origin lane/{WORD}", cwd=self.lanes[WORD])
 
     def test_a_hit_on_a_removed_line_passes(self):
         git("switch", "-q", "main", cwd=self.main)
@@ -426,30 +437,30 @@ class Denylist(Base):
         git("merge", "-q", "--ff-only", "origin/main", cwd=self.lane)
         os.remove(os.path.join(self.lane, "old.md"))
         self.commit("drop it", cwd=self.lane)
-        self.assertKind("pass", "git push origin feat/pc", cwd=self.lane)
+        self.assertKind("pass", "git push origin lane/feat", cwd=self.lane)
 
     def test_commits_already_on_a_remote_branch_are_not_rescanned(self):
         self.lane_commit("notes.md", f"{WORD}\n")
-        git("push", "-q", "origin", "feat/pc", cwd=self.lane)
+        git("push", "-q", "origin", "lane/feat", cwd=self.lane)
         git("fetch", "-q", "origin", cwd=self.main)
         self.lane_commit("more.md", "plain\n")
-        self.assertKind("pass", "git push origin feat/pc", cwd=self.lane)
+        self.assertKind("pass", "git push origin lane/feat", cwd=self.lane)
 
     def test_a_private_repo_is_not_scanned(self):
         self.lane_commit("notes.md", f"{WORD}\n")
         self.private = True
-        self.assertKind("pass", "git push origin feat/pc", cwd=self.lane)
+        self.assertKind("pass", "git push origin lane/feat", cwd=self.lane)
 
     def test_no_index_turns_the_scan_off(self):
         os.remove(self.index)
         self.lane_commit("notes.md", f"{WORD}\n")
-        self.assertKind("pass", "git push origin feat/pc", cwd=self.lane)
+        self.assertKind("pass", "git push origin lane/feat", cwd=self.lane)
 
     def test_an_unreadable_list_is_refused(self):
         with open(self.index, "w") as f:
             f.write(os.path.join(self.tmp, "missing-list") + "\n")
         self.lane_commit("notes.md", "plain\n")
-        self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+        self.assertKind("deny", "git push origin lane/feat", cwd=self.lane)
 
     def test_a_merge_resolution_is_scanned(self):
         git("switch", "-q", "main", cwd=self.main)
@@ -464,7 +475,7 @@ class Denylist(Base):
         self.write("both.md", f"resolved with {WORD}\n", cwd=self.lane)
         git("add", "both.md", cwd=self.lane)
         git("commit", "-q", "--no-edit", cwd=self.lane)
-        self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+        self.assertKind("deny", "git push origin lane/feat", cwd=self.lane)
 
     def test_the_lead_branch_is_scanned_too(self):
         self.write("STATUS.md", f"Lead branch: `chore/lead`\n\n{WORD}\n")
@@ -487,40 +498,40 @@ class Denylist(Base):
                          (self.fake_gh("echo false"), "deny"), (self.fake_gh("echo true"), "pass")):
             with mock.patch.object(P, "repo_private", REAL_REPO_PRIVATE), \
                     mock.patch.object(P, "GH", gh):
-                self.assertKind(kind, "git push origin feat/pc", cwd=self.lane)
+                self.assertKind(kind, "git push origin lane/feat", cwd=self.lane)
 
     def test_a_binary_file_holding_the_split_byte_is_scanned_whole(self):
         path = os.path.join(self.lane, "blob.bin")
         with open(path, "wb") as f:
             f.write(b"\x00\x01head\n\x01" + b"a" * 40 + b"\n" + WORD.encode() + b"\n")
         self.commit("a binary file", cwd=self.lane)
-        reason = self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+        reason = self.assertKind("deny", "git push origin lane/feat", cwd=self.lane)
         self.assertNotIn("a" * 12, reason)  # the label is the commit's sha, never file bytes
         self.assertRegex(reason, r"commit [0-9a-f]{12}'s patch")
 
     def test_a_message_holding_the_split_byte_is_scanned_whole(self):
         self.lane_commit("notes.md", "plain\n", message=f"first line\n\x01MIDMARK\x01 then {WORD}")
-        reason = self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+        reason = self.assertKind("deny", "git push origin lane/feat", cwd=self.lane)
         self.assertNotIn("MIDMARK", reason)
 
     def test_a_hit_in_an_author_or_committer_is_refused(self):
         self.write("a.md", "plain\n", cwd=self.lane)
         git("add", "-A", cwd=self.lane)
         git("commit", "-q", "-m", "x", "--author", f"{WORD} <a@b.invalid>", cwd=self.lane)
-        self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+        self.assertKind("deny", "git push origin lane/feat", cwd=self.lane)
         git("commit", "-q", "--amend", "--reset-author", "--no-edit", cwd=self.lane)
-        self.assertKind("pass", "git push origin feat/pc", cwd=self.lane)
+        self.assertKind("pass", "git push origin lane/feat", cwd=self.lane)
         env = dict(GIT_ENV, GIT_COMMITTER_EMAIL=f"{WORD.lower()}@example.invalid")
         subprocess.run(["git", "commit", "-q", "--amend", "--no-edit"], cwd=self.lane, env=env,
                        check=True)
-        self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+        self.assertKind("deny", "git push origin lane/feat", cwd=self.lane)
 
     def test_a_utf16_file_is_scanned(self):
         for enc in ("utf-16-le", "utf-16-be", "utf-16"):
             with open(os.path.join(self.lane, f"{enc}.txt"), "wb") as f:
                 f.write(f"plain\nthe {WORD} file\n".encode(enc))
             self.commit(enc, cwd=self.lane)
-            self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+            self.assertKind("deny", "git push origin lane/feat", cwd=self.lane)
             git("reset", "-q", "--hard", "HEAD~1", cwd=self.lane)
 
     def test_a_commit_already_on_a_second_remote_is_still_scanned(self):
@@ -536,20 +547,20 @@ class Denylist(Base):
         git("fetch", "-q", "priv", cwd=self.main)
         git("switch", "-q", "chore/lead", cwd=self.main)
         git("merge", "-q", "--no-edit", "priv/secret", cwd=self.lane)
-        self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+        self.assertKind("deny", "git push origin lane/feat", cwd=self.lane)
 
     def test_an_octopus_merge_adding_text_is_scanned(self):
         for b in ("o1", "o2"):
-            git("switch", "-q", "-c", b, "feat/pc", cwd=self.lane)
+            git("switch", "-q", "-c", b, "lane/feat", cwd=self.lane)
             self.lane_commit(f"{b}.md", "plain\n")
-        git("switch", "-q", "feat/pc", cwd=self.lane)
+        git("switch", "-q", "lane/feat", cwd=self.lane)
         self.lane_commit("base.md", "plain\n")
         git("merge", "-q", "--no-edit", "o1", "o2", cwd=self.lane)
         self.write("base.md", f"plain\n{WORD}\n", cwd=self.lane)
         git("add", "base.md", cwd=self.lane)
         git("commit", "-q", "--amend", "--no-edit", cwd=self.lane)
         self.assertEqual(len(git("log", "-1", "--format=%P", cwd=self.lane).split()), 3)
-        self.assertKind("deny", "git push origin feat/pc", cwd=self.lane)
+        self.assertKind("deny", "git push origin lane/feat", cwd=self.lane)
 
     def test_the_scan_runs_no_merge_driver(self):
         """A merge driver the repo's config names never runs from the hook (it runs outside
@@ -561,7 +572,7 @@ class Denylist(Base):
         git("switch", "-q", "-c", "side", "main", cwd=self.lane)
         self.write(".gitattributes", "*.md merge=evil\n", cwd=self.lane)
         self.lane_commit("both.md", "side side\n")
-        git("switch", "-q", "feat/pc", cwd=self.lane)
+        git("switch", "-q", "lane/feat", cwd=self.lane)
         p = subprocess.run(["git", "merge", "-q", "side"], cwd=self.lane, env=GIT_ENV,
                            capture_output=True, text=True)
         self.assertNotEqual(p.returncode, 0)
@@ -570,7 +581,7 @@ class Denylist(Base):
         self.write("both.md", "resolved\n", cwd=self.lane)
         git("add", "both.md", cwd=self.lane)
         git("commit", "-q", "--no-edit", cwd=self.lane)
-        self.verdict("git push origin feat/pc", cwd=self.lane)
+        self.verdict("git push origin lane/feat", cwd=self.lane)
         self.assertFalse(os.path.exists(marker))
 
 
@@ -583,68 +594,68 @@ class PushConfig(Base):
         git("config", *args, cwd=self.main)
 
     def test_a_push_refmap_asks(self):
-        for value in ("refs/heads/feat/pc:refs/heads/main", "refs/heads/*:refs/heads/x/*"):
+        for value in ("refs/heads/lane/feat:refs/heads/main", "refs/heads/*:refs/heads/x/*"):
             self.cfg("remote.origin.push", value)
-            reason = self.assertKind("ask", "git push origin feat/pc")
+            reason = self.assertKind("ask", "git push origin lane/feat")
             self.assertIn("remote.origin.push", reason)
             self.assertKind("ask", "git push origin chore/lead", cwd=self.main)
             self.cfg("--unset-all", "remote.origin.push")
-        self.assertKind("pass", "git push origin feat/pc")
+        self.assertKind("pass", "git push origin lane/feat")
 
     def test_push_default_upstream_to_another_branch_asks(self):
-        self.cfg("branch.feat/pc.remote", "origin")
-        self.cfg("branch.feat/pc.merge", "refs/heads/main")
+        self.cfg("branch.lane/feat.remote", "origin")
+        self.cfg("branch.lane/feat.merge", "refs/heads/main")
         for mode in ("upstream", "tracking", "UpStream"):
             self.cfg("push.default", mode)
-            self.assertKind("ask", "git push origin feat/pc")
+            self.assertKind("ask", "git push origin lane/feat")
         for mode in ("simple", "current", "matching", "nothing"):
             self.cfg("push.default", mode)
-            self.assertKind("pass", "git push origin feat/pc")
+            self.assertKind("pass", "git push origin lane/feat")
         self.cfg("push.default", "upstream")
-        self.cfg("branch.feat/pc.merge", "refs/heads/feat/pc")
-        self.assertKind("pass", "git push origin feat/pc")
+        self.cfg("branch.lane/feat.merge", "refs/heads/lane/feat")
+        self.assertKind("pass", "git push origin lane/feat")
 
     def test_follow_tags_asks(self):
         for value in ("true", "yes", "1"):
             self.cfg("push.followTags", value)
-            self.assertKind("ask", "git push origin feat/pc")
+            self.assertKind("ask", "git push origin lane/feat")
         self.cfg("push.followTags", "false")
-        self.assertKind("pass", "git push origin feat/pc")
+        self.assertKind("pass", "git push origin lane/feat")
 
     def test_submodule_pushes_ask(self):
         for value in ("on-demand", "only"):
             self.cfg("push.recurseSubmodules", value)
-            self.assertKind("ask", "git push origin feat/pc")
+            self.assertKind("ask", "git push origin lane/feat")
         self.cfg("push.recurseSubmodules", "check")
-        self.assertKind("pass", "git push origin feat/pc")
+        self.assertKind("pass", "git push origin lane/feat")
         # whichever of the two keys comes last in config order wins (measured, git 2.43)
         self.cfg("submodule.recurse", "true")
-        self.assertKind("ask", "git push origin feat/pc")
+        self.assertKind("ask", "git push origin lane/feat")
         self.cfg("--unset", "push.recurseSubmodules")
-        self.assertKind("ask", "git push origin feat/pc")
+        self.assertKind("ask", "git push origin lane/feat")
         self.cfg("push.recurseSubmodules", "check")  # now after submodule.recurse
-        self.assertKind("pass", "git push origin feat/pc")
+        self.assertKind("pass", "git push origin lane/feat")
         self.cfg("--unset", "push.recurseSubmodules")
         self.cfg("submodule.recurse", "false")
-        self.assertKind("pass", "git push origin feat/pc")
+        self.assertKind("pass", "git push origin lane/feat")
 
     def test_a_push_url_other_than_the_fetch_url_asks(self):
         other = os.path.join(self.tmp, "other.git")
         self.cfg("remote.origin.pushurl", other)
-        self.assertKind("ask", "git push origin feat/pc")
+        self.assertKind("ask", "git push origin lane/feat")
         self.cfg("--unset", "remote.origin.pushurl")
         with open(os.path.join(self.home, ".gitconfig"), "w") as f:
             f.write(f'[url "{other}"]\n\tpushInsteadOf = {os.path.join(self.tmp, "origin.git")}\n')
-        self.assertKind("ask", "git push origin feat/pc")
+        self.assertKind("ask", "git push origin lane/feat")
 
     def test_a_second_url_asks(self):
         self.cfg("--add", "remote.origin.url", os.path.join(self.tmp, "other.git"))
-        self.assertKind("ask", "git push origin feat/pc")
+        self.assertKind("ask", "git push origin lane/feat")
 
     def test_global_config_counts(self):
         with open(os.path.join(self.home, ".gitconfig"), "w") as f:
             f.write("[push]\n\tfollowTags = true\n")
-        self.assertKind("ask", "git push origin feat/pc")
+        self.assertKind("ask", "git push origin lane/feat")
 
     def test_system_config_counts_outside_tests(self):
         """SYSTEM_CONFIG off is the tests' switch only: the hook reads system config."""
@@ -654,20 +665,20 @@ class PushConfig(Base):
     def test_a_config_that_cant_be_read_asks(self):
         with open(os.path.join(self.home, ".gitconfig"), "w") as f:
             f.write("[push\n")
-        self.assertKind("ask", "git push origin feat/pc")
+        self.assertKind("ask", "git push origin lane/feat")
 
 
 class Failures(Base):
     def test_a_garbled_lane_record_asks(self):
-        with open(os.path.join(self.common, "lanes", "pc-feat", "lane.json"), "w") as f:
+        with open(os.path.join(self.common, "lanes", "feat", "lane.json"), "w") as f:
             f.write("{")
         self.assertKind("ask", "git push origin feat/x")
-        with open(os.path.join(self.common, "lanes", "pc-feat", "lane.json"), "w") as f:
+        with open(os.path.join(self.common, "lanes", "feat", "lane.json"), "w") as f:
             f.write("[]")
         self.assertKind("ask", "git push origin feat/x")
 
     def test_an_unreadable_lane_record_or_config_asks(self):
-        rec = os.path.join(self.common, "lanes", "pc-feat", "lane.json")
+        rec = os.path.join(self.common, "lanes", "feat", "lane.json")
         os.remove(rec)
         os.makedirs(rec)  # a dir where the file should be
         self.assertKind("ask", "git push origin feat/x")
@@ -681,11 +692,11 @@ class Failures(Base):
 
     def test_a_git_failure_after_a_push_matched_asks(self):
         with mock.patch.object(P, "GIT_WAIT", 1e-6):
-            for cwd in (self.lanes["pc-feat"], self.main):
+            for cwd in (self.lanes["feat"], self.main):
                 self.assertKind("ask", "git push origin feat/x", cwd=cwd)
 
     def test_outside_a_repo_stays_quiet(self):
-        self.assertKind("none", "git push origin feat/pc", cwd=self.tmp)
+        self.assertKind("none", "git push origin lane/feat", cwd=self.tmp)
 
 
 class Nested(Base):
@@ -694,7 +705,7 @@ class Nested(Base):
     runs outside with the GitHub login. So push text asks only on a sandbox-off call (Hayden's
     pick, 2026-12-05); inside the sandbox it gets no output and fails on the missing login."""
 
-    HIDDEN = ('bash -c "git push origin feat/pc"', "sh -c 'git push origin main'",
+    HIDDEN = ('bash -c "git push origin lane/feat"', "sh -c 'git push origin main'",
               "zsh -c 'cd x && git push origin main'", "git-push origin main",
               "/usr/lib/git-core/git-push origin main", "$(git --exec-path)/git-push origin main",
               'eval "git push origin main"', "bash <<< 'git push origin main'",
@@ -710,7 +721,7 @@ class Nested(Base):
              "Then we push the branch.\nEOF\n)\"")
 
     def sandbox_off(self, command, cwd=None):
-        return P.classify({"tool_name": "Bash", "cwd": cwd or self.lanes["pc-feat"],
+        return P.classify({"tool_name": "Bash", "cwd": cwd or self.lanes["feat"],
                            "tool_input": {"command": command,
                                           "dangerouslyDisableSandbox": True}})
 
@@ -758,12 +769,12 @@ class Nested(Base):
         self.assertEqual(self.sandbox_off('bash -c "git push origin x"')[0], "none")
 
     def test_sandbox_off_plain_push_is_judged_as_usual(self):
-        self.assertEqual(self.sandbox_off("git push origin feat/pc")[0], "pass")
+        self.assertEqual(self.sandbox_off("git push origin lane/feat")[0], "pass")
         self.assertEqual(self.sandbox_off("git push origin main")[0], "ask")
 
     def test_a_parsed_push_that_isnt_plain_asks_in_the_sandbox_too(self):
-        for c in ("git push -u origin feat/pc", "cd . && git push origin feat/pc",
-                  "eval git push origin feat/pc"):
+        for c in ("git push -u origin lane/feat", "cd . && git push origin lane/feat",
+                  "eval git push origin lane/feat"):
             self.assertKind("ask", c)
 
 
@@ -825,9 +836,9 @@ class Shim(unittest.TestCase):
                     "cmd = json.loads(sys.stdin.read())['tool_input']['command']\n"
                     "print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse',"
                     " 'permissionDecision': 'ask', 'permissionDecisionReason': 'saw ' + cmd}}))\n")
-        out = self.run_shim("git push --force origin feat/pc", env=dict(os.environ, PATH=tools))
+        out = self.run_shim("git push --force origin lane/feat", env=dict(os.environ, PATH=tools))
         self.assertEqual(out["hookSpecificOutput"]["permissionDecisionReason"],
-                         "saw git push --force origin feat/pc")
+                         "saw git push --force origin lane/feat")
 
     def test_a_socket_stdin_is_read(self):
         # Opening /dev/stdin by path fails with ENXIO on a socket (Linux's /proc/self/fd/0);
@@ -840,7 +851,7 @@ class Shim(unittest.TestCase):
                     "cmd = json.loads(sys.stdin.read())['tool_input']['command']\n"
                     "print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse',"
                     " 'permissionDecision': 'ask', 'permissionDecisionReason': cmd[-40:]}}))\n")
-        for command in ("git push --force origin feat/pc", "x" * 1_000_000 + " git push"):
+        for command in ("git push --force origin lane/feat", "x" * 1_000_000 + " git push"):
             event = json.dumps({"tool_name": "Bash", "cwd": self.tmp,
                                 "tool_input": {"command": command}}).encode()
             a, b = socket.socketpair()
@@ -887,7 +898,7 @@ class Shim(unittest.TestCase):
                            ("readlink", shutil.which("readlink"))):
             os.symlink(path, os.path.join(tools, name))
         self.assertIsNone(shutil.which("grep", path=tools))
-        out = self.run_shim("git push origin feat/pc", env=dict(os.environ, PATH=tools))
+        out = self.run_shim("git push origin lane/feat", env=dict(os.environ, PATH=tools))
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
 
     def test_an_empty_event_is_refused(self):
@@ -901,7 +912,7 @@ class Shim(unittest.TestCase):
                 self.assertIn("got no hook event", out["permissionDecisionReason"])
 
     def test_a_broken_module_asks_on_a_push(self):
-        for c in ("git push origin feat/pc", "cd x && git  push origin y",
+        for c in ("git push origin lane/feat", "cd x && git  push origin y",
                   "git -C . push origin y", "git-push origin y",
                   "/usr/lib/git-core/git-push origin y"):
             out = self.run_shim(c)
@@ -966,7 +977,7 @@ class SettingsEntry(unittest.TestCase):
         self.assertGreater(self.entry["hooks"][0]["timeout"], 15)
 
     def test_a_missing_shim_asks_on_a_push_only(self):
-        out = self.run_line("git push origin feat/pc", self.tmp)
+        out = self.run_line("git push origin lane/feat", self.tmp)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
         self.assertIsNone(self.run_line("git status", self.tmp))
 
@@ -974,7 +985,7 @@ class SettingsEntry(unittest.TestCase):
         hooks = os.path.join(self.tmp, ".claude", "hooks")
         os.makedirs(hooks)
         os.symlink(SHIM, os.path.join(hooks, "push-guard.sh"))
-        self.assertIsNone(self.run_line("git push origin feat/pc", self.tmp))  # no repo here
+        self.assertIsNone(self.run_line("git push origin lane/feat", self.tmp))  # no repo here
 
     def test_the_lane_init_opt_in_asks(self):
         with open(os.path.join(REPO, "settings.json"), encoding="utf-8") as f:

@@ -8820,7 +8820,7 @@ def parser() -> argparse.ArgumentParser:
                    help="auto-pass in the lanes and the main checkout (on when never set)")
     p.add_argument("--push-ok", dest="push_ok", action=argparse.BooleanOptionalAction,
                    default=None, help="the standing push OKs hooks/push_guard.py checks: the "
-                   "lead branch, and a mac-/pc- lane's own branch (off when never set)")
+                   "lead branch, and a shared lane's own lane/<id> branch (off when never set)")
     p.add_argument("--model", help="claude --model for each `lane open` ('' for the "
                                    "ANTHROPIC_MODEL pin)")
     p.add_argument("--effort", help="claude --effort for each `lane open` ('' for the user's "

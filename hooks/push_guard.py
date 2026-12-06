@@ -9,9 +9,11 @@ ok in chat, and this guard checks each:
    config's base, origin/main by default) and each commit in <base>..<b> (a merge by `--cc`)
    touch only STATUS.md and PLAN.md, the lead's docs (lane's SYNC_CARRY): a file committed and
    then deleted is still published. A stale base can only add paths, so it errs toward the ask.
-2. A lane's own branch, from a lane whose id starts `mac-` or `pc-`: `git push origin <b>`
-   where <b> is the branch the lane has checked out, and the lane carries no private-fix flag
-   (`lane new --private-fix`, in the state dir beside the config; `lane done` clears it).
+2. A shared lane's own branch, from that lane: a shared lane is a registered lane whose record
+   names the branch `lane/<its id>` (lane ids carry no machine name, so a lane keeps its branch
+   when it moves between devices or people). `git push origin lane/<id>` passes while the lane
+   has lane/<id> checked out and carries no private-fix flag (`lane new --private-fix`, in the
+   state dir beside the config; `lane done` clears it); any other push from it asks.
 
 Both take only `<b>`, `<b>:<b>` or `<b>:refs/heads/<b>` as the one refspec, to `origin` named
 once, with no option, as the whole command in plain words (the one form that runs outside the
@@ -43,7 +45,7 @@ that fails or can't run (git failing to say where the push runs, or a lanes conf
 record that exists but can't be read, included), gets "ask": the
 standing OK becomes a permission prompt, never a silent run. A passing push gets no output, so
 settings' `Bash(git push origin *)` allow runs it and its asks (`*main*`, `*HEAD*`, `*+*`, a
-leading flag) still win. A repo not opted in, a lane without the machine prefix, or a cwd
+leading flag) still win. A repo not opted in, a lane not on its lane/<id> branch, or a cwd
 outside a repo gets no output: CLAUDE.md's prose rule stands there.
 
 Reuse by path, never by sys.path: excluded_guard's zsh lexer, git option table and branch
@@ -83,7 +85,7 @@ SYSTEM_GHS = ("/usr/bin/gh", "/usr/local/bin/gh", "/opt/homebrew/bin/gh")
 REMOTE = "origin"
 LEAD_DOCS = ("STATUS.md", "PLAN.md")  # lane's SYNC_CARRY
 LEAD_LINE = re.compile(r"^Lead branch: `([^`\n]+)`", re.MULTILINE)  # lane's LEAD_LINE_RE
-MACHINE_LANE = re.compile(r"(?:mac|pc)-[A-Za-z0-9._-]+")
+LANE_BRANCH = "lane/"  # a shared lane's branch is lane/<its id>
 PUSH_OK = re.compile(r"^push-ok[ \t]*=[ \t]*true[ \t]*$", re.MULTILINE)
 BASE_LINE = re.compile(r'^base[ \t]*=[ \t]*"([^"\\\n]+)"[ \t]*$', re.MULTILINE)
 # the words git and, anywhere after it, push (or git-push): what makes the guard look at a
@@ -101,8 +103,8 @@ FILE_MAX = 64 << 10
 TEXT_MAX = 16 << 20
 SHOWN = 6
 STANDING = ("The standing push OK covers only a lone `git push origin <branch>` of the lead "
-            "branch from the main checkout, or of a mac-/pc- lane's own branch from that lane "
-            "(CLAUDE.md, push rule); this push needs Hayden's ok.")
+            "branch from the main checkout, or of a shared lane's own lane/<id> branch from that "
+            "lane (CLAUDE.md, push rule); this push needs Hayden's ok.")
 
 _MODS = {}
 
@@ -233,7 +235,7 @@ def git(cwd, *args, ok=(0,), real_config=False):
 
 class Place:
     """Where a push runs from, when the standing OK can apply there: the main checkout of an
-    opted-in repo ("lead"), or a registered mac-/pc- lane of one ("lane")."""
+    opted-in repo ("lead"), or a shared lane of one ("lane"): registered, on lane/<its id>."""
 
     def __init__(self, kind, top, common, lane_id=None, branch=None, config=""):
         self.kind, self.top, self.common = kind, top, common
@@ -242,7 +244,7 @@ class Place:
 
 def place(cwd):
     """The Place for cwd, or None (not a repo, not opted in, or neither the main checkout nor a
-    registered mac-/pc- lane). GitFail when git can't say."""
+    shared lane). GitFail when git can't say."""
     try:
         out = git(cwd, "rev-parse", "--path-format=absolute", "--show-toplevel",
                   "--git-common-dir").decode("utf-8", "surrogateescape").splitlines()
@@ -266,7 +268,7 @@ def place(cwd):
     if top == os.path.dirname(common):
         return Place("lead", top, common, config=config)
     lane_id = os.path.basename(top)
-    if not MACHINE_LANE.fullmatch(lane_id) or not registered(common, lane_id, top):
+    if registered(common, lane_id, top) != LANE_BRANCH + lane_id:
         return None
     ref = git(top, "symbolic-ref", "-q", "HEAD", ok=(0, 1)).decode("utf-8", "replace").strip()
     branch = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else None
@@ -274,21 +276,23 @@ def place(cwd):
 
 
 def registered(common, lane_id, top):
-    """Whether <common>/lanes/<id>/lane.json registers lane_id at top: False when there is no
-    record or it names another lane or path, Unsure when it can't be read."""
+    """The branch <common>/lanes/<id>/lane.json records for lane_id at top; None when there is no
+    record, it names another lane or path, or no branch; Unsure when it can't be read."""
     try:
         text = read_small(os.path.join(common, "lanes", lane_id, "lane.json"))
         rec = json.loads(text) if text is not None else None
     except (OSError, ValueError) as e:
         raise Unsure(f"lane {lane_id}'s record can't be read ({type(e).__name__})") from None
     if rec is None:
-        return False
+        return None
     if not isinstance(rec, dict):
         raise Unsure(f"lane {lane_id}'s record isn't a JSON object")
     if rec.get("id") != lane_id:
-        return False
-    path = rec.get("path")
-    return isinstance(path, str) and os.path.realpath(path) == top
+        return None
+    path, branch = rec.get("path"), rec.get("branch")
+    if not (isinstance(path, str) and os.path.realpath(path) == top):
+        return None
+    return branch if isinstance(branch, str) else None
 
 
 def private_flagged(common, lane_id):
@@ -612,10 +616,13 @@ def classify(event):
         except GitFail:
             raise Ask(f"there is no local branch {branch}") from None
         if pl.kind == "lane":
-            if branch != pl.branch:
+            own = LANE_BRANCH + pl.lane_id
+            if branch != own:
+                raise Ask(f"lane {pl.lane_id}'s own branch is {own}, not {branch}")
+            if pl.branch != own:
                 raise Ask(f"lane {pl.lane_id} has "
                           + (f"{pl.branch} checked out" if pl.branch else "no branch checked out")
-                          + f", not {branch}")
+                          + f", not {own}")
             if private_flagged(pl.common, pl.lane_id):
                 raise Ask(f"lane {pl.lane_id} fixes a private finding (`lane new "
                           "--private-fix`), so each of its pushes asks")

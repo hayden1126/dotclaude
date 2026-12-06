@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # PreToolUse(Bash) hook: in a repo opted in with `lane init --push-ok`, the standing push OKs
-# (the lead branch from the main checkout, a mac-/pc- lane's own branch from that lane) hold
-# only for a plain `git push origin <branch>` that passes the checks; any other push from those
-# places asks, and a private denylist hit in a public repo's pushed range is refused. The rules
+# (the lead branch from the main checkout, a shared lane's own lane/<id> branch from that
+# lane) hold only for a plain `git push origin <branch>` that passes the checks; any other push
+# from those places asks, and a private denylist hit in a public repo's pushed range is
+# refused. The rules
 # and why are in hooks/push_guard.py; tests/setup/test_push_guard.py holds the cases.
 #
 # This shim passes the event on stdin to the module beside this script's real path, run by
