@@ -20,9 +20,9 @@ event=$(cat)
 # so an event over 16 KB goes straight to python, whose cut is linear (0.02 s at 465 KB).
 # bash 3.2 (a Mac's /bin/bash) grows far faster with the number of matches: an event dense with
 # `>>` and `>&2` took 0.59 s at 4 KB and 36 s at 16 KB there (bash 5: 0.015 s at 16 KB), so
-# below bash 4 the cuts run only on an event of 2 KB or less.
+# below bash 5 (bash 4 is unmeasured) the cuts run only on an event of 2 KB or less.
 cap=16384
-[ "${BASH_VERSINFO[0]}" -lt 4 ] && cap=2048
+[ "${BASH_VERSINFO[0]}" -lt 5 ] && cap=2048
 case "$event" in
     *'"tool_name":"Bash"'* | *'"tool_name": "Bash"'*)
         [ "${#event}" -gt "$cap" ] && rest='>' || rest=${event//>>/}

@@ -17,19 +17,19 @@ import unittest
 
 import _host
 
-REPO =os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HOOK = os.path.join(REPO, "hooks", "overwrite-guard.sh")
 SID = "4c9dfc5e-45ab-47c6-8a18-8c674f3ff52b"
 
 
 def old_bash():
-    """A bash older than 4 on this host (a Mac's /bin/bash is 3.2), else None: the shim cuts
+    """A bash older than 5 on this host (a Mac's /bin/bash is 3.2), else None: the shim cuts
     less there."""
     for path in ("/bin/bash", shutil.which("bash")):
         if path and os.access(path, os.X_OK):
             p = subprocess.run([path, "-c", 'echo "${BASH_VERSINFO[0]}"'], capture_output=True,
                                text=True, timeout=10)
-            if p.stdout.strip().isdigit() and int(p.stdout) < 4:
+            if p.stdout.strip().isdigit() and int(p.stdout) < 5:
                 return path
     return None
 
@@ -879,21 +879,23 @@ class BashGuard(Fixture):
             self.assertTrue(os.path.exists(ran), command)
             os.remove(ran)
 
-    # `>>` and `>&2` only: every cut matches, and nothing is left for python.
-    DENSE = "x >>y >&2 ; "
+    # `>>` and `>&2` only: every cut matches, and nothing is left for python. DENSER is an fd
+    # copy in every 4 characters, the most matches a command can pack in.
+    DENSE, DENSER = "x >>y >&2 ; ", ">&2 "
 
-    def test_the_shim_cuts_up_to_16_kb_on_bash_4_and_up(self):
+    def test_the_shim_cuts_up_to_16_kb_on_bash_5(self):
         bash = _host.host_bash()
         if not bash:
             self.skipTest("no bash 5 or newer on PATH")
         ran = os.path.join(self.tmp, "ran")
         run = self.hooks_copy(module=f"open({ran!r}, 'a').write('x')\n", bash=bash)
-        for size in (1500, 3000, 15000):
-            start = time.monotonic()
-            run(self.DENSE * (size // len(self.DENSE)))
-            # 0.015 s measured at 16 KB on bash 5.2 (2026-12-06).
-            self.assertLess(time.monotonic() - start, 2, size)
-            self.assertFalse(os.path.exists(ran), size)
+        for unit in (self.DENSE, self.DENSER):
+            for size in (1500, 3000, 15000):
+                start = time.monotonic()
+                run(unit * (size // len(unit)))
+                # 0.015 s measured for DENSE at 16 KB on bash 5.2 (2026-12-06).
+                self.assertLess(time.monotonic() - start, 2, (unit, size))
+                self.assertFalse(os.path.exists(ran), (unit, size))
         run(self.DENSE * 1500)   # past 16 KB, python judges it
         self.assertTrue(os.path.exists(ran))
 
@@ -902,13 +904,14 @@ class BashGuard(Fixture):
         # 2 KB the shim hands the event to python instead.
         bash = old_bash()
         if not bash:
-            self.skipTest("no bash older than 4 here")
+            self.skipTest("no bash older than 5 here")
         ran = os.path.join(self.tmp, "ran")
         run = self.hooks_copy(module=f"open({ran!r}, 'a').write('x')\n", bash=bash)
-        start = time.monotonic()
-        run(self.DENSE * (1500 // len(self.DENSE)))
-        self.assertLess(time.monotonic() - start, 2)
-        self.assertFalse(os.path.exists(ran))
+        for unit in (self.DENSE, self.DENSER):
+            start = time.monotonic()
+            run(unit * (1500 // len(unit)))
+            self.assertLess(time.monotonic() - start, 2, unit)
+            self.assertFalse(os.path.exists(ran), unit)
         for size in (3000, 15000):
             start = time.monotonic()
             run(self.DENSE * (size // len(self.DENSE)))
