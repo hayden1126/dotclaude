@@ -306,6 +306,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
+  - **`lane done` loops on a quick lane** (seen 2026-12-06, closing bash-overwrite): when the lead
+    messages a lane to rewrite its record, the message starts the lane's turn and the lane's
+    `lane note` lands within the 3 s slack, so `done` reads the turn as after the write and
+    refuses again; three rounds, closed only when the lane slept 6 s before its note. Fix idea:
+    don't count a turn started by a peer message whose own reply ends with `merged #N`, or
+    order the turn and the write by the transcript instead of wall times.
   - **Nothing stops a lane merging the lead branch** (seen 2026-12-06, bash-overwrite at its
     turn, caught unpushed): the lanes skill carries the lead's notes by `git show` of STATUS.md
     alone, because the lead branch's history holds commits that must not reach public main (one
@@ -1049,7 +1055,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     machine deny can go), CLAUDE.md link checked. Mac gate passed first: on bash 3.2 the shim's
     `${var//}` passes cost 36 s on a dense 16 KB event at 8dc3ee8; 8152811 caps the bash cut at
     2 KB below bash 5 (0.12-0.14 s), larger events go to python (0.05-0.07 s). `lane done`
-    refused once (a Waiting line after its record write); the lane rewrites and resends.
+    refused three times (a Waiting line, then the 3 s slack loop in the backlog); closed
+    2026-12-06.
     two-machine told its turn (#204).
   - **2026-12-06: #211 (gh-merge-ask) merged as f40af44**, chain done: DA15 pre-check clean,
     `lane sync-main 211`, reinstalled from main (install hold released; `Bash(gh api *merge*)` is
