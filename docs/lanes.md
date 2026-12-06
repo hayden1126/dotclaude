@@ -472,7 +472,7 @@ classic required check (GitHub's model, not probed). The read also says when the
 100 results, which it doesn't see (`complete`). Untested: Actions check runs (a running one reads
 `PENDING`), a merge queue (its rule needs an org-owned repo) and org-level rulesets. `queue` reads
 rulesets only: a classic protection merge queue reads `false` (the GraphQL fields that would show it
-are named with "Merge", which could meet the ask rule below). There a plain merge joins the queue
+are named with "Merge", which met the old ask rule below). There a plain merge joins the queue
 rather than refusing, so the `--admin` retry is rarely reached.
 
 **The rule** (Hayden's picks, 2026-12-02):
@@ -483,10 +483,11 @@ rather than refusing, so the `--admin` retry is rarely reached.
   C2 showed a plain merge can pass a never-run check, so a gate only before `--admin` leaves that
   open). The read is a copy-paste command in the skill, not a script: `gh api graphql` with `-f`
   only runs under an allow rule with no prompt, where a script would need the sandbox off and a
-  prompt each run. Its text must not hold the word "merge" in any case: the ask rule
-  `Bash(gh api *merge*)` would catch it on every merge (a first draft's `merge_queue` key did, and
-  the test caught it), so the queue check matches the rule type on `QUEUE`. A repo or owner name
-  holding "merge" still makes the read ask: accepted, since the ask only costs a click.
+  prompt each run. It must stay a read hooks/gh_publish_check.py passes: that hook asks on a
+  GraphQL mutation and on a REST call that merges, and passes reads, a repo or owner named for
+  merge included (Hayden, 2026-12-02). Until then the ask rule `Bash(gh api *merge*)` caught any
+  read whose text held the word (a first draft's `merge_queue` key did), which is why the queue
+  check matches the rule type on `QUEUE`.
 - `--admin` comes only as a retry after the refusal "the base branch policy prohibits the merge",
   with a fresh read, as a new merge ask naming it ("Retry after refusal"). No repo has to declare
   anything, and the second ask costs one click on a merge that asks anyway.

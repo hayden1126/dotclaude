@@ -33,8 +33,32 @@ substitutions and literal `bash -c` scripts, read with hooks/bash_words.py), thr
    not: it runs gh inside the sandbox with no credential (probe 2). A deny never holds the
    matched word or a list's path: it names the field, the line in that text, the list's line
    in the index and the entry's line in the list.
-3. GraphQL: `gh api graphql` ASKS when a field value, the --input or a read file holds the
-   token `mutation`, or when one can't be read. A deny wins over an ask.
+3. Writes that need Hayden's click. The merge ask lives here, not in a settings rule, which
+   matched any call whose text said "merge" and so prompted on reads (Hayden, 2026-12-02);
+   `Bash(gh pr merge*)` stays in settings.json. A deny wins over an ask.
+   - GraphQL (an endpoint built by an expansion, or a path whose last segment starts with
+     `graphql`; told from the path's shape, never a substring of the URL): ASKS when a field value, the --input, a read file or the endpoint's own decoded text
+     (a query may ride in `graphql?query=`; not scanned when an expansion builds the endpoint,
+     since a GET mutation breaks the GraphQL-over-HTTP spec) holds the token `mutation`, or
+     when one can't be read. GraphQL writes only through a mutation, so every merge mutation
+     (mergePullRequest, mergeBranch, enqueuePullRequest, enablePullRequestAutoMerge) asks; the
+     reason names the merge when the text calls one. An --input that parses as JSON is also
+     read decoded, since an escape such as \\u006d can spell the token.
+   - REST: ASKS when the method isn't GET and the path names a merge: under
+     `repos/<owner>/<repo>/`, a later segment starting with `merge` (pulls/N/merge, merges,
+     merge-upstream), or on any other path shape any segment that does. The method is gh's:
+     the last -X/--method, else POST when a field or --input is given, else GET; only an exact
+     `GET` reads, and a method built by an expansion or a method-override header is unknown.
+     The path is judged with any scheme and host, query and fragment dropped, percent-decoded,
+     casefolded, and both as written and with `..` resolved. An endpoint that can't be read
+     ASKS whenever the method isn't GET; so does one gh or bash fills in later ({branch} or
+     :branch, which may hold slashes, or any brace but {owner} and {repo}), and an {owner} or
+     {repo} placeholder past the owner and repo slots counts as a merge segment.
+   A flag before gh's command word other than -R/--repo DENIES when a later word is pr, issue or
+   api: cobra hands it on to the command (`gh -X PUT api ...` runs api with -X PUT), and which
+   word it takes can't be told. A GET (the "is it merged" read of pulls/N/merge, a
+     timeline read naming merge_queue) passes; REST still has no allow rule, so it meets the
+     usual prompt or classifier, never a forced ask.
 
 judge(event) returns ("deny" | "ask", reason) or None, for in-process callers:
 hooks/practices_check.py stands down where this check denies, since when two PreToolUse hooks
@@ -67,6 +91,7 @@ import re
 import stat
 import sys
 import time
+from urllib.parse import unquote, unquote_plus
 
 try:
     import tomllib
@@ -95,6 +120,17 @@ TAG = "[gh-publish]"
 
 GH_WORD = re.compile(r"(?<![\w.-])gh(?![\w-])")
 MUTATION = re.compile(r"\bmutation\b")
+# A called field name, to spot one that merges or queues a merge (mergePullRequest, mergeBranch,
+# enqueuePullRequest, enablePullRequestAutoMerge): it only names the case in the ask's reason.
+# Anchored at a word start, so a long word run is tried once, never from each of its letters
+# (review round 3: a leading \w* took 6 s on 30,000 letters, past the shim's 4 s kill).
+CALLED_FIELD = re.compile(r"\b\w+(?=\s*\()")
+# gh fills {owner}, {repo} and {branch} (and :owner, :repo, :branch) in the endpoint after this
+# check reads it. An owner or repo placeholder outside its own slot, or any other brace (bash
+# may expand {m..m} or {a,b} unquoted), leaves the path unknown; {branch} may hold slashes.
+PLACEHOLDER = re.compile(r"\{(?:owner|repo)\}|:(?:owner|repo)\b")
+UNKNOWN_FILL = re.compile(r"\{(?!(?:owner|repo)\})|:branch\b")
+SCHEME_HOST = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*")
 EXPANSION = re.compile(r"\$[A-Za-z_{(0-9@*#?!$]")
 STDIN_REASON = ("gh can't read a body from stdin here: a redirect or heredoc runs gh inside the "
                 "sandbox with no GitHub credential. Write the body to a file in the project or "
@@ -482,6 +518,95 @@ def unreadable(text):
         "%SUBST%", "%ANSI%", "%ARITH%"))
 
 
+def endpoint_paths(endpoint):
+    """The endpoint's path as two segment lists, as written and with `..` resolved: any
+    `scheme://host` prefix, `?query` and `#fragment` dropped, percent-decoded, casefolded, empty
+    and `.` segments dropped, and a leading `api/v3` (GHES) dropped. A check that asks on either
+    list can't be dodged by a spelling GitHub or gh normalises."""
+    path = SCHEME_HOST.sub("", endpoint, count=1)
+    path = unquote(re.split(r"[?#]", path, maxsplit=1)[0]).casefold()
+    raw = [s for s in path.split("/") if s and s != "."]
+    resolved = []
+    for s in raw:
+        if s == "..":
+            resolved = resolved[:-1]
+        else:
+            resolved.append(s)
+    return [segs[2:] if segs[:2] == ["api", "v3"] else segs for segs in (raw, resolved)]
+
+
+def graphql_path(segs):
+    """Whether a path's last segment starts with graphql (graphql.json and graphql;x too, since
+    GitHub's routing there is unprobed; review round 1). Told from the path's shape, never a
+    substring of the URL. A fill gh makes later ({branch}) isn't counted: with a method other
+    than GET a blind endpoint asks anyway, and a GET mutation needs both a crafted branch name
+    and GitHub breaking the GraphQL-over-HTTP spec (review rounds 4 to 6; accepted limit)."""
+    return bool(segs) and segs[-1].startswith("graphql")
+
+
+def merge_path(segs):
+    """Whether a path's segments name a merge: under `repos/<owner>/<repo>/`, a later segment
+    starting with `merge` (pulls/N/merge, merges, merge-upstream); on any other shape, any
+    segment that does (fail closed). Owner and repo are skipped: a repo may be named merge-x."""
+    rest = segs[3:] if len(segs) >= 3 and segs[0] == "repos" else segs
+    return any(s.startswith("merge") or PLACEHOLDER.search(s) for s in rest)
+
+
+def api_method(opts):
+    """gh api's HTTP method: the last -X/--method, else POST when a field or --input is given,
+    else GET. None when it can't be read: an expansion, or a method-override header."""
+    methods = [v for n, v, _ in opts if n == "--method" and v is not None]
+    if any(n == "--header" and v and "method-override" in v.casefold() for n, v, _ in opts):
+        return None
+    if methods:
+        return None if unreadable(methods[-1]) else methods[-1]
+    if any(n in ("--field", "--raw-field", "--input") for n, _, _ in opts):
+        return "POST"
+    return "GET"
+
+
+def merge_field(text):
+    """Whether text calls a field whose name holds merge or enqueue."""
+    return any(w in m.group().casefold() for m in CALLED_FIELD.finditer(text)
+               for w in ("merge", "enqueue"))
+
+
+def json_strings(value):
+    """Every string in a decoded JSON value, keys included. A stack, not recursion: Python
+    3.12's decoder takes nesting deeper than the interpreter's recursion limit (review round 1:
+    a RecursionError here escaped judge, and the shim then denied every gh call)."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+
+
+def leading_flag(args):
+    """The first flag before gh's command word, other than -R/--repo, when a later word is pr,
+    issue or api; else None. Cobra hands it on to the command (gh 2.89.0, probed 2026-12-05:
+    `gh -X POST api rate_limit` reached the auth step, and `gh -Z api rate_limit` read api as
+    -Z's value), and form_of can't tell which word such a flag takes (review round 2)."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-R", "--repo"):
+            i += 2
+            continue
+        if a.startswith("--repo=") or (a.startswith("-R") and len(a) > 2):
+            i += 1
+            continue
+        if a.startswith("-") and a != "-":
+            return a if any(w in ("pr", "issue", "api") for w in args[i + 1:]) else None
+        return None
+    return None
+
+
 def form_of(args):
     """((group, sub) or ("api",), [(index, word)] after it), or None for a form that publishes
     nothing. A -R/--repo before the subcommand is dropped."""
@@ -674,6 +799,12 @@ def judge_call(v, call, bw):
     if any(bw.SUBST in a for a in call.args):
         v.denies.append(SUBST_REASON)
         return
+    lead = leading_flag(call.args)
+    if lead is not None:
+        v.denies.append(f"`{v.safe(lead)}` comes before gh's command word, where this check "
+                        "can't tell which word it takes: put every flag after the command "
+                        "(`gh api -X PUT ...`, not `gh -X PUT api ...`)")
+        return
     form, words = form_of(call.args)
     opts, pos = parse_flags(words, VALUE_FLAGS[form], BOOL_FLAGS[form])
     known = VALUE_FLAGS[form].keys() | BOOL_FLAGS[form].keys()
@@ -685,9 +816,16 @@ def judge_call(v, call, bw):
         return
     api = form == ("api",)
     endpoint = pos[0][1] if api and pos else None
-    graphql = endpoint is not None and (unreadable(endpoint) or endpoint.lstrip("/") == "graphql"
-                                        or endpoint.endswith("/graphql"))
+    blind = endpoint is not None and (unreadable(endpoint) or bool(UNKNOWN_FILL.search(endpoint)))
+    shown_path = endpoint is not None and not unreadable(endpoint)  # braces and all
+    paths = endpoint_paths(endpoint) if shown_path else []
+    graphql = (endpoint is not None and not shown_path) or any(graphql_path(s) for s in paths)
     query = []  # (text, readable) of each field and input, for the graphql check
+    # A query may ride in the URL (graphql?query=...), braces and all. An endpoint built by an
+    # expansion isn't scanned: with a method other than GET it asks below, and a GET mutation
+    # breaks the GraphQL-over-HTTP spec (unprobed against GitHub), so a GET read stays quiet.
+    if graphql and shown_path:
+        query.append((unquote_plus(endpoint), True))
     for name, value, _ in opts:
         if value is None or name == "--repo":  # where it goes, never what it says
             continue
@@ -697,6 +835,12 @@ def judge_call(v, call, bw):
             if got:
                 check_text(v, *got)
                 query.append(got[1:])
+                if name == "--input":  # a JSON escape (backslash-u006d) can spell mutation
+                    try:
+                        decoded = json.loads(got[1])
+                    except (ValueError, RecursionError):  # GitHub rejects it as sent
+                        decoded = None
+                    query.append(("\n".join(json_strings(decoded)), True))
             alt = value.partition("#")[2] if name == "--attach" else ""
             if alt:  # gh posts it as the image's alt text
                 check_text(v, "`--attach` alt text", alt, not unreadable(alt))
@@ -710,8 +854,21 @@ def judge_call(v, call, bw):
         first = api and n == 0
         check_text(v, "the endpoint" if first else f"argument {n + 1}", word,
                    first or not unreadable(word))
+    if api:
+        method = api_method(opts)
+        shown = v.safe(endpoint or "")
+        if method != "GET" and blind:
+            v.asks.append(f"This `gh api` call's endpoint can't be read and its method is "
+                          f"{method or 'unknown'}, so it may merge or queue a merge on GitHub")
+        elif method != "GET" and any(merge_path(segs) for segs in paths):
+            v.asks.append(f"This `gh api` call merges or queues a merge on GitHub "
+                          f"(`{method or 'an unknown method'} {shown}`)")
     if graphql:
-        if any(MUTATION.search(t) for t, _ in query):
+        mutations = [t for t, _ in query if MUTATION.search(t)]
+        if any(merge_field(t) for t in mutations):
+            v.asks.append("This `gh api graphql` call sends a mutation that merges or queues a "
+                          "merge on GitHub")
+        elif mutations:
             v.asks.append("This `gh api graphql` call sends a mutation, which writes to GitHub")
         elif any(not ok for _, ok in query):
             v.asks.append("This `gh api graphql` call's query can't be read, so it may be a "
@@ -719,7 +876,7 @@ def judge_call(v, call, bw):
 
 
 def publishing(call):
-    return form_of(call.args) is not None
+    return form_of(call.args) is not None or leading_flag(call.args) is not None
 
 
 def deny_reason(problems):
