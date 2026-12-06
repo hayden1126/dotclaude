@@ -49,7 +49,11 @@ class FakeGh:
                    "files": [{"path": "chart.py"}]}
         self.perm, self.default = "WRITE", "main"
         self.aliases = ""
-        self.nodes = {"PR_kwDOabc": {"number": 5, "repository": {"nameWithOwner": "o/r"}}}
+        self.nodes = {"PR_kwDOabc": {"number": 5, "repository": {"nameWithOwner": "o/r"}},
+                      "PR_kwDOgood": {"number": 6, "repository": {"nameWithOwner": "o/r"}}}
+        # PR 6 is a decoy: its branch is no lane's, so its merge isn't gated.
+        self.prs = {"6": {"number": 6, "headRefName": "other", "headRefOid": "0" * 40,
+                          "isCrossRepository": False, "files": []}}
         self.fail = False
         self.calls = []
 
@@ -58,7 +62,9 @@ class FakeGh:
         if self.fail:
             return 1, "", "gh: offline in tests\n"
         if args[:2] == ["pr", "view"]:
-            return 0, json.dumps(self.pr), ""
+            return 0, json.dumps(self.prs.get(args[2], self.pr)), ""
+        if args[:2] == ["api", "repositories/123"]:
+            return 0, json.dumps({"full_name": "o/r"}), ""
         if args[:2] == ["repo", "view"]:
             return 0, json.dumps({"viewerPermission": self.perm,
                                   "defaultBranchRef": {"name": self.default}}), ""
@@ -138,13 +144,16 @@ class Base(unittest.TestCase):
         self.gh.pr["headRefOid"] = self.head(cwd)
 
     def lanes(self):
-        """Make this a lanes repo for lanelib: a config file where `lane init` writes one."""
+        """Make this a lanes repo for lanelib: a config file where `lane init` writes one, with
+        its `# repo:` line."""
         sys.path.insert(0, os.path.join(REPO, "skills", "lanes", "scripts"))
         import lanelib  # noqa: PLC0415
-        path = lanelib.Repo(self.main, os.path.join(self.main, ".git")).config_path
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            f.write('root = "/nonexistent"\n')
+        repo = lanelib.Repo(self.main, os.path.join(self.main, ".git"))
+        os.makedirs(os.path.dirname(repo.config_path), exist_ok=True)
+        with open(repo.config_path, "w") as f:
+            f.write("# lanes config, written by `lane init`; flat keys only.\n"
+                    f"# repo: {repo.common_dir}\nroot = \"/nonexistent\"\n")
+        return repo
 
     def event(self, command, cwd=None):
         return {"tool_name": "Bash", "tool_input": {"command": command},
@@ -216,6 +225,34 @@ class Spellings(Base):
             with self.subTest(command=command):
                 self.assertRefused(command, "write")
 
+    def test_indirect_spellings_refuse(self):
+        # Review 1, finding 6: the handoff is current, so only the spelling refuses.
+        for command in ('eval "gh pr merge 5"', "echo 5 | xargs gh pr ready",
+                        "GH=gh; $GH pr ready 5", "bash -c 'gh pr ready $1' _ 5",
+                        "gh api -X PUT \"$EP\"", "find . -exec gh pr merge 5 \\;"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "can't")
+        for command in ("eval ls", 'git commit -m "gh pr merge later"', "echo 5 | xargs echo",
+                        "gh api \"$EP\""):
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+
+    def test_quote_split_gh_is_read(self):
+        self.stale()
+        for command in ("g''h pr ready 5", 'g""h pr ready 5', "\\gh pr ready 5"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "older than HEAD")
+
+    def test_gh_repo_from_export_and_bash_c(self):
+        for command in ("export GH_REPO=other/repo; gh pr ready 5",
+                        "GH_REPO=other/repo; gh pr ready 5",
+                        "bash -c 'GH_REPO=other/repo gh pr ready 5'",
+                        "bash -c 'export GH_REPO=other/repo; gh pr ready 5'"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "run it from a checkout of other/repo")
+        with mock.patch.dict(os.environ, {"GH_REPO": "other/repo"}):
+            self.assertRefused("gh pr ready 5", "run it from a checkout of other/repo")
+
     def test_an_unparsable_command_that_names_a_verb_refuses(self):
         self.assertRefused("gh pr ready 'unclosed", "parsed")
         self.assertAllowed("gh pr view 'unclosed")
@@ -255,14 +292,111 @@ class Api(Base):
             with self.subTest(command=command):
                 self.assertRefused(command, "handoff? a commit is newer than the record")
 
-    def test_a_graphql_create_refuses_unless_draft(self):
-        self.assertRefused("gh api graphql -f query='mutation { createPullRequest(input: "
-                           "{repositoryId: \"R_1\", baseRefName: \"main\", headRefName: "
-                           "\"feat\", title: \"x\"}) { pullRequest { number } } }'",
-                           "gh pr create")
-        self.assertAllowed("gh api graphql -f query='mutation { createPullRequest(input: "
-                           "{repositoryId: \"R_1\", baseRefName: \"main\", headRefName: "
-                           "\"feat\", title: \"x\", draft: true}) { pullRequest { number } } }'")
+    def test_a_graphql_create_always_refuses(self):
+        # Review 1, finding 4: `draft: true` could sit in a title. gh pr create --draft instead.
+        for extra in ("", ", draft: true", ", title: \"draft: true\""):
+            with self.subTest(extra=extra):
+                self.assertRefused("gh api graphql -f query='mutation { createPullRequest(input: "
+                                   "{repositoryId: \"R_1\", baseRefName: \"main\", headRefName: "
+                                   f"\"feat\", title: \"x\"{extra}}}) {{ pullRequest {{ number }} }} }}'",
+                                   "gh pr create --draft")
+
+    def test_graphql_endpoint_spellings(self):
+        # Review 1, finding 2.
+        q = ("-f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOabc\"}) "
+             "{ x } }'")
+        for endpoint in ("'graphql?'", "https://api.github.com/graphql?x=1", "GraphQL",
+                         "/GRAPHQL#f", "api/v3/graphql", "gr%61phql"):
+            with self.subTest(endpoint=endpoint):
+                self.assertRefused(f"gh api {endpoint} {q}", "handoff?")
+        self.assertRefused(f"gh api -X POST some/endpoint {q}", "mutation")
+
+    def test_a_decoy_id_never_stands_in_for_an_unread_one(self):
+        # Review 1, finding 3: PR_kwDOgood is a PR whose merge passes; the mutation's own PR
+        # comes from somewhere this gate can't read, or from a variable bound to nothing.
+        merge = "mutation { mergePullRequest(input: {pullRequestId: %s}) { x } }"
+        by_shell, by_var, literal = merge % "$ID", merge % "$id", merge % '"PR_kwDOgood"'
+        for command in (
+                f'gh api graphql -f query="{by_shell}" -f d=PR_kwDOgood',
+                f"gh api graphql -f query='{by_var}' -F id=@- -f d=PR_kwDOgood",
+                f"gh api graphql -f query='{by_var}' -f d=PR_kwDOgood",
+                f"gh api graphql -f query='{by_var}' --input - -f id=PR_kwDOgood"):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+        self.assertAllowed(f"gh api graphql -f query='{by_var}' -f id=PR_kwDOgood")
+        self.assertAllowed(f"gh api graphql -f query='{literal}'")
+        both = ("mutation { a: mergePullRequest(input: {pullRequestId: \"PR_kwDOgood\"}) { x } "
+                "b: mergePullRequest(input: {pullRequestId: \"PR_kwDOabc\"}) { x } }")
+        self.assertRefused(f"gh api graphql -f query='{both}'", "handoff?")
+
+    def test_rest_draft_and_head_come_from_their_own_fields(self):
+        # Review 1, finding 4.
+        for command in ("gh api repos/o/r/pulls -f title='draft=true' -f head=feat",
+                        "gh api repos/o/r/pulls -f draft=false -f head=feat",
+                        "gh api repos/o/r/pulls -f body='head=feat' -f head=feat"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "handoff?")
+        body = os.path.join(self.tmp, "pr.json")
+        with open(body, "w") as f:
+            json.dump({"title": "x", "head": "feat", "draft": True}, f)
+        self.assertAllowed(f"gh api repos/o/r/pulls --input {body}")
+        with open(body, "w") as f:
+            json.dump({"title": "draft=true", "head": "feat"}, f)
+        self.assertRefused(f"gh api repos/o/r/pulls --input {body}", "handoff?")
+
+    def test_rest_endpoint_spellings(self):
+        # Review 1, finding 7.
+        for command in ("gh api -X PUT repos/o/r/PULLS/5/merge",
+                        "gh api -X PUT repos/o/r/%70ulls/5/merge",
+                        "gh api -X PUT repositories/123/pulls/5/merge",
+                        "gh api -X POST repos/o/r/pulls/5/merge-x",
+                        "gh api -X PATCH repos/o/r/pulls -f head=feat"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "handoff?")
+
+    def test_odd_placeholders_refuse(self):
+        # Lane gh-merge-ask's review: gh fills {branch} and :branch itself.
+        for command in ("gh api -X PUT repos/o/r/pulls/{branch}/merge",
+                        "gh api -X PUT repos/o/r/pulls/:branch/merge",
+                        "gh api -X PUT repos/{owner}/{repo}/pulls/{x}/merge"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "placeholder")
+        self.assertAllowed("gh api repos/o/r/pulls/{branch}")  # GET
+
+    def test_a_leading_flag_never_hides_the_verb(self):
+        # gh hands a flag before its command word on to the command.
+        for command in ("gh -X PUT api repos/o/r/pulls/5/merge", "gh --squash pr merge 5"):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+
+    def test_lane_merge_from_another_clone(self):
+        # Review 1, finding 1: lanes-ness by the PR's repo, not the cwd's common dir.
+        clone = os.path.join(self.tmp, "clone2")
+        self.git("clone", "-q", self.main, clone, cwd=self.tmp)
+        self.git("remote", "set-url", "origin", "https://github.com/o/r.git", cwd=clone)
+        self.assertRefused("gh pr merge 5", "handoff? a commit is newer", cwd=clone)
+
+    def test_a_lanes_config_with_no_repo_line_refuses(self):
+        path = self.lanes().config_path
+        with open(path, "w") as f:
+            f.write('root = "/nonexistent"\n')
+        self.assertRefused("gh pr merge 5", "can't tell")
+
+    def test_left_out_lane_records_refuse(self):
+        # Review 1, finding 5: a record `lane ls` leaves out may be this PR's lane.
+        self.rows[0]["handoff_why"] = None
+        bad = os.path.join(self.main, ".git", "lanes", "bad")
+        os.makedirs(bad)
+        with open(os.path.join(bad, "lane.json"), "w") as f:
+            f.write("{")
+        for command in ("gh pr merge 5", "gh pr ready 5", "gh pr create -t x -b y"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "lanes/bad")
+
+    def test_lanes_are_found_with_the_hooks_own_git_env_ignored(self):
+        # Review 1, finding 9.
+        with mock.patch.dict(os.environ, {"GIT_DIR": "/nonexistent"}):
+            self.assertRefused("gh pr merge 5", "handoff?")
 
     def test_a_graphql_mutation_with_no_literal_id_refuses(self):
         self.assertRefused("gh api graphql -f query='mutation($id: ID!) { "
@@ -334,6 +468,17 @@ class PlainRules(Base):
         self.gh.pr["headRefOid"] = "0" * 40
         self.assertRefused("gh pr ready 5", "push or pull first")
         self.assertAllowed("gh pr create -t x -b y")  # no PR head yet
+
+    def test_uncommitted_status_edits_refuse(self):
+        # Review 1, finding 8: handoff-check passes (the record names itself as a leftover), but
+        # the PR carries the committed file.
+        path = os.path.join(self.main, "STATUS.md")
+        with open(path, "a") as f:
+            f.write("- STATUS.md is being edited.\n")
+        self.assertRefused("gh pr ready 5", "commit STATUS.md, then push")
+        self.git("add", "STATUS.md")
+        self.assertRefused("gh pr ready 5", "commit STATUS.md, then push")
+        self.assertRefused("gh pr create -t x -b y", "commit STATUS.md, then push")
 
     def test_a_branch_no_worktree_holds_refuses(self):
         self.gh.pr["headRefName"] = "elsewhere"
@@ -443,7 +588,8 @@ class Shim(unittest.TestCase):
                 f.write(source)
             with self.subTest(source=source):
                 for command in ("gh pr ready 5", "gh pr merge 5", "cd x && gh pr create",
-                                "gh api -X PUT repos/o/r/pulls/5/merge", "gh pr new"):
+                                "gh api -X PUT repos/o/r/pulls/5/merge", "gh pr new",
+                                "g''h pr ready 5", '"gh" pr merge 5'):
                     out = json.loads(self.run_shim(command))["hookSpecificOutput"]
                     self.assertEqual(out["permissionDecision"], "deny", command)
                     self.assertIn("could not run", out["permissionDecisionReason"])

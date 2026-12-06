@@ -722,7 +722,8 @@ class Baseline(unittest.TestCase):
         cases = (("gh pr ready 5", 2), ("gh pr merge 5", 2), ("gh ship 5", 2),
                  ("cd x && gh pr create", 2), ("echo hi\ngh pr ready", 2), ("(gh pr ready)", 2),
                  ("/usr/bin/gh pr ready", 2), ("\\gh pr ready", 2), ('"gh" pr ready', 2),
-                 ("gh", 2), ("ls -la", 0), ("git push origin feat/x", 0), ("gh-pr ready", 0),
+                 ("gh", 2), ("g''h pr ready", 2), ('g""h pr ready', 2), ("g\\h pr ready", 2),
+                 ("ls -la", 0), ("log high", 0), ("git push origin feat/x", 0), ("gh-pr ready", 0),
                  ("echo high right", 0), ("cat a.gh", 0), ("ghost ready", 0))
         for command, rc in cases:
             for sep in ((",", ":"), (", ", ": ")):

@@ -102,6 +102,15 @@ class LaneRule(Gate):
                                        "Run the handoff skill, then rerun the same command")
         self.assertRefused("gh pr create -t x -b y", self.path, "lane chart", "FAIL")
 
+    def test_merge_from_another_clone_of_the_repo_refuses(self):
+        # Review 1, finding 1: the clone has no lanes of its own; the PR's repo does.
+        clone = os.path.join(self.tmp, "clone2")
+        self.git("clone", "-q", self.origin, clone, cwd=self.tmp)
+        self.git("remote", "add", "github", "https://github.com/o/r.git", cwd=clone)
+        self.assertRefused("gh pr merge 7", clone, "lane chart", "FAIL")
+        self.finish()
+        self.assertIsNone(self.judge("gh pr merge 7", clone))
+
     def test_a_fresh_record_passes_from_the_lane_and_from_main(self):
         self.finish()
         for cwd in (self.path, self.main):
