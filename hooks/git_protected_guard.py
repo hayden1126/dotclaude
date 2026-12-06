@@ -91,11 +91,12 @@ git runs hardened, since the repo's config may be one a sandboxed session wrote:
 no GIT_* variable from the hook's env, no global or system config, no transport (GIT_ALLOW_PROTOCOL
 none, no lazy fetch), --no-optional-locks, core.fsmonitor and core.untrackedCache off, and only
 object, index and config reads (rev-parse, rev-list, merge-base, diff-tree, diff-index
---cached, ls-tree, ls-files -s, for-each-ref, config --get) with --no-ext-diff --no-textconv:
+--cached, ls-tree, ls-files -s -t, for-each-ref, config --get) with --no-ext-diff --no-textconv:
 git never reads the worktree, so no filter, driver or hook runs. A worktree file under a
 protected root (listed by literal pathspecs, so a large repo costs what its protected files
 do) is hashed by this module (Repo.worktree_vs_index), compared as git compares it under the
-repo's core.fileMode and core.symlinks. The whole check has a BUDGET; running out refuses.
+repo's core.fileMode and core.symlinks (a sparse checkout's skip-worktree entry is unchanged).
+The whole check has a BUDGET; running out refuses.
 
 Accepted limits (accidents, not an adversary, are the target): a git command run through
 xargs, eval, an alias, a function or a script file, or a `bash -c` script with an expansion,
@@ -461,8 +462,9 @@ class Repo:
         """Protected index paths matching pathspecs (the whole tree with none) whose worktree
         file isn't the index's blob and mode. The file is hashed here, unfiltered, rather than
         by git, which would run the repo's clean filter: one a filter or eol conversion would
-        normalise counts as changed. A submodule is its own repo. Only the protected roots are
-        listed, so a large repo costs what its protected files do."""
+        normalise counts as changed. A submodule is its own repo, and a sparse checkout's
+        skip-worktree entry is unchanged. Only the protected roots are listed, so a large repo
+        costs what its protected files do."""
         roots = self.protected.pathspecs(self.top)
         if not roots:
             return set()
@@ -472,14 +474,17 @@ class Repo:
         wanted = self.names(self.run("ls-files", "-z", "--full-name", "--", *pathspecs)) \
             if pathspecs else None
         out = set()
-        for entry in self.run("ls-files", "-s", "-z", "--full-name", "--", *roots).split("\0"):
+        # -t tags a skip-worktree entry (a sparse checkout's) S: it isn't in the worktree, and
+        # git counts it unchanged.
+        for entry in self.run("ls-files", "-s", "-t", "-z", "--full-name", "--",
+                              *roots).split("\0"):
             if time.monotonic() > self.deadline:
                 raise Budget("hashing the worktree")
             if not entry:
                 continue
             meta, rel = entry.split("\t", 1)
-            mode, sha, stage = meta.split()
-            if mode == "160000" or (wanted is not None and rel not in wanted) or \
+            tag, mode, sha, stage = meta.split()
+            if tag == "S" or mode == "160000" or (wanted is not None and rel not in wanted) or \
                     not self.covers(rel):
                 continue
             if stage != "0" or self.blob(os.path.join(self.top, rel), algo, mode, filemode,

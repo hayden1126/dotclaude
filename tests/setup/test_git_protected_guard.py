@@ -383,6 +383,15 @@ class DirtyIndex(Base):
         os.chmod(os.path.join(self.proj, ".claude", "skills", "x"), 0o755)
         self.refused("git stash", ".claude/skills/x")
 
+    def test_a_sparse_checkout_s_absent_entries_are_unchanged(self):
+        # Skip-worktree entries are in the index but not the worktree; git treats them as
+        # unchanged, and a stash or hard reset leaves them out.
+        self.git("sparse-checkout", "set", "--no-cone", "/f")
+        self.assertFalse(os.path.exists(os.path.join(self.proj, ".claude")))
+        self.write("f", "3\n")
+        self.allowed("git stash")
+        self.allowed("git reset --hard")
+
     def test_files_compare_as_git_does_with_filemode_and_symlinks_off(self):
         # core.fileMode false: git ignores the exec bit. core.symlinks false: a symlink entry is
         # checked out as a plain file holding the target, and compared by that content.
