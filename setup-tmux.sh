@@ -4,7 +4,7 @@
 # (tmux-claude-status writes that map), plus claude-restore, which reopens main's Claude tabs
 # after the tmux server dies, claude-saved, which stars and shelves a tab's chat (the
 # right-click menu, Ctrl-b S), pass-last, which shows what Claude said before a /pass (Ctrl-b Up),
-# paste-inbox, which pastes a screenshot or file sent from another device (Alt+V),
+# paste-inbox, which pastes a screenshot or file sent from another device (Alt+V; WSL only),
 # tmux-tab-bar, which lays out the status bar in rows grouped by project, and claude-mute, which
 # mutes the ring and the toasts for every session (Ctrl-b Enter, Mute…; a mark on the bar).
 # Opt-in and idempotent; setup.sh never calls it. The hook side
@@ -12,8 +12,8 @@
 # nothing outside tmux.
 #
 #   ./setup-tmux.sh           link tmux-claude-status, claude-restore, claude-saved, pass-last,
-#                             paste-inbox, tmux-tab-bar and claude-mute into ~/.local/bin, source
-#                             tmux/claude.conf from ~/.tmux.conf
+#                             paste-inbox (WSL only), tmux-tab-bar and claude-mute into
+#                             ~/.local/bin, source tmux/claude.conf from ~/.tmux.conf
 #   ./setup-tmux.sh --base    also source tmux/base.conf (mouse, splits, the Ctrl-b Enter menu)
 #                             and link the Ctrl-b h cheatsheet
 #   ./setup-tmux.sh --no-base drop base.conf and the cheatsheet link
@@ -22,7 +22,7 @@
 # A run with neither flag keeps base.conf as the block already has it, so a plain re-run (to link
 # a new script) can't strip the mouse and menus from the next tmux server. Your own lines outside
 # the block are kept; the block sits at the end, so its settings win. ~/.tmux.conf is backed up
-# before any change. To remove: delete the marked block and the links (seven, eight with --base).
+# before any change. To remove: delete the block and the links (7, 6 off WSL; +1 with --base).
 
 set -euo pipefail
 
@@ -129,7 +129,16 @@ link "$REPO_DIR/tmux/tmux-claude-status" "$HOME/.local/bin/tmux-claude-status"
 link "$REPO_DIR/tmux/claude-restore" "$HOME/.local/bin/claude-restore"
 link "$REPO_DIR/tmux/claude-saved" "$HOME/.local/bin/claude-saved"
 link "$REPO_DIR/tmux/pass-last" "$HOME/.local/bin/pass-last"
-link "$REPO_DIR/tmux/paste-inbox" "$HOME/.local/bin/paste-inbox"
+# Alt+V's inbox fills only through wsl.exe from the laptop, and the script runs under
+# /usr/bin/python3, which is 3.9 on a Mac: WSL only. Elsewhere a link an earlier run made goes.
+inbox="$HOME/.local/bin/paste-inbox"
+case "$(uname -r)" in
+  *[Mm]icrosoft*) link "$REPO_DIR/tmux/paste-inbox" "$inbox" ;;
+  *) if [ -L "$inbox" ] && [ "$(readlink "$inbox")" = "$REPO_DIR/tmux/paste-inbox" ]; then
+       rm "$inbox"
+       say "removed $inbox (Alt+V's inbox is WSL only)"
+     fi ;;
+esac
 link "$REPO_DIR/tmux/tmux-tab-bar" "$HOME/.local/bin/tmux-tab-bar"
 link "$REPO_DIR/tmux/claude-mute" "$HOME/.local/bin/claude-mute"
 cheat="$HOME/.tmux-cheatsheet.txt"

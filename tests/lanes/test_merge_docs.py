@@ -4,6 +4,7 @@ the lead's relay-check recipe run on a transcript with every kind of record.
 The rules come from a live probe (docs/lanes.md, "Merging past a bypassed rule"): where Hayden's
 login bypasses a rule, `--admin` merges past red and never-run checks, a plain merge passes a
 never-run one, and `gh pr checks --required` can't see a check that never ran."""
+import importlib.util
 import json
 import os
 import re
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -114,9 +116,18 @@ class MergeRules(unittest.TestCase):
                       "headRefOid", "statusCheckRollup", '"MISSING"', 'test("QUEUE")',
                       'object(oid:"<sha>")', "isRequired(pullRequestNumber:<n>)", "totalCount"):
             self.assertIn(field, read)
-        # The ask rule Bash(gh api *merge*) would catch the read on every merge; the probe's
-        # first draft had a merge_queue key and did. Claude Code's glob case is untested.
-        self.assertNotIn("merge", read.lower())
+        # The gh hook holds the merge ask (Hayden, 2026-12-02) and must pass the read, a repo
+        # or owner named for merge included; the old rule Bash(gh api *merge*) asked on it.
+        filled = (read.replace("<owner>", "merge-o").replace("<repo>", "merge-x")
+                  .replace("<n>", "5").replace("<sha>", "0123abcd" * 5))
+        spec = importlib.util.spec_from_file_location(
+            "gh_publish_check", os.path.join(REPO, "hooks", "gh_publish_check.py"))
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(hook, "INDEX", os.path.join(tmp, "no-index")):
+            self.assertIsNone(hook.judge({"tool_name": "Bash", "cwd": tmp,
+                                          "tool_input": {"command": filled}}))
 
 
 def check_read():
