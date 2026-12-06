@@ -17,9 +17,11 @@ set -uo pipefail
 # on fd 0, not $(</dev/stdin): opening /dev/stdin by path fails (ENXIO) when stdin is a socket.
 # -d '' reads to the end, since a JSON event holds no raw NUL (JSON writes it \u0000): read's
 # 0 means it stopped at one, hiding the rest, so that denies. A failed read leaves the variable
-# as it was, hence the reset: it then reads as empty and denies below.
+# as it was, hence the reset: it then reads as empty and denies below. LC_ALL=C reads bytes: in
+# a UTF-8 locale bash's read takes the byte after a lead byte as part of the character, so a
+# NUL there was no delimiter and the rest of the command was dropped unseen.
 input=''
-if IFS= read -r -d '' input; then
+if LC_ALL=C IFS= read -r -d '' input; then
     printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[push-guard] The hook event holds a NUL byte, which no JSON event has, so the push guard refuses the call."}}\n'
     exit 0
 fi

@@ -867,12 +867,16 @@ class Shim(unittest.TestCase):
                            text=True, timeout=10, env=dict(os.environ, input="x"))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
-        event = b'{"tool_input": {"command": "echo \x00; git push origin main"}}'
-        p = subprocess.run(["bash", shim], input=event, capture_output=True, timeout=10)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        out = json.loads(p.stdout)["hookSpecificOutput"]
-        self.assertEqual(out["permissionDecision"], "deny")
-        self.assertIn("NUL", out["permissionDecisionReason"])
+        # under a UTF-8 locale bash's read took the byte after a lead byte (\xe2) as part of
+        # the character, never as the delimiter: the shim reads bytes, in the C locale
+        for nul in (b"\x00", b"\xe2\x00"):
+            event = b'{"tool_input": {"command": "echo ' + nul + b'; git push origin main"}}'
+            p = subprocess.run(["bash", shim], input=event, capture_output=True, timeout=10,
+                               env=dict(os.environ, LANG="C.UTF-8", LC_ALL="C.UTF-8"))
+            self.assertEqual(p.returncode, 0, p.stderr)
+            out = json.loads(p.stdout)["hookSpecificOutput"]
+            self.assertEqual(out["permissionDecision"], "deny", nul)
+            self.assertIn("NUL", out["permissionDecisionReason"])
 
     def test_the_fallback_asks_when_grep_cannot_run(self):
         # The fallback's push match runs grep, no builtin: a PATH holding none (bash, python3
