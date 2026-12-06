@@ -208,6 +208,22 @@ class Forms(Base):
         self.refused("git rebase -f main", ".claude/skills/x")
         self.refused("git rebase -i main", ".claude/skills/x")
 
+    def test_a_lone_dash_is_the_branch_checked_out_before(self):
+        self.git("switch", "-q", "main")
+        self.git("switch", "-q", "lane")
+        for command in ("git merge -", "git rebase -", "git cherry-pick -", "git switch -",
+                        "git checkout -"):
+            with self.subTest(command=command):
+                self.refused(command, ".claude/skills/x")
+        self.git("switch", "-q", "plain")
+        self.git("switch", "-q", "lane")
+        self.allowed("git merge -")
+
+    def test_a_dash_with_no_branch_before_refuses(self):
+        wt = os.path.join(self.tmp, "wt")
+        self.git("worktree", "add", "-q", "-b", "w", wt, "lane")
+        self.assertIn("doesn't resolve", self.refused("git merge -", cwd=wt))
+
     def test_rebase_root_reads_its_one_positional_as_the_branch(self):
         # `git rebase --root [--onto X] [<branch>]`: from an orphan, rebasing main's whole
         # history (its root adds .claude) switches to main first.

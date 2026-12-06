@@ -42,6 +42,9 @@ Which paths each form writes, worked out ahead from git's objects (Repo):
   - pull: always refused while sandboxed; the remedy is a bare `git pull`, which
     excludedCommands runs outside. What it merges isn't known before its fetch.
 
+A lone `-` names @{-1}, the branch checked out before, where git reads it so (switch,
+checkout, merge, rebase, cherry-pick).
+
 A target that won't resolve, a git error, a word holding an expansion ($X, $(...)), a cwd a cd
 lost, or a command that won't parse while it names a guarded subcommand refuses (fail closed).
 
@@ -482,6 +485,12 @@ def head(repo):
     return repo.need("HEAD")
 
 
+def previous(name):
+    """A lone `-` as switch, checkout, merge, rebase and cherry-pick read it: the branch
+    checked out before."""
+    return "@{-1}" if name == "-" else name
+
+
 def staged(repo):
     """Paths where the index differs from HEAD: a reset --hard, --merge or --keep (and so every
     --abort) writes them back to its target whatever that is."""
@@ -500,9 +509,9 @@ def switch_paths(repo, opts, pos, paths):
         return repo.between(head(repo), repo.need(start)) if start else set()
     if not start:
         raise Refuse("no branch named")
-    target = repo.rev("@{-1}" if start == "-" else start) or repo.guess(start)
+    target = repo.rev(previous(start)) or repo.guess(start)
     if not target:
-        repo.need(start)
+        repo.need(previous(start))
     return repo.between(head(repo), target)
 
 
@@ -519,7 +528,7 @@ def checkout_paths(repo, opts, pos, paths):
         return tree_paths(repo, opts, pos[0], paths)
     if not pos:
         return set()  # `git checkout`, `--detach`: HEAD
-    first = "@{-1}" if pos[0] == "-" else pos[0]
+    first = previous(pos[0])
     target = repo.rev(first)
     if target and len(pos) > 1:
         return tree_paths(repo, opts, pos[0], pos[1:])
@@ -564,7 +573,7 @@ def merge_paths(repo, opts, pos, paths):
     h = head(repo)
     out = set()
     for name in pos or ["@{upstream}"]:
-        theirs = repo.need(name)
+        theirs = repo.need(previous(name))
         bases = repo.merge_bases(h, theirs)
         out |= set().union(*(repo.between(b, theirs) for b in bases)) if bases else \
             repo.tree(theirs)
@@ -618,7 +627,7 @@ def rebase_paths(repo, opts, pos, paths):
         onto = repo.need(onto_name) if onto_name else None
         out |= repo.tree(h) if onto is None else repo.between(h, onto)
         return out | repo.commit_paths(repo.commits([tip], merges=False))
-    upstream = repo.need(pos[0] if pos else "@{upstream}")
+    upstream = repo.need(previous(pos[0]) if pos else "@{upstream}")
     onto = repo.need(onto_name) if onto_name else upstream
     if has(opts, "keep-base"):
         bases = repo.merge_bases(upstream, tip)
@@ -647,10 +656,11 @@ def pick_paths(repo, opts, pos, paths):
     mainline = value(opts, "mainline")
     if mainline is not None and not mainline.isdigit():
         raise Refuse(f"-m {mainline} isn't a parent number")
-    for rev in pos:
+    revs = [previous(rev) for rev in pos]
+    for rev in revs:
         if rev.startswith("-"):
             raise Refuse(f"`{rev}` reads as an option")
-    return repo.commit_paths(repo.commits(pos, walk=False, mainline=int(mainline or 1)))
+    return repo.commit_paths(repo.commits(revs, walk=False, mainline=int(mainline or 1)))
 
 
 def strip(path, n):
