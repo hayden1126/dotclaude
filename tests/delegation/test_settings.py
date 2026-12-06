@@ -1057,6 +1057,8 @@ class Baseline(unittest.TestCase):
                  "git push origin master",
                  "git push origin master:refs/heads/master --force-with-lease=refs/heads/master:0123abcd",
                  "gh pr merge 5 --squash", "gh api -X PUT repos/o/r/pulls/5/merge",
+                 # The lanes skill's --admin retry (lane merge-admin) asks like any merge.
+                 "gh pr merge 5 --merge --admin --match-head-commit 0123abcd",
                  # --output writes a file, which the read-only git allows below must not cover.
                  "git log --output=README.md", "git diff --output=x"]
         # Pushes to a named branch and the PR lifecycle short of a merge run (Hayden still
@@ -1132,6 +1134,23 @@ class Baseline(unittest.TestCase):
             with self.subTest(verb=verb):
                 command = verb + " 5"
                 self.assertTrue(matching("allow", command) or matching("ask", command), verb)
+
+    def test_the_merge_step_s_check_read_runs_by_rule(self):
+        # The lanes skill has a lane read the required checks before every merge with one bare
+        # `gh api graphql` (lane merge-admin, 2026-12-02: Hayden picked a copy-paste command over
+        # a script). It must stay a read the allow rule covers: a -F or a query naming mutation
+        # would ask on every merge, and an unexcluded form would fail in the sandbox.
+        with open(os.path.join(REPO, "skills", "lanes", "SKILL.md")) as f:
+            reads = [line.strip() for line in f if line.strip().startswith("gh api graphql ")]
+        self.assertEqual(len(reads), 1, reads)
+        read = (reads[0].replace("<owner>", "o").replace("<repo>", "r")
+                .replace("<n>", "5").replace("<sha>", "0123abcd" * 5))
+        self.assertNotIn("<", read.split("--jq")[0])  # every placeholder filled
+        self.assertNotIn(" -F", read)
+        self.assertNotIn("mutation", read)
+        self.assertEqual(matching("allow", read), ["Bash(gh api graphql *)"])
+        self.assertFalse(matching("ask", read) + matching("deny", read), read)
+        self.assertTrue(excluded_by(read), read)
 
     def test_no_rule_uses_the_colon_star_forms(self):
         # The glob model above is only true without a :*. Live probe, 2.1.293: a trailing :* is

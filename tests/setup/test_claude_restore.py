@@ -15,9 +15,12 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+
+from _host import SYSTEM_PYTHON_OLD, host_bash, host_flock, host_timeout
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(REPO, "tmux", "claude-restore")
@@ -25,7 +28,9 @@ SCRIPT = os.path.join(REPO, "tmux", "claude-restore")
 STUB = """#!/usr/bin/env bash
 { printf '%s' "$(basename "$0")"; printf '\\x1f%s' "$@"; printf '\\n'; } >> "$STUB_LOG"
 # The fds this call inherited: the restore's lock must not outlive it in a server or daemon.
-{ printf '%s' "$(basename "$0") $1:"; ls /proc/$$/fd | tr '\\n' ' '; echo; } >> "$STUB_LOG.fds"
+# macOS has no /proc: there /dev/fd lists ls's own, which it inherits from this shell.
+{ printf '%s' "$(basename "$0") $1:"; { ls /proc/$$/fd 2>/dev/null || ls /dev/fd; } | tr '\\n' ' '
+  echo; } >> "$STUB_LOG.fds"
 case "$(basename "$0") $1" in
   "tmux has-session") [ -n "${STUB_HAS_MAIN:-}" ] ;;
   "tmux display") printf '%s %s %s\\n' "$STUB_START" "$STUB_PID" "$STUB_SOCKET" ;;
@@ -67,6 +72,9 @@ def reply(model, effort="medium"):
                         "content": [{"type": "text", "text": "ok"}]}}
 
 
+HOST_BASH, HOST_FLOCK, HOST_TIMEOUT = host_bash(), host_flock(), host_timeout()
+
+
 class Restore(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -76,6 +84,16 @@ class Restore(unittest.TestCase):
         local_bin = os.path.join(home, ".local", "bin")
         os.makedirs(stubs)
         os.makedirs(local_bin)
+        # PATH below is the stubs then /usr/bin:/bin, which on a Mac hold bash 3.2, a python3
+        # too old for lanelib, and no flock or timeout (Homebrew's, which tmux's PATH puts first
+        # there): link the host's in.
+        if None in (HOST_BASH, HOST_FLOCK, HOST_TIMEOUT):
+            self.skipTest("needs bash 5 or newer, flock and timeout (or gtimeout) on PATH")
+        os.symlink(HOST_BASH, os.path.join(stubs, "bash"))
+        os.symlink(HOST_FLOCK, os.path.join(stubs, "flock"))
+        os.symlink(HOST_TIMEOUT, os.path.join(stubs, "timeout"))
+        if SYSTEM_PYTHON_OLD:
+            os.symlink(sys.executable, os.path.join(stubs, "python3"))
         # tmux's server PATH lacks ~/.local/bin, where claude lives: the script must add it.
         for path in (os.path.join(stubs, "tmux"), os.path.join(local_bin, "claude")):
             with open(path, "w") as f:

@@ -261,9 +261,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     fixed in #181 (2026-11-17; the kept-open pass gets its first live run at the next Keep open merge). Evidence for the guards, capella-studio session af16c38c's audit:
     `long-runs` triggered in 12 sessions and loaded in 5, `coding-practices` 9 and 2, while
     step-bound `release` loaded 8 of 9 (regex triggers, a rough count).
-  - **Shipped in #199 (2026-12-02); one check left:** on or after 2026-12-03, the lead reruns
-    `~/scratch/compact-check/compacts.py` and expects no new idle compacts since the install
-    (2026-12-02 ~07:00Z); the result rides in the next PR, never STATUS-only.
+  - **Shipped in #199 (2026-12-02), checked 2026-12-03 ~05:15Z:** the lead reran
+    `~/scratch/compact-check/compacts.py` (333 rows, 187 sessions): 19 idle compacts on
+    2026-12-01 and 9 on 2026-12-02 up to 04:18Z, none since the install (2026-12-02 ~07:00Z),
+    and the two window compacts that day hit 566k and 570k. This rides in the next lane PR via
+    the lead's notes.
     **Auto-compact analysis: lane compact-check, opened 2026-12-01** when gh-asks parked (draft
     #197, waiting its merge turn after macos-port). **Answered the same day:** 297 of 322 auto
     compacts since 2026-10-14 were Claude Code's idle compaction (about 55 idle minutes, 2.1.299
@@ -280,6 +282,31 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     of the 306 had an autopass soft or hard notice first; then fix the tiers or the threshold.
     Hayden keeps auto-compact on at 600k as the net behind autopass (2026-12-01: he declined
     Claude Code's new 400k default; on the Mac too, 2026-12-02, per a Mac session).
+  - **Two failures every trial now shows (seen 2026-12-04, next-adopt's trial on 7b39014):**
+    (1) `tests/delegation` fails on main's baseline too: claude 2.1.337 added the subcommand
+    `accept-program [path]` ("Let Claude Code run a moved or newly installed program, such as
+    git or bwrap"), unclassified in `CLAUDE_COMMANDS` (`tests/delegation/command_inventory.py`).
+    It changes which program binaries Claude Code trusts. **Hayden picked deny (2026-12-04):**
+    a `Bash(claude accept-program*)` deny rule and `"accept-program": "deny"` in the table, so
+    no session runs it, the list form included; Hayden runs it from a plain terminal. It rides
+    in the next PC lane PR to merge (bash-overwrite #206, which already changes settings.json
+    and tests/delegation/test_settings.py): tell it when it unparks for its turn. Interim: Hayden
+    added the same deny to the PC's `~/.claude/settings.machine.json` (2026-12-04, live after
+    setup); he drops it there once #206 is installed. (2) `tests/setup`'s
+    `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
+    timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
+    the trial's load and fails 1 run in 15 alone with no merge.
+  - **`lane next adopt` switches the lane inside the sandbox** (reported 2026-12-04 ~06:41Z by
+    another repo's lane relguard, session a018b668; not reproduced here). `next` runs sandboxed by
+    design, so adopt's switch to the .lane-next branch could not rewrite the files the sandbox
+    keeps read-only (`.claude/skills`, and that repo's `denyWrite` guard scripts): git switched
+    anyway and left 7 files at the old branch's blobs, then adopt's merge of the base stopped on
+    "fatal: read-tree failed", after .lane-next was already removed. The same stale-switch trap
+    is long known for a plain sandboxed `git switch` in lanes. Fix directions: before touching
+    anything, refuse inside the sandbox when the switch or the base merge changes a path the
+    sandbox won't write (or run adopt sandbox-off, which needs the S3 review of what it reads);
+    and verify the tree matches HEAD before the merge. The reporter also asks for a rebase in
+    place of the merge in repos whose CLAUDE.md wants linear history. Not picked yet.
   - **`lane sync-main` refuses on paths `git status` doesn't report** (capella-studio session
     af16c38c, 2026-11-08; not reproduced here). `lane sync-main 428` listed gitignored paths and
     empty dirs as untracked and stopped, so that lead used `git merge --ff-only origin/main`,
@@ -370,7 +397,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - **setup.sh printed eight `SessionEnd hook [bash "$HOME/.claude/hooks/lane-identity.sh"]
     failed: Hook cancelled` lines** (lane practices' install of #187, 2026-11-16) and exited 0.
     setup.sh itself starts no `claude`, so something it runs does. Not reproduced: the lead's
-    reinstall after #187 (full output kept) printed none. Watch for it on a lane's install.
+    reinstall after #187 (full output kept) printed none. **Reproduced 2026-12-02** (lane
+    practices' install from its branch, its `.lane/artifacts/batch-install.log` lines 129-146):
+    one line after each of setup's 8 `claude plugin install` calls, so each plugin CLI run fires
+    the user SessionEnd hooks as it exits and cancels lane-identity.sh. Why the lead's
+    reinstalls from main show none is unverified (lane practices' guess: from a lane checkout the
+    hook has work to do and loses the exit race). Harmless so far (setup exits 0). Fix shape:
+    run those plugin calls with the hooks off for that process, or make the hook exit at once
+    for a `claude plugin` parent. Not picked yet.
   - **The claude flag inventory test fails on main** (lane verify-app, 2026-11-16; the lead
     confirmed the subcommand in `claude plugin --help`): Claude Code 2.1.325 added
     `claude plugin restore-set-aside`, which gives a plugin back options and secrets set aside
@@ -473,7 +507,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     Made 2026-12-02 on the Mac from origin/main 07087b4 (Mac init: root ~/dotclaude-lanes,
     cap 1, locks install,suite, map `suite=quiet:shared` onto the Mac's quiet,light machine
     locks); opened by Hayden there. Its stray detached worktree `~/dotclaude-macos-port`
-    (ece6541, in main) was removed by Hayden 2026-12-02.
+    (ece6541, in main) was removed by Hayden 2026-12-02. Scope grown by the lead (2026-12-02):
+    mac-tests also fixes two private findings its runs surfaced, MT1 and MT2 (sandbox-audit
+    FINDINGS), in the gh and excluded-command hook shims; its PR text stays neutral, and
+    PinnedToGh stays strict. The Mac carries an interim deny in its machine overlay (Hayden,
+    2026-12-02): drop it once mac-tests' fix is installed there.
     Also from that session, for the two-machine build lane: (a) from the Mac, SendMessage to
     the PC's Remote Control sessions fails "not reachable" under refs and labels alike; only a
     reply to the PC lead's `bridge:` address gets through, and `lane addr --repo ~/dotclaude
@@ -481,6 +519,36 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     own route. (b) The Mac's sandbox refuses local port binds, so test_procmac (and likely
     tests/lanes) need the sandbox off or `sandbox.network.allowLocalBinding: true` (Hayden's
     call, unweighed) before Mac lanes run suites.
+  - **`Bash(gh api *merge*)` asks on read-only GraphQL** (Hayden, 2026-12-02, in another repo's
+    lead): a chain `gh pr view ...; gh api graphql -f query='{repository{mergeQueue(...)...}}';
+    gh run list ...` asked, since the query text holds `merge`. The rule is meant for REST merge
+    endpoints (`repos/<o>/<r>/pulls/<n>/merge`, `repos/<o>/<r>/merges`); a GraphQL merge needs the
+    `mutation` keyword, which `gh api graphql *mutation*` already asks on. Fix to design: narrow
+    it to the REST paths, checking quote-split spellings ([[permission-glob-spelling-traps]])
+    and that every REST merge spelling still asks, since this ask guards the route to main.
+    Recurs: another repo's lead watching its merge queue hit it three times in four minutes
+    (16:23-16:27Z). **Picked (Hayden, 2026-12-02): move it into the gh hook.** A PC lane opens
+    after mac-tests merges (it changes `hooks/gh_publish_check.py` too): the gh publish check
+    asks on REST merge endpoints (`.../pulls/<n>/merge`, `.../merges`) in every spelling,
+    GraphQL keeps asking only on mutations, and the `Bash(gh api *merge*)` rule drops. Merge
+    order: right after mac-tests. Meanwhile `gh pr view --json mergeable,mergeStateStatus`
+    reads merge state without asking; a merge-queue read still asks.
+  - **A tab stays green while an approved command runs** (Hayden, 2026-12-02, another repo's tab;
+    the lead read ring.log and the transcript): a Bash loop of about 100 `gh api` calls started
+    16:13:38Z, its permission dialog fired (`permission rang` 16:13:44Z), it was approved, and
+    the command ran until 16:16:10Z with the tab green the whole time. Cause, by design in
+    `hooks/tmux-state.sh`'s header: approving a dialog fires no hook (PreToolUse already ran),
+    so the main token clears only at the tool's PostToolUse, after the command finishes. Fix
+    to design: a backstop that drops the main wait token once the pane no longer shows a
+    permission dialog (`tmux/tmux-claude-status` already polls), or a Claude Code event on
+    approval if one exists. Not picked yet.
+  - **`lane trial` without `--trial-link node_modules` turns baselines red** (another repo's
+    lead, session aeabffe2, 2026-12-02): checks that read node_modules files by relative path
+    get ENOENT in the scratch tree (imports pass, resolving up to the lane's), so 5 baseline
+    checks read red and could hide a real red. That repo's config had no `trial-link`; the lead
+    pointed it at `lane init --trial-link node_modules`. Asked for: link node_modules by default
+    when the lane has one, or warn or refuse when the scratch tree lacks a dir the lane has. Not
+    picked yet (`skills/lanes/scripts/lane`, two-machine's file).
   - **ask-check held one AskUserQuestion twice on the Mac** (a Mac session, 2026-12-01): its first
     refusal says the check won't stop that ask again before the user's next answer, yet the resend
     was held again. Not seen on this PC; check where and how the once-marker is kept on macOS.
@@ -673,14 +741,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     in the lead's tray (one record per item, under the lane, shown in both views), so v1 runs in
     the lead and its lanes from the start.
   - **demo-video upgrade:** in lane demo-av (2026-11-07).
-  - **`run_turn` counts dying processes as strays** (medium; found by lane license's trial,
-    2026-11-07; lane practices owns the fix, in its next PR): `tests/practices/run.py`'s
-    `run_turn` SIGKILLs the group and `kill_marked` scans /proc at once, so a process with
-    SIGKILL pending reads as a stray. It fails `test_turn_kills_background_grandchildren` (3 of
-    80 turns idle, 151 of 192 under load, reproduced on main 87ab19f alone) and could write false
-    `stray_kills` rows into eval results; none so far (lane practices: 2,060 stored rows, all 0
-    strays). The fix lands before that PR's sweep. Evidence: lane license's
-    `.lane/artifacts/run-turn-race.md`.
   - **Secret-name follow-ups from lane env-names** (low, 2026-11-07): five notes on names the
     secret checks and ignore rules miss or wrongly flag, outside that lane's brief. Not picked
     yet. Evidence: lane env-names's closed record, Not mine
@@ -740,8 +800,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - **dotclaude on a Mac** (Hayden, 2026-11-05: he may get a MacBook Pro and may share his setup
     with people on Macs). `setup.sh` has some Darwin branches but has never been run there, and
     hooks and notifiers lean on WSL. Pairs with [[hayden-new-device-goal]]. After lane hackathon.
-  - **A README paragraph against the gaps-by-id rule** (lane deny-rules' reviewer, 2026-11-05).
-    Private: sandbox-audit FINDINGS, PG8. For lane practices, in its next PR.
   - **Next lane when a slot frees (Hayden's pick):** the serve jail (it closes live private
     rows), shared lane locks or structured `Keep open`, all on the lane CLI files, free now
     that lane ports has merged.
@@ -938,19 +996,66 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-03 ~05:05Z, the lead passed at 483k.** Merged and installed from main since
+    the last pass: #197, #201, #198, #199, #202, #172 (practices, kept open; its research-gate
+    PR #205 is draft and parked), #203 (merge-admin, closed). Live: bash-overwrite and
+    two-machine (#204 draft), both told main moved to 63b697b and touched their files (merge
+    now). Merge order: mac-tests (Mac), the gh merge-ask lane (opens after mac-tests merges),
+    bash-overwrite (#206, parked), two-machine, practices' research gate #205, next-adopt
+    (opened 2026-12-04 on Hayden's pick: `lane next adopt`'s sandboxed switch, the backlog row;
+    draft #207 at 7b39014, parked; trial accepted 2026-12-04 with the two baseline failures),
+    mocks-sidebar (opened 2026-12-05: seven mocks shell and pattern features Hayden asked for
+    while reviewing a mock in another repo; brief in its record; Hayden moved it before
+    demo-av the same day), then demo-av; stop-check reopens
+    2026-12-06. mac-tests: reached over Remote Control 2026-12-04 (row `mac-tests · You are lane ...`,
+    re-list before each send) and told its merge turn: merge main 63b697b, push fix/mac-tests
+    on Hayden's approval (not on GitHub yet), send END; then a PC lane takes the branch with
+    `--reuse-branch` for the Linux trial, install and merge. Hayden kept mac-tests first
+    (2026-12-04) over letting the PC lanes go ahead. It wasn't ready (tests/lanes and
+    tests/delegation left on the Mac), so **Hayden picked a split (2026-12-04):** PR 1 = MT1,
+    MT2, paste-inbox, setup.sh and claude-mute fixes plus tests/setup, first in order; PR 2
+    (tests/lanes, tests/delegation) after the PC lanes. The gh merge-ask lane opens after PR 1.
+    mac-tests replies from `bridge:session_01WdHsGfEYXBUHZLYSQEZX46` (send there, or re-list).
+    PR 1 is draft #208 at 065dff5e (2026-12-05; Mac: tests/setup 2737 OK, delegation's one
+    failure the accept-program gap, two review rounds, Mac install and smoke done). PC lane
+    `mac-tests` (same id, branch fix/mac-tests via `--reuse-branch`, opened 2026-12-05 in
+    main:14) fast-forwards to it for the Linux trial, PC install, ready and merge. After the
+    merge: Mac reinstall from main plus setup-tmux (paste-inbox link), Hayden drops the Mac's
+    interim `--attach` deny, the real `--attach` smoke rides in PR 2. compact-check's rerun passed 2026-12-03 (the #199 backlog row).
+    bash-overwrite parked 2026-12-03 with draft #206 pushed (its trial exit 0 at 81043e7; later
+    commits only touch overwrite_guard.py's unseen() and its tests): at its turn it merges
+    main, reruns the trial on the lead's slot, and asks before its install.
+    #203's first live use (sapphire lead, 2026-12-03 05:15Z, its #302): the plain
+    `gh pr merge --merge --match-head-commit` exited 1 on "the base branch policy prohibits
+    the merge"; after both required checks read SUCCESS on that head, the same command with
+    `--admin` exited 0 and the PR merged; its release run then pushed through the live rulesets.
+    `--admin` over a red or missing check was not tried, by design. Evidence in that repo's
+    hardening lane artifacts (merge-302-plain/admin-20261203.txt). Its `lane sync-main 302`
+    refused again on untracked `.claude/.cc-writes`, `.claude/settings.local.json` and
+    `.claude/worktrees` (a repo that doesn't install from its checkout): #204's case.
+    Slots: trial only, never the suites first; check
+    `lane ls` for another repo's timing run under machine quiet before each go; verify each
+    trial log yourself. Commit STATUS gated: `! grep ... && git commit`.
   - **2026-12-02:** #197 (gh-asks), #201 (plan-wait), #198 (wait-glyph) and #199
     (compact-check) merged, all four chains done (DA15 pre-check clean, `lane sync-main`,
     reinstalled from main, lanes closed). Mocks-picks has its merge turn (told 2026-12-02): it
     merges origin/main e50a33d, carries the lead's notes, then asks for the trial slot
     (tests/setup plus tests/mocks); its storage probe waits on Hayden reloading the published
-    probe page. Before giving a slot, check `lane ls` for another repo's timing run under
+    probe page. Then #202 (mocks-picks) merged too, chain done, lane closed; next is mac-tests
+    on the Mac (told main moved to f987007), then practices. Before giving a slot, check `lane ls` for another repo's timing run under
     machine `quiet` shared: a trial beside it skews its numbers (seen 04:50Z). A session whose
     cwd moves into a subdir leaves an untracked `.claude/.cc-writes` there that stops
-    `lane sync-main` (seen at #198: `rmdir` it). After it: mocks-picks (opened 2026-12-02 on Hayden's "I want the mocks
-    skill change": a mock's picks survive a reload and a republish, localStorage keyed per mock,
-    after a probe that a published page has it; window main:18); mac-tests (on the Mac, opened
-    by Hayden there 2026-12-02); then practices, the `--admin` and overwrite-check lanes,
-    demo-av. stop-check reopens 2026-12-06.
+    `lane sync-main` (seen at #198: `rmdir` it).
+    **Merge order (Hayden's pick 2026-12-02, lanes opened that day; practices moved first by
+    Hayden the same day; #172 merged 2026-12-02 as 3d7850b, installed from main, lane kept
+    open for the research gate):** mac-tests (on the Mac; not yet told main moved to 3d7850b,
+    its session's bridge id 404'd and lead session c4bc6489's Remote Control is off), the gh merge-ask lane (opens after mac-tests
+    merges, same file), merge-admin (#203 draft, parked; a second repo's main got rulesets on 2026-12-03 and needs it too, sapphire lead session 2d598c78; its first live `--admin` merge worked 2026-12-03, see the 12-03 block above); Hayden moved it next, 2026-12-02, so the order is now merge-admin, mac-tests, the gh merge-ask lane (`feat/merge-admin`),
+    bash-overwrite (`feat/bash-overwrite`), two-machine (`feat/two-machine-lanes`, items 1-5,
+    pick B with the security-lane exception, Mac-to-PC lead route, and the sync-main fix pick
+    C; several PRs, Keep open), practices' research gate (#205 draft: a `## Research` section
+    in every plan, a PreToolUse(ExitPlanMode) check; trial green at 3c37b7e), then demo-av. stop-check reopens 2026-12-06. All four PC lanes
+    opened in plan mode, so Hayden approves each plan in its window; briefs in their records.
   - **Heavy runs:** all three repos share the machine locks since 22:39Z 2026-12-01. dotclaude
     heavies still go one at a time on the lead's "slot: go", and the lead checks `lane ls` for
     other repos' waiting heavies first. Another repo's lead plans a quiet-last reorder of the

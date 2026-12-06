@@ -28,6 +28,8 @@ import time
 import unittest
 import unittest.mock
 
+import _host
+
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(REPO, "tmux", "paste-inbox")
 CONF = os.path.join(REPO, "tmux", "claude.conf")
@@ -90,6 +92,13 @@ print(os.environ["STUB_WSLDL"])
 """ % sys.executable
 
 
+# The cases that run the script by its shebang, /usr/bin/python3: 3.9 on a Mac, which can't
+# load it, and setup-tmux.sh links it on WSL only. In-process, wiring and laptop cases still run.
+SHEBANG_SKIP = unittest.skipIf(_host.DARWIN, "paste-inbox runs under /usr/bin/python3 (3.9 on "
+                                             "macOS) and is installed on WSL only")
+
+
+@SHEBANG_SKIP
 class Inbox(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -800,6 +809,7 @@ class Laptop(unittest.TestCase):
         self.assertRegex(line, pattern)
         self.assertNotRegex(line.replace("paste-inbox", "other"), pattern)
 
+    @SHEBANG_SKIP
     def test_a_version_mismatch_is_named_from_the_usage_line(self):
         p = subprocess.run([SCRIPT, "receive", "laptop"], capture_output=True, text=True)
         self.assertEqual(p.returncode, 2)

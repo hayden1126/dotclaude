@@ -289,7 +289,7 @@ class Files(Base):
                         "gh pr create -F - < b.md", "gh pr comment 3 --body-file - <<'EOF'\nok\nEOF",
                         "gh issue comment 3 -F - <<< 'ok'", "gh api repos/o/r/issues --input -",
                         "gh api graphql -F query=@- <<'EOF'\nmutation { x }\nEOF",
-                        "gh pr edit 3 -dF-"):
+                        "gh pr comment 3 -eF-"):
             with self.subTest(command=command):
                 reason = self.denied(command)
                 self.assertIn("gh can't read a body from stdin here", reason)
@@ -331,6 +331,79 @@ class Files(Base):
     def test_an_unparsable_command_naming_gh_denies(self):
         self.assertIn("can't be parsed", self.denied("gh pr create -t 'open"))
         self.assertIsNone(self.judge("echo 'open"))
+
+
+class Attach(Base):
+    """--attach uploads a file, so it gets the checks a --body-file does, read as `path#alt`."""
+
+    def setUp(self):
+        super().setUp()
+        self.secret = self.write("secret/shot.png", "x\n")
+        self.write("claude/settings.json", json.dumps(
+            {"sandbox": {"filesystem": {"denyRead": [os.path.dirname(self.secret)]}}}))
+        self.write("proj/shot.png", "png\n")
+
+    def test_a_hidden_file_is_refused_in_every_form(self):
+        for form in ("pr create -t t -b b", "pr edit 3", "pr comment 3 -b b",
+                     "issue create -t t -b b", "issue edit 3", "issue comment 3 -b b"):
+            for attach in (f"--attach {self.secret}", f"--attach '{self.secret}#alt text'",
+                           f"--attach={self.secret}#alt"):
+                command = f"gh {form} {attach}"
+                with self.subTest(command=command):
+                    reason = self.denied(command)
+                    self.assertIn("`--attach`", reason)
+                    self.assertIn("lies under the sandbox read deny", reason)
+
+    def test_a_clean_file_passes(self):
+        for command in ("gh pr comment 3 --attach shot.png",
+                        "gh pr comment 3 --attach './shot.png#The login error state'",
+                        f"gh issue create -t t -b b --attach={self.proj}/shot.png#alt"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.judge(command))
+
+    def test_the_alt_text_is_checked_as_posted_text(self):
+        self.active()
+        reason = self.denied(f"gh pr comment 3 --attach 'shot.png#{WORD}'")
+        self.assertIn("`--attach` alt text", reason)
+        self.assertIn("`--attach` alt text", self.denied('gh pr comment 3 --attach "shot.png#$X"'))
+        self.assertIsNone(self.judge("gh pr comment 3 --attach 'shot.png#fine'"))
+
+    def test_every_attach_is_checked(self):
+        reason = self.denied(f"gh pr comment 3 --attach shot.png --attach {self.secret}#x")
+        self.assertIn("lies under the sandbox read deny", reason)
+
+    def test_a_value_with_two_hashes_is_refused(self):
+        self.write("proj/a#b.png", "png\n")
+        self.assertIn("more than one #", self.denied("gh pr comment 3 --attach 'a#b.png#alt'"))
+
+    def test_a_file_over_the_cap_is_refused(self):
+        with open(os.path.join(self.proj, "big.png"), "wb") as f:
+            f.write(b"\0" * (G.ATTACH_MAX + 1))
+        self.assertIn("is over", self.denied("gh pr comment 3 --attach big.png"))
+
+
+class UnknownFlags(Base):
+    """A flag the tables don't list may take a value gh reads as a file: it refuses."""
+
+    def test_an_unknown_long_flag_is_refused_naming_it(self):
+        for command in ("gh pr comment 3 -b b --upload x.png", "gh issue create -t t --frob",
+                        "gh pr create --frob=1 -t t -b b", "gh api repos/o/r --frob"):
+            with self.subTest(command=command):
+                reason = self.denied(command)
+                self.assertIn("`--frob`" if "frob" in command else "`--upload`", reason)
+                self.assertIn("doesn't know", reason)
+
+    def test_an_unknown_short_flag_is_refused_naming_it(self):
+        for command in ("gh pr comment 3 -b b -Z x.png", "gh pr create -dZ -t t -b b"):
+            with self.subTest(command=command):
+                self.assertIn("`-Z`", self.denied(command))
+
+    def test_known_booleans_pass(self):
+        for command in ("gh pr create -d -t t -b b --dry-run", "gh pr create -dw -t t -b b",
+                        "gh pr comment 3 -b b --edit-last --yes", "gh pr merge 3 -sd --auto",
+                        "gh api repos/o/r --paginate -i", "gh pr create --draft=true -t t -b b"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.judge(command))
 
 
 class Index(Base):
@@ -409,28 +482,35 @@ class GraphQL(Base):
 
 
 class PinnedToGh(unittest.TestCase):
-    """VALUE_FLAGS matches the installed gh's own help."""
+    """Each flag the installed gh's help lists for a form sits in VALUE_FLAGS or BOOL_FLAGS, as
+    the kind gh gives it and with its short. The tables may list more (a newer gh's flags, which
+    an older gh rejects anyway); a flag they lack is refused, so this names it."""
 
-    def test_value_flags_match_gh_help(self):
+    def test_the_tables_hold_every_flag_of_gh_help(self):
         gh = shutil.which("gh")
         if not gh:
             self.skipTest("gh is not installed")
         cfg = tempfile.mkdtemp(prefix="gh-cfg-")
         self.addCleanup(shutil.rmtree, cfg, ignore_errors=True)
         env = dict(os.environ, GH_CONFIG_DIR=cfg, GH_NO_UPDATE_NOTIFIER="1", NO_COLOR="1")
-        for form, flags in G.VALUE_FLAGS.items():
+        for form, values in G.VALUE_FLAGS.items():
             words = ["help", "api"] if form == ("api",) else ["help", *form]
             out = subprocess.run([gh, *words], capture_output=True, text=True, env=env,
                                  timeout=30).stdout
-            found = {}
+            value, boolean = {}, {}
             for sec in re.findall(r"^(?:INHERITED )?FLAGS\n(.*?)(?=^\S|\Z)", out, re.M | re.S):
                 for line in sec.splitlines():
                     m = re.match(r"\s+(?:(-\w), )?(--[\w-]+) (\S+)\s{2,}", line + "  ")
                     if m and not line.split(m.group(2), 1)[1].startswith("  "):
-                        found[m.group(2)] = m.group(1)
+                        value[m.group(2)] = m.group(1)
+                    elif m := re.match(r"\s+(?:(-\w), )?(--[\w-]+)", line):
+                        boolean[m.group(2)] = m.group(1)
             with self.subTest(form=form):
                 self.assertTrue(out, "gh help printed nothing")
-                self.assertEqual(found, flags)
+                self.assertTrue(value or boolean, "gh help listed no flags")
+                self.assertEqual(value, {k: values.get(k, "missing") for k in value})
+                self.assertEqual(boolean, {k: G.BOOL_FLAGS[form].get(k, "missing")
+                                           for k in boolean})
 
 
 class Shim(unittest.TestCase):
@@ -489,6 +569,33 @@ class Shim(unittest.TestCase):
                 for command in ("ls", "echo hi", "ls -la", "gh run list", "echo gh",
                                 "ghpr api", "git push origin gh-pr", "gh-pr issue"):
                     self.assertEqual(self.run_shim(command), "", command)
+
+    def test_a_path_without_cat_still_judges_the_event(self):
+        # The shim reads the event with a builtin: a PATH holding no cat (a Mac's /usr/bin;
+        # here one dir holding only bash, python3 and readlink) still gets it read.
+        tools = os.path.join(self.tmp, "tools")
+        os.makedirs(tools)
+        os.symlink(shutil.which("bash"), os.path.join(tools, "bash"))
+        os.symlink(sys.executable, os.path.join(tools, "python3"))
+        os.symlink(shutil.which("readlink"), os.path.join(tools, "readlink"))
+        self.assertIsNone(shutil.which("cat", path=tools))
+        with open(MODULE) as f:
+            self.module(f.read().replace("\nINDEX = None", f"\nINDEX = {self.index!r}"))
+        self.env["PATH"] = tools
+        out = json.loads(self.run_shim(f"gh pr create -t 'x {WORD}'"))
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.module("import sys\nsys.exit(3)\n")
+        out = json.loads(self.run_shim("gh pr view 5"))
+        self.assertIn("could not run", out["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_an_empty_event_is_refused(self):
+        for raw in ("", "   \n", " \t\n" * 20000):  # the last within the hook's timeout
+            with self.subTest(raw=raw[:8]):
+                p = subprocess.run(["bash", SHIM], input=raw, capture_output=True, text=True,
+                                   timeout=4)
+                out = json.loads(p.stdout)["hookSpecificOutput"]
+                self.assertEqual(out["permissionDecision"], "deny")
+                self.assertIn("got no hook event", out["permissionDecisionReason"])
 
     def test_the_shim_is_executable(self):
         self.assertTrue(os.access(SHIM, os.X_OK))

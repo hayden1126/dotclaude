@@ -263,8 +263,8 @@ class Swap(unittest.TestCase):
     def test_the_merged_settings_go_on_every_exit(self):
         for end in ("false", "true"):
             with self.subTest(end=end):
-                r = self.run_sh(f'MERGED_SETTINGS="$(mktemp)"\necho "$MERGED_SETTINGS"\n{end}',
-                                TMPDIR=self.tmp)
+                make = 'MERGED_SETTINGS="$(mktemp "${TMPDIR:-/tmp}/dotclaude-settings.XXXXXX")"'
+                r = self.run_sh(f'{make}\necho "$MERGED_SETTINGS"\n{end}', TMPDIR=self.tmp)
                 self.assertEqual(r.returncode, 0 if end == "true" else 1, r.stderr)
                 made = r.stdout.strip()
                 self.assertTrue(made.startswith(self.tmp + os.sep), made)
