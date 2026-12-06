@@ -794,7 +794,11 @@ def rebase_autostash_paths(repo):
     for parts in (("rebase-merge", "autostash"), ("rebase-apply", "autostash")):
         text = repo.state(*parts)
         if text is not None:
-            return stash_commit_paths(repo, repo.need(text.strip()))
+            # git hands this text to `git stash apply`, which reads all digits as stash@{N}.
+            name = text.strip()
+            if name.isdigit():
+                name = f"stash@{{{name}}}"
+            return stash_commit_paths(repo, repo.need(name))
     return set()
 
 
@@ -944,6 +948,8 @@ def am_paths(repo, opts, pos, paths, cwd):
     if has(opts, "quit", "show-current-patch"):
         return set()
     if has(opts, "abort"):
+        if not os.path.isdir(os.path.join(repo.git_dir, "rebase-apply")):
+            return set()  # no am in progress: git refuses and writes nothing
         # HEAD back to ORIG_HEAD, resolved as git resolves it: a ref, which a reftable repo
         # keeps in its ref store rather than a file, and peeled to a tree as git peels it. One
         # that won't resolve (an am begun on an unborn branch has none) resets to the empty

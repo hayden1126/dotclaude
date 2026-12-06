@@ -341,6 +341,17 @@ class Continuations(Base):
         self.git("am", "--abort")  # git's own: the tree is gone
         self.assertEqual(self.git("ls-files"), "")
 
+    def test_am_abort_with_no_am_in_progress_is_allowed(self):
+        # With no rebase-apply dir git refuses ("Resolve operation not in progress") and writes
+        # nothing, even where no ORIG_HEAD exists yet (a fresh worktree).
+        gitdir = self.git("rev-parse", "--absolute-git-dir")
+        orig = os.path.join(gitdir, "ORIG_HEAD")
+        if os.path.exists(orig):
+            os.remove(orig)
+        self.allowed("git am --abort")
+        self.assertNotEqual(subprocess.run(["git", "am", "--abort"], cwd=self.proj, env=self.genv,
+                                           capture_output=True).returncode, 0)
+
     def test_a_no_checkout_bisect_is_read_from_the_bisect_head_ref(self):
         self.git("bisect", "start", "--no-checkout")
         self.git("bisect", "bad", "main")
@@ -586,6 +597,21 @@ class Autostash(Base):
         self.allowed("git merge --quit")
         self.git("-c", "core.editor=true", "merge", "--continue")  # git's own
         self.assertEqual(self.x(), "edited\n")
+
+    def test_a_digit_rebase_autostash_names_a_stash_entry(self):
+        # git hands the autostash file's text to `git stash apply`, which reads all digits as
+        # stash@{N}, not as a branch of that name.
+        self.conflicting()
+        gitdir = self.git("rev-parse", "--absolute-git-dir")
+        self.git("rebase", "--autostash", "u", check=False)
+        path = os.path.join(gitdir, "rebase-merge", "autostash")
+        with open(path) as f:
+            oid = f.read().strip()
+        self.git("stash", "store", "-m", "autostash", oid)
+        self.git("branch", "0", "HEAD")
+        with open(path, "w") as f:
+            f.write("0\n")
+        self.refused("git rebase --continue", ".claude/skills/x")
 
     def test_an_autostash_that_won_t_resolve_refuses(self):
         self.conflicting()
