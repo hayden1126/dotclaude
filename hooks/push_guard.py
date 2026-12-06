@@ -47,11 +47,11 @@ standing OK becomes a permission prompt, never a silent run. A passing push gets
 settings' `Bash(git push origin *)` allow runs it and its asks (`*main*`, `*HEAD*`, `*+*`, a
 leading flag) still win. A repo not opted in, a lane not on its lane/<id> branch, or a cwd
 outside a repo gets no output: CLAUDE.md's prose rule stands there. The one exception is a
-lane with the private-fix flag: each of its pushes asks, shared lane or not, and so does a push
-of its recorded branch from any other checkout of the repo; while any lane is flagged, a push
-the parser refuses (no branch to match) asks from every checkout. Known limit: the same commits
-pushed under another branch name from elsewhere pass that check (the denylist scan still runs
-only for the standing OKs).
+lane with the private-fix flag: each of its pushes asks, shared lane or not, and while any lane
+is flagged, a push from any checkout asks when what it sends holds commits of a flagged lane's
+branch that origin lacks (resolved by commit, so HEAD, heads/<b> or a renamed branch count;
+Hayden's pick, 2026-12-05), or when its branch can't be read or resolved. Known limit: a
+rebased or cherry-picked copy has new commit ids and passes.
 
 Reuse by path, never by sys.path: excluded_guard's zsh lexer, git option table and branch
 checks, and gh_publish_check's denylist reader and matcher. Every git call runs a system git
@@ -314,28 +314,64 @@ def registered(common, lane_id, top):
     return branch if isinstance(branch, str) else None
 
 
-def flagged_owner(common, branch):
-    """The flagged lane whose record names branch, or None: the private-fix flag follows the
-    lane's branch wherever it is pushed from. With branch None (a push the parser refused, so
-    no branch to match) any flagged lane counts. Unsure when a lane record can't be read."""
-    lanes = os.path.join(common, "lanes")
+def flagged_lanes(common):
+    """[(lane id, recorded branch or None)] for each lane with a private-fix flag, listed from
+    the flag dir itself, so a flag whose record is gone still counts. Unsure when the flags or
+    a flagged lane's record can't be read."""
+    path = private_fix_path(common, "x")
+    if not path:
+        raise Unsure("the lanes state dir is unknown, so private-fix flags can't be listed")
     try:
-        names = sorted(os.listdir(lanes))
+        names = sorted(os.listdir(os.path.dirname(path)))
     except FileNotFoundError:
-        return None
+        return []
     except OSError as e:
-        raise Unsure(f"the lane records can't be listed ({type(e).__name__})") from None
-    for lane_id in names:
-        if lane_id.startswith("_"):  # lanelib's own entries (locks), never a lane
+        raise Unsure(f"the private-fix flags can't be listed ({type(e).__name__})") from None
+    out = []
+    for name in names:
+        if not name.endswith(".json"):
             continue
+        lane_id = name[:-len(".json")]
         try:
-            text = read_small(os.path.join(lanes, lane_id, "lane.json"))
+            text = read_small(os.path.join(common, "lanes", lane_id, "lane.json"))
             rec = json.loads(text) if text is not None else None
         except (OSError, ValueError) as e:
             raise Unsure(f"lane {lane_id}'s record can't be read ({type(e).__name__})") from None
-        if isinstance(rec, dict) and (branch is None or rec.get("branch") == branch) \
-                and private_flagged(common, lane_id):
-            return lane_id
+        branch = rec.get("branch") if isinstance(rec, dict) else None
+        out.append((lane_id, branch if isinstance(branch, str) else None))
+    return out
+
+
+def flagged_in_push(pl, branch):
+    """(lane id, why) when the push may send a flagged lane's unpushed work, else None. The
+    flag follows commits, not names: the push's source is resolved where it runs (so HEAD,
+    heads/<b>, @ or a renamed branch all count), and it asks when that range holds any commit
+    of a flagged lane's branch that origin lacks. A refused parse (branch None), a source git
+    can't resolve, or a flag with no recorded branch asks too. Known limit: a rebased or
+    cherry-picked copy has new commit ids and passes. Only runs while a flag exists."""
+    flagged = flagged_lanes(pl.common)
+    if not flagged:
+        return None
+    first = flagged[0][0]
+    if branch is None:
+        return first, "this push's branch can't be read"
+    try:
+        src = git(pl.top, "rev-parse", "--verify", "--quiet", "--end-of-options",
+                  f"{branch}^{{commit}}").decode().strip()
+    except GitFail:
+        return first, f"git can't say which commits {branch} names"
+    not_public = ["--not", f"--remotes={REMOTE}", "--"]
+    sent = set(git(pl.top, "rev-list", src, *not_public).split())
+    for lane_id, lane_branch in flagged:
+        if lane_branch is None:
+            return lane_id, "its lane record names no branch to tell its commits by"
+        try:
+            tip = git(pl.top, "rev-parse", "--verify", "--quiet", "--end-of-options",
+                      f"refs/heads/{lane_branch}^{{commit}}").decode().strip()
+        except GitFail:
+            continue  # no such local branch: none of its unpushed work is here to send
+        if sent & set(git(pl.top, "rev-list", tip, *not_public).split()):
+            return lane_id, f"{branch} sends commits of {lane_branch} that origin lacks"
     return None
 
 
@@ -651,15 +687,12 @@ def classify(event):
     if pl is None:
         return "none", ""
     try:  # branch is None only with a refusal: a push whose branch can't be read
-        owner = flagged_owner(pl.common, branch)
-    except Unsure as e:
+        hit = flagged_in_push(pl, branch)
+    except (Unsure, GitFail) as e:
         return "ask", f"{TAG} {STANDING} Why: {e}."
-    if owner:
-        what = (f"{branch} is lane {owner}'s branch" if branch else
-                f"this push's branch can't be read ({refusal}), and lane {owner}")
-        return "ask", (f"{TAG} {STANDING} Why: {what}" + (", and that lane" if branch else "")
-                       + " fixes a private finding (`lane new --private-fix`), so each push of "
-                       "its branch asks.")
+    if hit:
+        return "ask", (f"{TAG} {STANDING} Why: lane {hit[0]} fixes a private finding (`lane new "
+                       f"--private-fix`), and {hit[1]}, so this push asks.")
     if not pl.shared:
         if pl.kind != "lane" or not private_flagged(pl.common, pl.lane_id):
             return "none", ""

@@ -210,19 +210,50 @@ class LanePushes(Base):
         for c in ("git push origin next/fix", "git push origin lane/fix"):
             self.assertIn("private", self.assertKind("ask", c, cwd=inner))
 
-    def test_a_flagged_lanes_branch_asks_from_anywhere(self):
-        # the flag follows the lane's branch too: another lane, or a worktree no lane owns,
-        # pushing it asks (a copy under a new name is past this check: a documented limit)
+    def flagged_fix_with_work(self):
+        """Lane fix on lane/fix with one commit origin lacks, flagged; a worktree no lane owns,
+        on branch side at the same commit."""
         self.add_lane("fix", "lane/fix")
+        self.write("fix.md", "work\n", cwd=self.lanes["fix"])
+        self.commit("fix work", cwd=self.lanes["fix"])
         stray = os.path.join(self.tmp, "stray")
-        git("worktree", "add", "-q", "--detach", stray, "lane/fix", cwd=self.main)
-        places = (self.lanes["feat-x"], stray, self.lanes["feat"], self.main)
-        self.assertKind("none", "git push origin lane/fix", cwd=self.lanes["feat-x"])
-        self.assertKind("none", "git push origin lane/fix", cwd=stray)
+        git("worktree", "add", "-q", "-b", "side", stray, "lane/fix", cwd=self.main)
+        return stray
+
+    def test_a_flagged_lanes_commits_ask_from_anywhere_in_any_spelling(self):
+        # the flag follows the lane's unpushed commits, whatever name or checkout sends them
+        stray = self.flagged_fix_with_work()
+        git("branch", "copy", "lane/fix", cwd=self.main)
+        cases = ((self.lanes["feat-x"], "git push origin lane/fix"),
+                 (stray, "git push origin heads/lane/fix"), (stray, "git push origin side"),
+                 (stray, "git push origin HEAD"), (self.lanes["feat-x"], "git push origin copy"),
+                 (self.lanes["feat"], "git push origin copy"), (self.main, "git push origin copy"))
+        for cwd, c in cases:
+            # unflagged: silent outside the standing-OK places, asks inside them
+            self.assertKind("ask" if cwd in (self.lanes["feat"], self.main) else "none", c,
+                            cwd=cwd)
         self.flag_private_fix("fix")
-        for cwd in places:
-            self.assertIn("private", self.assertKind("ask", "git push origin lane/fix", cwd=cwd))
+        for cwd, c in cases:
+            self.assertIn("private", self.assertKind("ask", c, cwd=cwd), (cwd, c))
         self.assertKind("none", "git push origin feat/x", cwd=self.lanes["feat-x"])
+
+    def test_a_flagged_lanes_published_commits_pass(self):
+        # commits already on origin publish nothing new: pushing them under any name passes
+        stray = self.flagged_fix_with_work()
+        git("push", "-q", "origin", "lane/fix", cwd=self.main)
+        git("fetch", "-q", "origin", cwd=self.main)
+        self.flag_private_fix("fix")
+        self.assertKind("none", "git push origin side", cwd=stray)
+
+    def test_a_flag_without_a_readable_lane_asks_for_every_push(self):
+        self.flag_private_fix("ghost")  # no record: its commits can't be told apart
+        reason = self.assertKind("ask", "git push origin feat/x", cwd=self.lanes["feat-x"])
+        self.assertIn("ghost", reason)
+
+    def test_an_unresolvable_source_asks_while_a_lane_is_flagged(self):
+        self.flagged_fix_with_work()
+        self.flag_private_fix("fix")
+        self.assertKind("ask", "git push origin nosuch", cwd=self.lanes["feat-x"])
 
     def test_a_push_the_parser_refuses_asks_while_any_lane_is_flagged(self):
         # a refused parse names no branch, so it can't be matched to the flagged lane's: while
