@@ -1,0 +1,468 @@
+"""hooks/git-protected-guard.sh: a sandboxed git command that would rewrite a read-only path is
+refused before it starts.
+
+Each test builds a scratch repo whose `main` changes `.claude/skills/x`, `.claude/settings.json`,
+`.claude/hooks/y` and a plain file over the checked-out `lane`, a `plain` branch that changes only
+a plain file, and a fake HOME and managed dir for the settings. The guard only reads the repo,
+so the commands under test never run.
+"""
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HOOK = os.path.join(REPO, "hooks", "git-protected-guard.sh")
+MODULE = os.path.join(REPO, "hooks", "git_protected_guard.py")
+TAG = "[git-protected]"
+
+
+def load_guard():
+    spec = importlib.util.spec_from_file_location("git_protected_guard", MODULE)
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    return guard
+
+
+G = load_guard()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="gpg-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = os.path.join(self.tmp, "home")
+        self.managed = os.path.join(self.tmp, "managed")
+        self.proj = os.path.join(self.tmp, "proj")
+        for d in (self.home, self.managed, os.path.join(self.tmp, "xdg")):
+            os.makedirs(d)
+        # No global config or ignore file: ~/.config/git/ignore hides .claude/settings.json.
+        self.genv = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@x",
+                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@x",
+                         GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                         XDG_CONFIG_HOME=os.path.join(self.tmp, "xdg"))
+        self.settings({})
+        self.build()
+
+    # --- fixtures ---
+
+    def git(self, *args, cwd=None, check=True):
+        p = subprocess.run(["git", *args], cwd=cwd or self.proj, env=self.genv,
+                           capture_output=True, text=True, timeout=30)
+        if check and p.returncode:
+            raise AssertionError(f"git {' '.join(args)}: {p.stderr}")
+        return p.stdout.strip()
+
+    def write(self, rel, text):
+        path = os.path.join(self.proj, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def commit(self, msg, **files):
+        for rel, text in files.items():
+            self.write(rel.replace("__", "/"), text)
+        self.git("add", "-A", "-f")
+        self.git("commit", "-qm", msg)
+        return self.git("rev-parse", "HEAD")
+
+    def build(self):
+        os.makedirs(self.proj)
+        self.git("init", "-q", "-b", "main")
+        self.commit("root", f="1\n", p="1\n", **{".claude__skills__x": "1\n",
+                                                  ".claude__hooks__y": "1\n"})
+        self.git("branch", "lane")
+        self.git("branch", "plain")
+        self.git("branch", "docs")
+        self.commit("main2", f="2\n", **{".claude__skills__x": "2\n", ".claude__hooks__y": "2\n",
+                                         ".claude__settings.json": "{}\n"})
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.git("switch", "-q", "plain")
+        self.commit("plain2", p="2\n")
+        self.git("switch", "-q", "docs")
+        self.commit("docs2", **{"docs__a": "1\n"})
+        self.git("switch", "-q", "lane")
+        self.commit("lane1", l="1\n")
+        self.mbox("main", "main.mbox")
+        self.mbox("plain", "plain.mbox")
+
+    def mbox(self, rev, name):
+        with open(os.path.join(self.tmp, name), "w") as f:
+            f.write(self.git("format-patch", "-1", "--stdout", rev) + "\n")
+
+    def settings(self, data, raw=None):
+        os.makedirs(os.path.join(self.home, ".claude"), exist_ok=True)
+        with open(os.path.join(self.home, ".claude", "settings.json"), "w") as f:
+            f.write(raw if raw is not None else json.dumps(data))
+
+    def env(self, **extra):
+        return {"HOME": self.home, "PATH": os.environ.get("PATH", ""),
+                "CLAUDE_PROJECT_DIR": self.proj, "EXCLUDED_GUARD_MANAGED_DIR": self.managed,
+                **extra}
+
+    def judge(self, command, cwd=None, off=False, env=None):
+        tool_input = {"command": command}
+        if off:
+            tool_input["dangerouslyDisableSandbox"] = True
+        return G.judge({"tool_name": "Bash", "tool_input": tool_input,
+                        "cwd": cwd or self.proj}, env or self.env())
+
+    def refused(self, command, *names, **kw):
+        reason = self.judge(command, **kw)
+        self.assertIsNotNone(reason, command)
+        self.assertTrue(reason.startswith(TAG), reason)
+        for name in names:
+            self.assertIn(name, reason, command)
+        return reason
+
+    def allowed(self, command, **kw):
+        self.assertIsNone(self.judge(command, **kw), command)
+
+
+PROTECTED_FORMS = (
+    "git rebase origin/main", "git switch -c n origin/main", "git checkout main",
+    "git merge main", "git reset --hard main", "git cherry-pick main", "git revert main",
+    "git reset --merge main", "git reset --keep main", "git restore --source main .",
+    "git restore -s main -SW .claude", "git checkout main -- .claude", "git checkout main .claude",
+    "git switch --detach main", "git checkout -b n main", "git rebase --onto main lane~1",
+    "git switch main", "git checkout -", "git merge --squash main",
+)
+PLAIN_FORMS = tuple(c.replace("origin/main", "plain").replace(" main", " plain")
+                    for c in PROTECTED_FORMS if c not in ("git checkout -",))
+
+
+class Forms(Base):
+    def test_each_form_over_a_protected_change_is_refused_and_names_the_paths(self):
+        self.git("switch", "-q", "main")
+        self.git("switch", "-q", "lane")  # so `checkout -` names main
+        for command in PROTECTED_FORMS:
+            with self.subTest(command=command):
+                reason = self.refused(command, ".claude/skills/x")
+                self.assertIn(f"`{command}`", reason)
+                self.assertIn("sandbox off", reason)
+                self.assertNotIn(" f,", reason + ",")  # the plain file isn't named
+
+    def test_the_reported_rebase_names_every_protected_path(self):
+        reason = self.refused("git rebase origin/main", ".claude/skills/x",
+                              ".claude/settings.json", ".claude/hooks/y")
+        self.assertIn("3 paths", reason)
+        self.assertIn(self.proj, reason)
+
+    def test_the_same_forms_over_plain_changes_are_allowed(self):
+        for command in PLAIN_FORMS:
+            with self.subTest(command=command):
+                self.allowed(command)
+
+    def test_am_reads_the_patch_files(self):
+        self.refused(f"git am {self.tmp}/main.mbox", ".claude/skills/x")
+        self.refused(f"git am -3 --directory=.claude {self.tmp}/plain.mbox", ".claude/p")
+        self.allowed(f"git am --directory sub {self.tmp}/main.mbox")  # sub/.claude is plain
+        self.allowed(f"git am {self.tmp}/plain.mbox")
+        self.allowed(f"cd {self.tmp} && git -C proj am ../plain.mbox")  # from git's own cwd
+        self.refused(f"cd {self.tmp}/proj/.claude && git am ../../main.mbox", ".claude/skills/x")
+        # -p2 drops one more leading dir: .claude/skills/x lands at skills/x, which is plain.
+        self.allowed(f"git am -p2 {self.tmp}/main.mbox")
+
+    def test_stash_apply_pop_and_branch_read_the_stash(self):
+        self.write(".claude/skills/x", "stashed\n")
+        self.git("stash", "-q")
+        for command in ("git stash apply", "git stash pop", "git stash pop --index stash@{0}",
+                        "git stash apply 0", "git stash branch b"):
+            with self.subTest(command=command):
+                self.refused(command, ".claude/skills/x")
+        self.git("stash", "drop", "-q")
+        self.write("p", "stashed\n")
+        self.git("stash", "-q")
+        self.allowed("git stash pop")
+        self.allowed("git stash list")
+
+    def test_a_new_branch_with_no_start_point_writes_nothing(self):
+        for command in ("git switch -c n", "git checkout -b n", "git checkout --orphan n",
+                        "git reset --hard", "git reset main", "git restore .claude",
+                        "git checkout -- .claude", "git restore --staged --source main .claude",
+                        "git checkout nosuchpath", "git stash", "git merge --abort"):
+            with self.subTest(command=command):
+                self.allowed(command)
+
+    def test_switch_orphan_empties_the_tree(self):
+        self.refused("git switch --orphan n", ".claude/hooks/y")
+
+    def test_switch_guesses_one_remote_branch(self):
+        self.git("update-ref", "refs/remotes/origin/feat", "main")
+        self.refused("git switch feat", ".claude/skills/x")
+        self.refused("git checkout feat", ".claude/skills/x")
+
+    def test_an_up_to_date_rebase_writes_nothing(self):
+        # lane is main's descendant here, and its own commit touches a protected path: git
+        # reports the branch up to date and rewrites nothing.
+        self.git("switch", "-q", "-c", "ahead", "main")
+        self.commit("ahead1", **{".claude__skills__x": "3\n"})
+        self.allowed("git rebase main")
+        self.refused("git rebase -f main", ".claude/skills/x")
+        self.refused("git rebase -i main", ".claude/skills/x")
+
+    def test_a_cd_and_a_git_C_are_followed(self):
+        self.refused("cd .claude && git -C .. rebase main", ".claude/skills/x")
+        self.refused("cd .claude; git rebase main", ".claude/skills/x")
+        self.refused("git -C proj rebase main", cwd=self.tmp)
+        self.refused(f"(cd {self.proj} && git checkout main)", cwd=self.tmp)
+        self.refused("echo $(git rebase main)", ".claude/skills/x")
+
+    def test_other_git_and_other_commands_pass(self):
+        for command in ("git status", "git log --merges", "git commit -m 'merge it'",
+                        "git push origin lane", "echo git rebase main", "ls", "git branch -d x",
+                        "grep -n 'git rebase' notes"):
+            with self.subTest(command=command):
+                self.allowed(command)
+
+
+class Continuations(Base):
+    def stop_rebase(self):
+        """A rebase of `w` onto `u` stopped on its first commit (a conflict on f), with a
+        protected change still to come."""
+        self.git("switch", "-q", "-c", "u", "main~1")
+        self.commit("u1", f="u\n")
+        self.git("switch", "-q", "-c", "w", "main~1")
+        self.commit("w1", f="w\n")
+        self.commit("w2", **{".claude__skills__x": "w\n"})
+
+    def test_rebase_continue_skip_and_abort_read_the_state(self):
+        self.stop_rebase()
+        self.git("rebase", "u", check=False)
+        for command in ("git rebase --continue", "git rebase --skip", "git rebase --abort"):
+            with self.subTest(command=command):
+                self.refused(command, ".claude/skills/x")
+        self.allowed("git rebase --quit")
+        self.allowed("git rebase --edit-todo")
+
+    def test_am_continue_reads_the_patches_left(self):
+        self.stop_rebase()
+        with open(os.path.join(self.tmp, "w.mbox"), "w") as f:
+            f.write(self.git("format-patch", "-2", "--stdout", "w"))
+        self.git("switch", "-q", "u")
+        self.git("am", os.path.join(self.tmp, "w.mbox"), check=False)
+        self.refused("git am --continue", ".claude/skills/x")
+        self.refused("git am --skip", ".claude/skills/x")
+
+    def test_cherry_pick_continue_reads_the_sequencer(self):
+        self.stop_rebase()
+        self.git("switch", "-q", "u")
+        self.git("cherry-pick", "w~1", "w", check=False)
+        self.refused("git cherry-pick --continue", ".claude/skills/x")
+        self.allowed("git cherry-pick --quit")
+
+    def test_a_rebase_merges_todo_refuses(self):
+        self.stop_rebase()
+        self.git("rebase", "u", check=False)
+        gitdir = self.git("rev-parse", "--absolute-git-dir")
+        with open(os.path.join(gitdir, "rebase-merge", "git-rebase-todo"), "a") as f:
+            f.write("reset onto\n")
+        self.refused("git rebase --continue", "`reset`")
+
+
+class WhoRunsSandboxed(Base):
+    def test_every_form_with_the_sandbox_off_is_allowed(self):
+        for command in PROTECTED_FORMS + ("git pull", "git rebase $X"):
+            with self.subTest(command=command):
+                self.allowed(command, off=True)
+
+    def test_a_bare_excluded_pull_is_allowed_and_any_other_pull_refused(self):
+        self.settings({"sandbox": {"excludedCommands": ["git pull", "git pull *"]}})
+        for command in ("git pull", "  git pull  ", "git pull origin main", "git pull --rebase"):
+            with self.subTest(command=command):
+                self.allowed(command)
+        for command in ("cd x && git pull", "git pull | cat", "git pull 'origin'",
+                        "git pull $(echo origin)", "git pull > log", "git fetch; git pull"):
+            with self.subTest(command=command):
+                self.assertIn("bare `git pull`", self.refused(command))
+
+    def test_with_no_exclusion_a_pull_is_refused(self):
+        self.assertIn("bare `git pull`", self.refused("git pull"))
+
+    def test_an_excluded_pattern_covers_a_guarded_command_only_whole(self):
+        self.settings({"sandbox": {"excludedCommands": ["git rebase *"]}})
+        self.allowed("git rebase main")
+        self.refused("git rebase main && git log", ".claude/skills/x")
+
+
+class Protection(Base):
+    def test_a_deny_write_entry_and_an_edit_deny_rule_protect(self):
+        self.allowed("git checkout docs")
+        docs = os.path.join(self.proj, "docs")
+        self.settings({"sandbox": {"filesystem": {"denyWrite": [docs]}}})
+        self.refused("git checkout docs", "docs/a")
+        self.settings({"permissions": {"deny": [f"Edit(/{docs}/**)"]}})
+        self.refused("git checkout docs", "docs/a")
+        # A glob protects nothing, as the sandbox reads it.
+        self.settings({"sandbox": {"filesystem": {"denyWrite": [self.proj + "/do*"]}}})
+        self.allowed("git checkout docs")
+
+    def test_a_project_s_own_deny_write_counts(self):
+        os.makedirs(os.path.join(self.proj, ".claude"), exist_ok=True)
+        with open(os.path.join(self.proj, ".claude", "settings.local.json"), "w") as f:
+            json.dump({"sandbox": {"filesystem": {"denyWrite": ["./docs", self.proj + "/docs"]}}},
+                      f)
+        self.refused("git checkout docs", "docs/a")
+
+    def test_symlinks_resolve_both_ways(self):
+        link = os.path.join(self.tmp, "link")
+        os.symlink(self.proj, link)
+        # A denyWrite path spelled through a link protects the real dir.
+        self.settings({"sandbox": {"filesystem": {"denyWrite": [link + "/docs"]}}})
+        self.refused("git checkout docs", "docs/a")
+        # A project dir reached through a link: its .claude is the real one.
+        self.settings({})
+        self.refused("git rebase main", ".claude/skills/x", cwd=link,
+                     env=self.env(CLAUDE_PROJECT_DIR=link))
+
+    def test_the_event_cwd_s_root_names_count_and_worktrees_stay_open(self):
+        # A writer's worktree under the project's .claude/worktrees: its own .claude is
+        # read-only, the rest of it is not.
+        wt = os.path.join(self.proj, ".claude", "worktrees", "agent-1")
+        self.git("worktree", "add", "-q", "-b", "agent", wt, "lane")
+        self.git("update-ref", "refs/heads/plainwt", "plain")
+        self.allowed("git checkout plainwt", cwd=wt)
+        self.refused("git checkout main", ".claude/skills/x", cwd=wt)
+
+    def test_a_parent_s_dot_claude_counts(self):
+        nested = os.path.join(self.proj, "nested")
+        os.makedirs(nested)
+        self.refused("git rebase main", ".claude/skills/x", cwd=nested,
+                     env=self.env(CLAUDE_PROJECT_DIR=nested))
+
+    def test_root_names_from_the_policy_file(self):
+        self.git("switch", "-q", "-c", "vs", "lane")
+        self.commit("vs1", **{".vscode__tasks.json": "{}\n", ".gitmodules": "", "sub__.idea__x": ""})
+        self.git("switch", "-q", "lane")
+        reason = self.refused("git checkout vs", ".vscode/tasks.json", ".gitmodules")
+        if sys.platform != "darwin":
+            self.assertNotIn("sub/.idea/x", reason)
+
+    def test_a_missing_or_broken_policy_file_refuses(self):
+        broken = os.path.join(self.tmp, "broken.toml")
+        with open(broken, "w") as f:
+            f.write("[protect\n")
+        empty = os.path.join(self.tmp, "empty.toml")
+        with open(empty, "w") as f:
+            f.write("[protect]\nroot_write_denied = '.claude'\n")
+        for path in (os.path.join(self.tmp, "missing.toml"), broken, empty):
+            with self.subTest(path=path), mock.patch.object(G, "POLICY", path):
+                self.assertIn("policy file", self.refused("git checkout plain"))
+                self.allowed("git status")
+        with mock.patch.object(G, "tomllib", None):
+            self.assertIn("tomllib", self.refused("git checkout plain"))
+
+    def test_unreadable_settings_refuse(self):
+        self.settings({}, raw="{")
+        self.assertIn("settings files can't be read", self.refused("git checkout plain"))
+
+
+class FailClosed(Base):
+    def test_what_can_t_be_resolved_or_read_refuses(self):
+        cases = {"git rebase nosuch": "`nosuch` doesn't resolve",
+                 "git switch nosuch": "`nosuch` doesn't resolve",
+                 "git merge": "`@{upstream}` doesn't resolve",
+                 "git rebase $X": "expansion", "git rebase $(git merge-base a b)": "expansion",
+                 "git -C $D rebase main": "expansion", "D=x; git -C \"$D\" checkout main":
+                 "expansion", f"git am < {self.tmp}/main.mbox": "stdin", "git am": "stdin",
+                 f"cat {self.tmp}/main.mbox | git am": "stdin", "git am -": "stdin",
+                 "git am missing.mbox": "can't read the patch",
+                 "git rebase 'unclosed": "can't be parsed",
+                 "cd $X && git rebase main": "cd lost track",
+                 "git rebase --onto": "takes a value"}
+        for command, why in cases.items():
+            with self.subTest(command=command):
+                self.assertIn(why, self.refused(command))
+
+    def test_a_git_error_refuses(self):
+        self.refused("git rebase main", "not a git repository", cwd=self.tmp,
+                     env=self.env(CLAUDE_PROJECT_DIR=self.tmp))
+
+    def test_a_spent_budget_refuses(self):
+        with mock.patch.object(G, "BUDGET", 0):
+            self.assertIn("ran out of time", self.refused("git checkout plain"))
+
+
+class Shim(Base):
+    def run_hook(self, hook, command, env=None):
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
+                              "cwd": self.proj, "session_id": "s1"})
+        env = env or dict(self.env(), XDG_STATE_HOME=os.path.join(self.tmp, "state"))
+        return subprocess.run(["bash", hook], input=payload, capture_output=True, text=True,
+                              env=env, timeout=30)
+
+    def test_the_shim_denies_by_json_and_logs(self):
+        p = self.run_hook(HOOK, "git rebase origin/main")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        out = json.loads(p.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn(".claude/skills/x", out["permissionDecisionReason"])
+        with open(os.path.join(self.tmp, "state", "dotclaude", "git-protected-guard.log")) as f:
+            self.assertIn("session=s1", f.read())
+        p = self.run_hook(HOOK, "git checkout plain")
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
+
+    def test_without_its_module_the_shim_denies_guarded_commands_only(self):
+        lone = os.path.join(self.tmp, "lone")
+        os.makedirs(lone)
+        shutil.copy(HOOK, lone)
+        hook = os.path.join(lone, os.path.basename(HOOK))
+        for command, denied in (("git rebase main", True), ("cd x && git -C y switch z", True),
+                                ("git status", False), ("ls", False), ("gitk", False)):
+            with self.subTest(command=command):
+                p = self.run_hook(hook, command)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(bool(p.stdout), denied, p.stdout)
+                if denied:
+                    self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]
+                                     ["permissionDecision"], "deny")
+
+    def test_an_empty_event_is_refused(self):
+        p = subprocess.run(["bash", HOOK], input="  \n", capture_output=True, text=True,
+                           timeout=30)
+        self.assertIn('"deny"', p.stdout)
+
+
+def mountinfo_ro_mounts():
+    """Read-only mount points from /proc/self/mountinfo (octal escapes decoded)."""
+    out = []
+    with open("/proc/self/mountinfo") as f:
+        for line in f:
+            fields = line.split()
+            point = fields[4].encode().decode("unicode_escape").encode("latin-1").decode()
+            if fields[5].split(",")[0] == "ro":
+                out.append(point)
+    return out
+
+
+class Drift(unittest.TestCase):
+    def test_every_read_only_mount_at_the_project_root_is_in_the_policy_list(self):
+        # The sandbox mounts its built-in read-only names over the project root (and over a
+        # writer's worktree root). policy.toml's root_write_denied must hold each, or a sandboxed
+        # git would half-apply over one the guard doesn't know. Runs only inside a Linux
+        # sandbox; on macOS the Mac session probes the list by hand.
+        if sys.platform != "linux":
+            self.skipTest("mountinfo is Linux-only")
+        denied, _ = G.policy_names()
+        roots = {os.path.realpath(r) for r in (os.environ.get("CLAUDE_PROJECT_DIR"), REPO,
+                                               os.getcwd()) if r}
+        ro = [p for p in mountinfo_ro_mounts() if any(p.startswith(r + "/") for r in roots)]
+        if not ro:
+            self.skipTest("not inside a sandbox: no read-only mount at the project root")
+        for point in ro:
+            root = next(r for r in roots if point.startswith(r + "/"))
+            rel = os.path.relpath(point, root)
+            if rel.startswith(".claude/worktrees/"):
+                continue  # a writer's worktree: its own root, judged through REPO or the cwd
+            with self.subTest(mount=rel):
+                self.assertTrue(rel.split("/")[0] == ".git" or any(
+                    rel == n or rel.startswith(n + "/") for n in denied), rel)
+
+
+if __name__ == "__main__":
+    unittest.main()
