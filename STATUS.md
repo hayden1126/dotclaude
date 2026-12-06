@@ -306,6 +306,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
+  - **Nothing stops a lane merging the lead branch** (seen 2026-12-06, bash-overwrite at its
+    turn, caught unpushed): the lanes skill carries the lead's notes by `git show` of STATUS.md
+    alone, because the lead branch's history holds commits that must not reach public main (one
+    named a denylisted repo before a later commit reworded it). A lane that runs `git merge
+    <lead branch>` instead pulls that history into its PR. Fix idea: the push guard refuses a
+    pushed range that contains a lead-branch commit not on origin/main.
+  - **tests/mocks storage flake under load** (mocks-sidebar, 2026-12-06): under heavy CPU load,
+    cross-tab localStorage in headless Chromium lags, so the reload and two-tab cases fail now
+    and then on main too (4 failures in 3 loaded runs, 0 in 9 at normal load; evidence in that
+    lane's .lane/artifacts/storage-flake/). A trial on a busy machine can hit it. The repro ran a
+    full-CPU stressor outside the machine locks (07:25-07:45Z); both other leads were warned.
   - **`lane trial` can't tell a lane's own new failure from main's** (seen 2026-12-06, handoff-gate's
     trial 2): its baseline is the lane's HEAD plus main, so a failure the lane itself added
     (`test_clock_use` on its new test) reads "also fails on the baseline, so none is the
@@ -1032,6 +1043,16 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-06: #211 (gh-merge-ask) merged as f40af44**, chain done: DA15 pre-check clean,
+    `lane sync-main 211`, reinstalled from main (install hold released; `Bash(gh api *merge*)` is
+    gone, the gh hook asks only on real merges), CLAUDE.md link checked, lane closed.
+    bash-overwrite unparked for its turn (#206), carrying the accept-program deny; two-machine
+    and mocks-sidebar told to merge main now (docs/lanes.md, README.md). Order: bash-overwrite,
+    two-machine #204, practices #205, next-adopt #207, mocks-sidebar #209 (adds a `SETS` config
+    field, Hayden's ask via another repo 2026-12-06; that repo's mock runs on #209's shell at
+    3559737 with SETS, LAYOUT_OK, both sets 10 of 10 lines, nothing stored: real-use evidence for
+    #209's ready report), handoff-gate #212, git-protected #210,
+    demo-av; mac-tests PR 2 after the PC lanes.
   - **2026-12-05: #208 (mac-tests PR 1) merged as 2553a1e**, chain done: DA15 pre-check clean,
     `lane sync-main 208`, reinstalled from main (install hold released, settings diff only
     dropped the lane's paths), CLAUDE.md link checked, PC lane mac-tests closed. Mac told to
