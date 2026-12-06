@@ -1046,7 +1046,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     on a failing handoff in lane repos; ready and non-draft create refuse in every other repo,
     one with no status file too (Hayden: every repo should have one, it is a norm); a
     per-repo setting may name the file; forks to others' repos are its own fork. Order: after
-    mocks-sidebar, before demo-av.
+    mocks-sidebar, before demo-av. Parked 2026-12-06 with draft #212 at 0ae6900 (trial 2
+    accepted: lanes 1330 OK, delegation only accept-program; its own clock-marker failure fixed
+    after the trial, to be named in its ready report).
     two-machine's brief grew (Hayden's PR 3 picks, 2026-12-05): 3-4 devices on one Tailscale
     network, lanes handed between devices and people; per-device ledgers and each project's
     lead-device line in one private repo of Hayden's (not public origin), read and written by a
