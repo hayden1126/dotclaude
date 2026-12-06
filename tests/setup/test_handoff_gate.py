@@ -192,18 +192,80 @@ class Spellings(Base):
               "gh pr create -t x -b y --draft=false", "gh pr create -H feat -t x -b y",
               "gh pr create --web", "gh pr create -d --draft=false -t x",
               "gh pr create -d -t x --draft=0")
-    # Not one plain gh call: sandboxed, gh has no login there (the probe in the docstring).
-    NOT_PLAIN = ("GH_REPO=o/r gh pr ready 5", "cd . && gh pr ready 5", "echo hi; gh pr ready 5",
-                 "/usr/bin/gh pr ready 5", "gh pr ready 5 | cat", "gh pr ready 5 > out",
-                 "gh pr ready $N", 'gh pr ready "$(cat n)"', "gh pr ready 5 -R $R",
-                 'eval "gh pr merge 5"', "echo 5 | xargs gh pr ready", "GH=gh; $GH pr ready 5",
-                 "bash -c 'gh pr ready 5'", "gh api -X PUT \"$EP\"", "g''h pr ready 5",
-                 '"gh" pr ready 5', "\\gh pr ready 5", "(gh pr ready 5)", "gh pr ready 5 &",
-                 "gh pr ready 'unclosed", "gh pr merge 5\ngh pr ready 5",
-                 "gh api graphql -f query=\"mutation { mergePullRequest(input: "
-                 "{pullRequestId: $ID}) { x } }\"",
-                 "env -S 'gh pr ready 5'", "dash -c 'gh pr ready 5'")
+    # The probes (review 3): leading blank and comment lines still run exempt.
+    LEADING = ("\ngh pr ready 5", "# a note\ngh pr ready 5", "  \n\t# c\n gh pr ready 5",
+               "gh pr ready 5\n")
+    # First word (after leading blank and comment lines) not literally gh: never exempt.
+    NOT_GH_FIRST = ("GH_REPO=o/r gh pr ready 5", "cd . && gh pr ready 5",
+                    "echo hi; gh pr ready 5", "/usr/bin/gh pr ready 5", 'eval "gh pr merge 5"',
+                    "echo 5 | xargs gh pr ready", "GH=gh; $GH pr ready 5",
+                    "bash -c 'gh pr ready 5'", "g''h pr ready 5", '"gh" pr ready 5',
+                    "\\gh pr ready 5", "(gh pr ready 5)", "env -S 'gh pr ready 5'",
+                    "dash -c 'gh pr ready 5'")
+    # First word gh, but not one plain call: Claude Code may still exempt it.
+    GH_FIRST = ("gh pr ready 5 | cat", "gh pr ready 5 > out", 'gh pr ready "$(cat n)"',
+                "gh pr ready 5 &", "gh pr ready 'unclosed", "gh pr merge 5\ngh pr ready 5",
+                "gh pr ready 5 -R $R", "gh api -X PUT \"$EP\"",
+                "gh api graphql -f query=\"mutation { mergePullRequest(input: "
+                "{pullRequestId: $ID}) { x } }\"",
+                "gh pr {ready,} 5", "gh pr ready 5*", "gh pr ready [5]",
+                "gh pr ready \\\n5", 'gh pr ready $"5"', "gh pr ready $'5'",
+                "gh api repos/o/r/pulls -fhead=feat x*", "gh api repos/o/r/pulls/5/merge -XPUT x*")
 
+    def test_leading_blank_and_comment_lines_still_judge_the_call(self):
+        # Review 3, finding 6: Claude Code exempts these.
+        for command in self.LEADING:
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+        self.stale()
+        for command in self.LEADING:
+            with self.subTest(command=command):
+                self.assertRefused(command, "older than HEAD")
+
+    def test_sandboxed_a_first_word_other_than_gh_passes(self):
+        self.stale()
+        for command in self.NOT_GH_FIRST:
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+
+    def test_sandboxed_gh_first_but_not_plain_refuses_a_gated_call(self):
+        # Review 3, findings 2, 3 and 5: brace, glob, $ in any form, continuation, newline.
+        for command in self.GH_FIRST:
+            with self.subTest(command=command):
+                self.assertRefused(command, "one plain gh call")
+        for command in ("gh pr view 5 | cat", "gh api user | jq .", "gh api \"$EP\"",
+                        "gh run list > out"):
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+
+    def test_sandbox_off_refuses_any_command_naming_gh_but_one_plain_call(self):
+        for command in self.NOT_GH_FIRST + self.GH_FIRST + (
+                "gh pr view 5 | cat", 'git commit -m "fix the gh docs"', "cd x && gh run list",
+                "gh pr ${X:-ready} 5", "v=ready; gh pr $v 5",
+                "gh pr re?dy 5"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "one plain gh", off=True)
+        for command in ("eval ls", "echo 5 | xargs echo", "ls", "gh pr view 5"):
+            with self.subTest(command=command):
+                self.assertAllowed(command, off=True)
+
+    def test_sandbox_off_judges_a_plain_call_as_usual(self):
+        self.assertAllowed("gh pr ready 5", off=True)
+        self.stale()
+        self.assertRefused("gh pr ready 5", "older than HEAD", off=True)
+
+    def test_a_command_over_the_size_cap_refuses(self):
+        # Review 3, finding 1.
+        command = "gh pr view 5 -q '" + "a" * (70 << 10) + "'"
+        self.assertRefused(command, "too long")
+        self.assertRefused(command, "too long", off=True)
+
+    def test_an_extension_refuses_sandbox_off(self):
+        # Review 3, finding 8: an extension runs with gh's login. Sandboxed, gh <ext> is no
+        # excluded command, so it never runs exempt.
+        self.assertRefused("gh myext 5", "extension", off=True)
+        self.assertAllowed("gh myext 5")
+        self.assertAllowed("gh run list", off=True)
     def test_ready_and_create_refuse_while_stale(self):
         self.stale()
         for command in self.READY + self.CREATE:
@@ -215,28 +277,6 @@ class Spellings(Base):
         for command in self.READY + self.CREATE:
             with self.subTest(command=command):
                 self.assertAllowed(command)
-
-    def test_a_sandboxed_command_that_is_not_one_plain_gh_call_passes(self):
-        # Hayden's pick (review 2): judge what can log in. Sandboxed, gh has no login.
-        self.stale()
-        for command in self.NOT_PLAIN:
-            with self.subTest(command=command):
-                self.assertAllowed(command)
-
-    def test_sandbox_off_refuses_a_gated_call_that_is_not_one_plain_gh_call(self):
-        for command in self.NOT_PLAIN:
-            with self.subTest(command=command):
-                self.assertRefused(command, "one bare gh command", off=True)
-        for command in ("eval ls", 'git commit -m "fix the gh docs"', "echo 5 | xargs echo",
-                        "gh api \"$EP\"", "gh pr view 5 | cat", "gh api user | jq .",
-                        "cd x && gh run list"):
-            with self.subTest(command=command):
-                self.assertAllowed(command, off=True)
-
-    def test_sandbox_off_judges_a_plain_call_as_usual(self):
-        self.assertAllowed("gh pr ready 5", off=True)
-        self.stale()
-        self.assertRefused("gh pr ready 5", "older than HEAD", off=True)
 
     def test_flag_order_is_kept(self):
         # Review 2, finding 2: pflag's last spelling wins.
@@ -326,7 +366,7 @@ class Api(Base):
         # Review 1, finding 2.
         q = ("-f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOabc\"}) "
              "{ x } }'")
-        for endpoint in ("'graphql?'", "https://api.github.com/graphql?x=1", "GraphQL",
+        for endpoint in ("'graphql?'", "'https://api.github.com/graphql?x=1'", "GraphQL",
                          "/GRAPHQL#f", "api/v3/graphql", "gr%61phql"):
             with self.subTest(endpoint=endpoint):
                 self.assertRefused(f"gh api {endpoint} {q}", "handoff?")
@@ -338,7 +378,7 @@ class Api(Base):
         merge = "mutation { mergePullRequest(input: {pullRequestId: %s}) { x } }"
         by_shell, by_var, literal = merge % "$ID", merge % "$id", merge % '"PR_kwDOgood"'
         self.assertRefused(f'gh api graphql -f query="{by_shell}" -f d=PR_kwDOgood',
-                           "one bare gh command", off=True)  # not plain: judged by its text
+                           "one plain gh", off=True)  # not plain: judged by its text
         for command in (
                 f"gh api graphql -f query='{by_var}' -F id=@- -f d=PR_kwDOgood",
                 f"gh api graphql -f query='{by_var}' -f d=PR_kwDOgood",
@@ -405,12 +445,14 @@ class Api(Base):
 
     def test_odd_placeholders_refuse(self):
         # Lane gh-merge-ask's review: gh fills {branch} and :branch itself.
-        for command in ("gh api -X PUT repos/o/r/pulls/{branch}/merge",
+        for command in ("gh api -X PUT 'repos/o/r/pulls/{branch}/merge'",
                         "gh api -X PUT repos/o/r/pulls/:branch/merge",
-                        "gh api -X PUT repos/{owner}/{repo}/pulls/{x}/merge"):
+                        "gh api -X PUT 'repos/{owner}/{repo}/pulls/{x}/merge'"):
             with self.subTest(command=command):
                 self.assertRefused(command, "placeholder")
-        self.assertAllowed("gh api repos/o/r/pulls/{branch}")  # GET
+        self.assertAllowed("gh api 'repos/o/r/pulls/{branch}'")  # GET
+        # Unquoted, a brace makes the call not plain: sandboxed it is refused by its text.
+        self.assertRefused("gh api -X PUT repos/o/r/pulls/{branch}/merge", "one plain gh call")
 
     def test_a_leading_flag_never_hides_the_verb(self):
         # gh hands a flag before its command word on to the command.
@@ -454,7 +496,7 @@ class Api(Base):
 
     def test_rest_merge_and_create(self):
         for command in ("gh api -X PUT repos/o/r/pulls/5/merge",
-                        "gh api --method put /repos/{owner}/{repo}/pulls/5/merge",
+                        "gh api --method put '/repos/{owner}/{repo}/pulls/5/merge'",
                         "gh api -XPUT https://api.github.com/repos/o/r/pulls/5/merge",
                         "gh api repos/o/r/pulls -f title=x -f head=feat -f base=main"):
             with self.subTest(command=command):
@@ -484,21 +526,23 @@ class Aliases(Base):
                            "mk: pr create --fill\nship: '!gh pr ready \"$1\" && echo ok'\n"
                            "ev: '!eval gh pr merge $1'\nlog: '!git log | head'\n")
         self.stale()
+        # Sandbox-off only: `gh <alias>` is no excluded command, so sandboxed it has no login.
         for command in ("gh rdy 5", "gh go 5", "gh mk"):
             with self.subTest(command=command):
-                self.assertRefused(command, "older than HEAD")
+                self.assertRefused(command, "older than HEAD", off=True)
+                self.assertAllowed(command)
         # Review 2, finding 6: a `!` alias runs a shell with gh's login.
         for command in ("gh ship 5", "gh ev 5"):
             with self.subTest(command=command):
-                self.assertRefused(command, "one bare gh command")
-        self.assertAllowed("gh co 5")
-        self.assertAllowed("gh log")
-        self.assertAllowed("gh nosuchalias 5")
+                self.assertRefused(command, "one plain gh", off=True)
+        self.assertAllowed("gh co 5", off=True)
+        self.assertAllowed("gh log", off=True)
+        self.assertRefused("gh nosuchalias 5", "extension", off=True)
 
     def test_an_alias_list_failure_fails_closed(self):
         self.gh.fail = True
-        self.assertRefused("gh rdy 5", "gh")
-        self.assertAllowed("gh pr view 5")  # a builtin needs no alias list
+        self.assertRefused("gh rdy 5", "gh", off=True)
+        self.assertAllowed("gh pr view 5", off=True)  # a builtin needs no alias list
 
 
 class PlainRules(Base):
@@ -534,6 +578,22 @@ class PlainRules(Base):
         self.git("add", "STATUS.md")
         self.assertRefused("gh pr ready 5", "commit STATUS.md, then push")
         self.assertRefused("gh pr create -t x -b y", "commit STATUS.md, then push")
+
+    def test_a_crlf_checkout_of_an_unchanged_status_passes(self):
+        # Review 3, finding 7: eol=crlf checks the LF blob out with CRLF; nothing changed.
+        with open(os.path.join(self.main, ".gitattributes"), "w") as f:
+            f.write("STATUS.md text eol=crlf\n")
+        self.git("add", ".gitattributes")
+        self.git("commit", "-q", "-m", "crlf")
+        os.remove(os.path.join(self.main, "STATUS.md"))
+        self.git("checkout", "--", "STATUS.md")
+        with open(os.path.join(self.main, "STATUS.md"), "rb") as f:
+            self.assertIn(b"\r\n", f.read())
+        self.gh.pr["headRefOid"] = self.head()
+        self.assertAllowed("gh pr ready 5")
+        with open(os.path.join(self.main, "STATUS.md"), "ab") as f:
+            f.write(b"- STATUS.md is being edited.\r\n")
+        self.assertRefused("gh pr ready 5", "commit STATUS.md, then push")
 
     def test_status_edits_hidden_from_git_status_refuse(self):
         # Review 2, finding 7: assume-unchanged and skip-worktree hide an edit from diff.
@@ -646,8 +706,12 @@ class Local(Base):
     def test_local_denies_follows_the_plain_call_model(self):
         self.stale()
         self.assertIsNone(G.local_denies(self.event("cd . && gh pr ready")))
-        self.assertIn("one bare gh command",
+        self.assertIn("one plain gh",
                       G.local_denies(self.event("cd . && gh pr ready", off=True)) or "")
+        self.assertIn("one plain gh", G.local_denies(self.event("gh pr ready | cat")) or "")
+        self.assertIn("older than HEAD", G.local_denies(self.event("# c\ngh pr ready")) or "")
+        self.assertIn("too long", G.local_denies(self.event("gh pr ready " + "x" * (70 << 10)))
+                      or "")
 
 
 class ChildEnv(unittest.TestCase):

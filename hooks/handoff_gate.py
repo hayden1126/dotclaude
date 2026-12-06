@@ -1,20 +1,31 @@
 """PreToolUse(Bash) gate: a PR goes ready, merges or opens non-draft only after a current
 handoff; hooks/handoff-gate.sh runs it.
 
-What it judges: what can log in. Claude Code runs a Bash command outside the sandbox, where gh
-has its login, only when the whole line is one plain excluded call. Probed 2026-12-05 on Claude
-Code 2.1.337: a bare `gh auth status` was logged in, while `"g"h auth status | head -3` and
-`eval gh auth status` were not, and the session env held no GH_TOKEN, GITHUB_TOKEN or
-GH_ENTERPRISE_TOKEN; gh_publish_check.py's probe 2 found the same on 2.1.333. Re-probe after a
-Claude Code update. So:
-  plain       One plain gh call (plain_call: one simple command whose first word is literally
-              gh, with no operator, redirect, heredoc, substitution, expansion, backtick or
-              env-assignment prefix) is judged in full, below.
-  sandbox-off A command run with dangerouslyDisableSandbox that isn't one plain gh call refuses
-              when its text, quotes and backslashes taken out, names gh and then ready, merge,
-              create, new, a PR mutation, or api with a sign of a non-GET (gated_text): run it
-              as one bare gh command, which the gate can judge.
-  anything else is allowed: sandboxed, gh has no login, so it can't publish.
+What it judges: what can log in. Claude Code runs a sandboxed Bash command outside the sandbox,
+where gh has its login, only when the line is one plain call that matches an excludedCommands
+pattern. Probed 2026-12-05 on Claude Code 2.1.337 (the shell is zsh): a bare `gh auth status`
+was logged in, and so were `\\ngh auth status` (a leading newline) and `# comment\\ngh auth
+status` (a leading comment line); `"g"h auth status | head -3`, `eval gh auth status`, a
+backslash continuation (`gh auth \\` then `status`) and a brace word
+(`--hostname={github.com,github.com}`) were not. The session env held no GH_TOKEN, GITHUB_TOKEN
+or GH_ENTERPRISE_TOKEN. gh_publish_check.py's probe 2 found the same on 2.1.333. The gh
+excludedCommands patterns (settings.json) are gh pr, run, issue, api and search, gh repo view
+and list, gh auth status and gh release list and view: `gh <alias>` and `gh <extension>` never
+run exempt. Re-probe after a Claude Code update. So:
+  plain       One plain gh call (plain_call: after leading whitespace, blank lines and
+              comment-only lines, one simple command whose first word is literally gh, with no
+              operator, redirect, heredoc, substitution, `$` in any form, backtick, brace, glob
+              character, backslash or continuation, newline after it or env-assignment prefix)
+              is judged in full, below, in either mode. Sandbox-off, a first word that is no gh
+              builtin or alias is an extension, which runs with gh's login: it refuses.
+  sandboxed   Any other command whose first word (after those leading lines) is gh refuses when
+              its text, quotes and backslashes taken out, names gh and then ready, merge,
+              create, new, a PR mutation, or api with a sign of a non-GET (gated_text): Claude
+              Code may still run it with gh's login, so run it as one plain gh call. Any other
+              command is allowed: sandboxed, gh has no login, so it can't publish.
+  sandbox-off Any other command whose flattened text names the word gh refuses: run gh as one
+              plain gh call, which the gate can judge.
+  too long    A command over CMD_MAX that names gh refuses, in either mode.
 
 Gated calls in a plain gh call, read with gh_publish_check.py's parse_flags (argv order kept, so
 pflag's last spelling wins):
@@ -78,9 +89,14 @@ Known limits:
 - `gh alias list`'s output format is unmeasured (the sandbox hides gh's config): the parser
   reads `name: expansion` lines with YAML single or double quoted values; a line it can't read
   makes that alias refuse when used. A `!` alias's $1.. are filled in as text before it is read.
-- The model rests on the probe: if Claude Code ran more than one plain call outside the
-  sandbox, a sandboxed chain could publish unjudged. A plain call with a `#` comment or an
-  unquoted glob counts as plain.
+- The model rests on the probes: if Claude Code ran a command whose first word isn't gh outside
+  the sandbox, it could publish unjudged. Sandboxed, a gh-first command whose gated verb is
+  built by the shell (`gh pr ${X:-ready} 5`, `gh pr re?dy 5`) passes the text test; the probes
+  found such lines sandboxed. A plain call with a trailing `#` comment counts as plain.
+- Sandbox-off, a gh hidden from the text (`${x}h pr ready 5`, `$'\\147h' pr ready 5`) passes:
+  Claude Code shows every sandbox-off call to the owner or the auto-mode classifier first.
+- STATUS.md is compared with HEAD's blob by content, CRLF read as LF; another eol or filter
+  conversion reads as an uncommitted edit and refuses.
 - With no selector, the PR is the cwd's current branch's by name; gh itself also follows the
   branch's push and merge config.
 - The fork rule reads `gh pr view --json files`, which may stop short on a very large PR.
@@ -122,8 +138,8 @@ VERBS = re.compile(GH_WORD.pattern + r"[\s\S]*?(?<![\w-])(ready|merge|create|new
 # with a mutation name or a sign of a non-GET (-X, --method, a field or --input).
 TEXT_VERB = re.compile(r"(?<![\w-])(ready|merge|create|new)(?![\w-])")
 TEXT_API = re.compile(r"(?<![\w-])api(?![\w-])")
-NON_GET = re.compile(r"(?<![\w-])(-[A-Za-z]*[fFX]|--field|--raw-field|--input|--method)"
-                     r"(?![\w-])|(?<![\w-])-[A-Za-z]*X[A-Za-z]")
+# A short flag bundle holding f, F or X, with or without an attached value (-fkey=val, -XPUT).
+NON_GET = re.compile(r"(?<![\w-])(-[A-Za-z]*[fFX]|--field|--raw-field|--input|--method)")
 # A plain call's own operators: anything bash would read as more than one simple command.
 OPERATORS = set(";&|()<>\n")
 LITERAL_ARG = r'\s*:\s*(?:"([^"\\]*)"|\$([A-Za-z_]\w*)|(\S))'
@@ -589,34 +605,53 @@ def flat(text):
     return re.sub(r"[\"'\\]", "", text)
 
 
-def shell_expands(command):
-    """Whether the shell expands anything in command: a `$` expansion or a backtick outside
-    single quotes. A single-quoted `$id` (a GraphQL variable) is not one."""
+def not_plain_chars(s):
+    """Whether s holds what makes a call not plain: outside single quotes a `$` in any form
+    (`$x`, `$"..."`, `$'...'`) or a backtick; outside any quotes a brace, a glob character
+    (`*`, `?`, `[`) or a backslash (an escape or a continuation)."""
     i, quote = 0, None
-    while i < len(command):
-        c = command[i]
+    while i < len(s):
+        c = s[i]
         if quote == "'":
             quote = None if c == "'" else quote
-        elif c == "\\":
-            i += 2
-            continue
-        elif c == "'" and quote is None:
-            quote = "'"
-        elif c == '"':
-            quote = None if quote == '"' else '"'
-        elif c == "`" or (c == "$" and re.match(r"[A-Za-z_{(0-9@*#?!$'-]", command[i + 1:i + 2])):
+        elif quote == '"':
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                quote = None
+            elif c in "$`":
+                return True
+        elif c in "'\"":
+            quote = c
+        elif c in "$`{}*?[\\":
             return True
         i += 1
     return False
 
 
+def strip_lead(command):
+    """command without its leading whitespace, blank lines and comment-only lines: Claude Code
+    still runs a gh call after them outside the sandbox (the probes in the docstring)."""
+    lines = command.split("\n")
+    while lines and (not lines[0].strip() or lines[0].lstrip().startswith("#")):
+        lines.pop(0)
+    return "\n".join(lines).lstrip(" \t")
+
+
+def gh_first(command):
+    """Whether the first word, after leading blank and comment lines, is literally gh."""
+    return bool(re.match(r"gh(?![^\s;&|()<>])", strip_lead(command)))
+
+
 def plain_call(command):
-    """The args after `gh` when command is one plain gh call, else None: one simple command whose
-    first word is literally gh, with no operator, redirect, heredoc, substitution, expansion,
-    backtick or env-assignment prefix. Only such a line runs outside the sandbox with gh's login
-    (the probe in the docstring). Quotes around an argument are fine."""
-    s = command.strip(" \t")
-    if not re.match(r"gh(?=[ \t]|$)", s) or "\n" in s.rstrip("\n") or shell_expands(s):
+    """The args after `gh` when command is one plain gh call, else None: after leading blank
+    and comment lines, one simple command whose first word is literally gh, with no operator,
+    redirect, heredoc, substitution, `$` in any form, backtick, brace, glob character,
+    backslash or continuation, or newline after it, and no env-assignment prefix. Quotes around
+    an argument are fine. Claude Code runs gh outside the sandbox with its login only on such a
+    line (the probes in the docstring)."""
+    s = strip_lead(command).rstrip(" \t\n")
+    if not re.match(r"gh(?=[ \t]|$)", s) or "\n" in s or not_plain_chars(s):
         return None
     bw = bash_words()
     bodies, docs = [], []
@@ -656,7 +691,7 @@ def operator_outside_quotes(text):
 
 def gated_text(command):
     """Whether command's text, quotes and backslashes taken out, names gh and then a gated verb
-    (ready, merge, create, new), or gh api with a mutation name or a sign of a non-GET."""
+    (ready, merge, create, new), a PR mutation, or api with a sign of a non-GET."""
     text = flat(command)
     for m in GH_WORD.finditer(text):
         rest = text[m.end():]
@@ -672,36 +707,46 @@ def sandbox_off(event):
     return isinstance(inp, dict) and inp.get("dangerouslyDisableSandbox") is True
 
 
-NOT_PLAIN = ("This command runs outside the sandbox, where gh has its login, and names a PR "
-             "ready, merge or create in a form the gate can't read (a chain, pipe, redirect, "
-             "variable, substitution, wrapper or prefix). Run that gh call as one bare gh "
-             "command, which the gate can judge")
+TOO_LONG = (f"This command names gh and is over {CMD_MAX} characters, too long to read in "
+            "time: run gh as one plain gh call, with any body in a file")
+NOT_PLAIN_OFF = ("This command runs outside the sandbox, where gh has its login, and names gh, "
+                 "but it isn't one plain gh call the gate can read (a chain, pipe, redirect, "
+                 "variable, brace, glob, continuation, wrapper or prefix). Run gh as one plain "
+                 "gh call, which the gate can judge")
+NOT_PLAIN_IN = ("This command starts with gh but isn't one plain gh call, and Claude Code may "
+                "still run it outside the sandbox with gh's login; it names a PR ready, merge or "
+                "create. Run it as one plain gh call, which the gate can judge")
 
 
-def read_actions(event, command, local=False):
-    """The gated actions in command. Only one plain gh call is read (plain_call): any other
-    command is judged by sandbox_refusal. local: aliases and gh api calls are left out (each
-    needs gh), so nothing runs but the parser."""
+def route(event, command):
+    """(refusal or None, the plain call's args or None). Over CMD_MAX refuses. One plain gh call
+    is judged. Sandbox-off, any other command naming gh refuses. Sandboxed, one whose first word
+    is gh refuses when its text names a gated call (gated_text), and the rest is allowed: gh
+    there has no login."""
     if len(command) > CMD_MAX:
-        return []
+        return f"{TAG} {TOO_LONG}.", None
     args = plain_call(command)
-    if args is None:
-        return []
+    if args is not None:
+        return None, args
+    if sandbox_off(event):
+        return f"{TAG} {NOT_PLAIN_OFF}.", None
+    if gh_first(command) and gated_text(command):
+        return f"{TAG} {NOT_PLAIN_IN}.", None
+    return None, None
+
+
+def read_actions(event, args, local=False):
+    """The gated actions of one plain gh call's args. local: aliases and gh api calls are left
+    out (each needs gh), so nothing runs but the parser."""
     cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else None
     env_repo = os.environ.get("GH_REPO") or None  # a bare gh call inherits the session's
-    return call_actions(gh_publish().Call(args, cwd), env_repo, local, 0)
+    return call_actions(gh_publish().Call(args, cwd), env_repo, local, 0, sandbox_off(event))
 
 
-def sandbox_refusal(event, command):
-    """The refusal for a command that isn't one plain gh call, run sandbox-off, whose text names
-    a gated call; else None. Sandboxed, such a command runs gh with no login: allowed."""
-    if sandbox_off(event) and gated_text(command) and (
-            len(command) > CMD_MAX or plain_call(command) is None):
-        return f"{TAG} {NOT_PLAIN}."
-    return None
-
-
-def call_actions(call, env_repo, local, depth):
+def call_actions(call, env_repo, local, depth, off=False):
+    """The gated actions of one gh call. A first word that is no gh builtin is an alias or an
+    extension: neither matches an excludedCommands pattern, so sandboxed it has no login and is
+    left alone; sandbox-off an alias is expanded and an extension refuses."""
     args = call.args
     head, pre_repo, leading = first_words(args)
     if leading and VERBS.search(flat("gh " + " ".join(args))):
@@ -723,16 +768,18 @@ def call_actions(call, env_repo, local, depth):
         if unreadable(sub) and VERBS.search(" ".join(args)):
             raise Refuse(f"`gh pr {sub}` is built by an expansion: write the command out")
         return pr_actions(sub, args[j + 1:], call, pre_repo, env_repo)
-    if w1 in BUILTINS or local:
+    if w1 in BUILTINS or local or not off:
         return []
     expanded = expand_alias(w1, args[i + 1:], call)
-    if not expanded:
-        return []
+    if expanded is None:
+        raise Deny(f"{TAG} `gh {w1}` is no gh command or alias, so it is an extension, which runs "
+                   "outside the sandbox with gh's login where the gate can't judge it. Run it "
+                   "sandboxed, or run the gh call it makes as one plain gh call.")
     if depth >= ALIAS_DEPTH:
         raise Refuse(f"gh alias {w1} expands through more than {ALIAS_DEPTH} aliases")
     out = []
     for c in expanded:
-        out += call_actions(c, env_repo, local, depth + 1)
+        out += call_actions(c, env_repo, local, depth + 1, off)
     return out
 
 
@@ -1078,7 +1125,7 @@ def expand_alias(name, rest, call):
         if gated_text(script):
             raise Deny(f"{TAG} gh alias {name} runs a shell script with gh's login, and the "
                        "script names a PR ready, merge or create in a form the gate can't read. "
-                       "Run that gh call as one bare gh command, which the gate can judge.")
+                       "Run that gh call as one plain gh call, which the gate can judge.")
         return []
     try:
         words = shlex.split(text)
@@ -1166,13 +1213,31 @@ def plain_check(a, rule, top, repo, head, pr, session, local):
         here = git(["hash-object", "--no-filters", "--", "STATUS.md"], path)
         if here.returncode != 0:
             raise Refuse(f"git hash-object of STATUS.md failed in {path}")
-        if blob.returncode != 0 or blob.stdout.strip() != here.stdout.strip():
+        if (blob.returncode != 0 or blob.stdout.strip() != here.stdout.strip()) and not (
+                blob.returncode == 0 and same_but_line_ends(path, blob.stdout.strip())):
             raise Deny(f"{TAG} {rule}. {path}/STATUS.md has changes that aren't committed, so the "
                        "PR carries the old one: commit STATUS.md, then push, then rerun the same "
                        "command.")
     fails = handoff_fails(path, session if path == top else None)
     if fails:
         raise Deny(stale(rule, f"{path} (branch {head})", fails))
+
+
+def same_but_line_ends(path, blob):
+    """Whether the work tree's STATUS.md and HEAD's blob differ only in line ends: an
+    eol=crlf or core.autocrlf checkout writes CRLF over an LF blob. Both are read as bytes
+    (cat-file runs no filter or textconv) and compared with CRLF turned into LF."""
+    try:
+        p = subprocess.run(["git", *GIT_SAFE, "cat-file", "blob", blob], cwd=path,
+                           env=child_env(), capture_output=True, timeout=remaining(),
+                           stdin=subprocess.DEVNULL)
+        with open(os.path.join(path, "STATUS.md"), "rb") as f:
+            here = f.read(gh_publish().FILE_MAX + 1)
+    except (OSError, subprocess.SubprocessError):
+        raise Refuse(f"STATUS.md in {path} can't be compared with HEAD's") from None
+    if p.returncode != 0:
+        raise Refuse(f"git cat-file of HEAD's STATUS.md failed in {path}")
+    return p.stdout.replace(b"\r\n", b"\n") == here.replace(b"\r\n", b"\n")
 
 
 def fork_check(a, rule, top, repo, head, pr):
@@ -1259,11 +1324,13 @@ def judge(event):
     reset()
     _DEADLINE[0] = time.monotonic() + BUDGET
     try:
-        refusal = sandbox_refusal(event, command)
+        refusal, args = route(event, command)
         if refusal:
             return "deny", refusal
+        if args is None:
+            return None
         reasons = []
-        for a in read_actions(event, command):
+        for a in read_actions(event, args):
             try:
                 check(a, session_of(event))
             except Deny as e:
@@ -1283,22 +1350,24 @@ def judge(event):
 
 
 def local_denies(event, budget=1.5):
-    """The deny reason judge would give that needs no network, or None. The same model: a
-    command that isn't one plain gh call is refused only sandbox-off (sandbox_refusal); a plain
-    `gh pr ready|merge|create` with no selector or a branch selector is judged by parse, the
-    local lane records, `git worktree list` and handoff-check. Aliases, gh api, handoff_why, the
-    HEAD match and the fork rule are left to judge. Any failure returns None: the hook fails
-    closed on its own."""
+    """The deny reason judge would give that needs no network, or None. The same model (route):
+    its refusals of a command that isn't one plain gh call, or is over CMD_MAX, come back as
+    they are; a plain `gh pr ready|merge|create` with no selector or a branch selector is judged
+    by parse, the local lane records, `git worktree list` and handoff-check. Aliases, gh api,
+    handoff_why, the HEAD match and the fork rule are left to judge. Any failure returns None:
+    the hook fails closed on its own."""
     command = command_of(event)
     if command is None:
         return None
     reset()
     _DEADLINE[0] = time.monotonic() + budget
     try:
-        refusal = sandbox_refusal(event, command)
+        refusal, args = route(event, command)
         if refusal:
             return refusal
-        for a in read_actions(event, command, local=True):
+        if args is None:
+            return None
+        for a in read_actions(event, args, local=True):
             if not a.local:
                 continue
             try:
