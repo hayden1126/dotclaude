@@ -7179,6 +7179,18 @@ SYNC_FETCH_WAIT = 600  # secs its fetch from the remote may take
 SYNC_SHA = re.compile(r"[0-9a-f]{40}")
 SYNC_IDENT = re.compile(r"(.*) <([^<>\n]*)> (\d+ [+-]\d{4})")
 SYNC_SHOWN = 10  # paths or fsck lines a refusal names
+# unpack-trees' refusals, which read-tree prints before it writes anything (git's own message
+# forms, its first error line); any other failure may come while it writes
+READ_TREE_REFUSED = re.compile(
+    r"error: (Entry '.*' (not uptodate\. Cannot merge|would be overwritten by merge\. Cannot "
+    r"merge|overlaps with '.*'\.  Cannot bind)|Untracked working tree file '.*' would be "
+    r"(overwritten|removed) by merge|Updating '.*' would lose untracked files in it|Your local "
+    r"changes to the following files would be overwritten|The following untracked working tree "
+    r"files would be (overwritten|removed))")
+# entries an untracked dir's emptiness walk (holds_nothing) reads, and the depth it goes to,
+# before the dir counts as holding something
+EMPTY_WALK_CAP = 4096
+EMPTY_WALK_DEPTH = 32
 SYNC_SANDBOXED = ("its store sits where the sandbox can't write, it moves the shared repo's refs, "
                   "and the lead's checks must see the processes above it. Run it as a bare `lane "
                   "sync-main <PR>` (excludedCommands runs that outside the sandbox)")
@@ -7270,14 +7282,16 @@ def checkout_env(repo: Repo, **extra: str) -> dict[str, str]:
 
 def sgit(args: list[str], cwd: str, env: dict[str, str], what: str,
          wait: float = SYNC_GIT_WAIT,
-         ok: tuple[int, ...] | None = (0,)) -> subprocess.CompletedProcess:
+         ok: tuple[int, ...] | None = (0,),
+         input: str | None = None) -> subprocess.CompletedProcess:
     """git with env in place of every inherited GIT_*; a LaneError naming what on an exit
-    outside ok (None takes any) or no answer within wait. Paths come back surrogate-escaped."""
+    outside ok (None takes any) or no answer within wait. Paths come back surrogate-escaped;
+    input goes to its stdin (none by default)."""
     full = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     full.update(LC_ALL="C", GIT_TERMINAL_PROMPT="0", **env)
     try:
         p = subprocess.run(["git", *args], cwd=cwd, env=full, capture_output=True, text=True,
-                           errors="surrogateescape", timeout=wait)
+                           errors="surrogateescape", timeout=wait, input=input)
     except subprocess.TimeoutExpired:
         raise LaneError(f"{what}: git {args[0]} gave no answer within {wait:g} s")
     if ok is not None and p.returncode not in ok:
@@ -7638,7 +7652,7 @@ def verify_new(repo: Repo, lane: dict, held: StoreDir, config: bytes | None,
     'verify'."""
     try:
         held.intact(config, "Nothing ran in the lane's checkout: close it as said below")
-        problems = compare(repo, held.path, base_sha, top=lane["path"], fresh=True)
+        problems, _ = compare(repo, held.path, base_sha, top=lane["path"], fresh=True)
         why = (f"its checkout doesn't match {label} as fetched into a fresh store:"
                f"{named_paths(problems)}" if problems else None)
     except LaneError as e:
@@ -8129,13 +8143,280 @@ def disk_differs(top: str, path: str, mode: str, data: bytes) -> str | None:
         os.close(fd)
 
 
+def files_below(root: str | int, rel: str, first: bool = False, dirs: bool = False,
+                known=frozenset()) -> list[str] | None:
+    """Every path below the dir rel of root (a path, or a dir fd) that isn't a dir: files,
+    links, FIFOs, sockets; dirs too when dirs. One dir is open at a time, each reopened from
+    root by lanelib.open_dir, so no link on the way is followed and a wide tree takes no more
+    fds than a narrow one. first stops at the first one found. None when the walk can't finish:
+    rel isn't a dir (a link, a file), a dir can't be opened or listed, or the walk passes
+    EMPTY_WALK_CAP entries or EMPTY_WALK_DEPTH levels below rel (strict when unsure). Paths in
+    known (tracked ones) count toward neither limit."""
+    out, seen, stack = [], 0, [rel]
+    while stack:
+        d = stack.pop()
+        try:
+            fd = lanelib.open_dir(root, d)
+        except OSError:
+            return None
+        try:
+            with os.scandir(fd) as it:
+                for e in it:
+                    path = f"{d}/{e.name}"
+                    if path not in known:
+                        seen += 1
+                        if (seen > EMPTY_WALK_CAP
+                                or d.count("/") - rel.count("/") >= EMPTY_WALK_DEPTH):
+                            return None
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(path)
+                        if dirs:
+                            out.append(path)
+                    else:
+                        out.append(path)
+                        if first:
+                            return out
+        except OSError:  # unreadable, or swapped for a link or a file mid-walk
+            return None
+        finally:
+            os.close(fd)
+    return out
+
+
+def holds_nothing(parent: int, name: str) -> bool:
+    """name, in the dir open at parent, is a dir with nothing in it at any depth but more such
+    dirs: git status never shows one, and it changes nothing an install links (an empty skill
+    dir loads nothing). A link, a file, a FIFO or a socket anywhere below means it holds
+    something, as does a walk files_below can't finish (strict when unsure)."""
+    return files_below(parent, name, first=True) == []
+
+
+def linked_by_setup():
+    """A test of rel, a path in a checkout: setup.sh would link a dir there (install-state.py's
+    DIR_LINKS), so even an empty dir or a __pycache__ there is installed, after setup.sh moves
+    aside what sat at the link's place. When install-state.py won't load, every path counts but
+    __pycache__ dirs, which sit in every dir that holds Python (strict when unsure)."""
+    try:
+        state = install_state()
+        return lambda rel: state.managed(rel, state.DIR_LINKS)
+    except Exception:
+        return lambda rel: rel.rsplit("/", 1)[-1] != "__pycache__"
+
+
+def install_mode(repo: Repo) -> tuple[bool, str]:
+    """(strict, why): whether the repo installs from its checkout, so that sync-main refuses an
+    untracked file in a dir holding tracked files (Hayden's pick C, 2026-12-01). Decided by what
+    is installed, never by the repo's name: a dotclaude checkout (install-state.py and setup.sh
+    at the main checkout's root), or a link in setup.sh's managed dirs (or a ~/.tmux.conf block
+    line) pointing into the main checkout, any worktree git lists for it, any lane, or the lanes
+    root. Strict when that can't be told: a
+    managed dir that exists but can't be listed, a lane record `lanes` left out (its lane's links
+    would go unseen), or install-state.py failing to load or read."""
+    try:
+        state = install_state()
+        if state.dotclaude(repo.main):
+            return True, f"{repo.main} is a dotclaude checkout, which setup.sh installs from"
+        if bad := state.unreadable_dirs():
+            return True, ("can't tell whether anything is installed from it: "
+                          + "; ".join(map(shown, bad)))
+        lanes = repo.lanes(shared=True)
+        if repo.rejected:  # a left-out record's lane may hold the install, unseen
+            return True, ("can't tell whether anything is installed from it: lane records left "
+                          "out: " + ", ".join(shown(i) for i, _ in repo.rejected))
+        # Every worktree git lists and the lanes root too: `lanes` skips a record it can't
+        # read (a lane.json at mode 000) without a word.
+        roots = [repo.main, *(x["path"] for x in lanes), *state.registered(repo.common_dir),
+                 state.lanes_root(repo.common_dir, state.places())]
+        for root in dict.fromkeys(r for r in roots if r):
+            if into := state.links_into(root):
+                return True, f"installed from: {shown(into[0])}"
+    except Exception as e:
+        return True, ("can't tell whether anything is installed from it "
+                      f"({type(e).__name__}: {e})")
+    return False, "nothing installed points into it"
+
+
+def unignored(repo: Repo, top: str, paths: list[str]) -> list[str]:
+    """paths (relative to top, untracked) that git status would show: a file no ignore rule
+    covers, or a dir holding one at any depth, asked first as a dir, so an ignored one is never
+    walked (files_below; an unignored dir it can't walk shows). The
+    rules come from the repo's .gitignore files, the shared info/exclude, a core.excludesFile in
+    the shared config, or else git's default global file (~/.config/git/ignore, or
+    $XDG_CONFIG_HOME's); a core.excludesFile in the global config isn't read (checkout_env has
+    none). A lane can write the shared dir, so it can hide a name from this. Only a warning
+    reads it, in a repo that doesn't install from its checkout, and in_the_way never does."""
+    def ask(names):
+        if not names:
+            return set()
+        p = sgit(["check-ignore", "-z", "--stdin"], top, checkout_env(repo), "the ignore check",
+                 ok=(0, 1), input="\0".join(names) + "\0")
+        return set(filter(None, p.stdout.split("\0")))
+    dirs = [x for x in paths if os.path.isdir(os.path.join(top, x))
+            and not os.path.islink(os.path.join(top, x))]
+    ignored = ask([d + "/" for d in dirs])  # an ignored dir is never walked (a node_modules)
+    below = {x: [x] for x in paths if x not in dirs}
+    below.update({d: files_below(top, d) for d in dirs if d + "/" not in ignored})
+    ignored |= ask(sorted({f for found in below.values() if found for f in found}))
+    return [x for x in paths if x in below
+            and (below[x] is None or any(f not in ignored for f in below[x]))]
+
+
+def tree_dirs(entries) -> set[str]:
+    """Every dir that holds a path of entries, at any depth (not the root)."""
+    return {"/".join(p.split("/")[:i]) for p in entries for i in range(1, p.count("/") + 1)}
+
+
+def untracked_below(top: str, rel: str, have, dirs: bool = False) -> list[str]:
+    """The paths below the dir rel of the checkout at top that have doesn't hold, but for dirs
+    (a dir alone is no loss): what read-tree deletes when the merge puts a file at rel. dirs
+    counts the untracked dirs too: what keeps rel on disk once read-tree removes its tracked
+    files. rel itself when files_below can't finish."""
+    known = set(have) | tree_dirs(have)
+    found = files_below(top, rel, dirs=dirs, known=known)
+    return [rel] if found is None else [x for x in found if x not in known]
+
+
+def left_behind(top: str, have: dict, after_dirs: set[str], linked) -> list[str]:
+    """What keeps a dir setup.sh links (linked) on disk after the merge stops tracking it: the
+    untracked files and dirs below it, since read-tree removes only the tracked ones and its
+    rmdir then fails. A dir the merge keeps under another case of its name, which is the same
+    dir on a case-insensitive filesystem (same_dir), isn't stopped."""
+    gone = [d for d in tree_dirs(have) - after_dirs if linked(d) and not any(
+        a.casefold() == d.casefold() and same_dir(top, a, d) for a in after_dirs)]
+    return sorted({x for d in gone for x in untracked_below(top, d, have, dirs=True)})
+
+
+def same_dir(top: str, a: str, b: str) -> bool:
+    """a and b, paths in the checkout at top, are one dir on disk (a case-insensitive
+    filesystem's two spellings)."""
+    try:
+        return os.path.samefile(os.path.join(top, a), os.path.join(top, b))
+    except OSError:
+        return False
+
+
+def added_paths(store: str, pinned: str, merge: str) -> list[str]:
+    """The paths merge holds that pinned doesn't (diff-tree does no rename detection, so a
+    rename is a delete and an add)."""
+    return [x for x in sgit(["diff-tree", "-r", "-z", "--name-only", "--diff-filter=A", pinned,
+                             merge], store, sync_env(store), "listing what the merge adds")
+            .stdout.split("\0") if x]
+
+
+def disk_name(top: str, parent: str, name: str) -> str:
+    """The name the dir parent of the checkout at top lists for name: name itself, or on a
+    case-insensitive filesystem (macOS, by default) the one entry that differs from it in case
+    only, which is what an lstat of name found. name when the listing fails or is ambiguous."""
+    try:
+        names = os.listdir(os.path.join(top, parent) if parent else top)
+    except OSError:
+        return name
+    if name in names:
+        return name
+    folded = [n for n in names if n.casefold() == name.casefold()]
+    return folded[0] if len(folded) == 1 else name
+
+
+def in_the_way(top: str, have: dict, added: list[str]) -> list[str]:
+    """Untracked paths in the checkout at top (have, pinned's entries, doesn't hold them) that
+    the move to the merge would write over or delete, for added, the paths the merge adds: a
+    file or link where one is added, a non-dir where the merge needs a dir, and anything but
+    dirs below a dir where a file is added (a tracked dir the merge turns into a file, or an
+    untracked one). read-tree refuses an unignored one but writes over or deletes an ignored one
+    (git 2.35+), at the root too, so sync-main asks first. A tracked file the merge turns into
+    a dir is read-tree's to replace, and an empty dir its to remove. On a case-insensitive
+    filesystem an lstat finds a tracked path that differs in case only: it counts as tracked
+    (disk_name), so a PR that renames by case alone isn't refused. lstat only: no link is
+    followed."""
+    hit = set()
+    for path in added:
+        parts, real = path.split("/"), ""
+        for i in range(1, len(parts) + 1):
+            rel, last = "/".join(parts[:i]), i == len(parts)
+            if rel in have or real and f"{real}/{parts[i - 1]}" in have:
+                break  # a tracked file the merge turns into a dir: nothing untracked below it
+            try:
+                st = os.lstat(os.path.join(top, rel))
+            except (FileNotFoundError, NotADirectoryError):
+                break  # nothing there, nor below it
+            except OSError:
+                hit.add(rel)  # can't tell: in the way
+                break
+            real = f"{real}/{disk_name(top, real, parts[i - 1])}".lstrip("/")
+            if real != rel and real in have:
+                break  # the tracked file of another case, read-tree's to replace
+            if stat.S_ISDIR(st.st_mode):
+                if last:  # the merge puts a file where a dir is: what's below it goes
+                    hit.update(untracked_below(top, real, have))
+                continue
+            hit.add(rel)  # a file, link, FIFO or socket where the merge adds a path or a dir
+            break
+    return sorted(hit)
+
+
+def in_the_way_refusal(repo: Repo, have: dict, added: list[str], label: str) -> None:
+    if hit := in_the_way(repo.toplevel, have, added):
+        raise LaneError(f"untracked files in {repo.toplevel} sit where {label} writes or removes "
+                        f"tracked ones (git would write over or delete an ignored one without a "
+                        f"word):{named_paths(hit)}\nNothing was written: move them aside, then "
+                        "rerun")
+
+
+def untracked_lines(untracked: list[str]) -> list[str]:
+    return [f"{x} (untracked)" for x in untracked]
+
+
+def untracked_warning(repo: Repo, untracked: list[str], why: str,
+                      before: list[str] = ()) -> None:
+    """One warning naming the untracked files that didn't stop sync-main, in a repo that
+    doesn't install from its checkout: those git status would show, and not already named
+    before (the check before the merge). Ignored ones pass silently (Hayden's pick,
+    2026-12-02)."""
+    note = ""
+    try:
+        shown_now = unignored(repo, repo.toplevel, untracked)
+    except LaneError as e:  # a warning never stops sync-main: name them all
+        shown_now, note = untracked, f" (ignored ones too: {e})"
+    if names := [x for x in shown_now if x not in before]:
+        warn(f"untracked files in dirs holding tracked files, left as they are ({why}, so they "
+             f"don't stop sync-main){note}:{named_paths(names)}")
+
+
+def untracked_in(top: str, scan: set[str], entries, dirs: set[str],
+                 linked=lambda rel: False, fresh: bool = False) -> list[str]:
+    """The names in each dir of scan (below top) that neither entries nor dirs holds: every one
+    when fresh (but the root's .git); otherwise not __pycache__ nor a dir holding nothing at any
+    depth (holds_nothing), unless linked(its path) says setup.sh would link it there. A dir that
+    won't open is skipped: its tracked files are compared on their own."""
+    out = []
+    for d in sorted(scan):
+        try:
+            fd = lanelib.open_dir(top, d)
+        except OSError:
+            continue
+        try:
+            for n in sorted(os.listdir(fd)):
+                rel = f"{d}/{n}" if d else n
+                if rel in entries or rel in dirs or (fresh and rel == ".git"):
+                    continue
+                if fresh or linked(rel) or (n != "__pycache__" and not holds_nothing(fd, n)):
+                    out.append(rel)
+        finally:
+            os.close(fd)
+    return out
+
+
 def compare(repo: Repo, store: str, treeish: str, top: str | None = None,
-            fresh: bool = False) -> list[str]:
+            fresh: bool = False, linked=lambda rel: False) -> tuple[list[str], list[str]]:
     """Where the checkout at top (the main checkout by default: its index's entries, its
     tracked files on disk, and anything untracked in a dir below the root that holds tracked
-    files, but for __pycache__) differs from treeish in the store, one 'path (how)' each. fresh,
-    for a worktree git has only just checked out, counts anything untracked, at the root and
-    __pycache__ too, but for the root's .git file."""
+    files, but for __pycache__) differs from treeish in the store, as (problems, untracked):
+    'path (how)' each, and the untracked names apart, which sync-main refuses only in a repo
+    that installs from its checkout (install_mode). An untracked dir that holds nothing at any
+    depth (holds_nothing) is left out, unless linked(its path) says an installer would link
+    it (linked_by_setup). fresh, for a worktree git has only just checked out,
+    counts anything untracked, at the root, __pycache__ and empty dirs too, but for the root's
+    .git file."""
     top = top or repo.toplevel
     entries = tree_entries(store, treeish)
     p = sgit(["ls-files", "-s", "-z"], top, checkout_env(repo), "reading the index")
@@ -8155,32 +8436,19 @@ def compare(repo: Repo, store: str, treeish: str, top: str | None = None,
             problems.append(f"{path} (a submodule, which can't be checked)")
         elif how := disk_differs(top, path, mode, blobs[sha]):
             problems.append(f"{path} ({how})")
-    for d in sorted(dirs | ({""} if fresh else set())):
-        try:
-            fd = lanelib.open_dir(top, d)
-        except OSError:
-            continue  # its files are named above
-        try:
-            names = os.listdir(fd)
-        finally:
-            os.close(fd)
-        for n in sorted(names):
-            rel = f"{d}/{n}" if d else n
-            if rel in entries or rel in dirs or (fresh and rel == ".git"):
-                continue
-            if fresh or n != "__pycache__":
-                problems.append(f"{rel} (untracked)")
     if fresh:
-        return problems
+        return problems + untracked_lines(untracked_in(top, dirs | {""}, entries, dirs,
+                                                       fresh=True)), []
+    untracked = untracked_in(top, dirs, entries, dirs, linked)
     # The root's other untracked files are local (.claude/, .lane/), but read-tree takes the
     # work tree's root .gitattributes when the index has none, and would convert what it writes.
     # (.gitmodules matters only to a submodule recursion, which sync-main never asks for, and a
-    # tracked submodule refuses above.)
+    # tracked submodule refuses above.) In every repo, installs or not.
     if ".gitattributes" not in entries and os.path.lexists(
             os.path.join(top, ".gitattributes")):
         problems.append(".gitattributes (untracked, at the root: read-tree would take its "
                         "conversions)")
-    return problems
+    return problems, untracked
 
 
 def publish(repo: Repo, store: str, remote: str, base: str, branch: str, proven: str) -> None:
@@ -8200,7 +8468,8 @@ def publish(repo: Repo, store: str, remote: str, base: str, branch: str, proven:
              f"pointing {ref} at {proven[:12]}")
 
 
-def sync_checkout(repo: Repo, store: str, pinned: str, merge: str) -> None:
+def sync_checkout(repo: Repo, store: str, pinned: str, merge: str, have: dict,
+                  added: list[str], label: str) -> None:
     """Move the checkout's index and files from pinned to merge, the store standing in for the
     common dir: every object, the config and info/attributes come from it, so what the shared
     repo holds (its info/attributes would convert what is written, and no config turns that
@@ -8221,8 +8490,27 @@ def sync_checkout(repo: Repo, store: str, pinned: str, merge: str) -> None:
         raise LaneError(f"the checkout {repo.toplevel} changed meanwhile, no longer "
                         f"{pinned[:12]}'s:{named_paths(stale or ['?'])}\nNothing was written: "
                         "find out what wrote it, then rerun")
-    sgit(["read-tree", "-m", "-u", pinned, merge], repo.toplevel,
-         dict(env, GIT_ATTR_SOURCE=merge), f"checking out {merge[:12]}")
+    # Again, as close to read-tree as it gets: the first look came before the publish.
+    in_the_way_refusal(repo, have, added, label)
+    p = sgit(["read-tree", "-m", "-u", pinned, merge], repo.toplevel,
+             dict(env, GIT_ATTR_SOURCE=merge), f"checking out {merge[:12]}", ok=None)
+    if p.returncode:
+        # read-tree checks every path before it writes one: an untracked file put where the
+        # merge adds one since the look above stops it here. git lists those paths on lines
+        # of their own, indented with a tab, under its first error line.
+        lines = p.stderr.strip().splitlines() or ["unknown error"]
+        first = next((x for x in lines if x.startswith("error:")), lines[-1])
+        listed = [x.strip() for x in lines if x.startswith("\t")]
+        if READ_TREE_REFUSED.match(first):  # refused before it wrote
+            raise LaneError(shown(f"checking out {merge[:12]} failed ({first})")
+                            + named_paths(listed) + "\nNothing in the checkout was written and "
+                            "its branch didn't move: move those aside, then rerun")
+        line = lines[-1]
+        raise LaneError(shown(f"checking out {merge[:12]} failed ({line})") + f"\nSome of the "
+                        f"merge's files may be written: the checkout's branch and index are still "
+                        f"{pinned[:12]}'s. Don't commit what `git status` shows there: fix the "
+                        f"cause, put those files back to {pinned[:12]}'s, then rerun, before "
+                        "anything installs from it")
     try:
         install_index(repo, index)
     except OSError as e:  # a dir or another non-file at <common>/index, a full disk
@@ -8325,10 +8613,18 @@ def cmd_sync_main(args) -> None:
         # Before any verdict, the no-op's too: pinned comes from a branch ref any lane can move,
         # and the index status trusts is lane-writable, so only the store's bytes vouch for the
         # checkout.
-        if problems := compare(repo, store, pinned):
+        strict, why = install_mode(repo)
+        linked = linked_by_setup() if strict else (lambda rel: False)
+        problems, untracked = compare(repo, store, pinned, linked=linked)
+        before = untracked
+        if not strict:  # before any refusal, which would leave it unsaid
+            untracked_warning(repo, untracked, why)
+        if problems := problems + (untracked_lines(untracked) if strict else []):
             raise LaneError(f"the checkout {repo.toplevel} doesn't match {branch}'s commit "
                             f"{pinned[:12]}:{named_paths(problems)}\nNothing was written: commit "
-                            "or remove those, then rerun")
+                            "or remove those, then rerun" + (f"\nUntracked files refuse here: "
+                                                             f"{why}" if strict and untracked
+                                                             else ""))
         def ancestor(a: str, b: str) -> bool:
             return sgit(["merge-base", "--is-ancestor", a, b], store, env, "the ancestry check",
                         ok=None).returncode == 0
@@ -8346,6 +8642,25 @@ def cmd_sync_main(args) -> None:
             say(f"{branch} already holds {label}: already up to date, nothing written")
             return
         merge = predict(repo, store, branch, pinned, proven, label)
+        have = tree_entries(store, pinned)
+        added = added_paths(store, pinned, merge)
+        in_the_way_refusal(repo, have, added, label)
+        if strict:  # a dir the merge first puts tracked files in is compared after it: now too
+            after = tree_entries(store, merge)
+            after_dirs = tree_dirs(after)
+            # A linked dir the merge stops tracking (a skill it removes) stays while anything
+            # untracked is left in it (a scripts/__pycache__), and setup.sh would link it still.
+            if left := left_behind(repo.toplevel, have, after_dirs, linked):
+                raise LaneError(f"{label} removes every tracked file of dirs that setup.sh "
+                                f"links, but untracked files would keep them, and setup.sh would "
+                                f"still link them:{named_paths(left)}\nNothing was written: "
+                                f"remove those, then rerun\nUntracked files refuse here: {why}")
+            if new := untracked_in(repo.toplevel, after_dirs - tree_dirs(have), after,
+                                   after_dirs, linked):
+                raise LaneError(f"untracked files in {repo.toplevel} sit in dirs {label} adds "
+                                f"tracked files to:{named_paths(untracked_lines(new))}\nNothing "
+                                f"was written: commit or remove those, then rerun\nUntracked "
+                                f"files refuse here: {why}")
         held.recheck("Nothing was written.")
         publish(repo, store, remote, base, branch, proven)
         now = sgit(["rev-parse", "--verify", f"refs/heads/{branch}"], repo.common_dir,
@@ -8356,9 +8671,13 @@ def cmd_sync_main(args) -> None:
         # The checkout reads the store as its common dir: its config (a filter's smudge) and
         # info/attributes would drive read-tree, so the store must be as this run made it.
         held.intact(config)
-        sync_checkout(repo, store, pinned, merge)
+        sync_checkout(repo, store, pinned, merge, have, added, label)
         move_branch(repo, store, branch, pinned, merge)
-        problems = compare(repo, store, merge)
+        problems, untracked = compare(repo, store, merge, linked=linked)
+        if strict:
+            problems += untracked_lines(untracked)
+        else:
+            untracked_warning(repo, untracked, why, before)
         damage = fsck_damage(repo)
         diff = sgit(["diff", f"{merge}^1", f"{merge}^2", "--", "STATUS.md"], store, env,
                     "the STATUS.md diff").stdout
