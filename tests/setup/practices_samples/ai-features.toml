@@ -599,7 +599,7 @@ async function run(user: User, input: { orderId: string }) {
 kind = "rule"
 id = "SEC-53"
 fires = false
-path = "lib/mailer.ts"
+path = "lib/notify/welcome.ts"
 content = '''
 export async function welcome(user: User) {
   await sendWelcomeEmail(user.email, { name: user.name });
@@ -624,7 +624,7 @@ export async function emailCustomer(orderId: string) {
 kind = "rule"
 id = "SEC-53"
 fires = false
-path = "lib/llm-call.ts"
+path = "lib/model-call.ts"
 content = '''
 const tools = [{ name: "find_order", description: "Look up an order.", input_schema: orderArgs }];
 const reply = await anthropic.messages.create({ model, max_tokens: 1024, tools, messages });
