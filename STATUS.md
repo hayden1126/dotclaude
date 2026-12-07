@@ -306,6 +306,15 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
+  - **A dotclaude lane's install hold reaches every repo's sessions** (another repo's lead,
+    2026-12-07 ~23:25Z): while a lane holds the install (from its `lane lock install -- ./setup.sh`
+    before ready until the lead's reinstall from main after the merge), `~/.local/bin/lane` and the
+    hooks resolve into that lane's worktree for every session on the machine, and the excluded
+    guard refuses a bare `lane` call that resolves into a lane-writable tree, so other repos' leads
+    and lanes lose `lane addr` and the rest for that window. By design so far (install and smoke
+    from the branch before ready), but the cross-repo cost wasn't written down. Options, not picked:
+    keep the window short (install just before ready, reinstall at once after the merge), or have
+    the excluded guard accept a lane worktree that holds the install.
   - **A hung lock holder keeps the machine locks** (2026-12-07, two repos' leads): another repo's
     lane gate held machine `suite` and `quiet` from 20:06 to ~21:45Z at load 0.7, its browser step
     hung on a dead page; three of another repo's suite waits and one dotclaude trial (`--wait
