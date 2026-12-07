@@ -1097,11 +1097,19 @@ class Drift(unittest.TestCase):
         ro = [p for p in mountinfo_ro_mounts() if any(p.startswith(r + "/") for r in roots)]
         if not ro:
             self.skipTest("not inside a sandbox: no read-only mount at the project root")
+        # A settings denyWrite or Edit deny entry mounts read-only too, and the guard reads
+        # those from settings, not from the name list: a lane whose install is live (or the
+        # main checkout) has its hooks/, tests/ and setup.sh there.
+        eg = G.load("excluded_guard")
+        settings, _ = eg.load_settings(os.environ, every_scope=True)
+        by_settings = G.Protected(os.environ, os.getcwd(), settings, eg).roots
         for point in ro:
             root = next(r for r in roots if point.startswith(r + "/"))
             rel = os.path.relpath(point, root)
             if rel.startswith(".claude/worktrees/"):
                 continue  # a writer's worktree: its own root, judged through REPO or the cwd
+            if any(eg.under(point, r) for r in by_settings):
+                continue
             with self.subTest(mount=rel):
                 self.assertTrue(rel.split("/")[0] == ".git" or any(
                     rel == n or rel.startswith(n + "/") for n in denied), rel)
