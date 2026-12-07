@@ -1051,6 +1051,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07: the Mac's dotclaude is current at b226f4e** (#211, #206, #204 on top of #208;
+    mac-tests ran pull, `./setup.sh`, `./setup-tmux.sh`, rc 0, Hayden approving there). Hayden
+    deleted the interim `--attach` deny first; settings.json has no `attach`, and its diff is
+    #211's and #206's only. No keychain popup in mac-tests' run (Hayden). Mac items closed.
+    mac-tests PR 2 expects a conflict in tests/lanes/test_sync_main.py at its turn.
   - **2026-12-06 evening:** two-machine PR 2 (push guards, 4a83c36, unpushed) pre-ready trial
     accepted: lanes 1249, setup 2944, delegation 882 OK; trial exit 1 only for a textual conflict
     with next-adopt in `skills/lanes/scripts/lane` (both add a `lane init` flag at the same two
