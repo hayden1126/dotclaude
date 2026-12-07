@@ -306,6 +306,19 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
+  - **A hung lock holder keeps the machine locks** (2026-12-07, two repos' leads): another repo's
+    lane gate held machine `suite` and `quiet` from 20:06 to ~21:45Z at load 0.7, its browser step
+    hung on a dead page; three of another repo's suite waits and one dotclaude trial (`--wait
+    3600`) timed out behind it, and only that repo's lead could end it. `lane lock` has no idle or
+    stall detection. Options to weigh, not picked: a per-lock max hold with a loud notice to the
+    holder's lead, a CPU/log-progress stall notice on `lane ls`, or a hold timeout the holder sets
+    up front. Not picked by Hayden.
+    Second data point (another repo's lead, same evening): two back-to-back dotclaude trials of
+    handoff-gate held `suite` 21:44Z to past 23:02Z; tests/lanes ran ~18 min at ~1.8% CPU, and three
+    of that repo's suite waits timed out. Low CPU is by design (tests/lanes is mostly real-time
+    waits that flake under load, so it needs the machine quiet, not busy), but whether it could
+    hold less (split its timing-sensitive tests from the rest, or cap back-to-back trials when
+    another repo waits) is part of the same pick.
   - **Nested bwrap no longer starts inside the Bash sandbox** (lane practices, 2026-12-07, the lead
     confirmed): inside the sandbox `/proc/sys/user/max_user_namespaces` reads 0 and `unshare -U`
     fails, outside it reads 96093. So every sandboxed tests/practices run skips its 129
@@ -1063,6 +1076,24 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07: `crossSessionInbound: "accept"` pulled forward from two-machine PR 3b** (Hayden's
+    pick, trade-off named in the dialog): in the PC's `~/.claude/settings.machine.json` (lead edit
+    at Hayden's ask), setup rerun, live in settings.json; the Mac too (its settings.json:1077, from
+    its machine file, confirmed by mac-tests).
+    PR 3b moves it into the repo; drop the machine-file lines then.
+  - **2026-12-07: stop-check closed.** Live week (2026-11-29 to 12-07): 1 block in 3,798 lane stops
+    (0.03%), 0 false; log, transcripts and a replay of main 802871e agree; Hayden accepted the rate.
+    One miss left unfixed by Hayden: a wait line naming the lane itself. The 12-06 19:05 reset cut
+    one lane mid-turn, so that stop never reached the hook.
+  - **2026-12-07: stop-check reopened (main:15)** on Hayden's word, for its live-data replay (a week
+    of `stop-check.log` since 2026-11-29 against the 4.3% / 9-of-60 baseline). Hayden reapplied
+    the compaction sysctl by hand (20); it still resets at boot.
+  - **2026-12-07: #209 (mocks sidebar, `SETS` field) merged as 802871e**, chain done: DA15
+    clean, `lane sync-main 209` (cadd5ae), reinstalled from main (hold released), `./setup-tmux.sh`
+    rc 0, CLAUDE.md link checked, lane closed. Another repo's lead told the field shipped (its mock
+    lane can drop its preload). handoff-gate unparked (main:14) for #212: merge main now. Order:
+    handoff-gate #212, git-protected #210, demo-av, two-machine #213, thermal-log #214; mac-tests
+    PR 2 after the PC lanes.
   - **2026-12-07: #207 (next-adopt: `lane next adopt` switches outside the sandbox) merged as
     dce0e5a**, chain done: DA15 clean, `lane sync-main 207` (1bc535a), reinstalled from main (hold
     released; no settings change in #207), `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane

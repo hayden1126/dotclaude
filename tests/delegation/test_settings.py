@@ -714,6 +714,40 @@ class Baseline(unittest.TestCase):
                                        capture_output=True, text=True, env=env, timeout=10)
                     self.assertEqual(p.returncode, rc, p.stderr)
 
+    def test_the_handoff_gate_runs_on_gh_calls_and_fails_closed(self):
+        # The gate refuses ready, merge and non-draft create while the handoff is stale. Its
+        # prefilter passes any command naming the word gh (an alias such as `gh ship 5` names no
+        # pr), in either JSON separator shape and after a JSON escape; a missing shim blocks
+        # every call the prefilter passes.
+        (entry,) = [e for e in S["hooks"]["PreToolUse"]
+                    if any("handoff-gate" in h["command"] for h in e["hooks"])]
+        self.assertEqual(entry["matcher"], "Bash")
+        (h,) = entry["hooks"]
+        self.assertIn('"$t" 14 bash "$HOME/.claude/hooks/handoff-gate.sh"', h["command"])
+        self.assertIn("t=$(command -v timeout || command -v gtimeout) && ", h["command"])
+        self.assertIn("exit 2", h["command"])
+        self.assertEqual(h["timeout"], 15)
+        self.assertTrue(os.access(os.path.join(REPO, "hooks", "handoff-gate.sh"), os.X_OK))
+        home = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"hg-home-{os.getpid()}")
+        os.makedirs(home, exist_ok=True)
+        self.addCleanup(shutil.rmtree, home, True)
+        env = dict(os.environ, HOME=home)
+        cases = (("gh pr ready 5", 2), ("gh pr merge 5", 2), ("gh ship 5", 2),
+                 ("cd x && gh pr create", 2), ("echo hi\ngh pr ready", 2), ("(gh pr ready)", 2),
+                 ("/usr/bin/gh pr ready", 2), ("\\gh pr ready", 2), ('"gh" pr ready', 2),
+                 ("gh", 2), ("g''h pr ready", 2), ('g""h pr ready', 2), ("g\\h pr ready", 2),
+                 ("g\\\nh pr ready", 2), ("x; g\\\nh pr ready", 2),
+                 ("ls -la", 0), ("log high", 0), ("git push origin feat/x", 0), ("gh-pr ready", 0),
+                 ("echo high right", 0), ("cat a.gh", 0), ("ghost ready", 0))
+        for command, rc in cases:
+            for sep in ((",", ":"), (", ", ": ")):
+                payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}},
+                                     separators=sep)
+                with self.subTest(command=command, sep=sep):
+                    p = subprocess.run(["sh", "-c", h["command"]], input=payload,
+                                       capture_output=True, text=True, env=env, timeout=10)
+                    self.assertEqual(p.returncode, rc, p.stderr)
+
     def test_the_timed_hooks_find_timeout_or_gtimeout(self):
         # macOS has no GNU timeout; Homebrew's coreutils installs it as gtimeout. Each timed hook
         # looks up timeout first (Linux runs as before), then gtimeout, and with neither it
