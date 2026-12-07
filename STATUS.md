@@ -1072,7 +1072,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - **Next (lead, main checkout):**
   - **2026-12-07: `crossSessionInbound: "accept"` pulled forward from two-machine PR 3b** (Hayden's
     pick, trade-off named in the dialog): in the PC's `~/.claude/settings.machine.json` (lead edit
-    at Hayden's ask), setup rerun, live in settings.json. The Mac's machine file still needs it.
+    at Hayden's ask), setup rerun, live in settings.json; the Mac too (its settings.json:1077, from
+    its machine file, confirmed by mac-tests).
     PR 3b moves it into the repo; drop the machine-file lines then.
   - **2026-12-07: stop-check closed.** Live week (2026-11-29 to 12-07): 1 block in 3,798 lane stops
     (0.03%), 0 false; log, transcripts and a replay of main 802871e agree; Hayden accepted the rate.
