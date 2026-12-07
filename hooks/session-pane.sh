@@ -132,7 +132,8 @@ glyph_cmd() { [ ${#glyph_cmds[@]} -eq 0 ] || glyph_cmds+=(';'); glyph_cmds+=("$@
 # Args: pane, token. Adding first removes, so a token is never in the set twice.
 glyph_add() { glyph_cmd set-option -wF -t "$1" @claude_wait_by "#{s/!$2!//:@claude_wait_by}!$2!"; }
 glyph_drop() { glyph_cmd set-option -wF -t "$1" @claude_wait_by "#{s/!$2!//:@claude_wait_by}"; }
-# Args: pane, the state to show when the set is empty (busy, idle).
+# Args: pane, the state to show when the set is empty (busy, idle, or a format choosing among
+# them and unknown).
 glyph_state() { glyph_cmd set-option -wF -t "$1" @claude_state "#{?#{@claude_wait_by},wait,$2}"; }
 glyph_flush() {
   [ ${#glyph_cmds[@]} -eq 0 ] || tmux "${glyph_cmds[@]}" 2>/dev/null

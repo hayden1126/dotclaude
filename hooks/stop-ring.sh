@@ -26,7 +26,8 @@
 # Then a detached child asks hooks/wants_input.py whether the reply wants the person. yes paints
 # wait; an error (any reason, a crash or the 12 s timeout too) paints unknown, a state of its
 # own, since a broken check painted as an ask made the ask mean nothing (the Mac's no-token
-# errors, 2026-12-07); an open dialog's token still shows wait over it. Each paints only while
+# errors, 2026-12-07); an open dialog's token still shows wait over it, and a Stop busy with
+# counted work stays busy. Each paints only while
 # the window still holds this Stop's token: any later main event clears it. A queued prompt
 # that started a new turn (a dequeue, as above) fires no UserPromptSubmit (its hook ran when it
 # was queued, before this Stop), so on a dequeue the child paints busy instead: at the end of
@@ -139,10 +140,12 @@ classify_then_paint() {
         "#{?$mine,#{s/!main!//:@claude_wait_by}!main!,#{@claude_wait_by}}"
       glyph_cmd set-option -wF -t "$3" @claude_state "#{?$mine,wait,#{@claude_state}}"
     else
-      # Not judged: unknown, no wait token, so the main session's next event ends it as it
-      # ends idle. An open dialog's token still shows wait.
+      # Not judged: unknown over the Stop's idle, with no wait token, so the main session's next
+      # event ends it as it ends idle. An open dialog's token still shows wait, and a Stop that
+      # counted work stays busy: that is known, and unknown would hide the ◐ for the whole run.
+      local unjudged="#{?#{==:#{@claude_state},busy},busy,unknown}"
       glyph_cmd set-option -wF -t "$3" @claude_state \
-        "#{?$mine,#{?#{@claude_wait_by},wait,unknown},#{@claude_state}}"
+        "#{?$mine,#{?#{@claude_wait_by},wait,$unjudged},#{@claude_state}}"
     fi
     glyph_flush
     # 1 when this Stop's token still held right after the paint, so the paint landed.

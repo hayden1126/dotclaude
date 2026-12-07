@@ -544,6 +544,17 @@ class Hooks(unittest.TestCase):
         self.tool("a1")
         self.assertEqual(self.glyph(), ("busy", ""))
 
+    def test_an_unjudged_reply_keeps_a_stop_that_counted_work_busy(self):
+        # Busy is known: a subagent or shell the turn started still runs. Unknown over it would
+        # hide the ◐ for the whole run, and claude-saved's Shelve confirms only on busy.
+        tasks = [{"id": "a1", "type": "subagent", "status": "running"}]
+        line = self.stop("error no-token 3", background_tasks=tasks)
+        self.assertEqual(self.glyph(), ("busy", ""))
+        self.assertIn("input=error reason=no-token ms=3 painted=1", line)
+        self.tool("a1")
+        self.event("SubagentStop", "busy", "a1")
+        self.assertEqual(self.glyph(), ("busy", ""))
+
     def test_a_subagents_event_leaves_an_unknown_tab_unknown(self):
         # As it leaves an idle tab idle: a teammate or dream working on after the Stop.
         self.stop("error timeout 8000",
@@ -1705,6 +1716,9 @@ class RealTmux(unittest.TestCase):
         self.hook("tmux-state.sh", "busy", hook_event_name="UserPromptSubmit")
         self.hook("tmux-state.sh", "busy", "a1", hook_event_name="SubagentStop")
         self.assertEqual(self.glyph(), ("busy", ""))
+        n = self.stop("error no-token 3", background_tasks=[{"id": "a2", "type": "subagent"}])
+        self.assertIn("painted=1", self.settled(n))
+        self.assertEqual(self.glyph(), ("busy", ""))  # counted work stays busy
 
     def test_the_tab_formats_draw_each_state_on_real_tmux(self):
         # claude.conf's two window-status formats, expanded by tmux itself: the ask's orange

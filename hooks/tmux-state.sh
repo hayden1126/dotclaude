@@ -22,9 +22,10 @@
 # SubagentStop remove its token: approve fires its PostToolUse, deny ends it. The main
 # session's events remove the main token and the Stop's turn token, so a classifier still
 # running for that Stop never paints over newer work. Anyone's event removes "note": an
-# unowned dialog's answer can't be told apart, so its green lasts until the next activity.
+# unowned dialog's answer can't be told apart, so its wait lasts until the next activity.
 # A subagent's event leaves an idle or unknown tab as it is (a teammate or dream working after a
-# Stop that counted none, the ring's rule); otherwise, with the set empty, it shows busy.
+# Stop that counted none, the ring's rule; unknown is painted only over such a Stop's idle);
+# otherwise, with the set empty, it shows busy.
 #
 # session-pane.sh finds the window: a tab's own pane, a background session's mapped pane, or none
 # (outside tmux, an unmapped background session, a `claude -p` run).
