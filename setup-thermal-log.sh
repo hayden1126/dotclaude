@@ -78,7 +78,8 @@ if [ "$MODE" = install ]; then
 fi
 
 say "verifying the Windows half"
-"$TL" verify-install --wait 60 || die "the Windows half failed the checks above; nothing installed in WSL"
+"$TL" verify-install --wait 60 \
+  || die "the Windows half failed the checks above; nothing installed in WSL. The sampler refuses to start on a data dir a user can change; to stop the task anyway, in an elevated PowerShell: Unregister-ScheduledTask -TaskPath '\\dotclaude\\' -TaskName 'thermal-log' -Confirm:\$false"
 
 # 2. WSL half ------------------------------------------------------------------
 UNIT_DIR="$HOME/.config/systemd/user"

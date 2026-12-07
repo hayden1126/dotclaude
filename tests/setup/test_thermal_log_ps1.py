@@ -59,6 +59,10 @@ def sampler_rules(text):
         out.append("runs from any path, not only the install dir")
     if re.search(r"\bGet-Date\b|\[datetime\]::Now\b|\.ToLocalTime\(", c):
         out.append("reads a local time; rows are UTC")
+    if not re.search(r"\nAssert-AdminOnly \$Data\n", c):
+        out.append("runs without checking that only administrators can change its data dir")
+    if ".'#text'" in c:
+        out.append("reads '#text', which StrictMode throws on for an empty element")
     if "[datetime]::UtcNow" not in c:
         out.append("no UTC clock")
     if re.search(r"Join-Path \$Data|GetFiles\(\$Data", c) is None:
@@ -89,6 +93,10 @@ def install_rules(text):
         out.append("the WSL subdir is not the one the user may write")
     if re.search(r"Ensure-Dir \$(Root|Data) \$UserSid", c):
         out.append("the user may write the code or data dir")
+    ensure = re.search(r"function Ensure-Dir[^{]*\{(.*?)\n\}", c, re.S)
+    if not ensure or "Set-Acl" in ensure.group(1) or not ensure.group(1).rstrip().endswith(
+            "Assert-Trusted $path $alsoMayWrite"):
+        out.append("Ensure-Dir re-ACLs a dir, or doesn't check it after creating it")
     return out
 
 
@@ -159,7 +167,9 @@ class CatchesRegressions(unittest.TestCase):
                          ("$fs.Flush($true)", "$fs.Flush()"),
                          ("if ($PSCommandPath -ne", "if ($false -and $PSCommandPath -ne"),
                          ("$now = [datetime]::UtcNow", "$now = Get-Date"),
-                         ("Join-Path $Data (", "Join-Path $env:TEMP (")):
+                         ("Join-Path $Data (", "Join-Path $env:TEMP ("),
+                         ("\nAssert-AdminOnly $Data\n", "\n"),
+                         ("$d.InnerText", "$d.'#text'")):
             self.broken(sampler_rules, "sampler.ps1", old, new)
 
     def test_install(self):
@@ -170,7 +180,9 @@ class CatchesRegressions(unittest.TestCase):
                           "Copy-Item (Join-Path $Stage 'sampler.ps1') $Root"),
                          ("SetAccessRuleProtection($true, $false)", "SetAccessRuleProtection($false, $true)"),
                          ("-UserId $SidSystem", "-UserId $UserSid"),
-                         ("Ensure-Dir $Data $null @()", "Ensure-Dir $Data $UserSid @()")):
+                         ("Ensure-Dir $Data $null @()", "Ensure-Dir $Data $UserSid @()"),
+                         ("    Assert-Trusted $path $alsoMayWrite\n}",
+                          "    Assert-Trusted $path $alsoMayWrite\n    Set-Acl -LiteralPath $path -AclObject (New-Acl $true $extraSid)\n}")):
             self.broken(install_rules, "install.ps1", old, new)
 
     def test_constants(self):

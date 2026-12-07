@@ -88,7 +88,10 @@ Administrators can write, and nothing is downloaded at run time. Each step keeps
 3. `install.ps1` reads each file once, checks it, and writes those bytes. It gives the code dir
    and the data dir an ACL of SYSTEM and Administrators full control and Users read, with
    inheritance off, and refuses an existing dir that someone else owns, that anyone else can
-   write, or that is a link. The data dir matters as much as the code dir: SYSTEM writing into a
+   write, or that is a link, checking again after it creates one (Users may create dirs in
+   `C:\ProgramData`, so one can appear between the check and the create). It never re-ACLs an
+   existing dir, which would spread its ACEs into whatever the dir holds. The sampler itself
+   refuses to start on a data dir that fails the same check. The data dir matters as much as the code dir: SYSTEM writing into a
    user-writable dir could be sent through a planted link. Only `wsl\` lets your user write.
 4. `thermal-log verify-install` checks from WSL: the installed bytes against the checkout and
    the pins, the ACLs by SID, the task's command line and account when a user may read it, and
@@ -103,10 +106,12 @@ In an elevated PowerShell:
 
 ```
 Unregister-ScheduledTask -TaskPath '\dotclaude\' -TaskName 'thermal-log' -Confirm:$false
-Remove-Item -Recurse 'C:\Program Files\dotclaude-thermal-log'
+cmd /c rmdir /s /q "C:\Program Files\dotclaude-thermal-log"
 ```
 
-Keep or delete `C:\ProgramData\dotclaude-thermal-log` (the rows). In WSL:
+Keep or delete `C:\ProgramData\dotclaude-thermal-log` (the rows) the same way, with `rmdir /s
+/q`: Windows PowerShell 5.1's `Remove-Item -Recurse` follows a junction, and your user can plant
+one in its `wsl\` folder. In WSL:
 `systemctl --user disable --now thermal-log-wsl.service` and remove
 `~/.config/systemd/user/thermal-log-wsl.service`.
 

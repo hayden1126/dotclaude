@@ -10,7 +10,8 @@
 #   C:\Program Files\dotclaude-thermal-log\sampler.ps1 and lib\*.dll, the only code the task runs.
 #     Owner Administrators; SYSTEM and Administrators full control, Users read and execute;
 #     inheritance off. An existing dir with any other owner, a writable ACE for anyone else, or
-#     a reparse point is refused, not repaired: something else made it.
+#     a reparse point is refused, not repaired: something else made it. A dir that passes keeps
+#     its ACL (an update never re-ACLs a dir, which would spread ACEs into what it holds).
 #   C:\ProgramData\dotclaude-thermal-log, the same ACL, so no user can plant a link SYSTEM would
 #     write through, with one subdir wsl\ the WSL user (-UserSid) may modify for the WSL half.
 #   Scheduled task \dotclaude\thermal-log: SYSTEM, at startup, no time limit, restarted each
@@ -98,12 +99,14 @@ function Assert-Trusted([string]$path, [string[]]$alsoMayWrite) {
 }
 
 function Ensure-Dir([string]$path, [string]$extraSid, [string[]]$alsoMayWrite) {
-    if (Test-Path -LiteralPath $path) {
-        Assert-Trusted $path $alsoMayWrite
-        Set-Acl -LiteralPath $path -AclObject (New-Acl $true $extraSid)
-    } else {
+    # An existing dir is checked, never re-ACL'd: Set-Acl spreads inheritable ACEs into what the
+    # dir holds, and the user-writable wsl\ may hold hard links or junctions to files elsewhere.
+    if (-not (Test-Path -LiteralPath $path)) {
         [void][IO.Directory]::CreateDirectory($path, (New-Acl $true $extraSid))
     }
+    # Checked after a create too: CreateDirectory hands back, unchanged, a dir someone else made
+    # between the Test-Path and the create (Users may create dirs in C:\ProgramData).
+    Assert-Trusted $path $alsoMayWrite
 }
 
 # ---- checks ----------------------------------------------------------------------------------

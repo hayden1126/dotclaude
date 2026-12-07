@@ -996,8 +996,9 @@ def cmd_locks(args) -> int:
     config that can't be read goes under errors (exit 1) and the rest still prints: the
     thermal log's sampler keeps logging what it can."""
     out = {"machine": {}, "repos": {}, "errors": {}}
+    mcaps, caps = {}, {}
     try:
-        order, _ = machine_locks(machine_config())
+        order, mcaps = machine_locks(machine_config())
         out["machine"] = {name: lock_json(machine_space(), name) for name in order}
     except LaneError as e:
         out["errors"]["machine"] = str(e)
@@ -1018,21 +1019,24 @@ def cmd_locks(args) -> int:
         key = os.path.realpath(repo.main)
         if key in out["repos"]:
             continue
-        try:
-            names = parse_locks(str(repo.config().get("locks", "")))
+        try:  # Repo.config raises the file's own errors, not LaneError
+            cfg = repo.config()
+            caps[key] = shared_locks(cfg)
+            names = parse_locks(str(cfg.get("locks", "")))
             out["repos"][key] = {name: lock_json(repo_space(repo), name) for name in names}
-        except LaneError as e:
-            out["errors"][key] = str(e)
+        except (LaneError, OSError, ValueError) as e:  # TOMLDecodeError is a ValueError
+            out["errors"][key] = f"{type(e).__name__}: {e}" if not isinstance(e, LaneError) else str(e)
     if args.json:
         say(json.dumps(out, indent=2))
     else:
         for name in out["machine"]:
-            for line in lock_lines(machine_space(), name, label="machine"):
+            for line in lock_lines(machine_space(), name, mcaps.get(name, 0), "machine"):
                 say(line)
         for repo in repos:
-            for name in out["repos"].get(os.path.realpath(repo.main), {}):
+            key = os.path.realpath(repo.main)
+            for name in out["repos"].get(key, {}):
                 label = "locks" if not args.repo else f"locks {repo.main}"
-                for line in lock_lines(repo_space(repo), name, label=label):
+                for line in lock_lines(repo_space(repo), name, caps[key].get(name, 0), label):
                     say(line)
         for what, err in out["errors"].items():
             warn(f"{what or '(empty)'}: {err}")

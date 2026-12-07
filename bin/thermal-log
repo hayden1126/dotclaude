@@ -561,7 +561,10 @@ def elevated_command(stage: str, h_install: str, h_sampler: str, h_pins: str, si
     those bytes with the other hashes, and keep the window open on the outcome."""
     if "'" in stage:
         raise Refusal(f"stage path {stage!r} holds a quote")
-    return ("$ErrorActionPreference = 'Stop'; $s = '" + stage + "'; try { "
+    # PSModulePath: the elevated shell would still autoload modules from the user's Documents
+    # first, where one exporting Set-Acl or Register-ScheduledTask would run unchecked.
+    return ("$env:PSModulePath = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules'; "
+            "$ErrorActionPreference = 'Stop'; $s = '" + stage + "'; try { "
             "$b = [IO.File]::ReadAllBytes(\"$s\\install.ps1\"); "
             "$h = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($b) | "
             "ForEach-Object { $_.ToString('x2') }); "
@@ -688,11 +691,15 @@ def code_problems() -> list[str]:
 
 
 def task_problems() -> list[str]:
-    """The task's action and principal, when a user may read it (a SYSTEM task in a folder of
-    its own often refuses: then the fresh row is the proof it runs)."""
+    """The task's action and principal, when a user may read it. A query that fails (access
+    denied, or a task that isn't there; its text is in Windows' display language) is no
+    problem here: only SYSTEM or an administrator can write the data dir, so the fresh row
+    verify-install also requires is the proof the task runs."""
     p = run_win([SYS32 + "/schtasks.exe", "/query", "/tn", TASK, "/xml"])
     if p.returncode != 0:
-        return [] if "denied" in (p.stdout + p.stderr).lower() else [f"task {TASK}: not found"]
+        print(f"thermal-log: can't read task {TASK} as a user; the fresh row stands in",
+              file=sys.stderr)
+        return []
     try:  # the declaration names UTF-16, which the decoded text no longer is
         root = ET.fromstring(re.sub(r"^\ufeff?<\?xml[^>]*\?>", "", p.stdout.strip()))
     except ET.ParseError as e:

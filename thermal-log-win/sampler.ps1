@@ -235,11 +235,33 @@ function Last-41 {
     if ($null -eq $e) { return $null }
     $out = [ordered]@{ time = Stamp $e.TimeCreated }
     $xml = [xml]$e.ToXml()
-    foreach ($d in $xml.Event.EventData.Data) { $out[$d.Name] = $d.'#text' }
+    # InnerText: under StrictMode, '#text' throws on an empty <Data/> and loses the whole 41.
+    foreach ($d in $xml.Event.EventData.Data) { $out[$d.Name] = $d.InnerText }
     $out
 }
 
+function Assert-AdminOnly([string]$path) {
+    # SYSTEM writes and deletes here, so only an administrator may own or change the dir: a user
+    # who could would redirect those writes through a link. install.ps1 makes it so; this
+    # refuses to run if anything (a race at install, a later change) left it otherwise.
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$path is a link or junction" }
+    $sidType = [Security.Principal.SecurityIdentifier]
+    $trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $mask = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 `
+        -bor 0x10000000 -bor 0x40000000
+    $acl = Get-Acl -LiteralPath $path
+    if ($acl.GetOwner($sidType).Value -notin $trusted) { throw "$path is not owned by an administrator" }
+    foreach ($ace in $acl.GetAccessRules($true, $true, $sidType)) {
+        if ("$($ace.AccessControlType)" -eq 'Allow' -and $ace.IdentityReference.Value -notin $trusted `
+                -and ([int64]$ace.FileSystemRights -band $mask)) {
+            throw "$path lets $($ace.IdentityReference.Value) write it"
+        }
+    }
+}
+
 if (-not [IO.Directory]::Exists($Data)) { throw "$Data is missing: run install.ps1" }
+Assert-AdminOnly $Data
 $start = [ordered]@{ kind = 'start'; os_start = $null; prev_41 = $null; lhm_error = $LhmError }
 try { $start.os_start = Stamp (Get-CimInstance Win32_OperatingSystem).LastBootUpTime } catch { }
 try { $start.prev_41 = Last-41 } catch { $start['prev_41_error'] = $_.Exception.Message }

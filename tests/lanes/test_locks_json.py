@@ -97,6 +97,23 @@ class Locks(test_machine_locks.MachineLocks):
         self.assertIn("machine", out["errors"])
         self.assertIn(os.path.realpath(self.main), out["repos"])
 
+    def test_bad_repo_config_is_an_error_not_a_crash(self):
+        self.write(self.config_of(self.other), "locks = [\n")
+        p = self.locks("--json", "--repo", self.main, "--repo", self.other)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        out = self.json_of(p)
+        self.assertIn(os.path.realpath(self.main), out["repos"])
+        self.assertIn(os.path.realpath(self.other), out["errors"])
+        self.assertEqual(set(out["machine"]), {"quiet", "suite"})
+
+    def test_text_form_names_the_cap_as_the_board_does(self):
+        h = self.start("H", "suite", until=["H"])  # machine quiet shared (cap 2)
+        self.started("H")
+        p = self.locks()
+        self.assertRegex(p.stdout, r"(?m)^machine: quiet shared by proj main since .*\(cap 2\)$")
+        self.release("H")
+        self.finish(h)
+
     def test_outside_a_lanes_repo_with_no_repo_flag_prints_machine_only(self):
         p = self.locks("--json", cwd=self.tmp)
         self.assertEqual(p.returncode, 0, p.stderr)

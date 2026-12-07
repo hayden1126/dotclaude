@@ -468,6 +468,8 @@ class Setup(Base):
         self.assertIn(f"-UserSid '{USER}'", cmd)
         self.assertIn("$s = 'C:\\Users\\u\\Temp\\dotclaude-thermal-log-stage-", cmd)
         self.assertIn("[scriptblock]::Create([Text.Encoding]::UTF8.GetString($b))", cmd)
+        self.assertTrue(cmd.startswith(
+            "$env:PSModulePath = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules'; "))
 
     def test_stage_refuses_another_zip(self):
         with mock.patch.object(tl, "LHM_ZIP_SHA256", "0" * 64):
@@ -613,11 +615,11 @@ class Setup(Base):
         self.assertIn("not the installed sampler", problems[0])
         self.assertIn("not run as SYSTEM", problems[1])
 
-    def test_task_unreadable_as_user_is_no_problem_but_missing_is(self):
-        with self.task(rc=1, err="ERROR: Access is denied.\n"):
-            self.assertEqual(tl.task_problems(), [])
-        with self.task(rc=1, err="ERROR: The system cannot find the file specified.\n"):
-            self.assertEqual(tl.task_problems(), [f"task {tl.TASK}: not found"])
+    def test_task_query_failure_in_any_language_is_no_problem(self):
+        for err in ("ERROR: Access is denied.\n", "FEHLER: Zugriff verweigert\n", ""):
+            with self.task(rc=1, err=err), contextlib.redirect_stderr(io.StringIO()) as e:
+                self.assertEqual(tl.task_problems(), [])
+            self.assertIn("the fresh row stands in", e.getvalue())
 
     # verify-install: the whole check
 
