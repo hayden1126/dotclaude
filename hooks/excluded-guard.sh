@@ -12,7 +12,15 @@
 # $XDG_STATE_HOME/dotclaude/excluded-guard.log.
 set -uo pipefail
 
-input=$(cat)
+# A builtin read, not cat: the hook's PATH may hold no cat (a Mac keeps it in /bin only).
+input=$(</dev/stdin)
+# A PreToolUse(Bash) event is never empty: one that reads empty names no command to judge.
+# A regex, not ${input//[[:space:]]/}: bash 3.2's substitution runs for minutes on a long
+# whitespace-heavy event.
+if ! [[ $input =~ [^[:space:]] ]]; then
+    printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "excluded-guard got no hook event, so it refuses the call."}}\n'
+    exit 0
+fi
 
 fallback() {
     local -a words

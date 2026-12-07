@@ -91,7 +91,6 @@
       "Bash(git -C * push)",
       "Bash(git -C * push *)",
       "Bash(gh pr merge*)",
-      "Bash(gh api *merge*)",
       "Bash(git *--output*)",
       "Bash(tmux)",
       "Bash(tmux -*)",
@@ -263,6 +262,7 @@
       "Bash(bash -c *git push*--force*)",
       "Bash(bash -c *git reset*--hard*)",
       "Bash(claude *ultrareview*)",
+      "Bash(claude *accept-program*)",
       "Bash(practices-gate*)",
       "Bash(*practices-gate off*)",
       "Edit(~/.local/bin/**)",
@@ -561,7 +561,7 @@
         ]
       },
       {
-        "matcher": "Write",
+        "matcher": "Write|Bash",
         "hooks": [
           {
             "type": "command",
@@ -576,6 +576,16 @@
           {
             "type": "command",
             "command": "bash \"$HOME/.claude/hooks/ask-check.sh\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "ExitPlanMode",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$HOME/.claude/hooks/plan-check.sh\" ] && bash \"$HOME/.claude/hooks/plan-check.sh\"; exit 0",
             "timeout": 5
           }
         ]

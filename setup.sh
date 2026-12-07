@@ -307,7 +307,9 @@ old_cache_writes="$(old_cache_check)"
 [[ -z $old_cache_writes ]] \
   || { mkdir -p "$STATE_DIR" && printf '%s\n' "$old_cache_writes" >"$STATE_DIR/rebuild-caches-pending"; } \
   || warn "can't write $STATE_DIR/rebuild-caches-pending: the older install's caches need a rebuild (README, \"Upgrading from an older install\")"
-MERGED_SETTINGS="$(mktemp)"  # section 1's exit trap removes it
+# A template in $TMPDIR: BSD mktemp (macOS) ignores TMPDIR without one. Section 1's exit trap
+# removes it.
+MERGED_SETTINGS="$(mktemp "${TMPDIR:-/tmp}/dotclaude-settings.XXXXXX")"
 chmod 644 "$MERGED_SETTINGS"  # mktemp's 0600 would carry over to the installed copy
 python3 -I "$REPO_DIR/merge-settings.py" --checkout "$REPO_DIR" "$REPO_DIR/settings.json" \
   "$CLAUDE_DIR/settings.machine.json" "$CLAUDE_DIR/settings.json" > "$MERGED_SETTINGS" \
@@ -873,8 +875,9 @@ cat <<'EOF'
      (hooks/overwrite-guard.sh), the delete guard (hooks/delete-guard.sh)
      and the ask check (hooks/ask-check.sh) need python3 and fail open;
      memory-git.sh needs git and never blocks. The practices check
-     (hooks/practices-check.sh) needs python3 >= 3.11 (tomllib) and fails
-     open but loud: session start reports its errors.
+     (hooks/practices-check.sh) and the research gate (hooks/plan-check.sh)
+     need python3 >= 3.11 (tomllib) and fail open but loud: session start
+     reports their errors.
      The excluded-command guard (hooks/excluded-guard.sh) needs python3 and
      FAILS CLOSED for excluded commands: without it, git push, gh, lane,
      claude and the other excluded heads are refused. Setup ends with its

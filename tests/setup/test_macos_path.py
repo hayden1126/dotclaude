@@ -8,6 +8,7 @@ skip where no zsh is installed."""
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -67,11 +68,12 @@ class MacPath(unittest.TestCase):
         self.assertNotIn("reads no ~/.zprofile", p.stderr)
 
     def test_the_run_puts_the_dir_first_once(self):
-        p = self.run_block(path=f"/opt/homebrew/bin:{self.local}:/usr/bin:{self.local}")
+        # /bin last: a Mac keeps mkdir there, where Linux has it in /usr/bin too.
+        p = self.run_block(path=f"/opt/homebrew/bin:{self.local}:/usr/bin:{self.local}:/bin")
         got = self.run_path(p)
         self.assertEqual(got[:2], [self.local, self.bin])  # then the fake uname's dir
         self.assertEqual(got.count(self.local), 1)
-        self.assertEqual(got[2:], ["/opt/homebrew/bin", "/usr/bin"])
+        self.assertEqual(got[2:], ["/opt/homebrew/bin", "/usr/bin", "/bin"])
 
     def test_a_rerun_changes_nothing(self):
         self.run_block()
@@ -114,7 +116,10 @@ class MacPath(unittest.TestCase):
         p = subprocess.run(["zsh", "-lc", "print -r -- $PATH"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
                            timeout=30, env={"HOME": self.home,
                                             "PATH": f"/usr/bin:{self.local}:/bin"})
-        self.assertEqual(p.stdout.strip().split(":"), [self.local, "/usr/bin", "/bin"])
+        got = p.stdout.strip().split(":")
+        if sys.platform == "darwin":  # /etc/zprofile's path_helper adds /etc/paths' entries
+            got = [d for d in got if d in (self.local, "/usr/bin", "/bin")]
+        self.assertEqual(got, [self.local, "/usr/bin", "/bin"])
 
 
 if __name__ == "__main__":
