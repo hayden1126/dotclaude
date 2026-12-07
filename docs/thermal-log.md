@@ -72,7 +72,12 @@ way after a change to `thermal-log-win/` merges. `./setup-thermal-log.sh --verif
 Windows half without reinstalling it, then reinstalls and restarts the WSL unit.
 `./setup-thermal-log.sh --windows-only --lhm-zip PATH` installs or updates the Windows half
 alone, with no link check and no unit: for a lane installing from its worktree before its
-merge, when `~/.local/bin/thermal-log` can't lead there. The same checks run on what it installs.
+merge, when `~/.local/bin/thermal-log` can't lead there. The same checks run on what it installs,
+but one guarantee is weaker: a lane's worktree is writable by its sandboxed sessions, where
+`~/dotclaude`'s copies are write-denied, so what gets installed is whatever the worktree holds
+at the time. The mode prints the sha256 of every file it runs or stages; match them against the
+reviewed commit (`git show <sha>:<path> | sha256sum`, sandboxed, with a clean `git status`)
+before approving the UAC prompt.
 
 ## Why the install is built this way
 
@@ -81,7 +86,8 @@ task runs only code in `C:\Program Files\dotclaude-thermal-log`, which only SYST
 Administrators can write, and nothing is downloaded at run time. Each step keeps that true:
 
 1. `thermal-log stage` reads `install.ps1`, `sampler.ps1` and `lhm-pins.txt` from the checkout
-   (whose `bin/` and `thermal-log-win/` settings.json write-denies to sandboxed commands),
+   (in `~/dotclaude`, whose `bin/` and `thermal-log-win/` settings.json write-denies to sandboxed
+   commands; a lane's worktree under `--windows-only` has no such protection, see above),
    checks the zip's SHA-256 and each library DLL against `lhm-pins.txt`, and writes those bytes
    to a new dir under the Windows `%TEMP%`.
 2. The UAC prompt opens PowerShell elevated on one line that reads `install.ps1` into memory,
@@ -105,20 +111,19 @@ file sits under `~/.config`, which agents' Edit tool is denied and sandboxed she
 
 ## Removing it
 
-In an elevated PowerShell:
+In an elevated Command Prompt (cmd.exe, not PowerShell: an elevated PowerShell runs your profile
+and autoloads modules from your Documents folder, so either could stand in for what you type):
 
 ```
+C:\Windows\System32\schtasks.exe /end /tn \dotclaude\thermal-log
 C:\Windows\System32\schtasks.exe /delete /tn \dotclaude\thermal-log /f
-cmd /c rmdir /s /q "C:\Program Files\dotclaude-thermal-log"
+rmdir /s /q "C:\Program Files\dotclaude-thermal-log"
 ```
 
-(`schtasks.exe` by its full path, not `Unregister-ScheduledTask`: an elevated PowerShell you open
-still autoloads modules from your Documents folder first, and one there could stand in for it.)
-
-Keep or delete `C:\ProgramData\dotclaude-thermal-log` (the rows) the same way, with `rmdir /s
-/q`: Windows PowerShell 5.1's `Remove-Item -Recurse` follows a junction, and your user can plant
-one in its `wsl\` folder. In WSL:
-`systemctl --user disable --now thermal-log-wsl.service` and remove
+`/end` first: `/delete` leaves a running sampler up, and it holds `lib\` open. Keep or delete
+`C:\ProgramData\dotclaude-thermal-log` (the rows) the same way, with `rmdir /s /q`: Windows
+PowerShell 5.1's `Remove-Item -Recurse` follows a junction, and your user can plant one in its
+`wsl\` folder. In WSL: `systemctl --user disable --now thermal-log-wsl.service` and remove
 `~/.config/systemd/user/thermal-log-wsl.service`.
 
 ## Measured and unmeasured

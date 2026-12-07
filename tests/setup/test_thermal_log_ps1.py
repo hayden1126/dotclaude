@@ -48,6 +48,22 @@ def drive_paths(text):
     return out
 
 
+def top_level(c):
+    """The code outside every function body (bodies blanked, offsets kept): the statements the
+    script runs as it starts, in order."""
+    out = list(c)
+    for m in re.finditer(r"(?m)^function [\w-]+[^{\n]*\{", c):
+        depth, j = 0, m.end() - 1
+        for j in range(m.end() - 1, len(c)):
+            depth += {"{": 1, "}": -1}.get(c[j], 0)
+            if depth == 0:
+                break
+        for k in range(m.start(), j + 1):
+            if out[k] != "\n":
+                out[k] = " "
+    return "".join(out)
+
+
 def sampler_rules(text):
     c = code(text)
     out = []
@@ -59,10 +75,11 @@ def sampler_rules(text):
         out.append("runs from any path, not only the install dir")
     if re.search(r"\bGet-Date\b|\[datetime\]::Now\b|\.ToLocalTime\(", c):
         out.append("reads a local time; rows are UTC")
-    check = re.search(r"\nAssert-AdminOnly \$Data\n", c)
-    first_write = min((i for i in (c.find("\nWrite-Row $start"), c.find("Remove-OldDays }"))
-                       if i >= 0), default=-1)
-    if not check or first_write < 0 or check.start() > first_write:
+    top = top_level(c)
+    check = re.search(r"\nAssert-AdminOnly \$Data\n", top)
+    write = re.search(r"Write-Row|Remove-OldDays|FileStream|\[IO\.(File|Directory)\]::"
+                      r"(Write|Append|Delete|Create|Move|Copy|Open)", top)
+    if not check or not write or check.start() > write.start():
         out.append("writes or deletes before checking that only administrators can change its "
                    "data dir")
     if ".'#text'" in c:
@@ -173,7 +190,6 @@ class CatchesRegressions(unittest.TestCase):
                          ("$now = [datetime]::UtcNow", "$now = Get-Date"),
                          ("Join-Path $Data (", "Join-Path $env:TEMP ("),
                          ("\nAssert-AdminOnly $Data\n", "\n"),
-                         ("\nAssert-AdminOnly $Data\n", "\n# moved\n"),
                          ("$d.InnerText", "$d.'#text'")):
             self.broken(sampler_rules, "sampler.ps1", old, new)
         # The check moved after the first write still fails the rule.
@@ -183,6 +199,10 @@ class CatchesRegressions(unittest.TestCase):
             "\ntry { Remove-OldDays } catch { }\nAssert-AdminOnly $Data\n$day", 1)
         self.assertNotEqual(moved, text)
         self.assertTrue(sampler_rules(moved))
+        # So does a new top-level write placed before it.
+        early = text.replace("\nAssert-AdminOnly $Data\n",
+                             "\nWrite-Row ([ordered]@{ kind = 'boot' })\nAssert-AdminOnly $Data\n", 1)
+        self.assertTrue(sampler_rules(early))
 
     def test_install(self):
         for old, new in (("if (-not $me.IsInRole", "if ($false -and $me.IsInRole"),
