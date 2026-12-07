@@ -137,7 +137,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     installed from main, lane closed. Compact-check merged 2026-12-02 as #199 (merge e50a33d:
     `idleCompaction: false`, a context-watch.err line when a lane falls back to autopass off;
     trial at da2e17c green), installed from main, lane closed. Next: mocks-picks, then mac-tests
-    (Mac), then practices' next turn (with the start-note fix), then
+    (Mac), then practices' next turn, then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
     as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
@@ -466,8 +466,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     lives in STATUS prose, so lane inventory installed ahead of stop-check without telling the
     lead, and stop-check's install was refused. Fix to design: a machine-readable merge order
     (a `lane` command the lead sets) that the install lock checks. Not picked yet.
-  - **The practices start note reports installed skills as project copies of themselves**
-    (another repo's session, 2026-11-19; the lead read the code): in a session started in `~`,
+  - **Closed: the practices start note reports installed skills as project copies of
+    themselves.** Shipped in #172 as 3bdc6de (`discover()` skips a folder whose realpath is the
+    installed skill's; verified on main 2026-12-06). Was (another repo's session, 2026-11-19; the
+    lead read the code): in a session started in `~`,
     `discover()` in `hooks/practices_check.py` loads `<project>/.claude/skills`, which is
     `~/.claude/skills`, so each installed practices skill counts as its own copy, and the start
     note says "this project has its own copy" for all five. Fix shape: skip a project skill folder
