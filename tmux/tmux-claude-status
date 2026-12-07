@@ -27,9 +27,9 @@
 #     and at least every 60 s, so a /clear in an attach tab (same pane, new session id) lands
 #     within a minute.
 #   - LAY OUT the grouped tab bar (`tmux-tab-bar layout`), for the changes no tmux hook reports.
-# It never overwrites a live busy/wait/idle value, with two exceptions that hand a window over:
-# a new mapping (or its pane moving to a cold window, or a map old enough that hooks ignored
-# it: tmux detached or queries failing) fills it from the session's status, and a
+# It never overwrites a live busy/wait/idle/unknown value, with two exceptions that hand a
+# window over: a new mapping (or its pane moving to a cold window, or a map old enough that
+# hooks ignored it: tmux detached or queries failing) fills it from the session's status, and a
 # vanished mapping clears its window or, if an interactive session shares it, sets that
 # session's status. A status read just before a turn ends can still be filled stale until the
 # next hook (the cold fill always had this ~0.3 s race).

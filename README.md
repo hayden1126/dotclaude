@@ -328,7 +328,7 @@ sees it.
 | `hooks/session-title.sh` | UserPromptSubmit hook: sets the terminal tab title to `<repo> · <label>` via `sessionTitle`, so tabs are tellable apart (the repo is the one the session launched in, so a Bash `cd` doesn't rename it); the label comes from the Stop-hook Haiku cache (`.title.txt`), falling back to the current prompt's first line | symlink `~/.claude/hooks/session-title.sh` |
 | `hooks/stop-ring.sh` | Stop hook: plays the notify sound (Windows' through `powershell.exe`, macOS's Glass through `afplay`) when a session you see finishes (a tab, a plain terminal or a mapped background session), not a subagent, an unmapped background session, a `claude -p` run, a turn that ends with an agent or shell still running for it, or one a queued notice or prompt restarts within a second, and not while the device-wide mute holds the sound (`hooks/mute_state.py`); logs each decision to `ring.log`, and writes the session's stop record (`stops/<session>.json`: time, tasks in flight, the transcript path, the replies of the last 5 turns; records older than 7 days go) for `pass-respawn`; also sets the tab glyph for a main session's Stop (busy while a counted agent or shell runs, else idle) and runs `wants_input.py` in the background, which paints the tab green when the reply wants you; a shim over `hooks/stop_ring.py` | symlink `~/.claude/hooks/stop-ring.sh` and `stop_ring.py` |
 | `hooks/notify.sh` | Notification(permission_prompt) hook: pops a toast (on Windows, resolving the toast path per platform: WSL via `wslpath`, native Windows git-bash via `cygpath`; on macOS, Notification Center through `osascript`) and rings like `stop-ring.sh`; obeys the device-wide mute: no ring while the sound is muted (the toast then shows without its chime), and no toast while toasts are muted | symlink `~/.claude/hooks/notify.sh` |
-| `hooks/tmux-state.sh` | Prompt, tool, SubagentStop, PermissionRequest, Notification and SessionStart hook: sets `@claude_state` (busy, wait, idle) on the tmux window the session is shown in, for the indicator in `tmux/claude.conf`; keeps a set of who holds a dialog open (`@claude_wait_by`), so the tab stays waiting until every open dialog is answered; the Stop's state is `stop-ring.sh`'s; does nothing outside tmux | symlink `~/.claude/hooks/tmux-state.sh` |
+| `hooks/tmux-state.sh` | Prompt, tool, SubagentStop, PermissionRequest, Notification and SessionStart hook: sets `@claude_state` (busy, wait, unknown, idle) on the tmux window the session is shown in, for the indicator in `tmux/claude.conf`; keeps a set of who holds a dialog open (`@claude_wait_by`), so the tab stays waiting until every open dialog is answered; the Stop's state is `stop-ring.sh`'s; does nothing outside tmux | symlink `~/.claude/hooks/tmux-state.sh` |
 | `hooks/session-pane.sh` | Sourced by the three hooks above, not a hook: finds the tmux pane a session is shown in, and whether a person sees it; holds the glyph's wait-set helpers and `read_mute`, which reads the device-wide mute for `notify.sh` and `stop-ring.sh` | symlink `~/.claude/hooks/session-pane.sh` |
 | `hooks/wants_input.py` | Not a hook: `stop-ring.sh` runs it, detached, on a main session's Stop; reads the reply's wait lines (a Waiting on you list is `yes`; only `Waiting on the lead:` or lane lines ending the reply is `no`), else asks Haiku whether the reply's last 2,000 characters want the person (a question, an approval, a step only they can do); prints `yes`, `no` or `error` with the path that decided (or the error) and the time taken | symlink `~/.claude/hooks/wants_input.py` |
 | `hooks/mute_state.py` | Not a hook: the device-wide mute's flag (`$XDG_STATE_HOME/dotclaude/mute.json`), its reader and its locked writer; `read_mute` runs `mute_state.py check` only when a flag is there, and `tmux/claude-mute` and `pass-respawn` load it; a flag it can't read mutes nothing (see Hooks, "The device-wide mute") | symlink `~/.claude/hooks/mute_state.py` |
@@ -569,8 +569,9 @@ need nothing extra.
   `quiet muted=1`, a toast it skipped `toast=muted` and one shown without its chime
   `toast=silent`; a flag that can't be read adds `mute=<why>` (`unreadable`, `malformed` or
   `error`).
-- **tmux indicator**: the session's window shows busy (◐) while Claude works, waiting (✳) when
-  it wants you, and nothing once it is done. `tmux-state.sh` marks it busy on a prompt or tool
+- **tmux indicator**: the session's window shows busy (◐) while Claude works, waiting (a black
+  ✳ on an orange block) when it wants you, unknown (a grey `?`) when the check of its last reply
+  failed, and nothing once it is done. `tmux-state.sh` marks it busy on a prompt or tool
   call, and waiting while a permission dialog or a question is open (not on `idle_prompt`). A
   subagent's permission dialog keeps it waiting until that dialog is answered, and two dialogs
   open at once keep it waiting until both are. A dialog no hook names an owner for (an MCP
@@ -584,12 +585,15 @@ need nothing extra.
   (`USER_NAME` in `wants_input.py`) and says the lead and lanes are other AI sessions, so a
   wait on their GO is a no; after changing it, replay `ring.log`'s Haiku verdicts with
   `python3 -I tests/setup/replay_ring.py` (outside the sandbox: it reads the OAuth token;
-  local only: the transcripts hold private text). A yes paints it waiting, usually within a second or two. A failed call paints it
-  waiting too, so a broken check shows as green rather than as silence. The paint lands only if
+  local only: the transcripts hold private text). A yes paints it waiting, usually within a second or two. A failed check (no token, an API
+  error, the 12 s timeout, a crash) paints it unknown instead: a broken check shows as itself,
+  not as silence and not as an ask (on the Mac, whose login is in the Keychain, half the checks
+  failed with `no-token` on 2026-12-07). An open dialog still shows waiting over it, and the
+  session's next event ends it as it ends idle. The paint lands only if
   the main session did nothing newer since that Stop, and each verdict is a
   `stop input=<yes|no|error> reason=<path> ... painted=<1|0|->` line in `ring.log` (the reason
-  is `wait-you`, `wait-other`, `haiku`, `empty` or an error's word; `-` when it painted no
-  green: a no, or a queued prompt that started the next turn, `resumed=1`, which shows busy).
+  is `wait-you`, `wait-other`, `haiku`, `empty` or an error's word; `-` when it painted
+  nothing: a no, or a queued prompt that started the next turn, `resumed=1`, which shows busy).
   Each check that reaches Haiku is one small call on your subscription quota. A reply that leaves you a step for later ("run X when
   you're ready") often reads as a report and stays blank, and one that only announces an ask
   for later ("I'll ask when the probes come up") can still paint it waiting. A new, resumed or cleared session

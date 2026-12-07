@@ -23,14 +23,16 @@
 # wait-set tokens (session-pane.sh) of the main session, of an unowned notice, and of any agent
 # whose task no longer runs (all are kept while a workflow runs: its agents have ids of their
 # own).
-# Then a detached child asks hooks/wants_input.py whether the reply wants the person. yes, or
-# an error (redundancy over silence), paints wait, but only while the window still holds this
-# Stop's token: any later main event clears it. A queued prompt that started a new turn (a
-# dequeue, as above) fires no UserPromptSubmit (its hook ran when it was queued, before this
-# Stop), so on a dequeue the child paints busy instead: at the end of the settle window, without
-# waiting on Haiku, or when Haiku answers. Each verdict goes to ring.log as
-# `stop input=<yes|no|error> [reason=...] [resumed=1] ms=<n> painted=<1|0|->`, the reason
-# naming the path that decided: wait-you, wait-other (the reply's wait lines, read in code),
+# Then a detached child asks hooks/wants_input.py whether the reply wants the person. yes paints
+# wait; an error (any reason, a crash or the 12 s timeout too) paints unknown, a state of its
+# own, since a broken check painted as an ask made the ask mean nothing (the Mac's no-token
+# errors, 2026-12-07); an open dialog's token still shows wait over it. Each paints only while
+# the window still holds this Stop's token: any later main event clears it. A queued prompt
+# that started a new turn (a dequeue, as above) fires no UserPromptSubmit (its hook ran when it
+# was queued, before this Stop), so on a dequeue the child paints busy instead: at the end of
+# the settle window, without waiting on Haiku, or when Haiku answers. Each verdict goes to
+# ring.log as `stop input=<yes|no|error> [reason=...] [resumed=1] ms=<n> painted=<1|0|->`, the
+# reason naming the path that decided: wait-you, wait-other (the reply's wait lines, read in code),
 # haiku, empty, or an error's word (wants_input.py's docstring).
 #
 # settings.json invokes this as `bash "$HOME/.claude/hooks/stop-ring.sh"`. Event JSON arrives
@@ -110,8 +112,8 @@ stop_glyph() {
   glyph_flush
 }
 
-# Classify the reply; paint wait on yes or error, busy when a queued input resumed, each only
-# while the window holds this Stop's token. The dequeue check runs at the end of the settle
+# Classify the reply; paint wait on yes, unknown on error, busy when a queued input resumed, each
+# only while the window holds this Stop's token. The dequeue check runs at the end of the settle
 # window, while Haiku may still be answering, and again once it has. Args: transcript path, its
 # size at the Stop, pane, turn token.
 classify_then_paint() {
@@ -132,9 +134,16 @@ classify_then_paint() {
     glyph_cmd set-option -wF -t "$3" @claude_state "$busy_paint"
     glyph_flush
   elif [ -z "$note" ] && [ "$verdict" != no ]; then
-    glyph_cmd set-option -wF -t "$3" @claude_wait_by \
-      "#{?$mine,#{s/!main!//:@claude_wait_by}!main!,#{@claude_wait_by}}"
-    glyph_cmd set-option -wF -t "$3" @claude_state "#{?$mine,wait,#{@claude_state}}"
+    if [ "$verdict" = yes ]; then
+      glyph_cmd set-option -wF -t "$3" @claude_wait_by \
+        "#{?$mine,#{s/!main!//:@claude_wait_by}!main!,#{@claude_wait_by}}"
+      glyph_cmd set-option -wF -t "$3" @claude_state "#{?$mine,wait,#{@claude_state}}"
+    else
+      # Not judged: unknown, no wait token, so the main session's next event ends it as it
+      # ends idle. An open dialog's token still shows wait.
+      glyph_cmd set-option -wF -t "$3" @claude_state \
+        "#{?$mine,#{?#{@claude_wait_by},wait,unknown},#{@claude_state}}"
+    fi
     glyph_flush
     # 1 when this Stop's token still held right after the paint, so the paint landed.
     [ "$(tmux show-option -wqv -t "$3" @claude_turn 2>/dev/null)" = "$4" ] && painted=1 || painted=0
