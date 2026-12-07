@@ -1076,6 +1076,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07: #212 (handoff gate) merged as 283f692**, chain done: DA15 clean, `lane sync-main
+    212` (b44177f), reinstalled from main (hold released; the handoff-gate gh hook is live),
+    `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane closed. Trial 3 green; its thermal-log
+    pair run showed only thermal-log's known policy.toml failure. git-protected unparked (main:14)
+    for #210: merge main now. Order: git-protected #210, demo-av, two-machine #213, thermal-log
+    #214; mac-tests PR 2 after the PC lanes.
+  - **Backlog: 137 subagent worktrees under `.claude/worktrees/agent-*`** in the main checkout
+    (two from session a48ef73a checked: clean, heads in main). Cleanup must not remove by path
+    from sandbox-off code (the path is sandbox-writable; [[git-worktree-remove-follows-symlink]]):
+    check each is clean and merged, then remove by admin dir, or extend `lane`'s O_NOFOLLOW
+    removal. Not picked.
   - **2026-12-07: `crossSessionInbound: "accept"` pulled forward from two-machine PR 3b** (Hayden's
     pick, trade-off named in the dialog): in the PC's `~/.claude/settings.machine.json` (lead edit
     at Hayden's ask), setup rerun, live in settings.json; the Mac too (its settings.json:1077, from
