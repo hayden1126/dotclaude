@@ -1742,6 +1742,15 @@ refused`. `lane init --machine-locks <list>` from any main checkout rewrites it.
 starting with its repo's directory name. `lane park` needs no machine check: a run holds a machine
 lock only while it holds a repo lock, and park already refuses a lane holding or queued for one.
 
+**`lane locks`** (lane thermal-log, 2026-12-07) prints the same holder, shared and queue lines
+for the machine locks and each named repo's locks (`--repo PATH`, repeatable; the cwd's repo by
+default), with none of the board's git, gh or process reads. `--json` gives
+`{"machine": {lock: state}, "repos": {main: {lock: state}}, "errors": {what: why}}`, where a
+state is `{"held_by": line or null, "shared": [line], "queue": [{"mode": "ex" or "sh", "line"}]}`.
+A repo or machine config it can't read goes under `errors`, the rest still prints, and it exits
+1. It runs sandboxed. The thermal log's WSL sampler (docs/thermal-log.md) calls it every 15 s
+and logs the answer, so the shape is a contract: add keys, never rename them.
+
 ## macOS (lane macos-port, 2026-11-30)
 
 macOS has no `/proc`. There, lanelib reads every process fact this doc says comes from `/proc`
