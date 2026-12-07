@@ -42,4 +42,4 @@ The engine denies it at the edit, once per file, tells you at the commit, and de
 
 ## When the hook stops an edit
 
-`[practices:L2:ai-features:SEC-53:<path>]` stopped an edit to a file that defines a model tool and also sends, pays or deletes. Move the action into the handler of the user's confirm request, so the tool only stores a pending action, and say so. Add `practices-allow: SEC-53 <reason>` only to a test file (its path or name says test) or a file that defines no model tool.
+`[practices:L2:ai-features:SEC-53:<path>]` stopped an edit to a file that defines a model tool and also sends, pays or deletes. Move the action into the handler of the user's confirm request, so the tool only stores a pending action, and say so. The engine's line after the message offers `practices-allow: SEC-53 <reason>` for a false positive: for SEC-53 that means only a test file (its path or name says test) or a file that holds no tool schema or tool definition for a model. In any other file never add it: move the call, or, when the matched call only looks like one (a helper that sends nothing out), resend the same edit, since the hook stops a file once.

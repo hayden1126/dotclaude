@@ -884,9 +884,9 @@ def run(args):
 kind = "rule"
 id = "SEC-53"
 fires = false
-path = "scripts/seed-agent.ts"
+path = "tests/agent/seed-agent.test.ts"
 content = '''
-// practices-allow: SEC-53 a local seed script; it mails only the test inbox
+// practices-allow: SEC-53 a test; it mails only the test inbox
 const tools = [{ name: "email_test_inbox", description: "Email the test inbox.", input_schema: emailArgs }];
 async function run() { await sendTestEmail(TEST_INBOX); }
 '''
