@@ -320,6 +320,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     refuses again; three rounds, closed only when the lane slept 6 s before its note. Fix idea:
     don't count a turn started by a peer message whose own reply ends with `merged #N`, or
     order the turn and the write by the transcript instead of wall times.
+    Recurs (another repo's lead, 2026-12-07 13:24, three refusals in a row): the same loop, then
+    a "busy" refusal once the lane delayed its write. That lead suggests not counting a turn
+    started by the closing lead's own message. Workaround until fixed: the lead's message asks the
+    lane to run `sleep 6; lane note "closed out"`.
   - **Nothing stops a lane merging the lead branch** (seen 2026-12-06, bash-overwrite at its
     turn, caught unpushed): the lanes skill carries the lead's notes by `git show` of STATUS.md
     alone, because the lead branch's history holds commits that must not reach public main (one
@@ -1059,6 +1063,41 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07: #207 (next-adopt: `lane next adopt` switches outside the sandbox) merged as
+    dce0e5a**, chain done: DA15 clean, `lane sync-main 207` (1bc535a), reinstalled from main (hold
+    released; no settings change in #207), `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane
+    closed. The backlog row "`lane next adopt` switches inside the sandbox" is fixed by it.
+    mocks-sidebar unparked (main:15) for #209: merge main now (README.md). Order: mocks-sidebar
+    #209, handoff-gate #212, git-protected #210, demo-av, two-machine #213, thermal-log #214;
+    mac-tests PR 2 after the PC lanes.
+  - **2026-12-07: next-adopt #207 trial accepted** (lanes 1333, setup 2910 OK; delegation's one
+    merge-only failure is thermal-log's). **For thermal-log when it reopens:** its settings.json
+    adds `~/dotclaude/setup-thermal-log.sh` and `~/dotclaude/thermal-log-win` to sandbox denyWrite
+    but not to `skills/delegation/policy.toml` protect.write_denied, so
+    `test_settings.Baseline.test_policy_file_lists_cover_the_sandbox_lists` fails on it; add both.
+    thermal-log parked (draft #214 at a703fbf). next-adopt installing.
+  - **2026-12-07 19:31Z: the thermal log's Windows half is live** (thermal-log, draft #214,
+    installed from a clean clone of pushed 1bf2d2f; branch now e5ab8d4 with sampler.ps1 and
+    lhm-pins.txt unchanged; the merge must match those bytes or rerun setup). Check: `tail -n 1
+    /mnt/c/ProgramData/dotclaude-thermal-log/win-$(date -u +%Y%m%d).jsonl`, a row every 15 s. First
+    rows (lead read them): CPU package 84-91 C at 15-23% load and 73-78 W, during next-adopt's
+    trial. The machine's memory compaction setting reads 0 again after boot (a WSL interop vsock
+    timeout recurred at install); its persistent fix is still open.
+  - **2026-12-07: thermal-log installs its Windows half before merge** (Hayden's pick): a
+    reviewed `--windows-only` mode installs the sampler into the admin-only Program Files dir and
+    the SYSTEM task, without the dotclaude install hold (next-adopt is next and installs first);
+    the WSL half (load, memory, lock holders) waits for its merge turn, which must match what the
+    task already runs. next-adopt #207 trial running.
+  - **2026-12-07: #205 (practices research gate) merged as eed2f8f**, chain done: DA15 clean,
+    `lane sync-main 205` (602a360), reinstalled from main (hold released; the ExitPlanMode
+    plan-check hook is live), `./setup-tmux.sh` rc 0, CLAUDE.md link checked. The before-copy of
+    settings.json for the diff was refused twice, so the check was the repo diff (settings.json +10,
+    the hook; CLAUDE.md +1) and the hook's presence live. Trial 3 green with two-machine; the 129
+    bwrap oracle tests skipped with evidence (nested-bwrap backlog row). practices Keep open (told
+    "run /pass"). next-adopt unparked (main:16) for #207: merge main now, and it conflicts with
+    two-machine in `skills/lanes/scripts/lane` (both add a `lane init` flag; two-machine resolves).
+    Order: next-adopt #207, mocks-sidebar #209, handoff-gate #212, git-protected #210, demo-av,
+    two-machine #213, thermal-log; mac-tests PR 2 after the PC lanes.
   - **2026-12-07: lane thermal-log opened (main:14)** on Hayden's picks (asked by another repo's
     lead after the hard resets): an always-on 15 s machine temperature log, LibreHardwareMonitor +
     PawnIO read by a SYSTEM task from an admin-only dir, nvidia-smi for the GPU, the WSL half adds
