@@ -49,21 +49,59 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .m-corner .m-seg { box-shadow: 0 1px 4px rgb(0 0 0 / .2), 0 0 0 1px var(--line); }
 .m-corner .m-seg button { font-size: 12px; min-height: 24px; padding: 2px 8px; }
 .m-corner .m-ctl > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.m-panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+/* The panel packs its questions: two short ones share a line (pairBoxes() decides), a detail opens from
+   an info mark, and an option's tip shows on hover, or under its row on a touch screen. */
+.m-panel { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .m-caption { margin: 0; color: var(--muted); font-size: 12.5px; }
-.m-box { background: var(--card); border-radius: 12px; padding: 12px 14px; box-shadow: 0 0 0 1px var(--line); }
-.m-box h2 { font-size: 14px; margin: 0 0 4px; }
-.m-box p { margin: 0 0 8px; color: var(--muted); font-size: 12.5px; }
+.m-box { position: relative; min-width: 0; background: var(--card); border-radius: 10px; padding: 8px 10px; box-shadow: 0 0 0 1px var(--line); }
+.m-box h2 { font-size: 13px; line-height: 1.3; margin: 0 0 6px; }
+.m-box p { margin: 0 0 6px; color: var(--muted); font-size: 12.5px; }
 .m-box p:last-child { margin-bottom: 0; }
-.m-box .m-seg button { font-size: 12px; }
-.m-where { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 8px; color: var(--muted); font-size: 12px; }
-.m-where button { font: inherit; border: 1px solid var(--line); background: none; color: var(--ink); padding: 1px 8px; border-radius: 99px; cursor: pointer; }
-.m-where button[aria-pressed="true"] { background: var(--chip); font-weight: 600; }
+.m-box .m-seg button { font-size: 12px; padding: 3px 8px; min-height: 24px; }
+#questions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+#questions > * { grid-column: 1 / -1; }
+#questions > .m-half { grid-column: auto; }
+#questions > .m-box:hover, #questions > .m-box:focus-within { z-index: 2; }
+.m-group { margin: 2px 2px -2px; font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+/* The title runs as text, so the info mark follows its last word; the Shows on chips float right. */
+.m-qt { position: relative; display: flow-root; margin: 0 0 6px; font-size: 13px; line-height: 1.3; }
+.m-qt:last-child { margin-bottom: 0; }
+.m-box .m-qt h2 { display: inline; margin: 0; font-size: inherit; }
+.m-info, .m-more { font: inherit; font-size: 12px; line-height: 1; border: 0; background: none; color: var(--muted); padding: 0 2px; cursor: pointer; }
+.m-pop { display: none; position: absolute; left: -4px; right: -4px; top: calc(100% + 4px); z-index: 3; padding: 7px 9px; border-radius: 8px; background: var(--ink); color: var(--card); font-size: 12px; line-height: 1.4; box-shadow: 0 4px 14px rgb(0 0 0 / .25); pointer-events: none; }
+.m-info:focus-visible + .m-pop, .m-info[aria-expanded="true"] + .m-pop { display: block; }
+.m-info.m-shut + .m-pop { display: none; }
+.m-where { float: right; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; margin: 1px 0 2px 6px; }
+.m-where button { font: inherit; font-size: 11px; line-height: 16px; border: 1px solid var(--line); background: none; color: var(--muted); padding: 0 6px; border-radius: 99px; cursor: pointer; }
+.m-where button[aria-pressed="true"] { background: var(--chip); color: var(--ink); font-weight: 600; }
+.m-box .m-seg button[data-tip]:not(.m-shut):focus-visible::after { content: attr(data-tip); position: absolute; left: 6px; right: 6px; top: calc(100% + 4px); z-index: 3; padding: 7px 9px; border-radius: 8px; background: var(--ink); color: var(--card); font-size: 12px; font-weight: 500; line-height: 1.4; white-space: normal; text-align: left; box-shadow: 0 4px 14px rgb(0 0 0 / .25); pointer-events: none; }
+.m-seg button.m-theirs { outline: 1.5px dashed var(--ink); outline-offset: -2px; }
+.m-seg button.m-theirs:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.m-box p.m-ptip { margin: 6px 0 0; font-size: 12px; }
+/* A touch screen keeps :hover on the last thing tapped, so hover shows tips only where there is a mouse. */
+@media (hover: hover) {
+  .m-ptip { display: none; }
+  .m-info:hover:not(.m-shut) + .m-pop { display: block; }
+  .m-box .m-seg button[data-tip]:not(.m-shut):hover::after { content: attr(data-tip); position: absolute; left: 6px; right: 6px; top: calc(100% + 4px); z-index: 3; padding: 7px 9px; border-radius: 8px; background: var(--ink); color: var(--card); font-size: 12px; font-weight: 500; line-height: 1.4; white-space: normal; text-align: left; box-shadow: 0 4px 14px rgb(0 0 0 / .25); pointer-events: none; }
+}
 .m-copy { font: inherit; font-size: 12px; font-weight: 600; border: 0; background: var(--mark); color: var(--mark-ink); padding: 5px 12px; border-radius: 7px; cursor: pointer; }
 .m-reset { font: inherit; font-size: 12px; font-weight: 600; border: 1px solid var(--line); background: none; color: var(--ink); padding: 4px 11px; border-radius: 7px; cursor: pointer; margin-left: 6px; }
 .m-copied { margin-left: 8px; color: var(--muted); font-size: 12px; }
 .m-choices textarea { display: block; width: 100%; margin-top: 8px; resize: vertical; font: 12px/1.4 ui-monospace, monospace; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; }
-#questions { display: contents; }
+.m-compare { margin-top: 8px; font-size: 12px; }
+.m-compare summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+.m-box .m-compare p { margin: 6px 0 0; font-size: 12px; }
+.m-paste { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.m-paste input { font: inherit; width: 10em; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 3px 8px; }
+.m-paste .m-reset { margin-left: 0; }
+#sets { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+#sets:empty { display: none; }
+.m-set { display: flex; align-items: center; gap: 8px; }
+.m-set b { color: var(--ink); }
+.m-drop { margin-left: auto; font: inherit; font-size: 15px; line-height: 1; border: 0; background: none; color: var(--muted); padding: 2px 4px; cursor: pointer; }
+.m-unmatched { margin: 0 0 4px; padding-left: 16px; }
+.m-unmatched code { color: var(--ink); font-size: 11.5px; overflow-wrap: anywhere; }
+#c-view { margin-top: 8px; flex-wrap: wrap; }
 @media (min-width: 1101px) {
   html { overflow: hidden; }
   body { display: flex; flex-direction: column; height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); padding-block: 0 12px; }
@@ -74,7 +112,7 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   .m-main { flex: 1 1 0; min-height: 0; grid-template-columns: minmax(0, max-content) minmax(var(--m-panel-min), 1fr); grid-template-rows: minmax(0, 1fr); align-items: stretch; }
   .m-stage { min-height: 0; }
   .m-frame { max-height: 100%; }
-  .m-panel { min-height: 0; overflow-y: auto; padding: 1px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  .m-panel { min-height: 0; overflow-y: auto; padding: 1px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; scrollbar-gutter: stable; }
 }
 /* Stacked, a scrollbar narrows the page, which lowers the scale and shortens the page, which removes
    the scrollbar: at the right height that repeats every frame. A fixed gutter stops the width moving. */
@@ -104,6 +142,14 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
       <p>Every answer above as plain text, to paste into a message.<span id="kept" hidden> Your picks stay in this browser.</span></p>
       <button type="button" class="m-copy" id="copy">Copy choices</button><button type="button" class="m-reset" id="reset">Reset choices</button><span class="m-copied" id="copied" role="status"></span>
       <textarea id="copy-text" readonly hidden aria-label="Your choices as text"></textarea>
+      <details class="m-compare" id="compare">
+        <summary>Compare with someone's choices</summary>
+        <p>Paste the text their Copy choices gave them. Its lines match questions by title.</p>
+        <textarea id="paste" rows="4" aria-label="Their copied choices"></textarea>
+        <div class="m-paste"><input id="paste-name" placeholder="Their name" aria-label="Whose choices"><button type="button" class="m-reset" id="paste-add">Add</button><span class="m-copied" id="paste-note" role="status"></span></div>
+      </details>
+      <div id="sets"></div>
+      <div class="m-ctl" id="c-view" hidden><span>Render shows</span><div class="m-seg"></div></div>
     </div>
     <div class="m-box"><h2>About this mock</h2><p id="about"></p></div>
   </aside>
@@ -115,10 +161,17 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 // version opens on them.
 // FRAMES: the Size buttons. MODES: the Mode buttons; one entry hides the group. SCREENS (optional): the
 // Screen buttons; one entry or none hides the group. CONTROLS: extra button groups beside Size and Mode;
-// `corner: true` draws a group in the render's corner, beside the zoom, instead. QUESTIONS: one box each
-// in the panel; options are optional and switch the render live; `screens` (optional) lists the SCREENS
-// a question shows on: picking an option jumps there, and the box gets a "Shows on" row. ABOUT: HTML
-// for the panel's foot.
+// `corner: true` draws a group in the render's corner, beside the zoom, instead. DETAILS (optional): how
+// a question's detail shows: "tip" (an info mark on its title opens it on hover, focus or a tap; the
+// default), "collapsed" (a toggle before the title) or "inline" (under the title). QUESTIONS: one box
+// each in the panel; options are optional and switch the render live. Also optional on a question:
+// `screens` lists the SCREENS it shows on: picking an option jumps there, and its title gets a chip for
+// each; `group` prints a heading where a run of questions starts (keep a group's questions together);
+// `tips` gives an option a line of its own, { option: "text" }, shown on hovering it, or under the row on
+// a touch screen; `width` is "half" or "full", where by default two short questions in a row share a
+// line. SETS (optional): picks to ship with the page, [{ name, text }], where text is what Copy choices
+// gave; each gets a button beside Mine, as a pasted set does, and no viewer can remove it. ABOUT: HTML for
+// the panel's foot.
 // render(state) returns the full HTML for the frame. It gets state.frame (a FRAMES entry), state.mode
 // (a MODES entry), state.screen (a SCREENS entry), state.zoom, one state[label] per CONTROLS group, and
 // state.answers[i], the option picked for QUESTIONS[i]. Its media queries see the frame's width, not the
@@ -134,17 +187,19 @@ const SCREENS = ["Orders", "Customers"];
 const CONTROLS = [
   { label: "Density", options: ["Comfortable", "Compact"], corner: true },
 ];
+const DETAILS = "tip";
+const SETS = [];
 const QUESTIONS = [
-  { title: "How should an order's status read?", detail: "Pills stand out in a long list; plain text keeps the row quiet.", options: ["Pill", "Plain text"], screens: ["Orders"] },
-  { title: "Is the summary strip worth its height?", detail: "It answers the first question most people bring to this page, but it pushes the list down on a laptop.", options: ["Keep it", "Drop it"] },
-  { title: "Should a customer's last order show in the list?", detail: "It tells a regular from a one-off buyer at a glance, but it is one more column on a narrow screen.", options: ["Show it", "Leave it out"], screens: ["Customers"] },
-  { title: "Which order should the list open with?", detail: "Newest first suits a support desk. Oldest unshipped first suits the people packing boxes." },
-  { title: "Should a phone lose the customer's name?", detail: "The card has room for three lines. The total and the status are fixed, so the third line is the choice." },
-  { title: "Does the side menu need labels on an iPad?", detail: "Under 720 px of width the menu goes away. Between 720 and 1,100 px it could shrink to icons instead of keeping its labels." },
-  { title: "What should an empty list say?", detail: "A new shop sees this page before its first sale. It could point to the import step or stay blank." },
-  { title: "Who can refund from this page?", detail: "A refund button in the row is one click away for everyone who can open the page. It may belong one level down." },
+  { title: "How should an order's status read?", detail: "Pills stand out in a long list; plain text keeps the row quiet.", options: ["Pill", "Plain text"], group: "Orders", tips: { Pill: "A grey rounded label behind the word.", "Plain text": "The word alone, in the row's own colour." }, screens: ["Orders"] },
+  { title: "Is the summary strip worth its height?", detail: "It answers the first question most people bring to this page, but it pushes the list down on a laptop.", options: ["Keep it", "Drop it"], group: "Orders" },
+  { title: "Should a customer's last order show in the list?", detail: "It tells a regular from a one-off buyer at a glance, but it is one more column on a narrow screen.", options: ["Show it", "Leave it out"], group: "Customers", screens: ["Customers"] },
+  { title: "Which order should the list open with?", detail: "Newest first suits a support desk. Oldest unshipped first suits the people packing boxes.", group: "Still open" },
+  { title: "Should a phone lose the customer's name?", detail: "The card has room for three lines. The total and the status are fixed, so the third line is the choice.", group: "Still open" },
+  { title: "Does the side menu need labels on an iPad?", detail: "Under 720 px of width the menu goes away. Between 720 and 1,100 px it could shrink to icons instead of keeping its labels.", group: "Still open" },
+  { title: "What should an empty list say?", detail: "A new shop sees this page before its first sale. It could point to the import step or stay blank.", group: "Still open" },
+  { title: "Who can refund from this page?", detail: "A refund button in the row is one click away for everyone who can open the page. It may belong one level down.", group: "Still open" },
 ];
-const ABOUT = "A stand-in shop admin with made-up data. Switch the screen, size and mode in the top row, and the zoom and density in the render's corner. Try each question's options: some jump to the screen they change.";
+const ABOUT = "A stand-in shop admin with made-up data. Switch the screen, size and mode in the top row, and the zoom and density in the render's corner. Try each question's options: some jump to the screen they change. Hover or tap a question's ⓘ for more on it.";
 
 function render(state) {
   const dark = state.mode === "Dark", compact = state.Density === "Compact";
@@ -231,6 +286,9 @@ const PLAIN_CURSORS = ["auto", "default", "text"];
 // Stacked and zoomed, the frame keeps this much of the window for the top row and a margin.
 const STACKED_ZOOM_MARGIN = 26;
 const RESERVED = ["frame", "mode", "zoom", "screen", "answers"];
+const DETAIL_FORMS = ["tip", "collapsed", "inline"];
+// A box takes half the panel's width beside another when its buttons fit on this many lines there.
+const PAIR_LINES = 3;
 
 // Every config mistake the shell can name. The page still builds without the bad parts, then the
 // script throws them at its end, so a check sees a script error on a page it can measure.
@@ -265,7 +323,54 @@ function configProblems() {
     else if (!screenList.length) problems.push(`${name} has screens, but the config has no SCREENS`);
     else for (const s of q.screens) if (!screenList.includes(s)) problems.push(`${name}: screens names "${s}", which is not in SCREENS`);
   });
+  if (typeof DETAILS !== "undefined" && !DETAIL_FORMS.includes(DETAILS)) {
+    problems.push('DETAILS must be "tip", "collapsed" or "inline"');
+  }
+  problems.push(...shippedSets().problems);
+  const groupsStarted = new Set();
+  let lastGroup = null;
+  QUESTIONS.forEach((q, i) => {
+    const name = `QUESTIONS[${i}]` + (typeof q.title === "string" ? ` ("${q.title}")` : "");
+    if (q.width !== undefined && q.width !== "half" && q.width !== "full") problems.push(`${name}: width must be "half" or "full"`);
+    if (q.tips !== undefined) {
+      if (!q.tips || typeof q.tips !== "object" || Array.isArray(q.tips)) {
+        problems.push(`${name}: tips must be an object of option names and their tips`);
+      } else {
+        for (const [option, tip] of Object.entries(q.tips)) {
+          if (!Array.isArray(q.options) || !q.options.some((o) => String(o) === option)) {
+            problems.push(`${name}: tips names "${option}", which is not one of its options`);
+          } else if (typeof tip !== "string") problems.push(`${name}: the tip for "${option}" must be text`);
+        }
+      }
+    }
+    if (q.group === undefined) return;
+    if (typeof q.group !== "string" || !q.group) return problems.push(`${name}: group must be a name`);
+    if (q.group !== lastGroup && groupsStarted.has(q.group)) {
+      problems.push(`${name}: group "${q.group}" started earlier; keep a group's questions together`);
+    }
+    groupsStarted.add(q.group);
+    lastGroup = q.group;
+  });
   return problems;
+}
+
+// The config's SETS that the shell can show, and what is wrong with the rest. A config from before SETS
+// has none.
+function shippedSets() {
+  const sets = [], problems = [];
+  const given = typeof SETS === "undefined" ? [] : SETS;
+  if (!Array.isArray(given)) return { sets, problems: ["SETS must be a list of { name, text }"] };
+  given.forEach((set, i) => {
+    if (typeof set?.name !== "string" || !set.name.trim() || typeof set.text !== "string") {
+      return problems.push(`SETS[${i}] needs a name and the text Copy choices gave`);
+    }
+    const name = `SETS[${i}] ("${set.name}")`, first = given.findIndex((s) => s?.name === set.name);
+    if (set.name === "Mine") problems.push(`SETS[${i}]: "Mine" names the viewer's own picks; pick another name`);
+    else if (first !== i) problems.push(`${name} has the name of SETS[${first}]; their buttons would clash`);
+    else if (!parseChoices(set.text).total) problems.push(`${name} has no numbered choice lines`);
+    else sets.push({ name: set.name, text: set.text });
+  });
+  return { sets, problems };
 }
 
 const shellProblems = configProblems();
@@ -273,6 +378,15 @@ const shellScreens = typeof SCREENS !== "undefined" && Array.isArray(SCREENS) ? 
 const shellControls = CONTROLS.filter((c) => typeof c?.label === "string" && c.label && !RESERVED.includes(c.label)
   && Array.isArray(c.options) && c.options.length);
 const shellWhere = (q) => (Array.isArray(q.screens) ? q.screens.filter((s) => shellScreens.includes(s)) : []);
+const shellDetails = typeof DETAILS !== "undefined" && DETAIL_FORMS.includes(DETAILS) ? DETAILS : "tip";
+const shellGroup = (q) => (typeof q.group === "string" && q.group ? q.group : null);
+
+// An option's tip from its question's `tips`, or "" for none.
+function shellTip(q, option) {
+  const tips = q.tips && typeof q.tips === "object" ? q.tips : {};
+  const tip = Object.hasOwn(tips, String(option)) ? tips[String(option)] : "";
+  return typeof tip === "string" ? tip : "";
+}
 
 // The viewer's picks, kept in their browser under MOCK_ID: { question title: option } for each question
 // they clicked, never an untouched default, so a new version that reorders options opens on its own first
@@ -321,7 +435,9 @@ function savedAnswer(q) {
   return q.options?.includes(option) ? option : q.options?.[0];
 }
 
-const state = { frame: FRAMES[0], mode: MODES[0], screen: shellScreens[0], zoom: "Fit", answers: QUESTIONS.map(savedAnswer) };
+// The viewer's own picks. state.answers is what the render shows: these, or a pasted set's.
+const shellMine = QUESTIONS.map(savedAnswer);
+const state = { frame: FRAMES[0], mode: MODES[0], screen: shellScreens[0], zoom: "Fit", answers: shellMine.slice() };
 for (const c of shellControls) state[c.label] = c.options[0];
 
 const topRow = document.querySelector(".m-top"), main = document.querySelector(".m-main");
@@ -406,18 +522,21 @@ function update() {
     frameEl.scrollTo(0, 0);
     app.contentWindow?.scrollTo(0, 0);
   }
+  state.answers = shownAnswers();
   const html = render(state);
   if (app.srcdoc !== html) app.srcdoc = html;
   app.width = state.frame.width;
   app.height = state.frame.height;
   syncPressed();
+  syncCompare();
+  showPickedTips();
   const text = document.getElementById("copy-text");
   if (!text.hidden) text.value = choicesText();
   refit();
 }
 
 function choicesText() {
-  const lines = QUESTIONS.flatMap((q, i) => (q.options ? [`${i + 1}. ${q.title}: ${state.answers[i]}`] : []));
+  const lines = QUESTIONS.flatMap((q, i) => (q.options ? [`${i + 1}. ${q.title}: ${shellMine[i]}`] : []));
   return [document.title, ...lines].join("\n");
 }
 
@@ -441,44 +560,388 @@ function copyChoices() {
 // Every question back on its first option, and nothing kept.
 function resetChoices() {
   if (PICKS_KEY) try { localStorage.removeItem(PICKS_KEY); } catch {}
-  state.answers = QUESTIONS.map((q) => q.options?.[0]);
+  QUESTIONS.forEach((q, i) => { shellMine[i] = q.options?.[0]; });
   update();
   document.getElementById("copied").textContent = "Cleared.";
 }
 
+// A question's detail in its DETAILS form: an info mark that opens it, a toggle, or a paragraph.
+function addDetail(head, title, text, i) {
+  const id = `m-detail-${i}`;
+  if (shellDetails === "tip") {
+    const mark = document.createElement("button");
+    mark.type = "button";
+    mark.className = "m-info";
+    mark.textContent = "ⓘ";
+    mark.setAttribute("aria-label", `About question ${i + 1}`);
+    mark.setAttribute("aria-expanded", "false");
+    mark.setAttribute("aria-controls", id);
+    mark.setAttribute("aria-describedby", id);
+    const pop = document.createElement("div");
+    pop.className = "m-pop";
+    pop.id = id;
+    pop.textContent = text;
+    mark.addEventListener("click", () => {
+      const open = mark.getAttribute("aria-expanded") !== "true";
+      closeTips();
+      mark.setAttribute("aria-expanded", String(open));
+      mark.classList.toggle("m-shut", !open);
+    });
+    reopenOnVisit(mark);
+    title.after(mark, pop);
+    return;
+  }
+  const para = document.createElement("p");
+  para.className = "m-detail";
+  para.id = id;
+  para.textContent = text;
+  head.after(para);
+  if (shellDetails === "inline") return;
+  para.hidden = true;
+  const more = document.createElement("button");
+  more.type = "button";
+  more.className = "m-more";
+  more.textContent = "▸";
+  more.setAttribute("aria-label", `More on question ${i + 1}`);
+  more.setAttribute("aria-expanded", "false");
+  more.setAttribute("aria-controls", id);
+  more.addEventListener("click", () => {
+    const open = para.hidden;
+    para.hidden = !open;
+    more.textContent = open ? "▾" : "▸";
+    more.setAttribute("aria-expanded", String(open));
+  });
+  title.before(more);
+}
+
+// A tip opened by a tap stays until another opens, a tap lands elsewhere, or Escape. Escape also shuts
+// the tip that hover or focus shows, until the next visit to it.
+const SHOWN_BY_HOVER_OR_FOCUS = ".m-info:hover, .m-info:focus-visible, .m-seg button[data-tip]:hover, .m-seg button[data-tip]:focus-visible";
+function closeTips(e) {
+  for (const mark of document.querySelectorAll('.m-info[aria-expanded="true"]')) mark.setAttribute("aria-expanded", "false");
+  if (e?.key === "Escape") for (const el of document.querySelectorAll(SHOWN_BY_HOVER_OR_FOCUS)) el.classList.add("m-shut");
+}
+
+// What Escape shut shows again on the next visit: the pointer coming in or focus arriving. Leaving never
+// reopens it, since hover or focus may still hold it (a touch screen's :hover outlives its pointerleave).
+function reopenOnVisit(el) {
+  const reopen = () => el.classList.remove("m-shut");
+  el.addEventListener("pointerenter", reopen);
+  el.addEventListener("focus", reopen);
+}
+
 function buildPanel() {
   const holder = document.getElementById("questions");
+  let lastGroup = null;
   QUESTIONS.forEach((q, i) => {
+    const group = shellGroup(q);
+    if (group && group !== lastGroup) {
+      const heading = document.createElement("h3");
+      heading.className = "m-group";
+      heading.textContent = group;
+      holder.append(heading);
+    }
+    lastGroup = group ?? lastGroup;
     const box = document.createElement("div");
     box.className = "m-box";
+    box.dataset.q = String(i);
+    const head = document.createElement("div");
+    head.className = "m-qt";
     const title = document.createElement("h2");
     title.textContent = `${i + 1}. ${q.title}`;
-    const detail = document.createElement("p");
-    detail.textContent = q.detail;
-    box.append(title, detail);
+    head.append(title);
+    box.append(head);
+    const detail = typeof q.detail === "string" ? q.detail.trim() : "";
+    if (detail) addDetail(head, title, detail, i);
     const shows = shellWhere(q);
     if (shows.length) {
-      const row = segment(shows, () => state.screen, (screen) => { state.screen = screen; }, "m-where");
-      const label = document.createElement("span");
-      label.textContent = "Shows on:";
-      row.prepend(label);
-      box.append(row);
+      const chips = segment(shows, () => state.screen, (screen) => { state.screen = screen; }, "m-where");
+      chips.setAttribute("role", "group");
+      chips.setAttribute("aria-label", "Shows on");
+      for (const b of chips.children) b.title = `Shows on ${b.mockOption}`;
+      head.prepend(chips);
     }
     if (q.options) {
-      box.append(segment(q.options, () => state.answers[i], (option) => {
+      const seg = segment(q.options, () => shellMine[i], (option) => {
         savePick(q.title, option);
-        if (state.answers[i] === option) return;
-        state.answers[i] = option;
+        shellView = null;
+        if (shellMine[i] === option) return;
+        shellMine[i] = option;
         if (shows.length && !shows.includes(state.screen)) state.screen = shows[0];
-      }));
+      });
+      for (const b of seg.children) {
+        const tip = shellTip(q, b.mockOption);
+        if (!tip) continue;
+        b.dataset.tip = tip;
+        b.setAttribute("aria-description", tip);
+        reopenOnVisit(b);
+      }
+      box.append(seg);
+      if (q.options.some((o) => shellTip(q, o))) {
+        const line = document.createElement("p");
+        line.className = "m-ptip";
+        line.hidden = true;
+        box.append(line);
+      }
     }
     holder.append(box);
   });
   document.getElementById("choices").hidden = !QUESTIONS.some((q) => q.options);
   document.getElementById("copy").addEventListener("click", copyChoices);
   document.getElementById("reset").addEventListener("click", resetChoices);
+  document.getElementById("paste-add").addEventListener("click", pasteChoices);
   document.getElementById("kept").hidden = !storageWorks;
   document.getElementById("about").innerHTML = ABOUT;
+  document.addEventListener("click", (e) => { if (!e.target.closest?.(".m-info")) closeTips(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeTips(e); });
+}
+
+// On a touch screen, with no hover, each picked option's tip shows as a line under its row.
+function showPickedTips() {
+  for (const line of document.querySelectorAll("#questions .m-ptip")) {
+    const i = Number(line.parentElement.dataset.q), tip = shellTip(QUESTIONS[i], shellMine[i]);
+    line.hidden = !tip;
+    line.textContent = tip ? `${shellMine[i]}: ${tip}` : "";
+  }
+}
+
+// Two boxes in a row share a line when each one's buttons fit on PAIR_LINES lines at half width, or its
+// config says half; "full" never pairs. A group heading starts a new run, and a lone short box stays full.
+// It measures with every box at half width, so only when the questions' width changes, and it puts back
+// the panel's and the page's scroll, which the shorter measuring layout can cut short.
+let pairedWidth = -1;
+function pairBoxes() {
+  const holder = document.getElementById("questions");
+  if (holder.clientWidth === pairedWidth) return;
+  pairedWidth = holder.clientWidth;
+  const panel = document.querySelector(".m-panel"), page = document.scrollingElement;
+  const panelTop = panel.scrollTop, pageTop = page.scrollTop;
+  const boxes = [...holder.querySelectorAll(":scope > .m-box")];
+  for (const b of boxes) b.classList.add("m-half");
+  const fits = boxes.map((b) => {
+    const width = QUESTIONS[Number(b.dataset.q)].width;
+    if (width === "half" || width === "full") return width;
+    const seg = b.querySelector(".m-seg");
+    return !seg || (seg.scrollWidth <= seg.clientWidth
+      && new Set([...seg.children].map((c) => c.offsetTop)).size <= PAIR_LINES);
+  });
+  for (const b of boxes) b.classList.remove("m-half");
+  let waiting = null;
+  boxes.forEach((b, n) => {
+    if (b.previousElementSibling?.matches(".m-group")) waiting = null;
+    if (fits[n] === "full" || fits[n] === false) {
+      waiting = null;
+      return;
+    }
+    if (fits[n] === "half") b.classList.add("m-half");
+    if (!waiting) return void (waiting = b);
+    waiting.classList.add("m-half");
+    b.classList.add("m-half");
+    waiting = null;
+  });
+  panel.scrollTop = panelTop;
+  page.scrollTop = pageTop;
+}
+
+// Pasted choices: another viewer's Copy choices text, matched to the questions by title, so a set still
+// maps after questions move. The render shows one set at a time (shellView; null shows the viewer's own),
+// and the panel outlines the picks of the set shown last (shellCompare) where they differ. The sets are
+// kept as their text and matched again on each load, so a new version lists what no longer maps.
+// The config's SETS come first, marked fixed: no viewer removes one, and none is outlined until the
+// viewer shows it (seen), so a first look at the mock isn't steered by them. A pasted set keeps the name
+// it was stored under (stored) beside the name its button shows, which differs when a shipped set took it.
+const COMPARE_KEY = PICKS_KEY && `mocks:compare:${MOCK_ID}`;
+const shellSets = [];
+let shellView = null, shellCompare = null;
+
+// Lines of "N. title: option". The first line is skipped as the mock's title when it isn't a choice line
+// or is this mock's own title, even one that starts with a number; other lines that aren't choices, or
+// that name no question, are listed. The longest title that starts a
+// line wins, so a title holding ": " still matches.
+function parseChoices(text) {
+  const answers = QUESTIONS.map(() => undefined), unmatched = [];
+  let total = 0, matched = 0;
+  text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).forEach((line, n) => {
+    const choice = /^\d+\.\s+(.*)$/.exec(line);
+    let found = -1;
+    if (choice) QUESTIONS.forEach((q, i) => {
+      if (q.options && typeof q.title === "string" && choice[1].startsWith(`${q.title}:`)
+        && (found < 0 || q.title.length > QUESTIONS[found].title.length)) found = i;
+    });
+    if (n === 0 && (!choice || line === document.title)) return;
+    if (!choice) return unmatched.push([line, "is not a choice line"]);
+    total += 1;
+    if (found < 0) return unmatched.push([line, "no question has this title now"]);
+    const said = choice[1].slice(QUESTIONS[found].title.length + 1).trim();
+    const option = QUESTIONS[found].options.find((o) => String(o) === said);
+    if (option === undefined) return unmatched.push([line, `"${said}" is not one of its options now`]);
+    answers[found] = option;
+    matched += 1;
+  });
+  return { answers, unmatched, total, matched };
+}
+
+// The sets kept in storage, as [{ name, text }]. A stored value that isn't a list of sets, such as one
+// another page wrote under this key, reads as none, as picks do. Throws when storage does.
+function storedSets() {
+  const raw = localStorage.getItem(COMPARE_KEY);
+  let saved = [];
+  try {
+    saved = JSON.parse(raw ?? "[]");
+  } catch {}
+  return Array.isArray(saved) ? saved.filter((s) => typeof s?.name === "string" && typeof s.text === "string") : [];
+}
+
+// Applies one add or remove to the stored sets, re-read first so a second tab keeps the sets it added,
+// as savePick does for picks. A write that fails (a full quota) loses only this change; the tab's own
+// list, which the panel shows, already has it.
+function storeChange(change) {
+  if (!COMPARE_KEY) return;
+  try {
+    const sets = storedSets();
+    change(sets);
+    if (sets.length) localStorage.setItem(COMPARE_KEY, JSON.stringify(sets));
+    else localStorage.removeItem(COMPARE_KEY);
+  } catch {}
+}
+
+// `base`, or `base 2`, `base 3` and on: a name no set shows, nor "Mine", nor any in `taken`.
+function freeName(base, taken = []) {
+  const used = new Set(["Mine", ...shellSets.map((s) => s.name), ...taken]);
+  let name = base;
+  for (let n = 2; used.has(name); n++) name = `${base} ${n}`;
+  return name;
+}
+
+// The set the panel outlines when the one it outlined goes: the last pasted set, or a shipped one the
+// viewer has shown.
+function lastOutlined() {
+  return shellSets.findLast((s) => !s.fixed || s.seen)?.name ?? null;
+}
+
+// A stored set with a shipped set's name and text is a copy of it, such as one a page stored before SETS
+// existed: it stays in storage but doesn't show.
+function loadSets() {
+  for (const { name, text } of shippedSets().sets) shellSets.push({ name, text, fixed: true, ...parseChoices(text) });
+  // A stored set keeps its name unless a set already shown has it; one renamed skips every stored name,
+  // so it never takes the name of a set the viewer stored later.
+  if (COMPARE_KEY) try {
+    const stored = storedSets(), names = stored.map((s) => s.name);
+    for (const { name, text } of stored) {
+      if (shellSets.some((s) => s.fixed && s.name === name && s.text === text)) continue;
+      const shown = freeName(name) === name ? name : freeName(name, names);
+      shellSets.push({ name: shown, stored: name, text, ...parseChoices(text) });
+    }
+  } catch {}
+  shellCompare = lastOutlined();
+}
+
+function pasteChoices() {
+  const area = document.getElementById("paste"), name = document.getElementById("paste-name");
+  const note = document.getElementById("paste-note"), text = area.value;
+  const parsed = parseChoices(text);
+  if (!parsed.total) {
+    note.textContent = "That text has no numbered choice lines.";
+    return;
+  }
+  // A name no set has, here or stored by another tab, nor "Mine".
+  let stored = [];
+  if (COMPARE_KEY) try { stored = storedSets(); } catch {}
+  const added = freeName(name.value.trim() || `Pasted ${shellSets.filter((s) => !s.fixed).length + 1}`,
+    stored.map((s) => s.name));
+  shellSets.push({ name: added, stored: added, text, ...parsed });
+  storeChange((sets) => sets.push({ name: added, text }));
+  area.value = name.value = note.textContent = "";
+  shellView = shellCompare = added;
+  drawSets();
+  update();
+}
+
+function removeSet(set) {
+  if (set.fixed) return;
+  shellSets.splice(shellSets.indexOf(set), 1);
+  storeChange((sets) => {
+    // By name and text: another tab may since have stored a new set under the same name.
+    const at = sets.findIndex((s) => s.name === set.stored && s.text === set.text);
+    if (at >= 0) sets.splice(at, 1);
+  });
+  if (shellView === set.name) shellView = null;
+  if (shellCompare === set.name) shellCompare = shellView ?? lastOutlined();
+  drawSets();
+  update();
+}
+
+// Each set's row, with the lines that no longer map, and the Render shows buttons.
+function drawSets() {
+  const list = document.getElementById("sets");
+  list.replaceChildren();
+  for (const set of shellSets) {
+    const row = document.createElement("div");
+    row.className = "m-set";
+    const name = document.createElement("b");
+    name.textContent = set.name;
+    const count = document.createElement("span");
+    count.textContent = `${set.matched} of ${set.total} lines match${set.fixed ? " · in this mock" : ""}`;
+    row.append(name, count);
+    if (!set.fixed) {
+      const drop = document.createElement("button");
+      drop.type = "button";
+      drop.className = "m-drop";
+      drop.textContent = "×";
+      drop.setAttribute("aria-label", `Remove ${set.name}`);
+      drop.addEventListener("click", () => removeSet(set));
+      row.append(drop);
+    }
+    list.append(row);
+    if (!set.unmatched.length) continue;
+    const lines = document.createElement("ul");
+    lines.className = "m-unmatched";
+    for (const [line, why] of set.unmatched) {
+      const item = document.createElement("li"), code = document.createElement("code");
+      code.textContent = line;
+      item.append(code, ` ${why}`);
+      lines.append(item);
+    }
+    list.append(lines);
+  }
+  const view = document.getElementById("c-view");
+  view.hidden = !shellSets.length;
+  view.querySelector(".m-seg").replaceChildren(...["Mine", ...shellSets.map((s) => s.name)].map((name) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = name;
+    b.mockOption = name;
+    b.addEventListener("click", () => {
+      shellView = name === "Mine" ? null : name;
+      if (shellView) {
+        shellCompare = shellView;
+        shellSets.find((s) => s.name === shellView).seen = true;
+      }
+      update();
+    });
+    return b;
+  }));
+}
+
+function shownAnswers() {
+  const set = shellSets.find((s) => s.name === shellView);
+  return QUESTIONS.map((q, i) => (set && set.answers[i] !== undefined ? set.answers[i] : shellMine[i]));
+}
+
+// Presses the set shown, and outlines the compared set's picks where they differ from the viewer's.
+function syncCompare() {
+  for (const b of document.querySelectorAll("#c-view button")) b.setAttribute("aria-pressed", String(b.mockOption === (shellView ?? "Mine")));
+  const set = shellSets.find((s) => s.name === shellCompare);
+  for (const box of document.querySelectorAll("#questions > .m-box")) {
+    const i = Number(box.dataset.q), theirs = set?.answers[i];
+    for (const b of box.querySelectorAll(".m-seg button")) {
+      const marked = theirs !== undefined && theirs !== shellMine[i] && b.mockOption === theirs;
+      b.classList.toggle("m-theirs", marked);
+      const note = [marked ? `${set.name}'s pick` : "", b.dataset.tip ?? ""].filter(Boolean).join(". ");
+      if (note) b.setAttribute("aria-description", note);
+      else b.removeAttribute("aria-description");
+    }
+  }
 }
 
 function buildControls() {
@@ -542,10 +1005,11 @@ function scale() {
   setGrab();
 }
 
-// fitTop first: the row's height sets what scale() has left.
+// fitTop first: the row's height sets what scale() has left, and scale() what the panel has.
 function refit() {
   fitTop();
   scale();
+  pairBoxes();
 }
 
 // Drag to pan, on the render's own document (srcdoc is same-origin). Screen coordinates, since the
@@ -642,6 +1106,7 @@ app.addEventListener("load", () => {
     else if (e.target.nodeType === 1) savedScroll.inner[scrollPath(e.target)] = [e.target.scrollLeft, e.target.scrollTop];
   }, { capture: true, passive: true });
   attachPan(doc);
+  doc.addEventListener("pointerdown", () => closeTips());
   setGrab();
 });
 document.addEventListener("pointermove", panMove);
@@ -649,9 +1114,12 @@ document.addEventListener("pointerup", panEnd);
 
 buildControls();
 buildPanel();
+loadSets();
+drawSets();
 update();
 addEventListener("resize", refit);
 new ResizeObserver(refit).observe(document.querySelector(".m-main"));
+new ResizeObserver(pairBoxes).observe(document.getElementById("questions"));
 document.fonts.ready.then(refit);
 if (shellProblems.length) throw new Error(`Mock config: ${shellProblems.join("; ")}`);
 })();
