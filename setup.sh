@@ -307,7 +307,9 @@ old_cache_writes="$(old_cache_check)"
 [[ -z $old_cache_writes ]] \
   || { mkdir -p "$STATE_DIR" && printf '%s\n' "$old_cache_writes" >"$STATE_DIR/rebuild-caches-pending"; } \
   || warn "can't write $STATE_DIR/rebuild-caches-pending: the older install's caches need a rebuild (README, \"Upgrading from an older install\")"
-MERGED_SETTINGS="$(mktemp)"  # section 1's exit trap removes it
+# A template in $TMPDIR: BSD mktemp (macOS) ignores TMPDIR without one. Section 1's exit trap
+# removes it.
+MERGED_SETTINGS="$(mktemp "${TMPDIR:-/tmp}/dotclaude-settings.XXXXXX")"
 chmod 644 "$MERGED_SETTINGS"  # mktemp's 0600 would carry over to the installed copy
 python3 -I "$REPO_DIR/merge-settings.py" --checkout "$REPO_DIR" "$REPO_DIR/settings.json" \
   "$CLAUDE_DIR/settings.machine.json" "$CLAUDE_DIR/settings.json" > "$MERGED_SETTINGS" \

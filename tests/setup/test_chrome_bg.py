@@ -23,6 +23,13 @@ import time
 import unittest
 from urllib.parse import urlparse
 
+import _host
+
+# chrome-bg drives Windows Chrome from WSL2 and waits on signals with signal.sigtimedwait,
+# which macOS's Python lacks: the cases that reach that wait skip there.
+WSL_ONLY = unittest.skipIf(_host.DARWIN, "chrome-bg is WSL2 only; macOS's Python has no "
+                                         "signal.sigtimedwait, which its waits use")
+
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CLI = os.path.join(REPO, "bin", "chrome-bg")
 
@@ -159,6 +166,7 @@ class Framing(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             ws.recv(timeout=0.2)
 
+    @unittest.skipUnless(_host.LOCAL_BIND, _host.NO_BIND)
     def test_handshake_sends_no_origin_and_checks_accept(self):
         srv = socket.socket()
         srv.bind(("127.0.0.1", 0))
@@ -715,6 +723,7 @@ class Trust(unittest.TestCase):
         self.assertIn("chrome-bg run", out.getvalue())
 
 
+@WSL_ONLY
 class PageCount(unittest.TestCase):
     """page_count against a stub DevTools HTTP server: only pages count, and every failure is a
     Fail naming the read that failed, never a crash or a zero."""
@@ -795,6 +804,7 @@ class PageCount(unittest.TestCase):
 JUNK = {"junk": "{", "deep": "[" * 100000}  # RecursionError in json
 
 
+@WSL_ONLY
 class Malformed(unittest.TestCase):
     """Every JSON chrome-bg reads, junk or nested too deep: a Fail or a skip, never a crash."""
 
@@ -1320,6 +1330,7 @@ sys.exit(mod.main(sys.argv[3:]))
 '''
 
 
+@WSL_ONLY
 class Live(unittest.TestCase):
     """start, stop, run and gc end to end against the fake Windows side."""
 

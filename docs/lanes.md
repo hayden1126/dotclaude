@@ -422,7 +422,8 @@ new defects come from, so Hayden picked two pins (2026-11-04):
 - **The merge runs `gh pr merge <n> --merge --match-head-commit <sha>`** with the full commit Hayden
   approved, so GitHub refuses a head that moved. A refusal means a new ask. `--merge` is there
   because gh refuses to pick a method without a terminal. It can't cover a merge clicked on GitHub,
-  and the ask rule on `gh pr merge` stays.
+  and the ask rule on `gh pr merge` stays. A read of the required checks comes first, and
+  `--admin` only after one refusal ("Merging past a bypassed rule" below).
 
 A planned review that can't run keeps the gate closed (`docs/delegation.md`, "The review gate").
 
@@ -434,6 +435,110 @@ step 1 reports the merge as unproven, since a lane's `merged #N` can be wrong, a
 refusal tells no lane to merge until Hayden rules: the shared git dir is the thing in doubt. A merged
 `Keep open:` lane passes itself once the reinstall releases its install hold ("Using the merge
 wait"), so a chain stopped before the reinstall holds that pass without a message.
+
+## Merging past a bypassed rule (lane merge-admin, 2026-12-02)
+
+**The incident.** On 2026-11-19 a lane in another repo ran the merge step,
+`gh pr merge <n> --merge --match-head-commit <sha>`, and gh refused: "the base branch policy
+prohibits the merge". The same command with `--admin` merged, using Hayden's bypass of a
+code-owner review rule there. The skill had no next step for the refusal, and nothing stopped
+`--admin` from also passing a red check. Hayden's rule: never `--admin` past a red check.
+
+**The probe** (2026-12-02, a throwaway private repo; the full log is in the lane's archived
+`.lane/artifacts/admin-probe.txt`). Two rulesets on `main`, one with Hayden's admin role as an
+"always" bypass actor, one with no bypass actor, then classic branch protection with admins not
+enforced:
+
+| Case | Setup | Result |
+|---|---|---|
+| A | red required check, in the ruleset nobody bypasses | plain merge and `--admin` both refused |
+| B | a required check that never reported, same ruleset | `--admin` refused ("is expected") |
+| C1 | red required check, in the ruleset Hayden bypasses | `--admin` merged |
+| C2 | a required check that never reported, plus a missing review, in that ruleset | a plain merge merged |
+| D | red required check, in that ruleset | plain merge refused with the incident's text |
+| F | classic protection, admins not enforced, a required check that never reported | plain merge refused with the incident's text; `--admin` merged |
+
+So GitHub holds a check only where Hayden's login can't bypass it. Where it can, `--admin` passes
+red and never-run checks, and a plain merge passes a never-run one. `gh pr checks <n> --required`
+can't see a check that never ran: it showed green in C2 and printed "no required checks reported"
+(exit 1) in F. One `gh api graphql` query lists every required check, from rulesets
+(`baseRef.rules`) and classic protection (`baseRef.branchProtectionRule`) alike, and the lanes skill
+pairs it with the results of the approved commit itself (`object(oid:)`; review round 2: the PR's
+newest commit by date need not be its head). Without admin rights the classic list reads empty: on
+cli/cli (read access, 2026-12-02) `branchProtectionRule` was null while three reported checks
+carried GitHub's `isRequired` mark, so the read counts those too. A check that never ran behind a
+classic list the login can't read stays unseen; GitHub holds it there, since only an admin skips a
+classic required check (GitHub's model, not probed). The read also says when the commit has over
+100 results, which it doesn't see (`complete`). Untested: Actions check runs (a running one reads
+`PENDING`), a merge queue (its rule needs an org-owned repo) and org-level rulesets. `queue` reads
+rulesets only: a classic protection merge queue reads `false` (the GraphQL fields that would show it
+are named with "Merge", which met the old ask rule below). There a plain merge joins the queue
+rather than refusing, so the `--admin` retry is rarely reached.
+
+**The rule** (Hayden's picks, 2026-12-02):
+- Every merge, plain or `--admin`, the lead's included, first runs that read, and goes ahead only
+  when the head is the approved commit and every result of every required check is `SUCCESS`,
+  `NEUTRAL` or `SKIPPED`. The read keeps every result a name reports (a check run on push and on
+  pull_request, a re-run), so a red one can't hide behind a green one of the same name ("Every merge":
+  C2 showed a plain merge can pass a never-run check, so a gate only before `--admin` leaves that
+  open). The read is a copy-paste command in the skill, not a script: `gh api graphql` with `-f`
+  only runs under an allow rule with no prompt, where a script would need the sandbox off and a
+  prompt each run. It must stay a read hooks/gh_publish_check.py passes: that hook asks on a
+  GraphQL mutation and on a REST call that merges, and passes reads, a repo or owner named for
+  merge included (Hayden, 2026-12-02). Until then the ask rule `Bash(gh api *merge*)` caught any
+  read whose text held the word (a first draft's `merge_queue` key did), which is why the queue
+  check matches the rule type on `QUEUE`.
+- `--admin` comes only as a retry after the refusal "the base branch policy prohibits the merge",
+  with a fresh read, as a new merge ask naming it ("Retry after refusal"). No repo has to declare
+  anything, and the second ask costs one click on a merge that asks anyway.
+- Never `--admin` with a merge queue: gh's help says it skips the queue.
+- `--admin` skips every rule the login bypasses, not only the review that made the plain merge
+  refuse (review round 3). The read prints the base's ruleset rule types and the classic gates
+  beyond checks and reviews (`rules`), and `--admin` goes ahead only when each is a review rule,
+  `REQUIRED_STATUS_CHECKS` (which the read just showed green) or one no PR merge meets (`CREATION`,
+  `DELETION`, `NON_FAST_FORWARD`). Code scanning, deployments, workflows, signatures and the rest go
+  to Hayden by name. The type names come from GitHub's `RepositoryRuleType` enum (read 2026-12-02).
+  `--admin` also needs the approved commit to hold the base's tip (`git merge-base --is-ancestor`),
+  since it would skip a rule that the branch be up to date too.
+- Every merge ask names those other gates in plain words, saying the lane can't see their state
+  (Hayden's pick "Name them in the ask", review round 4): under an "always" bypass a plain merge
+  passed a missing review and a never-run check (C2), so it likely passes them too (unprobed).
+  Hayden's merge yes then covers them knowingly, with no extra stop.
+- A lead-run merge takes `<sha>` from the PR's head when the lead asks, not from the ready
+  report, whose reviewed commit a carry or a merge of main may have passed; the ask names that
+  reviewed commit and `git diff --stat` since it, so Hayden sees any change no review saw.
+- The read and the tip check run again after Hayden's yes, just before the merge command, and a
+  change means a new ask (review round 5): an ask can wait hours while other lanes merge or a
+  re-run turns a check red, and `--admin` would pass either. A branch behind its base is named in
+  the ask too, since a bypassed up-to-date rule would let even a plain merge through.
+- Known limit: hooks/gh_publish_check.py matches each `-f` value against Hayden's private gh
+  denylists, and the read names the repo inside its query, so a repo whose own name is listed has
+  its read refused. It fails closed; that merge goes to Hayden.
+- Untested, accepted: a required check pinned to one app is matched by name, so another app's
+  green check of the same name counts (needs a probe with an app-pinned check).
+- `tests/lanes/test_merge_docs.py` ties the skill's wording to these rules, and
+  `tests/delegation/test_settings.py` checks the read runs by rule and `--admin` merges still ask.
+
+## A repo's merge skill and relayed answers (lane merge-admin, 2026-12-02)
+
+Another repo's lead (2026-11-24) asked for generic merge-train steps: lead-run merges, a GO per run,
+batch deploys. Hayden picked "Pointer + relay check" over those six steps:
+
+- **The pointer.** A repo names its own merge and deploy skill on a line of its CLAUDE.md
+  (`Merge and deploy: the <name> skill.`; Hayden's pick over a lanes config setting, since every
+  session in the repo loads CLAUDE.md). The merging lane reads it before the merge, and the lead
+  before a merge turn and the post-merge chain. The repo's specifics stay in that skill. Never one
+  named `ship`: Claude Code's built-in /ship pushes without an ask, and a repo skill of that name
+  would hide one or the other.
+- **The relay check.** That repo's lead had acted on a lane's "Hayden said X". Now the lead finds
+  his words in the lane's transcript first. Hayden picked a recipe in the skill over a `lane said`
+  command: it fires only on a relayed claim. The recipe keeps typed prompts (a prompt typed while
+  the session works is a `queued_command` attachment, not a user record), question-dialog answers
+  with his notes, plan approvals (not an agent's, `isAgent`) and tool refusals with his note, whole
+  (review round 2: a cut at 400 characters dropped a dialog's second answer), and drops `isMeta`
+  records (skill bodies, other sessions' messages). `lane open`'s first prompt and what a /pass
+  sends (`/compact ...`, "Read your lane record ..., then continue with the approved next step.")
+  read as typed: the skill says they aren't his.
 
 ## One lead per main checkout (lane two-sessions, 2026-10-14)
 
@@ -1175,16 +1280,52 @@ no other, and the `git config --show-scope` that reads those credential keys.
 **What reaches the checkout.** Every byte written to the checkout comes from objects in the
 store, which git hash-checked as they arrived, through the conversions the verified trees'
 own `.gitattributes` files name: git takes attributes from those trees alone, never from the
-work tree or the shared dir. Before it writes, sync-main
-compares the checkout with its branch's commit: the index, every tracked file (its bytes, its
-type and its exec bit), and untracked files inside the dirs that hold tracked files, but for
-`__pycache__`. It refuses on a difference there. Untracked files at the checkout's root are not
-compared, since `.claude/`, `.lane/` and other local files live there, but an untracked root
-`.gitattributes` refuses. It then moves the files from that commit
-to the merge, reading objects from the store only, through an index of its own built from that
-commit (the checkout's index sits in the shared dir, and an entry planted there could convert
-what checkout writes). That index then replaces the checkout's, and the branch moves by
-compare-and-swap.
+work tree or the shared dir.
+
+Before it writes, sync-main compares the checkout with its branch's commit: the index, every
+tracked file (its bytes, its type and its exec bit), and untracked files inside the dirs that
+hold tracked files. It refuses on a difference in the index or a tracked file, in every repo,
+and on an untracked root `.gitattributes`, which read-tree would take its conversions from.
+Untracked files at the checkout's root are not compared, since `.claude/`, `.lane/` and other
+local files live there.
+
+An untracked file in a dir holding tracked files refuses only in a repo that installs from its
+checkout, since setup.sh links whole dirs and installs whatever sits in them (Hayden's pick C,
+2026-12-01). That is decided by what is installed, never by the repo's name: a dotclaude checkout
+(`install-state.py` and `setup.sh` at its root), or a link in setup.sh's managed dirs (or a
+`~/.tmux.conf` block line) pointing into the main checkout, a worktree git lists for it, a lane
+or the lanes root. When it can't tell (a managed dir it can't list, a lane record `lane ls`
+leaves out, `install-state.py` failing), it is strict. Elsewhere an untracked file is left as it
+is, and one warning names those `git status` would show (a dir only when it isn't ignored and
+a file below it isn't either); ignored ones pass silently (Hayden's pick, 2026-12-02).
+The warning comes before any
+other refusal, so it is never lost to one.
+
+In every repo, `__pycache__` dirs and dirs that hold nothing at any depth pass, as git status
+never shows one (Claude Code's `.claude/.cc-writes`, an emptied `.claude/worktrees`). A link,
+FIFO or socket anywhere below counts as something, and so does a dir it can't read. In a repo
+that installs from its checkout, either one still counts where setup.sh would link a dir
+(`hooks/x.sh/`, `skills/x/`, `skills/__pycache__/`: `install-state.py`'s `DIR_LINKS`), since
+setup.sh links it there after moving aside what sat at the link's place.
+
+After it predicts the merge, and before it writes anything, sync-main refuses in every repo an
+untracked path (ignored or not, at the root too) that the merge would write over or delete:
+a file or link where the merge adds a path, a non-dir where the merge needs a dir, or a file
+below a dir where the merge adds a file (an empty dir there passes: read-tree removes it). git's
+read-tree refuses an unignored one, but writes over or deletes an ignored one without a word.
+It looks again just before read-tree runs. On a case-insensitive filesystem (macOS, by default) a
+path that differs from a tracked one only in case counts as tracked, so a PR that renames by
+case alone passes. In a repo that installs from its checkout, it also compares the dirs the
+merge first puts tracked files in, so their untracked files refuse before the checkout moves
+rather than after, and a dir setup.sh links that the merge stops tracking (a skill it removes)
+refuses while untracked files or dirs (a `scripts/__pycache__`, even an empty one) would keep
+it on disk to be linked.
+
+It then moves the files from that commit to the merge, reading objects from the store only,
+through an index of its own built from that commit (the checkout's index sits in the shared dir,
+and an entry planted there could convert what checkout writes). That index then replaces the
+checkout's, and the branch moves by compare-and-swap. A move that fails while writing (a full
+disk) says some of the merge's files may be on disk; the branch and index stay at the old commit.
 Afterwards it compares the checkout with the merge again, the same way, and runs `git fsck` on
 the shared repo.
 A difference or a fsck finding is reported: don't install from that checkout until it is
@@ -1238,9 +1379,18 @@ find out who made it before anything else runs git in that repo.
   doesn't cover them (DA1).
 - When no lane holds the install, the checkout is a mix of old and new verified files while the
   files move. Anything that runs from it in that moment sees the mix.
-- `__pycache__` dirs and untracked files at the checkout's root, but for `.gitattributes`, are
-  not compared. An untracked `.gitattributes` anywhere steers no conversion, since attributes
-  come from the verified trees alone.
+- `__pycache__` dirs and dirs holding nothing at any depth, outside setup.sh's `DIR_LINKS`, and
+  untracked files at the checkout's root, but for `.gitattributes`, are not compared. An
+  untracked `.gitattributes` anywhere steers no conversion, since attributes come from the
+  verified trees alone. `DIR_LINKS` names only setup.sh's own globs: another repo's installer
+  that links a dir from its checkout gets no such check.
+- In a repo that doesn't install from its checkout, untracked files only warn. The ignore rules
+  that warning reads come from the repo's `.gitignore` files, the shared `info/exclude` and
+  config, or else git's default global file (`~/.config/git/ignore`), never a
+  `core.excludesFile` the global config names (sync-main's git reads no global config). A lane
+  can write the shared dir, so it can hide a name from the warning; nothing else reads those
+  rules. A repo other than dotclaude with nothing installed yet on this machine reads as
+  installing nothing until its first install; a dotclaude checkout is strict from the start.
 - The store's path (DA12). sync-main opens the stores' dir by fd from the home dir, never through
   a link, holds it open for the run, and before each git step checks that the path still leads
   there. git takes the path, though, so a sandbox that can write the home dir can still rename an

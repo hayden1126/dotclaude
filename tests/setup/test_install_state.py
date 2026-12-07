@@ -730,6 +730,39 @@ class LinksInto(Machine):
         self.assertEqual(install_state.links_into(self.b, self.env), [])
 
 
+class DirLinks(unittest.TestCase):
+    def test_every_dir_link_glob_is_a_source(self):
+        self.assertEqual(set(install_state.DIR_LINKS) - set(install_state.SOURCES), set())
+
+    def test_the_file_only_loops_test_for_a_file(self):
+        # bin/* and skills/*/scripts/* are left out of DIR_LINKS because setup.sh links a
+        # regular file there only; this pins that `-f` test.
+        with open(SETUP) as f:
+            text = f.read()
+        self.assertIn('[[ -f "$exe" && -x "$exe" ]] || continue', text)
+        self.assertEqual(set(install_state.SOURCES) - set(install_state.DIR_LINKS),
+                         {"bin/*", "skills/*/scripts/*"})
+
+
+class UnreadableDirs(Machine):
+    """`lane sync-main` stays strict when a managed dir hides its links (unreadable_dirs)."""
+
+    def test_missing_dirs_and_a_file_in_place_of_one_are_fine(self):
+        write(os.path.join(self.claude, "skills"))  # a file where the dir would be
+        self.assertEqual(install_state.unreadable_dirs(self.env), [])
+
+    def test_a_dir_that_cant_be_listed_is_named(self):
+        if os.geteuid() == 0:
+            self.skipTest("root lists a mode-000 dir")
+        hooks = os.path.join(self.claude, "hooks")
+        os.makedirs(hooks)
+        os.chmod(hooks, 0)
+        self.addCleanup(os.chmod, hooks, 0o755)
+        found = install_state.unreadable_dirs(self.env)
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0].startswith(f"{hooks} (PermissionError: "), found)
+
+
 class Plugins(Machine):
     def setUp(self):
         super().setUp()
@@ -797,10 +830,8 @@ class Plugins(Machine):
     def plugins_cli(self):
         """`install-state.py plugins` in a child capped at 1 GiB of address space and 20 seconds:
         a blocking open or an endless read fails the test, not the machine."""
-        def cap():
-            resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
         return subprocess.run([sys.executable, INSTALL_STATE, "plugins"], env=self.env,
-                              capture_output=True, text=True, timeout=20, preexec_fn=cap)
+                              capture_output=True, text=True, timeout=20, preexec_fn=capped)
 
     def test_a_fifo_a_device_link_and_a_dangling_link_hash_promptly(self):
         # A mod dir is a linked checkout dir, which sandboxed Bash in a lane can write.
@@ -853,8 +884,11 @@ def sparse(path, size=2 << 30):
 
 
 def capped():
-    """A child's limits: 1 GiB of address space, so an endless read fails it, not the machine."""
-    resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+    """A child's limits: 1 GiB of address space, so an endless read fails it, not the machine.
+    Not on macOS: a process there maps hundreds of GiB of shared region, so Darwin refuses any
+    cap below that, and XNU doesn't enforce RLIMIT_AS anyway; the timeouts still bound it."""
+    if sys.platform != "darwin":
+        resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
 
 
 # One install-state.py call in a child, by name: hold, prune and plugins through main() as the

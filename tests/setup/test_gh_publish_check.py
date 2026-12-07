@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -289,7 +290,7 @@ class Files(Base):
                         "gh pr create -F - < b.md", "gh pr comment 3 --body-file - <<'EOF'\nok\nEOF",
                         "gh issue comment 3 -F - <<< 'ok'", "gh api repos/o/r/issues --input -",
                         "gh api graphql -F query=@- <<'EOF'\nmutation { x }\nEOF",
-                        "gh pr edit 3 -dF-"):
+                        "gh pr comment 3 -eF-"):
             with self.subTest(command=command):
                 reason = self.denied(command)
                 self.assertIn("gh can't read a body from stdin here", reason)
@@ -331,6 +332,79 @@ class Files(Base):
     def test_an_unparsable_command_naming_gh_denies(self):
         self.assertIn("can't be parsed", self.denied("gh pr create -t 'open"))
         self.assertIsNone(self.judge("echo 'open"))
+
+
+class Attach(Base):
+    """--attach uploads a file, so it gets the checks a --body-file does, read as `path#alt`."""
+
+    def setUp(self):
+        super().setUp()
+        self.secret = self.write("secret/shot.png", "x\n")
+        self.write("claude/settings.json", json.dumps(
+            {"sandbox": {"filesystem": {"denyRead": [os.path.dirname(self.secret)]}}}))
+        self.write("proj/shot.png", "png\n")
+
+    def test_a_hidden_file_is_refused_in_every_form(self):
+        for form in ("pr create -t t -b b", "pr edit 3", "pr comment 3 -b b",
+                     "issue create -t t -b b", "issue edit 3", "issue comment 3 -b b"):
+            for attach in (f"--attach {self.secret}", f"--attach '{self.secret}#alt text'",
+                           f"--attach={self.secret}#alt"):
+                command = f"gh {form} {attach}"
+                with self.subTest(command=command):
+                    reason = self.denied(command)
+                    self.assertIn("`--attach`", reason)
+                    self.assertIn("lies under the sandbox read deny", reason)
+
+    def test_a_clean_file_passes(self):
+        for command in ("gh pr comment 3 --attach shot.png",
+                        "gh pr comment 3 --attach './shot.png#The login error state'",
+                        f"gh issue create -t t -b b --attach={self.proj}/shot.png#alt"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.judge(command))
+
+    def test_the_alt_text_is_checked_as_posted_text(self):
+        self.active()
+        reason = self.denied(f"gh pr comment 3 --attach 'shot.png#{WORD}'")
+        self.assertIn("`--attach` alt text", reason)
+        self.assertIn("`--attach` alt text", self.denied('gh pr comment 3 --attach "shot.png#$X"'))
+        self.assertIsNone(self.judge("gh pr comment 3 --attach 'shot.png#fine'"))
+
+    def test_every_attach_is_checked(self):
+        reason = self.denied(f"gh pr comment 3 --attach shot.png --attach {self.secret}#x")
+        self.assertIn("lies under the sandbox read deny", reason)
+
+    def test_a_value_with_two_hashes_is_refused(self):
+        self.write("proj/a#b.png", "png\n")
+        self.assertIn("more than one #", self.denied("gh pr comment 3 --attach 'a#b.png#alt'"))
+
+    def test_a_file_over_the_cap_is_refused(self):
+        with open(os.path.join(self.proj, "big.png"), "wb") as f:
+            f.write(b"\0" * (G.ATTACH_MAX + 1))
+        self.assertIn("is over", self.denied("gh pr comment 3 --attach big.png"))
+
+
+class UnknownFlags(Base):
+    """A flag the tables don't list may take a value gh reads as a file: it refuses."""
+
+    def test_an_unknown_long_flag_is_refused_naming_it(self):
+        for command in ("gh pr comment 3 -b b --upload x.png", "gh issue create -t t --frob",
+                        "gh pr create --frob=1 -t t -b b", "gh api repos/o/r --frob"):
+            with self.subTest(command=command):
+                reason = self.denied(command)
+                self.assertIn("`--frob`" if "frob" in command else "`--upload`", reason)
+                self.assertIn("doesn't know", reason)
+
+    def test_an_unknown_short_flag_is_refused_naming_it(self):
+        for command in ("gh pr comment 3 -b b -Z x.png", "gh pr create -dZ -t t -b b"):
+            with self.subTest(command=command):
+                self.assertIn("`-Z`", self.denied(command))
+
+    def test_known_booleans_pass(self):
+        for command in ("gh pr create -d -t t -b b --dry-run", "gh pr create -dw -t t -b b",
+                        "gh pr comment 3 -b b --edit-last --yes", "gh pr merge 3 -sd --auto",
+                        "gh api repos/o/r --paginate -i", "gh pr create --draft=true -t t -b b"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.judge(command))
 
 
 class Index(Base):
@@ -408,29 +482,226 @@ class GraphQL(Base):
         self.assertEqual(got[0], "deny")
 
 
-class PinnedToGh(unittest.TestCase):
-    """VALUE_FLAGS matches the installed gh's own help."""
+class Merges(Base):
+    """The merge ask lives here, not in a settings rule (Hayden, 2026-12-02): a gh api call that
+    merges or queues a merge asks, and a read that names merge passes."""
 
-    def test_value_flags_match_gh_help(self):
+    MUTATIONS = ("mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId }",
+                 "enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId }",
+                 "enqueuePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId }",
+                 "mergeBranch(input: {repositoryId: \"x\", base: \"main\", head: \"f\"}) { "
+                 "clientMutationId }")
+
+    def asks(self, command, cwd=None):
+        got = self.judge(command, cwd)
+        self.assertEqual(got and got[0], "ask", (command, got))
+        return got[1]
+
+    def test_rest_merges_ask_in_every_method_spelling(self):
+        self.write("proj/b.json", '{"merge_method": "merge"}\n')
+        for command in ("gh api -X PUT repos/o/r/pulls/5/merge",
+                        "gh api -XPUT repos/o/r/pulls/5/merge",
+                        "gh api -X=PUT repos/o/r/pulls/5/merge",
+                        "gh api --method PUT repos/o/r/pulls/5/merge",
+                        "gh api --method=put repos/o/r/pulls/5/merge",
+                        "gh api --method PATCH repos/o/r/pulls/5/merge",
+                        "gh api -X GET -X PUT repos/o/r/pulls/5/merge",  # the last one wins
+                        "gh api repos/o/r/pulls/5/merge -f merge_method=squash",
+                        "gh api repos/o/r/pulls/5/merge -F merge_method=squash",
+                        "gh api repos/o/r/pulls/5/merge --field merge_method=squash",
+                        "gh api repos/o/r/pulls/5/merge --raw-field merge_method=squash",
+                        "gh api repos/o/r/pulls/5/merge --input b.json",
+                        "gh api -X $M repos/o/r/pulls/5/merge",
+                        "gh api -H 'X-HTTP-Method-Override: PUT' repos/o/r/pulls/5/merge",
+                        "cd sub && gh api -X PUT repos/o/r/pulls/5/merge",
+                        "bash -c 'gh api -X PUT repos/o/r/pulls/5/merge'"):
+            with self.subTest(command=command):
+                self.asks(command)
+
+    def test_rest_merges_ask_in_every_path_spelling(self):
+        for path in ("repos/o/r/pulls/5/merge", "/repos/o/r/pulls/5/merge",
+                     "https://api.github.com/repos/o/r/pulls/5/merge",
+                     "https://ghe.example/api/v3/repos/o/r/pulls/5/merge",
+                     "api/v3/repos/o/r/pulls/5/merge",
+                     "repos/{owner}/{repo}/pulls/5/merge", "repos/o/r/pulls/5/merge?x=1",
+                     "repos/o/r/pulls/5/merge/", "repos/o/r/pulls/5/merge#x",
+                     "repos/o/r/pulls/5/%6Derge", "REPOS/o/r/PULLS/5/MERGE",
+                     "repos//o/r/pulls/5/merge", "repos/o/r/pulls/5/x/../merge",
+                     "repos/o/r/merges", "repos/o/r/merge-upstream", "merges", "$EP"):
+            with self.subTest(path=path):
+                self.asks(f"gh api -X PUT '{path}'" if "$" not in path
+                          else f"gh api -X PUT {path}")
+        self.assertIn("merge", self.asks("gh api -X PUT repos/o/r/pulls/5/merge"))
+
+    def test_an_unreadable_endpoint_with_fields_asks(self):
+        for command in ("gh api $EP -f base=main -f head=f",
+                        "gh api \"$EP\" --input b.json", "gh api ${EP} -X POST"):
+            with self.subTest(command=command):
+                self.write("proj/b.json", '{"base": "main"}\n')
+                self.asks(command)
+
+    def test_graphql_merge_mutations_ask_in_every_spelling(self):
+        esc = "\\" + "u006d"  # a JSON escape for m, built here so no tool rewrites it
+        for n, m in enumerate(self.MUTATIONS):
+            doc = f"mutation {{ {m} }}"
+            self.write(f"proj/q{n}.graphql", doc + "\n")
+            self.write(f"proj/i{n}.json", json.dumps({"query": doc}) + "\n")
+            self.write(f"proj/e{n}.json",
+                       json.dumps({"query": doc}).replace('"mutation', '"' + esc + "utation")
+                       + "\n")
+            for command in (f"gh api graphql -f query='{doc}'",
+                            f"gh api graphql -F query=@q{n}.graphql",
+                            f"gh api graphql --input i{n}.json",
+                            f"gh api graphql --input e{n}.json",
+                            f"gh api graphql/ -f query='{doc}'",
+                            f"gh api 'graphql?x=1' -f query='{doc}'",
+                            f"gh api https://api.github.com/graphql/ --input e{n}.json",
+                            f"gh api api/graphql -f query='{doc}'"):
+                with self.subTest(command=command):
+                    reason = self.asks(command)
+                    self.assertIn("merge", reason)
+
+    def test_graphql_in_the_url_or_a_suffixed_endpoint_asks(self):
+        # Review round 1: a query in the endpoint's own query string, and an endpoint such as
+        # graphql.json, got no ask. Whether GitHub accepts either is unprobed; fail closed.
+        m = self.MUTATIONS[0]
+        for command in (f"gh api -X POST 'graphql?query=mutation{{{m}}}'",
+                        "gh api -X POST 'graphql?query=%6Dutation%7BmergePullRequest(input:"
+                        "%7B%7D)%7Bx%7D%7D'",
+                        f"gh api -X POST 'graphql?query=mutation+{{{m}}}'",
+                        # Review round 3: a GET (no -X, no field) with literal braces read as a
+                        # blind endpoint, whose own text went unscanned.
+                        f"gh api 'graphql?query=mutation{{{m}}}'",
+                        f"gh api graphql.json -f query='mutation {{ {m} }}'",
+                        f"gh api 'graphql;x' -f query='mutation {{ {m} }}'"):
+            with self.subTest(command=command):
+                self.assertIn("merge", self.asks(command))
+
+    def test_a_flag_before_the_command_word_is_refused(self):
+        # Review round 2: cobra hands a flag before `api` on to the api command (gh 2.89.0,
+        # probed 2026-12-05: `gh -X POST api rate_limit` reached the auth step, and `gh -Z api
+        # rate_limit` read api as -Z's value), which this parser can't place.
+        for command in ("gh -XPUT api repos/o/r/pulls/5/merge",
+                        "gh -X PUT api repos/o/r/pulls/5/merge",
+                        "gh -fquery='mutation { mergePullRequest { x } }' api graphql",
+                        "gh --method PUT api repos/o/r/pulls/5/merge",
+                        "gh -b x pr comment 5", "gh -R o/r -X PUT api repos/o/r/pulls/5/merge"):
+            with self.subTest(command=command):
+                self.assertIn("before", self.denied(command))
+        for command in ("gh -R o/r api repos/o/r/pulls/5", "gh --repo=o/r pr view 5",
+                        "gh --version", "gh -R o/r issue comment 5 --body x"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.judge(command))
+
+    def test_placeholders_and_braces_gh_or_bash_fill_ask(self):
+        # Review round 2: gh fills {branch} (which may hold slashes), {owner} and {repo} after
+        # this check reads the path, and a brace sequence like {m..m} reads as a literal word.
+        for endpoint in ("repos/{owner}/{repo}/pulls/5/{branch}", "repos/{branch}/merge",
+                         "repos/:owner/:repo/pulls/5/:branch", "repos/o/r/pulls/5/{repo}",
+                         "repos/o/r/pulls/5/{m..m}erge", "repos/o/r/pulls/5/{merge,x}"):
+            with self.subTest(endpoint=endpoint):
+                self.asks(f"gh api -X PUT '{endpoint}'")
+        self.asks("gh api -X POST '{branch}' -f query='mutation { x }'")
+        # The owner and repo slots hold a placeholder in every ordinary call: no ask on a read,
+        # and a read whose URL only names a mutation is no GraphQL call (review round 4).
+        # Review round 5: GraphQL is told from the path's shape, never a substring of the URL.
+        for read in ("repos/{owner}/{repo}/contents/docs/mutation.md?ref={branch}",
+                     "repos/{owner}/{repo}/contents/graphql/mutation.md?ref={branch}",
+                     "repos/{owner}/{repo}/contents/mutation.md?ref=graphql-{branch}"):
+            with self.subTest(read=read):
+                self.assertIsNone(self.judge(f"gh api '{read}'"))
+        # Accepted limit (review rounds 4 to 6): a GET whose {branch} fill gh may turn into
+        # graphql gets no ask. It needs a crafted branch name and GitHub running a GET mutation,
+        # which the GraphQL-over-HTTP spec forbids; any other method asks as a blind endpoint.
+        m = "mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}"
+        for endpoint in ("{branch}", "https://{branch}", "repos/acme/mutation-testing/branches/"
+                         "{branch}"):
+            with self.subTest(endpoint=endpoint):
+                self.assertIsNone(self.judge(f"gh api '{endpoint}?query={m}'"))
+                self.asks(f"gh api -X POST '{endpoint}?query={m}'")
+        self.assertIsNone(self.judge("gh api 'repos/{owner}/{repo}/pulls/5/merge'"))
+        self.assertIsNone(self.judge("gh api -X POST 'repos/{owner}/{repo}/issues' -f title=t"))
+
+    def test_naming_a_merge_mutation_stays_linear(self):
+        # Review round 3: MERGE_FIELD's leading \w* backtracked quadratically on a long word
+        # run (a base64 blob in createCommitOnBranch), past the shim's 4 s kill.
+        for blob in ("A" * 200000, "merge" * 40000, "enqueue" * 30000):
+            with self.subTest(blob=blob[:10]):
+                self.write("proj/big.json", json.dumps({"query": f"mutation {{ x(c: \"{blob}\") }}"}))
+                t = time.monotonic()
+                got = self.judge("gh api graphql --input big.json")
+                self.assertLess(time.monotonic() - t, 1.0)
+                self.assertEqual(got and got[0], "ask", got)
+
+    def test_deeply_nested_input_json_never_raises(self):
+        # Review round 1: json_strings recursed outside the try, so a deep --input raised
+        # RecursionError out of judge (the shim then denies every gh call).
+        for n in (1000, 5000, 50000):
+            with self.subTest(depth=n):
+                self.write("proj/d.json", "[" * n + "]" * n)
+                self.assertIsNone(self.judge("gh api graphql --input d.json"))
+
+    def test_reads_that_name_merge_pass(self):
+        with open(os.path.join(REPO, "skills", "lanes", "SKILL.md")) as f:
+            read = next(line.strip() for line in f if line.strip().startswith("gh api graphql "))
+        read = (read.replace("<owner>", "merge-o").replace("<repo>", "merge-x")
+                .replace("<n>", "5").replace("<sha>", "0123abcd" * 5))
+        for command in (read,
+                        "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { "
+                        "mergeQueue { entries(first: 5) { nodes { position } } } } }'",
+                        "gh api graphql -f query='{ x { mergeStateStatus mergedAt } }' "
+                        "--jq .data",
+                        "gh api repos/o/r/pulls/5/merge",
+                        "gh api -X GET repos/o/r/pulls/5/merge",
+                        "gh api -X GET repos/o/r/pulls/5/merge -f x=1",
+                        "gh api repos/o/r/issues/5/timeline --paginate --jq "
+                        "'.[] | select(.event == \"removed_from_merge_queue\")'",
+                        "gh api repos/o/r/pulls/5 --jq .merged_at",
+                        "gh api repos/merge/merge-tools/issues -f title=t -f body=b",
+                        "gh api repos/o/r/issues/5/comments -f body='merge it'"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.judge(command))
+
+    def test_an_unreadable_merge_file_denies(self):
+        for command in ("gh api graphql --input missing.json",
+                        "gh api graphql -F query=@missing.graphql",
+                        "gh api repos/o/r/pulls/5/merge --input missing.json",
+                        "gh api graphql --input /etc/hostname",
+                        "gh api -X PUT repos/o/r/pulls/5/merge --bogus"):
+            with self.subTest(command=command):
+                self.denied(command)
+
+
+class PinnedToGh(unittest.TestCase):
+    """Each flag the installed gh's help lists for a form sits in VALUE_FLAGS or BOOL_FLAGS, as
+    the kind gh gives it and with its short. The tables may list more (a newer gh's flags, which
+    an older gh rejects anyway); a flag they lack is refused, so this names it."""
+
+    def test_the_tables_hold_every_flag_of_gh_help(self):
         gh = shutil.which("gh")
         if not gh:
             self.skipTest("gh is not installed")
         cfg = tempfile.mkdtemp(prefix="gh-cfg-")
         self.addCleanup(shutil.rmtree, cfg, ignore_errors=True)
         env = dict(os.environ, GH_CONFIG_DIR=cfg, GH_NO_UPDATE_NOTIFIER="1", NO_COLOR="1")
-        for form, flags in G.VALUE_FLAGS.items():
+        for form, values in G.VALUE_FLAGS.items():
             words = ["help", "api"] if form == ("api",) else ["help", *form]
             out = subprocess.run([gh, *words], capture_output=True, text=True, env=env,
                                  timeout=30).stdout
-            found = {}
+            value, boolean = {}, {}
             for sec in re.findall(r"^(?:INHERITED )?FLAGS\n(.*?)(?=^\S|\Z)", out, re.M | re.S):
                 for line in sec.splitlines():
                     m = re.match(r"\s+(?:(-\w), )?(--[\w-]+) (\S+)\s{2,}", line + "  ")
                     if m and not line.split(m.group(2), 1)[1].startswith("  "):
-                        found[m.group(2)] = m.group(1)
+                        value[m.group(2)] = m.group(1)
+                    elif m := re.match(r"\s+(?:(-\w), )?(--[\w-]+)", line):
+                        boolean[m.group(2)] = m.group(1)
             with self.subTest(form=form):
                 self.assertTrue(out, "gh help printed nothing")
-                self.assertEqual(found, flags)
+                self.assertTrue(value or boolean, "gh help listed no flags")
+                self.assertEqual(value, {k: values.get(k, "missing") for k in value})
+                self.assertEqual(boolean, {k: G.BOOL_FLAGS[form].get(k, "missing")
+                                           for k in boolean})
 
 
 class Shim(unittest.TestCase):
@@ -489,6 +760,33 @@ class Shim(unittest.TestCase):
                 for command in ("ls", "echo hi", "ls -la", "gh run list", "echo gh",
                                 "ghpr api", "git push origin gh-pr", "gh-pr issue"):
                     self.assertEqual(self.run_shim(command), "", command)
+
+    def test_a_path_without_cat_still_judges_the_event(self):
+        # The shim reads the event with a builtin: a PATH holding no cat (a Mac's /usr/bin;
+        # here one dir holding only bash, python3 and readlink) still gets it read.
+        tools = os.path.join(self.tmp, "tools")
+        os.makedirs(tools)
+        os.symlink(shutil.which("bash"), os.path.join(tools, "bash"))
+        os.symlink(sys.executable, os.path.join(tools, "python3"))
+        os.symlink(shutil.which("readlink"), os.path.join(tools, "readlink"))
+        self.assertIsNone(shutil.which("cat", path=tools))
+        with open(MODULE) as f:
+            self.module(f.read().replace("\nINDEX = None", f"\nINDEX = {self.index!r}"))
+        self.env["PATH"] = tools
+        out = json.loads(self.run_shim(f"gh pr create -t 'x {WORD}'"))
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.module("import sys\nsys.exit(3)\n")
+        out = json.loads(self.run_shim("gh pr view 5"))
+        self.assertIn("could not run", out["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_an_empty_event_is_refused(self):
+        for raw in ("", "   \n", " \t\n" * 20000):  # the last within the hook's timeout
+            with self.subTest(raw=raw[:8]):
+                p = subprocess.run(["bash", SHIM], input=raw, capture_output=True, text=True,
+                                   timeout=4)
+                out = json.loads(p.stdout)["hookSpecificOutput"]
+                self.assertEqual(out["permissionDecision"], "deny")
+                self.assertIn("got no hook event", out["permissionDecisionReason"])
 
     def test_the_shim_is_executable(self):
         self.assertTrue(os.access(SHIM, os.X_OK))

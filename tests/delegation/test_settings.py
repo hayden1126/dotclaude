@@ -14,7 +14,9 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 import unittest
+from unittest import mock
 
 import command_inventory as inv
 from _paths import REPO, load_script
@@ -305,12 +307,13 @@ class Baseline(unittest.TestCase):
         self.assertLessEqual(h["timeout"], 10)  # every stop waits for it
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "stop-check.sh"), os.X_OK))
 
-    def test_the_overwrite_guard_is_wired_on_write_and_fails_open(self):
+    def test_the_overwrite_guard_is_wired_on_write_and_bash_and_fails_open(self):
         # The Write tool's own read-before-write check last fired in 2.1.285. The guard runs
-        # on every Write, the main thread's included, and denies by JSON, never by exit code.
-        (cmd,) = commands("PreToolUse", "Write")
+        # on every Write and Bash call, the main thread's included, and denies by JSON, never
+        # by exit code.
+        (cmd,) = commands("PreToolUse", "Write|Bash")
         self.assertEqual(cmd, 'bash "$HOME/.claude/hooks/overwrite-guard.sh"')
-        (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "Write"]
+        (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "Write|Bash"]
         self.assertLessEqual(entry["hooks"][0]["timeout"], 5)
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "overwrite-guard.sh"), os.X_OK))
 
@@ -1064,7 +1067,10 @@ class Baseline(unittest.TestCase):
                  # force globs don't stop a pinned lease on it.
                  "git push origin master",
                  "git push origin master:refs/heads/master --force-with-lease=refs/heads/master:0123abcd",
-                 "gh pr merge 5 --squash", "gh api -X PUT repos/o/r/pulls/5/merge",
+                 # gh api's merges ask in hooks/gh_publish_check.py instead (inventory HOOK_ASKS).
+                 "gh pr merge 5 --squash",
+                 # The lanes skill's --admin retry (lane merge-admin) asks like any merge.
+                 "gh pr merge 5 --merge --admin --match-head-commit 0123abcd",
                  # --output writes a file, which the read-only git allows below must not cover.
                  "git log --output=README.md", "git diff --output=x"]
         # Pushes to a named branch and the PR lifecycle short of a merge run (Hayden still
@@ -1140,6 +1146,46 @@ class Baseline(unittest.TestCase):
             with self.subTest(verb=verb):
                 command = verb + " 5"
                 self.assertTrue(matching("allow", command) or matching("ask", command), verb)
+
+    def test_the_merge_step_s_check_read_runs_by_rule(self):
+        # The lanes skill has a lane read the required checks before every merge with one bare
+        # `gh api graphql` (lane merge-admin, 2026-12-02: Hayden picked a copy-paste command over
+        # a script). It must stay a read the allow rule covers: a -F or a query naming mutation
+        # would ask on every merge, and an unexcluded form would fail in the sandbox.
+        with open(os.path.join(REPO, "skills", "lanes", "SKILL.md")) as f:
+            reads = [line.strip() for line in f if line.strip().startswith("gh api graphql ")]
+        self.assertEqual(len(reads), 1, reads)
+        read = (reads[0].replace("<owner>", "o").replace("<repo>", "r")
+                .replace("<n>", "5").replace("<sha>", "0123abcd" * 5))
+        self.assertNotIn("<", read.split("--jq")[0])  # every placeholder filled
+        self.assertNotIn(" -F", read)
+        self.assertNotIn("mutation", read)
+        self.assertEqual(matching("allow", read), ["Bash(gh api graphql *)"])
+        self.assertFalse(matching("ask", read) + matching("deny", read), read)
+        self.assertTrue(excluded_by(read), read)
+
+    def test_the_gh_hook_holds_the_merge_ask_and_reads_pass(self):
+        # Hayden moved the merge ask into the gh hook (2026-12-02): `Bash(gh api *merge*)` asked
+        # on any call naming merge, reads included. Only `gh pr merge` keeps a settings rule;
+        # the hook asks on every merge sample and passes every read, which no rule asks on.
+        self.assertEqual([r for r in S["permissions"]["ask"] if "merge" in r.lower()],
+                         ["Bash(gh pr merge*)"])
+        hook = load_hook("gh_publish_check")
+        with tempfile.TemporaryDirectory() as tmp:
+            # No index, so the private denylists stay unread; no sample reads a file.
+            with mock.patch.object(hook, "INDEX", os.path.join(tmp, "no-index")):
+                def judge(command):
+                    return hook.judge({"tool_name": "Bash", "cwd": tmp,
+                                       "tool_input": {"command": command}})
+                for entry in inv.HOOK_ASKS:
+                    self.assertEqual(entry.hook, "gh_publish_check")
+                    for command in entry.samples:
+                        with self.subTest(command=command):
+                            self.assertEqual((judge(command) or ("none",))[0], "ask")
+                for command in inv.MERGE_READS:
+                    with self.subTest(command=command):
+                        self.assertIsNone(judge(command))
+                        self.assertFalse(matching("ask", command) + matching("deny", command))
 
     def test_no_rule_uses_the_colon_star_forms(self):
         # The glob model above is only true without a :*. Live probe, 2.1.293: a trailing :* is

@@ -97,7 +97,10 @@ class Hooks(unittest.TestCase):
         self.held = hold_children(self)
         stubs = os.path.join(self.tmp, "bin")
         os.mkdir(stubs)
-        for name, body in (("tmux", FAKE_TMUX), ("powershell.exe", STUB), ("wslpath", STUB)):
+        # uname says Linux unless a case calls darwin(): on a Mac the real one says Darwin, and
+        # the hooks would take the osascript route the Linux cases don't stub.
+        for name, body in (("tmux", FAKE_TMUX), ("powershell.exe", STUB), ("wslpath", STUB),
+                           ("uname", "#!/bin/sh\necho Linux\n")):
             path = os.path.join(stubs, name)
             with open(path, "w") as f:
                 f.write(body)
@@ -1259,7 +1262,8 @@ class Hooks(unittest.TestCase):
                               " echo; } >> \"$STUB_LOG\"\n"),
                 ("afplay", STUB),
                 ("stat", f'#!/bin/sh\n[ "$1" = -f ] && [ "$2" = %m ] || exit 1\n'
-                         f'exec {real_stat} -c %Y "$3"\n')):
+                         f'exec {real_stat} {"-f %m" if sys.platform == "darwin" else "-c %Y"}'
+                         f' "$3"\n')):
             path = os.path.join(stubs, name)
             with open(path, "w") as f:
                 f.write(body)

@@ -183,7 +183,11 @@ no branch (`git push`, `git push origin`), one starting with a flag (`git push -
 `git push origin --no-verify`), a `+` force the deny rules miss, a delete flag after the branch
 (`git push origin feat --delete`, any prefix down to `--de`, or `-d`; Hayden, 2026-12-01), any
 `git -C <dir> push`, and
-merges (`gh pr merge`, `gh api ...merge`). Allowed without a prompt: `git push origin <branch>`
+merges: `gh pr merge` by rule, and a `gh api` call that merges or queues a merge (a REST call
+whose method isn't GET on a merge path, or a GraphQL mutation) through `hooks/gh-publish-check.sh`,
+which passes reads that only name merge (Hayden, 2026-12-02; the rule `Bash(gh api *merge*)` asked
+on those). With hooks off, a REST merge meets the usual prompt or classifier, since REST has no
+allow rule. Allowed without a prompt: `git push origin <branch>`
 (the pinned lease form above too)
 and the PR lifecycle short of a merge (`gh pr create`, `ready`, `edit`, `comment`, `close`,
 `reopen`). CLAUDE.md has Claude ask in words before a push or a merge; an approved push also
@@ -254,7 +258,8 @@ Asks cover what an excluded command could still be made to run or read:
 - `claude`: the flags that turn off a guard, widen the permission mode (`auto` included) or load
   config, tools, code or files from elsewhere, hidden flags included; the subcommands that change
   the install, config, auth or sessions; `plugin test` and `eval` (they run code from a chosen
-  path). `claude ultrareview` is denied;
+  path). `claude ultrareview` and `claude accept-program` (it changes which programs Claude
+  Code trusts) are denied;
 - git's `--upload-pack`, `--receive-pack` and `--exec`, in every prefix git accepts;
 - `gh auth status -t`; `gh run download`, which writes where it's told; and the flags that
   read a local file and send it to GitHub (`--input` and `--field` on any gh call, `-F` on
@@ -262,7 +267,7 @@ Asks cover what an excluded command could still be made to run or read:
   bind an excluded command. These asks match anywhere in the command, so a `-f` value whose text
   names one of these flags asks too. For `gh pr` and `gh issue`, `hooks/gh-publish-check.sh`
   parses gh's arguments instead (bundles like `-dF` too, which a glob misses) and refuses a file
-  it reads (`--body-file`, `--recover`, a `pr create -T` template) unless it is a regular file in
+  it reads (`--body-file`, `--recover`, `--attach`, a `pr create -T` template) unless it is a regular file in
   the project checkout or the sandbox's temp dir and off every denyRead path, so a draft's
   `--body-file` asks nothing (Hayden, 2026-12-01). That check holds only while
   hooks run: a project setting that turns hooks off removes it;
@@ -335,7 +340,7 @@ sees it.
 | `hooks/md_render.py` | Not a hook: the stdlib markdown-to-terminal renderer (bold, italic, code, links, headings, lists, code blocks, tables, wrapped by terminal cells) that the banner and `tmux/pass-last` load by path | symlink `~/.claude/hooks/md_render.py` |
 | `hooks/session-registry.sh` | SessionStart/SessionEnd hook: records which session is open in which tmux tab (`$XDG_STATE_HOME/dotclaude/open-sessions/`), with the window's tab bar placement (`@tab_place`, as `place`) and the `--model` and `--effort` its claude launched with (as `model` and `effort`), for `claude-restore`; deletes the entry on `/exit` or `/clear`, marks it when the window or claude is killed; then hands each payload to `claude-saved` (Star and Shelve; the star follows `/clear`); does nothing outside tmux | symlink `~/.claude/hooks/session-registry.sh` |
 | `hooks/session-summary.sh` | Stop hook: regenerates the session's short (`<=32`-char) tab label via a direct Haiku Messages-API call (`hooks/haiku.py`: Claude subscription OAuth token, stdlib urllib, no API key/jq), detached so it never blocks; caches it to `<config-dir>/session-summaries/<session_id>.title.txt` for `session-title.sh` | symlink `~/.claude/hooks/session-summary.sh` |
-| `hooks/overwrite-guard.sh` | PreToolUse(Write) hook: denies a Write over a file this session hasn't read, or one that cuts a file of 1 KB or more to under a fifth; a shim over `hooks/overwrite_guard.py`; fails open | symlink `~/.claude/hooks/overwrite-guard.sh` and `overwrite_guard.py` |
+| `hooks/overwrite-guard.sh` | PreToolUse(Write\|Bash) hook: denies a Write over a file this session hasn't read, or one that cuts a file of 1 KB or more to under a fifth, and denies once a Bash `>` or `tee` that would empty such an unread file; a shim over `hooks/overwrite_guard.py` (which loads `hooks/excluded_guard.py`'s lexer); fails open | symlink `~/.claude/hooks/overwrite-guard.sh` and `overwrite_guard.py` |
 | `hooks/ask-check.sh` | PreToolUse(AskUserQuestion) hook: denies a risky ask once, before the dialog, with a 6-point checklist as the reason, and lets the resend through; a shim over `hooks/ask_check.py`; fails open | symlink `~/.claude/hooks/ask-check.sh` and `ask_check.py` |
 | `hooks/plan-check.sh` | PreToolUse(ExitPlanMode) hook, the research gate: refuses a plan with no `## Research` section (a saved research file, or `none needed: <why>`) every time, and refuses once a `none needed` plan that names a scope trigger; a shim over `hooks/plan_check.py`, which reuses `practices_check.py`'s off switch and error log; fails open but loud | symlink `~/.claude/hooks/plan-check.sh` and `plan_check.py` |
 | `hooks/practices-check.sh` | PreToolUse(Edit, Write, MultiEdit, Bash), PostToolUse(Bash) and SessionStart hook: the engine for the practices skills' `events.toml` files. It denies an edit once until its skill is loaded, denies once on a bad pattern, and re-injects the skills' must-hold lines after compaction. At a commit it reports what the new commits add that a rule flags, it denies a `git push` once while unpushed commits hold findings, and it denies `gh pr ready` once until a reviewer ran with the touched skills' lines. It refuses `gh pr ready` and a non-draft `gh pr create` every time until the PR body has a `Skipped:` line (`Skipped: nothing` passes), read with `gh pr view`. It denies a package install once per new package until its install scripts are read or turned off (SEC-64), and it denies once a Bash command whose text a rule flags (L2b). A shim over `hooks/practices_check.py`; the Bash entries sit behind a shell prefilter; fails open but reports errors at session start | symlink `~/.claude/hooks/practices-check.sh`, `practices_check.py` and `bash_words.py` |
@@ -344,7 +349,7 @@ sees it.
 | `hooks/lane-guard.sh` | PreToolUse(Edit/Write/MultiEdit) hook: denies writes to another lane's record or the lanes CLI's data, and relative identity in status files; a shim over `hooks/lane_guard.py`; fails open | symlink `~/.claude/hooks/lane-guard.sh` and `lane_guard.py` |
 | `hooks/delete-guard.sh` | PreToolUse(Bash) hook, sandbox-off commands only: denies a delete whose path uses a variable the command didn't set, a command substitution that would widen it if empty, or a top-level or home tree; a shim over `hooks/delete_guard.py`, which reads commands with `hooks/bash_words.py`; fails open | symlink `~/.claude/hooks/delete-guard.sh`, `delete_guard.py` and `bash_words.py` |
 | `hooks/excluded-guard.sh` | PreToolUse(Bash) hook, excluded commands only: refuses one whose cwd resolves to another repo or to a broken git dir git would look past, or sits below its repo top, whose git config, legacy remote files, local remote URLs, local repository words (a remote group's members too) or PATH a sandboxed session could write, a default remote (or `lane`'s own `origin`) the config doesn't define, a `url.<base>` rewrite base that isn't a network URL with a host, a fetch, pull or push with submodule recursion on, a `gh` flag before a `pr` or `issue` subcommand, git's dir location variables set, a force push other than the one pinned lease form, or a `claude` or `codex` call outside the project root; a shim over `hooks/excluded_guard.py`; fails closed for excluded heads | symlink `~/.claude/hooks/excluded-guard.sh` and `excluded_guard.py` |
-| `hooks/gh-publish-check.sh` | PreToolUse(Bash) hook on publishing `gh pr`/`gh issue` calls and `gh api`: denies a file gh would read that isn't a regular file in the project or the sandbox's temp dir, off denyRead, and text matching the private denylists the fixed index `~/.config/dotclaude/gh-denylists` names; asks on a graphql mutation; a shim over `hooks/gh_publish_check.py`; fails closed | symlink `~/.claude/hooks/gh-publish-check.sh` and `gh_publish_check.py` |
+| `hooks/gh-publish-check.sh` | PreToolUse(Bash) hook on publishing `gh pr`/`gh issue` calls and `gh api`: denies a file gh would read that isn't a regular file in the project or the sandbox's temp dir, off denyRead, and text matching the private denylists the fixed index `~/.config/dotclaude/gh-denylists` names; asks on a GraphQL mutation and on a REST call that merges (`pulls/N/merge`, `merges`, `merge-upstream` with a method other than GET); a shim over `hooks/gh_publish_check.py`; fails closed | symlink `~/.claude/hooks/gh-publish-check.sh` and `gh_publish_check.py` |
 | `hooks/excluded-check.sh` | SessionStart hook: shows what the excluded-command guard would refuse from the session's project and PATH, with the Edit deny rule for each dir, once per change in those findings; runs `excluded_guard.py --session`; fails open | symlink `~/.claude/hooks/excluded-check.sh` |
 | `hooks/macos-check.sh` | SessionStart hook, macOS only: puts one line in context (hand a package install that hits the `.vscode` sandbox deny to the user's terminal, never retry it unsandboxed) and warns when the session's PATH lacks python3 3.12 or newer, bash 5 or newer, or `timeout`/`gtimeout`; prints nothing elsewhere; fails open | symlink `~/.claude/hooks/macos-check.sh` |
 | `hooks/memory-git.sh` | SessionStart/Stop hook: commits every project's auto-memory to a local-only git repo (`$XDG_STATE_HOME/dotclaude/memory.git`); never blocks | symlink `~/.claude/hooks/memory-git.sh` |
@@ -386,7 +391,7 @@ sees it.
 | `chrome-debug.ps1` | Windows launcher for Strategy B (Chrome with a remote-debugging port) | run on Windows when needed |
 | `chrome-bg.ps1` | The Windows half of `bin/chrome-bg`: one supervisor per run that launches Chrome through WMI, keeps its windows at the bottom of the z-order, logs their events, and kills the run's Chrome when its owner goes away; see docs/chrome-devtools-wsl.md "Background Windows Chrome for probes" | not installed: `bin/chrome-bg` runs it from beside its own real path |
 | `tmux/` | The tmux side of the indicator: `claude.conf` (titles, status bar, the ◐ busy and ✳ waiting glyphs), the optional `base.conf` (mouse, splits, the Ctrl-b Enter menu), `cheatsheet.txt`, `tmux-claude-status`, the backstop the status bar runs (it also maps background sessions to their tab and has `claude-saved track` record attach tabs for `claude-restore`), `claude-restore`, which reopens `main`'s Claude tabs after the tmux server dies, `claude-saved`, which stars and shelves a tab's chat (the tab's right-click menu, Ctrl-b S, or Ctrl-b Enter), `pass-last`, which shows what Claude said before a `/pass` (Ctrl-b Up, or either menu), `paste-inbox`, which pastes a screenshot or file sent from another device (Alt+V; see Hooks, "Paste a screenshot or file from another device"), `tmux-tab-bar`, which lays out the status bar in up to 5 rows grouped by project and moves tabs you arrange by hand, and `claude-mute`, which mutes the ring and the toasts for every Claude session on the machine (Ctrl-b Enter, Mute…; a mark on the bar; see Hooks, "The device-wide mute") | sourced and linked by `setup-tmux.sh` |
-| `setup-tmux.sh` | Opt-in tmux installer: links `tmux-claude-status`, `claude-restore`, `claude-saved`, `pass-last`, `paste-inbox`, `tmux-tab-bar` and `claude-mute` into `~/.local/bin` and keeps a marked `source-file` block in `~/.tmux.conf` (`--base` adds `base.conf` and the cheatsheet, `--no-base` drops them, and a run with neither keeps what the block has); each link and the new `~/.tmux.conf` land with one rename, as `setup.sh`'s do (Quickstart), so an installed path doesn't go missing mid-run (a symlinked `~/.tmux.conf` is written through to its target) | run once per machine that uses tmux; not called by `setup.sh` |
+| `setup-tmux.sh` | Opt-in tmux installer: links `tmux-claude-status`, `claude-restore`, `claude-saved`, `pass-last`, `paste-inbox` (WSL only), `tmux-tab-bar` and `claude-mute` into `~/.local/bin` and keeps a marked `source-file` block in `~/.tmux.conf` (`--base` adds `base.conf` and the cheatsheet, `--no-base` drops them, and a run with neither keeps what the block has); each link and the new `~/.tmux.conf` land with one rename, as `setup.sh`'s do (Quickstart), so an installed path doesn't go missing mid-run (a symlinked `~/.tmux.conf` is written through to its target) | run once per machine that uses tmux; not called by `setup.sh` |
 | `laptop/` | The Windows laptop side of Alt+V: `remote-paste.ahk` (AutoHotkey v2) turns Ctrl+V of a screenshot, or of one copied file, in a tab showing the PC's tmux into an upload plus Alt+V, `remote-paste.ps1` uploads, `install-remote-paste.ps1` installs both (see Hooks, "Paste a screenshot or file from another device") | run once on the laptop; nothing on the PC installs it |
 | `setup-chrome-wsl.sh` | Opt-in WSL2 installer: installs Chrome for Testing, points the plugin's server at it through `~/.config/cd4a/config.json`, and removes the old user-scoped `chrome-devtools` override | run once on WSL2; not called by `setup.sh` |
 | `setup.sh` | The installer | run once per machine |
@@ -712,7 +717,7 @@ need nothing extra.
   own Windows clipboard. So a screenshot copied on a laptop that SSHes into the PC's tmux never
   arrives (for an image, Windows Terminal sends an empty paste, and Claude Code answers that the
   same way). What Claude Code does attach is an image path that arrives as a bracketed paste, so
-  **Alt+V** (`tmux/paste-inbox`, linked by `setup-tmux.sh`) pastes the path of the newest image or
+  **Alt+V** (`tmux/paste-inbox`, linked by `setup-tmux.sh` on WSL only) pastes the path of the newest image or
   file that reached the PC in the last 10 minutes: from its inbox (`~/.cache/claude-paste`), or an
   image from Windows Downloads, where Taildrop saves (an upload from the last 30 seconds wins;
   otherwise the newest does, so a browser download on the PC can beat an older upload). Any other
@@ -743,7 +748,7 @@ need nothing extra.
   and a non-image named like an image is refused. Each time it receives one, it deletes its own
   images older than a day (Claude Code reads an image when it is pasted) and other files older than
   7 days; Downloads is never pruned.
-- **PreToolUse(`Write`): `overwrite-guard.sh`** (in this repo). The Write tool's own "File has not
+- **PreToolUse(`Write|Bash`): `overwrite-guard.sh`** (in this repo). The Write tool's own "File has not
   been read yet" check last fired in Claude Code 2.1.285, and on 2.1.289 a Write of `PLACEHOLDER`
   replaced an unread 6 KB memory file (`docs/blind-overwrite-brief.md`). The guard denies a Write
   over an existing, non-empty file in two cases:
@@ -760,6 +765,24 @@ need nothing extra.
   error allows the Write, and a transcript it can't find skips read-proof (shrink still applies).
   A transcript line that doesn't parse, or nests too deep for json, is skipped and proves nothing.
   Errors and denies are logged to `$XDG_STATE_HOME/dotclaude/overwrite-guard.log`.
+
+  On Bash it denies once. On 2026-11-11 a session replaced a tracked file other modules import
+  with `cat > <path> <<EOF`, which the Write rules never see. A Bash write that empties a file
+  first (`>`, `>|`, `>!`, `&>`, `>& file` with any fd, or `tee` without `-a`) is denied when its
+  target is an existing, non-empty file with no read-proof; sending the same command again
+  passes, and so does any later write to that file in the session. `>>`, `/dev/null`, `>&2` and
+  temp targets (`$TMPDIR`, `$(mktemp)`, `/tmp/claude-*`, which holds the scratchpad) pass. A
+  target it can't work out (a variable whose value the command doesn't show, a glob matching
+  an existing file) and a command it can't parse that shows a write are denied once per
+  command; a name with an unknown part that matches no existing file passes. Replayed over
+  this machine's 289,579 past Bash calls, it would have denied 415 (0.14%) in 201 of 6,155
+  sessions, for 172 unread files, 261 unknown targets and 16 unparsed commands (one call can
+  hold several). Commands are read with the excluded guard's
+  zsh lexer: quotes, heredocs, subshells, substitutions, a literal `cd` and `bash -c '...'` are
+  followed. Not seen: Python's `open(p, "w")`, `cp`, `mv`, `sed -i`, `dd`, and a script fed to a
+  shell on stdin. A Bash call with no `>` left after appends, fd copies and `/dev/null` costs
+  19 ms (the shim skips python); one the lexer reads costs about 150 ms, measured in a sandboxed
+  shell.
 - **PreToolUse(`AskUserQuestion`): `ask-check.sh`** (in this repo). Asks carried claims straight
   from an agent's report, named another live lane's file without the lane, and leaned on code
   names the user had never seen. A transcript search of 1,472 asks found these in plain sessions
@@ -937,8 +960,8 @@ need nothing extra.
   docs/delegation.md "The excluded-command guard" has the checks and what they don't cover.
 - **PreToolUse(`Bash`): `gh-publish-check.sh`** (in this repo), for a `gh pr` or `gh issue`
   call that publishes text (create, edit, comment, review, merge, close, reopen) and any `gh api` call.
-  A file such a call reads (`--body-file`, `--recover`, `pr create -T`, api `--input` or
-  `-F key=@path`) passes only when its resolved path sits in the project checkout or the
+  A file such a call reads (`--body-file`, `--recover`, `--attach`, `pr create -T`, api
+  `--input` or `-F key=@path`) passes only when its resolved path sits in the project checkout or the
   sandbox's temp dir (`/tmp/claude-<uid>/`, which holds `$TMPDIR` and the scratchpad), off every
   denyRead path, and is a regular file (Hayden, 2026-12-01: a body file elsewhere, such as private
   notes in `~/scratch`, would publish unasked). Write the path out: one built from a variable
@@ -950,8 +973,17 @@ need nothing extra.
   index file under the passwd entry's home, `~/.config/dotclaude/gh-denylists`, one list path per
   line, so this public repo names no list and no word. No index file: the word check is off and
   the file check still runs. An index naming a list it can't read: every publishing call is
-  denied. A deny names the field, the list's line in the index and the entry's line, never the word or the list's path. On `gh api graphql` it asks
-  when the query holds a `mutation` or can't be read. The practices gate yields to it on a call
+  denied. A deny names the field, the list's line in the index and the entry's line, never the word or the list's path. It holds the merge ask
+  (Hayden, 2026-12-02; the settings rule `Bash(gh api *merge*)` asked on any call naming merge,
+  reads included). On `gh api graphql` it asks when the query holds a `mutation` or can't be read
+  (an `--input` that parses as JSON is read decoded too); the reason names a merge mutation. On a
+  REST call it asks when gh's method (the last `-X`, else POST with a field or `--input`, else GET)
+  isn't GET and the path, decoded and casefolded, has a segment starting `merge` after
+  `repos/<owner>/<repo>/` (anywhere, on another path shape), or when the endpoint can't be read
+  (a `{branch}` gh fills in later counts) and the method isn't GET. A flag before gh's command
+  word other than `-R` is refused (`gh -X PUT api ...`: gh hands it on to the command). A flag its tables (gh 2.106.0's help) don't
+  list is refused, since gh's next flag may name a file it uploads; `--attach`'s `<file>#<alt>`
+  is read as the file before the `#` (so a file whose name holds a `#` can't be attached), its alt text is scanned like a body, and a value with two `#` is refused. The practices gate yields to it on a call
   both would deny, so its once-only review message isn't lost. Fails closed: a missing, failing
   or slow shim blocks every call the prefilter passes.
 - **SessionStart: `excluded-check.sh`** (in this repo). The same guard's view of the session's

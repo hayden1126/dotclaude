@@ -165,7 +165,10 @@ class PassLast(unittest.TestCase):
         self.env["COLUMNS"] = "50"
         self.entry(message="**bold** and `code`",
                    prompts=[{"prompt_id": "p1", "text": "do it"}])
-        master, slave = pty.openpty()
+        try:
+            master, slave = pty.openpty()
+        except OSError as e:  # Claude Code's macOS sandbox denies /dev/ptmx
+            self.skipTest(f"no pty here ({e}); runs outside the sandbox")
         try:
             p = subprocess.run(["bash", SCRIPT, "%7"], stdout=slave, stderr=subprocess.PIPE,
                                stdin=subprocess.DEVNULL, env=self.env, timeout=10,

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # PreToolUse(Bash) hook: a gh call that publishes text (gh pr create|edit|comment|review|merge|
 # close|reopen, gh issue create|edit|comment|close|reopen, gh api) must not read a file the sandbox hides,
-# must not post text that matches a private denylist, and asks before a GraphQL mutation. The
+# must not post text that matches a private denylist, and asks before a GraphQL mutation or a
+# REST call that merges (the merge ask that was settings.json's `Bash(gh api *merge*)`). The
 # rules and why are in hooks/gh_publish_check.py; tests/setup/test_gh_publish_check.py holds the
 # cases.
 #
@@ -11,7 +12,15 @@
 # (anywhere: `cd x && gh pr edit 5` too), and allows anything else.
 set -uo pipefail
 
-input=$(cat)
+# A builtin read, not cat: the hook's PATH may hold no cat (a Mac keeps it in /bin only).
+input=$(</dev/stdin)
+# A PreToolUse(Bash) event is never empty: one that reads empty names no command to judge.
+# A regex, not ${input//[[:space:]]/}: bash 3.2's substitution runs for minutes on a long
+# whitespace-heavy event.
+if ! [[ $input =~ [^[:space:]] ]]; then
+    printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[gh-publish] The gh publish check got no hook event, so it refuses the call."}}\n'
+    exit 0
+fi
 
 fallback() {
     local re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)' cmd=""
