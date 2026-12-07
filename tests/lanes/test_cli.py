@@ -1400,6 +1400,13 @@ class ConfigTrust(LanesRepo):
         self.assertIn("autopass = false\n", self.read(cfg))
         self.lane("init", "--autopass")
         self.assertIn("autopass = true\n", self.read(cfg))
+        self.assertNotIn("next_rebase", self.read(cfg))  # unset: adopt merges
+        self.lane("init", "--next-rebase")
+        self.assertIn("next_rebase = true\n", self.read(cfg))
+        self.lane("init", "--cap", "3")
+        self.assertIn("next_rebase = true\n", self.read(cfg))
+        self.lane("init", "--no-next-rebase")
+        self.assertIn("next_rebase = false\n", self.read(cfg))
         # The reader: decide() in the main checkout of a lanes repo.
         spec = importlib.util.spec_from_file_location(
             "autopass_state", os.path.join(HOOKS, "autopass_state.py"))
