@@ -306,6 +306,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
+  - **A hung lock holder keeps the machine locks** (2026-12-07, two repos' leads): another repo's
+    lane gate held machine `suite` and `quiet` from 20:06 to ~21:45Z at load 0.7, its browser step
+    hung on a dead page; three of another repo's suite waits and one dotclaude trial (`--wait
+    3600`) timed out behind it, and only that repo's lead could end it. `lane lock` has no idle or
+    stall detection. Options to weigh, not picked: a per-lock max hold with a loud notice to the
+    holder's lead, a CPU/log-progress stall notice on `lane ls`, or a hold timeout the holder sets
+    up front. Not picked by Hayden.
   - **Nested bwrap no longer starts inside the Bash sandbox** (lane practices, 2026-12-07, the lead
     confirmed): inside the sandbox `/proc/sys/user/max_user_namespaces` reads 0 and `unshare -U`
     fails, outside it reads 96093. So every sandboxed tests/practices run skips its 129
