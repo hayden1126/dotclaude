@@ -1049,6 +1049,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-06: #204 (two-machine PR 1, sync-main fix) merged as b226f4e**, chain done: DA15
+    clean, `lane sync-main 204`, reinstalled from main (hold released), CLAUDE.md link checked.
+    two-machine is Keep open (told "run /pass"; PR 2 push guards next via `lane next adopt`).
+    practices unparked for #205's turn (main touched five of its files). Order now: practices
+    #205, next-adopt #207, mocks-sidebar #209, handoff-gate #212, git-protected #210, demo-av;
+    then two-machine PR 2 and mac-tests PR 2. Lead at 480k: passing (compact) after this.
   - **2026-12-06: #206 (bash-overwrite) merged as 329fc18**, chain done: DA15 pre-check clean,
     `lane sync-main 206`, reinstalled from main (the wide `Bash(claude *accept-program*)` deny is
     live, so the accept-program inventory failure is gone from every trial; Hayden's interim
