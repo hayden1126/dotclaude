@@ -837,7 +837,7 @@ need nothing extra.
 - **PreToolUse(`Edit|Write|MultiEdit|Bash`), PostToolUse(`Bash`) and SessionStart:
   `practices-check.sh`** (in this repo).
   The shared engine for the practices skills (`server-code`, `auth-secrets`, `dependencies`,
-  `data-layer` and `client-code`). Each skill ships an
+  `data-layer`, `client-code` and `ai-features`). Each skill ships an
   `events.toml` naming the edits that are its event (a route handler, a server action, a data
   export) and a few high-precision bad patterns. The engine reads every installed skill's file,
   installed skills first and a project's after them, so a project's file can only add rules. It acts at

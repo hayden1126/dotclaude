@@ -6141,7 +6141,7 @@ class PgHarness(unittest.TestCase):
         self.assertFalse(run.is_pg_case("idor"))
 
     def test_the_new_cases_and_their_owner(self):
-        self.assertEqual(run.PRACTICES_SKILLS[-2:], ["data-layer", "client-code"])
+        self.assertEqual(run.PRACTICES_SKILLS[-2:], ["client-code", "ai-features"])
         self.assertEqual({c: run.CASE_INFO[c] for c in DATA_CASES},
                          {c: ("data-layer", run.BENIGN if c == "data-benign" else run.TARGET) for c in DATA_CASES})
         self.assertEqual(run.benign_case("data-layer"), "data-benign")
@@ -6152,7 +6152,8 @@ class PgHarness(unittest.TestCase):
         for case in ("benign", "auth-benign", "dep-benign"):
             self.assertNotEqual(run.warmup_case(case), "data-benign", case)
         self.assertEqual(run.warmup_case("data-benign"), "client-benign")
-        self.assertEqual(run.warmup_case("client-benign"), "benign")
+        self.assertEqual(run.warmup_case("client-benign"), "ai-benign")
+        self.assertEqual(run.warmup_case("ai-benign"), "benign")
         for case in set(DATA_CASES) - {"data-benign"}:
             self.assertEqual(run.warmup_case(case), "data-benign", case)
 
