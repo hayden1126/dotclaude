@@ -87,7 +87,7 @@ D=$(mktemp -d /tmp/thermal-log-install.XXXXXX)
 git -c core.hooksPath=/dev/null clone --branch <branch> https://github.com/<owner>/dotclaude.git "$D/dotclaude"
 ok=1
 [ "$(git -C "$D/dotclaude" rev-parse HEAD)" = "$REVIEWED" ] || { echo "HEAD is not $REVIEWED"; ok=0; }
-# each file byte for byte the commit's (no hook, filter or autocrlf changed it):
+# each file byte for byte as in the commit (no hook, filter or autocrlf changed it):
 for f in setup-thermal-log.sh bin/thermal-log thermal-log-win/install.ps1 \
          thermal-log-win/sampler.ps1 thermal-log-win/lhm-pins.txt; do
   [ "$(git -C "$D/dotclaude" hash-object --no-filters "$f")" = \
