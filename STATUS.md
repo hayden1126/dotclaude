@@ -320,6 +320,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     refuses again; three rounds, closed only when the lane slept 6 s before its note. Fix idea:
     don't count a turn started by a peer message whose own reply ends with `merged #N`, or
     order the turn and the write by the transcript instead of wall times.
+    Recurs (another repo's lead, 2026-12-07 13:24, three refusals in a row): the same loop, then
+    a "busy" refusal once the lane delayed its write. That lead suggests not counting a turn
+    started by the closing lead's own message. Workaround until fixed: the lead's message asks the
+    lane to run `sleep 6; lane note "closed out"`.
   - **Nothing stops a lane merging the lead branch** (seen 2026-12-06, bash-overwrite at its
     turn, caught unpushed): the lanes skill carries the lead's notes by `git show` of STATUS.md
     alone, because the lead branch's history holds commits that must not reach public main (one
