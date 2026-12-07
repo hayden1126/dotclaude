@@ -1,0 +1,130 @@
+# Thermal log
+
+An always-on log of temperatures, clocks, power, board rails and WSL load on a WSL2 PC, one row
+every 15 s, flushed to disk before the next. It exists for hard resets: a Windows Kernel-Power
+41 with bugcheck code 0 and no dump means the machine stopped below the OS (power supply,
+thermal trip, firmware), and without a record of the minutes before, nothing distinguishes
+those causes. `thermal-log around --last-41` prints the rows before the newest 41.
+
+## Shape
+
+Two writers and one reader. Neither writer depends on the other, so a WSL hang stops only the
+WSL rows, and the Windows rows keep going until the machine stops.
+
+| Part | Runs as | Writes | Every 15 s |
+|---|---|---|---|
+| `thermal-log-win/sampler.ps1` | SYSTEM, scheduled task `\dotclaude\thermal-log` at startup | `C:\ProgramData\dotclaude-thermal-log\win-YYYYMMDD.jsonl` | CPU package and hottest temperature, other CPU temperatures, highest and average core clock, load, package power; GPU temperature, power, SM and memory clocks, clock event (throttle) reasons, use, P-state, fan; every board voltage, fan and temperature, with +12V, +5V, +3.3V and Vcore picked out by name |
+| `bin/thermal-log sample` | your WSL user, systemd user unit `thermal-log-wsl.service` | `...\dotclaude-thermal-log\wsl\wsl-YYYYMMDD.jsonl` | 1, 5 and 15 min load, available memory, used swap, and every machine and repo lane lock holder or waiter (`lane locks --json`) |
+| `bin/thermal-log status`, `tail`, `around` | anyone, sandboxed | nothing | |
+
+Each row is one JSON object on one line: `v` (format, now 1), `t` (UTC, milliseconds), `src`
+(`win` or `wsl`), `kind` (`sample`, `start` or `error`) and the readings. A reading the sampler
+can't get is `null`; the row is still written. The Windows `start` row, written each time the
+task starts, carries the OS boot time and the newest Kernel-Power 41's EventData, so the reader
+never needs the event log. Files are per UTC day; each writer removes its own files older than
+60 days (about 1.2 MB a day per half).
+
+Windows rows are written through a `FileStream` opened with `WriteThrough` and flushed with
+`Flush($true)`. WSL rows are appended with `O_APPEND` and `fsync`ed, through drvfs to the same
+NTFS volume.
+
+## Reading
+
+```
+thermal-log status                     # newest row age per half; exit 1 if either is over 30 s old
+thermal-log tail -n 40                 # newest rows of both halves, merged by time
+thermal-log around 2026-12-07T00:05:56Z --before 10 --after 1
+thermal-log around --last-41           # the rows before the newest Kernel-Power 41
+```
+
+Times are UTC; a bare `2026-12-07 00:05:56` is read as UTC. A row prints as:
+
+```
+2026-12-07T00:05:40Z win cpu 78C max 86C 5050MHz 64% | gpu 61C 220W 1980MHz thr 0x0000000000000000 | v12 12.07 v5 5.02 v33 3.31 vcore 1.21 fans 900/1200
+2026-12-07T00:05:45Z wsl load 14.20 mem 3100M swap 5200M | machine/suite=vulcan main
+```
+
+`jq` reads the raw files for anything the summary leaves out (the full `board.volts`, the
+41's other EventData fields, lock queues).
+
+## Install
+
+Prerequisites, installed by hand on Windows, at the versions this was written against:
+
+- **PawnIO 2.2.0** (`winget install namazso.PawnIO`, or pawnio.eu): the signed driver
+  LibreHardwareMonitor reads CPU and board sensors through. Without it those readings are null.
+  It is a kernel driver, added to a machine with unexplained resets: worth knowing if the
+  resets change after it.
+- **LibreHardwareMonitor v0.9.6**, `LibreHardwareMonitor.zip` from its GitHub release
+  (sha256 `086d9f1b5a99e643edc2cfaaac16051685b551e4c5ac0b32a57c58c0e529c001`). Download only;
+  don't unzip. Setup refuses any other bytes.
+- The NVIDIA driver's `nvidia-smi.exe` in System32 (without it the GPU readings are null).
+
+Then, from the dotclaude checkout that `~/.local/bin/thermal-log` links to (`./setup.sh` makes
+the link), in a normal terminal outside any Claude sandbox:
+
+```
+./setup-thermal-log.sh --lhm-zip /mnt/c/Users/<you>/Downloads/LibreHardwareMonitor.zip
+```
+
+It asks for one UAC approval, then checks the result and starts the WSL half. Rerun it the same
+way after a change to `thermal-log-win/` merges. `./setup-thermal-log.sh --verify` checks the
+Windows half without reinstalling it, then reinstalls and restarts the WSL unit.
+
+## Why the install is built this way
+
+The task runs as SYSTEM, so whoever can change the code it runs owns the machine. The rule: the
+task runs only code in `C:\Program Files\dotclaude-thermal-log`, which only SYSTEM and
+Administrators can write, and nothing is downloaded at run time. Each step keeps that true:
+
+1. `thermal-log stage` reads `install.ps1`, `sampler.ps1` and `lhm-pins.txt` from the checkout
+   (whose `bin/` and `thermal-log-win/` settings.json write-denies to sandboxed commands),
+   checks the zip's SHA-256 and each library DLL against `lhm-pins.txt`, and writes those bytes
+   to a new dir under the Windows `%TEMP%`.
+2. The UAC prompt opens PowerShell elevated on one line that reads `install.ps1` into memory,
+   checks its SHA-256 and runs those bytes, passing the hashes of `sampler.ps1` and
+   `lhm-pins.txt` that step 1 computed. A file changed in the stage dir after step 1 fails its
+   check: nothing read from the stage dir runs or lands unchecked.
+3. `install.ps1` reads each file once, checks it, and writes those bytes. It gives the code dir
+   and the data dir an ACL of SYSTEM and Administrators full control and Users read, with
+   inheritance off, and refuses an existing dir that someone else owns, that anyone else can
+   write, or that is a link. The data dir matters as much as the code dir: SYSTEM writing into a
+   user-writable dir could be sent through a planted link. Only `wsl\` lets your user write.
+4. `thermal-log verify-install` checks from WSL: the installed bytes against the checkout and
+   the pins, the ACLs by SID, the task's command line and account when a user may read it, and
+   a Windows row under 30 s old. The WSL unit is installed only after that passes.
+
+The WSL unit runs `~/.local/bin/thermal-log`, which leads into the checkout's `bin/`. Its unit
+file sits under `~/.config`, which agents' Edit tool is denied and sandboxed shells can't write.
+
+## Removing it
+
+In an elevated PowerShell:
+
+```
+Unregister-ScheduledTask -TaskPath '\dotclaude\' -TaskName 'thermal-log' -Confirm:$false
+Remove-Item -Recurse 'C:\Program Files\dotclaude-thermal-log'
+```
+
+Keep or delete `C:\ProgramData\dotclaude-thermal-log` (the rows). In WSL:
+`systemctl --user disable --now thermal-log-wsl.service` and remove
+`~/.config/systemd/user/thermal-log-wsl.service`.
+
+## Measured and unmeasured
+
+Measured while building it (2026-12-07):
+
+- LibreHardwareMonitorLib 0.9.6's .NET Framework 4.7.2 build loads in Windows PowerShell 5.1
+  with only an `AssemblyResolve` handler pointing at `lib\` (the release's only binding
+  redirect, for System.Resources.Extensions, isn't needed by the library).
+- Unelevated and without PawnIO it reads CPU load but reports 0 for every temperature, so the
+  sampler logs a temperature of 0 or below as null.
+- A copy of the sampler, run unelevated against a temp dir, wrote valid rows, read the GPU, and
+  found the newest Kernel-Power 41 in its start row.
+- `nvidia-smi` accepts both `clocks_event_reasons.active` and the older
+  `clocks_throttle_reasons.active`; the sampler asks for the new name and falls back.
+
+Unmeasured until it runs on the machine: SYSTEM with PawnIO reading CPU and board sensors,
+whether a user may read the task's XML (`verify-install` accepts a refusal), and whether drvfs's
+`fsync` reaches the disk before a hard reset (the Windows rows don't depend on it). A 15 s row
+shows a trend, not a millisecond event: a thermal trip or a rail sag can fall between two rows.

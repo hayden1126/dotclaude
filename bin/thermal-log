@@ -1,0 +1,779 @@
+#!/usr/bin/python3 -I
+"""thermal-log: an always-on machine log for diagnosing hard resets on a WSL2 PC (stdlib only).
+
+  thermal-log status                          newest row age of each half, the last boot; exit 1
+                                              when a half's newest row is over 30 s old
+  thermal-log tail [-n N]                     the newest N rows of both halves, merged by time
+  thermal-log around <UTC time> [--before MIN] [--after MIN]
+  thermal-log around --last-41                the rows before the newest Kernel-Power 41
+  thermal-log sample [--once]                 the WSL half's sampler (a systemd user unit)
+  thermal-log stage --lhm-zip ZIP             setup-thermal-log.sh's: check and stage the
+                                              Windows half, print the elevated command
+  thermal-log verify-install [--wait SECS]    setup's: the installed code, ACLs, task and a
+                                              fresh row; exit 1 naming each problem
+
+Two writers, two sets of files, one reader (docs/thermal-log.md). The Windows half,
+thermal-log-win/sampler.ps1, runs as SYSTEM from C:\\Program Files\\dotclaude-thermal-log at
+boot and writes win-YYYYMMDD.jsonl in C:\\ProgramData\\dotclaude-thermal-log every 15 s: CPU
+and GPU temperatures, clocks, power and throttle reasons, board rails and fans. This file's
+`sample` writes wsl/wsl-YYYYMMDD.jsonl there every 15 s: load, free memory, swap, and every
+lane lock holder (`lane locks --json`). Neither half needs the other, so a WSL hang stops only
+the WSL rows. Each row is one JSON object with v (format), t (UTC), src (win or wsl) and kind
+(sample, start, error); readers skip what they can't parse and show `-` for a missing key, so a
+newer format never breaks an older reader. Days are UTC; files older than KEEP_DAYS go.
+
+Reading runs sandboxed (plain file reads under /mnt/c). `sample` runs outside it, from the
+systemd user unit setup-thermal-log.sh installs, and so do `stage` and `verify-install`, which
+run Windows programs (cmd.exe, sc.exe, whoami.exe, powershell.exe, schtasks.exe) from System32.
+"""
+import argparse
+import base64
+import csv
+import datetime
+import hashlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import tomllib
+import xml.etree.ElementTree as ET
+import zipfile
+
+# Trusted paths. Tests import this file as a module and patch these names.
+DATA = "/mnt/c/ProgramData/dotclaude-thermal-log"
+WSL_SUB = "wsl"
+LANE = os.path.expanduser("~/.local/bin/lane")
+STATE = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+PROC = "/proc"
+SELF = os.path.realpath(__file__)
+WIN_SRC = os.path.join(os.path.dirname(os.path.dirname(SELF)), "thermal-log-win")
+ROOT = "/mnt/c/Program Files/dotclaude-thermal-log"
+SYS32 = "/mnt/c/Windows/System32"
+POWERSHELL = SYS32 + "/WindowsPowerShell/v1.0/powershell.exe"
+WIN_POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+WIN_ROOT = r"C:\Program Files\dotclaude-thermal-log"
+WIN_DATA = r"C:\ProgramData\dotclaude-thermal-log"
+TASK = r"\dotclaude\thermal-log"
+LHM_ZIP_SHA256 = "086d9f1b5a99e643edc2cfaaac16051685b551e4c5ac0b32a57c58c0e529c001"  # v0.9.6
+
+PERIOD = 15.0  # seconds between rows, both halves
+FRESH = 30.0  # status: a newest row older than this is stale
+KEEP_DAYS = 60
+LANE_WAIT = 10.0  # seconds `lane locks` may take before a row records locks_error
+FORMAT = 1
+FILE_RE = re.compile(r"(win|wsl)-(\d{8})\.jsonl")
+
+
+class Refusal(Exception):
+    pass
+
+
+def now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def monotonic() -> float:  # seams: the loop's tests patch these, never the time module
+    return time.monotonic()
+
+
+def sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def stamp(t: datetime.datetime) -> str:
+    return t.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")[:-4] + "Z"
+
+
+def parse_time(text: str) -> datetime.datetime:
+    """A UTC time: ISO 8601 with Z or an offset, or a bare `YYYY-MM-DD HH:MM[:SS]`, read as
+    UTC (the brief logs UTC; a local time would be off by the zone)."""
+    s = text.strip().replace(" ", "T", 1)
+    if s.endswith(("Z", "z")):
+        s = s[:-1] + "+00:00"
+    try:
+        t = datetime.datetime.fromisoformat(s)
+    except ValueError:
+        raise Refusal(f"not a time: {text!r} (give UTC as 2026-12-06T19:05:50Z)") from None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=datetime.timezone.utc)
+    return t.astimezone(datetime.timezone.utc)
+
+
+# ---- reading ------------------------------------------------------------------------------
+
+def dirs() -> list[tuple[str, str]]:
+    return [("win", DATA), ("wsl", os.path.join(DATA, WSL_SUB))]
+
+
+def day_files(days: set[str] | None = None) -> list[str]:
+    """The row files of both halves, oldest day first; only those days (YYYYMMDD) when given."""
+    out = []
+    for src, d in dirs():
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for name in names:
+            m = FILE_RE.fullmatch(name)
+            if m and m.group(1) == src and (days is None or m.group(2) in days):
+                out.append((m.group(2), os.path.join(d, name)))
+    return [p for _, p in sorted(out)]
+
+
+def read_rows(path: str) -> list[dict]:
+    """Every whole row of a file: a line the writer hasn't finished, or one that isn't a JSON
+    object with a readable t, is skipped."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return []
+    rows = []
+    for raw in data.split(b"\n")[:-1]:  # the last piece has no newline yet
+        try:
+            row = json.loads(raw)
+            row["_t"] = parse_time(row["t"])
+        except (ValueError, KeyError, TypeError, AttributeError, Refusal, RecursionError):
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def rows_between(start: datetime.datetime, end: datetime.datetime) -> list[dict]:
+    days = set()
+    d = start.date()
+    while d <= end.date():
+        days.add(d.strftime("%Y%m%d"))
+        d += datetime.timedelta(days=1)
+    rows = [r for p in day_files(days) for r in read_rows(p) if start <= r["_t"] <= end]
+    return sorted(rows, key=lambda r: r["_t"])
+
+
+def newest(src: str, kind: str | None = None) -> dict | None:
+    """The newest row of one half (of one kind), searching back day by day."""
+    paths = [p for p in day_files() if os.path.basename(p).startswith(src + "-")]
+    for p in reversed(paths):
+        rows = [r for r in read_rows(p) if r.get("src") == src
+                and (kind is None or r.get("kind", "sample") == kind)]
+        if rows:
+            return max(rows, key=lambda r: r["_t"])
+    return None
+
+
+def get(row: dict, *keys):
+    for k in keys:
+        if not isinstance(row, dict) or k not in row:
+            return None
+        row = row[k]
+    return row
+
+
+def num(v, fmt: str = "{:.0f}", unit: str = "") -> str:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return "-"
+    return fmt.format(v) + unit
+
+
+def lock_summary(locks) -> str:
+    """`machine/suite=vulcan main, dotclaude/install=thermal-log` from a row's locks: the first
+    words of each holder line (machine: repo and lane; repo: lane)."""
+    if not isinstance(locks, dict):
+        return ""
+    out = []
+    for name, st in (get(locks, "machine") or {}).items():
+        out += [f"machine/{name}={who}" for who in holders(st)]
+    for repo, names in (get(locks, "repos") or {}).items():
+        for name, st in (names or {}).items():
+            out += [f"{os.path.basename(str(repo))}/{name}={who}" for who in holders(st)]
+    return ", ".join(out)
+
+
+def holders(st) -> list[str]:
+    lines = ([st.get("held_by")] if isinstance(st, dict) and st.get("held_by") else [])
+    lines += (st.get("shared") or []) if isinstance(st, dict) else []
+    return [str(line).split(" since ")[0] for line in lines]
+
+
+def fmt_row(r: dict) -> str:
+    t = stamp(r["_t"])[:19] + "Z"
+    src, kind = r.get("src", "?"), r.get("kind", "sample")
+    if kind == "start" and src == "win":
+        prev = r.get("prev_41")
+        what = (f"newest Kernel-Power 41 at {prev.get('time', '?')}, bugcheck "
+                f"{prev.get('BugcheckCode', '?')}" if isinstance(prev, dict) else "no Kernel-Power 41")
+        lhm = f"; LHM failed: {r['lhm_error']}" if r.get("lhm_error") else ""
+        return f"{t} win START os booted {r.get('os_start') or '?'}; {what}{lhm}"
+    if kind == "start":
+        return (f"{t} {src} START boot {r.get('boot_id') or '?'}, up "
+                f"{num(r.get('uptime_s'))} s")
+    if kind == "error":
+        return f"{t} {src} ERROR {r.get('error', '')}"
+    if src == "win":
+        rails = " ".join(f"{k} {num(get(r, 'board', k), '{:.2f}')}"
+                         for k in ("v12", "v5", "v33", "vcore") if get(r, "board", k) is not None)
+        fans = get(r, "board", "fans_rpm")
+        fan = (" fans " + "/".join(num(v) for v in fans.values())) \
+            if isinstance(fans, dict) and fans else ""
+        return (f"{t} win cpu {num(get(r, 'cpu', 'pkg_c'), unit='C')} max "
+                f"{num(get(r, 'cpu', 'core_max_c'), unit='C')} "
+                f"{num(get(r, 'cpu', 'clock_max_mhz'), unit='MHz')} "
+                f"{num(get(r, 'cpu', 'load_pct'), unit='%')} | gpu "
+                f"{num(get(r, 'gpu', 'temp_c'), unit='C')} {num(get(r, 'gpu', 'power_w'), unit='W')} "
+                f"{num(get(r, 'gpu', 'sm_mhz'), unit='MHz')} "
+                f"thr {get(r, 'gpu', 'throttle') or '-'}"
+                + (f" | {rails}" if rails else "") + fan)
+    if src == "wsl":
+        locks = lock_summary(r.get("locks"))
+        err = f" locks? {r['locks_error']}" if r.get("locks_error") else ""
+        return (f"{t} wsl load {num(r.get('load1'), '{:.2f}')} mem "
+                f"{num(r.get('mem_avail_mb'), unit='M')} swap {num(r.get('swap_used_mb'), unit='M')}"
+                + (f" | {locks}" if locks else "") + err)
+    return f"{t} {src} {kind}"
+
+
+def cmd_tail(args) -> int:
+    rows = []
+    for p in reversed(day_files()):
+        rows += read_rows(p)
+        if len([r for r in rows if r.get("src") == "win"]) >= args.n \
+                and len([r for r in rows if r.get("src") == "wsl"]) >= args.n:
+            break
+    rows = sorted(rows, key=lambda r: r["_t"])[-args.n:]
+    if not rows:
+        raise Refusal(f"no rows under {DATA}: is it installed (setup-thermal-log.sh)?")
+    for r in rows:
+        print(fmt_row(r))
+    return 0
+
+
+def cmd_around(args) -> int:
+    if args.last_41:
+        start = newest("win", "start")
+        prev = get(start, "prev_41") if start else None
+        if not isinstance(prev, dict) or not prev.get("time"):
+            raise Refusal("the newest Windows start row names no Kernel-Power 41")
+        at = parse_time(prev["time"])
+        print(f"Kernel-Power 41 at {stamp(at)[:19]}Z, bugcheck {prev.get('BugcheckCode', '?')}")
+    elif args.time:
+        at = parse_time(args.time)
+    else:
+        raise Refusal("around: give a UTC time or --last-41")
+    rows = rows_between(at - datetime.timedelta(minutes=args.before),
+                        at + datetime.timedelta(minutes=args.after))
+    if not rows:
+        raise Refusal(f"no rows from {args.before} min before to {args.after} min after "
+                      f"{stamp(at)[:19]}Z")
+    marked = False
+    for r in rows:
+        if not marked and r["_t"] > at:
+            print(f"---- {stamp(at)[:19]}Z ----")
+            marked = True
+        print(fmt_row(r))
+    if not marked:
+        print(f"---- {stamp(at)[:19]}Z ----")
+    return 0
+
+
+def cmd_status(args) -> int:
+    if not os.path.isdir(DATA):
+        raise Refusal(f"{DATA} is missing: not installed (setup-thermal-log.sh)")
+    t, rc = now(), 0
+    for src in ("win", "wsl"):
+        r = newest(src)
+        if r is None:
+            print(f"{src}: no rows")
+            rc = 1
+            continue
+        age = (t - r["_t"]).total_seconds()
+        stale = age > FRESH
+        rc |= stale
+        print(f"{src}: newest row {age:.0f} s old ({stamp(r['_t'])[:19]}Z)"
+              + (f", STALE (over {FRESH:.0f} s)" if stale else ""))
+        if src == "win":
+            nulls = [f"{g}.{k}" for g in ("cpu", "gpu") for k, v in (r.get(g) or {}).items()
+                     if v is None]
+            if nulls:
+                print(f"  sensors with no reading: {', '.join(nulls)}")
+    start = newest("win", "start")
+    if start:
+        print(fmt_row(start))
+    return rc
+
+
+# ---- the WSL sampler ----------------------------------------------------------------------
+
+def read_proc(name: str) -> str:
+    with open(os.path.join(PROC, name)) as f:
+        return f.read()
+
+
+def system_row() -> dict:
+    row = {}
+    try:
+        la = read_proc("loadavg").split()
+        row.update(load1=float(la[0]), load5=float(la[1]), load15=float(la[2]))
+    except (OSError, ValueError, IndexError):
+        row.update(load1=None, load5=None, load15=None)
+    try:
+        mem = {}
+        for line in read_proc("meminfo").splitlines():
+            k, _, v = line.partition(":")
+            if v.strip().endswith(" kB"):
+                mem[k] = int(v.split()[0])
+        row["mem_avail_mb"] = mem["MemAvailable"] // 1024
+        row["swap_used_mb"] = (mem["SwapTotal"] - mem["SwapFree"]) // 1024
+    except (OSError, ValueError, KeyError):
+        row.update(mem_avail_mb=None, swap_used_mb=None)
+    return row
+
+
+def lane_repos() -> list[str]:
+    """The main checkouts of lanes repos with locks: each lanes config in the state dir (which
+    no sandboxed command can write) names its repo's git dir on its `# repo:` line. A config
+    with no locks, or whose repo is gone, adds nothing."""
+    d = os.path.join(STATE, "dotclaude", "lanes")
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return []
+    out = []
+    for name in names:
+        if not name.endswith(".toml"):
+            continue
+        try:
+            with open(os.path.join(d, name), "rb") as f:
+                raw = f.read(1 << 16)
+            cfg = tomllib.loads(raw.decode())
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+            continue
+        m = re.search(r"(?m)^# repo: (.+)$", raw.decode())
+        if not m or not str(cfg.get("locks", "")).strip():
+            continue
+        git = m.group(1).strip()
+        main = os.path.dirname(git) if os.path.basename(git) == ".git" else None
+        if main and os.path.isdir(main) and main not in out:
+            out.append(main)
+    return out
+
+
+def compact(locks: dict) -> dict:
+    """Only the locks someone holds or waits for: an idle lock adds nothing to a row."""
+    def busy(st):
+        return isinstance(st, dict) and (st.get("held_by") or st.get("shared") or st.get("queue"))
+    out = {"machine": {k: v for k, v in (locks.get("machine") or {}).items() if busy(v)},
+           "repos": {}}
+    for repo, names in (locks.get("repos") or {}).items():
+        held = {k: v for k, v in (names or {}).items() if busy(v)}
+        if held:
+            out["repos"][repo] = held
+    if locks.get("errors"):
+        out["errors"] = locks["errors"]
+    return out
+
+
+def lock_row() -> dict:
+    argv = [LANE, "locks", "--json"]
+    for repo in lane_repos():
+        argv += ["--repo", repo]
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=LANE_WAIT,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"locks": None, "locks_error": f"{type(e).__name__}: {e}"[:300]}
+    try:
+        locks = json.loads(p.stdout)
+        if not isinstance(locks, dict):
+            raise ValueError("not an object")
+    except ValueError:
+        return {"locks": None,
+                "locks_error": f"exit {p.returncode}: {(p.stderr or p.stdout).strip()[:300]}"}
+    return {"locks": compact(locks)}
+
+
+def wsl_dir() -> str:
+    d = os.path.join(DATA, WSL_SUB)
+    if not os.path.isdir(d):
+        raise Refusal(f"{d} is missing: run the elevated install step (setup-thermal-log.sh)")
+    return d
+
+
+def append(row: dict, t: datetime.datetime) -> str:
+    """Append one row to its UTC day's file and flush it to disk before returning."""
+    path = os.path.join(wsl_dir(), f"wsl-{t.strftime('%Y%m%d')}.jsonl")
+    line = (json.dumps(row, separators=(",", ":")) + "\n").encode()
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW,
+                 0o644)
+    try:
+        os.write(fd, line)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return path
+
+
+def prune(t: datetime.datetime) -> None:
+    """Remove this half's day files older than KEEP_DAYS (the Windows half prunes its own)."""
+    cutoff = (t - datetime.timedelta(days=KEEP_DAYS)).strftime("%Y%m%d")
+    d = wsl_dir()
+    for name in os.listdir(d):
+        m = FILE_RE.fullmatch(name)
+        if m and m.group(1) == "wsl" and m.group(2) < cutoff:
+            try:
+                os.unlink(os.path.join(d, name))
+            except OSError:
+                pass
+
+
+def row_of(kind: str, t: datetime.datetime, **fields) -> dict:
+    return {"v": FORMAT, "t": stamp(t), "src": "wsl", "kind": kind, **fields}
+
+
+def boot_id() -> str | None:
+    try:
+        return read_proc("sys/kernel/random/boot_id").strip()
+    except OSError:
+        return None
+
+
+def cmd_sample(args) -> int:
+    wsl_dir()
+    t = now()
+    try:
+        uptime = float(read_proc("uptime").split()[0])
+    except (OSError, ValueError, IndexError):
+        uptime = None
+    append(row_of("start", t, boot_id=boot_id(), uptime_s=uptime), t)
+    prune(t)
+    day = t.date()
+    due = monotonic()
+    while True:
+        t = now()
+        append(row_of("sample", t, **system_row(), **lock_row()), t)
+        if t.date() != day:
+            day = t.date()
+            prune(t)
+        if args.once:
+            return 0
+        due += PERIOD
+        m = monotonic()
+        wait = due - m
+        if wait < 0:  # a stall (a suspended VM): keep the 15 s grid from now, no burst
+            due, wait = m, 0
+        sleep(wait)
+
+
+# ---- setup's half: stage the Windows files, then verify what the elevated step installed -------
+
+SID_SYSTEM, SID_ADMINS = "S-1-5-18", "S-1-5-32-544"
+SID_TRUSTED_INSTALLER = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+TRUSTED = {SID_SYSTEM, SID_ADMINS, SID_TRUSTED_INSTALLER}
+# FileSystemRights bits that change a file or dir, its ACL or owner, and generic write and all.
+WRITE_MASK = (0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000 | 0x10000000
+              | 0x40000000)
+USER_SID_RE = re.compile(r"S-1-5-21-\d+-\d+-\d+-\d+")
+PIN_RE = re.compile(r"([0-9a-f]{64})  ([A-Za-z0-9._-]+\.dll)")
+
+
+def sha256(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def run_win(argv: list[str], timeout: float = 30) -> subprocess.CompletedProcess:
+    """A Windows program by its System32 path (never PATH), its output decoded."""
+    try:
+        p = subprocess.run(argv, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Refusal(f"{os.path.basename(argv[0])}: {e} (run setup outside the Claude sandbox)") \
+            from None
+    out = p.stdout.decode("utf-8", "replace").replace("\r", "")
+    err = p.stderr.decode("utf-8", "replace").replace("\r", "")
+    return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
+def ps_json(script: str):
+    """The JSON a PowerShell script prints, run by -EncodedCommand so no quoting reaches it."""
+    enc = base64.b64encode(script.encode("utf-16-le")).decode()
+    p = run_win([POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", enc], 60)
+    if p.returncode != 0:
+        raise Refusal(f"powershell exit {p.returncode}: {p.stderr.strip()[:500]}")
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        raise Refusal(f"powershell printed no JSON: {p.stdout.strip()[:200]!r}") from None
+
+
+def win_temp() -> str:
+    p = run_win([SYS32 + "/cmd.exe", "/d", "/c", "echo %TEMP%"])
+    t = p.stdout.strip()
+    if p.returncode != 0 or not re.fullmatch(r"[A-Za-z]:\\[^'\"%\n]*", t):
+        raise Refusal(f"cmd.exe gave no usable %TEMP%: {t!r}")
+    return t
+
+
+def wsl_of(win_path: str) -> str:
+    """/mnt/<drive>/... for a drive-letter path (drvfs's default mount)."""
+    drive, rest = win_path[0].lower(), win_path[3:]
+    return f"/mnt/{drive}/" + rest.replace("\\", "/")
+
+
+def user_sid() -> str:
+    p = run_win([SYS32 + "/whoami.exe", "/user", "/fo", "csv", "/nh"])
+    rows = list(csv.reader(io.StringIO(p.stdout)))
+    sid = rows[0][1] if rows and len(rows[0]) == 2 else ""
+    if p.returncode != 0 or not USER_SID_RE.fullmatch(sid):
+        raise Refusal(f"whoami.exe gave no user SID: {p.stdout.strip()!r}")
+    return sid
+
+
+def pawnio_installed() -> bool:
+    return run_win([SYS32 + "/sc.exe", "query", "PawnIO"]).returncode == 0
+
+
+def nvidia_smi_present() -> bool:
+    return os.path.isfile(SYS32 + "/nvidia-smi.exe")
+
+
+def read_pins(text: str) -> dict[str, str]:
+    pins = {}
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        m = PIN_RE.fullmatch(line)
+        if not m:
+            raise Refusal(f"lhm-pins.txt: bad line {line!r}")
+        pins[m.group(2)] = m.group(1)
+    if "LibreHardwareMonitorLib.dll" not in pins:
+        raise Refusal("lhm-pins.txt names no LibreHardwareMonitorLib.dll")
+    return pins
+
+
+def source(name: str) -> bytes:
+    with open(os.path.join(WIN_SRC, name), "rb") as f:
+        return f.read()
+
+
+def elevated_command(stage: str, h_install: str, h_sampler: str, h_pins: str, sid: str) -> str:
+    """The one line the elevated PowerShell runs: read install.ps1 once, check its hash, run
+    those bytes with the other hashes, and keep the window open on the outcome."""
+    if "'" in stage:
+        raise Refusal(f"stage path {stage!r} holds a quote")
+    return ("$ErrorActionPreference = 'Stop'; $s = '" + stage + "'; try { "
+            "$b = [IO.File]::ReadAllBytes(\"$s\\install.ps1\"); "
+            "$h = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($b) | "
+            "ForEach-Object { $_.ToString('x2') }); "
+            "if ($h -ne '" + h_install + "') { throw 'install.ps1 changed after setup staged it' }; "
+            "& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($b))) -Stage $s "
+            "-SamplerSha256 '" + h_sampler + "' -PinsSha256 '" + h_pins + "' -UserSid '" + sid +
+            "' } catch { Write-Host \"xx  $_\" -ForegroundColor Red } "
+            "finally { Read-Host 'Press Enter to close' }")
+
+
+def cmd_stage(args) -> int:
+    """Check the zip and the prerequisites, write the Windows files to a new stage dir from the
+    bytes just hashed, and print the stage dir and the base64 command for setup to elevate."""
+    with open(args.lhm_zip, "rb") as f:
+        zbytes = f.read()
+    if sha256(zbytes) != LHM_ZIP_SHA256:
+        raise Refusal(f"{args.lhm_zip} is not LibreHardwareMonitor v0.9.6's "
+                      f"LibreHardwareMonitor.zip (sha256 {sha256(zbytes)}, want {LHM_ZIP_SHA256})")
+    if not pawnio_installed():
+        raise Refusal("the PawnIO driver is not installed: install PawnIO 2.2.0 (docs/thermal-log.md), "
+                      "then run setup again")
+    if not nvidia_smi_present():
+        print("thermal-log: no nvidia-smi.exe in System32: GPU readings will be null",
+              file=sys.stderr)
+    pins_b = source("lhm-pins.txt")
+    pins = read_pins(pins_b.decode("ascii"))
+    files = {"install.ps1": source("install.ps1"), "sampler.ps1": source("sampler.ps1"),
+             "lhm-pins.txt": pins_b}
+    with zipfile.ZipFile(io.BytesIO(zbytes)) as z:
+        for name, want in pins.items():
+            b = z.read(name)
+            if sha256(b) != want:
+                raise Refusal(f"{name} in the zip doesn't match lhm-pins.txt")
+            files["lib/" + name] = b
+    sid = user_sid()
+    temp = win_temp()
+    stage_win = temp + "\\dotclaude-thermal-log-stage-" + os.urandom(6).hex()
+    stage = wsl_of(stage_win)
+    os.mkdir(stage, 0o755)
+    os.mkdir(os.path.join(stage, "lib"), 0o755)
+    for name, b in files.items():
+        fd = os.open(os.path.join(stage, name),
+                     os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+        with os.fdopen(fd, "wb") as f:
+            f.write(b)
+    cmd = elevated_command(stage_win, sha256(files["install.ps1"]), sha256(files["sampler.ps1"]),
+                           sha256(pins_b), sid)
+    print(stage)
+    print(base64.b64encode(cmd.encode("utf-16-le")).decode())
+    print(cmd)
+    return 0
+
+
+ACL_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+$t = [Security.Principal.SecurityIdentifier]
+$paths = @('ROOT', 'DATA', 'DATA\wsl')
+if (Test-Path -LiteralPath 'ROOT') {
+    $paths += @(Get-ChildItem -LiteralPath 'ROOT' -Recurse -Force | ForEach-Object { $_.FullName })
+}
+$out = foreach ($p in $paths) {
+    if (-not (Test-Path -LiteralPath $p)) { [ordered]@{ path = $p; missing = $true }; continue }
+    $i = Get-Item -LiteralPath $p -Force
+    $a = Get-Acl -LiteralPath $p
+    [ordered]@{ path = $p; missing = $false; dir = $i.PSIsContainer;
+                reparse = [bool]($i.Attributes -band [IO.FileAttributes]::ReparsePoint);
+                owner = $a.GetOwner($t).Value;
+                aces = @($a.GetAccessRules($true, $true, $t) | ForEach-Object {
+                    [ordered]@{ sid = $_.IdentityReference.Value; rights = [int64]$_.FileSystemRights;
+                                allow = ("$($_.AccessControlType)" -eq 'Allow') } }) }
+}
+ConvertTo-Json -Depth 5 -Compress @($out)
+"""
+
+
+def acl_problems(entries: list, user: str | None) -> list[str]:
+    """What lets anyone but SYSTEM, Administrators or TrustedInstaller change the code or the
+    data dir (the WSL user may change only DATA\\wsl), or redirects it."""
+    out = []
+    wsl_dir = WIN_DATA + "\\wsl"
+    for e in entries:
+        path = e.get("path", "?")
+        if e.get("missing"):
+            out.append(f"{path}: missing")
+            continue
+        if e.get("reparse"):
+            out.append(f"{path}: a link or junction")
+        if e.get("owner") not in TRUSTED:
+            out.append(f"{path}: owner {e.get('owner')} is not an administrator")
+        for ace in e.get("aces") or []:
+            sid = ace.get("sid")
+            if not ace.get("allow") or sid in TRUSTED or (path == wsl_dir and user and sid == user):
+                continue
+            if int(ace.get("rights") or 0) & WRITE_MASK:
+                out.append(f"{path}: {sid} may write it (rights {ace.get('rights'):#x})")
+    return out
+
+
+def code_problems() -> list[str]:
+    """The installed files, byte for byte: sampler.ps1 as the checkout has it, lib\\ exactly
+    the pinned DLLs, nothing else."""
+    out = []
+    pins = read_pins(source("lhm-pins.txt").decode("ascii"))
+    want = {"sampler.ps1": sha256(source("sampler.ps1"))}
+    want.update({"lib/" + n: h for n, h in pins.items()})
+    found = set()
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        for n in filenames:
+            found.add(os.path.relpath(os.path.join(dirpath, n), ROOT).replace(os.sep, "/"))
+    if not os.path.isdir(ROOT):
+        return [f"{WIN_ROOT}: missing"]
+    for rel, h in sorted(want.items()):
+        path = os.path.join(ROOT, rel)
+        try:
+            with open(path, "rb") as f:
+                got = sha256(f.read())
+        except OSError as e:
+            out.append(f"{rel}: {e.strerror}")
+            continue
+        if got != h:
+            out.append(f"{rel}: differs from the checkout's (sha256 {got})")
+    out += [f"{rel}: not ours" for rel in sorted(found - set(want))]
+    return out
+
+
+def task_problems() -> list[str]:
+    """The task's action and principal, when a user may read it (a SYSTEM task in a folder of
+    its own often refuses: then the fresh row is the proof it runs)."""
+    p = run_win([SYS32 + "/schtasks.exe", "/query", "/tn", TASK, "/xml"])
+    if p.returncode != 0:
+        return [] if "denied" in (p.stdout + p.stderr).lower() else [f"task {TASK}: not found"]
+    try:  # the declaration names UTF-16, which the decoded text no longer is
+        root = ET.fromstring(re.sub(r"^\ufeff?<\?xml[^>]*\?>", "", p.stdout.strip()))
+    except ET.ParseError as e:
+        return [f"task {TASK}: unreadable XML ({e})"]
+    ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+    out = []
+    execs = root.findall(".//t:Actions/t:Exec", ns)
+    cmd = [(x.findtext("t:Command", "", ns), x.findtext("t:Arguments", "", ns)) for x in execs]
+    want_args = f'-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{WIN_ROOT}\\sampler.ps1"'
+    if cmd != [(WIN_POWERSHELL, want_args)]:
+        out.append(f"task {TASK}: runs {cmd}, not the installed sampler")
+    if root.findtext(".//t:Principals/t:Principal/t:UserId", "", ns) != SID_SYSTEM:
+        out.append(f"task {TASK}: not run as SYSTEM")
+    return out
+
+
+def fresh_win_row() -> str | None:
+    r = newest("win")
+    if r is None:
+        return "no Windows row yet"
+    age = (now() - r["_t"]).total_seconds()
+    return None if age <= FRESH else f"newest Windows row is {age:.0f} s old"
+
+
+def cmd_verify_install(args) -> int:
+    deadline = monotonic() + args.wait
+    while True:
+        problems = code_problems()
+        if not problems:
+            sid = user_sid()
+            problems = acl_problems(ps_json(ACL_SCRIPT.replace("ROOT", WIN_ROOT)
+                                            .replace("DATA", WIN_DATA)), sid)
+            problems += task_problems()
+        if not problems and (stale := fresh_win_row()):
+            problems = [stale]
+        if not problems or monotonic() >= deadline:
+            break
+        sleep(5)
+    for p in problems:
+        print(f"thermal-log: {p}", file=sys.stderr)
+    if not problems:
+        print(f"verified: {WIN_ROOT} holds the checkout's sampler and the pinned DLLs, only "
+              f"administrators can change it or {WIN_DATA}, and a fresh Windows row is in")
+    return 1 if problems else 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="thermal-log", description=__doc__.split("\n\n")[0],
+                                 allow_abbrev=False)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status", help="newest row age of each half and the last boot")
+    p = sub.add_parser("tail", help="the newest rows of both halves, merged by time")
+    p.add_argument("-n", type=int, default=20)
+    p = sub.add_parser("around", help="the rows around a UTC time, or the newest earlier 41")
+    p.add_argument("time", nargs="?")
+    p.add_argument("--last-41", action="store_true")
+    p.add_argument("--before", type=float, default=10.0, metavar="MIN")
+    p.add_argument("--after", type=float, default=1.0, metavar="MIN")
+    p = sub.add_parser("sample", help="the WSL half's sampler (systemd runs it)")
+    p.add_argument("--once", action="store_true", help="one start row and one sample, then exit")
+    p = sub.add_parser("stage", help="setup's: check and stage the Windows half")
+    p.add_argument("--lhm-zip", required=True, metavar="ZIP")
+    p = sub.add_parser("verify-install", help="setup's: check what the elevated step installed")
+    p.add_argument("--wait", type=float, default=0.0, metavar="SECS",
+                   help="retry until clean or SECS pass (the first row takes up to 15 s)")
+    args = ap.parse_args(argv)
+    if args.cmd == "around" and args.time and args.last_41:
+        ap.error("around: give a time or --last-41, not both")
+    if args.cmd == "tail" and args.n < 1:
+        ap.error("tail: -n must be 1 or more")
+    try:
+        return {"status": cmd_status, "tail": cmd_tail, "around": cmd_around,
+                "sample": cmd_sample, "stage": cmd_stage,
+                "verify-install": cmd_verify_install}[args.cmd](args)
+    except OSError as e:
+        print(f"thermal-log: {e}", file=sys.stderr)
+        return 1
+    except Refusal as e:
+        print(f"thermal-log: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
