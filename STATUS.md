@@ -1051,6 +1051,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-06 evening:** two-machine PR 2 (push guards, 4a83c36, unpushed) pre-ready trial
+    accepted: lanes 1249, setup 2944, delegation 882 OK; trial exit 1 only for a textual conflict
+    with next-adopt in `skills/lanes/scripts/lane` (both add a `lane init` flag at the same two
+    spots; keep both). next-adopt merges first: tell it when it opens; two-machine resolves at its
+    turn and retrials. HAYPC reset at ~19:05 EST (details in memory, not here); practices #205 waits
+    on Hayden in its window.
   - **Lead resume point (lead session c4bc6489, 2026-12-06 ~19:05 EST, passing at 480k):** live
     lanes: practices (window main:14, its #205 merge turn just called) and two-machine (Keep
     open, passing, then PR 2 via `lane next adopt`). Parked with drafts: next-adopt #207,
