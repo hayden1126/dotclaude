@@ -1059,6 +1059,16 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07: #205 (practices research gate) merged as eed2f8f**, chain done: DA15 clean,
+    `lane sync-main 205` (602a360), reinstalled from main (hold released; the ExitPlanMode
+    plan-check hook is live), `./setup-tmux.sh` rc 0, CLAUDE.md link checked. The before-copy of
+    settings.json for the diff was refused twice, so the check was the repo diff (settings.json +10,
+    the hook; CLAUDE.md +1) and the hook's presence live. Trial 3 green with two-machine; the 129
+    bwrap oracle tests skipped with evidence (nested-bwrap backlog row). practices Keep open (told
+    "run /pass"). next-adopt unparked (main:16) for #207: merge main now, and it conflicts with
+    two-machine in `skills/lanes/scripts/lane` (both add a `lane init` flag; two-machine resolves).
+    Order: next-adopt #207, mocks-sidebar #209, handoff-gate #212, git-protected #210, demo-av,
+    two-machine #213, thermal-log; mac-tests PR 2 after the PC lanes.
   - **2026-12-07: lane thermal-log opened (main:14)** on Hayden's picks (asked by another repo's
     lead after the hard resets): an always-on 15 s machine temperature log, LibreHardwareMonitor +
     PawnIO read by a SYSTEM task from an admin-only dir, nvidia-smi for the GPU, the WSL half adds
