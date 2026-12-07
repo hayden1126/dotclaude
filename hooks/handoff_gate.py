@@ -74,16 +74,18 @@ ParseBool rejects reads as off, the stricter reading.
           pushed as it stands (check_pushed), else "push first".
 A `gh api` call is read as gh_publish_check.py reads it (api_method, endpoint_paths,
 graphql_path): the method is the last -X/--method, else POST with a field or --input, else GET,
-and only an exact `GET` reads; a method built by an expansion or a method-override header can't
-be read, and refuses when the call names pulls, merges or a gated mutation. A REST path is read
-without host, query and fragment, percent-decoded and casefolded, from `repos/<o>/<r>/` or
-`repositories/<id>/`; a non-GET path with a `.` or `..` segment or a `%2e`
-in any case refuses. The body is --input's top-level JSON when there is one (gh then sends
--f/-F fields in the query string), else the -f/-F fields. A gated call that sets one field key
-twice (across -f and -F, in either order; a `key[]` array aside) refuses: gh 2.89.0 refuses it
-too ("unexpected override existing field"), and the gate never picks a winner. Any endpoint whose
-path's last segment starts with `graphql` (`graphql.json` too) is GraphQL; its query is read inline, from `-F query=@file` or from
-`--input`, with JSON escapes decoded. Each GraphQL pullRequestId must be a literal node id or a
+and `GET` in any case reads (a lowercase get is GET or a method GitHub rejects); a method built
+by an expansion or a method-override header can't be read, and refuses when the call names
+pulls, merges or a gated mutation. A REST path is read without host, query and fragment,
+percent-decoded and casefolded, from `repos/<o>/<r>/` or `repositories/<id>/`; a non-GET path
+with a `.` or `..` segment or a `%2e` in any case refuses. The body is --input's top-level JSON
+when there is one (gh then sends -f/-F fields in the query string), else the -f/-F fields. A
+gated call that sets one field key twice (across -f and -F, in either order; a `key[]` array
+aside) refuses: gh 2.89.0 refuses it too ("unexpected override existing field"), and the gate
+never picks a winner. Any endpoint whose path's last segment starts with `graphql`
+(`graphql.json` too) is GraphQL, unless it is not a GET and its path also names a REST merge or
+`pulls`, which refuses; its query is read inline, from `-F query=@file` or from `--input`, with
+JSON escapes decoded. Each GraphQL pullRequestId must be a literal node id or a
 `$var` bound to one, every literal PR node id is judged, and a mutation with any part this can't
 read refuses. A gh alias (sandbox-off only) is expanded from `gh alias list` (expand_alias). An
 alias whose expansion holds any `$` (a $N placeholder) refuses, and so does one with a flag
@@ -1147,9 +1149,12 @@ def api_actions(rest, call, env_repo):
     endpoint = pos[0][1]
     fields = [(n, v) for n, v, _ in opts if n in ("--field", "--raw-field") and v is not None]
     inputs = [v for n, v, _ in opts if n == "--input" and v is not None]
-    # gh_publish_check's reading: None for an expansion or a method-override header, and only
-    # an exact GET reads.
+    # gh_publish_check's reading: None for an expansion or a method-override header. GET in
+    # any case reads here: a lowercase get is GET or a method GitHub rejects, never a write
+    # (review 10, finding 1).
     method = gp.api_method(opts)
+    if method is not None and method.upper() == "GET":
+        method = "GET"
     if unreadable(endpoint):
         if method != "GET":
             raise Refuse("`gh api`'s endpoint is built by an expansion: write it out")
@@ -1192,6 +1197,11 @@ def api_actions(rest, call, env_repo):
             if isinstance(data, dict):
                 jsons.append(data)
     low = paths[0]
+    if graphql and method != "GET" and (gp.merge_path(low) or "pulls" in low):
+        # graphql_path takes any last segment starting graphql; a REST merge or PR path under
+        # it must not pass as GraphQL with no mutation (review 10, finding 2).
+        raise Refuse(f"`gh api`'s endpoint {endpoint} reads as both GraphQL and a REST PR or "
+                     "merge path: write the endpoint out as one or the other")
     if graphql:
         return graphql_actions(texts, {} if inputs else named, jsons, v.denies, call)
     sent = "\n".join(pieces(texts))

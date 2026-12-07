@@ -723,6 +723,21 @@ class Api(Base):
                 self.assertRefused(command, "method can't be read")
         self.assertAllowed("gh api -H 'X-HTTP-Method-Override: PUT' repos/o/r/issues/5")
 
+    def test_get_in_any_case_reads(self):
+        # Review 10, finding 1: a lowercase get is a read or an invalid method, never a write.
+        for command in ("gh api -X get repos/o/r/pulls", "gh api --method Get repos/o/r/merges"):
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+        self.assertRefused("gh api -X put repos/o/r/pulls/5/merge", "handoff?")
+
+    def test_a_path_both_graphql_and_a_rest_pr_call_refuses(self):
+        # Review 10, finding 2: graphql_path's wider match must not divert a REST merge path.
+        for command in ("gh api -X PUT repos/o/r/pulls/5/merge/graphql.json",
+                        "gh api -X PUT repos/o/r/pulls/5/merge/graphql",
+                        "gh api -X POST repos/o/r/merges/graphql"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "both")
+
     def test_odd_placeholders_refuse(self):
         # Lane gh-merge-ask's review: gh fills {branch} and :branch itself.
         for command in ("gh api -X PUT 'repos/o/r/pulls/{branch}/merge'",
