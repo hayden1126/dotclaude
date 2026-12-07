@@ -257,7 +257,7 @@ class Skip(Base):
 
     def test_a_rejection_whose_feedback_quotes_the_marker_ends_the_window(self):
         plan = SKIP_PLAN.format("Add an OAuth sign-in.")
-        # Claude Code's rejection wording runs past MARK_NEAR before the feedback starts
+        # Claude Code puts the feedback on a later line than its rejection wording
         rejected = result("t2", "The user doesn't want to proceed with this tool use. The tool "
                                 "use was rejected (eg. if it was a file edit, the new_string was "
                                 "NOT written to the file). To tell you how to proceed, the user "
@@ -279,10 +279,15 @@ class Skip(Base):
         self.entries(typed(), denied("t1"), result("t2", "ok"), result("t3", "no", error=True))
         self.assertIsNone(self.decide(plan))
 
-    def test_a_marker_far_into_an_error_is_no_deny(self):
+    def test_a_marker_counts_only_on_the_first_line(self):
         plan = SKIP_PLAN.format("Add an OAuth sign-in.")
+        # a longer prefix from a later Claude Code still reads as this hook's deny
         self.entries(typed(), use("t1"),
-                     result("t1", "x" * 200 + " [practices:RESEARCH:skip]", error=True))
+                     result("t1", "x" * 200 + " [practices:RESEARCH:skip] why", error=True))
+        self.assertIsNone(self.decide(plan))
+        # a marker on a later line is feedback, not a deny
+        self.entries(typed(), use("t1"),
+                     result("t1", "x" * 20 + "\n[practices:RESEARCH:skip]", error=True))
         self.assertIsNotNone(self.decide(plan))
 
     def test_a_missing_deny_neither_ends_the_window_nor_counts(self):
@@ -337,6 +342,26 @@ class Skip(Base):
         plan = ("# Plan\n\n## Research\n\nnone needed: small\n\n## Steps\n\n"
                 f"1. Switch to OAuth\n### Research\n{path}\n")
         self.assertIn("names: OAuth.", self.decide(plan))
+
+    def test_a_title_named_research_is_no_section(self):
+        # the round-3 reviewer's case: an H1 title "Research" above the plan's real section
+        plan = ("# Research\n\nCompare two caching libraries.\n\n## Research\n\n"
+                "none needed: reading only\n\n## Steps\n1. Read docs.\n")
+        self.assertIsNone(self.decide(plan))
+        # alone, it is the section
+        self.assertIsNone(self.decide("# Research\nnone needed: reading only\n"))
+        # not the first heading: an H1 Research is a section like any other
+        plan = "## Steps\n1. Read.\n# Research\nnot a path\n### Research\nnone needed: x\n"
+        self.assertIsNotNone(self.decide(plan))
+
+    def test_headings_are_linear(self):
+        start = time.monotonic()
+        for line in ("# a" + " " * 50_000 + "b", "# a" + " " * 50_000 + "#b",
+                     "#" + " " * 50_000 + "#", "#" + "\t " * 25_000 + "x ##"):
+            PC.headings([line])
+        self.assertLess(time.monotonic() - start, 1.0)
+        self.assertEqual(PC.headings(["## Research ##", "## a #b", "# #", "#  Re  #  "]),
+                         [(0, 2, "Research"), (1, 2, "a #b"), (2, 1, ""), (3, 1, "Re")])
 
     def test_several_research_sections(self):
         # the reviewer's case: a sub-step titled Research above the plan's real section
