@@ -1063,6 +1063,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07 19:31Z: the thermal log's Windows half is live** (thermal-log, draft #214,
+    installed from a clean clone of pushed 1bf2d2f; branch now e5ab8d4 with sampler.ps1 and
+    lhm-pins.txt unchanged; the merge must match those bytes or rerun setup). Check: `tail -n 1
+    /mnt/c/ProgramData/dotclaude-thermal-log/win-$(date -u +%Y%m%d).jsonl`, a row every 15 s. First
+    rows (lead read them): CPU package 84-91 C at 15-23% load and 73-78 W, during next-adopt's
+    trial. The machine's memory compaction setting reads 0 again after boot (a WSL interop vsock
+    timeout recurred at install); its persistent fix is still open.
   - **2026-12-07: thermal-log installs its Windows half before merge** (Hayden's pick): a
     reviewed `--windows-only` mode installs the sampler into the admin-only Program Files dir and
     the SYSTEM task, without the dotclaude install hold (next-adopt is next and installs first);
