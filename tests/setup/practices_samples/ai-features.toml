@@ -15,8 +15,7 @@
 # Mailgun and Postmark under other names, or a webhook sent with `fetch`. Accepted false fires,
 # one resend each: a correct design keeping the tool and the confirm handler in one file; a test
 # file holding both halves; a form library's `type: "custom"` error beside a send; a bare send
-# helper that isn't one (`sendEvent(`); an MCP progress `sendNotification(`; an SDK's own
-# approval pause (`needsApproval: true`) beside the action.
+# helper that isn't one (`sendEvent(`); an MCP progress `sendNotification(`.
 
 # ---------------------------------------------------------------- SEC-53: TypeScript and JavaScript tools that must fire
 
