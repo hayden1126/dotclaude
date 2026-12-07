@@ -977,7 +977,7 @@ need nothing extra.
 - **PreToolUse(`Bash`): `push-guard.sh`** (in this repo), for a call whose text holds the word
   git and later the word push. Apart from the private-fix flag (below), it acts only in a repo
   opted in with `lane init --push-ok` (a key
-  in the repo's lanes config, in the state dir no sandboxed command writes; the flag asks for
+  in the repo's lanes config, in the state dir no sandboxed command writes; `--push-ok` asks for
   Hayden's click). There CLAUDE.md lets two pushes run with no ask (Hayden, 2026-12-02 and
   2026-12-05):
   - the lead branch (STATUS.md's `Lead branch:` line), from the main checkout, when every
@@ -999,7 +999,8 @@ need nothing extra.
   its remote private (any error counts as public), the pushed range is scanned with the gh publish check's private denylists (commit
   messages, authors, added lines, file names, the branch name), and a hit is refused, naming
   the commit and field but never the word. A cwd outside a repo gets no output, and so does a
-  repo not opted in while no lane is flagged: CLAUDE.md's prose rule stands there; so does any
+  repo not opted in while no lane is flagged (and the flags can be listed: with no state dir,
+  or a flag dir that won't list, every push asks): CLAUDE.md's prose rule stands there; so does any
   other checkout of an opted-in repo (a lane whose branch isn't `lane/<its id>` included) while no lane is flagged.
   A shared lane that has switched off `lane/<its id>` asks on every push. Fails closed: a missing, failing or slow shim makes the call ask.
   `hooks/push_guard.py`'s docstring lists its accepted limits.

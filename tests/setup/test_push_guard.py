@@ -458,6 +458,35 @@ class OutOfScope(Base):
         os.remove(P.private_fix_path(self.common, "fix"))
         self.assertKind("none", "git push origin fix", cwd=self.lanes["fix"])
 
+    def test_a_flag_asks_from_every_checkout_of_a_repo_not_opted_in(self):
+        # a git dir, a lane's admin dir and `lane next`'s nested tree: none with a flag-free
+        # repo, a private ask once a lane is flagged (review round 21)
+        self.opt_in(None)
+        self.add_lane("fix", "lane/fix")
+        inner = os.path.join(self.lanes["fix"], ".lane-next", "tree")
+        git("worktree", "add", "-q", "-b", "next/fix", inner, "main", cwd=self.main)
+        dirs = (os.path.join(self.main, ".git"), os.path.join(self.common, "worktrees", "feat-x"),
+                inner)
+        off = {"command": 'bash -c "git push origin x"', "dangerouslyDisableSandbox": True}
+        for cwd in dirs:
+            self.assertKind("none", "git push origin feat/x", cwd=cwd)
+            self.assertEqual(P.classify({"tool_name": "Bash", "cwd": cwd,
+                                         "tool_input": off})[0], "none")
+        self.flag_private_fix("fix")
+        for cwd in dirs:
+            self.assertIn("private", self.assertKind("ask", "git push origin feat/x", cwd=cwd))
+
+    def test_an_unknown_state_dir_asks_in_any_repo(self):
+        # no passwd home: the lane CLI (by $XDG_STATE_HOME or ~) may still have written a flag
+        # the guard can't list, so every push asks, opted in or not (review round 21)
+        for on in (None, False, True):
+            self.opt_in(on)
+            with mock.patch.object(P, "STATE", None), \
+                    mock.patch.object(P.publish_check(), "passwd_home", lambda: None):
+                reason = self.assertKind("ask", "git push origin feat/x",
+                                         cwd=self.lanes["feat-x"])
+            self.assertIn("state dir is unknown", reason)
+
     def test_a_config_that_isnt_flat_true_is_off(self):
         with open(self.config_path(), "w") as f:
             f.write('push-ok = "true"\n')

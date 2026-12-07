@@ -50,9 +50,12 @@ that fails or can't run (git failing to say where the push runs, or a lanes conf
 record that exists but can't be read, included), gets "ask": the
 standing OK becomes a permission prompt, never a silent run. A passing push gets no output, so
 settings' `Bash(git push origin *)` allow runs it and its asks (`*main*`, `*HEAD*`, `*+*`, a
-leading flag) still win. A repo not opted in, a lane not on its lane/<id> branch, or a cwd
-outside a repo gets no output: CLAUDE.md's prose rule stands there, except while a lane is
-flagged (above).
+leading flag) still win. A repo not opted in, a lane whose record names a branch other than
+lane/<its id>, or a cwd outside a repo gets no output: CLAUDE.md's prose rule stands there,
+except while a lane is flagged (above). A shared lane that has switched off lane/<its id> asks.
+When the flags can't be listed (no passwd home, so no state dir, or a flag dir that won't
+list), every push from every repo asks: the lane CLI finds its state dir by $XDG_STATE_HOME or
+~ and may have written a flag there.
 
 Reuse by path, never by sys.path: excluded_guard's zsh lexer, git option table and branch
 checks, and gh_publish_check's denylist reader and matcher. Every git call runs a system git
