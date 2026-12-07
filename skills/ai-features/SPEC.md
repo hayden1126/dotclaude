@@ -59,7 +59,7 @@ Known misses:
 - a delete called as a method on another object (`db.deleteWorkspace(`), left out because collections and the DOM have methods named so;
 - an SDK form not listed: an SMS sent through a messaging service with no `from`, Mailgun and Postmark under other names, and a Discord or Slack webhook sent with `fetch`.
 
-Accepted false matches, each costing one resend: a correct design that keeps the tool and the user's confirm handler in one file (the deny says to move the action into the handler's file), a test file holding both halves (a glob can't exclude), a form library's `type: "custom"` error in a file that also sends, a bare send helper that isn't one (`sendEvent(`), and an MCP server's progress `sendNotification(`. The one-file design moves its action into the handler's file; the others take `practices-allow: SEC-53 <reason>` in the file.
+Accepted false matches: a correct design that keeps the tool and the user's confirm handler in one file, which moves its action into the handler's file; a test file holding both halves (a glob can't exclude) and a form library's `type: "custom"` error in a file with no model tool, which take `practices-allow: SEC-53 <reason>`; and a bare send helper that isn't one (`sendEvent(`) or an MCP server's progress `sendNotification(` in a tool's file, which cost one resend at the edit and one at commit and push. The skill offers the allow comment only for a test file or a file that defines no model tool: two facts a model can check (Hayden's pick, 2026-12-07). Judging "the matched code" was tried and let a model wave a real refund tool through, since the deny never names the matched text and the comment covers the whole file.
 
 ## Per-repo layer
 
