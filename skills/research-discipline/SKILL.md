@@ -1,6 +1,6 @@
 ---
 name: research-discipline
-description: How Hayden wants research done before non-trivial implementation. Use when asked to research, find best practices, or evaluate approaches, and before the first edit on any unfamiliar or non-trivial coding task.
+description: How Hayden wants research done before non-trivial implementation. Use when asked to research, find best practices, or evaluate approaches, before the first edit on any unfamiliar or non-trivial coding task, and when writing a plan's Research section.
 ---
 
 # Research discipline
@@ -22,3 +22,8 @@ If you catch yourself adding a specific library name or version to a query, rewr
 ## Use the right source
 - Use Context7 (context7 MCP) for version-specific library and framework docs.
 - Prefer primary sources and recent material. Note the date when recency matters.
+
+## Every plan has a Research section
+A plan presented for approval carries a `## Research` heading whose first line is either the path to the saved research file or `none needed: <why>`. Where dotclaude's hooks are installed, one refuses a plan without it, and refuses once a `none needed` plan that names a scope trigger, so the skip is a choice and not an oversight.
+
+Research is due when the plan has a decision record, adds a dependency, service, endpoint or table across a trust boundary, or changes sign-in, permissions or the data model. Then meet the bar in `references/bar.md`: at least two researchers on separate questions, briefed from `references/brief-template.md`, every decision-changing claim checked by you, and a saved file that marks what you checked against what was only reported. `references/example.md` shows the file's shape.

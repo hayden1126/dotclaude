@@ -197,11 +197,17 @@ Each level reads commits, never the index or the working tree:
         It proves the line is there, not that it is true, and a ready on GitHub's site never
         reaches it.
   yield  Before any Bash check (SEC-64, L2b, the commit-and-push chain, push, L3r, skipped), a
-        command naming gh goes to hooks/gh_publish_check.py's judge first; when it denies, this
-        hook prints nothing and keeps no deny key, since only one hook's reason would show
-        (above) and a key spent on a call that never ran would lose a once-only deny for good.
-        If that module fails to load or run, the checks deny as before (logged as
-        gh-publish-skipped); that hook fails closed on its own.
+        command naming gh goes to hooks/gh_publish_check.py's judge first, then to
+        hooks/handoff_gate.py's local_denies; when either denies, this hook prints nothing and
+        keeps no deny key, since only one hook's reason would show (above) and a key spent on a
+        call that never ran would lose a once-only deny for good (logged as gh-publish-yield or
+        handoff-gate-yield). The gate's whole verdict asks gh and takes 2 to 4 s, past BUDGET,
+        so only its local part runs here: the parse, the lane records and handoff-check, no
+        network. A deny only the network part finds (an alias, gh api, a PR named by number or
+        URL, a lane's handoff_why, the HEAD match, the fork rule) still meets L3r, which can
+        then spend its one deny on a message Claude Code doesn't show. If either module fails
+        to load or run, the checks deny as before (logged as gh-publish-skipped or
+        handoff-gate-skipped); both hooks fail closed on their own.
 A scan runs every rule whose `at` has "commit" (L3r: or `scope = "line"`): `when` on each
 commit's added lines (lines its blob has that the parent's doesn't, by count and without a
 trailing \\r: a moved line isn't new, nor is a CRLF rewrite) of regular files matching `paths`,
@@ -3596,8 +3602,10 @@ def bash_pre(event):
     whose text a "bash" rule flags once per line (L2b), deny a call that both commits and pushes
     once, record HEAD before a commit (L3s), deny a push once per new finding in what it would
     send, and deny a PR's `ready` once until a reviewer ran with the gate lines of the skills it
-    touches (L3r). A call the gh publish check denies gets none of these (gh_publish_denies)."""
-    if GH_WORD.search(command_of(event) or "") and gh_publish_denies(event):
+    touches (L3r). A call the gh publish check or the handoff gate's local part denies gets
+    none of these (gh_publish_denies, handoff_gate_denies)."""
+    if GH_WORD.search(command_of(event) or "") and (gh_publish_denies(event)
+                                                     or handoff_gate_denies(event)):
         return None  # its deny stands alone, and no deny key is spent on a call that never ran
     out = install_check(event) or text_check(event)
     if out:
@@ -3685,22 +3693,30 @@ def bash_pre(event):
     return deny("\n\n".join(reasons)) if reasons else None
 
 
-_GH_PUBLISH = []
+_SIBLINGS = {}
 GH_WORD = re.compile(r"(?<![\w.-])gh(?![\w-])")  # gh_publish_check.py's prefilter
 
 
-def load_gh_publish():
-    """hooks/gh_publish_check.py beside this file, loaded as load_bash_words loads its module."""
-    if not _GH_PUBLISH:
+def load_sibling(name):
+    """hooks/<name>.py beside this file, loaded as load_bash_words loads its module: by its
+    path, compiled from its source, once per process."""
+    if name not in _SIBLINGS:
         import importlib.util  # noqa: PLC0415 (only the Bash levels need it)
-        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "gh_publish_check.py")
+        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), f"{name}.py")
         with open(path, encoding="utf-8") as f:
             source = f.read()
-        mod = importlib.util.module_from_spec(importlib.util.spec_from_file_location(
-            "gh_publish_check", path))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_file_location(name, path))
         exec(compile(source, path, "exec"), mod.__dict__)  # noqa: S102 (our own module)
-        _GH_PUBLISH.append(mod)
-    return _GH_PUBLISH[0]
+        _SIBLINGS[name] = mod
+    return _SIBLINGS[name]
+
+
+def load_gh_publish():
+    return load_sibling("gh_publish_check")
+
+
+def load_handoff_gate():
+    return load_sibling("handoff_gate")
 
 
 def gh_publish_denies(event):
@@ -3717,6 +3733,25 @@ def gh_publish_denies(event):
         return False
     if verdict and verdict[0] == "deny":
         log("gh-publish-yield", "the gh publish check denies this call, so the Bash checks "
+            "stood down")
+        return True
+    return False
+
+
+def handoff_gate_denies(event):
+    """Whether hooks/handoff_gate.py's local part (local_denies) denies this call, which stands
+    every Bash check down for the reason gh_publish_denies gives. Only that part runs: the
+    gate's whole verdict asks gh and takes 2 to 4 s, past BUDGET. A deny only its network part
+    finds isn't seen here, so L3r can still spend its one deny there. A failure here fails open
+    (logged): the gate fails closed on its own."""
+    try:
+        reason = load_handoff_gate().local_denies(event)
+    except Exception as e:  # noqa: BLE001 (any failure leaves the checks as they were)
+        log("handoff-gate-skipped", f"handoff_gate didn't run ({type(e).__name__}), so the "
+            "Bash checks ran as before")
+        return False
+    if reason:
+        log("handoff-gate-yield", "the handoff gate denies this call, so the Bash checks "
             "stood down")
         return True
     return False
@@ -3880,11 +3915,13 @@ LABELS = {"skill-disabled": ("skill disabled", "skills disabled"),
           "scan-truncated": ("scan cut short", "scans cut short"),
           "gh-publish-skipped": ("gh publish check that didn't run",
                                  "gh publish checks that didn't run"),
+          "handoff-gate-skipped": ("handoff gate check that didn't run",
+                                   "handoff gate checks that didn't run"),
           "project-unknown": ("edit without a project dir", "edits without a project dir")}
 # For debugging, never an engine error: a deliberate choice (a delete push sends nothing to
 # scan), not a check that failed open.
 QUIET = {"fragment-only", "bash-unparsed", "l3r-target", "l3r-reuse", "push-unscanned",
-         "gh-publish-yield"}
+         "gh-publish-yield", "handoff-gate-yield"}
 
 
 def new_errors(d):

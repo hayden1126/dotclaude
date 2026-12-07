@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -479,6 +480,196 @@ class GraphQL(Base):
         self.active()
         got = self.judge(f"gh api graphql -f query='mutation {{ {WORD} }}'")
         self.assertEqual(got[0], "deny")
+
+
+class Merges(Base):
+    """The merge ask lives here, not in a settings rule (Hayden, 2026-12-02): a gh api call that
+    merges or queues a merge asks, and a read that names merge passes."""
+
+    MUTATIONS = ("mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId }",
+                 "enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId }",
+                 "enqueuePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId }",
+                 "mergeBranch(input: {repositoryId: \"x\", base: \"main\", head: \"f\"}) { "
+                 "clientMutationId }")
+
+    def asks(self, command, cwd=None):
+        got = self.judge(command, cwd)
+        self.assertEqual(got and got[0], "ask", (command, got))
+        return got[1]
+
+    def test_rest_merges_ask_in_every_method_spelling(self):
+        self.write("proj/b.json", '{"merge_method": "merge"}\n')
+        for command in ("gh api -X PUT repos/o/r/pulls/5/merge",
+                        "gh api -XPUT repos/o/r/pulls/5/merge",
+                        "gh api -X=PUT repos/o/r/pulls/5/merge",
+                        "gh api --method PUT repos/o/r/pulls/5/merge",
+                        "gh api --method=put repos/o/r/pulls/5/merge",
+                        "gh api --method PATCH repos/o/r/pulls/5/merge",
+                        "gh api -X GET -X PUT repos/o/r/pulls/5/merge",  # the last one wins
+                        "gh api repos/o/r/pulls/5/merge -f merge_method=squash",
+                        "gh api repos/o/r/pulls/5/merge -F merge_method=squash",
+                        "gh api repos/o/r/pulls/5/merge --field merge_method=squash",
+                        "gh api repos/o/r/pulls/5/merge --raw-field merge_method=squash",
+                        "gh api repos/o/r/pulls/5/merge --input b.json",
+                        "gh api -X $M repos/o/r/pulls/5/merge",
+                        "gh api -H 'X-HTTP-Method-Override: PUT' repos/o/r/pulls/5/merge",
+                        "cd sub && gh api -X PUT repos/o/r/pulls/5/merge",
+                        "bash -c 'gh api -X PUT repos/o/r/pulls/5/merge'"):
+            with self.subTest(command=command):
+                self.asks(command)
+
+    def test_rest_merges_ask_in_every_path_spelling(self):
+        for path in ("repos/o/r/pulls/5/merge", "/repos/o/r/pulls/5/merge",
+                     "https://api.github.com/repos/o/r/pulls/5/merge",
+                     "https://ghe.example/api/v3/repos/o/r/pulls/5/merge",
+                     "api/v3/repos/o/r/pulls/5/merge",
+                     "repos/{owner}/{repo}/pulls/5/merge", "repos/o/r/pulls/5/merge?x=1",
+                     "repos/o/r/pulls/5/merge/", "repos/o/r/pulls/5/merge#x",
+                     "repos/o/r/pulls/5/%6Derge", "REPOS/o/r/PULLS/5/MERGE",
+                     "repos//o/r/pulls/5/merge", "repos/o/r/pulls/5/x/../merge",
+                     "repos/o/r/merges", "repos/o/r/merge-upstream", "merges", "$EP"):
+            with self.subTest(path=path):
+                self.asks(f"gh api -X PUT '{path}'" if "$" not in path
+                          else f"gh api -X PUT {path}")
+        self.assertIn("merge", self.asks("gh api -X PUT repos/o/r/pulls/5/merge"))
+
+    def test_an_unreadable_endpoint_with_fields_asks(self):
+        for command in ("gh api $EP -f base=main -f head=f",
+                        "gh api \"$EP\" --input b.json", "gh api ${EP} -X POST"):
+            with self.subTest(command=command):
+                self.write("proj/b.json", '{"base": "main"}\n')
+                self.asks(command)
+
+    def test_graphql_merge_mutations_ask_in_every_spelling(self):
+        esc = "\\" + "u006d"  # a JSON escape for m, built here so no tool rewrites it
+        for n, m in enumerate(self.MUTATIONS):
+            doc = f"mutation {{ {m} }}"
+            self.write(f"proj/q{n}.graphql", doc + "\n")
+            self.write(f"proj/i{n}.json", json.dumps({"query": doc}) + "\n")
+            self.write(f"proj/e{n}.json",
+                       json.dumps({"query": doc}).replace('"mutation', '"' + esc + "utation")
+                       + "\n")
+            for command in (f"gh api graphql -f query='{doc}'",
+                            f"gh api graphql -F query=@q{n}.graphql",
+                            f"gh api graphql --input i{n}.json",
+                            f"gh api graphql --input e{n}.json",
+                            f"gh api graphql/ -f query='{doc}'",
+                            f"gh api 'graphql?x=1' -f query='{doc}'",
+                            f"gh api https://api.github.com/graphql/ --input e{n}.json",
+                            f"gh api api/graphql -f query='{doc}'"):
+                with self.subTest(command=command):
+                    reason = self.asks(command)
+                    self.assertIn("merge", reason)
+
+    def test_graphql_in_the_url_or_a_suffixed_endpoint_asks(self):
+        # Review round 1: a query in the endpoint's own query string, and an endpoint such as
+        # graphql.json, got no ask. Whether GitHub accepts either is unprobed; fail closed.
+        m = self.MUTATIONS[0]
+        for command in (f"gh api -X POST 'graphql?query=mutation{{{m}}}'",
+                        "gh api -X POST 'graphql?query=%6Dutation%7BmergePullRequest(input:"
+                        "%7B%7D)%7Bx%7D%7D'",
+                        f"gh api -X POST 'graphql?query=mutation+{{{m}}}'",
+                        # Review round 3: a GET (no -X, no field) with literal braces read as a
+                        # blind endpoint, whose own text went unscanned.
+                        f"gh api 'graphql?query=mutation{{{m}}}'",
+                        f"gh api graphql.json -f query='mutation {{ {m} }}'",
+                        f"gh api 'graphql;x' -f query='mutation {{ {m} }}'"):
+            with self.subTest(command=command):
+                self.assertIn("merge", self.asks(command))
+
+    def test_a_flag_before_the_command_word_is_refused(self):
+        # Review round 2: cobra hands a flag before `api` on to the api command (gh 2.89.0,
+        # probed 2026-12-05: `gh -X POST api rate_limit` reached the auth step, and `gh -Z api
+        # rate_limit` read api as -Z's value), which this parser can't place.
+        for command in ("gh -XPUT api repos/o/r/pulls/5/merge",
+                        "gh -X PUT api repos/o/r/pulls/5/merge",
+                        "gh -fquery='mutation { mergePullRequest { x } }' api graphql",
+                        "gh --method PUT api repos/o/r/pulls/5/merge",
+                        "gh -b x pr comment 5", "gh -R o/r -X PUT api repos/o/r/pulls/5/merge"):
+            with self.subTest(command=command):
+                self.assertIn("before", self.denied(command))
+        for command in ("gh -R o/r api repos/o/r/pulls/5", "gh --repo=o/r pr view 5",
+                        "gh --version", "gh -R o/r issue comment 5 --body x"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.judge(command))
+
+    def test_placeholders_and_braces_gh_or_bash_fill_ask(self):
+        # Review round 2: gh fills {branch} (which may hold slashes), {owner} and {repo} after
+        # this check reads the path, and a brace sequence like {m..m} reads as a literal word.
+        for endpoint in ("repos/{owner}/{repo}/pulls/5/{branch}", "repos/{branch}/merge",
+                         "repos/:owner/:repo/pulls/5/:branch", "repos/o/r/pulls/5/{repo}",
+                         "repos/o/r/pulls/5/{m..m}erge", "repos/o/r/pulls/5/{merge,x}"):
+            with self.subTest(endpoint=endpoint):
+                self.asks(f"gh api -X PUT '{endpoint}'")
+        self.asks("gh api -X POST '{branch}' -f query='mutation { x }'")
+        # The owner and repo slots hold a placeholder in every ordinary call: no ask on a read,
+        # and a read whose URL only names a mutation is no GraphQL call (review round 4).
+        # Review round 5: GraphQL is told from the path's shape, never a substring of the URL.
+        for read in ("repos/{owner}/{repo}/contents/docs/mutation.md?ref={branch}",
+                     "repos/{owner}/{repo}/contents/graphql/mutation.md?ref={branch}",
+                     "repos/{owner}/{repo}/contents/mutation.md?ref=graphql-{branch}"):
+            with self.subTest(read=read):
+                self.assertIsNone(self.judge(f"gh api '{read}'"))
+        # Accepted limit (review rounds 4 to 6): a GET whose {branch} fill gh may turn into
+        # graphql gets no ask. It needs a crafted branch name and GitHub running a GET mutation,
+        # which the GraphQL-over-HTTP spec forbids; any other method asks as a blind endpoint.
+        m = "mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}"
+        for endpoint in ("{branch}", "https://{branch}", "repos/acme/mutation-testing/branches/"
+                         "{branch}"):
+            with self.subTest(endpoint=endpoint):
+                self.assertIsNone(self.judge(f"gh api '{endpoint}?query={m}'"))
+                self.asks(f"gh api -X POST '{endpoint}?query={m}'")
+        self.assertIsNone(self.judge("gh api 'repos/{owner}/{repo}/pulls/5/merge'"))
+        self.assertIsNone(self.judge("gh api -X POST 'repos/{owner}/{repo}/issues' -f title=t"))
+
+    def test_naming_a_merge_mutation_stays_linear(self):
+        # Review round 3: MERGE_FIELD's leading \w* backtracked quadratically on a long word
+        # run (a base64 blob in createCommitOnBranch), past the shim's 4 s kill.
+        for blob in ("A" * 200000, "merge" * 40000, "enqueue" * 30000):
+            with self.subTest(blob=blob[:10]):
+                self.write("proj/big.json", json.dumps({"query": f"mutation {{ x(c: \"{blob}\") }}"}))
+                t = time.monotonic()
+                got = self.judge("gh api graphql --input big.json")
+                self.assertLess(time.monotonic() - t, 1.0)
+                self.assertEqual(got and got[0], "ask", got)
+
+    def test_deeply_nested_input_json_never_raises(self):
+        # Review round 1: json_strings recursed outside the try, so a deep --input raised
+        # RecursionError out of judge (the shim then denies every gh call).
+        for n in (1000, 5000, 50000):
+            with self.subTest(depth=n):
+                self.write("proj/d.json", "[" * n + "]" * n)
+                self.assertIsNone(self.judge("gh api graphql --input d.json"))
+
+    def test_reads_that_name_merge_pass(self):
+        with open(os.path.join(REPO, "skills", "lanes", "SKILL.md")) as f:
+            read = next(line.strip() for line in f if line.strip().startswith("gh api graphql "))
+        read = (read.replace("<owner>", "merge-o").replace("<repo>", "merge-x")
+                .replace("<n>", "5").replace("<sha>", "0123abcd" * 5))
+        for command in (read,
+                        "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { "
+                        "mergeQueue { entries(first: 5) { nodes { position } } } } }'",
+                        "gh api graphql -f query='{ x { mergeStateStatus mergedAt } }' "
+                        "--jq .data",
+                        "gh api repos/o/r/pulls/5/merge",
+                        "gh api -X GET repos/o/r/pulls/5/merge",
+                        "gh api -X GET repos/o/r/pulls/5/merge -f x=1",
+                        "gh api repos/o/r/issues/5/timeline --paginate --jq "
+                        "'.[] | select(.event == \"removed_from_merge_queue\")'",
+                        "gh api repos/o/r/pulls/5 --jq .merged_at",
+                        "gh api repos/merge/merge-tools/issues -f title=t -f body=b",
+                        "gh api repos/o/r/issues/5/comments -f body='merge it'"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.judge(command))
+
+    def test_an_unreadable_merge_file_denies(self):
+        for command in ("gh api graphql --input missing.json",
+                        "gh api graphql -F query=@missing.graphql",
+                        "gh api repos/o/r/pulls/5/merge --input missing.json",
+                        "gh api graphql --input /etc/hostname",
+                        "gh api -X PUT repos/o/r/pulls/5/merge --bogus"):
+            with self.subTest(command=command):
+                self.denied(command)
 
 
 class PinnedToGh(unittest.TestCase):

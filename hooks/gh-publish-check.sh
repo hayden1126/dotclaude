@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # PreToolUse(Bash) hook: a gh call that publishes text (gh pr create|edit|comment|review|merge|
 # close|reopen, gh issue create|edit|comment|close|reopen, gh api) must not read a file the sandbox hides,
-# must not post text that matches a private denylist, and asks before a GraphQL mutation. The
+# must not post text that matches a private denylist, and asks before a GraphQL mutation or a
+# REST call that merges (the merge ask that was settings.json's `Bash(gh api *merge*)`). The
 # rules and why are in hooks/gh_publish_check.py; tests/setup/test_gh_publish_check.py holds the
 # cases.
 #

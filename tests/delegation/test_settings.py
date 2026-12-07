@@ -14,7 +14,9 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 import unittest
+from unittest import mock
 
 import command_inventory as inv
 from _paths import REPO, load_script
@@ -305,12 +307,13 @@ class Baseline(unittest.TestCase):
         self.assertLessEqual(h["timeout"], 10)  # every stop waits for it
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "stop-check.sh"), os.X_OK))
 
-    def test_the_overwrite_guard_is_wired_on_write_and_fails_open(self):
+    def test_the_overwrite_guard_is_wired_on_write_and_bash_and_fails_open(self):
         # The Write tool's own read-before-write check last fired in 2.1.285. The guard runs
-        # on every Write, the main thread's included, and denies by JSON, never by exit code.
-        (cmd,) = commands("PreToolUse", "Write")
+        # on every Write and Bash call, the main thread's included, and denies by JSON, never
+        # by exit code.
+        (cmd,) = commands("PreToolUse", "Write|Bash")
         self.assertEqual(cmd, 'bash "$HOME/.claude/hooks/overwrite-guard.sh"')
-        (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "Write"]
+        (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "Write|Bash"]
         self.assertLessEqual(entry["hooks"][0]["timeout"], 5)
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "overwrite-guard.sh"), os.X_OK))
 
@@ -322,6 +325,16 @@ class Baseline(unittest.TestCase):
         (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "AskUserQuestion"]
         self.assertLessEqual(entry["hooks"][0]["timeout"], 5)
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "ask-check.sh"), os.X_OK))
+
+    def test_the_plan_check_is_wired_on_exitplanmode_and_fails_open(self):
+        # The research gate: a deny before the plan dialog, by JSON. The entry runs the shim
+        # only when it exists and then exits 0, and the shim exits 0 on any failure.
+        check = 'bash "$HOME/.claude/hooks/plan-check.sh"'
+        (cmd,) = commands("PreToolUse", "ExitPlanMode")
+        self.assertEqual(cmd, '[ -f "$HOME/.claude/hooks/plan-check.sh" ] && ' + check + "; exit 0")
+        (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "ExitPlanMode"]
+        self.assertLessEqual(entry["hooks"][0]["timeout"], 5)
+        self.assertTrue(os.access(os.path.join(REPO, "hooks", "plan-check.sh"), os.X_OK))
 
     def test_the_practices_check_is_wired_on_edits_bash_and_session_start_and_fails_open(self):
         # One engine for every practices skill: L1 and L2 deny edits by JSON, L4 answers
@@ -739,6 +752,40 @@ class Baseline(unittest.TestCase):
                     if rc:
                         self.assertIn("blocked", p.stderr)
 
+    def test_the_handoff_gate_runs_on_gh_calls_and_fails_closed(self):
+        # The gate refuses ready, merge and non-draft create while the handoff is stale. Its
+        # prefilter passes any command naming the word gh (an alias such as `gh ship 5` names no
+        # pr), in either JSON separator shape and after a JSON escape; a missing shim blocks
+        # every call the prefilter passes.
+        (entry,) = [e for e in S["hooks"]["PreToolUse"]
+                    if any("handoff-gate" in h["command"] for h in e["hooks"])]
+        self.assertEqual(entry["matcher"], "Bash")
+        (h,) = entry["hooks"]
+        self.assertIn('"$t" 14 bash "$HOME/.claude/hooks/handoff-gate.sh"', h["command"])
+        self.assertIn("t=$(command -v timeout || command -v gtimeout) && ", h["command"])
+        self.assertIn("exit 2", h["command"])
+        self.assertEqual(h["timeout"], 15)
+        self.assertTrue(os.access(os.path.join(REPO, "hooks", "handoff-gate.sh"), os.X_OK))
+        home = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"hg-home-{os.getpid()}")
+        os.makedirs(home, exist_ok=True)
+        self.addCleanup(shutil.rmtree, home, True)
+        env = dict(os.environ, HOME=home)
+        cases = (("gh pr ready 5", 2), ("gh pr merge 5", 2), ("gh ship 5", 2),
+                 ("cd x && gh pr create", 2), ("echo hi\ngh pr ready", 2), ("(gh pr ready)", 2),
+                 ("/usr/bin/gh pr ready", 2), ("\\gh pr ready", 2), ('"gh" pr ready', 2),
+                 ("gh", 2), ("g''h pr ready", 2), ('g""h pr ready', 2), ("g\\h pr ready", 2),
+                 ("g\\\nh pr ready", 2), ("x; g\\\nh pr ready", 2),
+                 ("ls -la", 0), ("log high", 0), ("git push origin feat/x", 0), ("gh-pr ready", 0),
+                 ("echo high right", 0), ("cat a.gh", 0), ("ghost ready", 0))
+        for command, rc in cases:
+            for sep in ((",", ":"), (", ", ": ")):
+                payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}},
+                                     separators=sep)
+                with self.subTest(command=command, sep=sep):
+                    p = subprocess.run(["sh", "-c", h["command"]], input=payload,
+                                       capture_output=True, text=True, env=env, timeout=10)
+                    self.assertEqual(p.returncode, rc, p.stderr)
+
     def test_the_timed_hooks_find_timeout_or_gtimeout(self):
         # macOS has no GNU timeout; Homebrew's coreutils installs it as gtimeout. Each timed hook
         # looks up timeout first (Linux runs as before), then gtimeout, and with neither it
@@ -1097,7 +1144,8 @@ class Baseline(unittest.TestCase):
                  # force globs don't stop a pinned lease on it.
                  "git push origin master",
                  "git push origin master:refs/heads/master --force-with-lease=refs/heads/master:0123abcd",
-                 "gh pr merge 5 --squash", "gh api -X PUT repos/o/r/pulls/5/merge",
+                 # gh api's merges ask in hooks/gh_publish_check.py instead (inventory HOOK_ASKS).
+                 "gh pr merge 5 --squash",
                  # The lanes skill's --admin retry (lane merge-admin) asks like any merge.
                  "gh pr merge 5 --merge --admin --match-head-commit 0123abcd",
                  # --output writes a file, which the read-only git allows below must not cover.
@@ -1192,6 +1240,29 @@ class Baseline(unittest.TestCase):
         self.assertEqual(matching("allow", read), ["Bash(gh api graphql *)"])
         self.assertFalse(matching("ask", read) + matching("deny", read), read)
         self.assertTrue(excluded_by(read), read)
+
+    def test_the_gh_hook_holds_the_merge_ask_and_reads_pass(self):
+        # Hayden moved the merge ask into the gh hook (2026-12-02): `Bash(gh api *merge*)` asked
+        # on any call naming merge, reads included. Only `gh pr merge` keeps a settings rule;
+        # the hook asks on every merge sample and passes every read, which no rule asks on.
+        self.assertEqual([r for r in S["permissions"]["ask"] if "merge" in r.lower()],
+                         ["Bash(gh pr merge*)"])
+        hook = load_hook("gh_publish_check")
+        with tempfile.TemporaryDirectory() as tmp:
+            # No index, so the private denylists stay unread; no sample reads a file.
+            with mock.patch.object(hook, "INDEX", os.path.join(tmp, "no-index")):
+                def judge(command):
+                    return hook.judge({"tool_name": "Bash", "cwd": tmp,
+                                       "tool_input": {"command": command}})
+                for entry in inv.HOOK_ASKS:
+                    self.assertEqual(entry.hook, "gh_publish_check")
+                    for command in entry.samples:
+                        with self.subTest(command=command):
+                            self.assertEqual((judge(command) or ("none",))[0], "ask")
+                for command in inv.MERGE_READS:
+                    with self.subTest(command=command):
+                        self.assertIsNone(judge(command))
+                        self.assertFalse(matching("ask", command) + matching("deny", command))
 
     def test_no_rule_uses_the_colon_star_forms(self):
         # The glob model above is only true without a :*. Live probe, 2.1.293: a trailing :* is
