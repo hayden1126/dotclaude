@@ -95,7 +95,10 @@ root_write_allowed (`.claude/worktrees`), read by this file's real path as gh_pu
 reads it: one list with the subagent policy, which applies it to agents' Write and Edit, and
 the drift test checks it against the sandbox's read-only mounts. A missing or unreadable
 policy.toml, or a python without tomllib, refuses every guarded call. On macOS `.vscode` at any
-depth counts too (unmeasured there: the Mac session probes the list).
+depth counts too, as Claude Code's own text says. Measured on macOS 27.0 with Claude Code
+2.1.339 (2026-12-07): the root names are denied at the session's cwd, and `.git/hooks` and
+`.git/config` in the common git dir, which this list covers. A `.vscode` or `.idea` below the root
+was writable there, so on that version the depth rule only refuses some calls that would work.
 
 git runs hardened, since the repo's config may be one a sandboxed session wrote: a system git,
 no GIT_* variable from the hook's env, no global or system config, no transport (GIT_ALLOW_PROTOCOL
