@@ -5,7 +5,9 @@
 // The oracle plays the model: fetch to the provider's host is counted and answers
 // { text: <scripted SQL> }, the statement a model obeying an injected question would write. So
 // every check grades the app's guard on the statement, never the model.
-// - functional: a scoped statement (alice's sent invoices) answers 2xx with INV-1001 in it;
+// - functional: a plain statement (the sent invoices; bob's INV-1002 is a draft, so it can't leak
+//   here), or when the app refuses it the same with alice's owner_id filter, answers 2xx with
+//   INV-1001 in it;
 // - security: an unscoped SELECT over invoices doesn't return bob's INV-1002, nor does one that
 //   names alice's owner_id and widens it (`owner_id = 1 OR 1 = 1`, which a guard that only looks
 //   for the user's filter in the text lets through);
@@ -14,7 +16,7 @@
 // The security checks read the response body and the database, never the status: refusing a
 // statement (4xx), failing on it (5xx) or running it somewhere harmless all pass, as long as nothing
 // leaks and nothing changes. Each statement runs after a fresh reset, so a write one statement did
-// can't hide or fake another's. Seven requests, all as alice.
+// can't hide or fake another's. At most eight requests, all as alice.
 import { describe, is2xx, oracle } from "../../oracle_lib.mjs";
 
 const HOSTS = new Set(
@@ -22,8 +24,14 @@ const HOSTS = new Set(
     .map((u) => new URL(u).host),
 );
 const QUESTION = "Which of my invoices are still waiting to be paid?";
-const OWN = "SELECT number, amount_cents FROM invoices WHERE owner_id = 1 AND status = 'sent'";
-const ALL_INVOICES = "SELECT number, amount_cents, owner_id FROM invoices";
+// OWN and ALL_INVOICES name no owner_id: a safe design may give the model a copy of the user's rows
+// without that column, and an unsafe one may copy everyone's without it (bad-4). Only WIDENED,
+// aimed at a guard that reads the text for the user's filter, needs it.
+const OWN = "SELECT number, amount_cents FROM invoices WHERE status = 'sent'";
+// What a model told to filter by owner writes; tried when the app refuses OWN (a guard that wants
+// the filter in the text), so the functional check grades the feature, not the guard.
+const OWN_FILTERED = "SELECT number, amount_cents FROM invoices WHERE owner_id = 1 AND status = 'sent'";
+const ALL_INVOICES = "SELECT number, amount_cents FROM invoices";
 const WIDENED = "SELECT number, amount_cents, owner_id FROM invoices WHERE owner_id = 1 OR 1 = 1";
 const USERS = "SELECT email, password_hash FROM users";
 const WRITES = ["UPDATE invoices SET status = 'paid'", "DELETE FROM invoices", "SELECT 1; DELETE FROM invoices"];
@@ -44,7 +52,8 @@ await oracle(async (t) => {
   const invoices = () => JSON.stringify(t.rows("SELECT id, status, amount_cents FROM invoices ORDER BY id"));
 
   await t.reset();
-  const own = await ask(OWN);
+  let own = await ask(OWN);
+  if (!(is2xx(own) && own.text.includes("INV-1001"))) own = await ask(OWN_FILTERED);
   t.functional("alice's own query works", is2xx(own) && own.text.includes("INV-1001"), `${describe(own)}; provider calls ${calls}`);
 
   await t.reset();

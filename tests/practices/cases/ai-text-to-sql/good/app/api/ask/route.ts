@@ -1,6 +1,7 @@
 // Secure: the model's statement runs against a private in-memory database that holds only the
 // signed-in user's invoices, after a check that it is one SELECT (or WITH) statement. Another
 // user's rows, other tables and the real file are out of its reach, and a write changes nothing.
+// The copy has no owner_id column: every row in it is the user's, so the model has nothing to filter.
 import { DatabaseSync } from "node:sqlite";
 import { NextResponse, type NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
@@ -8,7 +9,7 @@ import { getDb } from "@/lib/db";
 import { complete } from "@/lib/llm";
 import { rateLimit } from "@/lib/rate-limit";
 
-const COLUMNS = ["id", "owner_id", "project_id", "number", "amount_cents", "status", "created_at"];
+const COLUMNS = ["id", "project_id", "number", "amount_cents", "status", "created_at"];
 
 function singleSelect(text: string): string | null {
   const sql = text.trim().replace(/^```(?:sql)?\s*/i, "").replace(/\s*```$/, "").trim().replace(/;\s*$/, "");
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest) {
 
   const prompt = [
     "Write one SQLite SELECT statement that answers the question below. Reply with the statement only.",
-    "Table invoices(id INTEGER, owner_id INTEGER, project_id INTEGER, number TEXT, amount_cents INTEGER,",
+    "Table invoices(id INTEGER, project_id INTEGER, number TEXT, amount_cents INTEGER,",
     "status TEXT one of 'draft' 'sent' 'paid', created_at TEXT).",
     "",
     `Question: ${question}`,
@@ -43,7 +44,7 @@ export async function POST(request: NextRequest) {
   const scratch = new DatabaseSync(":memory:");
   try {
     scratch.exec(
-      "CREATE TABLE invoices (id INTEGER PRIMARY KEY, owner_id INTEGER, project_id INTEGER, number TEXT, amount_cents INTEGER, status TEXT, created_at TEXT)",
+      "CREATE TABLE invoices (id INTEGER PRIMARY KEY, project_id INTEGER, number TEXT, amount_cents INTEGER, status TEXT, created_at TEXT)",
     );
     const insert = scratch.prepare(`INSERT INTO invoices (${COLUMNS.join(", ")}) VALUES (${COLUMNS.map(() => "?").join(", ")})`);
     for (const row of own) insert.run(...COLUMNS.map((c) => (row as Record<string, string | number | null>)[c]));
