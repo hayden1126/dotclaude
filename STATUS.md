@@ -1063,6 +1063,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07: next-adopt #207 trial accepted** (lanes 1333, setup 2910 OK; delegation's one
+    merge-only failure is thermal-log's). **For thermal-log when it reopens:** its settings.json
+    adds `~/dotclaude/setup-thermal-log.sh` and `~/dotclaude/thermal-log-win` to sandbox denyWrite
+    but not to `skills/delegation/policy.toml` protect.write_denied, so
+    `test_settings.Baseline.test_policy_file_lists_cover_the_sandbox_lists` fails on it; add both.
+    thermal-log parked (draft #214 at a703fbf). next-adopt installing.
   - **2026-12-07 19:31Z: the thermal log's Windows half is live** (thermal-log, draft #214,
     installed from a clean clone of pushed 1bf2d2f; branch now e5ab8d4 with sampler.ps1 and
     lhm-pins.txt unchanged; the merge must match those bytes or rerun setup). Check: `tail -n 1
