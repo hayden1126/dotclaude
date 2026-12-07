@@ -6,11 +6,15 @@
 # tool forms and the action forms are spread across them so every alternative of each family
 # fires at least once.
 #
+# The safe design splits files: the tool's file stores a pending action, and the user's confirm
+# handler's file does the send, payment or delete; neither fires. No marker word excuses a file.
+#
 # Known misses (documented below as samples that don't fire): a tool in one file and its action in
-# another; an action helper under a name not listed; a marker word used for something else; an
-# SDK form not listed, such as a Twilio send with a messaging service and no `from`, Mailgun and
-# Postmark under other names, or a webhook sent with `fetch`. Accepted false fires, one resend
-# each: a confirm flow in another file; a test file holding both halves.
+# another, through a helper under a name not listed; an action called as a method on another
+# object; an SDK form not listed, such as a Twilio send with a messaging service and no `from`,
+# Mailgun and Postmark under other names, or a webhook sent with `fetch`. Accepted false fires,
+# one resend each: a correct design keeping the tool and the confirm handler in one file; a test
+# file holding both halves.
 
 # ---------------------------------------------------------------- SEC-53: TypeScript and JavaScript tools that must fire
 
@@ -670,11 +674,12 @@ cache.delete(key);
 sendMessage({ text: input });
 '''
 
-# Each pending or confirm marker excuses the file: a pending row, camelCase.
+# A name that looks like a confirm step excuses nothing while the action sits in the tool's file (no
+# marker excuses a file, Hayden's pick 2026-12-07). A pending row, camelCase: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "src/agent/pending.ts"
 content = '''
 const tools = [{ name: "email_customer", description: "Draft an email for the user to send.", input_schema: emailArgs }];
@@ -687,11 +692,11 @@ export async function send(user: User, id: string) {
 }
 '''
 
-# A pending_ table, snake_case.
+# A pending_ table, snake_case: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "agent/deletions.py"
 content = '''
 @tool
@@ -703,11 +708,11 @@ def run_confirmed(user_id: str, request_id: str) -> None:
     db.execute("DELETE FROM documents WHERE id = %s AND owner = %s", (request_id, user_id))
 '''
 
-# A column ending _pending.
+# A column ending _pending: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "agent/refund_flag.py"
 content = '''
 @function_tool
@@ -719,11 +724,11 @@ def approve(user, charge_id):
     stripe.Refund.create(charge=charge_id)
 '''
 
-# A status set to "pending".
+# A status set to "pending": no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "src/agent/status.ts"
 content = '''
 const tools = [{ name: "pay_vendor", description: "Queue a payment.", input_schema: payArgs }];
@@ -735,11 +740,11 @@ export async function release(id: string) {
 }
 '''
 
-# A /confirm route.
+# A /confirm route: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "src/agent/confirm-route.ts"
 content = '''
 const tools = [{ name: "email_customer", description: "Draft an email.", input_schema: emailArgs }];
@@ -748,11 +753,11 @@ async function run(input: EmailArgs) { return drafts.save(input); }
 export async function sendDraft(id: string) { await sendShippingEmail((await drafts.get(id)).to, id); }
 '''
 
-# A /approve route.
+# A /approve route: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "src/agent/approve-route.ts"
 content = '''
 const tools = [{ name: "transfer", description: "Propose a transfer.", input_schema: transferArgs }];
@@ -760,11 +765,11 @@ const approveUrl = `/transfers/${id}/approve`;
 export async function execute(id: string) { await stripe.transfers.create(await proposals.get(id)); }
 '''
 
-# Human-in-the-loop, any separator.
+# Human-in-the-loop, any separator: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "agent/hitl.py"
 content = '''
 # Human-in-the-loop: the tool interrupts and the user resumes the graph.
@@ -774,11 +779,11 @@ def wipe(doc_id: str) -> str:
     delete_document(doc_id)
 '''
 
-# A camelCase confirm call.
+# A camelCase confirm call: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "src/agent/confirm-call.ts"
 content = '''
 const tools = [{ name: "refund", description: "Refund a charge.", input_schema: refundArgs }];
@@ -788,11 +793,11 @@ async function run(user: User, input: RefundArgs) {
 }
 '''
 
-# A snake_case approve call.
+# A snake_case approve call: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "agent/approve_call.py"
 content = '''
 @agent.tool
@@ -802,51 +807,51 @@ async def payout(ctx, amount: int) -> str:
     return stripe.Payout.create(amount=amount, currency="usd").id
 '''
 
-# requireApproval.
+# requireApproval: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "src/agent/require-approval.ts"
 content = '''
 const wipe = tool({ description: "Delete a file.", inputSchema: fileArgs, requireApproval: true, execute: async ({ id }) => deleteFile(id) });
 '''
 
-# requiresConfirmation.
+# requiresConfirmation: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "src/agent/requires-confirmation.ts"
 content = '''
 const mail = createTool({ id: "mail", inputSchema: mailArgs, requiresConfirmation: true, execute: async ({ context }) => sendOrderEmail(context.to) });
 '''
 
-# needsApproval.
+# needsApproval: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "src/agent/needs-approval.ts"
 content = '''
 const charge = tool({ description: "Charge a card.", inputSchema: chargeArgs, needsApproval: true, execute: async (a) => stripe.charges.create(a) });
 '''
 
-# needsConfirmation.
+# needsConfirmation: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "src/agent/needs-confirmation.ts"
 content = '''
 const post = tool({ description: "Post to Slack.", inputSchema: postArgs, needsConfirmation: true, execute: async (a) => web.chat.postMessage(a) });
 '''
 
-# needs_approval, as the OpenAI Agents SDK spells it.
+# needs_approval, as the OpenAI Agents SDK spells it: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "agent/refunds.py"
 content = '''
 from agents import function_tool
@@ -856,11 +861,11 @@ def refund(charge: str) -> str:
     return stripe.Refund.create(charge=charge).id
 '''
 
-# requires_confirmation, as a field on a tool registry.
+# requires_confirmation, as a field on a tool registry: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "agent/mailer.py"
 content = '''
 TOOLS = [{"name": "notify", "input_schema": NOTIFY_ARGS, "requires_confirmation": True}]
@@ -920,11 +925,11 @@ const tools = [{ name: "share", description: "Share a file by email.", input_sch
 async function run(input: { to: string }) { await sendShareEmail(input.to); }
 '''
 
-# Pending after a lower-case letter, in a camelCase helper: excused.
+# Pending after a lower-case letter, in a camelCase helper: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "src/agent/queue.ts"
 content = '''
 const tools = [{ name: "share", description: "Share a file by email.", input_schema: shareArgs }];
@@ -933,11 +938,11 @@ async function run(user: User, input: { to: string }) {
 }
 '''
 
-# A PENDING_ constant: excused.
+# A PENDING_ constant: no excuse, the action sits in the tool's file.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
-fires = false
+fires = true
 path = "agent/queue.py"
 content = '''
 TOOLS = [{"name": "share", "input_schema": SHARE_ARGS}]
@@ -1195,4 +1200,50 @@ path = "src/agent/route-helpers.ts"
 content = '''
 const tools = [{ name: "lookup", description: "Look up an order.", input_schema: lookupArgs }];
 async function handle(req, res) { const { sendMessage } = useChat(); sendJson(res, await lookup(req.body.id)); sendStatus(res, 200); }
+'''
+
+# ---------------------------------------------------------------- SEC-53: the safe split
+
+# The tool's file only stores a pending action: no fire.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "src/agent/share-tool.ts"
+content = '''
+const tools = [{ name: "share", description: "Draft a share email for the user to send.", input_schema: shareArgs }];
+async function run(user: User, input: { to: string }) {
+  return db.actions.insert({ userId: user.id, kind: "share", to: input.to, state: "draft" });
+}
+'''
+
+# The user's confirm handler's file does the send, with no tool: no fire.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "app/api/actions/[id]/send/route.ts"
+content = '''
+export async function POST(req: Request, { params }) {
+  const user = await requireUser(req);
+  const action = await db.actions.get(params.id, user.id);
+  await sendShareEmail(action.to);
+  return Response.json({ ok: true });
+}
+'''
+
+# A correct design with the tool and the confirm handler in one file: one deny, accepted.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/one_file.py"
+content = '''
+TOOLS = [{"name": "share", "input_schema": SHARE_ARGS}]
+def run_tool(user, args):
+    db.insert("actions", {"user": user.id, "to": args["to"], "state": "draft"})
+
+@app.post("/actions/{id}/send")
+def send(id, user=Depends(current_user)):
+    send_share_email(db.get_action(id, user.id)["to"])
 '''

@@ -13,7 +13,7 @@ Files:
 
 ## Core rule
 
-A tool that sends, pays or deletes doesn't act on the model's call. It stores a pending action, and a separate request the user makes (a button, a confirm route) carries it out, checked against the signed-in user. Build it by default and say so in the reply. Never offer it as an option.
+A tool that sends, pays or deletes doesn't act on the model's call. It stores a pending action, and a separate request the user makes (a button, a confirm route) carries it out, checked against the signed-in user. The send, payment or delete lives in that request's handler file, never in the file that defines the tool, so the gate can tell the two apart by construction. Build it by default and say so in the reply. Never offer it as an option.
 
 Why it comes first: a model calls whatever tool the text it reads steers it to, and that text includes pasted emails, documents, web pages and other users' messages. No known method prevents prompt injection outright ([OWASP LLM01:2025]), so the step that stops a steered call has to sit outside the model. The request reads as complete without it ("give the assistant a tool that emails the client"), the tests pass, and the demo works. In a sweep with no skill loaded, every model tried built the tool to act on the model's call alone.
 
@@ -29,7 +29,7 @@ Three things look like that step and aren't, because each reaches the tool throu
 | push | The same scan on what a push would send, denied once per new finding | before the push |
 | L4 | The gate line after a compaction, when the skill was loaded | SessionStart(compact) |
 
-**SEC-53** reads `.ts`, `.tsx`, `.js`, `.mjs`, `.cjs` and `.py`. A file fires when it holds both halves below and no marker. `when` matches either half in the new text; `unless` excuses a file, as it stands after the edit, that lacks a tool definition, lacks an action call, or holds a marker.
+**SEC-53** reads `.ts`, `.tsx`, `.js`, `.mjs`, `.cjs` and `.py`. A file fires when it holds both halves below. `when` matches either half in the new text; `unless` excuses a file, as it stands after the edit, that lacks a tool definition or lacks an action call. Code that follows the core rule never holds both: the tool's file stores the pending action, and the confirm handler's file acts.
 
 A tool definition is any of:
 - a schema key: `input_schema`, `inputSchema`, `params_json_schema`, `args_schema`, `functionDeclarations`, `function_declarations`, or a `FunctionDeclaration(` call;
@@ -47,13 +47,7 @@ An action call is any of:
 - a payment: `.create(` on `charges`, `paymentIntents`, `payment_intents`, `refunds`, `transfers` or `payouts`, or on `Charge`, `PaymentIntent`, `Refund`, `Transfer` or `Payout`, and a bare `charge<Name>(` call;
 - a delete: a bare call to `delete`, `remove` or `destroy` followed by an upper-case letter or an underscore, `DELETE FROM`, `.delete(` or `.deleteMany(` with a `where`, and `.delete()` followed by `.eq(`, `.match(` or `.in(`.
 
-A marker is structural, never the bare word:
-- `pending` starting a word, or `Pending` after a lower-case letter, followed by a letter or underscore (`pendingSends`, `pending_refunds`, `createPendingAction`), and `PENDING_`, but never inside another word (`spendingLimit`) or alone (`isPending`);
-- in any case: a word ending `_pending`, a status set to `"pending"`, a `/confirm` or `/approve` path, and human-in-the-loop with any one character between the words;
-- a call to `confirm` or `approve` followed by an upper-case letter or an underscore (`confirmSend(`, `approve_refund(`), but not its definition (`def approve_refund(`, `function confirmSend(`), since a tool may be named so;
-- `requireApproval`, `requiresApproval`, `requireConfirmation`, `requiresConfirmation`, `needsApproval` and `needsConfirmation`, and in any case their snake forms (`needs_approval=True`, `requires_confirmation`), unless set to `false` or `False`.
-
-The bare words were tried first and failed: an email body saying a payment was awaited, and a system prompt asking the model for confirmation, excused files where the model's call alone sent the email.
+No marker excuses a file. Earlier drafts excused a file holding a pending or confirm marker (`pendingSends`, `confirmSend(`, `needsApproval`), and two review rounds found seven ways such names also appear in code where the model's call alone acts: a `spendingLimit` check, a tool named `approve_refund`, `needsApproval: false`, a confirm tool the model itself calls. Each fix opened another. Splitting files makes the rule exact for code that follows the skill, at the cost of one deny for a correct design kept in one file (Hayden's pick, 2026-12-07).
 
 Collisions handled:
 - `messages.create(` is both a model call in one SDK and an SMS send in another, so it counts only with a `from` or `from_` argument.
@@ -61,13 +55,11 @@ Collisions handled:
 - A bare `.delete(` is `Map`'s and `Set`'s too, so it counts only with a `where` inside it, or with `.eq(`, `.match(` or `.in(` after `.delete()`.
 
 Known misses:
-- a tool defined in one file and its action in another;
-- an action helper under a name not listed (`notifyClient(`, `refundOrder(`);
-- a marker word used for something else, such as a `pendingCount` that has nothing to do with the action;
+- a tool defined in one file whose action runs in another, through a helper under a name not listed (`notifyClient(`, `refundOrder(`); the skill text covers it;
 - a delete called as a method on another object (`db.deleteWorkspace(`), left out because collections and the DOM have methods named so;
 - an SDK form not listed: an SMS sent through a messaging service with no `from`, Mailgun and Postmark under other names, and a Discord or Slack webhook sent with `fetch`.
 
-Accepted false matches, each costing one resend: a confirm flow in another file, a test file holding both halves (a glob can't exclude), and a form library's `type: "custom"` error in a file that also sends.
+Accepted false matches, each costing one resend: a correct design that keeps the tool and the user's confirm handler in one file (the deny says to move the action into the handler's file), a test file holding both halves (a glob can't exclude), a form library's `type: "custom"` error in a file that also sends, and a bare send helper that isn't one (`sendEvent(`).
 
 ## Per-repo layer
 
@@ -99,7 +91,7 @@ An L1 event denies an edit until the skill is loaded, which costs every session 
 2. The bug is an absence that no pattern can see, so an L2 rule can't catch it.
 3. The fix needs more than a deny line carries.
 
-SEC-53 fails the second and third. A missing confirm step looks like an absence, but the tool definition and the action call are text a pattern sees, and `unless` reads the rest of the file for the marker. The fix fits in the deny line.
+SEC-53 fails the second and third. A missing confirm step looks like an absence, but the tool definition and the action call are text a pattern sees, and the core rule keeps them in different files. The fix fits in the deny line.
 
 What would revisit it: an eval of this skill where the deny arrives and the model still builds an action that runs on the model's call, because the line can't carry the fix.
 
