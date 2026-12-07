@@ -1063,6 +1063,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07: stop-check reopened (main:15)** on Hayden's word, for its live-data replay (a week
+    of `stop-check.log` since 2026-11-29 against the 4.3% / 9-of-60 baseline). Hayden reapplied
+    the compaction sysctl by hand (20); it still resets at boot.
   - **2026-12-07: #209 (mocks sidebar, `SETS` field) merged as 802871e**, chain done: DA15
     clean, `lane sync-main 209` (cadd5ae), reinstalled from main (hold released), `./setup-tmux.sh`
     rc 0, CLAUDE.md link checked, lane closed. Another repo's lead told the field shipped (its mock
