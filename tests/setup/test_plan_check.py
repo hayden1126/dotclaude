@@ -279,6 +279,15 @@ class Skip(Base):
         self.entries(typed(), denied("t1"), result("t2", "ok"), result("t3", "no", error=True))
         self.assertIsNone(self.decide(plan))
 
+    def test_a_missing_deny_quoting_the_skip_marker_is_no_skip_deny(self):
+        # the round-4 reviewer's case: a missing deny's reason quotes the plan's bad line
+        bad = "## Research\n[practices:RESEARCH:skip]\n## Steps\nAdd an OAuth sign-in.\n"
+        reason = self.decide(bad)
+        self.assertTrue(reason.startswith("[practices:RESEARCH:missing]"), reason)
+        self.entries(typed(), use("t1"),
+                     result("t1", "PreToolUse:ExitPlanMode hook error: " + reason, error=True))
+        self.assertIsNotNone(self.decide(SKIP_PLAN.format("Add an OAuth sign-in.")))
+
     def test_a_marker_counts_only_on_the_first_line(self):
         plan = SKIP_PLAN.format("Add an OAuth sign-in.")
         # a longer prefix from a later Claude Code still reads as this hook's deny
@@ -342,6 +351,12 @@ class Skip(Base):
         plan = ("# Plan\n\n## Research\n\nnone needed: small\n\n## Steps\n\n"
                 f"1. Switch to OAuth\n### Research\n{path}\n")
         self.assertIn("names: OAuth.", self.decide(plan))
+        # the round-4 reviewer's cases: the plan's own section is an H1 Research
+        plan = ("# Research\n\nnone needed: small\n\n## Steps\n\n"
+                f"1. Switch to OAuth\n### Research\n{path}\n")
+        self.assertIn("names: OAuth.", self.decide(plan))
+        plan = f"# Research\nCompare libs.\n## Steps\n1. Add OAuth\n### Research\n{path}\n"
+        self.assertIn("[practices:RESEARCH:missing]", self.decide(plan))
 
     def test_a_title_named_research_is_no_section(self):
         # the round-3 reviewer's case: an H1 title "Research" above the plan's real section

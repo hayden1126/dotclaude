@@ -289,18 +289,19 @@ def judge(plan, project):
     """("allow" | "missing" | "skip", detail): missing's detail says what was wrong, skip's
     is the plan text outside the section. Only the Research sections at the shallowest level
     count: the plan's own is the top one, and a step's sub-heading named Research is plan text.
-    A plan whose first heading is an H1 "Research" with another Research section below is
-    titled Research: that H1 is no section.
+    A plan whose first heading is an H1 "Research" that is no valid section, with an H2
+    Research below, is titled Research: that H1 is dropped before the levels are compared.
     Among them a valid path in any allows; else the last valid skip is a skip; else the last
     one's problem, since a plan's real section is usually the later one."""
     found = sections(plan)
     if not found:
         return "missing", "The plan has no Research section."
-    if len(found) > 1 and found[0][3] == 1 and found[0][1] == headings(plan.splitlines())[0][0]:
-        found = found[1:]  # the plan's first heading, an H1 "Research", is its title
-    top = min(f[3] for f in found)
-    found = [f for f in found if f[3] == top]
     verdicts = [judge_one(plan, f, project) for f in found]
+    title = found[0][3] == 1 and found[0][1] == headings(plan.splitlines())[0][0]
+    if title and verdicts[0][0] == "missing" and any(f[3] == 2 for f in found):
+        found, verdicts = found[1:], verdicts[1:]  # the plan's title, not its section
+    top = min(f[3] for f in found)
+    verdicts = [v for f, v in zip(found, verdicts) if f[3] == top]
     for kind in ("allow", "skip"):
         hits = [v for v in verdicts if v[0] == kind]
         if hits:
@@ -378,7 +379,7 @@ def skip_denied(path):
     """Did this hook's skip deny already reach the model since the window opened? The window
     runs back to the last typed prompt or the last ExitPlanMode result that isn't this hook's
     deny, whichever is later: a plan after an approval (never is_error) or a rejection (is_error
-    with no marker near its start) is a new plan. A missing deny neither ends the window nor
+    with no marker opening its first line) is a new plan. A missing deny neither ends the window nor
     counts. A result goes by its tool_use id's name (a ToolSearch result may name ExitPlanMode
     in its blocks); an id with no tool_use in the window counts as ExitPlanMode for the denies
     only."""
@@ -403,19 +404,27 @@ def skip_denied(path):
                     return False
                 continue
             text = result_text(b)
-            if near(SKIP, text):
+            mark = marker(text)
+            if mark == SKIP:
                 return True
-            if near(MISSING, text):
+            if mark == MISSING:
                 continue
             if name == "ExitPlanMode":  # a rejection with feedback
                 return False
     return False
 
 
-def near(marker, text):
-    """Is marker on text's first line, after Claude Code's prefix? A rejection's feedback starts
-    on a later line, so a pasted marker there is no deny, whatever the prefix's length."""
-    return marker in text.partition("\n")[0]
+def marker(text):
+    """SKIP, MISSING or None: the first of this hook's markers on text's first line, after Claude
+    Code's prefix. A deny's reason opens with its own marker, so one it quotes later (a missing
+    deny's bad line) never counts; a rejection's feedback starts on a later line, so a pasted
+    marker there is no deny, whatever the prefix's length."""
+    line = text.partition("\n")[0]
+    i = line.find("[practices:RESEARCH:")
+    for mark in (SKIP, MISSING):
+        if i >= 0 and line.startswith(mark, i):
+            return mark
+    return None
 
 
 # ---------------------------------------------------------------- the hook
