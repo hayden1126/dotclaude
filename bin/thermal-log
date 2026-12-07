@@ -729,10 +729,13 @@ def cmd_verify_install(args) -> int:
     while True:
         problems = code_problems()
         if not problems:
-            sid = user_sid()
-            problems = acl_problems(ps_json(ACL_SCRIPT.replace("ROOT", WIN_ROOT)
-                                            .replace("DATA", WIN_DATA)), sid)
-            problems += task_problems()
+            try:  # a Windows call can fail on WSL interop alone (vsock accept timeouts): retry
+                sid = user_sid()
+                problems = acl_problems(ps_json(ACL_SCRIPT.replace("ROOT", WIN_ROOT)
+                                                .replace("DATA", WIN_DATA)), sid)
+                problems += task_problems()
+            except Refusal as e:
+                problems = [str(e)]
         if not problems and (stale := fresh_win_row()):
             problems = [stale]
         if not problems or monotonic() >= deadline:

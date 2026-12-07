@@ -642,6 +642,27 @@ class Setup(Base):
         self.assertEqual(slept, [5])
         self.assertIn("verified:", out)
 
+    def test_verify_install_retries_a_failed_windows_call(self):
+        self.install_root()
+        self.put("win", "20261206", [win("2026-12-06T19:05:55Z")])
+        clean = [self.entry(tl.WIN_ROOT), self.entry(tl.WIN_DATA), self.entry(tl.WIN_DATA + "\\wsl")]
+        calls = []
+
+        def ps_json(script):
+            calls.append(1)
+            if len(calls) == 1:
+                raise tl.Refusal("powershell exit 1: UtilAcceptVsock: accept4 failed 110")
+            return clean
+
+        mono = iter([0.0, 1.0, 6.0])
+        with mock.patch.object(tl, "ps_json", ps_json), \
+                mock.patch.object(tl, "task_problems", lambda: []), \
+                mock.patch.object(tl, "monotonic", lambda: next(mono)), \
+                mock.patch.object(tl, "sleep", lambda s: None):
+            rc, out, err = self.run_cli("verify-install", "--wait", "30")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(calls), 2)
+
     def test_verify_install_reports_every_problem(self):
         self.install_root()
         bad = [self.entry(tl.WIN_ROOT, owner=USER)]
