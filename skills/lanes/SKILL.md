@@ -55,8 +55,8 @@ an unregistered worktree: `lane whoami` tells you which.
    `lane init --push-ok` (it asks for Hayden's click too) turns on the two standing push OKs
    that CLAUDE.md's push rule names and `hooks/push-guard.sh` checks (step 6). `lane new <id>
    --private-fix`, from the main checkout only, flags a lane that fixes a private finding:
-   while it is open, every push from the repo asks, those two included, until `lane done`
-   clears the flag.
+   while it is open, every push from the repo asks, opted in or not, those two included,
+   until `lane done` clears the flag.
 2. **New lane:** `lane new chart-fix --claim 42 --goal "fix the axis labels" --files src/chart/
    --overlaps api-docs --done-when "axis test green"`. It fetches (and refuses if the fetch
    fails: a lane branches only from the commit the remote reports), branches from `origin/main`
@@ -135,8 +135,8 @@ an unregistered worktree: `lane whoami` tells you which.
    the main checkout, when its commits touch only STATUS.md and PLAN.md, and a shared lane's
    push of its own branch (`lane new <id> --branch lane/<id>`) while it has that branch
    checked out, each as a plain `git push origin <branch>` with nothing else on the line. The
-   push guard prompts on anything else from those two places, a sandbox-off call whose text
-   names git and then push included, so there a PR body goes by `gh pr create --body-file
+   push guard prompts on anything else from those two places, any other sandbox-off call whose
+   text names git and then push included, so there a PR body goes by `gh pr create --body-file
    <file>`, never inline. Where the project STATUS has a `Lead branch:` line (or the lead's
    message names the branch), the lane next in merge order carries the lead's commits on that
    branch into its PR, before each push (the one that opens the draft included) and before

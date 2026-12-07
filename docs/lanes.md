@@ -232,7 +232,7 @@ it too. No doc said which window owns which ask.
     denylists; a hit is refused, never asked, and the refusal never names the word.
 
   Anything else from those two places asks (Hayden's pick "Prompt me", 2026-12-02), and so
-  does a sandbox-off call whose text holds the word git and later the word push (Hayden's pick,
+  does any other sandbox-off call whose text holds the word git and later the word push (Hayden's pick,
   2026-12-05). A push hidden in a one-liner, a pipe into a shell or a heredoc publishes only
   from such a call, since inside the sandbox it has no GitHub login. Guessing a push's shape
   drew new findings in three review rounds running, so the rule matches words, and prose
@@ -242,7 +242,9 @@ it too. No doc said which window owns which ask.
   finding; while any lane is flagged, every push from every checkout of the repo asks, the two
   OKs included, until `lane done` clears the flag (Hayden's pick, 2026-12-05). Following that
   lane's work by branch name, then by commit, missed places it can live in four review rounds
-  running. A repo not opted in gets no output from the guard, and CLAUDE.md's prose rule stands.
+  running. The flag works in a repo not opted in too (Hayden, 2026-12-06): a flag only an
+  opted-in repo honoured let a lead flag a lane and get no prompts. Otherwise a repo not opted
+  in gets no output from the guard, and CLAUDE.md's prose rule stands.
   `hooks/push_guard.py`'s docstring lists the accepted limits.
 
 Why it works this way:
