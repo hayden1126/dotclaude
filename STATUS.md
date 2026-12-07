@@ -1051,6 +1051,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07: lane thermal-log opened (main:14)** on Hayden's picks (asked by another repo's
+    lead after the hard resets): an always-on 15 s machine temperature log, LibreHardwareMonitor +
+    PawnIO read by a SYSTEM task from an admin-only dir, nvidia-smi for the GPU, the WSL half adds
+    load, memory and lane lock holders; opt-in `setup-thermal-log.sh`, a `thermal-log` reader.
+    Merges after the current order. practices #205 given its trial slot (carry fb88151 first).
   - **2026-12-07 ~11:50:** two-machine parked (draft #213 at 4a83c36, pushed; PR 3a's plan
     approved in its record, after #213; reopen at #213's turn). HAYPC's 05:59 restart was a
     planned Windows Update, not a crash. practices #205: review 3 rerunning after the restart,
