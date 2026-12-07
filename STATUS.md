@@ -306,6 +306,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
+  - **Nested bwrap no longer starts inside the Bash sandbox** (lane practices, 2026-12-07, the lead
+    confirmed): inside the sandbox `/proc/sys/user/max_user_namespaces` reads 0 and `unshare -U`
+    fails, outside it reads 96093. So every sandboxed tests/practices run skips its 129
+    bwrap-graded oracle tests (skipped=135 against 6 on 2026-12-02), and any other test that
+    nests bwrap skips too. Suspect, unverified: the 12-07 restart moved every session onto Claude
+    Code 2.1.336/337 (installed 12-03 and 12-04), which caps nested user namespaces; not the
+    reboot itself. To do: confirm the version, then pick a sandbox-off oracle run under
+    `lane lock suite` or a test change. Until then a lane's ready report names the gap.
   - **`lane done` loops on a quick lane** (seen 2026-12-06, closing bash-overwrite): when the lead
     messages a lane to rewrite its record, the message starts the lane's turn and the lane's
     `lane note` lands within the 3 s slack, so `done` reads the turn as after the write and
