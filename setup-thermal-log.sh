@@ -63,7 +63,7 @@ if [ -n "$WINDOWS_ONLY" ]; then
   # writable by the lane's sandboxed sessions, even mid-run (bash reads this script as it goes).
   # docs/thermal-log.md: clone the pushed commit into a dir no sandboxed session can write.
   [ -d "$HERE/.git" ] && [ ! -L "$HERE/.git" ] \
-    || die "--windows-only won't run from a git worktree ($HERE): run it from a fresh clone of the pushed commit (docs/thermal-log.md)"
+    || die "--windows-only runs only from a plain git clone (a .git dir), not a worktree or an export ($HERE): run it from a fresh clone of the pushed commit (docs/thermal-log.md)"
 else
   # The unit runs the link, so it must lead to this checkout, whose bin/ settings.json write-denies.
   [ "$(readlink -f "$LINK" 2>/dev/null)" = "$(readlink -f "$TL")" ] \

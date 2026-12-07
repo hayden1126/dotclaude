@@ -709,7 +709,7 @@ class SetupScript(unittest.TestCase):
 
         p = run_from(git_is_dir=False)  # a worktree: refused before anything else
         self.assertEqual(p.returncode, 1)
-        self.assertIn("won't run from a git worktree", p.stderr)
+        self.assertIn("runs only from a plain git clone", p.stderr)
         self.assertNotIn("must link to", p.stderr)
         p = run_from(git_is_dir=True)  # a plain clone: past that check to the zip check
         self.assertEqual(p.returncode, 1)

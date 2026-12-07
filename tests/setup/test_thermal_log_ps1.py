@@ -77,16 +77,21 @@ def sampler_rules(text):
         out.append("reads a local time; rows are UTC")
     top = top_level(c)
     check = re.search(r"\nAssert-AdminOnly \$Data\n", top)
-    # Any write or delete the script could make: its own helpers, .NET file calls (with or
-    # without System.), the cmdlets that write, and redirection.
-    # (PowerShell ignores case, and so does this.)
-    write = re.search(r"Write-Row|Remove-OldDays|FileStream|StreamWriter|"
+    # The file writes and deletes this text scan knows: the script's own helpers, .NET file
+    # calls (with or without System.), the cmdlets and aliases that write, and redirection.
+    # PowerShell ignores case, and so does this. Known limit: a write inside a new helper
+    # function called at top level is invisible here (bodies are blanked); name the helper
+    # below when adding one.
+    write = re.search(r"Write-Row|Remove-OldDays|FileStream|StreamWriter|Start-Transcript|"
                       r"\[(System\.)?IO\.(File|Directory|FileInfo|DirectoryInfo)\]::"
-                      r"(Write|Append|Delete|Create|Move|Copy|Open|Replace)|"
+                      r"(Write|Append|Delete|Create|Move|Copy|Open|Replace|Set)|"
                       r"\b(Remove-Item|Set-Content|Add-Content|Out-File|New-Item|Move-Item|"
-                      r"Copy-Item|Rename-Item|Clear-Content|Tee-Object|Export-\w+)\b|"
-                      r"(?<![\w$.:-])(del|rm|ri|rd|rmdir|erase|ni|sc|ac|mi|mv|cpi|cp|copy|move|"
-                      r"tee)\b(?!-)|\.(Delete|MoveTo|CopyTo|Create|Replace|Encrypt)\(|"
+                      r"Copy-Item|Rename-Item|Clear-Content|Tee-Object|Export-\w+|Set-Acl|"
+                      r"Set-ItemProperty)\b|"
+                      r"(?<![\w$.:-])(del|rm|ri|rd|rmdir|erase|ni|md|mkdir|sc|ac|clc|mi|mv|move|"
+                      r"cpi|cp|copy|ren|rni|tee|epcsv|epcli)\b(?!-)|"
+                      r"\.(Delete|MoveTo|CopyTo|Create\w*|Append\w*|OpenWrite|Replace|Encrypt|"
+                      r"SetAccessControl|WriteAll\w*)\(|"
                       r"\d?>>?\s*[^&\s]", top, re.I)
     if not check or not write or check.start() > write.start():
         out.append("writes or deletes before checking that only administrators can change its "
@@ -216,7 +221,10 @@ class CatchesRegressions(unittest.TestCase):
                       "Remove-Item (Join-Path $Data 'x')", "'y' | Out-File (Join-Path $Data 'x')",
                       "'y' >> (Join-Path $Data 'x')", "remove-item (Join-Path $Data 'x')",
                       "del (Join-Path $Data 'x')", "'y' | sc (Join-Path $Data 'x')",
-                      "(Get-Item (Join-Path $Data 'x')).Delete()", "'y' | Tee-Object x"):
+                      "(Get-Item (Join-Path $Data 'x')).Delete()", "'y' | Tee-Object x",
+                      "mkdir (Join-Path $Data 'x')", "ren (Join-Path $Data 'x') y",
+                      "Set-Acl $Data $a", "clc (Join-Path $Data 'x')",
+                      "(Get-Item x).CreateText()", "[IO.File]::SetAttributes('x', 1)"):
             text2 = text.replace("\nAssert-AdminOnly $Data\n",
                                  f"\n{write}\nAssert-AdminOnly $Data\n", 1)
             self.assertTrue(sampler_rules(text2), write)

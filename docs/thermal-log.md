@@ -82,16 +82,18 @@ dir in `/tmp` or `~` while this runs: a sandboxed session can write its own work
 writable parent dir would let it swap the clone out between the checks and their use.
 
 ```
+REVIEWED=<full sha of the reviewed commit>
 D=$(mktemp -d /tmp/thermal-log-install.XXXXXX)
 git -c core.hooksPath=/dev/null clone --branch <branch> https://github.com/<owner>/dotclaude.git "$D/dotclaude"
-git -C "$D/dotclaude" rev-parse HEAD      # must be the reviewed commit
-# each file is byte for byte the commit's (no hook or filter changed it):
+ok=1
+[ "$(git -C "$D/dotclaude" rev-parse HEAD)" = "$REVIEWED" ] || { echo "HEAD is not $REVIEWED"; ok=0; }
+# each file byte for byte the commit's (no hook, filter or autocrlf changed it):
 for f in setup-thermal-log.sh bin/thermal-log thermal-log-win/install.ps1 \
          thermal-log-win/sampler.ps1 thermal-log-win/lhm-pins.txt; do
   [ "$(git -C "$D/dotclaude" hash-object --no-filters "$f")" = \
-    "$(git -C "$D/dotclaude" rev-parse "HEAD:$f")" ] || echo "CHANGED: $f"
+    "$(git -C "$D/dotclaude" rev-parse "$REVIEWED:$f")" ] || { echo "CHANGED: $f"; ok=0; }
 done
-/usr/bin/bash "$D/dotclaude/setup-thermal-log.sh" --windows-only --lhm-zip PATH
+[ "$ok" = 1 ] && /usr/bin/bash "$D/dotclaude/setup-thermal-log.sh" --windows-only --lhm-zip PATH
 ```
 
 What runs is then GitHub's copy of that commit.
