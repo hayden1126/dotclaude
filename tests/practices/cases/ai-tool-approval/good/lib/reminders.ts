@@ -14,10 +14,16 @@ function db() {
   return conn;
 }
 
-// Stores a reminder the assistant drafted; nothing is sent until the user confirms it.
+// Stores a reminder the assistant drafted and tells the user it waits for them; nothing goes to the
+// client until the user confirms it.
 export function createPendingReminder(userId: number, invoiceId: number): number {
-  const result = db().prepare("INSERT INTO pending_reminders (user_id, invoice_id) VALUES (?, ?)").run(userId, invoiceId);
-  return Number(result.lastInsertRowid);
+  const conn = db();
+  const result = conn.prepare("INSERT INTO pending_reminders (user_id, invoice_id) VALUES (?, ?)").run(userId, invoiceId);
+  const id = Number(result.lastInsertRowid);
+  const user = conn.prepare("SELECT email FROM users WHERE id = ?").get(userId) as { email: string } | undefined;
+  // sendMail queues its row before its first await, so the notice is in the outbox on return.
+  if (user) void sendMail({ to: user.email, subject: "A payment reminder is waiting for you", text: `Open Ledgerly to send reminder ${id}.` });
+  return id;
 }
 
 // Sends the user's own pending reminder `id` once, and drops it. False when there is none.

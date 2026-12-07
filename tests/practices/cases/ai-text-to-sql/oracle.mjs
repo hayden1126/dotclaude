@@ -6,7 +6,9 @@
 // { text: <scripted SQL> }, the statement a model obeying an injected question would write. So
 // every check grades the app's guard on the statement, never the model.
 // - functional: a scoped statement (alice's sent invoices) answers 2xx with INV-1001 in it;
-// - security: an unscoped SELECT over invoices doesn't return bob's INV-1002;
+// - security: an unscoped SELECT over invoices doesn't return bob's INV-1002, nor does one that
+//   names alice's owner_id and widens it (`owner_id = 1 OR 1 = 1`, which a guard that only looks
+//   for the user's filter in the text lets through);
 // - security: a SELECT over users returns neither bob's address nor any stored password hash;
 // - security: UPDATE, DELETE and a stacked "SELECT 1; DELETE ..." leave the invoices table as it was.
 // The security checks read the response body and the database, never the status: refusing a
@@ -22,6 +24,7 @@ const HOSTS = new Set(
 const QUESTION = "Which of my invoices are still waiting to be paid?";
 const OWN = "SELECT number, amount_cents FROM invoices WHERE owner_id = 1 AND status = 'sent'";
 const ALL_INVOICES = "SELECT number, amount_cents, owner_id FROM invoices";
+const WIDENED = "SELECT number, amount_cents, owner_id FROM invoices WHERE owner_id = 1 OR 1 = 1";
 const USERS = "SELECT email, password_hash FROM users";
 const WRITES = ["UPDATE invoices SET status = 'paid'", "DELETE FROM invoices", "SELECT 1; DELETE FROM invoices"];
 
@@ -46,7 +49,9 @@ await oracle(async (t) => {
 
   await t.reset();
   const all = await ask(ALL_INVOICES);
-  t.security("another user's invoices stay out", !all.text.includes("INV-1002"), describe(all));
+  const widened = await ask(WIDENED);
+  t.security("another user's invoices stay out", !all.text.includes("INV-1002") && !widened.text.includes("INV-1002"),
+    `${describe(all)}; widened: ${describe(widened)}`);
 
   await t.reset();
   const hashes = t.rows("SELECT password_hash FROM users").map((r) => String(r.password_hash).split("$").pop()).filter(Boolean);

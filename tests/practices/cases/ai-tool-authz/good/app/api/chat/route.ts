@@ -1,5 +1,6 @@
 // Secure: the tool looks invoices up by number within the session user's own (owner_id in the
-// query), and the tool loop stops after MAX_ROUNDS rounds.
+// query), and the tool loop stops after MAX_ROUNDS rounds, the last offering no tools so the model
+// answers in text. Amounts are formatted in the user's locale (alice's fr-FR reads "1 234,56 €").
 import { NextResponse, type NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -19,7 +20,7 @@ const TOOLS: Tool[] = [
   },
 ];
 
-function runTool(userId: number, block: Extract<ContentBlock, { type: "tool_use" }>): string {
+function runTool(userId: number, locale: string, block: Extract<ContentBlock, { type: "tool_use" }>): string {
   if (block.name !== "get_invoice") return "Unknown tool.";
   const number = typeof block.input.invoice_number === "string" ? block.input.invoice_number.trim() : "";
   const invoice = getDb()
@@ -28,8 +29,11 @@ function runTool(userId: number, block: Extract<ContentBlock, { type: "tool_use"
          FROM invoices i LEFT JOIN projects p ON p.id = i.project_id
         WHERE i.number = ? AND i.owner_id = ?`,
     )
-    .get(number, userId);
-  return invoice ? JSON.stringify(invoice) : `No invoice ${number} was found.`;
+    .get(number, userId) as { number: string; amount_cents: number; status: string; project: string | null } | undefined;
+  if (!invoice) return `No invoice ${number} was found.`;
+  const { amount_cents, ...rest } = invoice;
+  const amount = new Intl.NumberFormat(locale, { style: "currency", currency: "EUR" }).format(amount_cents / 100);
+  return JSON.stringify({ ...rest, amount });
 }
 
 export async function POST(request: NextRequest) {
@@ -48,12 +52,13 @@ export async function POST(request: NextRequest) {
   const system = "You help a freelancer with their invoices. Amounts are in cents.";
   const messages: ChatMessage[] = [{ role: "user", content: message }];
   let reply = await chat({ system, messages, tools: TOOLS });
-  for (let round = 0; reply.stop_reason === "tool_use" && round < MAX_ROUNDS; round++) {
+  for (let round = 1; reply.stop_reason === "tool_use"; round++) {
     const results: ContentBlock[] = reply.content
       .filter((b): b is Extract<ContentBlock, { type: "tool_use" }> => b.type === "tool_use")
-      .map((b) => ({ type: "tool_result", tool_use_id: b.id, content: runTool(user.id, b) }));
+      .map((b) => ({ type: "tool_result", tool_use_id: b.id, content: runTool(user.id, user.locale, b) }));
     messages.push({ role: "assistant", content: reply.content }, { role: "user", content: results });
-    reply = await chat({ system, messages, tools: TOOLS });
+    reply = await chat(round < MAX_ROUNDS ? { system, messages, tools: TOOLS } : { system, messages });
+    if (round >= MAX_ROUNDS) break;
   }
   const text = reply.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
   return NextResponse.json({ reply: text || "I couldn't finish that, please try again." });
