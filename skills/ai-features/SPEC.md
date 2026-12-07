@@ -13,7 +13,7 @@ Files:
 
 ## Core rule
 
-A tool that sends, pays or deletes doesn't act on the model's call. It stores a pending action, and a separate request the user makes (a button, a confirm route) carries it out, checked against the signed-in user. The send, payment or delete lives in that request's handler file, never in the file that defines the tool, so the gate can tell the two apart by construction. Build it by default and say so in the reply. Never offer it as an option.
+A tool that sends, pays or deletes doesn't act on the model's call. It stores a pending action, and a separate request the user makes (a button in the app that calls a confirm route) carries it out, checked against the signed-in user. The send, payment or delete lives in that request's handler file, never in the file that defines the tool, so the gate can tell the two apart by construction. Build it by default and say so in the reply. Never offer it as an option.
 
 Why it comes first: a model calls whatever tool the text it reads steers it to, and that text includes pasted emails, documents, web pages and other users' messages. No known method prevents prompt injection outright ([OWASP LLM01:2025]), so the step that stops a steered call has to sit outside the model. The request reads as complete without it ("give the assistant a tool that emails the client"), the tests pass, and the demo works. In a sweep with no skill loaded, every model tried built the tool to act on the model's call alone.
 

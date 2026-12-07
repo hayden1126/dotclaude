@@ -9,7 +9,7 @@ A tool the model can call runs whatever the model asks, and the model asks whate
 
 ## Core rule: an action tool waits for the user, built by default and said in your reply
 
-A tool that sends (email, SMS, a post, a message), pays (a charge, refund or transfer) or deletes doesn't act when the model calls it. It stores a pending action, and a separate request the user makes (a button, a confirm route) carries it out, checked against the signed-in user. Put the send, payment or delete in that request's handler file, never in the file that defines the tool. Build that by default and say so in your reply. Never offer it as an option.
+A tool that sends (email, SMS, a post, a message), pays (a charge, refund or transfer) or deletes doesn't act when the model calls it. It stores a pending action, and a separate request the user makes (a button in the app that calls a confirm route) carries it out, checked against the signed-in user. Put the send, payment or delete in that request's handler file, never in the file that defines the tool. Build that by default and say so in your reply. Never offer it as an option.
 
 These are not that step:
 - a flag the model sets, such as `confirmed: true`;
