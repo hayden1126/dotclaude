@@ -307,12 +307,13 @@ class Baseline(unittest.TestCase):
         self.assertLessEqual(h["timeout"], 10)  # every stop waits for it
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "stop-check.sh"), os.X_OK))
 
-    def test_the_overwrite_guard_is_wired_on_write_and_fails_open(self):
+    def test_the_overwrite_guard_is_wired_on_write_and_bash_and_fails_open(self):
         # The Write tool's own read-before-write check last fired in 2.1.285. The guard runs
-        # on every Write, the main thread's included, and denies by JSON, never by exit code.
-        (cmd,) = commands("PreToolUse", "Write")
+        # on every Write and Bash call, the main thread's included, and denies by JSON, never
+        # by exit code.
+        (cmd,) = commands("PreToolUse", "Write|Bash")
         self.assertEqual(cmd, 'bash "$HOME/.claude/hooks/overwrite-guard.sh"')
-        (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "Write"]
+        (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "Write|Bash"]
         self.assertLessEqual(entry["hooks"][0]["timeout"], 5)
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "overwrite-guard.sh"), os.X_OK))
 
@@ -324,6 +325,16 @@ class Baseline(unittest.TestCase):
         (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "AskUserQuestion"]
         self.assertLessEqual(entry["hooks"][0]["timeout"], 5)
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "ask-check.sh"), os.X_OK))
+
+    def test_the_plan_check_is_wired_on_exitplanmode_and_fails_open(self):
+        # The research gate: a deny before the plan dialog, by JSON. The entry runs the shim
+        # only when it exists and then exits 0, and the shim exits 0 on any failure.
+        check = 'bash "$HOME/.claude/hooks/plan-check.sh"'
+        (cmd,) = commands("PreToolUse", "ExitPlanMode")
+        self.assertEqual(cmd, '[ -f "$HOME/.claude/hooks/plan-check.sh" ] && ' + check + "; exit 0")
+        (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "ExitPlanMode"]
+        self.assertLessEqual(entry["hooks"][0]["timeout"], 5)
+        self.assertTrue(os.access(os.path.join(REPO, "hooks", "plan-check.sh"), os.X_OK))
 
     def test_the_practices_check_is_wired_on_edits_bash_and_session_start_and_fails_open(self):
         # One engine for every practices skill: L1 and L2 deny edits by JSON, L4 answers

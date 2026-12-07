@@ -137,7 +137,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     installed from main, lane closed. Compact-check merged 2026-12-02 as #199 (merge e50a33d:
     `idleCompaction: false`, a context-watch.err line when a lane falls back to autopass off;
     trial at da2e17c green), installed from main, lane closed. Next: mocks-picks, then mac-tests
-    (Mac), then practices' next turn (with the start-note fix), then
+    (Mac), then practices' next turn, then
     new lanes for the `--admin` merge step and the Bash overwrite check (Hayden, 2026-11-19); demo-av PR 3 goes
     last (Hayden, 2026-11-17: "park demo-av because not important"). Inventory merged 2026-11-19
     as #191 (merge d09bc4c: `claude plugin restore-set-aside` asks, and the inventory test passes
@@ -306,6 +306,35 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
+  - **Nested bwrap no longer starts inside the Bash sandbox** (lane practices, 2026-12-07, the lead
+    confirmed): inside the sandbox `/proc/sys/user/max_user_namespaces` reads 0 and `unshare -U`
+    fails, outside it reads 96093. So every sandboxed tests/practices run skips its 129
+    bwrap-graded oracle tests (skipped=135 against 6 on 2026-12-02), and any other test that
+    nests bwrap skips too. Suspect, unverified: the 12-07 restart moved every session onto Claude
+    Code 2.1.336/337 (installed 12-03 and 12-04), which caps nested user namespaces; not the
+    reboot itself. To do: confirm the version, then pick a sandbox-off oracle run under
+    `lane lock suite` or a test change. Until then a lane's ready report names the gap.
+  - **`lane done` loops on a quick lane** (seen 2026-12-06, closing bash-overwrite): when the lead
+    messages a lane to rewrite its record, the message starts the lane's turn and the lane's
+    `lane note` lands within the 3 s slack, so `done` reads the turn as after the write and
+    refuses again; three rounds, closed only when the lane slept 6 s before its note. Fix idea:
+    don't count a turn started by a peer message whose own reply ends with `merged #N`, or
+    order the turn and the write by the transcript instead of wall times.
+    Recurs (another repo's lead, 2026-12-07 13:24, three refusals in a row): the same loop, then
+    a "busy" refusal once the lane delayed its write. That lead suggests not counting a turn
+    started by the closing lead's own message. Workaround until fixed: the lead's message asks the
+    lane to run `sleep 6; lane note "closed out"`.
+  - **Nothing stops a lane merging the lead branch** (seen 2026-12-06, bash-overwrite at its
+    turn, caught unpushed): the lanes skill carries the lead's notes by `git show` of STATUS.md
+    alone, because the lead branch's history holds commits that must not reach public main (one
+    named a denylisted repo before a later commit reworded it). A lane that runs `git merge
+    <lead branch>` instead pulls that history into its PR. Fix idea: the push guard refuses a
+    pushed range that contains a lead-branch commit not on origin/main.
+  - **tests/mocks storage flake under load** (mocks-sidebar, 2026-12-06): under heavy CPU load,
+    cross-tab localStorage in headless Chromium lags, so the reload and two-tab cases fail now
+    and then on main too (4 failures in 3 loaded runs, 0 in 9 at normal load; evidence in that
+    lane's .lane/artifacts/storage-flake/). A trial on a busy machine can hit it. The repro ran a
+    full-CPU stressor outside the machine locks (07:25-07:45Z); both other leads were warned.
   - **`lane trial` can't tell a lane's own new failure from main's** (seen 2026-12-06, handoff-gate's
     trial 2): its baseline is the lane's HEAD plus main, so a failure the lane itself added
     (`test_clock_use` on its new test) reads "also fails on the baseline, so none is the
@@ -449,8 +478,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     lives in STATUS prose, so lane inventory installed ahead of stop-check without telling the
     lead, and stop-check's install was refused. Fix to design: a machine-readable merge order
     (a `lane` command the lead sets) that the install lock checks. Not picked yet.
-  - **The practices start note reports installed skills as project copies of themselves**
-    (another repo's session, 2026-11-19; the lead read the code): in a session started in `~`,
+  - **Closed: the practices start note reports installed skills as project copies of
+    themselves.** Shipped in #172 as 3bdc6de (`discover()` skips a folder whose realpath is the
+    installed skill's; verified on main 2026-12-06). Was (another repo's session, 2026-11-19; the
+    lead read the code): in a session started in `~`,
     `discover()` in `hooks/practices_check.py` loads `<project>/.claude/skills`, which is
     `~/.claude/skills`, so each installed practices skill counts as its own copy, and the start
     note says "this project has its own copy" for all five. Fix shape: skip a project skill folder
@@ -1032,6 +1063,89 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07: next-adopt #207 trial accepted** (lanes 1333, setup 2910 OK; delegation's one
+    merge-only failure is thermal-log's). **For thermal-log when it reopens:** its settings.json
+    adds `~/dotclaude/setup-thermal-log.sh` and `~/dotclaude/thermal-log-win` to sandbox denyWrite
+    but not to `skills/delegation/policy.toml` protect.write_denied, so
+    `test_settings.Baseline.test_policy_file_lists_cover_the_sandbox_lists` fails on it; add both.
+    thermal-log parked (draft #214 at a703fbf). next-adopt installing.
+  - **2026-12-07 19:31Z: the thermal log's Windows half is live** (thermal-log, draft #214,
+    installed from a clean clone of pushed 1bf2d2f; branch now e5ab8d4 with sampler.ps1 and
+    lhm-pins.txt unchanged; the merge must match those bytes or rerun setup). Check: `tail -n 1
+    /mnt/c/ProgramData/dotclaude-thermal-log/win-$(date -u +%Y%m%d).jsonl`, a row every 15 s. First
+    rows (lead read them): CPU package 84-91 C at 15-23% load and 73-78 W, during next-adopt's
+    trial. The machine's memory compaction setting reads 0 again after boot (a WSL interop vsock
+    timeout recurred at install); its persistent fix is still open.
+  - **2026-12-07: thermal-log installs its Windows half before merge** (Hayden's pick): a
+    reviewed `--windows-only` mode installs the sampler into the admin-only Program Files dir and
+    the SYSTEM task, without the dotclaude install hold (next-adopt is next and installs first);
+    the WSL half (load, memory, lock holders) waits for its merge turn, which must match what the
+    task already runs. next-adopt #207 trial running.
+  - **2026-12-07: #205 (practices research gate) merged as eed2f8f**, chain done: DA15 clean,
+    `lane sync-main 205` (602a360), reinstalled from main (hold released; the ExitPlanMode
+    plan-check hook is live), `./setup-tmux.sh` rc 0, CLAUDE.md link checked. The before-copy of
+    settings.json for the diff was refused twice, so the check was the repo diff (settings.json +10,
+    the hook; CLAUDE.md +1) and the hook's presence live. Trial 3 green with two-machine; the 129
+    bwrap oracle tests skipped with evidence (nested-bwrap backlog row). practices Keep open (told
+    "run /pass"). next-adopt unparked (main:16) for #207: merge main now, and it conflicts with
+    two-machine in `skills/lanes/scripts/lane` (both add a `lane init` flag; two-machine resolves).
+    Order: next-adopt #207, mocks-sidebar #209, handoff-gate #212, git-protected #210, demo-av,
+    two-machine #213, thermal-log; mac-tests PR 2 after the PC lanes.
+  - **2026-12-07: lane thermal-log opened (main:14)** on Hayden's picks (asked by another repo's
+    lead after the hard resets): an always-on 15 s machine temperature log, LibreHardwareMonitor +
+    PawnIO read by a SYSTEM task from an admin-only dir, nvidia-smi for the GPU, the WSL half adds
+    load, memory and lane lock holders; opt-in `setup-thermal-log.sh`, a `thermal-log` reader.
+    Merges after the current order. practices #205 given its trial slot (carry fb88151 first).
+  - **2026-12-07 ~11:50:** two-machine parked (draft #213 at 4a83c36, pushed; PR 3a's plan
+    approved in its record, after #213; reopen at #213's turn). HAYPC's 05:59 restart was a
+    planned Windows Update, not a crash. practices #205: review 3 rerunning after the restart,
+    then its slot ask.
+  - **2026-12-07: the Mac's dotclaude is current at b226f4e** (#211, #206, #204 on top of #208;
+    mac-tests ran pull, `./setup.sh`, `./setup-tmux.sh`, rc 0, Hayden approving there). Hayden
+    deleted the interim `--attach` deny first; settings.json has no `attach`, and its diff is
+    #211's and #206's only. No keychain popup in mac-tests' run (Hayden). Mac items closed.
+    mac-tests PR 2 expects a conflict in tests/lanes/test_sync_main.py at its turn.
+  - **2026-12-06 evening:** two-machine PR 2 (push guards, 4a83c36, unpushed) pre-ready trial
+    accepted: lanes 1249, setup 2944, delegation 882 OK; trial exit 1 only for a textual conflict
+    with next-adopt in `skills/lanes/scripts/lane` (both add a `lane init` flag at the same two
+    spots; keep both). next-adopt merges first: tell it when it opens; two-machine resolves at its
+    turn and retrials. HAYPC reset at ~19:05 EST (details in memory, not here); practices #205 waits
+    on Hayden in its window.
+  - **Lead resume point (lead session c4bc6489, 2026-12-06 ~19:05 EST, passing at 480k):** live
+    lanes: practices (window main:14, its #205 merge turn just called) and two-machine (Keep
+    open, passing, then PR 2 via `lane next adopt`). Parked with drafts: next-adopt #207,
+    mocks-sidebar #209, handoff-gate #212, git-protected #210; demo-av, stop-check parked
+    (stop-check was due to reopen 2026-12-06: Hayden hasn't answered whether to). mac-tests PR 2
+    is on the Mac (reply to `bridge:session_01WdHsGfEYXBUHZLYSQEZX46`; Remote Control must be on
+    here). Open with Hayden: drop the PC's interim accept-program machine deny and rerun setup;
+    on the Mac confirm no keychain popup, pull and reinstall after #208, drop the `--attach`
+    deny. Slots: trial only, `--wait 3600` queued form; verify every trial log yourself; never
+    let a lane merge the lead branch (carry by `git show` of STATUS.md only).
+  - **2026-12-06: #204 (two-machine PR 1, sync-main fix) merged as b226f4e**, chain done: DA15
+    clean, `lane sync-main 204`, reinstalled from main (hold released), CLAUDE.md link checked.
+    two-machine is Keep open (told "run /pass"; PR 2 push guards next via `lane next adopt`).
+    practices unparked for #205's turn (main touched five of its files). Order now: practices
+    #205, next-adopt #207, mocks-sidebar #209, handoff-gate #212, git-protected #210, demo-av;
+    then two-machine PR 2 and mac-tests PR 2. Lead at 480k: passing (compact) after this.
+  - **2026-12-06: #206 (bash-overwrite) merged as 329fc18**, chain done: DA15 pre-check clean,
+    `lane sync-main 206`, reinstalled from main (the wide `Bash(claude *accept-program*)` deny is
+    live, so the accept-program inventory failure is gone from every trial; Hayden's interim
+    machine deny can go), CLAUDE.md link checked. Mac gate passed first: on bash 3.2 the shim's
+    `${var//}` passes cost 36 s on a dense 16 KB event at 8dc3ee8; 8152811 caps the bash cut at
+    2 KB below bash 5 (0.12-0.14 s), larger events go to python (0.05-0.07 s). `lane done`
+    refused three times (a Waiting line, then the 3 s slack loop in the backlog); closed
+    2026-12-06.
+    two-machine told its turn (#204).
+  - **2026-12-06: #211 (gh-merge-ask) merged as f40af44**, chain done: DA15 pre-check clean,
+    `lane sync-main 211`, reinstalled from main (install hold released; `Bash(gh api *merge*)` is
+    gone, the gh hook asks only on real merges), CLAUDE.md link checked, lane closed.
+    bash-overwrite unparked for its turn (#206), carrying the accept-program deny; two-machine
+    and mocks-sidebar told to merge main now (docs/lanes.md, README.md). Order: bash-overwrite,
+    two-machine #204, practices #205, next-adopt #207, mocks-sidebar #209 (adds a `SETS` config
+    field, Hayden's ask via another repo 2026-12-06; that repo's mock runs on #209's shell at
+    3559737 with SETS, LAYOUT_OK, both sets 10 of 10 lines, nothing stored: real-use evidence for
+    #209's ready report), handoff-gate #212, git-protected #210,
+    demo-av; mac-tests PR 2 after the PC lanes.
   - **2026-12-05: #208 (mac-tests PR 1) merged as 2553a1e**, chain done: DA15 pre-check clean,
     `lane sync-main 208`, reinstalled from main (install hold released, settings diff only
     dropped the lane's paths), CLAUDE.md link checked, PC lane mac-tests closed. Mac told to

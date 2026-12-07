@@ -303,7 +303,12 @@ an unregistered worktree: `lane whoami` tells you which.
    marker on the planned item when Hayden approved it in this session (the handoff skill, step
    6). The fresh session, in default mode, runs `lane next adopt` (fetch first, bare; `--merged`
    after a squash merge main has changed since) or branches from main when nothing was built,
-   and builds. If another message drops the pass (a `[pass]` notice), it runs the skill again
+   and builds. On a clean merge adopt moves the lane straight to the merge, writing only the
+   files that differ. It refuses, with nothing changed, when it would write a path the sandbox
+   keeps read-only: the lane runs `lane next drop`, and Hayden runs the
+   printed git commands in his own terminal (no sandbox-off adopt: docs/lanes.md, "Adopting past
+   the sandbox's read-only paths"). In a repo set with `lane init --next-rebase`, adopt rebases
+   onto the base instead of merging it. If another message drops the pass (a `[pass]` notice), it runs the skill again
    once that message is dealt with.
 7. **Close:** `lane done <id>` refuses an unmerged branch, a lane made by `lane new` with no
    commits past its base, and, while its worktree exists, a lane whose record's Next has a
@@ -693,7 +698,7 @@ resend passes.
 | `lane who 42` | the lane that claims #42, or "unclaimed" (with a warning while a left-out record may hold it) |
 | `lane claim 42` / `lane release 42` | claim or drop a request for your lane |
 | `lane note "<text>"` | append a timestamped line to your record's State |
-| `lane next start <b>` / `check` / `adopt` / `drop` | from a lane, sandboxed, during the merge wait (Lifecycle, step 6): check `<b>` out from the base in `.lane-next/tree` once HEAD is pushed; exit 1 on files the queued PR changes too; after the merge, switch the lane to `<b>`, merge the base and remove `.lane-next`; remove a clean `.lane-next`, keeping `<b>`, or finish a removal cut short |
+| `lane next start <b>` / `check` / `adopt` / `drop` | from a lane, sandboxed, during the merge wait (Lifecycle, step 6): check `<b>` out from the base in `.lane-next/tree` once HEAD is pushed; exit 1 on files the queued PR changes too; after the merge, switch the lane to `<b>`, merge the base (rebase onto it with init's `--next-rebase`) and remove `.lane-next`, refusing first, with nothing changed, when that would write a path the sandbox won't; remove a clean `.lane-next`, keeping `<b>`, or finish a removal cut short |
 | `lane next wait-release` | from a lane, sandboxed, in the background: exit 0 once no installed link points into a lane and, where links read the main checkout, it holds the lane's merge (the lead's sync-main and reinstall ran); 1 at `--timeout` (default 7000 s) |
 | `lane asks` | every lane's open "Asks for Hayden", one list, then the Waiting on you list in the last reply of each lane's newest session not marked ended, marked `(chat, session <id>)` (read from the stop-check hook's record; runs sandboxed) |
 | `lane open <id>` | the lane's session in a new tmux window, in plan mode; `--model`/`--effort` override init's defaults for the launch; `--focus` switches to it, or to the live session's window; `--print` shows the tmux command |
@@ -706,7 +711,7 @@ resend passes.
 | `lane trial --run "<suite>" ...` | from a lane: merge origin/main and every other live lane's commits (or only the ids given) onto its HEAD in a scratch tree, run each suite there under the `suite` lock (and init's `--trial-locks`), and rerun a failed one on HEAD plus origin/main alone to tell the merge's failures from the location's; with nothing merged, run them once on HEAD plus origin/main; exit 0 clean, 1 on a conflict, a failure of the merge's own or one with no test id to compare (a lane that conflicts with origin/main alone is untried, not a failure), 75 on `--wait`; `--keep` keeps the tree; `--link PATH` symlinks a lane dir into it |
 | `lane new` / `adopt` / `done` | lifecycle, above |
 | `lane park <id>` | the lead ends a finished lane's sessions and frees its cap slot, keeping its worktree, branch, record and claims; `lane open <id>` unparks it (Lifecycle, step 6). Bare |
-| `lane sync-main <n>` | merge merged PR #n into the main checkout's branch from hash-checked objects and commit it (The lead, step 7.1). Lead only: a call with no number, or from a lane, refuses (a lane whose install is live follows step 6). Refuses on uncommitted changes, a conflict, or a tripwire finding (`git:` lines on `lane ls`); it, `new` and `adopt` also refuse while an install's `.demote-pending` flag is in the verified dir (rerun the lead's `./setup.sh`; docs/lanes.md, Residuals). Bare |
+| `lane sync-main <n>` | merge merged PR #n into the main checkout's branch from hash-checked objects and commit it (The lead, step 7.1). Lead only: a call with no number, or from a lane, refuses (a lane whose install is live follows step 6). Refuses on uncommitted changes, a conflict, or a tripwire finding (`git:` lines on `lane ls`), and on an untracked file in a dir holding tracked files only where the repo installs from its checkout (empty dirs and `__pycache__` pass but where setup.sh would link a dir, or where they would keep a dir it links that the merge removes; elsewhere it warns on those git status would show), and in every repo on an untracked path the merge would write over or delete, ignored or not; it, `new` and `adopt` also refuse while an install's `.demote-pending` flag is in the verified dir (rerun the lead's `./setup.sh`; docs/lanes.md, Residuals). Bare |
 
 Board flags: `stale` (worktree gone; its claims are void), `rebase` (behind the base; act on it at your merge turn), `main-touched` (behind the base,
 and main changed a file the lane changes: merge main now, or at its turn when parked; a line under the board names them),

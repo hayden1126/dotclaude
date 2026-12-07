@@ -1047,6 +1047,119 @@ started at). A file in both means a review fix on the queued PR would conflict, 
 commits what it has and stops building until the merge. After the merge, `lane next adopt`
 switches the lane to `<b>`, merges the base into it and removes `.lane-next`.
 
+**Adopting past the sandbox's read-only paths** (lane next-adopt, 2026-12-04). Another repo's lane
+reported an adopt that switched the lane while the sandbox held 7 tracked files read-only
+(`.claude/skills` and that repo's `denyWrite` guard scripts). git's `switch` exits 0 when a write
+fails partway (checkout ignores unpack_trees' write errors), so HEAD and the index moved, the
+files kept the old blobs, `.lane-next` was removed, and the merge stopped on "fatal: read-tree
+failed". A test with a 0555 dir showed worse: when only the switch is blocked, adopt reported
+success with the file stale.
+
+Now adopt moves the lane directly when it can (Hayden's pick, 2026-12-04, from review round 2):
+when `<b>` holds the base, when the base holds `<b>` (a fast-forward), or when
+`git merge-tree --write-tree` merges the two with no conflict. It writes the merge commit into
+the object store first (`commit-tree`, with git merge's own message), then moves the lane's
+files from HEAD straight to the result (`read-tree -m -u`), points `<b>` at it (`update-ref`,
+refused if `<b>` moved meanwhile) and HEAD at `<b>`. That writes only the files that differ
+between the queued branch and the result, so a read-only file the queued PR changed and the
+merge keeps is never touched; a switch would put the base's old copy back and the merge bring
+the new one again. It reads the base's commit once, so a sibling's fetch meanwhile can't give
+the merge commit a parent its tree lacks. It follows git merge where the lane's config asks:
+`merge.ff=false` (in any spelling git reads as false, the last value it can read winning) makes
+a merge commit in place of a fast-forward, `merge.ff=only` refuses one,
+`commit.gpgSign` signs it (`commit-tree` reads no such setting, so adopt passes `-S`), and
+ORIG_HEAD names the branch's old tip. It runs no merge hooks and ignores `merge.log`. Once `<b>`
+has moved and the lane's files match it, `.lane-next` goes, since its index still holds the old
+tip. A rebase repo fast-forwards a branch with no commits of its own the same way, pushed or not.
+adopt's own switch and read-tree pass `--no-recurse-submodules`. Every command it names for
+Hayden's terminal starts `git -C <lane>` and names each path as `:(literal)<path>`, so a path is
+read as a name (not `--literal-pathspecs`, which git passes on to the command's hooks). A conflicted merge, and a
+rebase, keep the switch first and the merge or rebase after it.
+
+Before writing anything, adopt lists every path it would write, from git alone: the move's diff,
+or the switch's diff plus the diff to merge-tree's result (conflict markers included), or for a
+rebase the diff to the base plus each replayed commit's paths. It reads the branch as
+`refs/heads/<b>`, since a tag of that name (any lane's sandbox can make one) would otherwise win.
+It refuses, with nothing changed, when any of those paths can't be written here. It walks each
+path one name at a time without following links, as git does: a dir git creates in must pass
+`access(W_OK)`; an entry git deletes must be no device, no mount point and on no read-only mount
+(statvfs's `ST_RDONLY`), in a dir that passes `access(W_OK)`. Those rules come from a probe in
+the sandbox (Linux): a protected path the lane lacks is a `/dev/null` mount (a char device, a
+mount point, `access(W_OK)` true), and one it has is a read-only bind (`ST_RDONLY`,
+`access(W_OK)` false).
+
+The refusal names the paths and hands the rest to Hayden, in his own terminal: `lane next drop`
+in the lane first (the checkout is clean, and its branch hasn't moved yet), then the printed
+`git diff` to read, then `git -C <lane> switch <b>` and the merge or rebase. Those commands name
+full refs (`refs/remotes/origin/main`), because they run outside the sandbox, where a planted
+tag named `origin/main` would otherwise be what gets merged. Hayden's pick (2026-12-04): no
+sandbox-off adopt, since its bytes would come from the shared objects and refs any lane's sandbox
+can write and land in exactly the files whose hooks run outside the sandbox at the next session
+(LR7's risk, as for `start` above).
+
+The checks can miss a write (macOS's sandbox may deny one these reads allow, unmeasured), so
+adopt also checks the result. A direct move that `read-tree` stops partway left the index on
+HEAD, so adopt puts HEAD's files back (`read-tree --reset -u HEAD`, lossless since the lane was
+clean) and deletes what the result added (never an ignored file that was there before), then
+refuses as above. A move whose `symbolic-ref` fails after `<b>` moved puts `<b>` back first, and
+names the `git update-ref` that does it when that fails too.
+
+Before its first write, a direct move or a switch puts a mark in `.lane-next` (`adopting`: which
+of the two, `<b>`'s old tip, the commit the lane goes to, the lane's branch and commit, and the
+base's commit). It is written whole (a temp file renamed over), and adopt refuses a detached lane
+first, since the mark names the lane's branch. Between a move and `.lane-next`'s removal,
+`.lane-next`'s index holds the old tip while `<b>` names the merge, so its status shows the
+merge's reverse, which must never be committed. With the mark there, `lane next drop` and `lane
+next check` refuse, and a rerun of adopt reads the mark, not the base as it reads now (a fetch
+may have moved it):
+
+- `<b>` and the lane at the move's or switch's end, or past it on commits made in the lane: it
+  removes `.lane-next` (after a switch it goes on to the merge or rebase of the base the mark
+  names);
+- read-tree and the branch move finished but HEAD wasn't pointed: it points it;
+- `<b>` never moved: it undoes the paths the adopt writes (those that differ between HEAD and
+  the target) and starts over. A file there holding neither commit's content (git's write cut
+  mid-file, or the lane's edit since) is first copied to `.lane/artifacts/adopt-kept-<time>/`
+  and named. A change anywhere else is the lane's own: it refuses, naming a `git stash push`
+  of just those paths;
+- a lock file a killed git left (the lane's index or HEADs, or `<b>`'s ref): it names it.
+
+Before it finishes, work in `.lane-next/tree`, a lane index unlike HEAD (a commit made in
+`.lane-next` after the move carries the merge's reverse) and the lane's own edits each refuse,
+naming the paths; a file still at the old commit's content (absent where that commit lacks the
+path, a dir where it has a tree, a link by its target, a file hashed under that commit's own
+`.gitattributes`) is named as old, with the `git restore` that heals it. Submodule checkouts
+don't count: git never moves them on a switch (`git submodule update` does). A file left where
+the index has a submodule does count. Every restore adopt names passes
+`--no-recurse-submodules` (with `submodule.recurse` set, a restore force-moves a submodule's
+checkout, losing its uncommitted work), and names first, to move out of the lane, a dir where the
+restore's source has a file or nothing: the restore deletes such a dir with all it holds, a
+repository or the lane's untracked files included, which `git status` may not even list. A
+commit made since that puts an old file back (its mode too), undoing `<b>`'s change, refuses too,
+naming the restore from the adopt's result: the move's commit, or after a switch `<b>`'s tip until
+the base is merged in, then the merge of the newest base the lane holds (it may be newer than the
+one adopt read), so a base merge made by hand passes. A path that merge leaves conflicted is
+judged against `<b>`'s tip: a resolution to exactly the old file refuses, asking for the conflict
+to be resolved again. When the lane already holds the base (a merge made by hand), adopt merges
+or rebases nothing, since a rebase would flatten that merge. Anything else refuses, naming no commit. After a switch or a move, adopt also checks that the tree matches
+HEAD before it removes `.lane-next` or merges: when it doesn't,
+it stops there with the mark kept, names the `git restore --no-recurse-submodules --source=HEAD
+--worktree` that heals
+the stale paths, and a rerun goes on once they are healed. The check reads the files the branch
+drops too: git only warns when it can't delete one, and leaves it untracked (other untracked
+files don't count, since an ignore rule the queued PR added is missing from `<b>` until the
+merge). An adopt with no `.lane-next` names the merge or rebase that finishes one stopped after
+its switch. `lane next start`
+writes only under `.lane-next/tree`, where the sandbox mounts nothing, and removes the dir when
+any of its git steps fails; `drop` only removes `.lane-next`, and finishes a removal cut short.
+
+**Rebase on adopt.** `lane init --next-rebase` (Hayden's pick, 2026-12-04, for repos whose
+CLAUDE.md wants linear history) stores `next_rebase` in the lanes config, which no lane's sandbox
+can write, and adopt then rebases `<b>` onto the base instead of merging the base in;
+`--no-next-rebase` turns it off. A `<b>` already on the remote refuses, since rebasing it would
+need a force push. A rebase stopped on a conflict is left for the lane to resolve and `git rebase
+--continue`.
+
 **The self-pass.** `lane next wait-release` runs sandboxed (a probe read the install links
 there), as background Bash under its 2-hour cap. It polls until no installed link points into a
 lane, this one or another (`install-state.py`'s holders, which the board's `install: held by` line reads) and, where
@@ -1280,16 +1393,52 @@ no other, and the `git config --show-scope` that reads those credential keys.
 **What reaches the checkout.** Every byte written to the checkout comes from objects in the
 store, which git hash-checked as they arrived, through the conversions the verified trees'
 own `.gitattributes` files name: git takes attributes from those trees alone, never from the
-work tree or the shared dir. Before it writes, sync-main
-compares the checkout with its branch's commit: the index, every tracked file (its bytes, its
-type and its exec bit), and untracked files inside the dirs that hold tracked files, but for
-`__pycache__`. It refuses on a difference there. Untracked files at the checkout's root are not
-compared, since `.claude/`, `.lane/` and other local files live there, but an untracked root
-`.gitattributes` refuses. It then moves the files from that commit
-to the merge, reading objects from the store only, through an index of its own built from that
-commit (the checkout's index sits in the shared dir, and an entry planted there could convert
-what checkout writes). That index then replaces the checkout's, and the branch moves by
-compare-and-swap.
+work tree or the shared dir.
+
+Before it writes, sync-main compares the checkout with its branch's commit: the index, every
+tracked file (its bytes, its type and its exec bit), and untracked files inside the dirs that
+hold tracked files. It refuses on a difference in the index or a tracked file, in every repo,
+and on an untracked root `.gitattributes`, which read-tree would take its conversions from.
+Untracked files at the checkout's root are not compared, since `.claude/`, `.lane/` and other
+local files live there.
+
+An untracked file in a dir holding tracked files refuses only in a repo that installs from its
+checkout, since setup.sh links whole dirs and installs whatever sits in them (Hayden's pick C,
+2026-12-01). That is decided by what is installed, never by the repo's name: a dotclaude checkout
+(`install-state.py` and `setup.sh` at its root), or a link in setup.sh's managed dirs (or a
+`~/.tmux.conf` block line) pointing into the main checkout, a worktree git lists for it, a lane
+or the lanes root. When it can't tell (a managed dir it can't list, a lane record `lane ls`
+leaves out, `install-state.py` failing), it is strict. Elsewhere an untracked file is left as it
+is, and one warning names those `git status` would show (a dir only when it isn't ignored and
+a file below it isn't either); ignored ones pass silently (Hayden's pick, 2026-12-02).
+The warning comes before any
+other refusal, so it is never lost to one.
+
+In every repo, `__pycache__` dirs and dirs that hold nothing at any depth pass, as git status
+never shows one (Claude Code's `.claude/.cc-writes`, an emptied `.claude/worktrees`). A link,
+FIFO or socket anywhere below counts as something, and so does a dir it can't read. In a repo
+that installs from its checkout, either one still counts where setup.sh would link a dir
+(`hooks/x.sh/`, `skills/x/`, `skills/__pycache__/`: `install-state.py`'s `DIR_LINKS`), since
+setup.sh links it there after moving aside what sat at the link's place.
+
+After it predicts the merge, and before it writes anything, sync-main refuses in every repo an
+untracked path (ignored or not, at the root too) that the merge would write over or delete:
+a file or link where the merge adds a path, a non-dir where the merge needs a dir, or a file
+below a dir where the merge adds a file (an empty dir there passes: read-tree removes it). git's
+read-tree refuses an unignored one, but writes over or deletes an ignored one without a word.
+It looks again just before read-tree runs. On a case-insensitive filesystem (macOS, by default) a
+path that differs from a tracked one only in case counts as tracked, so a PR that renames by
+case alone passes. In a repo that installs from its checkout, it also compares the dirs the
+merge first puts tracked files in, so their untracked files refuse before the checkout moves
+rather than after, and a dir setup.sh links that the merge stops tracking (a skill it removes)
+refuses while untracked files or dirs (a `scripts/__pycache__`, even an empty one) would keep
+it on disk to be linked.
+
+It then moves the files from that commit to the merge, reading objects from the store only,
+through an index of its own built from that commit (the checkout's index sits in the shared dir,
+and an entry planted there could convert what checkout writes). That index then replaces the
+checkout's, and the branch moves by compare-and-swap. A move that fails while writing (a full
+disk) says some of the merge's files may be on disk; the branch and index stay at the old commit.
 Afterwards it compares the checkout with the merge again, the same way, and runs `git fsck` on
 the shared repo.
 A difference or a fsck finding is reported: don't install from that checkout until it is
@@ -1343,9 +1492,18 @@ find out who made it before anything else runs git in that repo.
   doesn't cover them (DA1).
 - When no lane holds the install, the checkout is a mix of old and new verified files while the
   files move. Anything that runs from it in that moment sees the mix.
-- `__pycache__` dirs and untracked files at the checkout's root, but for `.gitattributes`, are
-  not compared. An untracked `.gitattributes` anywhere steers no conversion, since attributes
-  come from the verified trees alone.
+- `__pycache__` dirs and dirs holding nothing at any depth, outside setup.sh's `DIR_LINKS`, and
+  untracked files at the checkout's root, but for `.gitattributes`, are not compared. An
+  untracked `.gitattributes` anywhere steers no conversion, since attributes come from the
+  verified trees alone. `DIR_LINKS` names only setup.sh's own globs: another repo's installer
+  that links a dir from its checkout gets no such check.
+- In a repo that doesn't install from its checkout, untracked files only warn. The ignore rules
+  that warning reads come from the repo's `.gitignore` files, the shared `info/exclude` and
+  config, or else git's default global file (`~/.config/git/ignore`), never a
+  `core.excludesFile` the global config names (sync-main's git reads no global config). A lane
+  can write the shared dir, so it can hide a name from the warning; nothing else reads those
+  rules. A repo other than dotclaude with nothing installed yet on this machine reads as
+  installing nothing until its first install; a dotclaude checkout is strict from the start.
 - The store's path (DA12). sync-main opens the stores' dir by fd from the home dir, never through
   a link, holds it open for the run, and before each git step checks that the path still leads
   there. git takes the path, though, so a sandbox that can write the home dir can still rename an
