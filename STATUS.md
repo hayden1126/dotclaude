@@ -1051,6 +1051,21 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07 ~11:50:** two-machine parked (draft #213 at 4a83c36, pushed; PR 3a's plan
+    approved in its record, after #213; reopen at #213's turn). HAYPC's 05:59 restart was a
+    planned Windows Update, not a crash. practices #205: review 3 rerunning after the restart,
+    then its slot ask.
+  - **2026-12-07: the Mac's dotclaude is current at b226f4e** (#211, #206, #204 on top of #208;
+    mac-tests ran pull, `./setup.sh`, `./setup-tmux.sh`, rc 0, Hayden approving there). Hayden
+    deleted the interim `--attach` deny first; settings.json has no `attach`, and its diff is
+    #211's and #206's only. No keychain popup in mac-tests' run (Hayden). Mac items closed.
+    mac-tests PR 2 expects a conflict in tests/lanes/test_sync_main.py at its turn.
+  - **2026-12-06 evening:** two-machine PR 2 (push guards, 4a83c36, unpushed) pre-ready trial
+    accepted: lanes 1249, setup 2944, delegation 882 OK; trial exit 1 only for a textual conflict
+    with next-adopt in `skills/lanes/scripts/lane` (both add a `lane init` flag at the same two
+    spots; keep both). next-adopt merges first: tell it when it opens; two-machine resolves at its
+    turn and retrials. HAYPC reset at ~19:05 EST (details in memory, not here); practices #205 waits
+    on Hayden in its window.
   - **Lead resume point (lead session c4bc6489, 2026-12-06 ~19:05 EST, passing at 480k):** live
     lanes: practices (window main:14, its #205 merge turn just called) and two-machine (Keep
     open, passing, then PR 2 via `lane next adopt`). Parked with drafts: next-adopt #207,
