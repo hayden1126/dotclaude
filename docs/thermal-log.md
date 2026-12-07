@@ -77,12 +77,21 @@ worktree is writable by its sandboxed sessions, even while setup runs (bash read
 goes, and `stage` and `verify-install` read their files again after the UAC wait), so what ran
 could differ from what was reviewed, and nothing the script prints about itself can prove
 otherwise. Instead, push the reviewed commit and run setup from a fresh clone of it, made
-outside the sandbox in a dir no sandboxed session can write:
+outside the sandbox in a new dir under `/tmp` (mode 700). No Claude session may have its working
+dir in `/tmp` or `~` while this runs: a sandboxed session can write its own working dir, and a
+writable parent dir would let it swap the clone out between the checks and their use.
 
 ```
-git clone --branch <branch> https://github.com/<owner>/dotclaude.git <new dir>
-git -C <new dir> rev-parse HEAD      # the reviewed commit
-<new dir>/setup-thermal-log.sh --windows-only --lhm-zip PATH
+D=$(mktemp -d /tmp/thermal-log-install.XXXXXX)
+git -c core.hooksPath=/dev/null clone --branch <branch> https://github.com/<owner>/dotclaude.git "$D/dotclaude"
+git -C "$D/dotclaude" rev-parse HEAD      # must be the reviewed commit
+# each file is byte for byte the commit's (no hook or filter changed it):
+for f in setup-thermal-log.sh bin/thermal-log thermal-log-win/install.ps1 \
+         thermal-log-win/sampler.ps1 thermal-log-win/lhm-pins.txt; do
+  [ "$(git -C "$D/dotclaude" hash-object --no-filters "$f")" = \
+    "$(git -C "$D/dotclaude" rev-parse "HEAD:$f")" ] || echo "CHANGED: $f"
+done
+/usr/bin/bash "$D/dotclaude/setup-thermal-log.sh" --windows-only --lhm-zip PATH
 ```
 
 What runs is then GitHub's copy of that commit.

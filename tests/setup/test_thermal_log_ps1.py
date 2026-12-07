@@ -79,11 +79,15 @@ def sampler_rules(text):
     check = re.search(r"\nAssert-AdminOnly \$Data\n", top)
     # Any write or delete the script could make: its own helpers, .NET file calls (with or
     # without System.), the cmdlets that write, and redirection.
+    # (PowerShell ignores case, and so does this.)
     write = re.search(r"Write-Row|Remove-OldDays|FileStream|StreamWriter|"
                       r"\[(System\.)?IO\.(File|Directory|FileInfo|DirectoryInfo)\]::"
                       r"(Write|Append|Delete|Create|Move|Copy|Open|Replace)|"
                       r"\b(Remove-Item|Set-Content|Add-Content|Out-File|New-Item|Move-Item|"
-                      r"Copy-Item|Rename-Item|Clear-Content)\b|\d?>>?\s*[^&\s]", top)
+                      r"Copy-Item|Rename-Item|Clear-Content|Tee-Object|Export-\w+)\b|"
+                      r"(?<![\w$.:-])(del|rm|ri|rd|rmdir|erase|ni|sc|ac|mi|mv|cpi|cp|copy|move|"
+                      r"tee)\b(?!-)|\.(Delete|MoveTo|CopyTo|Create|Replace|Encrypt)\(|"
+                      r"\d?>>?\s*[^&\s]", top, re.I)
     if not check or not write or check.start() > write.start():
         out.append("writes or deletes before checking that only administrators can change its "
                    "data dir")
@@ -210,7 +214,9 @@ class CatchesRegressions(unittest.TestCase):
         self.assertTrue(sampler_rules(early))
         for write in ("[System.IO.File]::AppendAllText((Join-Path $Data 'x'), 'y')",
                       "Remove-Item (Join-Path $Data 'x')", "'y' | Out-File (Join-Path $Data 'x')",
-                      "'y' >> (Join-Path $Data 'x')"):
+                      "'y' >> (Join-Path $Data 'x')", "remove-item (Join-Path $Data 'x')",
+                      "del (Join-Path $Data 'x')", "'y' | sc (Join-Path $Data 'x')",
+                      "(Get-Item (Join-Path $Data 'x')).Delete()", "'y' | Tee-Object x"):
             text2 = text.replace("\nAssert-AdminOnly $Data\n",
                                  f"\n{write}\nAssert-AdminOnly $Data\n", 1)
             self.assertTrue(sampler_rules(text2), write)

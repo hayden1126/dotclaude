@@ -25,6 +25,9 @@
 # Only then does it install the WSL half, a systemd user unit running ~/.local/bin/thermal-log.
 
 set -euo pipefail
+# Every program by the system's own dirs: sed, for one, splits the elevated command from the one
+# printed for review, and a directory earlier on PATH may be writable where this script isn't.
+export PATH=/usr/bin:/bin
 
 say()  { printf "\033[1;36m==>\033[0m %s\n" "$*"; }
 warn() { printf "\033[1;33m!!\033[0m  %s\n" "$*" >&2; }
@@ -60,7 +63,7 @@ if [ -n "$WINDOWS_ONLY" ]; then
   # writable by the lane's sandboxed sessions, even mid-run (bash reads this script as it goes).
   # docs/thermal-log.md: clone the pushed commit into a dir no sandboxed session can write.
   [ -d "$HERE/.git" ] && [ ! -L "$HERE/.git" ] \
-    || die "--windows-only runs only from a fresh clone of a pushed commit, not from $HERE (docs/thermal-log.md)"
+    || die "--windows-only won't run from a git worktree ($HERE): run it from a fresh clone of the pushed commit (docs/thermal-log.md)"
 else
   # The unit runs the link, so it must lead to this checkout, whose bin/ settings.json write-denies.
   [ "$(readlink -f "$LINK" 2>/dev/null)" = "$(readlink -f "$TL")" ] \

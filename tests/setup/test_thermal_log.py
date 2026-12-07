@@ -692,21 +692,26 @@ class SetupScript(unittest.TestCase):
         self.addCleanup(shutil.rmtree, home, True)
         p = self.run_setup("--lhm-zip", "/nonexistent.zip", home=home)
         self.assertIn("must link to", p.stderr)
-        # From this lane's worktree (.git is a file): refused before anything else.
-        p = self.run_setup("--windows-only", "--lhm-zip", "/nonexistent.zip", home=home)
+        def run_from(git_is_dir):
+            d = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, d, True)
+            if git_is_dir:
+                os.makedirs(os.path.join(d, ".git"))
+            else:  # a worktree's .git is a file naming its git dir
+                with open(os.path.join(d, ".git"), "w") as f:
+                    f.write("gitdir: /somewhere/.git/worktrees/x\n")
+            os.makedirs(os.path.join(d, "bin"))
+            shutil.copy(self.SCRIPT, d)
+            return subprocess.run(["bash", os.path.join(d, "setup-thermal-log.sh"),
+                                   "--windows-only", "--lhm-zip", "/nonexistent.zip"],
+                                  capture_output=True, text=True,
+                                  env={"PATH": "/usr/bin:/bin", "HOME": home}, timeout=30)
+
+        p = run_from(git_is_dir=False)  # a worktree: refused before anything else
         self.assertEqual(p.returncode, 1)
+        self.assertIn("won't run from a git worktree", p.stderr)
         self.assertNotIn("must link to", p.stderr)
-        if os.path.isfile(os.path.join(REPO, ".git")):
-            self.assertIn("runs only from a fresh clone", p.stderr)
-        # From a plain clone (a .git dir): past the clone check to the zip check.
-        clone = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, clone, True)
-        os.makedirs(os.path.join(clone, ".git"))
-        os.makedirs(os.path.join(clone, "bin"))
-        shutil.copy(self.SCRIPT, clone)
-        p = subprocess.run(["bash", os.path.join(clone, "setup-thermal-log.sh"), "--windows-only",
-                            "--lhm-zip", "/nonexistent.zip"], capture_output=True, text=True,
-                           env={"PATH": "/usr/bin:/bin", "HOME": home}, timeout=30)
+        p = run_from(git_is_dir=True)  # a plain clone: past that check to the zip check
         self.assertEqual(p.returncode, 1)
         self.assertIn("no file at /nonexistent.zip", p.stderr)
 
