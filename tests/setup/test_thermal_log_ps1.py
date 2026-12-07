@@ -59,8 +59,12 @@ def sampler_rules(text):
         out.append("runs from any path, not only the install dir")
     if re.search(r"\bGet-Date\b|\[datetime\]::Now\b|\.ToLocalTime\(", c):
         out.append("reads a local time; rows are UTC")
-    if not re.search(r"\nAssert-AdminOnly \$Data\n", c):
-        out.append("runs without checking that only administrators can change its data dir")
+    check = re.search(r"\nAssert-AdminOnly \$Data\n", c)
+    first_write = min((i for i in (c.find("\nWrite-Row $start"), c.find("Remove-OldDays }"))
+                       if i >= 0), default=-1)
+    if not check or first_write < 0 or check.start() > first_write:
+        out.append("writes or deletes before checking that only administrators can change its "
+                   "data dir")
     if ".'#text'" in c:
         out.append("reads '#text', which StrictMode throws on for an empty element")
     if "[datetime]::UtcNow" not in c:
@@ -169,8 +173,16 @@ class CatchesRegressions(unittest.TestCase):
                          ("$now = [datetime]::UtcNow", "$now = Get-Date"),
                          ("Join-Path $Data (", "Join-Path $env:TEMP ("),
                          ("\nAssert-AdminOnly $Data\n", "\n"),
+                         ("\nAssert-AdminOnly $Data\n", "\n# moved\n"),
                          ("$d.InnerText", "$d.'#text'")):
             self.broken(sampler_rules, "sampler.ps1", old, new)
+        # The check moved after the first write still fails the rule.
+        text = read("sampler.ps1")
+        moved = text.replace("\nAssert-AdminOnly $Data\n", "\n", 1).replace(
+            "\ntry { Remove-OldDays } catch { }\n$day",
+            "\ntry { Remove-OldDays } catch { }\nAssert-AdminOnly $Data\n$day", 1)
+        self.assertNotEqual(moved, text)
+        self.assertTrue(sampler_rules(moved))
 
     def test_install(self):
         for old, new in (("if (-not $me.IsInRole", "if ($false -and $me.IsInRole"),

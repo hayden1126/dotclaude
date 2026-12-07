@@ -678,6 +678,25 @@ class SetupScript(unittest.TestCase):
             self.assertEqual(p.returncode, 2, args)
             self.assertIn("usage: ./setup-thermal-log.sh --lhm-zip PATH", p.stderr)
 
+    def test_windows_only_needs_the_zip(self):
+        for args in (("--windows-only",), ("--windows-only", "--verify")):
+            p = self.run_setup(*args)
+            self.assertEqual(p.returncode, 2, args)
+
+    @unittest.skipUnless(os.path.exists("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
+                         and "microsoft" in _proc_version(), "WSL only")
+    def test_windows_only_skips_the_link_check(self):
+        # No ~/.local/bin/thermal-log at all: the full install refuses on it; --windows-only gets
+        # past it to the zip check.
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        p = self.run_setup("--lhm-zip", "/nonexistent.zip", home=home)
+        self.assertIn("must link to", p.stderr)
+        p = self.run_setup("--windows-only", "--lhm-zip", "/nonexistent.zip", home=home)
+        self.assertEqual(p.returncode, 1)
+        self.assertNotIn("must link to", p.stderr)
+        self.assertIn("no file at /nonexistent.zip", p.stderr)
+
     @unittest.skipUnless(os.path.exists("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
                          and "microsoft" in _proc_version(), "WSL only")
     def test_refuses_unless_the_link_leads_to_this_checkout(self):

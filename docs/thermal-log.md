@@ -70,6 +70,9 @@ the link), in a normal terminal outside any Claude sandbox:
 It asks for one UAC approval, then checks the result and starts the WSL half. Rerun it the same
 way after a change to `thermal-log-win/` merges. `./setup-thermal-log.sh --verify` checks the
 Windows half without reinstalling it, then reinstalls and restarts the WSL unit.
+`./setup-thermal-log.sh --windows-only --lhm-zip PATH` installs or updates the Windows half
+alone, with no link check and no unit: for a lane installing from its worktree before its
+merge, when `~/.local/bin/thermal-log` can't lead there. The same checks run on what it installs.
 
 ## Why the install is built this way
 
@@ -105,9 +108,12 @@ file sits under `~/.config`, which agents' Edit tool is denied and sandboxed she
 In an elevated PowerShell:
 
 ```
-Unregister-ScheduledTask -TaskPath '\dotclaude\' -TaskName 'thermal-log' -Confirm:$false
+C:\Windows\System32\schtasks.exe /delete /tn \dotclaude\thermal-log /f
 cmd /c rmdir /s /q "C:\Program Files\dotclaude-thermal-log"
 ```
+
+(`schtasks.exe` by its full path, not `Unregister-ScheduledTask`: an elevated PowerShell you open
+still autoloads modules from your Documents folder first, and one there could stand in for it.)
 
 Keep or delete `C:\ProgramData\dotclaude-thermal-log` (the rows) the same way, with `rmdir /s
 /q`: Windows PowerShell 5.1's `Remove-Item -Recurse` follows a junction, and your user can plant

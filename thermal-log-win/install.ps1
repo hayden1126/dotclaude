@@ -79,21 +79,21 @@ function Assert-Trusted([string]$path, [string[]]$alsoMayWrite) {
     # alsoMayWrite) can write it. It is never a link or junction.
     $item = Get-Item -LiteralPath $path -Force
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw "$path is a link or junction: remove it, then run setup again"
+        throw "$path is a link or junction: remove it with cmd /c rmdir /s /q `"$path`" (Remove-Item -Recurse follows junctions), then run setup again"
     }
     # SIDs throughout: a name lookup fails on an orphaned account and differs by language.
     $sidType = [Security.Principal.SecurityIdentifier]
     $acl = Get-Acl -LiteralPath $path
     $owner = $acl.GetOwner($sidType).Value
     if ($owner -notin $Trusted) {
-        throw "$path is owned by $owner, not an administrator: remove it, then run setup again"
+        throw "$path is owned by $owner, not an administrator: remove it with cmd /c rmdir /s /q `"$path`" (Remove-Item -Recurse follows junctions), then run setup again"
     }
     foreach ($ace in $acl.GetAccessRules($true, $true, $sidType)) {
         if ("$($ace.AccessControlType)" -ne 'Allow') { continue }
         $sid = $ace.IdentityReference.Value
         if ($sid -in $Trusted -or $sid -in $alsoMayWrite) { continue }
         if ([int64]$ace.FileSystemRights -band $WriteMask) {
-            throw "$path lets $sid write ($($ace.FileSystemRights)): remove it, then run setup again"
+            throw "$path lets $sid write ($($ace.FileSystemRights)): remove it with cmd /c rmdir /s /q `"$path`" (Remove-Item -Recurse follows junctions), then run setup again"
         }
     }
 }

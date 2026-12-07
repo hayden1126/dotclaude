@@ -5,6 +5,11 @@
 #
 #   ./setup-thermal-log.sh --lhm-zip PATH   install or update both halves
 #   ./setup-thermal-log.sh --verify         check the Windows half, then (re)install the WSL half
+#   ./setup-thermal-log.sh --windows-only --lhm-zip PATH
+#                                           install or update the Windows half alone: no link
+#                                           check and no systemd unit (a lane installing before
+#                                           its merge, when ~/.local/bin/thermal-log can't lead
+#                                           to its checkout yet)
 #
 # PATH is LibreHardwareMonitor v0.9.6's LibreHardwareMonitor.zip, downloaded by hand from its
 # GitHub release; `bin/thermal-log stage` refuses any other bytes. PawnIO 2.2.0 must be installed
@@ -24,18 +29,21 @@ set -euo pipefail
 say()  { printf "\033[1;36m==>\033[0m %s\n" "$*"; }
 warn() { printf "\033[1;33m!!\033[0m  %s\n" "$*" >&2; }
 die()  { printf "\033[1;31mxx\033[0m  %s\n" "$*" >&2; exit 1; }
-usage() { sed -n '6,7p' "$0" | sed 's/^#   /usage: /' >&2; exit 2; }
+usage() { sed -n '6,8p' "$0" | sed 's/^#   /usage: /' >&2; exit 2; }
 
 ZIP=""
 MODE=""
+WINDOWS_ONLY=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --lhm-zip) [ $# -ge 2 ] || usage; ZIP="$2"; MODE=install; shift 2 ;;
     --verify) MODE=verify; shift ;;
+    --windows-only) WINDOWS_ONLY=1; shift ;;
     *) usage ;;
   esac
 done
 [ -n "$MODE" ] || usage
+[ -z "$WINDOWS_ONLY" ] || [ "$MODE" = install ] || usage
 
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 TL="$HERE/bin/thermal-log"
@@ -47,13 +55,15 @@ UNIT=thermal-log-wsl.service
 # 0. Guards ------------------------------------------------------------------
 grep -qi microsoft /proc/version 2>/dev/null || die "Not WSL: the thermal log is for a WSL2 PC."
 [ -x "$PS" ] || die "no Windows PowerShell at $PS"
-# The unit runs the link, so it must lead to this checkout, whose bin/ settings.json write-denies.
-[ "$(readlink -f "$LINK" 2>/dev/null)" = "$(readlink -f "$TL")" ] \
-  || die "$LINK must link to $TL: run ./setup.sh from this checkout first"
-case "${XDG_CONFIG_HOME:-}" in
-  ""|"$HOME/.config"|"$HOME/.config/") ;;
-  *) die "XDG_CONFIG_HOME is set to $XDG_CONFIG_HOME; the unit belongs under ~/.config, which agents' Edit is denied. Unset it." ;;
-esac
+if [ -z "$WINDOWS_ONLY" ]; then
+  # The unit runs the link, so it must lead to this checkout, whose bin/ settings.json write-denies.
+  [ "$(readlink -f "$LINK" 2>/dev/null)" = "$(readlink -f "$TL")" ] \
+    || die "$LINK must link to $TL: run ./setup.sh from this checkout first"
+  case "${XDG_CONFIG_HOME:-}" in
+    ""|"$HOME/.config"|"$HOME/.config/") ;;
+    *) die "XDG_CONFIG_HOME is set to $XDG_CONFIG_HOME; the unit belongs under ~/.config, which agents' Edit is denied. Unset it." ;;
+  esac
+fi
 
 # 1. Windows half --------------------------------------------------------------
 if [ "$MODE" = install ]; then
@@ -79,7 +89,11 @@ fi
 
 say "verifying the Windows half"
 "$TL" verify-install --wait 60 \
-  || die "the Windows half failed the checks above; nothing installed in WSL. The sampler refuses to start on a data dir a user can change; to stop the task anyway, in an elevated PowerShell: Unregister-ScheduledTask -TaskPath '\\dotclaude\\' -TaskName 'thermal-log' -Confirm:\$false"
+  || die "the Windows half failed the checks above; nothing installed in WSL. The sampler refuses to start on a data dir a user can change; to remove the task anyway, in an elevated prompt: C:\\Windows\\System32\\schtasks.exe /delete /tn \\dotclaude\\thermal-log /f"
+if [ -n "$WINDOWS_ONLY" ]; then
+  say "done: the Windows half logs every 15 s to /mnt/c/ProgramData/dotclaude-thermal-log; the WSL half waits for a full run of this script"
+  exit 0
+fi
 
 # 2. WSL half ------------------------------------------------------------------
 UNIT_DIR="$HOME/.config/systemd/user"
