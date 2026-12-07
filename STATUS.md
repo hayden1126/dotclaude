@@ -1063,6 +1063,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07: stop-check closed.** Live week (2026-11-29 to 12-07): 1 block in 3,798 lane stops
+    (0.03%), 0 false; log, transcripts and a replay of main 802871e agree; Hayden accepted the rate.
+    One miss left unfixed by Hayden: a wait line naming the lane itself. The 12-06 19:05 reset cut
+    one lane mid-turn, so that stop never reached the hook.
   - **2026-12-07: stop-check reopened (main:15)** on Hayden's word, for its live-data replay (a week
     of `stop-check.log` since 2026-11-29 against the 4.3% / 9-of-60 baseline). Hayden reapplied
     the compaction sysctl by hand (20); it still resets at boot.
