@@ -160,7 +160,18 @@ Measured while building it (2026-12-07):
 - `nvidia-smi` accepts both `clocks_event_reasons.active` and the older
   `clocks_throttle_reasons.active`; the sampler asks for the new name and falls back.
 
-Unmeasured until it runs on the machine: SYSTEM with PawnIO reading CPU and board sensors,
-whether a user may read the task's XML (`verify-install` accepts a refusal), and whether drvfs's
-`fsync` reaches the disk before a hard reset (the Windows rows don't depend on it). A 15 s row
-shows a trend, not a millisecond event: a thermal trip or a rail sag can fall between two rows.
+Measured on the first install (2026-12-07, PawnIO 2.2.0):
+
+- As SYSTEM with PawnIO, the CPU temperatures read (package and per-die), and so do the board's
+  fans and temperatures.
+- On a board whose monitoring chip LibreHardwareMonitor doesn't map, its voltages come back as
+  `Voltage #1`, `Voltage #2` and so on, unscaled, so `v12`, `v5`, `v33` and `vcore` stay null.
+  `board.volts` still logs the raw readings, which show a trend but not volts.
+- A normal user can't read the SYSTEM task's definition (`schtasks /query` is denied), so
+  `verify-install` relies on the fresh row, which only SYSTEM or an administrator can write.
+- One `powershell.exe` started from WSL failed with `UtilAcceptVsock: accept4 failed 110` (a WSL
+  interop timeout); `verify-install` now retries a failed Windows call within `--wait`.
+
+Unmeasured: whether drvfs's `fsync` reaches the disk before a hard reset (the Windows rows don't
+depend on it). A 15 s row shows a trend, not a millisecond event: a thermal trip or a rail sag
+can fall between two rows.
