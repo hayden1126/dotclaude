@@ -195,7 +195,7 @@ class LanePushes(Base):
         self.flag_private_fix("fix")
         for c in ("git push origin fix", "git push origin lane/fix"):
             reason = self.assertKind("ask", c, cwd=self.lanes["fix"])
-            self.assertIn("private", reason)
+            self.assertIn("fixes a private finding", reason)
         self.flag_private_fix("feat-x")
         self.assertKind("ask", "git push origin feat/x", cwd=self.lanes["feat-x"])
 
@@ -208,7 +208,7 @@ class LanePushes(Base):
         self.assertKind("none", "git push origin next/fix", cwd=inner)
         self.flag_private_fix("fix")
         for c in ("git push origin next/fix", "git push origin lane/fix"):
-            self.assertIn("private", self.assertKind("ask", c, cwd=inner))
+            self.assertIn("fixes a private finding", self.assertKind("ask", c, cwd=inner))
 
     def flagged_fix_with_work(self):
         """Lane fix on lane/fix with one commit origin lacks, flagged; a worktree no lane owns,
@@ -234,11 +234,11 @@ class LanePushes(Base):
                             cwd=cwd)
         self.flag_private_fix("fix")
         for cwd, c in cases:
-            self.assertIn("private", self.assertKind("ask", c, cwd=cwd), (cwd, c))
+            self.assertIn("fixes a private finding", self.assertKind("ask", c, cwd=cwd), (cwd, c))
         for cwd, c in ((self.lanes["feat-x"], "git push origin feat/x"),
                        (self.main, "git push origin chore/lead"),
                        (self.lanes["feat"], "git push origin lane/feat")):
-            self.assertIn("private", self.assertKind("ask", c, cwd=cwd), (cwd, c))
+            self.assertIn("fixes a private finding", self.assertKind("ask", c, cwd=cwd), (cwd, c))
         # `lane done` removes the flag: the standing OKs and silence come back
         os.remove(P.private_fix_path(self.common, "fix"))
         self.assertKind("pass", "git push origin chore/lead", cwd=self.main)
@@ -251,13 +251,13 @@ class LanePushes(Base):
         lane = self.lanes["fix"]
         self.flag_private_fix("fix")
         git("branch", "-m", "lane/fix", "wip", cwd=lane)
-        self.assertIn("private", self.assertKind("ask", "git push origin wip",
+        self.assertIn("fixes a private finding", self.assertKind("ask", "git push origin wip",
                                                  cwd=self.lanes["feat-x"]))
         git("switch", "-q", "-c", "other", cwd=lane)
         self.write("more.md", "more\n", cwd=lane)
         self.commit("more", cwd=lane)
         git("branch", "-D", "-q", "wip", cwd=lane)
-        self.assertIn("private", self.assertKind("ask", "git push origin other",
+        self.assertIn("fixes a private finding", self.assertKind("ask", "git push origin other",
                                                  cwd=self.lanes["feat-x"]))
 
     def test_a_branch_named_like_a_pseudo_ref_is_judged_by_what_push_sends(self):
@@ -266,7 +266,8 @@ class LanePushes(Base):
         git("branch", "ORIG_HEAD", "lane/fix", cwd=stray)
         git("update-ref", "--no-deref", "ORIG_HEAD", "main", cwd=stray)
         self.flag_private_fix("fix")
-        self.assertIn("private", self.assertKind("ask", "git push origin ORIG_HEAD", cwd=stray))
+        self.assertIn("fixes a private finding",
+                      self.assertKind("ask", "git push origin ORIG_HEAD", cwd=stray))
 
     def test_even_published_commits_ask_while_a_flag_stands(self):
         # no commit lookups: a push that sends nothing new asks too
@@ -274,7 +275,8 @@ class LanePushes(Base):
         git("push", "-q", "origin", "lane/fix", cwd=self.main)
         git("fetch", "-q", "origin", cwd=self.main)
         self.flag_private_fix("fix")
-        self.assertIn("private", self.assertKind("ask", "git push origin side", cwd=stray))
+        self.assertIn("fixes a private finding",
+                      self.assertKind("ask", "git push origin side", cwd=stray))
 
     def test_a_push_from_inside_a_git_dir_asks_while_a_flag_stands(self):
         # git pushes from the git dir too, where --show-toplevel fails: the flag still asks
@@ -284,7 +286,8 @@ class LanePushes(Base):
         self.flag_private_fix("fix")
         for cwd in (os.path.join(self.main, ".git"),
                     os.path.join(self.common, "worktrees", "feat-x")):
-            self.assertIn("private", self.assertKind("ask", "git push origin feat/x", cwd=cwd))
+            self.assertIn("fixes a private finding",
+                          self.assertKind("ask", "git push origin feat/x", cwd=cwd))
 
     def test_every_flag_dir_entry_named_like_a_flag_counts(self):
         d = self.config_path().removesuffix(".toml") + ".private-fix"
@@ -347,20 +350,20 @@ class LanePushes(Base):
                 event["tool_input"]["dangerouslyDisableSandbox"] = True
             got, reason = P.classify(event)
             self.assertEqual(got, "ask", c)
-            self.assertIn("private", reason, c)
+            self.assertIn("fixes a private finding", reason, c)
 
     def test_an_unreadable_flag_dir_asks_for_a_lane_that_isnt_shared(self):
         self.add_lane("fix", "fix")
         d = self.config_path().removesuffix(".toml") + ".private-fix"
         with open(d, "w") as f:
             f.write("x")
-        self.assertIn("private", self.assertKind("ask", "git push origin fix",
-                                                 cwd=self.lanes["fix"]))
+        self.assertIn("private-fix flags can't be listed",
+                      self.assertKind("ask", "git push origin fix", cwd=self.lanes["fix"]))
 
     def test_a_flagged_lane_asks_even_for_its_own_branch(self):
         self.flag_private_fix("feat")
         reason = self.assertKind("ask", "git push origin lane/feat")
-        self.assertIn("private", reason)
+        self.assertIn("fixes a private finding", reason)
 
     def test_an_unreadable_flag_dir_asks(self):
         d = self.config_path().removesuffix(".toml") + ".private-fix"
@@ -449,12 +452,12 @@ class OutOfScope(Base):
             self.opt_in(on)
             for cwd in (self.main, self.lanes["fix"], self.lanes["feat"]):
                 for c in ("git push origin fix", "git push origin lane/feat"):
-                    self.assertIn("private", self.assertKind("ask", c, cwd=cwd))
+                    self.assertIn("fixes a private finding", self.assertKind("ask", c, cwd=cwd))
             got = P.classify({"tool_name": "Bash", "cwd": self.main,
                               "tool_input": {"command": 'bash -c "git push origin x"',
                                              "dangerouslyDisableSandbox": True}})
             self.assertEqual(got[0], "ask")
-            self.assertIn("private", got[1])
+            self.assertIn("fixes a private finding", got[1])
         os.remove(P.private_fix_path(self.common, "fix"))
         self.assertKind("none", "git push origin fix", cwd=self.lanes["fix"])
 
@@ -474,7 +477,15 @@ class OutOfScope(Base):
                                          "tool_input": off})[0], "none")
         self.flag_private_fix("fix")
         for cwd in dirs:
-            self.assertIn("private", self.assertKind("ask", "git push origin feat/x", cwd=cwd))
+            self.assertIn("fixes a private finding",
+                          self.assertKind("ask", "git push origin feat/x", cwd=cwd))
+
+    def test_a_state_dir_missing_on_disk_leaves_a_repo_not_opted_in_alone(self):
+        # a fresh machine: a known passwd home with no state dir under it yet reads as no
+        # opt-in and no flag (review round 22)
+        self.opt_in(None)
+        with mock.patch.object(P, "STATE", os.path.join(self.tmp, "nosuch")):
+            self.assertKind("none", "git push origin feat/x", cwd=self.lanes["feat-x"])
 
     def test_an_unknown_state_dir_asks_in_any_repo(self):
         # no passwd home: the lane CLI (by $XDG_STATE_HOME or ~) may still have written a flag

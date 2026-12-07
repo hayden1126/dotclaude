@@ -71,7 +71,9 @@ could hide commits from the scan; config from the Bash command's own env (GIT_CO
 GIT_CONFIG_COUNT) never reaches the hook; a sandbox-off call that runs a script file holding
 a push isn't seen; the sandbox-off rule assumes the sandbox is on (it is on both machines),
 since with it off every call holds the login; a UTF-16 file is matched for ASCII entries only; the state dir is <passwd home>/.local/state/dotclaude, so a lane CLI
-run with $XDG_STATE_HOME set writes a config this guard never reads (opt-in reads as off);
+run with $XDG_STATE_HOME set, or a $HOME other than the passwd home, writes a config and flags
+this guard never reads: opt-in reads as off and, worse, a private-fix flag is missed, in any
+repo;
 gh's host and token come from the hook's environment. tests/setup/test_push_guard.py holds
 the cases.
 """
