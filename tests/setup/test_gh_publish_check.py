@@ -4,12 +4,14 @@ they read, for private denylist entries, and for GraphQL mutations.
 Every denylist word here is invented (WORD, OTHER); the index path is patched in process, and
 the shim runs against a copy of the module whose index points into the test's temp dir, so no
 test reads a real list."""
+import concurrent.futures
 import importlib.util
 import json
 import os
 import pwd
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -778,6 +780,29 @@ class Shim(unittest.TestCase):
         self.module("import sys\nsys.exit(3)\n")
         out = json.loads(self.run_shim("gh pr view 5"))
         self.assertIn("could not run", out["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_the_shim_reads_an_event_from_a_socket(self):
+        # Claude Code may hand a hook its stdin as a socket, where `$(</dev/stdin)` reads nothing
+        # (bash reopens /proc/self/fd/0, ENXIO) and the shim refuses every call. A stub module
+        # checks that the whole event arrived: it exits 3 otherwise, and the shim fails closed.
+        # 8 MB read a byte at a time would take about 6 s, past the timeout.
+        with open(os.path.join(self.hooks, "gh_publish_check.py"), "w") as f:
+            f.write("import json, sys\nsys.exit(0 if len(json.load(sys.stdin)['pad']) == 8 << 20 "
+                    "else 3)\n")
+        event = json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh pr view 5"},
+                            "cwd": self.tmp, "pad": "x" * (8 << 20)})
+        a, b = socket.socketpair()
+
+        def send():
+            a.sendall(event.encode())
+            a.shutdown(socket.SHUT_WR)
+
+        # The pool closes last: closing b first ends a send the hook stopped reading.
+        with concurrent.futures.ThreadPoolExecutor(1) as pool, a, b:
+            pool.submit(send)
+            p = subprocess.run(["bash", os.path.join(self.hooks, "gh-publish-check.sh")], stdin=b,
+                               capture_output=True, text=True, env=self.env, timeout=4)
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
 
     def test_an_empty_event_is_refused(self):
         for raw in ("", "   \n", " \t\n" * 20000):  # the last within the hook's timeout
