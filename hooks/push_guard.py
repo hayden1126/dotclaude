@@ -22,7 +22,8 @@ default branch (excluded_guard's F4 sources, unreadable ones included).
 While any lane of the repo carries a private-fix flag (`lane new --private-fix`, in the state
 dir beside the config; `lane done` clears it), every push from the repo asks, from every
 checkout, whatever it sends (Hayden's pick, 2026-12-05: following the lane's work by branch
-name, then by commit, kept missing places it lives, four review rounds running).
+name, then by commit, kept missing places it lives, four review rounds running), in a repo
+not opted in too (2026-12-06: a flag only opted-in repos honoured was a silent no-op).
 
 Config the real push reads (system, global and the repo's) can send that plain push elsewhere
 or add refs to it, so these ask: a remote.origin.push refmap, push.default upstream or tracking
@@ -239,9 +240,10 @@ def git(cwd, *args, ok=(0,), real_config=False):
 
 
 class Place:
-    """Where a push runs from, when the standing OK can apply there: the main checkout of an
-    opted-in repo ("lead"), or a registered lane of one ("lane"; shared when its record names
-    lane/<its id>, the only kind with a standing OK)."""
+    """Where a push runs from: the main checkout of an opted-in repo ("lead"), a registered
+    lane of one ("lane"; shared when its record names lane/<its id>, the only kind with a
+    standing OK), or any other checkout ("other", never shared), where only a private-fix
+    flag can make the push ask."""
 
     def __init__(self, kind, top, common, lane_id=None, branch=None, config="", shared=True):
         self.kind, self.top, self.common, self.shared = kind, top, common, shared
@@ -260,9 +262,10 @@ def opted_in(common):
 
 
 def place(cwd):
-    """The Place for cwd, or None (not a repo, or not opted in): "lead" for the main checkout,
-    "lane" inside a registered lane's folder, "other" for any other checkout of the repo.
-    GitFail when git can't say."""
+    """The Place for cwd, or None (not a repo): "lead" for the main checkout of an opted-in
+    repo, "lane" inside a registered lane's folder of one, "other" for any other checkout, and
+    for every checkout of a repo not opted in, where no standing OK applies but a private-fix
+    flag still asks (Hayden's pick, 2026-12-06). GitFail when git can't say."""
     try:
         out = git(cwd, "rev-parse", "--path-format=absolute", "--show-toplevel",
                   "--git-common-dir").decode("utf-8", "surrogateescape").splitlines()
@@ -275,20 +278,18 @@ def place(cwd):
         if not (e.code == 128 and re.search(r"^fatal: this operation must be run in a work "
                                             r"tree", e.stderr, re.MULTILINE)):
             raise
-        # a git dir or a bare repo: git pushes from there too, so an opted-in repo's flag
-        # must still be seen; no standing OK comes from it
+        # a git dir or a bare repo: git pushes from there too, so the repo's flag must still
+        # be seen; no standing OK comes from it
         common = os.path.realpath(git(cwd, "rev-parse", "--path-format=absolute",
                                       "--git-common-dir").decode("utf-8", "surrogateescape")
                                   .strip())
-        config = opted_in(common)
-        return Place("other", os.path.realpath(cwd), common, config=config, shared=False) \
-            if config else None
+        return Place("other", os.path.realpath(cwd), common, config=None, shared=False)
     if len(out) != 2:
         raise GitFail("rev-parse gave no top level and common dir")
     top, common = os.path.realpath(out[0]), os.path.realpath(out[1])
     config = opted_in(common)
-    if not config:
-        return None
+    if not config:  # no standing OK here, but a flag still asks (classify)
+        return Place("other", top, common, config=None, shared=False)
     if top == os.path.dirname(common):
         return Place("lead", top, common, config=config)
     # the lane whose folder holds top: top itself, or an ancestor when top is a checkout nested

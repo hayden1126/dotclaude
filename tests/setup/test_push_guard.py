@@ -440,6 +440,24 @@ class OutOfScope(Base):
             self.assertKind("none", "git push origin lane/feat")
             self.assertKind("none", "git push origin main", cwd=self.main)
 
+    def test_a_flag_asks_in_a_repo_not_opted_in(self):
+        # the flag means every push from the repo asks, opt-in or not (Hayden's pick,
+        # 2026-12-06, review round 20): a flag only an opted-in repo honours is a silent no-op
+        self.add_lane("fix", "fix")
+        self.flag_private_fix("fix")
+        for on in (False, None):
+            self.opt_in(on)
+            for cwd in (self.main, self.lanes["fix"], self.lanes["feat"]):
+                for c in ("git push origin fix", "git push origin lane/feat"):
+                    self.assertIn("private", self.assertKind("ask", c, cwd=cwd))
+            got = P.classify({"tool_name": "Bash", "cwd": self.main,
+                              "tool_input": {"command": 'bash -c "git push origin x"',
+                                             "dangerouslyDisableSandbox": True}})
+            self.assertEqual(got[0], "ask")
+            self.assertIn("private", got[1])
+        os.remove(P.private_fix_path(self.common, "fix"))
+        self.assertKind("none", "git push origin fix", cwd=self.lanes["fix"])
+
     def test_a_config_that_isnt_flat_true_is_off(self):
         with open(self.config_path(), "w") as f:
             f.write('push-ok = "true"\n')
