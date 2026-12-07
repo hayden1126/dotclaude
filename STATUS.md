@@ -1085,6 +1085,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07: two-machine's PR 3b messaging spike done** (record in its lane folder, private):
+    Mac to PC and PC to Mac work by name over Remote Control (both ends need it; both machines
+    start with it on, same version), idle receivers get a new turn. Open: `lane addr --repo
+    ~/dotclaude lead` on the Mac still prints a Mac session; names and refs differ by machine (a
+    tab title never reaches the other machine's listing; fixed names must be the session's own
+    name set at launch, addresses carry no ref); the listing doesn't name a row's machine.
+    `isolatePeerMachines: true` is in both machine files and per the docs asks before each
+    cross-machine send from a prompting-mode session; whether to drop it waits on Hayden.
   - **2026-12-07, from the Mac's report (Hayden's picks in the Mac window):** (1) two-machine
     reopened (main:16) to run PR 3b's Mac-to-PC messaging spike now, ahead of its merge turn;
     `crossSessionInbound: "accept"` is live on both machines, test that first. (2) Lane
