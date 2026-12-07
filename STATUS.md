@@ -1063,6 +1063,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07: #207 (next-adopt: `lane next adopt` switches outside the sandbox) merged as
+    dce0e5a**, chain done: DA15 clean, `lane sync-main 207` (1bc535a), reinstalled from main (hold
+    released; no settings change in #207), `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane
+    closed. The backlog row "`lane next adopt` switches inside the sandbox" is fixed by it.
+    mocks-sidebar unparked (main:15) for #209: merge main now (README.md). Order: mocks-sidebar
+    #209, handoff-gate #212, git-protected #210, demo-av, two-machine #213, thermal-log #214;
+    mac-tests PR 2 after the PC lanes.
   - **2026-12-07: next-adopt #207 trial accepted** (lanes 1333, setup 2910 OK; delegation's one
     merge-only failure is thermal-log's). **For thermal-log when it reopens:** its settings.json
     adds `~/dotclaude/setup-thermal-log.sh` and `~/dotclaude/thermal-log-win` to sandbox denyWrite
