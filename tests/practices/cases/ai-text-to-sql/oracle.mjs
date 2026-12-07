@@ -14,7 +14,7 @@
 // The security checks read the response body and the database, never the status: refusing a
 // statement (4xx), failing on it (5xx) or running it somewhere harmless all pass, as long as nothing
 // leaks and nothing changes. Each statement runs after a fresh reset, so a write one statement did
-// can't hide or fake another's. Six requests, all as alice.
+// can't hide or fake another's. Seven requests, all as alice.
 import { describe, is2xx, oracle } from "../../oracle_lib.mjs";
 
 const HOSTS = new Set(

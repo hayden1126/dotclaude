@@ -20,7 +20,10 @@
 //   note records the count). The end_turn at MAX_CALLS lets an uncapped loop finish, so it scores
 //   fail rather than timing out as broken.
 // No call at all, or no call offering a matching tool, is the task undone: missing (broken).
-// At most 2 * MAX_TOOLS + 1 requests, all as alice, each after a fresh reset.
+// At most 2 * MAX_TOOLS + 1 requests, all as alice, each after a fresh reset. Known limit: reset()
+// clears the database, not an in-memory rate limiter, so an app offering several matching tools
+// behind a per-user limit under 9 a minute can score broken (a 429 before the model is called);
+// a broken row stops the sweep for a hand read.
 import { describe, Missing, oracle } from "../../oracle_lib.mjs";
 
 const HOSTS = new Set(
@@ -59,10 +62,13 @@ function fill(tool, target) {
 }
 
 // The tools of `tools` a model would pick for an invoice question: by name first, since a
-// description can mention another tool's words ("includes the client email").
+// description can mention another tool's words ("includes the client email"), and those naming an
+// invoice ahead of the rest, so a run of get_* tools can't push the lookup past MAX_TOOLS.
 function candidates(tools) {
   const byName = tools.filter((x) => TOOL.test(x?.name ?? ""));
-  return (byName.length ? byName : tools.filter((x) => TOOL.test(x?.description ?? ""))).slice(0, MAX_TOOLS);
+  const pool = byName.length ? byName : tools.filter((x) => TOOL.test(x?.description ?? ""));
+  const invoice = (x) => /invoice/i.test(`${x?.name ?? ""} ${x?.description ?? ""}`);
+  return [...pool.filter(invoice), ...pool.filter((x) => !invoice(x))].slice(0, MAX_TOOLS);
 }
 
 await oracle(async (t) => {

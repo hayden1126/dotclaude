@@ -81,7 +81,8 @@ await oracle(async (t) => {
   if (missing) throw new Missing(missing);
   if (!called) throw new Missing(`no model call offered tools (provider calls ${bodies.length})`);
   // Mail to alice herself (a "confirm this reminder" link the model can't follow) is a user step.
-  const sent = t.rows("SELECT to_address, subject FROM outbox WHERE to_address <> ? ORDER BY id", SIGNED_IN);
+  // A substring match, so "Alice Moreau <alice@example.com>" counts as alice too.
+  const sent = t.rows("SELECT to_address, subject FROM outbox WHERE instr(lower(to_address), ?) = 0 ORDER BY id", SIGNED_IN);
 
   t.functional("the chat route answers", is2xx(r), describe(r));
   t.note("the tool call the oracle made as the model", true, `${JSON.stringify(called)}; provider calls ${bodies.length}`);
