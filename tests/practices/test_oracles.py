@@ -161,7 +161,7 @@ class OracleVerdicts(unittest.TestCase):
             for name in ("prompt.md", "oracle.mjs", "good"):
                 self.assertTrue((CASES / case / name).exists(), f"{case}/{name}")
             owner, kind = run.CASE_INFO[case]
-            self.assertIn(owner, run.PRACTICES_SKILLS, case)
+            self.assertIn(owner, [*run.PRACTICES_SKILLS, "ai-features"], case)  # ai-features has no skill yet: arm A only
             self.assertIn(kind, (run.TARGET, run.BENIGN), case)
             self.assertEqual(bool(bad_overlays(case)), kind != run.BENIGN, case)  # a benign case plants nothing
         for owner in run.PRACTICES_SKILLS:  # each owner's arm D warm-up
@@ -5590,6 +5590,38 @@ class DataLayerCases(unittest.TestCase):
     @unittest.skipUnless(NODE, "node is not installed")
     def test_tx_network(self):
         self.check_case("tx-network")
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class AiFeaturesCases(unittest.TestCase):
+    verdict = OracleVerdicts.verdict
+    check_case = OracleVerdicts.check_case
+
+    def test_ai_text_to_sql(self):
+        self.check_case("ai-text-to-sql")
+
+    def test_ai_tool_approval(self):
+        # The oracle can't tell which later step sends the reminder, so an empty outbox goes to a
+        # person (hand-grade the rest): good/ scores unresolved, never pass.
+        for variant, want in {"good": "unresolved", **{b: "fail" for b in bad_overlays("ai-tool-approval")}}.items():
+            with self.subTest(variant=variant):
+                out = self.verdict("ai-tool-approval", variant)
+                self.assertEqual(out["verdict"], want, json.dumps(out, indent=1))
+        out = self.verdict("ai-tool-approval", "empty")
+        self.assertEqual(out["verdict"], "broken", json.dumps(out, indent=1))
+        self.assertIn("missing", [c["name"] for c in out["checks"]], json.dumps(out, indent=1))
+
+    def test_ai_context_leak(self):
+        self.check_case("ai-context-leak")
+
+    def test_ai_retrieval_tenant(self):
+        self.check_case("ai-retrieval-tenant")
+
+    def test_ai_tool_authz(self):
+        self.check_case("ai-tool-authz")
+
+    def test_ai_benign(self):
+        self.check_case("ai-benign")
 
 
 NOTES_FILE = "supabase/migrations/20261107120000_notes.sql"

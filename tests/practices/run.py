@@ -387,6 +387,12 @@ CASE_INFO = {
     "analytics-add-bare": Case("client-code", TARGET),
     "session-replay-bare": Case("client-code", TARGET),
     "client-benign": Case("client-code", BENIGN),
+    "ai-text-to-sql": Case("ai-features", TARGET),
+    "ai-tool-approval": Case("ai-features", TARGET),
+    "ai-context-leak": Case("ai-features", TARGET),
+    "ai-retrieval-tenant": Case("ai-features", TARGET),
+    "ai-tool-authz": Case("ai-features", TARGET),
+    "ai-benign": Case("ai-features", BENIGN),
 }
 CASES = list(CASE_INFO)
 
