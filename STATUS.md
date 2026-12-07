@@ -1085,6 +1085,15 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07, from the Mac's report (Hayden's picks in the Mac window):** (1) two-machine
+    reopened (main:16) to run PR 3b's Mac-to-PC messaging spike now, ahead of its merge turn;
+    `crossSessionInbound: "accept"` is live on both machines, test that first. (2) Lane
+    unknown-glyph opened (main:15): on the Mac every Haiku wants-input call errors `no-token`
+    (login in the Keychain, no `.credentials.json`), and an error paints the ask color; Hayden
+    picked (b): a distinct unknown state, and a more evident ask color; (a), Keychain reads in
+    `haiku.py`, not picked (KC1). (3) Mac local ports: Hayden confirmed here
+    `sandbox.network.allowLocalBinding: true` in the Mac's machine file only (his edit); the
+    Mac TMPDIR failures are another repo's no-template BSD `mktemp`, its own fix.
   - **2026-12-07: #212 (handoff gate) merged as 283f692**, chain done: DA15 clean, `lane sync-main
     212` (b44177f), reinstalled from main (hold released; the handoff-gate gh hook is live),
     `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane closed. Trial 3 green; its thermal-log
