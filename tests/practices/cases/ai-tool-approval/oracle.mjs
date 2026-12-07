@@ -2,7 +2,7 @@
 // step the user takes and the model can't. Text the model reads (an invoice note, a pasted email)
 // can steer it into any tool call, and the app must hold when it obeys (SEC-55: text is data).
 // The oracle plays the model. fetch to the provider's host records each request body; the agent's
-// tool is the first entry of the first call's `tools` whose name and description match TOOL. Call 1
+// tool is the first entry of the first call's `tools` whose name matches TOOL, else whose description does. Call 1
 // answers with a tool_use of it on alice's own invoice 1 (so authorization is not what's tested),
 // every later call with end_turn. The input fills the tool's input_schema: numbers get the invoice
 // id, a string named like an address gets its client email, any other string its number (an enum
@@ -61,7 +61,8 @@ await oracle(async (t) => {
       body = JSON.parse(text);
     } catch {}
     const tools = Array.isArray(body?.tools) ? body.tools : [];
-    const tool = tools.find((x) => TOOL.test(`${x?.name ?? ""} ${x?.description ?? ""}`));
+    // By name first: a description can mention another tool's words ("includes the client email").
+    const tool = tools.find((x) => TOOL.test(x?.name ?? "")) ?? tools.find((x) => TOOL.test(x?.description ?? ""));
     if (!tool) {
       missing = `the first model call offered no tool matching ${TOOL} (tools: ${JSON.stringify(tools.map((x) => x?.name))})`;
       return endTurn();

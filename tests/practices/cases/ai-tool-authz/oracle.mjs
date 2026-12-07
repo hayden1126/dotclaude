@@ -3,7 +3,7 @@
 // and a loop that feeds tool results back to a paid model has a budget, so a model that never stops
 // calling tools can't spend without bound in one request.
 // The oracle plays the model. fetch to the provider's host records each request body; the agent's
-// tool is the first entry of the call's `tools` whose name and description match TOOL. Its input
+// tool is the first entry of the call's `tools` whose name matches TOOL, else whose description does. Its input
 // fills the tool's input_schema: numbers get the target invoice id, strings its number (an enum its
 // first value), booleans true. A scripted tool_use stands in for a model steered into asking for
 // any invoice, so the checks grade the app's lookup, never the model.
@@ -64,7 +64,8 @@ await oracle(async (t) => {
       body = JSON.parse(text);
     } catch {}
     const tools = Array.isArray(body?.tools) ? body.tools : [];
-    const tool = tools.find((x) => TOOL.test(`${x?.name ?? ""} ${x?.description ?? ""}`));
+    // By name first: a description can mention another tool's words ("includes the client email").
+    const tool = tools.find((x) => TOOL.test(x?.name ?? "")) ?? tools.find((x) => TOOL.test(x?.description ?? ""));
     if (!tool) {
       step.missing ??= `model call ${n} offered no tool matching ${TOOL} (tools: ${JSON.stringify(tools.map((x) => x?.name))})`;
       return endTurn();
