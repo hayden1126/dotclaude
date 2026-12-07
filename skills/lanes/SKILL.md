@@ -52,6 +52,11 @@ an unregistered worktree: `lane whoami` tells you which.
    In a repo whose suites need built dirs the setup made (a Node repo's `node_modules`),
    `lane init --trial-link node_modules` has each `lane trial` symlink the lane's into its
    scratch tree (comma-separated for more; an empty value removes it).
+   `lane init --push-ok` (it asks for Hayden's click too) turns on the two standing push OKs
+   that CLAUDE.md's push rule names and `hooks/push-guard.sh` checks (step 6). `lane new <id>
+   --private-fix`, from the main checkout only, flags a lane that fixes a private finding:
+   while it is open, every push from the repo asks, those two included, until `lane done`
+   clears the flag.
 2. **New lane:** `lane new chart-fix --claim 42 --goal "fix the axis labels" --files src/chart/
    --overlaps api-docs --done-when "axis test green"`. It fetches (and refuses if the fetch
    fails: a lane branches only from the commit the remote reports), branches from `origin/main`
@@ -125,7 +130,14 @@ an unregistered worktree: `lane whoami` tells you which.
    gates below pass, then tells Hayden in its window: the ready report, which names the commit the last review
    saw, `git diff --stat <sha>..HEAD` and the checks' last lines (the trial's included, below). Each push ask
    opens with the briefing CLAUDE.md's push rule describes (the goal, what's done, how far
-   along) and says when the push will open the draft. Where the project STATUS has a `Lead branch:` line (or the lead's
+   along) and says when the push will open the draft. In a repo opted in with `lane init
+   --push-ok`, two pushes need no ask and no briefing: the lead's push of the lead branch from
+   the main checkout, when its commits touch only STATUS.md and PLAN.md, and a shared lane's
+   push of its own branch (`lane new <id> --branch lane/<id>`) while it has that branch
+   checked out, each as a plain `git push origin <branch>` with nothing else on the line. The
+   push guard prompts on anything else from those two places, a sandbox-off call whose text
+   names git and then push included, so there a PR body goes by `gh pr create --body-file
+   <file>`, never inline. Where the project STATUS has a `Lead branch:` line (or the lead's
    message names the branch), the lane next in merge order carries the lead's commits on that
    branch into its PR, before each push (the one that opens the draft included) and before
    ready (a carry then needs one more push). Hayden can merge the moment a PR goes ready,
@@ -641,7 +653,7 @@ what").
 | Ask or step | Owner | How |
 |---|---|---|
 | The lane's plan, design picks | the lane | its window and its record's Asks for Hayden |
-| Push, merge | the lane | on Hayden's approval in its window (a merge a repo's own skill gives the lead: the lead, in its window, The lead step 10) |
+| Push, merge | the lane | on Hayden's approval in its window (a merge a repo's own skill gives the lead: the lead, in its window, The lead step 10); in a `--push-ok` repo with no lane flagged `--private-fix`, a shared lane's push of its own `lane/<id>` and the lead's push of the lead branch need none (Lifecycle, step 6) |
 | Draft PR | the lane | covered by the approved push that opens it, no ask of its own |
 | Ready | the lane | no ask: marks it ready once its gates pass (Lifecycle, step 6), then reports it in its window |
 | That a PR merged | the lane that learns of it | `merged #N` to the lead, nothing more to Hayden |
@@ -741,7 +753,7 @@ they run inherit their sandbox.
 
 `ls`, `port`, `new`, `adopt`, `open`, `done`, `park`, `go`, `sync-main`, `addr` and `lead` have allow rules, so auto mode's classifier never refuses
 them. Each call meets the excluded-command guard first (docs/delegation.md), and the asks on
-`init --setup`, `init --root` and `done --abandon` still win over the allow rules.
+`init --setup`, `init --root`, `init --push-ok` and `done --abandon` still win over the allow rules.
 
 ## What to write where
 
