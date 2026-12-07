@@ -55,7 +55,13 @@ UNIT=thermal-log-wsl.service
 # 0. Guards ------------------------------------------------------------------
 grep -qi microsoft /proc/version 2>/dev/null || die "Not WSL: the thermal log is for a WSL2 PC."
 [ -x "$PS" ] || die "no Windows PowerShell at $PS"
-if [ -z "$WINDOWS_ONLY" ]; then
+if [ -n "$WINDOWS_ONLY" ]; then
+  # Only from a plain clone, never a lane's worktree (whose .git is a file): a worktree is
+  # writable by the lane's sandboxed sessions, even mid-run (bash reads this script as it goes).
+  # docs/thermal-log.md: clone the pushed commit into a dir no sandboxed session can write.
+  [ -d "$HERE/.git" ] && [ ! -L "$HERE/.git" ] \
+    || die "--windows-only runs only from a fresh clone of a pushed commit, not from $HERE (docs/thermal-log.md)"
+else
   # The unit runs the link, so it must lead to this checkout, whose bin/ settings.json write-denies.
   [ "$(readlink -f "$LINK" 2>/dev/null)" = "$(readlink -f "$TL")" ] \
     || die "$LINK must link to $TL: run ./setup.sh from this checkout first"
@@ -68,13 +74,6 @@ fi
 # 1. Windows half --------------------------------------------------------------
 if [ "$MODE" = install ]; then
   [ -f "$ZIP" ] || die "no file at $ZIP"
-  if [ -n "$WINDOWS_ONLY" ]; then
-    # Run from a lane's worktree, which its sandboxed sessions can write (unlike ~/dotclaude):
-    # these hashes are what to match against the reviewed commit's (docs/thermal-log.md).
-    say "installing from $HERE; sha256 of what runs and what is staged:"
-    (cd "$HERE" && sha256sum setup-thermal-log.sh bin/thermal-log thermal-log-win/install.ps1 \
-      thermal-log-win/sampler.ps1 thermal-log-win/lhm-pins.txt) | sed 's/^/    /'
-  fi
   OUT="$("$TL" stage --lhm-zip "$ZIP")" || die "staging refused (above)"
   STAGE="$(sed -n 1p <<<"$OUT")"
   B64="$(sed -n 2p <<<"$OUT")"
@@ -96,7 +95,7 @@ fi
 
 say "verifying the Windows half"
 "$TL" verify-install --wait 60 \
-  || die "the Windows half failed the checks above; nothing installed in WSL. The sampler refuses to start on a data dir a user can change; to remove the task anyway, in an elevated Command Prompt: C:\\Windows\\System32\\schtasks.exe /end /tn \\dotclaude\\thermal-log, then the same with /delete /tn \\dotclaude\\thermal-log /f"
+  || die "the Windows half failed the checks above; nothing installed in WSL. The sampler refuses to start on a data dir a user can change; to remove the task anyway, in an elevated Command Prompt started as cmd /d: C:\\Windows\\System32\\schtasks.exe /end /tn \\dotclaude\\thermal-log, then the same with /delete /tn \\dotclaude\\thermal-log /f"
 if [ -n "$WINDOWS_ONLY" ]; then
   say "done: the Windows half logs every 15 s to /mnt/c/ProgramData/dotclaude-thermal-log; the WSL half waits for a full run of this script"
   exit 0

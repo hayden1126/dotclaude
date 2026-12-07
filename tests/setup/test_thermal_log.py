@@ -692,9 +692,22 @@ class SetupScript(unittest.TestCase):
         self.addCleanup(shutil.rmtree, home, True)
         p = self.run_setup("--lhm-zip", "/nonexistent.zip", home=home)
         self.assertIn("must link to", p.stderr)
+        # From this lane's worktree (.git is a file): refused before anything else.
         p = self.run_setup("--windows-only", "--lhm-zip", "/nonexistent.zip", home=home)
         self.assertEqual(p.returncode, 1)
         self.assertNotIn("must link to", p.stderr)
+        if os.path.isfile(os.path.join(REPO, ".git")):
+            self.assertIn("runs only from a fresh clone", p.stderr)
+        # From a plain clone (a .git dir): past the clone check to the zip check.
+        clone = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, clone, True)
+        os.makedirs(os.path.join(clone, ".git"))
+        os.makedirs(os.path.join(clone, "bin"))
+        shutil.copy(self.SCRIPT, clone)
+        p = subprocess.run(["bash", os.path.join(clone, "setup-thermal-log.sh"), "--windows-only",
+                            "--lhm-zip", "/nonexistent.zip"], capture_output=True, text=True,
+                           env={"PATH": "/usr/bin:/bin", "HOME": home}, timeout=30)
+        self.assertEqual(p.returncode, 1)
         self.assertIn("no file at /nonexistent.zip", p.stderr)
 
     @unittest.skipUnless(os.path.exists("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")

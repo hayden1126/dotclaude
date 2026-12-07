@@ -77,8 +77,13 @@ def sampler_rules(text):
         out.append("reads a local time; rows are UTC")
     top = top_level(c)
     check = re.search(r"\nAssert-AdminOnly \$Data\n", top)
-    write = re.search(r"Write-Row|Remove-OldDays|FileStream|\[IO\.(File|Directory)\]::"
-                      r"(Write|Append|Delete|Create|Move|Copy|Open)", top)
+    # Any write or delete the script could make: its own helpers, .NET file calls (with or
+    # without System.), the cmdlets that write, and redirection.
+    write = re.search(r"Write-Row|Remove-OldDays|FileStream|StreamWriter|"
+                      r"\[(System\.)?IO\.(File|Directory|FileInfo|DirectoryInfo)\]::"
+                      r"(Write|Append|Delete|Create|Move|Copy|Open|Replace)|"
+                      r"\b(Remove-Item|Set-Content|Add-Content|Out-File|New-Item|Move-Item|"
+                      r"Copy-Item|Rename-Item|Clear-Content)\b|\d?>>?\s*[^&\s]", top)
     if not check or not write or check.start() > write.start():
         out.append("writes or deletes before checking that only administrators can change its "
                    "data dir")
@@ -203,6 +208,12 @@ class CatchesRegressions(unittest.TestCase):
         early = text.replace("\nAssert-AdminOnly $Data\n",
                              "\nWrite-Row ([ordered]@{ kind = 'boot' })\nAssert-AdminOnly $Data\n", 1)
         self.assertTrue(sampler_rules(early))
+        for write in ("[System.IO.File]::AppendAllText((Join-Path $Data 'x'), 'y')",
+                      "Remove-Item (Join-Path $Data 'x')", "'y' | Out-File (Join-Path $Data 'x')",
+                      "'y' >> (Join-Path $Data 'x')"):
+            text2 = text.replace("\nAssert-AdminOnly $Data\n",
+                                 f"\n{write}\nAssert-AdminOnly $Data\n", 1)
+            self.assertTrue(sampler_rules(text2), write)
 
     def test_install(self):
         for old, new in (("if (-not $me.IsInRole", "if ($false -and $me.IsInRole"),

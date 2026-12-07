@@ -71,13 +71,21 @@ It asks for one UAC approval, then checks the result and starts the WSL half. Re
 way after a change to `thermal-log-win/` merges. `./setup-thermal-log.sh --verify` checks the
 Windows half without reinstalling it, then reinstalls and restarts the WSL unit.
 `./setup-thermal-log.sh --windows-only --lhm-zip PATH` installs or updates the Windows half
-alone, with no link check and no unit: for a lane installing from its worktree before its
-merge, when `~/.local/bin/thermal-log` can't lead there. The same checks run on what it installs,
-but one guarantee is weaker: a lane's worktree is writable by its sandboxed sessions, where
-`~/dotclaude`'s copies are write-denied, so what gets installed is whatever the worktree holds
-at the time. The mode prints the sha256 of every file it runs or stages; match them against the
-reviewed commit (`git show <sha>:<path> | sha256sum`, sandboxed, with a clean `git status`)
-before approving the UAC prompt.
+alone, with no link check and no unit: for installing a lane's branch before it merges, when
+`~/.local/bin/thermal-log` can't lead to it. It refuses to run from a git worktree. A lane's
+worktree is writable by its sandboxed sessions, even while setup runs (bash reads a script as it
+goes, and `stage` and `verify-install` read their files again after the UAC wait), so what ran
+could differ from what was reviewed, and nothing the script prints about itself can prove
+otherwise. Instead, push the reviewed commit and run setup from a fresh clone of it, made
+outside the sandbox in a dir no sandboxed session can write:
+
+```
+git clone --branch <branch> https://github.com/<owner>/dotclaude.git <new dir>
+git -C <new dir> rev-parse HEAD      # the reviewed commit
+<new dir>/setup-thermal-log.sh --windows-only --lhm-zip PATH
+```
+
+What runs is then GitHub's copy of that commit.
 
 ## Why the install is built this way
 
@@ -86,8 +94,8 @@ task runs only code in `C:\Program Files\dotclaude-thermal-log`, which only SYST
 Administrators can write, and nothing is downloaded at run time. Each step keeps that true:
 
 1. `thermal-log stage` reads `install.ps1`, `sampler.ps1` and `lhm-pins.txt` from the checkout
-   (in `~/dotclaude`, whose `bin/` and `thermal-log-win/` settings.json write-denies to sandboxed
-   commands; a lane's worktree under `--windows-only` has no such protection, see above),
+   (`~/dotclaude`, whose `bin/` and `thermal-log-win/` settings.json write-denies to sandboxed
+   commands, or under `--windows-only` a fresh clone no sandboxed session can write, see above),
    checks the zip's SHA-256 and each library DLL against `lhm-pins.txt`, and writes those bytes
    to a new dir under the Windows `%TEMP%`.
 2. The UAC prompt opens PowerShell elevated on one line that reads `install.ps1` into memory,
@@ -111,8 +119,9 @@ file sits under `~/.config`, which agents' Edit tool is denied and sandboxed she
 
 ## Removing it
 
-In an elevated Command Prompt (cmd.exe, not PowerShell: an elevated PowerShell runs your profile
-and autoloads modules from your Documents folder, so either could stand in for what you type):
+In an elevated Command Prompt started as `cmd /d` (not PowerShell, which runs your profile and
+autoloads modules from your Documents folder; `/d` skips cmd's per-user AutoRun command), so
+nothing you didn't type runs elevated:
 
 ```
 C:\Windows\System32\schtasks.exe /end /tn \dotclaude\thermal-log
