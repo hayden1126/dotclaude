@@ -1063,6 +1063,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-07: thermal-log installs its Windows half before merge** (Hayden's pick): a
+    reviewed `--windows-only` mode installs the sampler into the admin-only Program Files dir and
+    the SYSTEM task, without the dotclaude install hold (next-adopt is next and installs first);
+    the WSL half (load, memory, lock holders) waits for its merge turn, which must match what the
+    task already runs. next-adopt #207 trial running.
   - **2026-12-07: #205 (practices research gate) merged as eed2f8f**, chain done: DA15 clean,
     `lane sync-main 205` (602a360), reinstalled from main (hold released; the ExitPlanMode
     plan-check hook is live), `./setup-tmux.sh` rc 0, CLAUDE.md link checked. The before-copy of
