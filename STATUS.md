@@ -1093,6 +1093,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     name set at launch, addresses carry no ref); the listing doesn't name a row's machine.
     `isolatePeerMachines: true` is in both machine files and per the docs asks before each
     cross-machine send from a prompting-mode session; whether to drop it waits on Hayden.
+    **For two-machine when it reopens (mac-tests relayed after the park):** the Mac lead's two
+    "spike-5" sends (bare name, then name [ref] after re-listing) both delivered, which is why
+    the PC lead got it twice; refs to other PC sessions failed "not reachable" earlier the same
+    day. One PC session reached the Mac under three from-names (haypc-dynamic-petal,
+    haypc-valiant-curry, haypc-parsed-volcano) from one bridge id, while its Mac listing row kept
+    one name; the bridge id was the only stable address. Two sends with isolatePeerMachines true
+    returned at once with no ask in the sender's session.
   - **2026-12-07, from the Mac's report (Hayden's picks in the Mac window):** (1) two-machine
     reopened (main:16) to run PR 3b's Mac-to-PC messaging spike now, ahead of its merge turn;
     `crossSessionInbound: "accept"` is live on both machines, test that first. (2) Lane
