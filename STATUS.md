@@ -1049,6 +1049,22 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **Lead resume point (lead session c4bc6489, 2026-12-06 ~19:05 EST, passing at 480k):** live
+    lanes: practices (window main:14, its #205 merge turn just called) and two-machine (Keep
+    open, passing, then PR 2 via `lane next adopt`). Parked with drafts: next-adopt #207,
+    mocks-sidebar #209, handoff-gate #212, git-protected #210; demo-av, stop-check parked
+    (stop-check was due to reopen 2026-12-06: Hayden hasn't answered whether to). mac-tests PR 2
+    is on the Mac (reply to `bridge:session_01WdHsGfEYXBUHZLYSQEZX46`; Remote Control must be on
+    here). Open with Hayden: drop the PC's interim accept-program machine deny and rerun setup;
+    on the Mac confirm no keychain popup, pull and reinstall after #208, drop the `--attach`
+    deny. Slots: trial only, `--wait 3600` queued form; verify every trial log yourself; never
+    let a lane merge the lead branch (carry by `git show` of STATUS.md only).
+  - **2026-12-06: #204 (two-machine PR 1, sync-main fix) merged as b226f4e**, chain done: DA15
+    clean, `lane sync-main 204`, reinstalled from main (hold released), CLAUDE.md link checked.
+    two-machine is Keep open (told "run /pass"; PR 2 push guards next via `lane next adopt`).
+    practices unparked for #205's turn (main touched five of its files). Order now: practices
+    #205, next-adopt #207, mocks-sidebar #209, handoff-gate #212, git-protected #210, demo-av;
+    then two-machine PR 2 and mac-tests PR 2. Lead at 480k: passing (compact) after this.
   - **2026-12-06: #206 (bash-overwrite) merged as 329fc18**, chain done: DA15 pre-check clean,
     `lane sync-main 206`, reinstalled from main (the wide `Bash(claude *accept-program*)` deny is
     live, so the accept-program inventory failure is gone from every trial; Hayden's interim
