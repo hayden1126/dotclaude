@@ -42,4 +42,4 @@ The engine denies it at the edit, once per file, tells you at the commit, and de
 
 ## When the hook stops an edit
 
-`[practices:L2:ai-features:SEC-53:<path>]` stopped an edit to a file that defines a model tool and calls a send, payment or delete with no pending or confirm step in it. Build the step and say so. When the confirm flow is in another file, or the call acts on nothing a user would miss, resend, or add `practices-allow: SEC-53 <reason>` to the file.
+`[practices:L2:ai-features:SEC-53:<path>]` stopped an edit to a file that defines a model tool and also sends, pays or deletes. Move the action into the handler of the user's confirm request, so the tool only stores a pending action, and say so. When this file is the user's confirm handler and no tool here can reach the action, it is a test, or the match is no model tool or no send, add `practices-allow: SEC-53 <reason>` to the file and resend.

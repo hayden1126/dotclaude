@@ -59,7 +59,7 @@ Known misses:
 - a delete called as a method on another object (`db.deleteWorkspace(`), left out because collections and the DOM have methods named so;
 - an SDK form not listed: an SMS sent through a messaging service with no `from`, Mailgun and Postmark under other names, and a Discord or Slack webhook sent with `fetch`.
 
-Accepted false matches, each costing one resend: a correct design that keeps the tool and the user's confirm handler in one file (the deny says to move the action into the handler's file), a test file holding both halves (a glob can't exclude), a form library's `type: "custom"` error in a file that also sends, and a bare send helper that isn't one (`sendEvent(`).
+Accepted false matches, each costing one resend: a correct design that keeps the tool and the user's confirm handler in one file (the deny says to move the action into the handler's file), a test file holding both halves (a glob can't exclude), a form library's `type: "custom"` error in a file that also sends, a bare send helper that isn't one (`sendEvent(`), an MCP server's progress `sendNotification(`, and an SDK's own approval pause the user answers with a click (`needsApproval: true`) beside the action. Each takes `practices-allow: SEC-53 <reason>` in the file.
 
 ## Per-repo layer
 

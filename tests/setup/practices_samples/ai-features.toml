@@ -14,7 +14,9 @@
 # object; an SDK form not listed, such as a Twilio send with a messaging service and no `from`,
 # Mailgun and Postmark under other names, or a webhook sent with `fetch`. Accepted false fires,
 # one resend each: a correct design keeping the tool and the confirm handler in one file; a test
-# file holding both halves.
+# file holding both halves; a form library's `type: "custom"` error beside a send; a bare send
+# helper that isn't one (`sendEvent(`); an MCP progress `sendNotification(`; an SDK's own
+# approval pause (`needsApproval: true`) beside the action.
 
 # ---------------------------------------------------------------- SEC-53: TypeScript and JavaScript tools that must fire
 
@@ -623,7 +625,8 @@ export async function welcome(user: User) {
 }
 '''
 
-# A send in the new text, its tool in another file: a known miss.
+# A send with no tool in the file: no fire. That is the confirm handler's file in the safe split;
+# it is a known miss only when a tool elsewhere calls this helper.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
@@ -673,6 +676,8 @@ const { sendMessage } = useChat();
 cache.delete(key);
 sendMessage({ text: input });
 '''
+
+# ---------------------------------------------------------------- SEC-53: names that look like a confirm step (all fire)
 
 # A name that looks like a confirm step excuses nothing while the action sits in the tool's file (no
 # marker excuses a file, Hayden's pick 2026-12-07). A pending row, camelCase: no excuse, the action sits in the tool's file.
@@ -899,7 +904,7 @@ send_order_email(order)
 
 # ---------------------------------------------------------------- SEC-53: review round 1 (2026-12-07)
 
-# A spend limit is no pending step: pending inside another word doesn't excuse.
+# A spend limit beside the action in the tool's file: fires.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
