@@ -764,8 +764,9 @@ class Shim(unittest.TestCase):
                     self.assertEqual(self.run_shim(command), "", command)
 
     def test_a_path_without_cat_still_judges_the_event(self):
-        # The shim reads the event with a builtin: a PATH holding no cat (a Mac's /usr/bin;
-        # here one dir holding only bash, python3 and readlink) still gets it read.
+        # The shim reads the event with bash's own `$(</dev/stdin)`, or /bin/cat by its absolute
+        # path: a PATH holding no cat (a Mac's /usr/bin; here one dir holding only bash, python3
+        # and readlink) still gets it read.
         tools = os.path.join(self.tmp, "tools")
         os.makedirs(tools)
         os.symlink(shutil.which("bash"), os.path.join(tools, "bash"))

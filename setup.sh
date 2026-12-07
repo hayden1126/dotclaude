@@ -889,7 +889,7 @@ cat <<'EOF'
      The git guard (hooks/git-protected-guard.sh) needs python3 >= 3.11
      (tomllib), git and timeout (gtimeout on macOS), and FAILS CLOSED for
      sandboxed git switch, checkout, reset, merge, rebase, cherry-pick,
-     revert, am, stash and restore, and refuses a sandboxed git pull.
+     revert, am, stash, restore and bisect, and refuses a sandboxed git pull.
      The lane hooks (hooks/lane-identity.sh, hooks/lane-guard.sh) need
      python3 >= 3.11 (tomllib) and fail open; see docs/lanes.md.
 
