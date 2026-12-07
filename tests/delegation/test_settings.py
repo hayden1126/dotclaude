@@ -307,12 +307,13 @@ class Baseline(unittest.TestCase):
         self.assertLessEqual(h["timeout"], 10)  # every stop waits for it
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "stop-check.sh"), os.X_OK))
 
-    def test_the_overwrite_guard_is_wired_on_write_and_fails_open(self):
+    def test_the_overwrite_guard_is_wired_on_write_and_bash_and_fails_open(self):
         # The Write tool's own read-before-write check last fired in 2.1.285. The guard runs
-        # on every Write, the main thread's included, and denies by JSON, never by exit code.
-        (cmd,) = commands("PreToolUse", "Write")
+        # on every Write and Bash call, the main thread's included, and denies by JSON, never
+        # by exit code.
+        (cmd,) = commands("PreToolUse", "Write|Bash")
         self.assertEqual(cmd, 'bash "$HOME/.claude/hooks/overwrite-guard.sh"')
-        (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "Write"]
+        (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "Write|Bash"]
         self.assertLessEqual(entry["hooks"][0]["timeout"], 5)
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "overwrite-guard.sh"), os.X_OK))
 

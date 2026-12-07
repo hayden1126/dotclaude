@@ -56,12 +56,15 @@ class SyncMain(LanesRepo):
     def merged(self, sha, base="main"):
         self.gh_says({"state": "MERGED", "mergeCommit": {"oid": sha}, "baseRefName": base})
 
-    def land(self, files, n=7):
+    def land(self, files, n=7, remove=()):
         """PR n: a commit with files made in the shared repo (a worktree on branch pr<n>, as a
-        lane's commits are), merged --no-ff on origin's main. gh names its merge commit."""
+        lane's commits are), merged --no-ff on origin's main, after `git rm -r` of each path of
+        remove. gh names its merge commit."""
         self.git("fetch", "-q", "origin")
         wt = os.path.join(self.tmp, f"wt{n}")
         self.git("worktree", "add", "-q", "-b", f"pr{n}", wt, "origin/main")
+        for rel in remove:
+            self.git("rm", "-q", "-r", rel, cwd=wt)
         for name, text in files.items():
             os.makedirs(os.path.dirname(os.path.join(wt, name)), exist_ok=True)
             self.write(os.path.join(wt, name), text)
@@ -408,28 +411,597 @@ class SyncMain(LanesRepo):
         self.assertIn("README.md", p.stderr)
         self.assertEqual(self.state(), before)
 
-    def test_an_untracked_extra_in_a_tracked_dir_refuses(self):
+    # --- untracked files: strict only where the repo installs from its checkout ------------
+
+    def tracked_hooks(self, extra=()):
+        """hooks/k (and each path of extra) tracked on the lead's branch and on origin's main,
+        so hooks/ (and their dirs) are dirs holding tracked files; then PR 7 lands."""
         self.commit("tools.txt", "x\n")
-        os.makedirs(os.path.join(self.main, "hooks"))
-        self.write(os.path.join(self.main, "hooks", "k"), "tracked\n")
-        self.git("add", "hooks/k")
+        for rel in ("hooks/k", *extra):
+            os.makedirs(os.path.dirname(os.path.join(self.main, rel)), exist_ok=True)
+            self.write(os.path.join(self.main, rel), "tracked\n")
+            self.git("add", rel)
         self.git("commit", "-qm", "k")
         self.git("push", "-q", "origin", "lead:refs/heads/k")
         self.git("fetch", "-q", "origin", cwd=self.gh_clone)
         self.git("reset", "-q", "--hard", "origin/k", cwd=self.gh_clone)
         self.git("push", "-q", "origin", "HEAD:main", cwd=self.gh_clone)
         self.git("merge", "-q", "--ff-only", "origin/k")
-        proven = self.land({"hooks/x.sh": REAL})
+        return self.land({"hooks/x.sh": REAL})
+
+    def installs(self, root=None):
+        """An installed link into root (the main checkout by default), as setup.sh makes one:
+        the repo now installs from its checkout."""
+        d = os.path.join(self.home, ".claude", "hooks")
+        os.makedirs(d, exist_ok=True)
+        os.symlink(os.path.join(root or self.main, "hooks", "k"), os.path.join(d, "k"))
+
+    def global_ignore(self, *patterns):
+        """~/.config/git/ignore, git's default global excludes file, which the checkout's git
+        reads with no global config."""
+        self.write(os.path.join(self.home, ".config", "git", "ignore"),
+                   "".join(f"{x}\n" for x in patterns))
+
+    def empties(self):
+        """Dirs git status never shows: an empty dir, nested empty dirs, Claude Code's
+        .claude/.cc-writes and an empty .claude/worktrees (in a dir holding tracked files)."""
+        for rel in ("hooks/empty", "hooks/a/b/c", ".claude/.cc-writes", ".claude/worktrees"):
+            os.makedirs(os.path.join(self.main, rel))
+
+    def test_an_untracked_extra_in_a_tracked_dir_refuses_where_the_repo_installs(self):
+        proven = self.tracked_hooks()
+        self.installs()
         self.write(os.path.join(self.main, "hooks", "planted.sh"), EVIL)
         os.makedirs(os.path.join(self.main, "hooks", "__pycache__"))
+        before = self.state()
         p = self.sync("7")
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("hooks/planted.sh", p.stderr)
+        self.assertIn("Untracked files refuse here: installed from: ~/.claude/hooks/k", p.stderr)
         self.assertNotIn("__pycache__", p.stderr)
+        self.assertEqual(self.state(), before)
         os.unlink(os.path.join(self.main, "hooks", "planted.sh"))
         self.merged(proven)
         p = self.sync("7")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_an_ignored_file_still_refuses_where_the_repo_installs(self):
+        # Pick C: exactly as strict there. An ignored file in a linked dir is still installed.
+        self.tracked_hooks((".claude/settings.json",))
+        self.installs()
+        self.global_ignore("settings.local.json", "*.log")
+        self.write(os.path.join(self.main, ".claude", "settings.local.json"), "{}")
+        self.write(os.path.join(self.main, "hooks", "run.log"), "x\n")
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(".claude/settings.local.json", p.stderr)
+        self.assertIn("hooks/run.log", p.stderr)
+
+    def empty_dirs_pass(self, strict):
+        # Hayden's pick A (2026-12-02): a dir holding nothing at any depth passes, dotclaude too.
+        self.tracked_hooks((".claude/settings.json",))
+        if strict:
+            self.installs()
+        self.empties()
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for name in ("empty", "hooks/a", ".cc-writes", "worktrees"):
+            self.assertNotIn(name, p.stdout + p.stderr)
+        self.assertTrue(os.path.isdir(os.path.join(self.main, "hooks", "a", "b", "c")))
+        self.assertEqual(self.read(os.path.join(self.main, "hooks", "x.sh")), REAL)
+
+    def test_empty_dirs_pass_where_the_repo_installs(self):
+        self.empty_dirs_pass(strict=True)
+
+    def test_empty_dirs_pass_where_nothing_installs(self):
+        self.empty_dirs_pass(strict=False)
+
+    def test_a_dir_holding_a_link_a_fifo_or_a_deep_file_is_not_empty(self):
+        self.tracked_hooks()
+        self.installs()
+        for sub, make in (("l", lambda d: os.symlink("/nonexistent", os.path.join(d, "l"))),
+                          ("f", lambda d: os.mkfifo(os.path.join(d, "f"))),
+                          ("w", lambda d: self.write(os.path.join(d, "w"), "x\n"))):
+            d = os.path.join(self.main, "hooks", f"sub-{sub}", "deeper")
+            os.makedirs(d)
+            make(d)
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        for sub in ("l", "f", "w"):
+            self.assertIn(f"hooks/sub-{sub} (untracked)", p.stderr)
+
+    def test_a_link_to_an_empty_dir_is_not_followed(self):
+        self.tracked_hooks()
+        self.installs()
+        os.makedirs(os.path.join(self.tmp, "elsewhere"))
+        os.symlink(os.path.join(self.tmp, "elsewhere"), os.path.join(self.main, "hooks", "l"))
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("hooks/l (untracked)", p.stderr)
+
+    def test_untracked_files_only_warn_where_nothing_installs_and_ignored_ones_pass_quietly(self):
+        # Pick C with Hayden's pick B (2026-12-02): no refusal, one warning on what git status
+        # would show.
+        self.tracked_hooks((".claude/settings.json",))
+        self.global_ignore("settings.local.json")
+        self.write(os.path.join(self.main, ".claude", "settings.local.json"), "{}")
+        self.write(os.path.join(self.main, "hooks", "stray.sh"), "x\n")
+        self.empties()
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("hooks/stray.sh", p.stderr)
+        self.assertIn("nothing installed points into it", p.stderr)
+        self.assertNotIn("settings.local.json", p.stdout + p.stderr)
+        self.assertEqual(p.stderr.count("hooks/stray.sh"), 1, p.stderr)  # not again after
+        self.assertEqual(self.read(os.path.join(self.main, "hooks", "stray.sh")), "x\n")
+        self.assertEqual(self.read(os.path.join(self.main, "hooks", "x.sh")), REAL)
+        self.assertIn("its files verified", p.stdout)
+
+    def test_an_untracked_file_where_the_merge_adds_one_is_never_overwritten(self):
+        # Where nothing installs, untracked files don't refuse, but git's read-tree still won't
+        # write over one: the checkout keeps it and its branch stays put.
+        self.tracked_hooks()
+        branch = self.git("rev-parse", "lead").strip()
+        proven = self.land({"hooks/y.sh": REAL}, n=8)
+        self.merged(proven)
+        self.write(os.path.join(self.main, "hooks", "y.sh"), "mine\n")
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("hooks/y.sh", p.stderr)
+        self.assertIn("Nothing was written: move them aside", p.stderr)
+        self.assertEqual(self.read(os.path.join(self.main, "hooks", "y.sh")), "mine\n")
+        self.assertEqual(self.git("rev-parse", "lead").strip(), branch)
+        os.unlink(os.path.join(self.main, "hooks", "y.sh"))
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.read(os.path.join(self.main, "hooks", "y.sh")), REAL)
+
+    def ignored_in_the_way(self, strict):
+        # git 2.35+ read-tree writes over an ignored file: sync-main asks first, in every repo,
+        # at the root too, and for a file where the merge needs a dir. (In a strict repo the
+        # untracked check already refuses hooks/y, so only root paths reach this check there.)
+        self.tracked_hooks()
+        if strict:
+            self.installs()
+        mine = ["top.txt", "newdir"] + ([] if strict else ["hooks/y/y.sh"])
+        proven = self.land({"hooks/y/y.sh": REAL, "top.txt": REAL, "newdir/z.sh": REAL}, n=8)
+        self.merged(proven)
+        self.global_ignore("y.sh", "top.txt", "newdir")
+        for rel in mine:
+            os.makedirs(os.path.dirname(os.path.join(self.main, rel)), exist_ok=True)
+            self.write(os.path.join(self.main, rel), "mine\n")
+        before = self.git("rev-parse", "lead").strip()
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        for rel in mine:
+            self.assertIn(rel, p.stderr)
+            self.assertEqual(self.read(os.path.join(self.main, rel)), "mine\n")
+        self.assertIn("Nothing was written", p.stderr)
+        self.assertEqual(self.git("rev-parse", "lead").strip(), before)
+        for rel in mine:
+            os.unlink(os.path.join(self.main, rel))
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.read(os.path.join(self.main, "top.txt")), REAL)
+
+    def test_an_ignored_file_where_the_merge_adds_one_is_never_overwritten(self):
+        self.ignored_in_the_way(strict=False)
+
+    def test_an_ignored_root_file_where_the_merge_adds_one_refuses_where_the_repo_installs(self):
+        self.ignored_in_the_way(strict=True)
+
+    def test_an_empty_dir_where_setup_would_link_it_refuses_where_the_repo_installs(self):
+        # setup.sh's globs take a dir (hooks/*.sh with -e, skills/*/ with -d) and move aside
+        # what sits at the link's place: an empty dir there is not harmless.
+        self.tracked_hooks(("skills/s/SKILL.md",))
+        self.installs()
+        for rel in ("hooks/foo.sh", "skills/ghost", "hooks/plain-empty"):
+            os.makedirs(os.path.join(self.main, rel))
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("hooks/foo.sh (untracked)", p.stderr)
+        self.assertIn("skills/ghost (untracked)", p.stderr)
+        self.assertNotIn("plain-empty", p.stderr)
+
+    def test_a_tracked_file_the_merge_turns_into_a_dir_is_not_in_the_way(self):
+        self.tracked_hooks()
+        proven = self.land({"tools.txt/a": REAL}, n=8, remove=("tools.txt",))
+        self.merged(proven)
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.read(os.path.join(self.main, "tools.txt", "a")), REAL)
+
+    def test_files_below_a_dir_the_merge_turns_into_a_file_are_never_deleted(self):
+        # read-tree deletes an ignored file there (git 2.35+) and refuses an unignored one only
+        # after printing plumbing text: sync-main refuses both first, where nothing installs.
+        self.tracked_hooks(("d/x",))
+        proven = self.land({"d": REAL}, n=8, remove=("d",))
+        self.merged(proven)
+        self.global_ignore("*.log")
+        self.write(os.path.join(self.main, "d", "local.log"), "mine\n")
+        self.write(os.path.join(self.main, "d", "deep", "new.txt"), "mine\n")
+        os.makedirs(os.path.join(self.main, "d", "only-dirs", "e"))
+        before = self.git("rev-parse", "lead").strip()
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("d/local.log", p.stderr)
+        self.assertIn("d/deep/new.txt", p.stderr)
+        self.assertNotIn("only-dirs", p.stderr)
+        self.assertIn("Nothing was written", p.stderr)
+        self.assertEqual(self.read(os.path.join(self.main, "d", "local.log")), "mine\n")
+        self.assertEqual(self.git("rev-parse", "lead").strip(), before)
+
+    def test_a_pycache_where_setup_would_link_a_dir_refuses_where_the_repo_installs(self):
+        # skills/*/ links any dir, __pycache__ too; hooks/__pycache__, bin/__pycache__ and a
+        # skill's scripts/__pycache__ sit where setup.sh links files only.
+        self.tracked_hooks(("skills/s/SKILL.md", "skills/s/scripts/t", "bin/tool"))
+        self.installs()
+        for rel in ("hooks/__pycache__/m.pyc", "bin/__pycache__/m.pyc",
+                    "skills/s/scripts/__pycache__/m.pyc"):
+            self.write(os.path.join(self.main, rel), "x")
+        self.write(os.path.join(self.main, "skills", "__pycache__", "SKILL.md"), "planted\n")
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("skills/__pycache__ (untracked)", p.stderr)
+        self.assertEqual(p.stderr.count("__pycache__"), 1, p.stderr)
+        shutil.rmtree(os.path.join(self.main, "skills", "__pycache__"))
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_an_untracked_file_in_a_dir_the_merge_first_tracks_refuses_before_writing(self):
+        # .claude/ held nothing tracked, so its untracked files went unread: once the merge adds
+        # one there, they refuse before the checkout moves, not after.
+        self.tracked_hooks()
+        self.installs()
+        proven = self.land({".claude/settings.json": "{}\n"}, n=8)
+        self.merged(proven)
+        self.write(os.path.join(self.main, ".claude", "settings.local.json"), "{}")
+        before = self.state()
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(".claude/settings.local.json (untracked)", p.stderr)
+        self.assertIn("Nothing was written", p.stderr)
+        self.assertNotIn("meanwhile", p.stderr)
+        self.assertEqual(self.state()[1:], before[1:])
+
+    def test_a_refusal_where_nothing_installs_still_warns_and_never_says_untracked_refuse(self):
+        self.tracked_hooks()
+        self.write(os.path.join(self.main, ".gitattributes"), "* text\n")
+        self.write(os.path.join(self.main, "hooks", "stray.sh"), "x\n")
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(".gitattributes (untracked, at the root", p.stderr)
+        self.assertNotIn("refuse here", p.stderr)
+        self.assertIn("left as they are", p.stderr)
+        self.assertIn("hooks/stray.sh", p.stderr)
+
+    def test_the_warning_skips_a_dir_holding_only_ignored_files(self):
+        # git status hides a dir whose every file is ignored.
+        self.tracked_hooks()
+        self.global_ignore("*.log")
+        self.write(os.path.join(self.main, "hooks", "cache", "deep", "x.log"), "x\n")
+        self.write(os.path.join(self.main, "hooks", "mixed", "a.log"), "x\n")
+        self.write(os.path.join(self.main, "hooks", "mixed", "b.txt"), "x\n")
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("hooks/mixed", p.stderr)
+        self.assertNotIn("hooks/cache", p.stderr)
+
+    def test_an_empty_dir_where_the_merge_adds_a_file_is_not_in_the_way(self):
+        # read-tree removes an empty dir there; only what sits below a dir is a loss.
+        self.tracked_hooks()
+        proven = self.land({"hooks/y.sh": REAL}, n=8)
+        self.merged(proven)
+        os.makedirs(os.path.join(self.main, "hooks", "y.sh", "e"))
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.read(os.path.join(self.main, "hooks", "y.sh")), REAL)
+
+    def test_a_file_put_in_the_way_after_the_first_look_is_caught_before_read_tree(self):
+        self.tracked_hooks()
+        proven = self.land({"hooks/y.sh": REAL}, n=8)
+        self.merged(proven)
+        self.global_ignore("y.sh")
+        target = os.path.join(self.main, "hooks", "y.sh")
+
+        def late(m):
+            real = m.publish
+
+            def publish(*a, **k):
+                real(*a, **k)
+                self.write(target, "mine\n")  # after the first in_the_way, before read-tree
+            return [mock.patch.object(m, "publish", publish)]
+        rc, out, err = self.sync_in("8", patches=late)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("hooks/y.sh", err)
+        self.assertEqual(self.read(target), "mine\n")
+
+    def test_read_tree_refusing_names_the_path(self):
+        self.tracked_hooks()
+        proven = self.land({"hooks/y.sh": REAL, "hooks/z.sh": REAL}, n=8)
+        self.merged(proven)
+        for n in ("y", "z"):
+            self.write(os.path.join(self.main, "hooks", f"{n}.sh"), "mine\n")
+        rc, out, err = self.sync_in("8", patches=lambda m: [
+            mock.patch.object(m, "in_the_way", lambda *a: [])])
+        self.assertEqual(rc, 1, out + err)
+        # git 2.43's read-tree names the first path in its error line and stops there; a git
+        # that lists them on tab-indented lines gets each named below it.
+        refusal = err.split("checking out ", 1)[1]  # the warning above lists them too
+        self.assertIn("'hooks/y.sh' would be overwritten", refusal)
+        self.assertIn("Nothing in the checkout was written", refusal)
+        self.assertEqual(self.read(os.path.join(self.main, "hooks", "y.sh")), "mine\n")
+
+    def test_the_warning_never_walks_or_names_an_ignored_dir_too_big_to_walk(self):
+        self.tracked_hooks()
+        self.global_ignore("cache/")
+        for i in range(5):
+            self.write(os.path.join(self.main, "hooks", "cache", f"f{i}"), "x\n")
+        rc, out, err = self.sync_in("7", patches=lambda m: [
+            mock.patch.object(m, "EMPTY_WALK_CAP", 4)])
+        self.assertEqual(rc, 0, out + err)
+        self.assertNotIn("hooks/cache", err)
+
+    def test_a_removed_skill_left_with_a_pycache_refuses_before_writing(self):
+        # read-tree removes a skill's tracked files but keeps a dir holding scripts/__pycache__,
+        # which setup.sh still links as a skill: said before the checkout moves, not as a
+        # tamper alarm after it.
+        self.tracked_hooks(("skills/s/scripts/t.py", "skills/u/SKILL.md"))
+        self.installs()
+        self.write(os.path.join(self.main, "skills", "s", "scripts", "__pycache__", "t.pyc"), "x")
+        proven = self.land({"hooks/z.sh": REAL}, n=8, remove=("skills/s",))
+        self.merged(proven)
+        before = self.git("rev-parse", "lead").strip()
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("skills/s/scripts/__pycache__/t.pyc", p.stderr)
+        self.assertIn("setup.sh would still link them", p.stderr)
+        self.assertNotIn("meanwhile", p.stderr)
+        self.assertEqual(self.git("rev-parse", "lead").strip(), before)
+        shutil.rmtree(os.path.join(self.main, "skills", "s", "scripts", "__pycache__"))
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(self.main, "skills", "s")))
+
+    def test_a_removed_skill_left_with_an_empty_pycache_dir_refuses_before_writing(self):
+        # git's rmdir of skills/s fails on the empty dir left in it: the dir stays to be linked.
+        self.tracked_hooks(("skills/s/scripts/t.py", "skills/u/SKILL.md"))
+        self.installs()
+        os.makedirs(os.path.join(self.main, "skills", "s", "scripts", "__pycache__"))
+        proven = self.land({"hooks/z.sh": REAL}, n=8, remove=("skills/s",))
+        self.merged(proven)
+        before = self.git("rev-parse", "lead").strip()
+        p = self.sync("8")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("skills/s/scripts/__pycache__", p.stderr)
+        self.assertNotIn("meanwhile", p.stderr)
+        self.assertEqual(self.git("rev-parse", "lead").strip(), before)
+
+    def test_a_case_only_skill_rename_refuses_where_the_two_spellings_are_two_dirs(self):
+        # A case-sensitive disk (Linux; same_dir pinned so the Mac runs it too): the leftover
+        # keeps skills/Foo, which setup.sh would still link.
+        self.tracked_hooks(("skills/Foo/scripts/t.py", "skills/u/SKILL.md"))
+        self.installs()
+        self.write(os.path.join(self.main, "skills", "Foo", "scripts", "__pycache__", "t.pyc"),
+                   "x")
+        proven = self.land({"skills/foo/scripts/t.py": REAL}, n=8, remove=("skills/Foo",))
+        self.merged(proven)
+        before = self.git("rev-parse", "lead").strip()
+        rc, out, err = self.sync_in("8", patches=lambda m: [
+            mock.patch.object(m, "same_dir", lambda top, a, b: False)])
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("skills/Foo/scripts/__pycache__/t.pyc", err)
+        self.assertIn("would still link", err)
+        self.assertEqual(self.git("rev-parse", "lead").strip(), before)
+
+    def test_left_behind_keeps_a_dir_renamed_by_case_on_one_disk_dir(self):
+        mod = load_lane_script()
+        top = os.path.join(self.tmp, "ci")
+        self.write(os.path.join(top, "skills", "Foo", "scripts", "__pycache__", "t.pyc"), "x")
+        # tools/ isn't linked: its leftover __pycache__ keeps nothing setup.sh would link.
+        self.write(os.path.join(top, "tools", "__pycache__", "u.pyc"), "x")
+        have = {"skills/Foo/scripts/t.py": ("100644", "0" * 40),
+                "tools/u.py": ("100644", "0" * 40)}
+        after = {"skills", "skills/foo", "skills/foo/scripts"}
+        linked = lambda rel: rel.startswith("skills/") and rel.count("/") == 1  # skills/*
+        with mock.patch.object(mod, "same_dir", lambda t, a, b: a.casefold() == b.casefold()):
+            self.assertEqual(mod.left_behind(top, have, after, linked), [])
+        with mock.patch.object(mod, "same_dir", lambda t, a, b: False):
+            self.assertEqual(mod.left_behind(top, have, after, linked),
+                             ["skills/Foo/scripts/__pycache__",
+                              "skills/Foo/scripts/__pycache__/t.pyc"])
+
+    def test_a_big_tracked_dir_the_merge_turns_into_a_file_passes_the_walk_cap(self):
+        self.tracked_hooks(("d/x", "d/y", "d/z/w"))
+        proven = self.land({"d": REAL}, n=8, remove=("d",))
+        self.merged(proven)
+        rc, out, err = self.sync_in("8", patches=lambda m: [
+            mock.patch.object(m, "EMPTY_WALK_CAP", 1)])
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.read(os.path.join(self.main, "d")), REAL)
+
+    def read_tree_says(self, stderr):
+        self.tracked_hooks()
+
+        def failing(m):
+            real = m.sgit
+
+            def sgit(args, *a, **k):
+                if args[:1] == ["read-tree"] and "-u" in args:
+                    return subprocess.CompletedProcess(args, 128, "", stderr)
+                return real(args, *a, **k)
+            return [mock.patch.object(m, "sgit", sgit)]
+        rc, out, err = self.sync_in("7", patches=failing)
+        self.assertEqual(rc, 1, out + err)
+        return err
+
+    def test_a_not_uptodate_refusal_reads_as_nothing_written(self):
+        err = self.read_tree_says("error: Entry 'hooks/k' not uptodate. Cannot merge.\n")
+        self.assertIn("Nothing in the checkout was written", err)
+
+    def test_a_write_failure_on_a_path_saying_would_be_reads_as_maybe_written(self):
+        err = self.read_tree_says("error: unable to write file 'hooks/a would be b'\n"
+                                  "fatal: No space left on device\n")
+        self.assertIn("Some of the merge's files may be written", err)
+
+    def test_a_link_into_a_worktree_no_lane_record_names_makes_it_strict(self):
+        # lanes() skips a lane.json it can't read (mode 000) without a word: git's own list of
+        # worktrees still names the checkout the install points into.
+        self.tracked_hooks()
+        wt = os.path.join(self.tmp, "unlisted")
+        self.git("worktree", "add", "-q", "--detach", wt, "lead")
+        self.installs(wt)
+        self.write(os.path.join(self.main, "hooks", "planted.sh"), EVIL)
+        rc, out, err = self.sync_in("7", patches=lambda m: [mock.patch.object(
+            m.Repo, "lanes", lambda self, shared=False: [])])
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("hooks/planted.sh", err)
+        self.assertIn(f"installed from: ~/.claude/hooks/k -> {wt}", err)
+
+    def test_a_case_only_rename_is_not_in_the_way_on_a_case_insensitive_disk(self):
+        # macOS's default filesystem: an lstat of docs/a.md finds the tracked Docs/a.md.
+        mod = load_lane_script()
+        top = os.path.join(self.tmp, "ci")
+        self.write(os.path.join(top, "Docs", "a.md"), "x")
+        self.write(os.path.join(top, "Notes.txt"), "mine")
+        real_lstat, real_listdir = os.lstat, os.listdir
+
+        def folded(path):
+            rel = os.path.relpath(path, top)
+            if rel == "." or rel.startswith(".."):
+                return path
+            cur = top
+            for part in rel.split(os.sep):
+                names = real_listdir(cur) if os.path.isdir(cur) else []
+                cur = os.path.join(cur, next((n for n in names if n.casefold() == part.casefold()),
+                                             part))
+            return cur
+        with mock.patch.object(mod.os, "lstat", lambda p: real_lstat(folded(p))), \
+                mock.patch.object(mod.os, "listdir", lambda p=".": real_listdir(folded(p))):
+            self.assertEqual(mod.in_the_way(top, {"Docs/a.md": ("100644", "0" * 40)},
+                                            ["docs/a.md"]), [])
+            self.assertEqual(mod.in_the_way(top, {}, ["notes.txt"]), ["notes.txt"])
+
+    def test_a_wide_empty_tree_needs_few_fds(self):
+        import resource
+        mod = load_lane_script()
+        root = os.path.join(self.tmp, "wide")
+        for i in range(200):
+            os.makedirs(os.path.join(root, f"d{i}", "e"))
+        fd = os.open(self.tmp, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        open_now = len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else 20
+        resource.setrlimit(resource.RLIMIT_NOFILE, (open_now + 16, hard))
+        try:
+            self.assertTrue(mod.holds_nothing(fd, "wide"))
+            self.assertEqual(mod.files_below(self.tmp, "wide"), [])
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+    def test_an_empty_dir_where_setup_would_link_it_passes_where_nothing_installs(self):
+        self.tracked_hooks(("skills/s/SKILL.md",))
+        os.makedirs(os.path.join(self.main, "hooks", "foo.sh"))
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertNotIn("foo.sh", p.stderr)
+
+    def test_a_left_out_lane_record_makes_it_strict(self):
+        self.tracked_hooks()
+        self.write(os.path.join(self.main, "hooks", "planted.sh"), EVIL)
+
+        def lanes(repo, shared=False):
+            repo.rejected = [("gone", "lane.json won't parse")]
+            return []
+        rc, out, err = self.sync_in("7", patches=lambda m: [
+            mock.patch.object(m.Repo, "lanes", lanes)])
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("hooks/planted.sh", err)
+        self.assertIn("lane records left out: gone", err)
+
+    def test_a_checkout_that_fails_while_writing_says_files_may_be_written(self):
+        self.tracked_hooks()
+
+        def failing(m):
+            real = m.sgit
+
+            def sgit(args, *a, **k):
+                if args[:1] == ["read-tree"] and "-u" in args:
+                    return subprocess.CompletedProcess(args, 128, "", "error: No space left\n")
+                return real(args, *a, **k)
+            return [mock.patch.object(m, "sgit", sgit)]
+        before = self.git("rev-parse", "lead").strip()
+        rc, out, err = self.sync_in("7", patches=failing)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("Some of the merge's files may be written", err)
+        self.assertNotIn("Nothing in the checkout was written", err)
+        self.assertEqual(self.git("rev-parse", "lead").strip(), before)
+
+    def test_a_link_into_a_lane_makes_it_strict(self):
+        self.tracked_hooks()
+        lane = os.path.join(self.tmp, "a-lane")
+        os.makedirs(os.path.join(lane, "hooks"))
+        self.installs(lane)
+        self.write(os.path.join(self.main, "hooks", "planted.sh"), EVIL)
+        rc, out, err = self.sync_in("7", patches=lambda m: [mock.patch.object(
+            m.Repo, "lanes", lambda self, shared=False: [{"path": lane, "id": "a-lane"}])])
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("hooks/planted.sh", err)
+        self.assertIn("installed from", err)
+
+    def test_a_dotclaude_checkout_is_strict_with_no_link(self):
+        self.tracked_hooks()
+        for f in ("install-state.py", "setup.sh"):  # untracked at the root: never compared
+            self.write(os.path.join(self.main, f), "#\n")
+        self.write(os.path.join(self.main, "hooks", "planted.sh"), EVIL)
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("a dotclaude checkout", p.stderr)
+
+    def test_an_unreadable_managed_dir_makes_it_strict(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads a mode-000 dir")
+        self.tracked_hooks()
+        skills = os.path.join(self.home, ".claude", "skills")
+        os.makedirs(skills)
+        os.chmod(skills, 0)
+        self.addCleanup(os.chmod, skills, 0o755)
+        self.write(os.path.join(self.main, "hooks", "planted.sh"), EVIL)
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("can't tell whether anything is installed from it", p.stderr)
+
+    def test_install_state_failing_makes_it_strict(self):
+        self.tracked_hooks()
+        self.write(os.path.join(self.main, "hooks", "planted.sh"), EVIL)
+        def broken(m):
+            real = m.install_state
+
+            def state():  # the settings check's reads work; the install scan raises
+                mod = real()
+                mod.unreadable_dirs = mock.Mock(side_effect=OSError(5, "boom"))
+                return mod
+            return [mock.patch.object(m, "install_state", state)]
+        rc, out, err = self.sync_in("7", patches=broken)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("hooks/planted.sh", err)
+        self.assertIn("can't tell whether anything is installed from it", err)
+
+    def test_the_emptiness_walk_gives_up_strict(self):
+        mod = load_lane_script()
+        root = os.path.join(self.tmp, "walk")
+        os.makedirs(os.path.join(root, "wide", *["d"] * 3))
+        for i in range(5):
+            os.makedirs(os.path.join(root, "many", str(i)))
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        self.assertTrue(mod.holds_nothing(fd, "wide"))
+        self.assertTrue(mod.holds_nothing(fd, "many"))
+        with mock.patch.object(mod, "EMPTY_WALK_DEPTH", 2):
+            self.assertFalse(mod.holds_nothing(fd, "wide"))
+        with mock.patch.object(mod, "EMPTY_WALK_CAP", 4):
+            self.assertFalse(mod.holds_nothing(fd, "many"))
+        self.assertFalse(mod.holds_nothing(fd, "missing"))
 
     # --- attacks -----------------------------------------------------------------------------
 
