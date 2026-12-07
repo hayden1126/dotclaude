@@ -638,7 +638,8 @@ class Api(Base):
         q = ("-f query='mutation { mergePullRequest(input: {pullRequestId: \"PR_kwDOabc\"}) "
              "{ x } }'")
         for endpoint in ("'graphql?'", "'https://api.github.com/graphql?x=1'", "GraphQL",
-                         "'/GRAPHQL#f'", "api/v3/graphql", "gr%61phql"):
+                         "'/GRAPHQL#f'", "api/v3/graphql", "gr%61phql", "graphql.json",
+                         "'graphql;x'"):
             with self.subTest(endpoint=endpoint):
                 self.assertRefused(f"gh api {endpoint} {q}", "handoff?")
         self.assertRefused(f"gh api -X POST some/endpoint {q}", "mutation")
@@ -713,6 +714,14 @@ class Api(Base):
                         "gh api -X PATCH repos/o/r/pulls -f head=feat"):
             with self.subTest(command=command):
                 self.assertRefused(command, "handoff?")
+
+    def test_a_method_override_header_leaves_the_method_unread(self):
+        # gh_publish_check's api_method (#211): -X GET with a method-override header may write.
+        for command in ("gh api -X GET -H 'X-HTTP-Method-Override: PUT' repos/o/r/pulls/5/merge",
+                        "gh api --header 'x-http-method-override: PUT' repos/o/r/pulls/5/merge"):
+            with self.subTest(command=command):
+                self.assertRefused(command, "method can't be read")
+        self.assertAllowed("gh api -H 'X-HTTP-Method-Override: PUT' repos/o/r/issues/5")
 
     def test_odd_placeholders_refuse(self):
         # Lane gh-merge-ask's review: gh fills {branch} and :branch itself.

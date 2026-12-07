@@ -72,13 +72,17 @@ ParseBool rejects reads as off, the stricter reading.
           createPullRequest, always; REST: a non-GET whose path ends in `pulls`, unless the
           body's own `draft` is true. Under the plain or fork rule the head branch must be
           pushed as it stands (check_pushed), else "push first".
-A REST path is read without host, query and fragment, percent-decoded and casefolded, from
-`repos/<o>/<r>/` or `repositories/<id>/`; a non-GET path with a `.` or `..` segment or a `%2e`
+A `gh api` call is read as gh_publish_check.py reads it (api_method, endpoint_paths,
+graphql_path): the method is the last -X/--method, else POST with a field or --input, else GET,
+and only an exact `GET` reads; a method built by an expansion or a method-override header can't
+be read, and refuses when the call names pulls, merges or a gated mutation. A REST path is read
+without host, query and fragment, percent-decoded and casefolded, from `repos/<o>/<r>/` or
+`repositories/<id>/`; a non-GET path with a `.` or `..` segment or a `%2e`
 in any case refuses. The body is --input's top-level JSON when there is one (gh then sends
 -f/-F fields in the query string), else the -f/-F fields. A gated call that sets one field key
 twice (across -f and -F, in either order; a `key[]` array aside) refuses: gh 2.89.0 refuses it
 too ("unexpected override existing field"), and the gate never picks a winner. Any endpoint whose
-path is or ends in `graphql` is GraphQL; its query is read inline, from `-F query=@file` or from
+path's last segment starts with `graphql` (`graphql.json` too) is GraphQL; its query is read inline, from `-F query=@file` or from
 `--input`, with JSON escapes decoded. Each GraphQL pullRequestId must be a literal node id or a
 `$var` bound to one, every literal PR node id is judged, and a mutation with any part this can't
 read refuses. A gh alias (sandbox-off only) is expanded from `gh alias list` (expand_alias). An
@@ -127,8 +131,6 @@ hooks/practices_check.py. Stdlib only.
 Known limits:
 - An upstream repo that tracks its own STATUS.md can't take a fork PR through this gate: the
   fork rule refuses any PR that changes STATUS.md, and handoff-check needs one in the checkout.
-- REST merge detection is a local check (endpoint_segments, api_actions). Swap for
-  gh_publish_check's api_method, endpoint_paths and merge_path once lane gh-merge-ask merges.
 - `gh alias list`'s output format is unmeasured (the sandbox hides gh's config): the parser
   reads `name: expansion` lines with YAML single or double quoted values; a line it can't read
   makes that alias refuse when used.
@@ -1122,19 +1124,6 @@ def pieces(texts):
     return out
 
 
-def endpoint_segments(endpoint):
-    """The path segments of an endpoint: scheme and host, query and fragment dropped, percent
-    escapes decoded, and a leading api/v3 (GitHub Enterprise) dropped. Swap for
-    gh_publish_check's api_method, endpoint_paths and merge_path once lane gh-merge-ask
-    merges."""
-    e = re.sub(r"^[A-Za-z][\w+.-]*://[^/]*", "", endpoint)
-    e = urllib.parse.unquote(re.split(r"[?#]", e, maxsplit=1)[0])
-    segs = [s for s in e.split("/") if s]
-    if [s.casefold() for s in segs[:2]] == ["api", "v3"]:
-        segs = segs[2:]
-    return segs
-
-
 def odd_placeholder(segs):
     """A segment gh fills itself other than {owner} and {repo} ({branch}, :branch), or None."""
     return next((s for s in segs if ("{" in s or "}" in s or s.startswith(":"))
@@ -1158,22 +1147,22 @@ def api_actions(rest, call, env_repo):
     endpoint = pos[0][1]
     fields = [(n, v) for n, v, _ in opts if n in ("--field", "--raw-field") and v is not None]
     inputs = [v for n, v, _ in opts if n == "--input" and v is not None]
-    methods = [v for n, v, _ in opts if n == "--method" and v is not None]
-    if methods:
-        method = None if unreadable(methods[-1]) else methods[-1].upper()
-    else:
-        method = "POST" if fields or inputs else "GET"
+    # gh_publish_check's reading: None for an expansion or a method-override header, and only
+    # an exact GET reads.
+    method = gp.api_method(opts)
     if unreadable(endpoint):
         if method != "GET":
             raise Refuse("`gh api`'s endpoint is built by an expansion: write it out")
         return []
-    segs = endpoint_segments(endpoint)
-    low = [s.casefold() for s in segs]
-    graphql = bool(low) and low[-1] == "graphql"
+    # Both of gh_publish_check's readings (as written, `..` resolved), casefolded: owner and
+    # repo compare case-blind downstream. A dot segment refuses below, so past it they agree.
+    paths = gp.endpoint_paths(endpoint)
+    graphql = any(gp.graphql_path(segs) for segs in paths)
     if method == "GET" and not graphql:
         return []
-    path = re.split(r"[?#]", re.sub(r"^[A-Za-z][\w+.-]*://[^/]*", "", endpoint), maxsplit=1)[0]
-    if re.search(r"(?i)%2e", path) or any(s in (".", "..") for s in segs):
+    path = re.split(r"[?#]", gp.SCHEME_HOST.sub("", endpoint, count=1), maxsplit=1)[0]
+    if re.search(r"(?i)%2e", path) or any(s in (".", "..") for s in
+                                           urllib.parse.unquote(path).split("/")):
         raise Refuse("`gh api`'s endpoint path holds a dot segment (`.`, `..` or an encoded dot, "
                      "%2e), which can hide what it names: write the path out plainly")
     keys = [value.partition("=")[0] for _, value in fields]
@@ -1202,24 +1191,27 @@ def api_actions(rest, call, env_repo):
                 data = None
             if isinstance(data, dict):
                 jsons.append(data)
+    low = paths[0]
     if graphql:
         return graphql_actions(texts, {} if inputs else named, jsons, v.denies, call)
     sent = "\n".join(pieces(texts))
     if method is None:
         if "pulls" in low or "merges" in low or MUTATION.search(sent):
-            raise Refuse("`gh api`'s --method is built by an expansion: write it out")
+            raise Refuse("`gh api`'s method can't be read (an expansion builds --method, or a "
+                         "method-override header is set): write the method out, with no "
+                         "override header")
         return []
-    odd = odd_placeholder(segs)
+    odd = odd_placeholder(low)
     if odd:
         raise Refuse(f"`gh api {method}`'s endpoint holds the placeholder {odd}, which gh fills "
                      "itself, so whether it merges or opens a PR can't be read: write it out")
     repo, tail = "?", low
-    if low[:1] == ["repos"] and len(segs) >= 3:
+    if low[:1] == ["repos"] and len(low) >= 3:
         repo = (None if f"{low[1]}/{low[2]}" in ("{owner}/{repo}", ":owner/:repo")
-                else f"{segs[1]}/{segs[2]}")
+                else f"{low[1]}/{low[2]}")
         tail = low[3:]
-    elif low[:1] == ["repositories"] and len(segs) >= 2:
-        repo, tail = ("id", segs[1]), low[2:]
+    elif low[:1] == ["repositories"] and len(low) >= 2:
+        repo, tail = ("id", low[1]), low[2:]
     merge = next((tail[k + 1] for k in range(len(tail) - 2) if tail[k] == "pulls"
                   and tail[k + 1].isdigit() and tail[k + 2].startswith("merge")), None)
     create = bool(tail) and tail[-1] == "pulls"
