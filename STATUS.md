@@ -1094,6 +1094,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `haiku.py`, not picked (KC1). (3) Mac local ports: Hayden confirmed here
     `sandbox.network.allowLocalBinding: true` in the Mac's machine file only (his edit); the
     Mac TMPDIR failures are another repo's no-template BSD `mktemp`, its own fix.
+    Live 2026-12-07: the Mac's settings.json:931 has it (machine file :29, setup rc 0, mac-tests
+    on Hayden's word there); a sandboxed 127.0.0.1 bind works; AF_UNIX binds stay denied.
   - **2026-12-07: #212 (handoff gate) merged as 283f692**, chain done: DA15 clean, `lane sync-main
     212` (b44177f), reinstalled from main (hold released; the handoff-gate gh hook is live),
     `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane closed. Trial 3 green; its thermal-log
