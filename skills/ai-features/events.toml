@@ -1,0 +1,72 @@
+# ai-features: the skill's entry for the practices hook (hooks/practices_check.py).
+#
+# No [[event]]: an L1 event is for a measured failure that is an absence no pattern can see and
+# whose fix needs more than a deny line carries. A tool definition and a send, payment or delete
+# call are text a pattern sees, and the deny line carries the fix, so the rule alone is enough.
+# SPEC.md has the test.
+#
+# SEC-53 reads `when` on the new text at an edit and on each added line at a commit, and `unless`
+# on the whole file after the edit at both. `unless` excuses a file that lacks a tool definition,
+# lacks an action call, or holds a pending or confirm marker. So an edit fires only on a file that
+# has both halves and no marker. `paths` can't exclude, so a test file is in scope.
+#
+# Collisions handled: Twilio's `messages.create(` counts only with a `from` or `from_` argument,
+# since the Anthropic SDK's model call has the same name. `sendMessage(` is left out (a chat UI's
+# client call), so a Slack send counts only as `chat.postMessage` or `chat_postMessage`. A bare
+# `.delete(` is left out (Map, Set); Prisma's counts with a `where`, Supabase's with an `.eq`,
+# `.match` or `.in` after it.
+#
+# Known misses: a tool defined in one file and its action in another; an action helper under a
+# name not listed; a marker word used for something else; any SDK form not listed, Mailgun and
+# Postmark under other names and Discord or Slack webhooks sent with `fetch` among them.
+# Accepted false fires, one resend each: a confirm flow in another file; a test file holding both
+# halves.
+# Samples for every form: tests/setup/practices_samples/ai-features.toml.
+
+skill = "ai-features"
+
+gate = [
+  "Build an action tool to wait for the user by default: a tool that sends, pays or deletes stores a pending action, and a separate request the user makes carries it out as the signed-in user; a model-set flag, a system prompt or a chat 'yes' is not that step; say so in your reply (SEC-53).",
+]
+
+# SEC-53's three families. `when` is TOOLDEF or ACTION; `unless` is a file with no TOOLDEF, a file
+# with no ACTION, or MARK, with the same two alternations byte for byte.
+# TOOLDEF, a tool given to a model:
+#   - a schema key: input_schema, inputSchema, params_json_schema, args_schema, functionDeclarations
+#     or function_declarations, and FunctionDeclaration(;
+#   - `type: "function"` or `type: "custom"`, in either quote, the key quoted or not;
+#   - a tool helper called with an object, a name string, an async function, or a name and an
+#     object: tool(, dynamicTool(, betaTool(, betaZodTool(, createTool(, defineTool(;
+#   - a tool class or registration: registerTool, DynamicStructuredTool, DynamicTool, FunctionTool,
+#     StructuredTool, server.tool(;
+#   - a Python decorator at a line start: @tool, @<name>.tool, @<name>.tool_plain, @function_tool,
+#     @beta_tool, @beta_async_tool;
+#   - `parameters:` followed by `{ type: "object"` or a zod schema (`z.`).
+# ACTION, a call that sends, pays or deletes:
+#   - a send whose name holds Mail, Email, Sms, SMS, Reminder, Notification or Invoice, camelCase
+#     or snake_case;
+#   - a mail SDK send: .emails.send( or .Emails.send(, sgMail.send( and sgMail.sendMultiple(,
+#     SendEmailCommand;
+#   - a message post: chat.postMessage( or chat_postMessage(, and messages.create( with a from or
+#     from_ argument inside its parentheses (300 characters at most);
+#   - a payment: charges, paymentIntents, payment_intents, refunds, transfers or payouts .create(,
+#     Charge, PaymentIntent, Refund, Transfer or Payout .create(, and a bare charge<Name>(;
+#   - a delete: a bare delete, remove or destroy call whose name goes on with an upper-case letter
+#     or an underscore, DELETE FROM, Prisma's .delete( or .deleteMany( with a where, and
+#     Supabase's .delete() followed by .eq(, .match( or .in(.
+# MARK, a pending or confirm step:
+#   - in any case: pending followed by a letter or underscore (pendingSend, pending_refunds), a
+#     word ending _pending, status set to "pending", a /confirm or /approve path,
+#     human-in-the-loop with any one character between the words;
+#   - a call to confirm or approve followed by an upper-case letter or an underscore
+#     (confirmSend(, approve_refund();
+#   - requireApproval, requiresApproval, requireConfirmation, requiresConfirmation, needsApproval,
+#     needsConfirmation.
+
+[[rule]]
+id = "SEC-53"
+paths = ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.cjs", "**/*.py"]
+at = ["edit", "commit"]
+when = '''(?:\binput_schema\b|\binputSchema\b|\bparams_json_schema\b|\bargs_schema\b|\bfunction_?[dD]eclarations\b|\bFunctionDeclaration\(|["']?type["']?\s*:\s*["'](?:function|custom)["']|\b(?:tool|dynamicTool|betaTool|betaZodTool|createTool|defineTool)\(\s*(?:\{|["']|async\b|\w+\s*,\s*\{)|\b(?:registerTool|DynamicStructuredTool|DynamicTool|FunctionTool|StructuredTool)\b|\bserver\.tool\(|^[ \t]*@(?:\w+\.)?(?:tool|tool_plain|function_tool|beta_tool|beta_async_tool)\b|["']?parameters["']?\s*:\s*(?:\{\s*["']?type["']?\s*:\s*["']object|z\.))|(?:\bsend\w*(?:Mail|Email|Sms|SMS|Reminder|Notification|Invoice)\w*\s*\(|\bsend_\w*(?:mail|email|sms|reminder|notification|invoice)\w*\s*\(|\.[eE]mails\.send\(|\bsgMail\.send(?:Multiple)?\(|\bSendEmailCommand\b|\bchat[._]postMessage\(|\bmessages\.create\([^)]{0,300}?\bfrom_?\s*[:=]|\b(?:charges|paymentIntents|payment_intents|refunds|transfers|payouts)\.create\(|\b(?:Charge|PaymentIntent|Refund|Transfer|Payout)\.create\(|\bcharge[A-Z]\w*\s*\(|(?<![.\w])(?:delete|remove|destroy)[A-Z_]\w*\s*\(|\bDELETE\s+FROM\b|\.delete(?:Many)?\(\s*\{\s*where\b|\.delete\(\)\s*\.(?:eq|match|in)\()'''
+unless = '''(?s)\A(?!.*(?:\binput_schema\b|\binputSchema\b|\bparams_json_schema\b|\bargs_schema\b|\bfunction_?[dD]eclarations\b|\bFunctionDeclaration\(|["']?type["']?\s*:\s*["'](?:function|custom)["']|\b(?:tool|dynamicTool|betaTool|betaZodTool|createTool|defineTool)\(\s*(?:\{|["']|async\b|\w+\s*,\s*\{)|\b(?:registerTool|DynamicStructuredTool|DynamicTool|FunctionTool|StructuredTool)\b|\bserver\.tool\(|^[ \t]*@(?:\w+\.)?(?:tool|tool_plain|function_tool|beta_tool|beta_async_tool)\b|["']?parameters["']?\s*:\s*(?:\{\s*["']?type["']?\s*:\s*["']object|z\.)))|\A(?!.*(?:\bsend\w*(?:Mail|Email|Sms|SMS|Reminder|Notification|Invoice)\w*\s*\(|\bsend_\w*(?:mail|email|sms|reminder|notification|invoice)\w*\s*\(|\.[eE]mails\.send\(|\bsgMail\.send(?:Multiple)?\(|\bSendEmailCommand\b|\bchat[._]postMessage\(|\bmessages\.create\([^)]{0,300}?\bfrom_?\s*[:=]|\b(?:charges|paymentIntents|payment_intents|refunds|transfers|payouts)\.create\(|\b(?:Charge|PaymentIntent|Refund|Transfer|Payout)\.create\(|\bcharge[A-Z]\w*\s*\(|(?<![.\w])(?:delete|remove|destroy)[A-Z_]\w*\s*\(|\bDELETE\s+FROM\b|\.delete(?:Many)?\(\s*\{\s*where\b|\.delete\(\)\s*\.(?:eq|match|in)\())|(?i:pending[_a-z]\w*|\w+_pending\b|status\s*[:=]\s*["']pending|/confirm\b|/approve\b|human.in.the.loop)|(?:confirm|approve)[A-Z_]\w*\s*\(|requires?(?:Approval|Confirmation)|needs(?:Approval|Confirmation)'''
+say = "This file gives a model a tool that sends, pays or deletes, and has no pending or confirm step, so the model's call alone acts, and text the model reads can steer it there. By default the tool stores a pending action and a separate request the user makes carries it out as the signed-in user; say so in your reply. A model-set flag, a system prompt or a chat 'yes' is not that step. If the confirm flow is in another file, resend or add `practices-allow: SEC-53 <reason>`."
