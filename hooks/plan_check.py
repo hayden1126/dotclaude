@@ -17,7 +17,9 @@ What it checks, in order:
            several paths the first must hold. With several Research sections, only those at the
            shallowest Research heading level count (a step's own `### Research` under the plan's
            `## Research` is plan text): a valid path in any of them allows, else the last valid
-           skip is a skip, else the last one's problem is the reason.
+           skip is a skip, else the last one's problem is the reason. One exception: a plan whose
+           first heading is an H1 "Research" that is no valid section, with an H2 Research
+           below, is titled Research, and that H1 is dropped first.
   skip     The section says `none needed: <why>`, and the plan text outside the section names a
            scope trigger (TRIGGERS): denied once, marker [practices:RESEARCH:skip], listing the
            words found. The model researches and links the file, or resends unchanged to confirm
@@ -379,10 +381,10 @@ def skip_denied(path):
     """Did this hook's skip deny already reach the model since the window opened? The window
     runs back to the last typed prompt or the last ExitPlanMode result that isn't this hook's
     deny, whichever is later: a plan after an approval (never is_error) or a rejection (is_error
-    with no marker opening its first line) is a new plan. A missing deny neither ends the window nor
-    counts. A result goes by its tool_use id's name (a ToolSearch result may name ExitPlanMode
-    in its blocks); an id with no tool_use in the window counts as ExitPlanMode for the denies
-    only."""
+    with none of this hook's markers on its first line) is a new plan. A missing deny neither
+    ends the window nor counts. A result goes by its tool_use id's name (a ToolSearch result
+    may name ExitPlanMode in its blocks); an id with no tool_use in the window counts as
+    ExitPlanMode for the denies only."""
     rows = []
     for e in newest_first(path):
         if typed(e):
@@ -415,10 +417,10 @@ def skip_denied(path):
 
 
 def marker(text):
-    """SKIP, MISSING or None: the first of this hook's markers on text's first line, after Claude
-    Code's prefix. A deny's reason opens with its own marker, so one it quotes later (a missing
-    deny's bad line) never counts; a rejection's feedback starts on a later line, so a pasted
-    marker there is no deny, whatever the prefix's length."""
+    """SKIP, MISSING or None: the first of this hook's markers anywhere on text's first line,
+    which a deny's holds after Claude Code's prefix. A deny's reason opens with its own marker,
+    so one it quotes later (a missing deny's bad line) never counts. A rejection's feedback
+    starts on a later line, so a pasted marker there is no deny, whatever the prefix's length."""
     line = text.partition("\n")[0]
     i = line.find("[practices:RESEARCH:")
     for mark in (SKIP, MISSING):
