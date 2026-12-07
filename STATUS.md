@@ -313,6 +313,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     stall detection. Options to weigh, not picked: a per-lock max hold with a loud notice to the
     holder's lead, a CPU/log-progress stall notice on `lane ls`, or a hold timeout the holder sets
     up front. Not picked by Hayden.
+    Second data point (another repo's lead, same evening): two back-to-back dotclaude trials of
+    handoff-gate held `suite` 21:44Z to past 23:02Z; tests/lanes ran ~18 min at ~1.8% CPU, and three
+    of that repo's suite waits timed out. Low CPU is by design (tests/lanes is mostly real-time
+    waits that flake under load, so it needs the machine quiet, not busy), but whether it could
+    hold less (split its timing-sensitive tests from the rest, or cap back-to-back trials when
+    another repo waits) is part of the same pick.
   - **Nested bwrap no longer starts inside the Bash sandbox** (lane practices, 2026-12-07, the lead
     confirmed): inside the sandbox `/proc/sys/user/max_user_namespaces` reads 0 and `unshare -U`
     fails, outside it reads 96093. So every sandboxed tests/practices run skips its 129
