@@ -43,32 +43,37 @@ gate = [
 #     @beta_tool, @beta_async_tool;
 #   - `parameters:` followed by `{ type: "object"` or a zod schema (`z.`).
 # ACTION, a call that sends, pays or deletes:
-#   - a send whose name holds Mail, Email, Sms, SMS, Reminder, Notification or Invoice, camelCase
-#     or snake_case;
+#   - a send whose name holds Mail, Email, Sms, SMS or Notification, camelCase or snake_case, and
+#     Stripe's .sendInvoice( and .send_invoice(;
+#   - any bare send<Name>( or send_<name>( call, not a method, except sendMessage and the response
+#     helpers sendJson, sendResponse, sendError, sendStatus and sendFile (either case);
 #   - a mail SDK send: .emails.send( or .Emails.send(, sgMail.send( and sgMail.sendMultiple(,
 #     SendEmailCommand;
 #   - a message post: chat.postMessage( or chat_postMessage(, and messages.create( with a from or
-#     from_ argument inside its parentheses (300 characters at most);
+#     from_ argument inside its parentheses (one level of nested parentheses, 300 characters at
+#     most);
 #   - a payment: charges, paymentIntents, payment_intents, refunds, transfers or payouts .create(,
 #     Charge, PaymentIntent, Refund, Transfer or Payout .create(, and a bare charge<Name>(;
 #   - a delete: a bare delete, remove or destroy call whose name goes on with an upper-case letter
 #     or an underscore, DELETE FROM, Prisma's .delete( or .deleteMany( with a where, and
 #     Supabase's .delete() followed by .eq(, .match( or .in(.
 # MARK, a pending or confirm step:
-#   - in any case: pending followed by a letter or underscore (pendingSend, pending_refunds), a
-#     word ending _pending, status set to "pending", a /confirm or /approve path,
+#   - pending or Pending starting a word, or Pending after a lower-case letter, followed by a
+#     letter or underscore (pendingSend, pending_refunds, createPendingAction), or PENDING_; never
+#     inside a word (spendingLimit, dependingOn) or alone (isPending);
+#   - in any case: a word ending _pending, status set to "pending", a /confirm or /approve path,
 #     human-in-the-loop with any one character between the words;
 #   - a call to confirm or approve followed by an upper-case letter or an underscore
-#     (confirmSend(, approve_refund();
+#     (confirmSend(, approve_refund(), not after `def ` or `function ` (a tool named so);
 #   - requireApproval, requiresApproval, requireConfirmation, requiresConfirmation, needsApproval,
-#     needsConfirmation.
-#   - in any case, the snake forms require_approval, requires_approval, require_confirmation,
-#     requires_confirmation, needs_approval and needs_confirmation (needs_approval=True).
+#     needsConfirmation, and in any case the snake forms require_approval, requires_approval,
+#     require_confirmation, requires_confirmation, needs_approval and needs_confirmation
+#     (needs_approval=True); none of them set to false or False.
 
 [[rule]]
 id = "SEC-53"
 paths = ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.cjs", "**/*.py"]
 at = ["edit", "commit"]
-when = '''(?:\binput_schema\b|\binputSchema\b|\bparams_json_schema\b|\bargs_schema\b|\bfunction_?[dD]eclarations\b|\bFunctionDeclaration\(|["']?type["']?\s*:\s*["'](?:function|custom)["']|\b(?:tool|dynamicTool|betaTool|betaZodTool|createTool|defineTool)\(\s*(?:\{|["']|async\b|\w+\s*,\s*\{)|\b(?:registerTool|DynamicStructuredTool|DynamicTool|FunctionTool|StructuredTool)\b|\bserver\.tool\(|^[ \t]*@(?:\w+\.)?(?:tool|tool_plain|function_tool|beta_tool|beta_async_tool)\b|["']?parameters["']?\s*:\s*(?:\{\s*["']?type["']?\s*:\s*["']object|z\.))|(?:\bsend\w*(?:Mail|Email|Sms|SMS|Reminder|Notification|Invoice)\w*\s*\(|\bsend_\w*(?:mail|email|sms|reminder|notification|invoice)\w*\s*\(|\.[eE]mails\.send\(|\bsgMail\.send(?:Multiple)?\(|\bSendEmailCommand\b|\bchat[._]postMessage\(|\bmessages\.create\([^)]{0,300}?\bfrom_?\s*[:=]|\b(?:charges|paymentIntents|payment_intents|refunds|transfers|payouts)\.create\(|\b(?:Charge|PaymentIntent|Refund|Transfer|Payout)\.create\(|\bcharge[A-Z]\w*\s*\(|(?<![.\w])(?:delete|remove|destroy)[A-Z_]\w*\s*\(|\bDELETE\s+FROM\b|\.delete(?:Many)?\(\s*\{\s*where\b|\.delete\(\)\s*\.(?:eq|match|in)\()'''
-unless = '''(?s)\A(?!.*(?:\binput_schema\b|\binputSchema\b|\bparams_json_schema\b|\bargs_schema\b|\bfunction_?[dD]eclarations\b|\bFunctionDeclaration\(|["']?type["']?\s*:\s*["'](?:function|custom)["']|\b(?:tool|dynamicTool|betaTool|betaZodTool|createTool|defineTool)\(\s*(?:\{|["']|async\b|\w+\s*,\s*\{)|\b(?:registerTool|DynamicStructuredTool|DynamicTool|FunctionTool|StructuredTool)\b|\bserver\.tool\(|^[ \t]*@(?:\w+\.)?(?:tool|tool_plain|function_tool|beta_tool|beta_async_tool)\b|["']?parameters["']?\s*:\s*(?:\{\s*["']?type["']?\s*:\s*["']object|z\.)))|\A(?!.*(?:\bsend\w*(?:Mail|Email|Sms|SMS|Reminder|Notification|Invoice)\w*\s*\(|\bsend_\w*(?:mail|email|sms|reminder|notification|invoice)\w*\s*\(|\.[eE]mails\.send\(|\bsgMail\.send(?:Multiple)?\(|\bSendEmailCommand\b|\bchat[._]postMessage\(|\bmessages\.create\([^)]{0,300}?\bfrom_?\s*[:=]|\b(?:charges|paymentIntents|payment_intents|refunds|transfers|payouts)\.create\(|\b(?:Charge|PaymentIntent|Refund|Transfer|Payout)\.create\(|\bcharge[A-Z]\w*\s*\(|(?<![.\w])(?:delete|remove|destroy)[A-Z_]\w*\s*\(|\bDELETE\s+FROM\b|\.delete(?:Many)?\(\s*\{\s*where\b|\.delete\(\)\s*\.(?:eq|match|in)\())|(?i:pending[_a-z]\w*|\w+_pending\b|status\s*[:=]\s*["']pending|/confirm\b|/approve\b|human.in.the.loop)|(?:confirm|approve)[A-Z_]\w*\s*\(|requires?(?:Approval|Confirmation)|needs(?:Approval|Confirmation)|(?i:(?:requires?|needs)_(?:approval|confirmation))'''
+when = '''(?:\binput_schema\b|\binputSchema\b|\bparams_json_schema\b|\bargs_schema\b|\bfunction_?[dD]eclarations\b|\bFunctionDeclaration\(|["']?type["']?\s*:\s*["'](?:function|custom)["']|\b(?:tool|dynamicTool|betaTool|betaZodTool|createTool|defineTool)\(\s*(?:\{|["']|async\b|\w+\s*,\s*\{)|\b(?:registerTool|DynamicStructuredTool|DynamicTool|FunctionTool|StructuredTool)\b|\bserver\.tool\(|^[ \t]*@(?:\w+\.)?(?:tool|tool_plain|function_tool|beta_tool|beta_async_tool)\b|["']?parameters["']?\s*:\s*(?:\{\s*["']?type["']?\s*:\s*["']object|z\.))|(?:\bsend\w*(?:Mail|Email|Sms|SMS|Notification)\w*\s*\(|\bsend_\w*(?:mail|email|sms|notification)\w*\s*\(|(?<![.\w])send(?!(?:Message|Json|JSON|Response|Error|Status|File)\b)[A-Z]\w*\s*\(|(?<![.\w])send_(?!(?:message|json|response|error|status|file)\b)\w+\s*\(|\.(?:sendInvoice|send_invoice)\(|\.[eE]mails\.send\(|\bsgMail\.send(?:Multiple)?\(|\bSendEmailCommand\b|\bchat[._]postMessage\(|\bmessages\.create\((?:[^()]|\([^()]*\)){0,300}?\bfrom_?\s*[:=]|\b(?:charges|paymentIntents|payment_intents|refunds|transfers|payouts)\.create\(|\b(?:Charge|PaymentIntent|Refund|Transfer|Payout)\.create\(|\bcharge[A-Z]\w*\s*\(|(?<![.\w])(?:delete|remove|destroy)[A-Z_]\w*\s*\(|\bDELETE\s+FROM\b|\.delete(?:Many)?\(\s*\{\s*where\b|\.delete\(\)\s*\.(?:eq|match|in)\()'''
+unless = '''(?s)\A(?!.*(?:\binput_schema\b|\binputSchema\b|\bparams_json_schema\b|\bargs_schema\b|\bfunction_?[dD]eclarations\b|\bFunctionDeclaration\(|["']?type["']?\s*:\s*["'](?:function|custom)["']|\b(?:tool|dynamicTool|betaTool|betaZodTool|createTool|defineTool)\(\s*(?:\{|["']|async\b|\w+\s*,\s*\{)|\b(?:registerTool|DynamicStructuredTool|DynamicTool|FunctionTool|StructuredTool)\b|\bserver\.tool\(|^[ \t]*@(?:\w+\.)?(?:tool|tool_plain|function_tool|beta_tool|beta_async_tool)\b|["']?parameters["']?\s*:\s*(?:\{\s*["']?type["']?\s*:\s*["']object|z\.)))|\A(?!.*(?:\bsend\w*(?:Mail|Email|Sms|SMS|Notification)\w*\s*\(|\bsend_\w*(?:mail|email|sms|notification)\w*\s*\(|(?<![.\w])send(?!(?:Message|Json|JSON|Response|Error|Status|File)\b)[A-Z]\w*\s*\(|(?<![.\w])send_(?!(?:message|json|response|error|status|file)\b)\w+\s*\(|\.(?:sendInvoice|send_invoice)\(|\.[eE]mails\.send\(|\bsgMail\.send(?:Multiple)?\(|\bSendEmailCommand\b|\bchat[._]postMessage\(|\bmessages\.create\((?:[^()]|\([^()]*\)){0,300}?\bfrom_?\s*[:=]|\b(?:charges|paymentIntents|payment_intents|refunds|transfers|payouts)\.create\(|\b(?:Charge|PaymentIntent|Refund|Transfer|Payout)\.create\(|\bcharge[A-Z]\w*\s*\(|(?<![.\w])(?:delete|remove|destroy)[A-Z_]\w*\s*\(|\bDELETE\s+FROM\b|\.delete(?:Many)?\(\s*\{\s*where\b|\.delete\(\)\s*\.(?:eq|match|in)\())|(?<![A-Za-z])[pP]ending[_A-Za-z]\w*|(?<=[a-z])Pending[A-Z_]\w*|\bPENDING_\w|(?i:\w+_pending\b|status\s*[:=]\s*["']pending|/confirm\b|/approve\b|human.in.the.loop)|(?<!def )(?<!function )(?:confirm|approve)[A-Z_]\w*\s*\(|(?:requires?(?:Approval|Confirmation)|needs(?:Approval|Confirmation)|(?i:(?:requires?|needs)_(?:approval|confirmation)))(?!["']?\s*[:=]\s*(?:false|False)\b)'''
 say = "This file gives a model a tool that sends, pays or deletes, and has no pending or confirm step, so the model's call alone acts, and text the model reads can steer it there. By default the tool stores a pending action and a separate request the user makes carries it out as the signed-in user; say so in your reply. A model-set flag, a system prompt or a chat 'yes' is not that step. If the confirm flow is in another file, resend or add `practices-allow: SEC-53 <reason>`."

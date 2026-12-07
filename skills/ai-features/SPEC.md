@@ -40,16 +40,18 @@ A tool definition is any of:
 - `parameters:` followed by `{ type: "object"` or a zod schema (`z.`).
 
 An action call is any of:
-- a send whose name holds Mail, Email, Sms, SMS, Reminder, Notification or Invoice, in camelCase (`sendWelcomeEmail(`) or snake_case (`send_receipt_email(`);
+- a send whose name holds Mail, Email, Sms, SMS or Notification, in camelCase (`sendWelcomeEmail(`) or snake_case (`send_receipt_email(`), and Stripe's `.sendInvoice(` and `.send_invoice(`;
+- any bare `send<Name>(` or `send_<name>(` call that isn't a method, except `sendMessage(` and response helpers such as `sendJson(` and `sendStatus(`;
 - a mail SDK's send: `.emails.send(` or `.Emails.send(`, `sgMail.send(` and `sgMail.sendMultiple(`, `SendEmailCommand`;
-- `chat.postMessage(` or `chat_postMessage(`, and `messages.create(` with a `from` or `from_` argument inside its parentheses;
+- `chat.postMessage(` or `chat_postMessage(`, and `messages.create(` with a `from` or `from_` argument inside its parentheses (read through one level of nested parentheses);
 - a payment: `.create(` on `charges`, `paymentIntents`, `payment_intents`, `refunds`, `transfers` or `payouts`, or on `Charge`, `PaymentIntent`, `Refund`, `Transfer` or `Payout`, and a bare `charge<Name>(` call;
 - a delete: a bare call to `delete`, `remove` or `destroy` followed by an upper-case letter or an underscore, `DELETE FROM`, `.delete(` or `.deleteMany(` with a `where`, and `.delete()` followed by `.eq(`, `.match(` or `.in(`.
 
 A marker is structural, never the bare word:
-- in any case: `pending` followed by a letter or underscore (`pendingSends`, `pending_refunds`), a word ending `_pending`, a status set to `"pending"`, a `/confirm` or `/approve` path, and human-in-the-loop with any one character between the words;
-- a call to `confirm` or `approve` followed by an upper-case letter or an underscore (`confirmSend(`, `approve_refund(`);
-- `requireApproval`, `requiresApproval`, `requireConfirmation`, `requiresConfirmation`, `needsApproval` and `needsConfirmation`.
+- `pending` starting a word, or `Pending` after a lower-case letter, followed by a letter or underscore (`pendingSends`, `pending_refunds`, `createPendingAction`), and `PENDING_`, but never inside another word (`spendingLimit`) or alone (`isPending`);
+- in any case: a word ending `_pending`, a status set to `"pending"`, a `/confirm` or `/approve` path, and human-in-the-loop with any one character between the words;
+- a call to `confirm` or `approve` followed by an upper-case letter or an underscore (`confirmSend(`, `approve_refund(`), but not its definition (`def approve_refund(`, `function confirmSend(`), since a tool may be named so;
+- `requireApproval`, `requiresApproval`, `requireConfirmation`, `requiresConfirmation`, `needsApproval` and `needsConfirmation`, and in any case their snake forms (`needs_approval=True`, `requires_confirmation`), unless set to `false` or `False`.
 
 The bare words were tried first and failed: an email body saying a payment was awaited, and a system prompt asking the model for confirmation, excused files where the model's call alone sent the email.
 
@@ -62,9 +64,10 @@ Known misses:
 - a tool defined in one file and its action in another;
 - an action helper under a name not listed (`notifyClient(`, `refundOrder(`);
 - a marker word used for something else, such as a `pendingCount` that has nothing to do with the action;
+- a delete called as a method on another object (`db.deleteWorkspace(`), left out because collections and the DOM have methods named so;
 - an SDK form not listed: an SMS sent through a messaging service with no `from`, Mailgun and Postmark under other names, and a Discord or Slack webhook sent with `fetch`.
 
-Accepted false matches, each costing one resend: a confirm flow in another file, and a test file holding both halves (a glob can't exclude).
+Accepted false matches, each costing one resend: a confirm flow in another file, a test file holding both halves (a glob can't exclude), and a form library's `type: "custom"` error in a file that also sends.
 
 ## Per-repo layer
 

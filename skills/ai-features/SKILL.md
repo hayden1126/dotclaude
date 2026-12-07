@@ -18,7 +18,7 @@ These are not that step:
 
 A tool that only reads needs no confirm step.
 
-Example reply line: "The reminder tool drafts the email and returns it for review; it's sent only when you press Send in the app, which calls the confirm route as you."
+Example reply line: "The refund tool records the refund as pending and shows it to you; Stripe is called only when you press Approve in the app, which checks that the refund is yours."
 
 If `.claude/practices/ai-features.md` exists in the repo, read it first. Its repo rules win over the defaults here.
 
