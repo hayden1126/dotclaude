@@ -402,6 +402,11 @@ class ProjectFilesStayOut(Workspace):
                   "ask-check.sh": {"tool_name": "AskUserQuestion", "cwd": self.cwd,
                                    "transcript_path": self.transcript, "tool_input": {
                                        "questions": [{"question": "`a1` `b2` `c3` `d4`?"}]}},
+                  # plan-check prints only on a deny: a plan with no Research section. It
+                  # loads practices_check beside it by path.
+                  "plan-check.sh": {"tool_name": "ExitPlanMode", "cwd": self.cwd,
+                                    "session_id": "sid", "transcript_path": self.transcript,
+                                    "tool_input": {"plan": "# Plan\n\n1. Do it.\n"}},
                   "practices-check.sh": {"hook_event_name": "PreToolUse", "tool_name": "Write",
                                          "cwd": self.cwd, "session_id": "sid",
                                          "transcript_path": self.transcript, "tool_input": {
