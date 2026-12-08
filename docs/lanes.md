@@ -1994,12 +1994,18 @@ device name, so every device gives the same answer. A claim stamped more than 5 
 clock is left out. Renaming a device (`lane init --device <new>`) leaves its old branch in the
 coordination repo with the same claim: the renamed device leaves that branch's claim out (its
 checkout id is its own) and still stamps its next claim past it, and other devices hand the lead
-to the new name's republished ledger by the tie rule. A checkout id is the device's
-`coord.salt` hashed with the repo's path, so never copy `coord.salt` to another device (a
-restored home, a cloned disk image, a WSL export imported elsewhere): two devices with the same
-salt and repo path drop each other's claims, and each takes itself for the lead. Delete the copy's
-`coord.salt` and a new one is made at the next sync. Also delete the old `device/<old>`
-branch there after a rename, or every board keeps showing its lanes. When another device's claim is the newest, the board adds `remote:
+to the new name's republished ledger by the tie rule, as long as that ledger was pushed last. A
+rename back to a name used before may push nothing new (a ledger unchanged but for its time isn't
+pushed), and then other devices pick the name left behind. So after any rename, delete the
+`device/<old>` branch in the coordination repo (or every board keeps showing its lanes) and run
+`lane lead` again from the lead's session: a fresh claim settles it on every device. A checkout
+id is the device's `coord.salt` hashed with the repo's path, so never copy `coord.salt` to
+another device (a restored home, a cloned disk image, a WSL export imported elsewhere): two
+devices with the same salt and repo path drop each other's claims, and each takes itself for the
+lead. On the copy, delete `coord.salt` (a new one is made at the next sync), give it its own name
+with `lane init --device <name>` (the machine config came with the copy), and, in a repo not
+opted in that already published under the old salt, take its ledger back as the two-clones
+paragraph below says. When another device's claim is the newest, the board adds `remote:
 lead claimed on <device> (<person>) <age> ago`, and, when this device also records a lead, a
 `coord: the lead is on <device> now` line. A `lane lead` here takes the lead back: it stamps its
 claim with now, or one second past the newest claim another device holds in the snapshot when
