@@ -31,12 +31,12 @@ class TitleKey(LanesRepo):
         self.lane("new", lane_id)
         self.git("remote", "set-url", "origin", URL)
 
-    def title(self, at, script=None, prompt="fix it"):
+    def title(self, at, script=None, prompt="fix it", timeout=20):
         env = dict(self.env, CLAUDE_PROJECT_DIR=at)
         p = subprocess.run(["bash", script or os.path.join(HOOKS, "session-title.sh")],
                            input=json.dumps({"cwd": at, "transcript_path": self.transcript,
                                              "prompt": prompt}),
-                           capture_output=True, text=True, env=env, timeout=20)
+                           capture_output=True, text=True, env=env, timeout=timeout)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         return json.loads(p.stdout)["hookSpecificOutput"]["sessionTitle"] if p.stdout else None
 
@@ -96,6 +96,20 @@ class TitleKey(LanesRepo):
         self.git("remote", "remove", "origin")
         self.assertEqual(self.title(self.lane_path("lane-x")), "lane-x · fix it")
         self.assertEqual(self.title(self.main), "proj · fix it")
+
+    def test_a_fifo_for_the_git_file_or_commondir_never_hangs_the_hook(self):
+        # Both are sandbox-writable: an open() of a FIFO waits for a writer, which would hold
+        # every prompt to the hook's timeout. Read as lanelib.read_head reads, they are no file.
+        lane = self.lane_path("lane-x")
+        gitfile = os.path.join(lane, ".git")
+        with open(gitfile) as f:
+            gitdir = f.read().split("gitdir:", 1)[1].strip()
+        commondir = os.path.join(gitdir, "commondir")
+        for path in (commondir, gitfile):
+            with self.subTest(path):
+                os.unlink(path)
+                os.mkfifo(path)
+                self.assertEqual(self.title(lane, timeout=3), "lane-x · fix it")
 
     def test_an_unregistered_worktree_keeps_todays_title(self):
         other = os.path.join(self.tmp, "proj-other")

@@ -132,23 +132,27 @@ else:
 if not name:
     fail_open()  # nothing meaningful to show; leave the existing title alone
 
-def common_dir(root):
+def common_dir(lanelib, root):
     """The checkout's git common dir, no git subprocess: a .git dir is it; a .git file names
     the gitdir, <common>/worktrees/<name> for a linked worktree, whose commondir file gives the
-    common dir (relative to the gitdir); a gitdir with no commondir file is its own."""
+    common dir (relative to the gitdir); a gitdir with no commondir file is its own. Both files
+    are read with lanelib.read_head, regular files only: a sandbox can plant a FIFO there, whose
+    open() would wait for a writer and hold every prompt to the hook's timeout."""
     gp = os.path.join(root, ".git")
     if os.path.isdir(gp):
         return gp
-    with open(gp, encoding="utf-8") as f:
-        ln = f.readline().strip()
-    if not ln.startswith("gitdir:"):
+
+    def first(path):
+        raw = lanelib.read_head(path, 4096)
+        return None if raw is None else (raw.decode("utf-8").splitlines() or [""])[0].strip()
+    ln = first(gp)
+    if not (ln and ln.startswith("gitdir:")):
         return None
     gd = os.path.join(root, ln[len("gitdir:"):].strip())   # join keeps an absolute path
-    try:
-        with open(os.path.join(gd, "commondir"), encoding="utf-8") as f:
-            cd = f.readline().strip()
-    except FileNotFoundError:
-        return gd
+    path = os.path.join(gd, "commondir")
+    cd = first(path)
+    if cd is None:
+        return None if os.path.lexists(path) else gd
     return os.path.join(gd, cd) if cd else None
 
 def lane_key(root, session_id):
@@ -159,11 +163,11 @@ def lane_key(root, session_id):
         hooks = sys.argv[1] if len(sys.argv) > 1 else ""
         if not (hooks and root):
             return None
-        common = common_dir(root)
-        if not common:
-            return None
         sys.path.insert(0, os.path.join(os.path.dirname(hooks), "skills", "lanes", "scripts"))
         import lanelib
+        common = common_dir(lanelib, root)
+        if not common:
+            return None
         repo = lanelib.Repo(root, common)
         kind, lane = repo.identity()
         if kind == "lane":
