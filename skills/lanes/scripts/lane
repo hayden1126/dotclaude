@@ -8150,9 +8150,11 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
     lead in any repo, and else empties a ledger this checkout left there."""
     url, key = own_project(repo)
     opted = repo.config().get("push-ok") is True
-    claim = lanelib.read_claim(repo)
     lines = []
     with store_guard(COORD_STORE, "lane sync", store_wait()) as held:
+        # Read under the lock: a sync that waited for it while a `lane lead` stamped (and
+        # pushed) a newer claim would otherwise push the older claim back over it.
+        claim = lanelib.read_claim(repo)
         # Made afresh each run, as `new`'s and sync-main's stores are: git reads the store's own
         # config, so one kept between runs would carry whatever was planted there while the
         # stores' rules were off. Nothing is lost: the fetch below brings every device's branch.

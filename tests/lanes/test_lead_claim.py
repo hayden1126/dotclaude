@@ -3,6 +3,7 @@ URL; an explicit `lane lead` writes a claim beside the lead record and publishes
 device's ledger (in a repo opted in with --push-ok or not); the board names a newer claim on
 another device; and `lane addr` answers a lead or lane on another device with the key its
 session's title starts with, never a uds: address."""
+import contextlib
 import datetime
 import json
 import os
@@ -279,6 +280,27 @@ class Board(Remote):
                                   f"refs/heads/device/mac:{names[0]}"))
         self.assertEqual(rec["lanes"], [])
         self.assertIn("remote: lead claimed on mac", self.lane("ls"))
+
+
+class SyncUnderTheLock(Remote):
+    def test_a_claim_stamped_while_the_sync_waits_for_the_lock_is_the_one_pushed(self):
+        # A sync waiting on the store's lock while a `lane lead` stamps a newer claim (and its
+        # own sync pushes it) must push the claim current when it holds the lock, never the
+        # older one it would have read before waiting.
+        self.claim(ago(60))
+        newer = ago(1)
+        mod = load_lane_script()
+        real = mod.store_guard
+
+        @contextlib.contextmanager
+        def guard(*a, **k):
+            self.claim(newer)
+            with real(*a, **k) as held:
+                yield held
+        with mock.patch.dict(os.environ, self.env), \
+                mock.patch.object(mod, "store_guard", guard):
+            mod.coord_sync(self.repo(), mod.coord_config(), publish=True)
+        self.assertEqual(self.ledger("pc")["lead"], newer)
 
 
 class RemoteLeads(Remote):
