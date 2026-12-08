@@ -1166,6 +1166,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     pair run showed only thermal-log's known policy.toml failure. git-protected unparked (main:14)
     for #210: merge main now. Order: git-protected #210, demo-av, two-machine #213, thermal-log
     #214; mac-tests PR 2 after the PC lanes.
+  - **2026-12-08 ~19:00Z: WSL restarted and compacted** (Hayden ran the runbook artifact): WSL
+    3.0.5 (kernel 6.18.58.1), `--compact` present; Ubuntu ext4.vhdx 574 to 516 GB holding 446 GB
+    (~70 GB slack left: a second compact at the next planned restart); C: 6.6 to 79.3 GB free.
+    `vm.compaction_proactiveness` reads 20 after this boot. Docker not started yet. disk-watch
+    opened (main:16) with the run rules.
   - **2026-12-08: Docker Desktop died at 08:30Z because C: filled** (vulcan lead's report, Hayden's
     ask; private memory haypc-docker-disk-full-2026-12-08 holds the evidence). The offlined data disk
     stays busy until `wsl --shutdown`. Hayden's picks: reclaim Ubuntu's ~107 GB vhdx slack with
