@@ -1085,6 +1085,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-08: #214 (thermal log) merged as 2d2a831**, chain done: DA15 clean, `lane sync-main
+    214` (0ef346d), reinstalled from main (hold released; `~/.local/bin/thermal-log` now links
+    into main), `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane closed. `thermal-log status`
+    from main: win and wsl rows fresh. The WSL unit (Restart=always) still runs the code it loaded
+    from the closed worktree until its next restart, which picks up main's link. unknown-glyph is
+    next (#? draft not yet); then practices #215 (README tests-table row: keep both), two-machine
+    #217, demo-av; mac-tests PR 2 after the PC lanes.
   - **2026-12-08: two-machine PR 3a (`feat/lane-coord`, `lane sync` over the private coordination
     repo) built and reviewed (4 rounds)**; pre-ready trial given. Order: thermal-log #214,
     unknown-glyph, practices #215, two-machine PR 3a, demo-av; mac-tests PR 2 after the PC lanes.
