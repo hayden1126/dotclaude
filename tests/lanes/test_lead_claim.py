@@ -422,3 +422,16 @@ class Skew(ClaimBase):
 
     def test_a_claim_ahead_the_publish_brings_is_outstamped_once_more(self):
         self.lead_here_wins()  # the snapshot is older than mac's claim: the sync brings it
+
+
+class Tie(Remote):
+    def test_a_tie_goes_to_this_devices_claim(self):
+        mod = load_lane_script()
+        at = ago(60)
+        self.claim(at)
+        _, key = mod.own_project(self.repo())
+        snap = {"devices": {"mac": {key: {"lead": at, "person": "Hayden", "lanes": []}}}}
+        coord = mod.Coord(self.coord_url, "pc", "Hayden")
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"]):
+            top = mod.newest_claim(self.repo(), coord, snap)
+        self.assertEqual((top["device"], top["own"]), ("pc", True))

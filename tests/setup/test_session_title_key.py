@@ -91,6 +91,23 @@ class TitleKey(LanesRepo):
         self.write(self.lead_path, "{not json")
         self.assertEqual(self.title(self.main), "proj · fix it")
 
+    def test_a_main_session_that_isnt_the_lead_runs_no_git(self):
+        # The hook runs on every prompt: project_name's git call waits until a lane or the
+        # recorded lead is found. A git on PATH that leaves a mark shows whether it ran.
+        bin_dir = os.path.join(self.tmp, "spy-bin")
+        os.makedirs(bin_dir)
+        mark = os.path.join(self.tmp, "git-ran")
+        spy = os.path.join(bin_dir, "git")
+        self.write(spy, f'#!/bin/sh\ntouch "{mark}"\nexec "{shutil.which("git")}" "$@"\n')
+        os.chmod(spy, 0o755)
+        self.env["PATH"] = bin_dir + os.pathsep + self.env.get("PATH", os.environ["PATH"])
+        self.set_lead("sid-2")
+        self.assertEqual(self.title(self.main), "proj · fix it")
+        self.assertFalse(os.path.exists(mark))
+        self.set_lead("sid-1")  # the spy works: the recorded lead's title makes the one call
+        self.assertEqual(self.title(self.main), "dotclaude/lead · fix it")
+        self.assertTrue(os.path.exists(mark))
+
     def test_no_base_remote_keeps_todays_title(self):
         self.set_lead("sid-1")
         self.git("remote", "remove", "origin")
