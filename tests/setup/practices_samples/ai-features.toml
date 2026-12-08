@@ -16,7 +16,8 @@
 # correct design keeping the tool and the confirm handler in one file (it moves the action); a
 # test file holding both halves and a form library's `type: "custom"` error with no model tool
 # (both take practices-allow); a bare send helper that isn't one (`sendEvent(`), an MCP
-# progress `sendNotification(` and a tool deleting its own unsent draft (one resend).
+# progress `sendNotification(`, a tool deleting its own unsent draft, and a tool's own send-named
+# method or generator definition (one resend).
 
 # ---------------------------------------------------------------- SEC-53: TypeScript and JavaScript tools that must fire
 
@@ -1339,4 +1340,32 @@ fires = false
 path = "src/agent/comments.ts"
 content = '''
 const remove = tool({ description: "Remove a comment.", inputSchema: commentArgs, execute: async (a) => prisma.comment.delete({ select: { id: true }, where: { id: a.id } }) });
+'''
+
+# A send-named function the file also calls: fires.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/nudge_confirm.py"
+content = '''
+TOOLS = [{"name": "nudge", "input_schema": NUDGE_ARGS}]
+def send_payment_nudge(a):
+    pass
+
+def confirm(a):
+    send_payment_nudge(a)
+'''
+
+# Python smtplib inside a send-named tool function: fires through .sendmail(.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/remind_smtp.py"
+content = '''
+TOOLS = [{"name": "remind", "input_schema": REMIND_ARGS}]
+def send_reminder_email(to: str) -> None:
+    with smtplib.SMTP("localhost") as s:
+        s.sendmail("billing@example.com", [to], "Pay up")
 '''
