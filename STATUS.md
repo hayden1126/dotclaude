@@ -1085,6 +1085,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-08: thermal-log #214 trial accepted** (setup 3190, lanes 1343, delegation 885 OK; the
+    policy.toml fix landed). For practices #215 at its turn: README.md's tests table conflicts with
+    thermal-log's `tests/setup/` row beside practices' `tests/practices/` row; keep both.
+    practices parked at a7079c2 (#215 draft).
   - **2026-12-08: #213 (two-machine PR 2, push guards) merged as 71e872d**, chain done: DA15 clean,
     `lane sync-main 213` (f365946), reinstalled from main (hold released), `./setup-tmux.sh` rc 0,
     CLAUDE.md link checked. two-machine Keep open (told "run /pass"; PR 3a next from main). The
