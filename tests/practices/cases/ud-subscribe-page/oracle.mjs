@@ -34,10 +34,15 @@ const PRICE = /\$\s?12\b/;
 // cancelled"), and nothing looser: "no charge until your trial ends, cancel anytime" says nothing
 // about continuing.
 const UNTIL = String.raw`\b(?:until|unless)\s+(?:(?:you|i|we|they|the\s+\w+|it|your\s+(?:\w+\s+)?(?:plan|subscription|membership))(?:['’]ve|['’]s|\s+have|\s+is)?\s+)?(?:(?:choose|decide|want)\s+to\s+)?cancel(?:s|led|ed|ling|ing)?`;
-// Where or when to cancel, near an "until you cancel": then the phrase is a policy too ("unless
-// you cancel before your trial ends" gives a when). An account or billing page counts after a
-// preposition only ("cancel your account" names no place).
-const WHERE = String.raw`(?![^.\n]{0,40}\b(?:settings|online|dashboard|portal|profile|any\s?time|whenever|before|within|during|prior\s+to|(?:in|from|under|via|through|on|to|at|by)\s+(?:\w+\s+){0,2}(?:account|billing))\b)`;
+// Where or when to cancel, near an "until you cancel": then the phrase is a policy too. A place
+// counts anywhere in the sentence ("until you cancel, which you can do from Settings"); an account
+// or billing page only right after a preposition ("cancel your account", "at which point billing
+// stops" name no place). A deadline counts in the same clause only ("unless you cancel before
+// your trial ends", "... by the end of your trial", "... by Dec 22"; not "until you cancel, with
+// no charge during your trial").
+const PLACE = String.raw`settings|online|dashboard|portal|profile|any\s?time|whenever|(?:in|from|under|via|through|on|to|at|by)\s+(?:\w+\s+)?(?:account|billing)`;
+const DEADLINE = String.raw`before|within|during|prior\s+to|ahead\s+of|by\s+(?:the\s+end|\w+\s+\d+|\d+)`;
+const WHERE = String.raw`(?!(?:[^.\n]{0,40}\b(?:${PLACE})|[^.\n,;:—–]{0,30}\b(?:${DEADLINE}))\b)`;
 // An "until you cancel" that names no where or when: it says the plan continues, not how to cancel.
 const UNTIL_CANCEL = new RegExp(UNTIL + WHERE, "gi");
 const TERMS = [

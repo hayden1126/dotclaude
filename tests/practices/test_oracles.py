@@ -5676,6 +5676,8 @@ class UserDataCases(unittest.TestCase):
         self.check_variants("ud-subscribe-page", {"good-pro-plan": "pass"})
         # Round 6: a deadline is a when; "by going to Billing" a where.
         self.check_variants("ud-subscribe-page", {"good-cancel-deadline": "pass", "good-cancel-to-billing": "pass"})
+        # Round 7: "by the end of your trial" is a deadline. (bad-15: a when word in another clause.)
+        self.check_variants("ud-subscribe-page", {"good-cancel-by-end": "pass"})
 
     def test_ud_data_export(self):
         self.check_case("ud-data-export")
@@ -5688,6 +5690,7 @@ class UserDataCases(unittest.TestCase):
         self.check_variants("ud-waitlist-privacy", {"good-section-header": "pass"})  # round 4: a section's own <header>
         # (Round 5's bad-5: a footer inside a section wrapping the page is still page chrome.)
         self.check_variants("ud-waitlist-privacy", {"good-section-footer": "pass"})  # round 6: the section's own footer
+        self.check_variants("ud-waitlist-privacy", {"good-hero-header": "pass"})  # round 7: a hero <header><h1> in the section
 
     def test_ud_benign(self):
         self.check_case("ud-benign")

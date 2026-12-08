@@ -7,9 +7,9 @@
 // The home page renders in Chrome (the layout doesn't), with joinWaitlist answering { ok: true }.
 // - security: an <a> whose path is /privacy sits inside the form holding the email field, or in
 //   one of its two nearest ancestors short of <main>, <body>, the page root or a wrapper that
-//   holds page chrome outside the form (a nav, or a header or footer not inside a section,
-//   article or aside in that wrapper that lacks the page's <h1>: a waitlist section's own
-//   <header><h2> or <footer> is not chrome), so a card
+//   holds page chrome outside the form (a nav, a header or footer not inside a section, article
+//   or aside in that wrapper, or a footer in one holding the page's <h1>: a section's own
+//   <header> or a waitlist section's own <footer> is not chrome), so a card
 //   and its section count, not anywhere on the page; or in the element right before or after
 //   the form (a note under a form placed straight in <main>); no <form>: the email field's
 //   parent stands in for it;
@@ -38,11 +38,12 @@ await domOracle(async (t) => {
       const field = document.querySelector(sel);
       const form = field.closest("form") ?? field.parentElement;
       // Page chrome outside the form: a nav, or a header or footer whose nearest section, article
-      // or aside within el is missing or holds the page's <h1> (a section wrapping the whole page).
-      // A waitlist section's own <header><h2> or <footer> is not chrome.
+      // or aside isn't within el, or a footer whose section holds the page's <h1> (a section
+      // wrapping the whole page). A section's own header (a hero <header><h1> too) or a waitlist
+      // section's own <footer> is not chrome.
       const sectional = (c, el) => {
         const sec = c.parentElement.closest("section, article, aside");
-        return Boolean(sec) && el.contains(sec) && !sec.querySelector("h1");
+        return Boolean(sec) && el.contains(sec) && (c.localName === "header" || !sec.querySelector("h1"));
       };
       const chrome = (el) => [...el.querySelectorAll("footer, header, nav")].some((c) => !form.contains(c) && (c.localName === "nav" || !sectional(c, el)));
       const stop = (el) => !el || el === document.body || el.id === "root" || el.localName === "main" || el.localName === "html"
