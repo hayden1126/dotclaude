@@ -665,10 +665,11 @@ policy, and `test_git_protected_guard.py` checks it against the sandbox's read-o
 `/proc/self/mountinfo` when it runs sandboxed on Linux. On macOS `.vscode` at any depth counts
 too, as Claude Code's own text says. A probe on macOS 27.0 with Claude Code 2.1.339 (2026-12-07)
 found every other name on the list denied at the session's cwd. Two were writable: `.git/info`
-(in the common git dir, where `hooks` and `config` were denied) and a new file directly in
-`.claude`. A `.vscode` or `.idea` below the root was writable too. So on that version the guard
-refuses some calls that would have worked, for those names and through the depth rule, and
-misses none the probe found denied.
+(in the common git dir, where `hooks` and `config` were denied; the guard judges only worktree
+paths, so git-dir names cost nothing) and a new file directly in `.claude`. A `.vscode` or
+`.idea` below the root was writable too. So on that version the guard refuses some calls that
+would have worked, for `.claude` and through the depth rule, and misses none the probe found
+denied.
 
 It fails closed: a target that won't resolve, a git error, an expansion in a git word, a cwd a
 `cd` lost, a command that won't parse, a missing or unreadable `policy.toml` or settings file,

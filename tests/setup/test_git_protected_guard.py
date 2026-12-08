@@ -1103,6 +1103,7 @@ class Drift(unittest.TestCase):
         eg = G.load("excluded_guard")
         settings, _ = eg.load_settings(os.environ, every_scope=True)
         by_settings = G.Protected(os.environ, os.getcwd(), settings, eg).roots
+        judged = 0
         for point in ro:
             root = next(r for r in roots if point.startswith(r + "/"))
             rel = os.path.relpath(point, root)
@@ -1110,9 +1111,12 @@ class Drift(unittest.TestCase):
                 continue  # a writer's worktree: its own root, judged through REPO or the cwd
             if any(eg.under(point, r) for r in by_settings):
                 continue
+            judged += 1
             with self.subTest(mount=rel):
                 self.assertTrue(rel.split("/")[0] == ".git" or any(
                     rel == n or rel.startswith(n + "/") for n in denied), rel)
+        if not judged:  # a settings entry covers the whole root: nothing left to compare
+            self.skipTest("every read-only mount at the project root is a settings entry")
 
 
 if __name__ == "__main__":
