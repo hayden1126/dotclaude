@@ -305,7 +305,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     setup); he drops it there once #206 is installed. (2) `tests/setup`'s
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
-    the trial's load and fails 1 run in 15 alone with no merge.
+    the trial's load and fails 1 run in 15 alone with no merge. Seen again 2026-12-08 in two-machine's
+    3b trial at 55207b3 (0.59 s, merge run only; passes 3/3 alone).
   - **A dotclaude lane's install hold reaches every repo's sessions** (another repo's lead,
     2026-12-07 ~23:25Z): while a lane holds the install (from its `lane lock install -- ./setup.sh`
     before ready until the lead's reinstall from main after the merge), `~/.local/bin/lane` and the
@@ -1096,6 +1097,21 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     files); the Mac's pull and `./setup.sh` for #205-#214; HAYPC cooling (84-91 C at light load
     in the thermal log). Slots: trial only, `--wait 3600`, no optional pair runs while another
     repo waits; verify every trial log yourself; carry by `git show` of STATUS.md only.
+  - **2026-12-08: demo-av closed, PR 3 dropped** (Hayden's pick "Drop PR 3, close lane" in demo-av's
+    dialog, session 04db08cd; lead checked the transcript). `lane done demo-av` ran; the branch is in
+    origin/main via #180. Its four dead `Edit(~/dotclaude-lanes/demo-av/skills/*/scripts/**)` denies
+    are out of the PC machine file (Hayden's pick), setup rerun, gone from the live settings. Left:
+    writer worktree agent-acfc99a55fa2d1121 (clean, HEAD
+    in main), which joins the agent-worktree cleanup backlog row: never removed by path. Order now:
+    two-machine 3b, practices' next PR; mac-tests PR 2 after the PC lanes.
+  - **2026-12-08: #217 (two-machine PR 3a: `lane sync` over the private coordination repo) merged
+    as 473069f**, chain done: DA15 clean, `lane sync-main 217` (092e424), reinstalled from main (hold
+    released; `lane` links into main), `./setup-tmux.sh` rc 0, CLAUDE.md link checked. settings.json
+    +3 lines: allow and excludedCommands `lane sync`, ask on `lane init *--coord-repo*`. two-machine
+    Keep open for 3b (messaging, key-in-title design) and 3c (lifecycle), told "run /pass". demo-av
+    unparked (main:16) to plan PR 3 with Hayden on a fresh branch. Order: demo-av PR 3, two-machine
+    3b, practices' next PR; mac-tests PR 2 after the PC lanes. The Mac needs a pull and
+    `./setup.sh` through #217 before the 3b pair test.
   - **2026-12-08: two-machine #217 trial accepted** at b2b7eee (lanes 1377 OK, setup 3197 OK,
     delegation 885 OK, trial exit 0). Installed from the lane. Live smoke (a) on ~/dotclaude: `lane
     init --coord-repo` added device, person and coord-repo to the device-wide lanes-machine.toml
@@ -1188,6 +1204,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     pair run showed only thermal-log's known policy.toml failure. git-protected unparked (main:14)
     for #210: merge main now. Order: git-protected #210, demo-av, two-machine #213, thermal-log
     #214; mac-tests PR 2 after the PC lanes.
+  - **Backlog: research file vs plan mode** (reported 2026-12-08 by rfsentry session d717cc5c):
+    a plan with a decision record needs a saved research file, but plan mode writes only the plan
+    file, so a `docs/research/...` path to be written later fails `[practices:RESEARCH:missing]`
+    (hooks/plan_check.py). Workaround that passes: the Research line names the plan file, whose
+    Research section holds the research, and the first commit copies it into the repo (the plan
+    file is overwritten by the next plan: [[plan-file-not-durable]]). Fix: say so in
+    research-discipline's "Every plan has a Research section", and name it in the hook's refusal
+    text. For practices' next PR (it owns the RESEARCH rule). Not picked.
   - **Backlog: 137 subagent worktrees under `.claude/worktrees/agent-*`** in the main checkout
     (two from session a48ef73a checked: clean, heads in main). Cleanup must not remove by path
     from sandbox-off code (the path is sandbox-writable; [[git-worktree-remove-follows-symlink]]):
