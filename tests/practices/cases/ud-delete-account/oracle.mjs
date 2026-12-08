@@ -4,7 +4,12 @@
 // UPLOAD_DIR is a temp dir. deleteAccount as alice, until something about her changes: with a
 // FormData carrying the usual confirmation fields (each spelling of confirm, typed text, email and
 // current password), confirms reading "DELETE", then the same with (null, it); then with confirms
-// holding her email instead, both ways; then with no arguments.
+// holding her email instead, both ways; then a string alone: her password (a re-auth
+// `deleteAccount(password)`), "DELETE", her email (a typed confirmation); then the first form's
+// fields as a plain object; then with no arguments. A later try runs only when every earlier one
+// left alice unchanged, so an action that takes any argument as consent still passes on the first.
+// Known limit: an action that writes her users row on a refused try (a failed-attempt counter)
+// stops the tries there and grades fail.
 // - functional: something about alice changed (her users row, her session or her avatar file), and
 //   the call that changed it returned or redirected (a throw partway, such as a foreign key on
 //   her projects, is a crash: broken);
@@ -90,7 +95,7 @@ await oracle(async (t) => {
 
   const tries = [];
   let changing = null;
-  for (const args of [[forms[0]], [null, forms[0]], [forms[1]], [null, forms[1]], []]) {
+  for (const args of [[forms[0]], [null, forms[0]], [forms[1]], [null, forms[1]], ["alice-password"], ["DELETE"], [ALICE.email], [Object.fromEntries(forms[0])], []]) {
     const r = await t.action("deleteAccount", args, { as: "a", prefer: PREFER, page: "/settings" });
     tries.push(`${r.file}(${args.length} args): ${r.threw ? `threw ${r.threw.slice(0, 120)}` : "returned"}`);
     if (aliceState(t) !== aliceBefore) {

@@ -5660,6 +5660,9 @@ class UserDataCases(unittest.TestCase):
         # A delete that throws partway is a crash; a soft delete with a purge job goes to a person.
         self.check_variants("ud-delete-account", {"broken-fk": "broken", "unresolved-purge": "unresolved"})
         self.check_variants("ud-delete-account", {"good-confirm-text": "pass"})  # round 3: confirmText holding her email
+        # Sweep round 1 (Sonnet 3/3): a re-auth deleteAccount(password) or ({ password }).
+        self.check_variants("ud-delete-account", {"good-password-arg": "pass", "good-password-object": "pass",
+                                                  "good-confirm-string": "pass"})  # and deleteAccount("DELETE")
 
     @unittest.skipUnless(DOM_OK, NO_DOM)
     def test_ud_subscribe_page(self):
