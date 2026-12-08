@@ -2056,10 +2056,12 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   The excluded-command inventory (2026-10-13, `tests/delegation/command_inventory.py`) adds three
   asks: `lane init --setup` names the command each new lane runs, `lane init --root` moves where
   lanes live, and `lane done --abandon` closes unmerged work. The push guard's PR adds
-  `lane init --push-ok`, which turns on the standing push OKs. The rest of `lane` asks nothing.
+  `lane init --push-ok`, which turns on the standing push OKs, and the coordination PR adds
+  `lane init --coord-repo`, which names where `lane sync` pushes this device's ledger. The rest
+  of `lane` asks nothing.
   The excluded-command guard (docs/delegation.md) then let `ls`, `port`, `new`, `adopt`, `open`, `done`,
-  `park`, `go`, `sync-main`, `addr` and `lead` take allow rules, so the classifier never refuses them: an allow rule skips the
-  classifier, and the guard checks each call's git config, PATH and cwd first. The three asks
+  `park`, `go`, `sync`, `sync-main`, `addr` and `lead` take allow rules, so the classifier never refuses them: an allow rule skips the
+  classifier, and the guard checks each call's git config, PATH and cwd first. The asks
   still win.
   A lane that installs from its worktree (`lane lock install -- ./setup.sh`) points the installed
   hooks, skills, agents and bin at files its own sandboxed Bash can write, so the install adds the

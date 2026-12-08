@@ -761,9 +761,10 @@ listener but its own, and runs when you turn the sandbox off, so each start meet
 approval. Every other subcommand runs sandboxed. `lane lock` and `lane trial` must: the commands
 they run inherit their sandbox.
 
-`ls`, `port`, `new`, `adopt`, `open`, `done`, `park`, `go`, `sync-main`, `addr` and `lead` have allow rules, so auto mode's classifier never refuses
+`ls`, `port`, `new`, `adopt`, `open`, `done`, `park`, `go`, `sync`, `sync-main`, `addr` and `lead` have allow rules, so auto mode's classifier never refuses
 them. Each call meets the excluded-command guard first (docs/delegation.md), and the asks on
-`init --setup`, `init --root`, `init --push-ok` and `done --abandon` still win over the allow rules.
+`init --setup`, `init --root`, `init --push-ok`, `init --coord-repo` and `done --abandon` still win over
+the allow rules.
 
 ## What to write where
 

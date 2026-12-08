@@ -602,7 +602,8 @@ class Baseline(unittest.TestCase):
         # its flag in the state dir. `sync-main` asks gh for the merge commit, fetches, and
         # builds the merge in a store under the state dir that sandboxed Bash can't write
         # (DA15/DA16); only the lead runs it, with a PR number, so a bare `lane sync-main`
-        # stays sandboxed, where it refuses. Only those run sandbox-off: `lane lock
+        # stays sandboxed, where it refuses. `sync` fetches and pushes the coordination repo
+        # with the credential and writes its copy in the same stores' dir. Only those run sandbox-off: `lane lock
         # -- <cmd>` must stay sandboxed, or the command it wraps would run outside the sandbox
         # without the dangerouslyDisableSandbox flag the delete guard checks. `new` and `adopt`
         # run the config's `setup` through a shell, so the config lives in the state dir, which
@@ -610,7 +611,7 @@ class Baseline(unittest.TestCase):
         excluded = S["sandbox"]["excludedCommands"]
         bare = ["lane init", "lane init *", "lane new *", "lane adopt *", "lane ls", "lane ls *",
                 "lane port ls", "lane port ls *", "lane port who *",
-                "lane open *", "lane done *", "lane park *", "lane go *",
+                "lane open *", "lane done *", "lane park *", "lane go *", "lane sync",
                 "lane sync-main *", "lane addr *", "lane lead"]
         self.assertEqual([p for p in excluded if p.split()[0] == "lane"], bare)
         self.assertNotIn("lane *", excluded)
@@ -620,7 +621,7 @@ class Baseline(unittest.TestCase):
         for cmd in ("lane ls", "lane ls --json", "lane port ls", "lane port ls web",
                     "lane port who 5191", "lane open chart-fix", "lane done chart-fix",
                     "lane park chart-fix", "lane go chart-fix quiet", "lane sync-main 42",
-                    "lane addr lead", "lane lead"):
+                    "lane sync", "lane addr lead", "lane lead"):
             self.assertTrue(any(glob_match(p, cmd) for p in excluded), cmd)
 
     def test_pass_respawn_runs_outside_the_sandbox(self):
@@ -1062,7 +1063,7 @@ class Baseline(unittest.TestCase):
         for sub in sorted(allowed):
             # `ls` and `lead` take no argument: `lane lead x` matches neither of its rules.
             # `port` has its verbs, each read-only: `ls` and `who`.
-            samples = {"ls": ["lane ls"], "lead": ["lane lead"],
+            samples = {"ls": ["lane ls"], "lead": ["lane lead"], "sync": ["lane sync"],
                        "port": ["lane port ls", "lane port ls x", "lane port who 5191"]}
             for sample in samples.get(sub, [f"lane {sub} x"]):
                 self.assertTrue(matching("allow", sample), sample)
@@ -1071,8 +1072,12 @@ class Baseline(unittest.TestCase):
             self.assertFalse(matching("allow", verb), verb)
             self.assertFalse(excluded_by(verb), verb)
         for raw in ("lane done x --abandon", "lane init --setup y", "lane init --root y",
-                    "lane init --push-ok", "lane init --cap 3 --push-ok"):
+                    "lane init --push-ok", "lane init --cap 3 --push-ok",
+                    "lane init --coord-repo https://github.com/o/r",
+                    "lane init --device pc --coord-repo=git@github.com:o/r"):
             self.assertTrue(matching("ask", raw), raw)
+        # Naming the device or the person sends nothing anywhere new.
+        self.assertFalse(matching("ask", "lane init --device pc --person Hayden"))
         self.assertFalse(matching("ask", "lane init --no-push-ok"))  # turning it off is safe
 
     def test_memory_is_committed_at_session_start_and_stop(self):
