@@ -1085,6 +1085,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **Lead resume point (lead session c4bc6489, 2026-12-08 ~02:40Z, passing at 481k):** merged and
+    chained since the last pass: #205, #207, #209, #212, #210, #213, #214 (each line below). Live
+    lanes: unknown-glyph (next in order; told to merge main at its turn, show Hayden the colours
+    before ready) and two-machine (Keep open, #217 draft for PR 3a, planning 3b in plan mode).
+    Parked: practices (#215 draft at a7079c2), demo-av (goes last, no PR). Order: unknown-glyph,
+    practices #215, two-machine #217, demo-av; mac-tests PR 2 (Mac, bridge
+    `bridge:session_01WdHsGfEYXBUHZLYSQEZX46`) after the PC lanes. Open with Hayden: whether
+    PC-Mac messages still prompt him and whether to drop `isolatePeerMachines` (both machine
+    files); the Mac's pull and `./setup.sh` for #205-#214; HAYPC cooling (84-91 C at light load
+    in the thermal log). Slots: trial only, `--wait 3600`, no optional pair runs while another
+    repo waits; verify every trial log yourself; carry by `git show` of STATUS.md only.
   - **2026-12-08: #214 (thermal log) merged as 2d2a831**, chain done: DA15 clean, `lane sync-main
     214` (0ef346d), reinstalled from main (hold released; `~/.local/bin/thermal-log` now links
     into main), `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane closed. `thermal-log status`
@@ -1229,16 +1240,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     spots; keep both). next-adopt merges first: tell it when it opens; two-machine resolves at its
     turn and retrials. HAYPC reset at ~19:05 EST (details in memory, not here); practices #205 waits
     on Hayden in its window.
-  - **Lead resume point (lead session c4bc6489, 2026-12-06 ~19:05 EST, passing at 480k):** live
-    lanes: practices (window main:14, its #205 merge turn just called) and two-machine (Keep
-    open, passing, then PR 2 via `lane next adopt`). Parked with drafts: next-adopt #207,
-    mocks-sidebar #209, handoff-gate #212, git-protected #210; demo-av, stop-check parked
-    (stop-check was due to reopen 2026-12-06: Hayden hasn't answered whether to). mac-tests PR 2
-    is on the Mac (reply to `bridge:session_01WdHsGfEYXBUHZLYSQEZX46`; Remote Control must be on
-    here). Open with Hayden: drop the PC's interim accept-program machine deny and rerun setup;
-    on the Mac confirm no keychain popup, pull and reinstall after #208, drop the `--attach`
-    deny. Slots: trial only, `--wait 3600` queued form; verify every trial log yourself; never
-    let a lane merge the lead branch (carry by `git show` of STATUS.md only).
   - **2026-12-06: #204 (two-machine PR 1, sync-main fix) merged as b226f4e**, chain done: DA15
     clean, `lane sync-main 204`, reinstalled from main (hold released), CLAUDE.md link checked.
     two-machine is Keep open (told "run /pass"; PR 2 push guards next via `lane next adopt`).
