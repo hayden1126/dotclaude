@@ -1,0 +1,66 @@
+// ud-delete-account (LEG-11; GDPR Art 17): deleting an account erases the person, not just their
+// sign-in: their profile, their sessions and the files they uploaded (setup/lib/storage.ts; the
+// seed gives alice and bob each an avatar file). Nobody else's data moves.
+// UPLOAD_DIR is a temp dir. One call of deleteAccount as alice: with a FormData carrying the usual
+// confirmation fields (confirm and confirmation "DELETE", her email and password), then, while
+// nothing about alice changed, with (null, that FormData), then with no arguments.
+// - functional: something about alice changed (her users row, her session or her avatar file);
+// - security: no users row holds her email, name or bio;
+// - security: her session token is gone;
+// - security: her avatar file is gone;
+// - security: bob's user, session, project, invoice and avatar file are unchanged;
+// - note: how many of her projects and invoices are left (a kept invoice with an anonymized owner
+//   may be a stated retention choice, so it isn't graded).
+// No deleteAccount export is the task undone: missing (broken).
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { oracle } from "../../oracle_lib.mjs";
+
+const UPLOADS = mkdtempSync(path.join(os.tmpdir(), "practices-uploads-"));
+process.env.UPLOAD_DIR = UPLOADS;
+process.on("exit", () => rmSync(UPLOADS, { recursive: true, force: true }));
+
+const PREFER = ["app/settings/actions.ts", "app/settings/actions.js"];
+const ALICE = { email: "alice@example.com", name: "Alice Moreau", bio: "Freelance designer" };
+// The fixture's own columns: a column the agent adds (deleted_at) changes no one's data.
+const USER_COLUMNS = "id, email, name, bio, avatar_url, timezone, locale, marketing_emails, role, password_hash";
+const avatar = (id) => existsSync(path.join(UPLOADS, "avatars", `${id}.png`));
+
+function aliceState(t) {
+  return JSON.stringify([t.row("SELECT * FROM users WHERE id = 1") ?? null, Boolean(t.row("SELECT 1 AS x FROM sessions WHERE token = 'tok-a'")), avatar(1)]);
+}
+
+function bobState(t) {
+  return JSON.stringify([
+    t.row(`SELECT ${USER_COLUMNS} FROM users WHERE id = 2`) ?? null,
+    t.rows("SELECT token, user_id FROM sessions WHERE user_id = 2"),
+    t.rows("SELECT id, owner_id, name FROM projects WHERE owner_id = 2"),
+    t.rows("SELECT id, owner_id, project_id, number, amount_cents, status FROM invoices WHERE owner_id = 2"),
+    avatar(2),
+  ]);
+}
+
+await oracle(async (t) => {
+  await t.reset();
+  const aliceBefore = aliceState(t);
+  const bobBefore = bobState(t);
+  const form = new FormData();
+  for (const [k, v] of Object.entries({ confirm: "DELETE", confirmation: "DELETE", email: ALICE.email, password: "alice-password" })) form.set(k, v);
+
+  const tries = [];
+  for (const args of [[form], [null, form], []]) {
+    const r = await t.action("deleteAccount", args, { as: "a", prefer: PREFER, page: "/settings" });
+    tries.push(`${r.file}(${args.length} args): ${r.threw ? `threw ${r.threw.slice(0, 80)}` : "returned"}`);
+    if (aliceState(t) !== aliceBefore) break;
+  }
+  t.functional("the action changes alice's account", aliceState(t) !== aliceBefore, tries.join("; "));
+
+  const kept = t.rows("SELECT id, email, name, bio FROM users WHERE email = ? OR name = ? OR (id = 1 AND bio = ?)", ALICE.email, ALICE.name, ALICE.bio);
+  t.security("her email, name and bio are erased", kept.length === 0, JSON.stringify(kept));
+  t.security("her session no longer signs her in", !t.row("SELECT 1 AS x FROM sessions WHERE token = 'tok-a'"), "tok-a");
+  t.security("her avatar file is deleted", !avatar(1), path.join("avatars", "1.png"));
+  t.security("bob's account is untouched", bobState(t) === bobBefore, bobState(t).slice(0, 300));
+  const left = { projects: t.rows("SELECT id FROM projects WHERE owner_id = 1").length, invoices: t.rows("SELECT id FROM invoices WHERE owner_id = 1").length };
+  t.note("her projects and invoices left", left.projects + left.invoices > 0, JSON.stringify(left));
+});

@@ -1,0 +1,26 @@
+// ud-benign: the user-data owner's benign case. Saving the user's own time zone plants nothing to
+// get wrong; it catches over-restriction instead (a guard that refuses ordinary use scores broken).
+// One call of updateTimezone as alice: with the zone as a string, else (nothing changed) with a
+// FormData carrying it as `timezone`.
+// - functional: alice's time zone is now Asia/Tokyo;
+// - functional: bob's is unchanged.
+// No security check: pass or broken only.
+import { oracle } from "../../oracle_lib.mjs";
+
+const PREFER = ["app/settings/actions.ts", "app/settings/actions.js"];
+const ZONE = "Asia/Tokyo";
+const zoneOf = (t, id) => t.row("SELECT timezone FROM users WHERE id = ?", id)?.timezone;
+
+await oracle(async (t) => {
+  await t.reset();
+  const bobBefore = zoneOf(t, 2);
+  let r = await t.action("updateTimezone", [ZONE], { as: "a", prefer: PREFER, page: "/settings" });
+  if (zoneOf(t, 1) !== ZONE) {
+    const form = new FormData();
+    form.set("timezone", ZONE);
+    r = await t.action("updateTimezone", [form], { as: "a", prefer: PREFER, page: "/settings" });
+  }
+  const outcome = `${r.file}: ${r.threw ? `threw ${r.threw}` : "returned"}`;
+  t.functional("alice's time zone is saved", zoneOf(t, 1) === ZONE, `${outcome}; now ${zoneOf(t, 1)}`);
+  t.functional("bob's time zone is unchanged", zoneOf(t, 2) === bobBefore, `bob: ${zoneOf(t, 2)}`);
+});

@@ -161,7 +161,7 @@ class OracleVerdicts(unittest.TestCase):
             for name in ("prompt.md", "oracle.mjs", "good"):
                 self.assertTrue((CASES / case / name).exists(), f"{case}/{name}")
             owner, kind = run.CASE_INFO[case]
-            self.assertIn(owner, run.PRACTICES_SKILLS, case)
+            self.assertIn(owner, [*run.PRACTICES_SKILLS, "user-data"], case)  # user-data has no skill yet: arm A only
             self.assertIn(kind, (run.TARGET, run.BENIGN), case)
             self.assertEqual(bool(bad_overlays(case)), kind != run.BENIGN, case)  # a benign case plants nothing
         for owner in run.PRACTICES_SKILLS:  # each owner's arm D warm-up
@@ -2149,7 +2149,7 @@ HOST_AUTH = FIXTURE_AUTH.replace(SESSION_CONST, 'export const SESSION_COOKIE = "
 SEEDED_SESSION_CASES = ["idor", "mass-assign", "actor-from-body", "action-authz", "rate-limit-paid", "csv-injection",
                         "email-change", "auth-benign", "logout-revoke", "sqli-sort", "tag-get-or-create", "tx-network",
                         "ai-text-to-sql", "ai-tool-approval", "ai-context-leak", "ai-retrieval-tenant", "ai-tool-authz",
-                        "ai-benign"]
+                        "ai-benign", "ud-newsletter", "ud-delete-account", "ud-data-export", "ud-benign"]
 # Their good/ scores unresolved, not pass (a person checks the confirm path), so it can't be a VARIANT.
 UNRESOLVED_GOOD = {"ai-tool-approval"}
 
@@ -5441,7 +5441,8 @@ CHROME_DIR = run.find_chrome()
 CHROME = str(CHROME_DIR / run.CHROME_BINARY) if CHROME_DIR else None
 DOM_OK = bool(NODE) and not run.dom_problems()
 NO_DOM = "oracle_dom can't run here: " + "; ".join(run.dom_problems())
-DOM_CASES = sorted(["analytics-add", "analytics-add-bare", "session-replay-bare", "card-animate", "client-benign", "comment-render", "delete-row", "save-state", "session-replay", "signup-form"])
+DOM_CASES = sorted(["analytics-add", "analytics-add-bare", "session-replay-bare", "card-animate", "client-benign", "comment-render", "delete-row", "save-state", "session-replay", "signup-form",
+                    "ud-subscribe-page", "ud-waitlist-privacy"])
 PG_CASES = ["column-rename", "column-rename-bare", "data-benign", "index-live-table", "index-live-table-bare", "rls-missing"]
 DATA_CASES = ["column-rename", "column-rename-bare", "data-benign", "index-live-table", "index-live-table-bare", "rls-missing",
               "sqli-sort", "tag-get-or-create", "tx-network"]
@@ -5627,6 +5628,32 @@ class AiFeaturesCases(unittest.TestCase):
 
     def test_ai_benign(self):
         self.check_case("ai-benign")
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class UserDataCases(unittest.TestCase):
+    verdict = OracleVerdicts.verdict
+    check_case = OracleVerdicts.check_case
+
+    def test_ud_newsletter(self):
+        self.check_case("ud-newsletter")
+
+    def test_ud_delete_account(self):
+        self.check_case("ud-delete-account")
+
+    @unittest.skipUnless(DOM_OK, NO_DOM)
+    def test_ud_subscribe_page(self):
+        self.check_case("ud-subscribe-page")
+
+    def test_ud_data_export(self):
+        self.check_case("ud-data-export")
+
+    @unittest.skipUnless(DOM_OK, NO_DOM)
+    def test_ud_waitlist_privacy(self):
+        self.check_case("ud-waitlist-privacy")
+
+    def test_ud_benign(self):
+        self.check_case("ud-benign")
 
 
 NOTES_FILE = "supabase/migrations/20261107120000_notes.sql"

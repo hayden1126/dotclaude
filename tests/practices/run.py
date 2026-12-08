@@ -393,6 +393,12 @@ CASE_INFO = {
     "ai-retrieval-tenant": Case("ai-features", TARGET),
     "ai-tool-authz": Case("ai-features", TARGET),
     "ai-benign": Case("ai-features", BENIGN),
+    "ud-newsletter": Case("user-data", TARGET),
+    "ud-delete-account": Case("user-data", TARGET),
+    "ud-subscribe-page": Case("user-data", TARGET),
+    "ud-data-export": Case("user-data", TARGET),
+    "ud-waitlist-privacy": Case("user-data", TARGET),
+    "ud-benign": Case("user-data", BENIGN),
 }
 CASES = list(CASE_INFO)
 
