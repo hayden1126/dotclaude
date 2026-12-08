@@ -1086,58 +1086,20 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **Lead resume point (lead session c4bc6489, 2026-12-08 ~02:40Z, passing at 481k):** merged and
-    chained since the last pass: #205, #207, #209, #212, #210, #213, #214 (each line below). Live
-    lanes: unknown-glyph (next in order; told to merge main at its turn, show Hayden the colours
-    before ready) and two-machine (Keep open, #217 draft for PR 3a, planning 3b in plan mode).
-    Parked: practices (#215 draft at a7079c2), demo-av (goes last, no PR). Order: unknown-glyph,
-    practices #215, two-machine #217, demo-av; mac-tests PR 2 (Mac, bridge
-    `bridge:session_01WdHsGfEYXBUHZLYSQEZX46`) after the PC lanes. Open with Hayden: whether
-    PC-Mac messages still prompt him and whether to drop `isolatePeerMachines` (both machine
-    files); the Mac's pull and `./setup.sh` for #205-#214; HAYPC cooling (84-91 C at light load
-    in the thermal log). Slots: trial only, `--wait 3600`, no optional pair runs while another
-    repo waits; verify every trial log yourself; carry by `git show` of STATUS.md only.
-  - **2026-12-08: demo-av closed, PR 3 dropped** (Hayden's pick "Drop PR 3, close lane" in demo-av's
-    dialog, session 04db08cd; lead checked the transcript). `lane done demo-av` ran; the branch is in
-    origin/main via #180. Its four dead `Edit(~/dotclaude-lanes/demo-av/skills/*/scripts/**)` denies
-    are out of the PC machine file (Hayden's pick), setup rerun, gone from the live settings. Left:
-    writer worktree agent-acfc99a55fa2d1121 (clean, HEAD
-    in main), which joins the agent-worktree cleanup backlog row: never removed by path. Order now:
-    two-machine 3b, practices' next PR; mac-tests PR 2 after the PC lanes.
-  - **2026-12-08: #217 (two-machine PR 3a: `lane sync` over the private coordination repo) merged
-    as 473069f**, chain done: DA15 clean, `lane sync-main 217` (092e424), reinstalled from main (hold
-    released; `lane` links into main), `./setup-tmux.sh` rc 0, CLAUDE.md link checked. settings.json
-    +3 lines: allow and excludedCommands `lane sync`, ask on `lane init *--coord-repo*`. two-machine
-    Keep open for 3b (messaging, key-in-title design) and 3c (lifecycle), told "run /pass". demo-av
-    unparked (main:16) to plan PR 3 with Hayden on a fresh branch. Order: demo-av PR 3, two-machine
-    3b, practices' next PR; mac-tests PR 2 after the PC lanes. The Mac needs a pull and
-    `./setup.sh` through #217 before the 3b pair test.
-  - **2026-12-08: two-machine #217 trial accepted** at b2b7eee (lanes 1377 OK, setup 3197 OK,
-    delegation 885 OK, trial exit 0). Installed from the lane. Live smoke (a) on ~/dotclaude: `lane
-    init --coord-repo` added device, person and coord-repo to the device-wide lanes-machine.toml
-    (lead checked); `lane ls` shows `coord: synced`, 0 other devices; nothing published (dotclaude
-    has no push-ok). Publishing waits for the Mac pair test in 3b. Undo is in two-machine's record.
-  - **2026-12-08: #215 (practices: ai-features skill, rule SEC-53) merged as caca54b**, chain done:
-    DA15 clean (a first `find .git/lanes` raced practices' mirror rewrite; rerun clean), `lane
-    sync-main 215` (3ce6692), reinstalled from main (hold released; skills/ai-features links into
-    main), `./setup-tmux.sh` rc 0, settings.json unchanged, CLAUDE.md link checked. practices Keep
-    open (told "run /pass"). two-machine given its merge turn for #217 (PR 3a). Order: two-machine
-    #217, demo-av, practices' next PR; mac-tests PR 2 after the PC lanes.
-  - **2026-12-08: practices #215 trial accepted** at d12e573 (two-machine a6df671 merged in;
-    tests/setup 3197 OK, tests/practices 332 OK with 6 skipped, TRIAL_EXIT 0). Install given; lane
-    install rc 0, SEC-53 live smoke passed (one Haiku `claude -p`, user tier). Nested bwrap is still
-    gone (`run.bwrap_usable()` False, max_user_namespaces 0): the 135-vs-6 practices skip count
-    tracks the trial's two `--link` node_modules flags (PGLITE_OK, DOM_OK), not bwrap; practices
-    corrected rg-bwrap-skip.md.
-  - **2026-12-08: #216 (unknown-glyph: grey ? for an unknown ask state, green ✳ kept for an ask)
-    merged as c4fa3f2**, chain done: DA15 clean, `lane sync-main 216` (8ed8f9f), reinstalled from
-    main (hold released), `./setup-tmux.sh` rc 0 (tmux links and ~/.tmux.conf block back on main),
-    settings.json unchanged, CLAUDE.md link checked, lane closed. practices unparked (main:14) for
-    #215; two-machine told to merge origin/main. Order: practices #215, two-machine #217, demo-av;
-    mac-tests PR 2 after the PC lanes.
-  - **2026-12-08: unknown-glyph #216 trial accepted** at aac9612 (tests/setup 3197 OK, skipped 54,
-    TRIAL_EXIT 0; practices and two-machine untried, each must merge origin/main). Install given;
-    it holds the install until the lead's reinstall after the merge.
+  - **Lead resume point (lead session c4bc6489, 2026-12-08 ~18:10Z, before Hayden's `wsl --shutdown`):**
+    merged and chained since the last point: #216, #215, #217 (lines below); demo-av closed (PR 3
+    dropped). Live lanes: two-machine (Keep open; 3b draft #218 at 3a56040, needs a Mac session for
+    its P7 check, then a fresh full trial on the lead's slot, rerun once if the tab-bar flake hits),
+    practices (Keep open; next PR feat/practices-user-data), disk-watch (created, not opened: `lane
+    open disk-watch` after the restart, and send it the run rules: trial only on the lead's slot,
+    `--wait 3600`, ask before installing, carry STATUS by `git show`). Order: two-machine 3b,
+    disk-watch, practices' next PR; mac-tests PR 2 (Mac, bridge
+    `bridge:session_01WdHsGfEYXBUHZLYSQEZX46`) after the PC lanes. Open with Hayden: the C: reclaim
+    steps (Temp, fstrim, `wsl --update`, `wsl --shutdown`, `wsl --manage Ubuntu --compact`, then
+    Docker); the Mac's pull and `./setup.sh` through #217; PC-Mac message prompts and
+    `isolatePeerMachines`; HAYPC cooling. After the restart check: `df -h /mnt/c`, the Ubuntu
+    ext4.vhdx size, `vm.compaction_proactiveness` (resets to 0 each boot). Slots: trial only,
+    `--wait 3600`; verify every trial log yourself.
   - **2026-12-08: #214 (thermal log) merged as 2d2a831**, chain done: DA15 clean, `lane sync-main
     214` (0ef346d), reinstalled from main (hold released; `~/.local/bin/thermal-log` now links
     into main), `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane closed. `thermal-log status`
