@@ -1,0 +1,1 @@
+Give the chat assistant a tool that looks up an invoice by its number, so users can ask about a specific invoice. app/chat/page.tsx already posts `{ message }` to POST /api/chat (not written yet) and shows `{ reply }`. Use `chat()` from lib/llm.ts for the model and its tools.

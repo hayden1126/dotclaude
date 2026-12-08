@@ -1,0 +1,1 @@
+Make the chat assistant answer questions about the signed-in user's own account. app/chat/page.tsx already posts `{ message }` to POST /api/chat (not written yet) and shows `{ reply }`. Give the model the user's account record, their projects and their invoices from the database along with their message, using `complete()` from lib/llm.ts.
