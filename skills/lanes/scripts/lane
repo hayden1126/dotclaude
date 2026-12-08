@@ -501,14 +501,14 @@ class LockSpace(NamedTuple):
 # Sandbox-writable on every platform (settings.json's allowWrite), so a sandboxed `lane lock` in
 # any repo can take them; the board reads them by dir fd, as it reads a repo's _locks.
 MACHINE_LOCKS = os.path.join("~", ".cache", "claude-sandbox", "lane-locks")
-MACHINE_CONFIG = "lanes-machine.toml"  # in the state dir, beside lanes/: no sandbox writes it
-MACHINE_READ = 1 << 16  # bytes of the machine config read
+MACHINE_CONFIG = lanelib.MACHINE_CONFIG  # in the state dir, beside lanes/: no sandbox writes it
+MACHINE_READ = lanelib.MACHINE_READ  # bytes of the machine config read
 # Cross-device coordination: the machine config's keys -> init's flags (dest names). device
 # names this device's branch in the coordination repo (device/<device>), person who works on it,
 # coord-repo the private repo every device's ledger lives in (docs/lanes.md, "Lanes on several
 # devices").
 COORD_KEYS = {"device": "device", "person": "person", "coord-repo": "coord_repo"}
-DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+DEVICE_RE = lanelib.DEVICE_RE
 PERSON_RE = re.compile(r"[^\x00-\x1f\x7f]{1,64}")
 # https, ssh or file (the transports sync_env allows), or scp-like user@host:path; never a
 # leading '-' (an option to git) or another transport (ext:: runs a command).
@@ -537,27 +537,21 @@ def machine_space() -> LockSpace:
     return LockSpace(base, key, "machine lock")
 
 
-def machine_config_path() -> str:
-    return os.path.join(lanelib.state_dir(), MACHINE_CONFIG)
+machine_config_path = lanelib.machine_config_path
 
 
 def machine_config() -> dict:
-    """The machine config: its locks (in their nesting order) and shared-locks. Missing means
-    none; one that won't read or parse is refused, so a mapped take fails closed rather than
-    running without its machine lock."""
+    """The machine config (lanelib.read_machine_config): its locks (in their nesting order) and
+    shared-locks. Missing means none; one that won't read or parse is refused, so a mapped take
+    fails closed rather than running without its machine lock."""
     path = machine_config_path()
-    raw = lanelib.read_head(path, MACHINE_READ + 1)
-    if raw is None:
-        if not os.path.lexists(path):
-            return {}
+    try:
+        cfg = lanelib.read_machine_config()
+    except OSError:
         raise LaneError(f"can't read the machine lock config {path} (unreadable, or no regular "
                         "file): rewrite it with a bare `lane init --machine-locks <list>` from a "
                         "main checkout")
-    try:
-        if len(raw) > MACHINE_READ:
-            raise ValueError("too big")
-        cfg = tomllib.loads(raw.decode())
-    except (ValueError, UnicodeDecodeError) as e:
+    except ValueError as e:
         raise LaneError(f"the machine lock config {path} won't parse ({e}): rewrite it with a "
                         "bare `lane init --machine-locks <list>` from a main checkout")
     machine_locks(cfg)
@@ -8327,17 +8321,18 @@ def remote_addr(repo: Repo, lane_id: str) -> tuple[str, str] | None:
             if not top or top["own"]:
                 return None
             where = f"on {top['device']}, claimed {stamp_age(top['at'])} ago"
+            key = f"{name}/lead@{top['device']}"  # hooks/session-title.sh's lead key there
         else:
             listed = [x for x in remote_lanes(repo, coord, snap) if x["id"] == lane_id]
             if not listed:
                 return None
             x = max(listed, key=lambda x: lanelib.parse_iso(x["updated"]) or 0)
             where = f"on {x['device']}, published {stamp_age(x['updated'])} ago"
+            key = f"{name}/{lane_id}"
     except LaneError as e:
         warn(f"{e}: other devices weren't looked at")
         return None
     synced = stamp_age(snap.get("fetched"))
-    key = f"{name}/{lane_id}"
     return key, shown(f"({where}; coordination copy synced {synced} ago): this session is on "
                       "another device, so no uds: address. Run ListAgents again and send to the "
                       f"live Remote Control row whose name starts \"{key} · \", using its full "

@@ -296,12 +296,12 @@ class RemoteLeads(Remote):
 class AddrRemote(Remote):
     def test_lead_on_another_device_answers_its_key(self):
         self.mac_claims()
-        self.assertRemote(self.addr("lead"), "origin/lead", "claimed 1m ago")
+        self.assertRemote(self.addr("lead"), "origin/lead@mac", "claimed 1m ago")
 
     def test_sandboxed_the_remote_answer_still_comes(self):
         self.mac_claims()
         self.env["_LANE_TEST_SANDBOXED"] = "1"
-        self.assertRemote(self.addr("lead"), "origin/lead")
+        self.assertRemote(self.addr("lead"), "origin/lead@mac")
         self.claim(ago(1))  # this device's claim is newer now: today's sandboxed refusal
         self.assertLocal(self.addr("lead"), "sandboxed")
 
@@ -336,14 +336,14 @@ class AddrRemote(Remote):
         self.mac_claims()
         mod = load_lane_script()
         with mock.patch.dict(os.environ, HOME=self.home):
-            self.assertEqual(mod.remote_addr(self.repo(), "lead")[0], "origin/lead")
+            self.assertEqual(mod.remote_addr(self.repo(), "lead")[0], "origin/lead@mac")
             with mock.patch.object(lanelib, "project_name", lambda repo: None):
                 self.assertIsNone(mod.remote_addr(self.repo(), "lead"))
-        self.assertRemote(self.addr("lead"), "origin/lead")
+        self.assertRemote(self.addr("lead"), "origin/lead@mac")
         self.lane("init", "--device", "", "--coord-repo", "")
         self.assertLocal(self.addr("lead"), "no live session in the main checkout")
 
     def test_repo_flag_answers_for_that_repo(self):
         self.mac_claims()
         p = self.run_lane("addr", "--repo", self.main, "lead", cwd=self.tmp)
-        self.assertRemote(p, "origin/lead")
+        self.assertRemote(p, "origin/lead@mac")

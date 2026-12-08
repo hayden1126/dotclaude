@@ -56,6 +56,34 @@ class TitleKey(LanesRepo):
         self.set_lead("sid-1")
         self.assertEqual(self.title(self.main), "dotclaude/lead · fix it")
 
+    def device(self, body):
+        """Write this machine's config (the state dir's lanes-machine.toml), as `lane init`
+        would, or a broken one."""
+        state = os.path.join(self.env["XDG_STATE_HOME"], "dotclaude")
+        os.makedirs(state, exist_ok=True)
+        self.write(os.path.join(state, "lanes-machine.toml"), body)
+
+    def test_the_recorded_lead_key_carries_this_devices_name(self):
+        # Two devices' recorded leads would both title "<project>/lead": the device tells them
+        # apart, so the send rule `lane addr lead` gives picks one row.
+        self.set_lead("sid-1")
+        self.device('device = "pc"\ncoord-repo = "file:///x/coord.git"\n')
+        self.assertEqual(self.title(self.main), "dotclaude/lead@pc · fix it")
+        self.assertEqual(self.title(self.lane_path("lane-x")), "dotclaude/lane-x · fix it")
+        self.device('coord-repo = "file:///x/coord.git"\n')  # no device: no coordination
+        self.assertEqual(self.title(self.main), "dotclaude/lead · fix it")
+        self.device('device = "pc"\n')  # no coordination repo: as coord_config, none
+        self.assertEqual(self.title(self.main), "dotclaude/lead · fix it")
+
+    def test_a_broken_machine_config_keeps_todays_title(self):
+        self.set_lead("sid-1")
+        for body in ('device = "PC 1"\ncoord-repo = "file:///x"\n', "device = [unclosed\n",
+                     "x" * (1 << 17)):
+            with self.subTest(body[:20]):
+                self.device(body)
+                self.assertEqual(self.title(self.main), "proj · fix it")
+        self.assertEqual(self.title(self.lane_path("lane-x")), "dotclaude/lane-x · fix it")
+
     def test_another_main_session_keeps_its_dir_name(self):
         self.assertEqual(self.title(self.main), "proj · fix it")  # no lead record
         self.set_lead("sid-2")

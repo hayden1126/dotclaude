@@ -1963,8 +1963,12 @@ hooks/session-title.sh sets on each prompt, not the `--name` it launched with. S
 the title starts with a key that names the session on every device:
 
 - `<project>/<lane id> · <summary>` in a lane's worktree.
-- `<project>/lead · <summary>` in the main checkout, only for the session the lead record names
-  (its session id is the record's `sessionId`).
+- `<project>/lead@<device> · <summary>` in the main checkout, only for the session the lead
+  record names (its session id is the record's `sessionId`). `<device>` is this machine's
+  coordination name (the machine config's `device`, read with its `coord-repo`, as `lane` reads
+  them); with no coordination repo the key is `<project>/lead`. Each device records its own lead,
+  so without the device two devices' leads would both title `<project>/lead` and the send rule
+  below couldn't pick one row.
 - Every other session keeps `<dir> · <summary>`.
 
 `<project>` is lanelib.project_name: the last path part of the base remote's URL, minus `.git`
@@ -1972,7 +1976,8 @@ the title starts with a key that names the session on every device:
 makes that call only once it has found a lane or the lead. A key is never clipped, and the summary
 after it gets at least 8 characters, since the send rule below matches `"<key> · "`. With no
 lanelib beside the hook, no base remote, a broken lanes config or any other error, the title
-stays `<dir> · <summary>`. The tab bar strips the key as it strips a repo name.
+stays `<dir> · <summary>`, and so does the lead's with a machine config that won't read or a
+device name `lane init` would refuse. The tab bar strips the key as it strips a repo name.
 
 **The lead claim.** An explicit `lane lead` stamps a claim (its time, beside the lead record in
 the state dir, which no sandboxed Bash can write). On a device with a coordination repo it then
@@ -1988,7 +1993,7 @@ lead claimed on <device> (<person>) <age> ago`, and, when this device also recor
 
 **`lane addr` for a session on another device.** `lane addr lead`, when the newest claim is
 another device's, and `lane addr <id>`, for a lane no record here holds that another device
-lists, print the key (`<project>/lead`, `<project>/<id>`) on stdout instead of a `uds:` address.
+lists, print the key (`<project>/lead@<device>`, the claim's device, or `<project>/<id>`) on stdout instead of a `uds:` address.
 Stderr names the device, the claim's or ledger's age and the send rule: run ListAgents again and
 send to the live Remote Control row whose name starts `"<key> · "`, by its full name and
 `[ref]`; a bare key doesn't reach it. It reads only the snapshot, so it works sandboxed. With no

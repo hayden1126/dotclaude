@@ -35,12 +35,14 @@
 # In a lanes repo (skills/lanes) the <repo> part becomes the session's cross-device
 # key, the one `lane addr` hands out for a session on another device, whose Remote
 # Control name is this title: "<project>/<lane id>" in a lane's worktree, and
-# "<project>/lead" in the main checkout for the session the lead record names. Every
-# other session keeps the dir name. lanelib is imported from beside this script's
+# "<project>/lead@<device>" in the main checkout for the session the lead record names,
+# device being this machine's coordination name (lanelib.coord_device; "<project>/lead"
+# with none). Each device records its own lead, so the device keeps two devices' leads
+# apart in ListAgents. Every other session keeps the dir name. lanelib is imported from beside this script's
 # real path (<hooks>/../skills/lanes/scripts), the common dir is read from the .git
 # entry, and the project name (lanelib.project_name) costs ONE git subprocess, which
-# reads the base remote's URL from the common dir's config; it runs only once a lane
-# or the recorded lead is found. A key is never clipped, and the summary after it gets
+# reads the base remote's URL from the common dir's config; it and the machine config's
+# read (the lead only) run only once a lane or the recorded lead is found. A key is never clipped, and the summary after it gets
 # at least KEY_SUMMARY_MIN characters even past TITLE_MAX: `lane addr` tells senders
 # to match a name that starts "<key> · ". Known limit: with no summary at all (no
 # cached label and an empty prompt) the title is the bare key, which that match
@@ -150,8 +152,9 @@ def common_dir(root):
     return os.path.join(gd, cd) if cd else None
 
 def lane_key(root, session_id):
-    """"<project>/<lane id>" in a lane's worktree, "<project>/lead" in the main checkout for
-    the session the lead record names; None otherwise and on any error (fail open)."""
+    """"<project>/<lane id>" in a lane's worktree, "<project>/lead@<device>" in the main
+    checkout for the session the lead record names ("<project>/lead" with no coordination
+    device); None otherwise and on any error (fail open)."""
     try:
         hooks = sys.argv[1] if len(sys.argv) > 1 else ""
         if not (hooks and root):
@@ -169,7 +172,8 @@ def lane_key(root, session_id):
             lead = lanelib.read_lead(repo)
             if not (session_id and lead and lead["sessionId"] == session_id):
                 return None
-            suffix = "lead"
+            device = lanelib.coord_device()   # raises on a broken machine config: today's title
+            suffix = "lead@" + device if device else "lead"
         else:
             return None
         name = lanelib.project_name(repo)   # the one git call, only past the checks above
@@ -267,7 +271,7 @@ if INCLUDE_BRANCH and is_git and not key:
     if br:
         repo = "%s (%s)" % (repo, clip(br, 20))
 
-label = repo                                         # "dotclaude", "dotclaude/lead"
+label = repo                                         # "dotclaude", "dotclaude/lead@pc"
 if label_cache:
     summary = label_cache                            # (1) our Haiku short label
 elif prompt:

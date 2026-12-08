@@ -340,6 +340,48 @@ def state_dir() -> str:
                         "dotclaude")
 
 
+MACHINE_CONFIG = "lanes-machine.toml"  # in the state dir, beside lanes/: no sandbox writes it
+MACHINE_READ = 1 << 16  # bytes of the machine config read
+# A coordination device's name: it names the branch device/<name> in the coordination repo and
+# ends the recorded lead's title key (`<project>/lead@<name>`).
+DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+
+
+def machine_config_path() -> str:
+    return os.path.join(state_dir(), MACHINE_CONFIG)
+
+
+def read_machine_config() -> dict:
+    """The machine config (written only by a bare `lane init`), parsed; {} when it is missing.
+    OSError when it won't read or is no regular file (read_head: a FIFO never blocks), ValueError
+    when it is too big or won't parse. `lane` and hooks/session-title.sh both read it here."""
+    path = machine_config_path()
+    raw = read_head(path, MACHINE_READ + 1)
+    if raw is None:
+        if not os.path.lexists(path):
+            return {}
+        raise OSError(f"{path}: unreadable, or no regular file")
+    if len(raw) > MACHINE_READ:
+        raise ValueError("too big")
+    try:
+        return tomllib.loads(raw.decode())
+    except UnicodeDecodeError as e:
+        raise ValueError(str(e))
+
+
+def coord_device() -> str:
+    """This device's coordination name: the machine config's device when it and coord-repo are
+    both set (when `lane`'s coord_config finds a coordination repo), else ''. Raises as
+    read_machine_config does, and ValueError on a device DEVICE_RE refuses."""
+    cfg = read_machine_config()
+    url, device = str(cfg.get("coord-repo", "")), str(cfg.get("device", ""))
+    if not url or not device:
+        return ""
+    if not DEVICE_RE.fullmatch(device):
+        raise ValueError(f"device {device!r}")
+    return device
+
+
 class Repo:
     """Where a directory sits: its checkout, the shared common dir and the main checkout."""
 
