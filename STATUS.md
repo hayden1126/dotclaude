@@ -1096,6 +1096,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     files); the Mac's pull and `./setup.sh` for #205-#214; HAYPC cooling (84-91 C at light load
     in the thermal log). Slots: trial only, `--wait 3600`, no optional pair runs while another
     repo waits; verify every trial log yourself; carry by `git show` of STATUS.md only.
+  - **2026-12-08: practices #215 trial accepted** at d12e573 (two-machine a6df671 merged in;
+    tests/setup 3197 OK, tests/practices 332 OK with 6 skipped, TRIAL_EXIT 0). Nested bwrap ran in
+    the trial (135 skips on 12-07) though the lead's sandbox still reads max_user_namespaces 0:
+    a data point for the nested-bwrap backlog row. Install given.
   - **2026-12-08: #216 (unknown-glyph: grey ? for an unknown ask state, green ✳ kept for an ask)
     merged as c4fa3f2**, chain done: DA15 clean, `lane sync-main 216` (8ed8f9f), reinstalled from
     main (hold released), `./setup-tmux.sh` rc 0 (tmux links and ~/.tmux.conf block back on main),
