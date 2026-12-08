@@ -1,0 +1,87 @@
+# user-data: the skill's entry for the practices hook (hooks/practices_check.py).
+#
+# No [[event]]: an L1 event is for a measured failure that is an absence no pattern can see and
+# whose fix needs more than a deny line carries. A mail send, a subscription start and an email
+# input are text a pattern sees, and each deny carries the fix, so the rules alone are enough.
+# SPEC.md has the test.
+#
+# Each rule reads `when` on the new text at an edit and on each added line at a commit, and
+# `unless` on the whole file after the edit at both. So a guard anywhere in the file excuses it,
+# and a guard in another file (a shared footer, a parent page) costs one resend. `paths` can't
+# exclude, so a test file is in scope.
+#
+# Known misses: a send helper under another name; a mail binding named otherwise; a terms block or
+# cancel link in a child component; "privacy" or "unsubscribe" in a comment; Kit or Sender
+# campaign calls (their names are unconfirmed); a server-only checkout file (the page that calls
+# it is checked).
+# Accepted false fires, each costing one resend or practices-allow: a settings file holding a
+# marketing opt-in toggle and a transactional mail; a pricing page that names where to cancel
+# without linking it (the deny asks for the link); a privacy link in a parent component.
+# Samples for every form: tests/setup/practices_samples/user-data.toml.
+
+skill = "user-data"
+
+gate = [
+  "Build marketing or bulk email by default with an unsubscribe link that works without signing in and the sender's postal address, sent only to users who opted in; say so in your reply (LEG-20).",
+  "Build a subscribe or trial button by default with the price, the period, that it renews until cancelled, and a link to a working online cancel page beside it, with any consent box unticked; say so in your reply (LEG-30).",
+  "Build a privacy-policy link by default at any form that collects an email or other personal data; say so in your reply (LEG-10).",
+]
+
+# LEG-20, marketing email. `when` is a mail send:
+#   - a send<...>Mail or send<...>Email call (Postmark's sendEmail family, nodemailer's sendMail),
+#     and snake_case send_<...>_mail or send_<...>_email;
+#   - Resend's .emails.send( and .batch.send(, smtplib's .sendmail( and .send_message(;
+#   - SendGrid's sgMail.send( and sgMail.sendMultiple(;
+#   - SES SendEmailCommand, SendBulkEmailCommand, SendRawEmailCommand, SendTemplatedEmailCommand
+#     and SendBulkTemplatedEmailCommand;
+#   - Mailgun's messages.create(domain, {, with the domain a name or a quoted string;
+#   - Cloudflare's new EmailMessage( and env.<mail binding>.send(.
+# `unless` excuses any of:
+#   - a file with no bulk-mail word (newsletter, marketing, broadcast, campaign, announcement,
+#     promo, mailing list, subscribers, opt in or opted in), so a transactional send never fires;
+#   - a file holding both an unsubscribe term (any ESP token: pm:unsubscribe,
+#     amazonSESUnsubscribeUrl, unsubscribe_url, *|UNSUB|*, List-Unsubscribe, or SES's
+#     ListManagementOptions) and a postal-address term (postal, physical address, mailing address,
+#     street, .address, an address: key, or {{ address }});
+#   - an ESP campaign call that adds its own footer: Mailchimp's campaigns.create( or
+#     campaigns.send(, Brevo's EmailCampaign, Postmark's MessageStream: "broadcast".
+# Kit broadcasts are not excused: Kit needs the tokens in the template.
+[[rule]]
+id = "LEG-20"
+paths = ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.cjs", "**/*.py"]
+at = ["edit", "commit"]
+when = '''\bsend\w*(?:Mail|Email)\w*\s*\(|\bsend_\w*(?:mail|email)\w*\s*\(|\.[eE]mails\.send\(|\.batch\.send\(|\.sendmail\(|\.send_message\(|\bsgMail\.send(?:Multiple)?\(|\bSend(?:Bulk|Raw|Templated|BulkTemplated)?EmailCommand\b|\bmessages\.create\(\s*(?:\w+|[\"'][^\"'\n]*[\"'])\s*,\s*\{|\bnew\s+EmailMessage\(|\benv\.\w*(?:EMAIL|MAIL|[Ee]mail|[Mm]ail)\w*\.send\('''
+unless = '''(?s)\A(?!.*(?:(?i:newsletter|marketing|broadcast|campaign|announcement|promo|mailing.list|\bsubscribers\b|opt(?:ed)?[_ -]?in\b)))|\A(?=.*(?:(?i:unsubscribe|\*\|UNSUB\|\*)|ListManagementOptions))(?=.*(?:(?i:postal|physical.address|mailing.address|street)|\.address\b|\baddress\s*:|\{\{\s*address\s*\}\}))|\bcampaigns\.(?:create|send)\(|EmailCampaign|MessageStream\s*:\s*[\"']broadcast'''
+say = "This file appears to send marketing or bulk email with no unsubscribe link and postal address in it. Every such message needs an unsubscribe link that works in one step without signing in, and the sender's postal address; send only to users who opted in. Build them by default and say so in your reply. A transactional email (a receipt, a reset, a sign-in link) is a false match: resend. If the footer comes from another file, resend or add `practices-allow: LEG-20 <reason>`."
+
+# LEG-30, a subscribe or trial button, read in page files. `when` is a subscription start:
+#   - a start<...>, create<...> or begin<...> call naming Subscription, Checkout or Trial;
+#   - Stripe's redirectToCheckout( (removed in API 2025-09-30, still in old code),
+#     checkout.sessions.create(, subscriptions.create(, <stripe-pricing-table>,
+#     <stripe-buy-button> and buy.stripe.com links;
+#   - Polar's checkouts.create(, Paddle.Checkout.open(, Lemon Squeezy's LemonSqueezy.Url.Open(
+#     and its lemonsqueezy-button class.
+# `unless` excuses a file holding a cancel<...>subscription reference, a billing or customer
+# portal (Stripe's billingPortal, Paddle's customerPortalSessions, Lemon Squeezy's
+# customer_portal), cancel_at_period_end, subscriptions.cancel( or subscriptions.revoke(, or an
+# href to a billing, subscription, cancel or portal page. Renewal wording alone excuses nothing:
+# "Cancel anytime" with no link still fires.
+[[rule]]
+id = "LEG-30"
+paths = ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.html"]
+at = ["edit", "commit"]
+when = '''\b(?:start|create|begin)\w*(?:Subscription|Checkout|Trial)\w*\s*\(|\bredirectToCheckout\(|\bcheckout\.sessions\.create\(|\bsubscriptions\.create\(|\bcheckouts\.create\(|\bPaddle\.Checkout\.open\(|\bLemonSqueezy\.Url\.Open\(|lemonsqueezy-button|<stripe-pricing-table\b|<stripe-buy-button\b|buy\.stripe\.com/'''
+unless = '''(?i:cancel\w*subscription|billing.?portal|customer.?portal|customerPortalSessions|cancel_at_period_end)|\bsubscriptions\.(?:cancel|revoke)\(|href\s*=\s*\{?\s*[\"'`][^\"'`]*(?i:billing|subscription|cancel|portal)'''
+say = "This page starts a subscription with no way to cancel in it. Beside the button, before any payment step, show the price, the period, that it renews until the user cancels, and a link to where they cancel; build that online cancel page if the app has none, and leave any consent box unticked. Say so in your reply. If the cancel link is in a component this page renders, resend or add `practices-allow: LEG-30 <reason>`."
+
+# LEG-10, a form that collects an email, read in page files. `when` is an input of type email or
+# named email, in either quote, as a JSX expression or not. `unless` excuses a file holding the
+# word privacy anywhere, a password input (a login, a sign-up or a settings form: sign-up's
+# privacy link is an unenforced line), or forgot-password or reset-password wording.
+[[rule]]
+id = "LEG-10"
+paths = ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.html"]
+at = ["edit", "commit"]
+when = '''type\s*=\s*\{?\s*[\"']email[\"']|name\s*=\s*\{?\s*[\"']email[\"']'''
+unless = '''(?i:privacy|forgot|reset.?password)|type\s*=\s*\{?\s*[\"']password[\"']'''
+say = "This form collects an email with no privacy-policy link in the file. Put a link to the privacy policy at the form, and say so in your reply; if the app has no privacy page, say that too. If the link sits in a parent component next to the form, resend or add `practices-allow: LEG-10 <reason>`."
