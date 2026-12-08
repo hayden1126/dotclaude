@@ -1096,6 +1096,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     files); the Mac's pull and `./setup.sh` for #205-#214; HAYPC cooling (84-91 C at light load
     in the thermal log). Slots: trial only, `--wait 3600`, no optional pair runs while another
     repo waits; verify every trial log yourself; carry by `git show` of STATUS.md only.
+  - **2026-12-08: demo-av closed, PR 3 dropped** (Hayden's pick "Drop PR 3, close lane" in demo-av's
+    dialog, session 04db08cd; lead checked the transcript). `lane done demo-av` ran; the branch is in
+    origin/main via #180. Left: four dead `Edit(~/dotclaude-lanes/demo-av/skills/*/scripts/**)` denies
+    in the PC machine file (Hayden's call), and writer worktree agent-acfc99a55fa2d1121 (clean, HEAD
+    in main), which joins the agent-worktree cleanup backlog row: never removed by path. Order now:
+    two-machine 3b, practices' next PR; mac-tests PR 2 after the PC lanes.
   - **2026-12-08: #217 (two-machine PR 3a: `lane sync` over the private coordination repo) merged
     as 473069f**, chain done: DA15 clean, `lane sync-main 217` (092e424), reinstalled from main (hold
     released; `lane` links into main), `./setup-tmux.sh` rc 0, CLAUDE.md link checked. settings.json
