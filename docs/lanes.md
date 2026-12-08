@@ -1997,7 +1997,12 @@ lead claimed on <device> (<person>) <age> ago`, and, when this device also recor
 `coord: the lead is on <device> now` line. A `lane lead` here takes the lead back: it stamps its
 claim with now, or one second past the newest claim another device holds in the snapshot when
 that is later (that device's clock may run ahead), and when its sync brings a newer claim still,
-it stamps past that one and syncs once more.
+it stamps past that one and syncs once more. That holds for a clock up to 5 minutes ahead. A
+claim more than 5 minutes ahead is left out only until this device's clock comes within 5 minutes
+of it: from then on it counts, and it outranks every claim stamped before it, a `lane lead` here
+in the meantime included, so the lead goes back to that device. `lane lead` doesn't stamp past
+such a claim: its stamp would then sit more than 5 minutes ahead of every correct clock and be
+left out there too. The fix is the skewed device's clock.
 
 **`lane addr` for a session on another device.** `lane addr lead`, when the newest claim is
 another device's, and `lane addr <id>`, for a lane no record here holds that another device

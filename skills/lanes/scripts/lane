@@ -6570,7 +6570,9 @@ def claim_after(repo: Repo, at: str) -> str:
     """The stamp an explicit `lane lead` claims with: at (now), or one second past the newest
     claim another device holds in the snapshot when that is as late or later. Another device's
     clock may run ahead (CLAIM_SKEW lets its claim count), and a later `lane lead` here must
-    still win. No coordination repo, no snapshot or an unreadable one: at."""
+    still win. A claim past CLAIM_SKEW (remote_leads leaves it out) is never stamped past: the
+    stamp would sit past CLAIM_SKEW of every correct clock too, and be left out there. No
+    coordination repo, no snapshot or an unreadable one: at."""
     try:
         coord = coord_config()
         snap = coord_snapshot(coord) if coord else None
@@ -8287,8 +8289,10 @@ def remote_leads(repo: Repo, coord: Coord, snap: dict, key: str | None = None) -
     """Other devices' lead claims in repo's project (key, its project key, when the caller has
     it), from the snapshot: {device, person, at}, each field checked as remote_lanes checks it,
     sorted by device. A ledger with a claim and no lanes counts (a repo not opted in publishes
-    just that). A claim more than CLAIM_SKEW ahead of this device's clock is left out: one
-    stamped in the future would hold the lead there against every later `lane lead`."""
+    just that). A claim more than CLAIM_SKEW ahead of this device's clock is left out until the
+    clock comes within CLAIM_SKEW of it (then it counts, and outranks any claim stamped before
+    it): only the skewed device's clock can fix that, and a claim from far ahead must not hold
+    the lead meanwhile."""
     if key is None:
         _, key = own_project(repo)
     out = []

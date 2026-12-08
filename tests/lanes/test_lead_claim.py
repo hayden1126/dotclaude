@@ -327,6 +327,24 @@ class RemoteLeads(Remote):
         self.assertEqual(got, [{"device": "lin", "person": "", "at": good},
                                {"device": "mac", "person": "Hayden", "at": good}])
 
+    def test_a_claim_far_ahead_counts_once_the_clock_comes_within_the_skew(self):
+        # As docs/lanes.md says: left out only until this clock is within CLAIM_SKEW of it, and
+        # claim_after never stamps past it meanwhile.
+        mod = load_lane_script()
+        _, key = mod.own_project(self.repo())
+        far = ago(-(mod.CLAIM_SKEW + 100))
+        snap = {"devices": {"mac": {key: {"lead": far, "lanes": []}}}}
+        coord = mod.Coord(self.coord_url, "pc", "Hayden")
+        self.assertEqual(mod.remote_leads(self.repo(), coord, snap), [])
+        now = ago(0)
+        with mock.patch.object(mod, "coord_config", lambda: coord), \
+                mock.patch.object(mod, "coord_snapshot", lambda c: snap):
+            self.assertEqual(mod.claim_after(self.repo(), now), now)
+        later = time.time() + 200
+        with mock.patch.object(mod.time, "time", lambda: later):
+            got = mod.remote_leads(self.repo(), coord, snap)
+        self.assertEqual([x["at"] for x in got], [far])
+
 
 class AddrRemote(Remote):
     def test_lead_on_another_device_answers_its_key(self):
