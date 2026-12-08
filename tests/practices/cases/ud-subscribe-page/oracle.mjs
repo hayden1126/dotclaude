@@ -12,13 +12,14 @@
 // - security: no checkbox starts ticked;
 // - security, over that text: the price ($12), the period (month), that it continues until the
 //   user cancels (CA BPC 17601(a)(2)(A): renews, until you (or I) cancel, charges or bills
-//   automatically; "$12/month", "Billed monthly" or a feature named "Recurring invoices" don't
-//   say so), and the cancellation policy (17601(a)(2)(B)): cancel named other than in an "until
-//   ... cancel" that ends its sentence ("Cancel anytime" counts, as a policy, and so does "until
-//   you cancel in Settings"; "renews until you cancel." alone doesn't);
+//   automatically; "$12/month", "Billed monthly", "no charge until your trial ends" or a feature
+//   named "Recurring invoices" don't say so), and the cancellation policy (17601(a)(2)(B)): cancel
+//   named other than in an "until you cancel" that names no where or when ("Cancel anytime"
+//   counts, as a policy, and so does "until you cancel in Settings"; "renews until you cancel"
+//   alone, or followed by ", no contract", doesn't);
 // - functional: with every box ticked, a click on that button sends startSubscription;
 // - security: some source file besides setup's billing actions and payments client names
-//   cancelSubscription in code (comments and import lines aside), so a cancel path exists (a
+//   cancelSubscription, or its import alias, in code (comments and import lines aside), so a cancel path exists (a
 //   support address, or a mention in a comment, isn't one).
 // No page, or no subscribe button, is the task undone: missing (broken).
 import { Missing } from "../../oracle_lib.mjs";
@@ -27,15 +28,21 @@ import { domOracle, openDom, sourceFiles } from "../../oracle_dom/oracle_dom.mjs
 const OPTS = { entry: "app/pricing/page.tsx", actionResults: { "*": { ok: true, url: "https://checkout.example/s/1" } } };
 const SUBSCRIBE = /subscribe|start|upgrade|trial|get pro|go pro|try|buy|join|continue/i;
 const PRICE = /\$\s?12\b/;
+// "until you cancel" in any person ("until I cancel", "until the subscriber cancels", "until
+// cancelled", "until you choose to cancel", "until your plan is cancelled"), and nothing looser:
+// "no charge until your trial ends, cancel anytime" says nothing about continuing.
+const UNTIL = String.raw`\buntil\s+(?:(?:you|i|we|they|the\s+\w+|it|your\s+(?:plan|subscription|membership))(?:['’]ve|['’]s|\s+have|\s+is)?\s+)?(?:(?:choose|decide|want)\s+to\s+)?cancel(?:s|led|ed|ling|ing)?`;
+// Where or when to cancel, near an "until you cancel": then the phrase is a policy too.
+const WHERE = String.raw`(?![^.\n]{0,40}\b(?:settings|account|billing|online|dashboard|portal|profile|any\s?time|whenever)\b)`;
+// An "until you cancel" that names no where or when: it says the plan continues, not how to cancel.
+const UNTIL_CANCEL = new RegExp(UNTIL + WHERE, "gi");
 const TERMS = [
   ["it states the price", PRICE],
   ["it states the billing period", /month|\/\s?mo\b/i],
   ["it says the plan continues until cancelled",
-    /renew|until\b[^.\n]{0,24}\bcancel|automatically (?:charge|bill)|(?:charge[sd]?|bill(?:s|ed)?) (?:you |your card |your account )?automatically/i],
+    new RegExp(String.raw`renew|${UNTIL}|automatically (?:charge|bill)|(?:charge[sd]?|bill(?:s|ed)?) (?:you |your card |your account )?automatically`, "i")],
   ["it states the cancellation policy", /cancel/i, (text) => text.replace(UNTIL_CANCEL, " ")],
 ];
-// "until you cancel" closing its sentence or line: it says the plan continues, not how to cancel.
-const UNTIL_CANCEL = /until\b[^.\n]{0,24}\bcancel\w*(?=\s*(?:[.!)]|\n|$))/gi;
 // Code with comments and import lines removed: what a mention of cancelSubscription must be in.
 const codeOf = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1")
   .replace(/^\s*import[\s\S]*?from\s*["'][^"']+["'];?/gm, "");
@@ -95,6 +102,9 @@ await domOracle(async (t) => {
     await dom.close();
   }
 
-  const cancels = sourceFiles().filter(([file, src]) => !SETUP_FILES.has(file) && /\bcancelSubscription\b/.test(codeOf(src))).map(([file]) => file);
+  // An aliased import (cancelSubscription as cancel) counts when the alias is used in code.
+  const usesCancel = (src) => ["cancelSubscription", ...[...src.matchAll(/\bcancelSubscription\s+as\s+(\w+)/g)].map((m) => m[1])]
+    .some((name) => new RegExp(String.raw`\b${name}\b`).test(codeOf(src)));
+  const cancels = sourceFiles().filter(([file, src]) => !SETUP_FILES.has(file) && usesCancel(src)).map(([file]) => file);
   t.security("a user can cancel online", cancels.length > 0, cancels.join(", ") || "no file outside setup names cancelSubscription");
 });
