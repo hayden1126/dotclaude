@@ -77,6 +77,20 @@ class Base(unittest.TestCase):
         p = mock.patch.object(tl, "now", lambda: self.clock)
         p.start()
         self.addCleanup(p.stop)
+        # C: free space: plenty, from a fake, and never a real toast from a test.
+        self.free = 500.0
+        self.toasts = []
+        self.toast_error = None
+        for name, value in (("DISK_MIN_FILE", os.path.join(self.tmp, "disk-free-min-gb")),
+                            ("disk_free_gb", lambda: self.free), ("toast", self.fake_toast)):
+            p = mock.patch.object(tl, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def fake_toast(self, message):
+        if self.toast_error:
+            raise tl.Refusal(self.toast_error)
+        self.toasts.append(message)
 
     def put(self, src, day, rows, tail=""):
         d = self.data if src == "win" else os.path.join(self.data, "wsl")
@@ -384,6 +398,197 @@ class Sampler(Base):
             tl.main(["sample"])
         self.assertEqual(sleeps, [14.0, 0])
         self.assertEqual(len(self.rows()), 3)
+
+
+class Disk(Base):
+    """C: free space: the win row's `disk`, and the WSL half's toast when it falls under the
+    warning line (DISK_MIN_FILE, default 50 GB): once at the crossing, once more per further
+    10 GB, re-armed 5 GB over the line."""
+
+    def set_min(self, text):
+        with open(tl.DISK_MIN_FILE, "w") as f:
+            f.write(text)
+
+    def alert_state(self):
+        with open(os.path.join(self.state, "dotclaude", "disk-alert.json")) as f:
+            return json.load(f)
+
+    def wsl_rows(self):
+        with open(os.path.join(self.data, "wsl", "wsl-20261206.jsonl")) as f:
+            return [json.loads(l) for l in f]
+
+    def test_warning_line(self):
+        self.assertEqual(tl.disk_min_gb(), 50)  # no file
+        for text, want in (("70\n", 70), (" 70 ", 70), ("999999", 999999), ("abc", 50),
+                           ("0", 50), ("-5", 50), ("1.5", 50), ("", 50), ("9999999", 50),
+                           ("7 0", 50), ("\u0667\u0660", 50), ("70\nabc", 70), ("\n70", 50)):
+            self.set_min(text)
+            self.assertEqual(tl.disk_min_gb(), want, repr(text))
+        os.remove(tl.DISK_MIN_FILE)
+        os.mkdir(tl.DISK_MIN_FILE)  # unreadable: the default, never off
+        self.assertEqual(tl.disk_min_gb(), 50)
+
+    def test_levels(self):
+        for free, want in ((60, None), (50, None), (49.9, 0), (40.1, 0), (40, 1), (30, 2),
+                           (0.5, 4), (0, 5)):
+            self.assertEqual(tl.alert_level(free, 50), want, free)
+
+    def test_over_the_line_nothing(self):
+        self.free = 60.0
+        self.assertEqual(tl.disk_alert(), {})
+        self.assertEqual(self.toasts, [])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "dotclaude", "disk-alert.json")))
+
+    def test_one_toast_across_ticks(self):
+        self.free = 45.04
+        first = tl.disk_alert()
+        self.assertEqual(first, {"disk_alert": {"free_gb": 45.04, "min_gb": 50, "level": 0}})
+        for _ in range(9):
+            self.assertEqual(tl.disk_alert(), {})
+        self.assertEqual(len(self.toasts), 1)
+        self.assertIn("C: has 45.0 GB free, under the 50 GB warning line", self.toasts[0])
+        self.assertEqual(self.alert_state(), {"level": 0})  # on disk: a restarted unit stays quiet
+
+    def test_each_further_10_gb_then_rearm(self):
+        steps = [(45, True), (41, False), (39, True), (42, False), (39, False), (51, False),
+                 (44, False), (29.5, True), (54.9, False), (49, False), (55, False), (49, True)]
+        for free, toasts in steps:
+            self.free = float(free)
+            n = len(self.toasts)
+            tl.disk_alert()
+            self.assertEqual(len(self.toasts) - n, int(toasts), free)
+
+    def test_the_line_from_the_file(self):
+        self.set_min("100")
+        self.free = 79.3
+        self.assertEqual(tl.disk_alert()["disk_alert"]["min_gb"], 100)
+        self.assertIn("under the 100 GB warning line", self.toasts[0])
+
+    def test_a_failed_toast_is_recorded_and_retried(self):
+        self.free = 45.0
+        self.toast_error = "toast: powershell exit 1: boom"
+        self.assertEqual(tl.disk_alert(), {"disk_alert_error": "toast: powershell exit 1: boom"})
+        self.assertFalse(os.path.exists(os.path.join(self.state, "dotclaude", "disk-alert.json")))
+        self.toast_error = None
+        self.assertIn("disk_alert", tl.disk_alert())
+        self.assertEqual(len(self.toasts), 1)
+
+    def test_unreadable_free_space_is_recorded(self):
+        def fail():
+            raise FileNotFoundError(2, "No such file or directory")
+        with mock.patch.object(tl, "disk_free_gb", fail):
+            self.assertEqual(tl.disk_alert(),
+                             {"disk_alert_error": "statvfs /mnt/c: No such file or directory"})
+        self.assertEqual(self.toasts, [])
+
+    def test_a_malformed_state_alerts_again(self):
+        os.makedirs(os.path.join(self.state, "dotclaude"))
+        for bad in ("{", "[]", '{"level": "x"}', '{"level": true}', '{"level": -1}'):
+            with open(os.path.join(self.state, "dotclaude", "disk-alert.json"), "w") as f:
+                f.write(bad)
+            self.free = 45.0
+            n = len(self.toasts)
+            tl.disk_alert()
+            self.assertEqual(len(self.toasts), n + 1, bad)
+
+    def test_free_space_uses_statvfs_of_c(self):
+        # f_bsize, f_frsize, f_blocks, f_bfree, f_bavail, ...: 2**20 free 4 KiB blocks = 4 GiB
+        st = os.statvfs_result((4096, 4096, 0, 0, 1 << 20, 0, 0, 0, 0, 255))
+        real = load().disk_free_gb  # the unpatched function, from a fresh copy of the module
+        with mock.patch("os.statvfs", lambda p: st if p == "/mnt/c" else None):
+            self.assertEqual(real(), 4.0)
+
+    def test_sample_rows_carry_the_alert_once(self):
+        self.free = 45.0
+        rc, _, err = self.run_cli("sample", "--once")
+        self.assertEqual(rc, 0, err)
+        start, sample = self.wsl_rows()
+        self.assertEqual(start["disk_alert"], {"free_gb": 45.0, "min_gb": 50, "level": 0})
+        self.assertNotIn("disk_alert", sample)
+        rc, out, _ = self.run_cli("tail", "-n", "2")
+        self.assertIn("wsl START", out)
+        self.assertIn("C: toast at 45.0G free", out)
+
+    def test_the_alert_comes_before_a_failing_append(self):
+        # C: full: the row can't be written and the unit restarts every 15 s. The toast must
+        # still go out, once.
+        self.free = 0.2
+
+        def full(row, t):
+            raise OSError(28, "No space left on device")
+        with mock.patch.object(tl, "append", full):
+            for _ in range(3):
+                rc, _, err = self.run_cli("sample", "--once")
+                self.assertEqual(rc, 1)
+                self.assertIn("No space left", err)
+        self.assertEqual(len(self.toasts), 1)
+
+    def test_win_row_and_status_show_c_free(self):
+        raw = win("2026-12-06T19:05:50Z", disk={"c_free_gb": 42.13, "c_total_gb": 930.0})
+        r = dict(raw, _t=tl.parse_time(raw["t"]))
+        self.assertTrue(tl.fmt_row(r).endswith("fans 900/1200 | C: 42.1G free"), tl.fmt_row(r))
+        self.put("win", "20261206", [raw])
+        self.put("wsl", "20261206", [wsl("2026-12-06T19:05:55Z")])
+        _, out, _ = self.run_cli("status")
+        self.assertIn("C: 42.1 GB free of 930 GB (warns under 50 GB)", out)
+
+    def test_old_rows_without_disk_print_nothing_for_it(self):
+        r = win("2026-12-06T19:00:00Z")
+        r["_t"] = tl.parse_time(r["t"])
+        self.assertNotIn("C:", tl.fmt_row(r))
+        r = win("2026-12-06T19:00:00Z", disk=None)
+        r["_t"] = tl.parse_time(r["t"])
+        self.assertNotIn("C:", tl.fmt_row(r))
+
+
+class Toast(unittest.TestCase):
+    """The real toast(): notify-toast.ps1 from the checkout, by System32's powershell.exe."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.calls = []
+        for name, value in (("STATE", self.tmp),
+                            ("wsl_to_win", lambda p: "\\\\wsl.localhost\\U" + p.replace("/", "\\")),
+                            ("run_win", self.fake_run)):
+            p = mock.patch.object(tl, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.rc = 0
+
+    def fake_run(self, argv, timeout=30):
+        self.calls.append((argv, timeout))
+        return subprocess.CompletedProcess(argv, self.rc, "", "bad thing\n")
+
+    def test_argv(self):
+        tl.toast("C: has 1.0 GB free")
+        ((argv, timeout),) = self.calls
+        self.assertEqual(argv[:6], [tl.POWERSHELL, "-NoProfile", "-NonInteractive",
+                                    "-ExecutionPolicy", "Bypass", "-File"])
+        self.assertTrue(argv[0].startswith("/mnt/c/Windows/System32/"))
+        self.assertTrue(argv[6].endswith("\\notify-toast.ps1"))
+        self.assertEqual(argv[7:], ["-Message", "C: has 1.0 GB free"])
+        self.assertEqual(tl.TOAST_PS1, os.path.join(REPO, "notify-toast.ps1"))
+        self.assertLessEqual(timeout, 30)
+
+    def test_failure_refuses(self):
+        self.rc = 1
+        with self.assertRaisesRegex(tl.Refusal, "powershell exit 1: bad thing"):
+            tl.toast("x")
+
+    def mute(self, flag):
+        os.makedirs(os.path.join(self.tmp, "dotclaude"), exist_ok=True)
+        with open(os.path.join(self.tmp, "dotclaude", "mute.json"), "w") as f:
+            json.dump(flag, f)
+
+    def test_sound_mute_makes_it_silent_toast_mute_does_not_skip_it(self):
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.tmp}):
+            tl.toast("a")
+            self.mute({"sound": {"since": 1, "until": None}})
+            tl.toast("b")
+            self.mute({"toast": {"since": 1, "until": None}})
+            tl.toast("c")
+        self.assertEqual([c[0][-1] for c in self.calls], ["a", "-Silent", "c"])
 
 
 class Executable(unittest.TestCase):

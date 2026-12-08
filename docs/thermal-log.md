@@ -13,8 +13,8 @@ WSL rows, and the Windows rows keep going until the machine stops.
 
 | Part | Runs as | Writes | Every 15 s |
 |---|---|---|---|
-| `thermal-log-win/sampler.ps1` | SYSTEM, scheduled task `\dotclaude\thermal-log` at startup | `C:\ProgramData\dotclaude-thermal-log\win-YYYYMMDD.jsonl` | CPU package and hottest temperature, other CPU temperatures, highest and average core clock, load, package power; GPU temperature, power, SM and memory clocks, clock event (throttle) reasons, use, P-state, fan; every board voltage, fan and temperature, with +12V, +5V, +3.3V and Vcore picked out by name |
-| `bin/thermal-log sample` | your WSL user, systemd user unit `thermal-log-wsl.service` | `...\dotclaude-thermal-log\wsl\wsl-YYYYMMDD.jsonl` | 1, 5 and 15 min load, available memory, used swap, and every machine and repo lane lock holder or waiter (`lane locks --json`) |
+| `thermal-log-win/sampler.ps1` | SYSTEM, scheduled task `\dotclaude\thermal-log` at startup | `C:\ProgramData\dotclaude-thermal-log\win-YYYYMMDD.jsonl` | CPU package and hottest temperature, other CPU temperatures, highest and average core clock, load, package power; GPU temperature, power, SM and memory clocks, clock event (throttle) reasons, use, P-state, fan; every board voltage, fan and temperature, with +12V, +5V, +3.3V and Vcore picked out by name; C: free and total GB |
+| `bin/thermal-log sample` | your WSL user, systemd user unit `thermal-log-wsl.service` | `...\dotclaude-thermal-log\wsl\wsl-YYYYMMDD.jsonl` | 1, 5 and 15 min load, available memory, used swap, and every machine and repo lane lock holder or waiter (`lane locks --json`); a toast when C: runs low (see Disk) |
 | `bin/thermal-log status`, `tail`, `around` | anyone, sandboxed | nothing | |
 
 Each row is one JSON object on one line: `v` (format, now 1), `t` (UTC, milliseconds), `src`
@@ -40,12 +40,57 @@ thermal-log around --last-41           # the rows before the newest Kernel-Power
 Times are UTC; a bare `2026-12-07 00:05:56` is read as UTC. A row prints as:
 
 ```
-2026-12-07T00:05:40Z win cpu 78C max 86C 5050MHz 64% | gpu 61C 220W 1980MHz thr 0x0000000000000000 | v12 12.07 v5 5.02 v33 3.31 vcore 1.21 fans 900/1200
+2026-12-07T00:05:40Z win cpu 78C max 86C 5050MHz 64% | gpu 61C 220W 1980MHz thr 0x0000000000000000 | v12 12.07 v5 5.02 v33 3.31 vcore 1.21 fans 900/1200 | C: 212.4G free
 2026-12-07T00:05:45Z wsl load 14.20 mem 3100M swap 5200M | machine/suite=vulcan main
 ```
 
 `jq` reads the raw files for anything the summary leaves out (the full `board.volts`, the
 41's other EventData fields, lock queues).
+
+## Disk
+
+A full C: takes down whatever keeps a growing virtual disk there: Docker Desktop's data vhdx and
+WSL's own ext4.vhdx fail their next write with `STATUS_DISK_FULL`, and Docker stops without a
+word to anyone. So the log watches C:'s free space and warns well before it runs out.
+
+- **Recorded:** each Windows sample row carries `disk.c_free_gb` and `disk.c_total_gb`
+  (`[IO.DriveInfo]`, in GB of 2^30 bytes, what Windows shows). `thermal-log status` prints the
+  newest, `tail` and `around` show `C: <n>G free`, so `around` answers "when did it fill".
+- **Warning line:** 50 GB, or the number on the first line of
+  `~/.config/dotclaude/disk-free-min-gb` (1 to 6 digits; anything else means 50). Sandboxed
+  commands can't write `~/.config`, so no agent can quietly turn the warning down.
+- **Toast:** the WSL half (`thermal-log sample`) reads C:'s free space with `statvfs` on
+  `/mnt/c` every 15 s, before it writes its row (with C: full, that write fails and the unit
+  restarts). Under the line it shows a Windows toast through `notify-toast.ps1`: once at the
+  crossing, then once more at each further 10 GB (at 40, 30, 20 and 10 GB for a 50 GB line). It
+  re-arms only after free space climbs 5 GB over the line. The level last toasted is kept in
+  `~/.local/state/dotclaude/disk-alert.json`, so a restarted unit doesn't repeat itself. The
+  device's sound mute makes the toast silent; the toast mute doesn't skip it. The WSL row
+  records the toast (`disk_alert`) or why it failed (`disk_alert_error`, retried next tick).
+  The SYSTEM task can't toast: it runs in session 0, which has no desktop.
+- **Session start:** `hooks/disk-free.sh` adds a line to each new, resumed or forked Claude
+  session while C: is under the line. It needs no thermal-log install (only WSL's `/mnt/c`).
+
+To try it, put a line above today's free space in the file (`echo 1000 >
+~/.config/dotclaude/disk-free-min-gb`): one toast within 15 s and the line at the next session
+start. Remove the file and `~/.local/state/dotclaude/disk-alert.json` afterwards.
+
+Where the space usually went, from an ordinary (not elevated) PowerShell:
+
+```
+Get-PSDrive C                                                        # free and used
+Get-ChildItem $env:LOCALAPPDATA\Docker\wsl -Recurse -Filter *.vhdx |
+  Select-Object FullName, @{n='GB'; e={[math]::Round($_.Length / 1GB, 1)}}
+Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | ForEach-Object {   # WSL distros
+  Get-Item -LiteralPath (($_.GetValue('BasePath') -replace '^\\\\\?\\', '') + '\ext4.vhdx') } |
+  Select-Object FullName, @{n='GB'; e={[math]::Round($_.Length / 1GB, 1)}}
+"{0:N1} GB" -f ((Get-ChildItem $env:TEMP -Recurse -Force -File -ErrorAction SilentlyContinue |
+  Measure-Object Length -Sum).Sum / 1GB)                             # Temp (WSLg traces grow here)
+```
+
+A WSL vhdx grows but never shrinks by itself: files deleted inside WSL free space in ext4, not
+on C:. Compacting it (`wsl --shutdown`, then `Optimize-VHD` or diskpart's `compact vdisk`) gives
+it back.
 
 ## Install
 
