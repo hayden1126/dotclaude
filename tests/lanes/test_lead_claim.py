@@ -3,12 +3,12 @@ URL; an explicit `lane lead` writes a claim beside the lead record and publishes
 device's ledger (in a repo opted in with --push-ok or not); the board names a newer claim on
 another device; and `lane addr` answers a lead or lane on another device with the key its
 session's title starts with, never a uds: address."""
+import datetime
 import json
 import os
-import subprocess
+import time
 from unittest import mock
 
-import _fixture
 import test_cli
 from _fixture import LanesRepo
 from test_cli import load_lane_script
@@ -176,3 +176,174 @@ class ReadClaim(LanesRepo):
         self.write(os.path.join(self.tmp, "elsewhere.json"), json.dumps({"at": good}))
         os.symlink(os.path.join(self.tmp, "elsewhere.json"), repo.claim_path)
         self.assertIsNone(lanelib.read_claim(repo))  # read_head never follows a link
+
+
+def ago(secs):
+    """A UTC stamp secs ago (negative: ahead)."""
+    return datetime.datetime.fromtimestamp(time.time() - secs, datetime.timezone.utc) \
+        .isoformat(timespec="seconds")
+
+
+class Remote(test_coord.CoordBase):
+    """This checkout is device pc; Device mac another, both opted in. A claim is written as
+    `lane lead` writes it (lanelib.write_claim), in that device's state dir."""
+
+    def setUp(self):
+        super().setUp()
+        self.join()
+        self.mac = test_coord.Device(self, "mac", "Hayden")
+
+    def repo(self):
+        return lanelib.Repo(self.main, self.common)
+
+    def claim(self, at, device=None):
+        """Write a claim on this device, or on device (a Device), as `lane lead` would."""
+        env = device.env if device else self.env
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=env["XDG_STATE_HOME"]):
+            main = device.main if device else self.main
+            lanelib.write_claim(lanelib.Repo(main, os.path.join(main, ".git")), at)
+
+    def record_lead(self, at):
+        lanelib.write_lead(self.repo(), {"pid": 1, "procStart": 1, "sessionId": "s-1",
+                                         "tmux": None, "at": at})
+
+    def mac_claims(self, secs_ago=60):
+        self.claim(ago(secs_ago), self.mac)
+        self.mac.lane("sync")
+        self.lane("sync")
+
+    def addr(self, lane_id):
+        return self.run_lane("addr", lane_id)
+
+    def assertRemote(self, p, key, *needles):
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(p.stdout, key + "\n")
+        self.assertEqual(len(p.stderr.splitlines()), 1, p.stderr)
+        for needle in ("(on mac, ", "coordination copy synced", "no uds: address",
+                       "Run ListAgents again", f'whose name starts "{key} · "',
+                       f'a bare "{key}" doesn\'t reach it', *needles):
+            self.assertIn(needle, p.stderr)
+
+    def assertLocal(self, p, needle):
+        """Today's answer: no session runs here in these tests, so the local path refuses."""
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(p.stdout, "")
+        self.assertIn(needle, p.stderr)
+
+
+class Board(Remote):
+    def test_a_newer_claim_on_another_device_shows(self):
+        self.mac_claims()
+        board = self.lane("ls")
+        self.assertRegex(board, r"remote: lead claimed on mac \(Hayden\) 1m ago")
+        self.assertNotIn("lead is on", board)  # no lead recorded here
+
+    def test_a_lead_recorded_here_is_told_the_lead_is_elsewhere(self):
+        self.record_lead(ago(3600))
+        self.claim(ago(3600))
+        self.mac_claims()
+        board = self.lane("ls")
+        self.assertIn("remote: lead claimed on mac", board)
+        self.assertIn("the lead is on mac", board)
+
+    def test_no_line_when_this_device_holds_the_newest_claim_or_none_exists(self):
+        self.record_lead(ago(10))
+        self.lane("sync")
+        self.mac.lane("sync")
+        self.assertNotIn("lead", self.lane("ls"))
+        self.claim(ago(10))
+        self.mac_claims(secs_ago=600)
+        board = self.lane("ls")
+        self.assertNotIn("lead claimed", board)
+        self.assertNotIn("lead is on", board)
+
+    def test_a_claim_alone_from_a_repo_not_opted_in_is_read(self):
+        self.mac.lane("init", "--no-push-ok")
+        self.mac_claims()
+        names = self.git("--git-dir", self.coord, "ls-tree", "-r", "--name-only",
+                         "refs/heads/device/mac").split()
+        rec = json.loads(self.git("--git-dir", self.coord, "show",
+                                  f"refs/heads/device/mac:{names[0]}"))
+        self.assertEqual(rec["lanes"], [])
+        self.assertIn("remote: lead claimed on mac", self.lane("ls"))
+
+
+class RemoteLeads(Remote):
+    """remote_leads checks each field of other devices' ledgers, as remote_lanes does."""
+
+    def test_each_field_is_checked(self):
+        mod = load_lane_script()
+        _, key = mod.own_project(self.repo())
+        good = ago(60)
+        snap = {"devices": {
+            "mac": {key: {"lead": good, "person": "Hayden", "lanes": []}},
+            "lin": {key: {"lead": good, "person": "a\nb"}},  # no lanes, a bad person
+            "BAD!": {key: {"lead": good}},
+            "long": {key: {"lead": good + " " * 40}},
+            "word": {key: {"lead": "yesterday"}},
+            "num": {key: {"lead": 5}},
+            "ahead": {key: {"lead": ago(-3600)}},  # a claim from the future never wins
+            "other": {"another__project": {"lead": good}},
+            "list": {key: ["not", "a", "ledger"]},
+            "pc": {key: {"lead": good}},  # this device's own
+        }}
+        coord = mod.Coord(self.coord_url, "pc", "Hayden")
+        got = mod.remote_leads(self.repo(), coord, snap)
+        self.assertEqual(got, [{"device": "lin", "person": "", "at": good},
+                               {"device": "mac", "person": "Hayden", "at": good}])
+
+
+class AddrRemote(Remote):
+    def test_lead_on_another_device_answers_its_key(self):
+        self.mac_claims()
+        self.assertRemote(self.addr("lead"), "origin/lead", "claimed 1m ago")
+
+    def test_sandboxed_the_remote_answer_still_comes(self):
+        self.mac_claims()
+        self.env["_LANE_TEST_SANDBOXED"] = "1"
+        self.assertRemote(self.addr("lead"), "origin/lead")
+        self.claim(ago(1))  # this device's claim is newer now: today's sandboxed refusal
+        self.assertLocal(self.addr("lead"), "sandboxed")
+
+    def test_a_newer_claim_here_keeps_todays_answer(self):
+        self.claim(ago(1))
+        self.mac_claims(secs_ago=600)
+        self.assertLocal(self.addr("lead"), "no live session in the main checkout")
+
+    def test_a_lane_only_another_device_lists_answers_its_key(self):
+        self.mac.lane("new", "beta")
+        self.lane("sync")
+        self.assertRemote(self.addr("beta"), "origin/beta", "published")
+        self.assertLocal(self.addr("nope"), "no lane nope")
+
+    def test_a_local_lane_wins_over_a_remote_listing_of_its_id(self):
+        self.mac.lane("new", "beta")
+        self.lane("new", "beta")  # this device never synced before: nothing refuses the id
+        self.lane("sync")
+        self.assertIn("remote: lane beta", self.lane("ls"))
+        self.assertLocal(self.addr("beta"), "no live session in lane beta")
+
+    def test_no_snapshot_or_an_unreadable_one_keeps_todays_answer(self):
+        self.claim(ago(60), self.mac)
+        self.mac.lane("sync")
+        self.assertLocal(self.addr("lead"), "no live session in the main checkout")  # no sync
+        self.lane("sync")
+        snap = os.path.join(os.path.dirname(self.store()), "coord.json")
+        self.write(snap, "{not json")
+        self.assertLocal(self.addr("lead"), "no live session in the main checkout")
+
+    def test_no_project_name_or_coord_config_keeps_todays_answer(self):
+        self.mac_claims()
+        mod = load_lane_script()
+        with mock.patch.dict(os.environ, HOME=self.home):
+            self.assertEqual(mod.remote_addr(self.repo(), "lead")[0], "origin/lead")
+            with mock.patch.object(lanelib, "project_name", lambda repo: None):
+                self.assertIsNone(mod.remote_addr(self.repo(), "lead"))
+        self.assertRemote(self.addr("lead"), "origin/lead")
+        self.lane("init", "--device", "", "--coord-repo", "")
+        self.assertLocal(self.addr("lead"), "no live session in the main checkout")
+
+    def test_repo_flag_answers_for_that_repo(self):
+        self.mac_claims()
+        p = self.run_lane("addr", "--repo", self.main, "lead", cwd=self.tmp)
+        self.assertRemote(p, "origin/lead")

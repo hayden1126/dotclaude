@@ -3241,12 +3241,24 @@ def cmd_addr(args) -> None:
     if handed and not args.repo:  # `--repo "$UNSET"`: never the cwd's repo
         raise LaneError("--repo: an empty path names no repo")
     flag = f"--repo {shlex.quote(os.path.expanduser(args.repo))} " if handed else ""
+    # A session on another device first (remote_addr): it reads only the snapshot, so it
+    # answers sandboxed too. A repo that won't resolve refuses below, after the sandbox check,
+    # as before.
+    try:
+        repo, unresolved = (handed_repo(args.repo) if handed else lanes_repo()), None
+    except LaneError as e:
+        repo, unresolved = None, e
+    if repo is not None and (remote := remote_addr(repo, args.id)):
+        say(remote[0])
+        print(remote[1], file=sys.stderr, flush=True)
+        return
     if not lanelib.pids_visible():
         raise LaneError(shown(f"sandboxed: other sessions' processes are out of sight, so a live "
                               f"session can't be told from a stale file. Run it as a bare `lane "
                               f"addr {flag}{args.id}` (excludedCommands runs that outside the "
                               "sandbox)"))
-    repo = handed_repo(args.repo) if handed else lanes_repo()
+    if unresolved is not None:
+        raise unresolved
     # Seen from another repo, an id alone is ambiguous, and a bare `lane open` or `lane done`
     # would find the cwd's repo.
     of, start = (shown(f" of {repo.main}"), shown(f" from {repo.main}")) if handed else ("", "")
@@ -8221,9 +8233,45 @@ def remote_lanes(repo: Repo, coord: Coord, snap: dict) -> list[dict]:
     return out
 
 
+CLAIM_SKEW = 300  # seconds a claim may sit ahead of this device's clock and still count
+
+
+def remote_leads(repo: Repo, coord: Coord, snap: dict) -> list[dict]:
+    """Other devices' lead claims in repo's project, from the snapshot: {device, person, at},
+    each field checked as remote_lanes checks it, sorted by device. A ledger with a claim and no
+    lanes counts (a repo not opted in publishes just that). A claim more than CLAIM_SKEW ahead
+    of this device's clock is left out: one stamped in the future would hold the lead there
+    against every later `lane lead`."""
+    _, key = own_project(repo)
+    out = []
+    for device, projects in sorted(snap["devices"].items()):
+        ledger = projects.get(key) if isinstance(projects, dict) else None
+        if device == coord.device or not DEVICE_RE.fullmatch(device) \
+                or not isinstance(ledger, dict):
+            continue
+        at = lanelib.claim_stamp(ledger.get("lead"))
+        if at is None or lanelib.parse_iso(at) > time.time() + CLAIM_SKEW:
+            continue
+        person = ledger.get("person")
+        person = person if isinstance(person, str) and PERSON_RE.fullmatch(person) else ""
+        out.append({"device": device, "person": person, "at": at})
+    return out
+
+
+def newest_claim(repo: Repo, coord: Coord, snap: dict) -> dict | None:
+    """The newest lead claim of repo's project: this device's own (read_claim) or another's
+    (remote_leads), as {device, person, at, own}; None when no device claims it. A tie goes to
+    this device's."""
+    claims = [dict(x, own=False) for x in remote_leads(repo, coord, snap)]
+    if mine := lanelib.read_claim(repo):
+        claims.append({"device": coord.device, "person": coord.person, "at": mine, "own": True})
+    return max(claims, key=lambda x: (lanelib.parse_iso(x["at"]), x["own"]), default=None)
+
+
 def coord_lines(repo: Repo) -> list[str]:
-    """The board's lines for other devices' lanes and the last sync, offline; none without a
-    coordination repo."""
+    """The board's lines for other devices' lanes, a lead claimed on another device more lately
+    than here (and, when this device records a lead, that the lead is there now), and the last
+    sync, offline; none without a coordination repo."""
     try:
         coord = coord_config()
         if coord is None:
@@ -8236,9 +8284,64 @@ def coord_lines(repo: Repo) -> list[str]:
                        + (", parked" if x["parked"] else "")
                        + f", published {stamp_age(x['updated'])} ago")
                  for x in remote_lanes(repo, coord, snap)]
+        if (top := newest_claim(repo, coord, snap)) and not top["own"]:
+            lines.append(shown(f"remote: lead claimed on {top['device']}"
+                               + (f" ({top['person']})" if top["person"] else "")
+                               + f" {stamp_age(top['at'])} ago"))
+            if lanelib.read_lead(repo) is not None:
+                lines.append(shown(f"coord: the lead is on {top['device']} now, by the newer "
+                                   "claim: this device's recorded lead is no longer it (`lane "
+                                   "lead` here takes it back)"))
     except LaneError as e:
         return [f"coord: {e}"]
     return lines + [f"coord: synced {stamp_age(snap.get('fetched'))} ago"]
+
+
+def remote_addr(repo: Repo, lane_id: str) -> tuple[str, str] | None:
+    """`addr`'s answer for a session on another device, as (the key its title starts with, the
+    line that says how to reach it), or None for today's local answer: the lead when the
+    newest claim (newest_claim) is another device's, or a lane no record here holds that
+    another device lists (remote_lanes; the most lately published when several do). None too
+    with no project name (lanelib.project_name), no coordination repo or no snapshot; one that
+    can't be read only warns. It reads only the snapshot, so it answers sandboxed too."""
+    if lane_id != "lead":
+        if not lanelib.valid_id(lane_id):
+            return None
+        try:
+            lanelib.read_record(repo, lane_id)
+            return None  # a local lane, whatever another device lists
+        except FileNotFoundError:
+            pass
+        except (OSError, lanelib.Untrusted):
+            return None  # load_lane's refusal, as today
+    name = lanelib.project_name(repo)
+    if name is None:
+        return None
+    try:
+        coord = coord_config()
+        snap = coord_snapshot(coord) if coord else None
+        if snap is None:
+            return None
+        if lane_id == "lead":
+            top = newest_claim(repo, coord, snap)
+            if not top or top["own"]:
+                return None
+            where = f"on {top['device']}, claimed {stamp_age(top['at'])} ago"
+        else:
+            listed = [x for x in remote_lanes(repo, coord, snap) if x["id"] == lane_id]
+            if not listed:
+                return None
+            x = max(listed, key=lambda x: lanelib.parse_iso(x["updated"]) or 0)
+            where = f"on {x['device']}, published {stamp_age(x['updated'])} ago"
+    except LaneError as e:
+        warn(f"{e}: other devices weren't looked at")
+        return None
+    synced = stamp_age(snap.get("fetched"))
+    key = f"{name}/{lane_id}"
+    return key, shown(f"({where}; coordination copy synced {synced} ago): this session is on "
+                      "another device, so no uds: address. Run ListAgents again and send to the "
+                      f"live Remote Control row whose name starts \"{key} · \", using its full "
+                      f"name and [ref]; a bare \"{key}\" doesn't reach it.")
 
 
 def held_elsewhere(repo: Repo, lane_id: str) -> str | None:
