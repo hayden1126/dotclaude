@@ -1085,6 +1085,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-08: practices' next PR (ai-features skill, `feat/practices-ai-features` at 337445c,
+    rule SEC-53)** asked to install; held, it isn't next. Order: two-machine #213 (trial running),
+    thermal-log #214, unknown-glyph, practices ai-features, demo-av last; mac-tests PR 2 after
+    the PC lanes. Its pre-ready trial queued without a slot; allowed this once.
   - **2026-12-08: #210 (git-protected: the git guard on sandboxed git over protected paths, the
     gh hooks' stdin reads) merged as dfdd004**, chain done: DA15 clean, `lane sync-main 210`
     (ae1e6e2), reinstalled from main (hold released), `./setup-tmux.sh` rc 0, CLAUDE.md link
