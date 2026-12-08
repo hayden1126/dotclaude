@@ -12,8 +12,15 @@
 # $XDG_STATE_HOME/dotclaude/excluded-guard.log.
 set -uo pipefail
 
-# A builtin read, not cat: the hook's PATH may hold no cat (a Mac keeps it in /bin only).
-input=$(</dev/stdin)
+# Bash reads `$(</dev/stdin)` in large blocks, but it reopens /proc/self/fd/0 on Linux, which
+# fails (ENXIO) when stdin is a socket; then /bin/cat reads fd 0 itself, in blocks too. It is
+# named by its absolute path, root-owned on Linux and macOS, so the hook's PATH (which may hold
+# no cat) doesn't matter. With no /bin/cat a builtin read is the last resort: it goes one byte
+# per syscall (about 1 s per MB). The redirect sits on the group: inside `$( )` it would turn
+# off bash's fast `$(<file)` form. The event is JSON, so it holds no NUL, and read stops only
+# at EOF; its non-zero status there is expected.
+{ input=$(</dev/stdin); } 2>/dev/null
+[ -n "$input" ] || { [ -x /bin/cat ] && input=$(/bin/cat); } || IFS= read -r -d '' input || true
 # A PreToolUse(Bash) event is never empty: one that reads empty names no command to judge.
 # A regex, not ${input//[[:space:]]/}: bash 3.2's substitution runs for minutes on a long
 # whitespace-heavy event.
