@@ -13,9 +13,12 @@ import shutil
 import subprocess
 import sys
 
+from unittest import mock
+
 import test_cross_lane  # by module: a class imported by name would have its tests collected here
 import test_park
 from _fixture import LANE, STORE_RULES
+from test_cli import load_lane_script
 
 
 class Device:
@@ -115,6 +118,27 @@ class Sync(CoordBase):
         log = self.git("--git-dir", self.coord, "rev-list", "--parents", "refs/heads/device/pc")
         self.assertEqual([len(line.split()) for line in log.splitlines()], [2, 2, 1])
 
+    def test_an_unchanged_ledger_pushes_nothing(self):
+        self.join()
+        self.lane("new", "alpha")
+        tip = self.git("--git-dir", self.coord, "rev-parse", "refs/heads/device/pc")
+        self.assertIn("already lists", self.lane("sync"))
+        self.assertEqual(self.git("--git-dir", self.coord, "rev-parse", "refs/heads/device/pc"),
+                         tip)
+
+    def test_a_planted_store_config_is_never_used(self):
+        # A config written while the store rules were off (fsmonitor, sshCommand, a credential
+        # helper) would run on every sandbox-off sync: each sync starts from a fresh store.
+        self.join()
+        self.lane("sync")
+        marker = os.path.join(self.tmp, "ran")
+        with open(os.path.join(self.store(), "config"), "a") as f:
+            f.write(f"[core]\n\tfsmonitor = touch {marker}\n")
+        self.lane("sync")
+        self.lane("new", "alpha")
+        self.assertFalse(os.path.exists(marker))
+        self.assertNotIn("fsmonitor", self.read(os.path.join(self.store(), "config")))
+
     def test_two_devices_never_collide_and_each_board_shows_the_other(self):
         self.join()
         mac = Device(self, "mac", "Hayden")
@@ -192,13 +216,33 @@ class NewRefusals(CoordBase):
 
     def test_new_refuses_a_lane_branch_origin_has_unless_reused(self):
         self.join()
-        self.git("push", "-q", "origin", "main:refs/heads/lane/gamma")
+        # Another device's work: a commit past main on origin's lane/gamma.
+        self.git("switch", "-q", "-c", "giver")
+        self.commit("given.txt", "work\n")
+        self.git("push", "-q", "origin", "giver:refs/heads/lane/gamma")
+        given = self.git("rev-parse", "HEAD").strip()
+        self.git("switch", "-q", "main")
         p = self.run_lane("new", "gamma")
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("lane/gamma", p.stderr)
         self.assertIn("--reuse-branch", p.stderr)
-        self.lane("new", "gamma", "--reuse-branch")
+        out = self.lane("new", "gamma", "--reuse-branch")
         self.assertEqual(self.lane_json("gamma")["branch"], "lane/gamma")
+        # `new` checks out the base (its verification, LR7) and says how to take origin's
+        # commits; that merge, run in the lane, brings the giver's work.
+        merge = "git merge --ff-only origin/lane/gamma"
+        self.assertIn(merge, out)
+        self.git(*merge.split()[1:], cwd=self.lane_path("gamma"))
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.lane_path("gamma")).strip(), given)
+
+    def test_a_broken_snapshot_warns_and_new_goes_on(self):
+        self.join()
+        self.lane("sync")
+        snap = os.path.join(os.path.dirname(self.store()), "coord.json")
+        self.write(snap, "{not json")
+        p = self.run_lane("new", "alpha")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("coord.json", p.stderr)
 
 
 class TrialRemote(CoordBase):
@@ -232,6 +276,21 @@ class TrialRemote(CoordBase):
         self.assertIn("origin/lane/beta", p.stderr)
         self.assertIn("git fetch", p.stderr)
 
+    def test_remote_alone_merges_no_local_lane_and_its_hint_says_so(self):
+        gamma = self.new("gamma")
+        self.write(os.path.join(gamma, "b.txt"), "gamma's\n")  # beta's b.txt differs
+        self.git("add", "b.txt", cwd=gamma)
+        self.git("commit", "-q", "-m", "gamma", cwd=gamma)
+        self.git("fetch", "-q", "origin")
+        p = self.trial("gamma", "--remote", "beta", "--run", "true")
+        self.assertIn("remote beta conflicts with lane gamma", p.stdout)
+        self.assertIn("lane trial --remote beta --run true", p.stdout)
+        # The hint's command merges beta alone: gamma isn't in it.
+        p = self.trial("--remote", "beta", "--run", "test -f b.txt && ! grep -q gamma b.txt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        (merged,) = [x for x in p.stdout.splitlines() if x.startswith("lane trial: merged ")]
+        self.assertRegex(merged, r"^lane trial: merged remote beta \([0-9a-f]{12}\) onto ")
+
     def test_it_merges_the_fetched_branch(self):
         self.git("fetch", "-q", "origin")
         p = self.trial("--remote", "beta", "--run", "test -f a.txt && test -f b.txt")
@@ -250,3 +309,53 @@ class ParkPublishes(test_park.ParkBase):
                          "refs/heads/device/pc").split()
         rec = json.loads(self.git("--git-dir", coord, "show", f"refs/heads/device/pc:{names[0]}"))
         self.assertEqual([(x["id"], x["parked"]) for x in rec["lanes"]], [("chart-fix", True)])
+
+
+class Units(CoordBase):
+    """In-process checks of what the CLI publishes and how it pushes."""
+
+    def setUp(self):
+        super().setUp()
+        self.mod = load_lane_script()
+
+    def test_a_url_publishes_without_its_userinfo(self):
+        strip = self.mod.public_url
+        self.assertEqual(strip("https://x-access-token:ghp_secret@github.com/o/r.git"),
+                         "https://github.com/o/r.git")
+        self.assertEqual(strip("ssh://git:pw@host.example/o/r"), "ssh://host.example/o/r")
+        self.assertEqual(strip("git@github.com:o/r.git"), "git@github.com:o/r.git")
+        self.assertEqual(self.mod.project_key(strip("https://tok@github.com/O/R.git")), "o__r")
+
+    def test_the_ledger_checks_each_lane_field(self):
+        coord = self.mod.Coord("file:///x", "pc", "Hayden")
+        lanes = [{"id": "ok", "branch": "lane/ok", "created": "2026-12-08T00:00:00+00:00",
+                  "path": self.tmp},
+                 {"id": "big", "branch": "lane/big", "created": "x" * 70000, "path": self.tmp},
+                 {"id": "bad", "branch": "a..b", "created": None, "path": self.tmp}]
+        repo = mock.Mock(lanes=lambda: lanes)
+        with mock.patch.object(self.mod, "parked_stamp", lambda r, x: None):
+            got = self.mod.coord_ledger(repo, coord, "https://github.com/o/r")["lanes"]
+        self.assertEqual(got, [{"id": "big", "branch": "lane/big", "since": None,
+                                "parked": False},
+                               {"id": "ok", "branch": "lane/ok",
+                                "since": "2026-12-08T00:00:00+00:00", "parked": False}])
+
+    def test_the_push_is_never_forced(self):
+        self.join()
+        self.lane("new", "alpha")
+        calls = []
+        real = self.mod.sgit
+
+        def spy(args, *a, **k):
+            calls.append(args)
+            return real(args, *a, **k)
+        store = os.path.join(self.tmp, "unit.git")
+        subprocess.run(["git", "init", "-q", "--bare", store], check=True, env=self.env)
+        coord = self.mod.Coord(self.coord_url, "unit", "")
+        ledger = {"device": "unit", "person": "", "project": "x", "lanes": []}
+        with mock.patch.object(self.mod, "sgit", spy), \
+                mock.patch.object(self.mod, "credential_config", lambda: []):
+            self.assertTrue(self.mod.coord_push(store, coord, "k", ledger))
+        (push,) = [c for c in calls if c[0] == "push"]
+        self.assertFalse([w for w in push if w.startswith("+") or w in ("-f", "--force")
+                          or w.startswith("--force")], push)

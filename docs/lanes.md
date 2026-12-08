@@ -1907,14 +1907,19 @@ repo (id, branch, since, parked), its device, person, project URL and `updated` 
 
 **`lane sync`** (bare, an excluded command with an allow rule) fetches every `device/*` branch
 into `coord.git` in the stores' dir (`~/.local/state/dotclaude/verified`, beside sync-main's and
-`new`'s stores, so the two settings rules that keep every lane out of those cover it), commits
+`new`'s stores, so the two settings rules that keep every lane out of those cover it). Like
+theirs, the store is made afresh each run and held to the config git init wrote, so nothing
+planted there while the rules were off runs; the fetch brings every branch back. It commits
 this repo's ledger on top of the device's branch as fetched, and pushes it, never forced. When
 the ledger lists the same lanes as last time, nothing is pushed. A refused push (another writer
 moved the branch since the fetch: the same `--device` on two machines) fails the sync and moves
 nothing. Then it writes a snapshot (`coord.json` beside the store) of every device's ledgers. It
 publishes only in a repo opted in with `lane init --push-ok`; elsewhere it only fetches. `new`,
-`done` and `park` run the same sync as their last step in an opted-in repo, and a failure only
-warns (`coord: not published`): the lane stands, and a later `lane sync` catches up.
+`adopt`, `open` (which unparks), `done` and `park` run the same sync as their last step in an
+opted-in repo, and a failure only warns (`coord: not published`): the lane stands, and a later
+`lane sync` catches up. Only checked fields leave the device (an id, a valid branch name, an ISO
+time), since lane.json is sandbox-writable; origin's URL goes without any user or token in it.
+The snapshot is capped (4 MiB): past it, the last devices by name are left out, and it says so.
 
 **What the board shows:** `lane ls` reads the snapshot without the network or the store's lock,
 so it works sandboxed and offline: one `remote: lane <id> (<branch>) on <device> (<person>),
@@ -1925,11 +1930,15 @@ matches its rows by branch, and a lane handed over keeps the branch the giver's 
 **`lane new` in an opted-in repo** names the branch `lane/<id>` (the shared-lane branch the push
 guard lets a lane push without asking). It refuses an id another device lists in the snapshot,
 and a branch origin already has (`ls-remote`), unless `--reuse-branch`: the receiver's side of a
-handover (PR 3c adds the giver's `lane handover`).
+handover (PR 3c adds the giver's `lane handover`). A reused branch still starts at the base,
+which is what `new` verifies the checkout against (LR7); `new` then prints the `git merge
+--ff-only origin/lane/<id>` that brings the giver's commits, run in the lane. A snapshot that
+can't be read only warns: the ledger is display only.
 
-**`lane trial --remote <id>`** also merges another device's lane: origin's `lane/<id>` as last
-fetched. The trial runs sandboxed and never fetches, so a missing ref refuses with the bare
-`git fetch origin` to run first; an id this device has refuses too.
+**`lane trial --remote <id>`** merges another device's lane: origin's `lane/<id>` as last
+fetched, after the local lanes named, or alone when none is (so a remote conflict's "try it
+alone" line works). The trial runs sandboxed and never fetches, so a missing ref refuses with
+the bare `git fetch origin` to run first; an id this device has refuses too.
 
 Known limits: the snapshot is as old as the last sync, which the board says. A device that never
 syncs again keeps its last ledger on the board, with its age. The ledger reads only the live
