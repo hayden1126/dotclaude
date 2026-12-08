@@ -577,8 +577,8 @@ PROJECT_GIT_WAIT = 5  # seconds for project_name's one git call
 
 def project_name(repo: Repo) -> str | None:
     """The project's short name, as a session's title starts with it (`<name>/lead`,
-    `<name>/<lane id>`): the last path component of the base remote's URL, minus a trailing
-    .git. The base remote is the one `lane`'s base_parts picks, the longest remote name that
+    `<name>/<lane id>`): the last path component of the base remote's URL (its last url, as
+    `git config --get` reads it), lowercased, minus a trailing .git. The base remote is the one `lane`'s base_parts picks, the longest remote name that
     prefixes the config's base. https, ssh:// and scp-like user@host:owner/name.git all work,
     and a local path. None with no lanes config, no such remote, no usable URL, or a name that
     is empty, holds a '/', whitespace or a control character, or runs past PROJECT_NAME_MAX.
@@ -611,7 +611,7 @@ def project_name(repo: Repo) -> str | None:
         if key.startswith("remote.") and dot and name:
             remotes.add(name)  # as `git remote` lists them: any key of the section
             if var == "url":
-                urls.setdefault(name, value)  # the first, as a fetch takes it
+                urls[name] = value  # the last, as `git config --get` (lane's remote_url) takes it
     remote = max((r for r in remotes if rest.startswith(r + "/") and len(rest) > len(r) + 1),
                  key=len, default=None)
     url = urls.get(remote or "", "").rstrip("/")
@@ -619,7 +619,9 @@ def project_name(repo: Repo) -> str | None:
         url = url.partition("://")[2].partition("/")[2]  # the path after the host
     elif re.match(r"[^/]*:", url):  # scp-like: the path after the colon
         url = url.partition(":")[2]
-    name = url.rpartition("/")[2].removesuffix(".git")
+    # Lowercase: GitHub ignores case and lane's project_key lowercases, so a clone of DotClaude on
+    # one device and of dotclaude on another give one key.
+    name = url.rpartition("/")[2].lower().removesuffix(".git")
     if not name or len(name) > PROJECT_NAME_MAX or name in (".", "..") \
             or PROJECT_NAME_BAD.search(name):
         return None

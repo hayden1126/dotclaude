@@ -1971,8 +1971,10 @@ the title starts with a key that names the session on every device:
   below couldn't pick one row.
 - Every other session keeps `<dir> · <summary>`.
 
-`<project>` is lanelib.project_name: the last path part of the base remote's URL, minus `.git`
-(`dotclaude` here). The hook gets it with one git call, which reads the common dir's config, and
+`<project>` is lanelib.project_name: the last path part of the base remote's URL (its last
+`url`, as `git config --get` reads it), lowercased, minus `.git` (`dotclaude` here). Lowercased
+because GitHub ignores case: two devices' clones of one repo give one key. Two lanes repos with
+the same repo name (`a/web` and `b/web`) share keys, so keep repo names distinct. The hook gets it with one git call, which reads the common dir's config, and
 makes that call only once it has found a lane or the lead. A key is never clipped, and the summary
 after it gets at least 8 characters, since the send rule below matches `"<key> · "`. With no
 lanelib beside the hook, no base remote, a broken lanes config or any other error, the title

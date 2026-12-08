@@ -36,6 +36,19 @@ class ProjectName(LanesRepo):
                 self.set_url(url)
                 self.assertEqual(lanelib.project_name(self.repo()), want)
 
+    def test_the_name_is_lowercased(self):
+        # GitHub ignores case, and project_key lowercases: a clone of DotClaude on one device and
+        # of dotclaude on another must title alike, or the send rule's prefix misses.
+        self.set_url("https://github.com/O/DotClaude.git")
+        self.assertEqual(lanelib.project_name(self.repo()), "dotclaude")
+
+    def test_the_last_url_names_it_as_git_config_get_reads_it(self):
+        # remote_url (the ledger's project) reads `git config --get`, which takes the last.
+        self.set_url("https://github.com/o/first.git")
+        self.git("config", "--file", os.path.join(self.common, "config"), "--add",
+                 "remote.origin.url", "https://github.com/o/last.git")
+        self.assertEqual(lanelib.project_name(self.repo()), "last")
+
     def test_the_local_origin_names_it_too(self):
         self.assertEqual(lanelib.project_name(self.repo()), "origin")  # origin.git
 
