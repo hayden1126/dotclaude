@@ -162,6 +162,11 @@ an unregistered worktree: `lane whoami` tells you which.
    check ran: write it with the body, since `gh pr ready` is refused without the line (the
    practices hook, rule SKIPPED-LINE).
 
+   The handoff-gate hook refuses `gh pr ready`, `gh pr merge` and a non-draft `gh pr create` on
+   a lane's PR, from the lane or the main checkout, while `handoff-check` fails on its record or
+   `lane ls` shows `handoff?`: hand off (a delta handoff after a carry or a merge of main) right
+   before each.
+
    Before marking it ready, run `lane trial --run "<suite>" ...` from the lane, one `--run` per
    suite your Done when names, in the background (it takes as long as the suites, longer when
    one fails). It merges origin/main and every other live lane's commits onto your HEAD in a
@@ -315,7 +320,12 @@ an unregistered worktree: `lane whoami` tells you which.
    marker on the planned item when Hayden approved it in this session (the handoff skill, step
    6). The fresh session, in default mode, runs `lane next adopt` (fetch first, bare; `--merged`
    after a squash merge main has changed since) or branches from main when nothing was built,
-   and builds. If another message drops the pass (a `[pass]` notice), it runs the skill again
+   and builds. On a clean merge adopt moves the lane straight to the merge, writing only the
+   files that differ. It refuses, with nothing changed, when it would write a path the sandbox
+   keeps read-only: the lane runs `lane next drop`, and Hayden runs the
+   printed git commands in his own terminal (no sandbox-off adopt: docs/lanes.md, "Adopting past
+   the sandbox's read-only paths"). In a repo set with `lane init --next-rebase`, adopt rebases
+   onto the base instead of merging it. If another message drops the pass (a `[pass]` notice), it runs the skill again
    once that message is dealt with.
 7. **Close:** `lane done <id>` refuses an unmerged branch, a lane made by `lane new` with no
    commits past its base, and, while its worktree exists, a lane whose record's Next has a
@@ -705,7 +715,7 @@ resend passes.
 | `lane who 42` | the lane that claims #42, or "unclaimed" (with a warning while a left-out record may hold it) |
 | `lane claim 42` / `lane release 42` | claim or drop a request for your lane |
 | `lane note "<text>"` | append a timestamped line to your record's State |
-| `lane next start <b>` / `check` / `adopt` / `drop` | from a lane, sandboxed, during the merge wait (Lifecycle, step 6): check `<b>` out from the base in `.lane-next/tree` once HEAD is pushed; exit 1 on files the queued PR changes too; after the merge, switch the lane to `<b>`, merge the base and remove `.lane-next`; remove a clean `.lane-next`, keeping `<b>`, or finish a removal cut short |
+| `lane next start <b>` / `check` / `adopt` / `drop` | from a lane, sandboxed, during the merge wait (Lifecycle, step 6): check `<b>` out from the base in `.lane-next/tree` once HEAD is pushed; exit 1 on files the queued PR changes too; after the merge, switch the lane to `<b>`, merge the base (rebase onto it with init's `--next-rebase`) and remove `.lane-next`, refusing first, with nothing changed, when that would write a path the sandbox won't; remove a clean `.lane-next`, keeping `<b>`, or finish a removal cut short |
 | `lane next wait-release` | from a lane, sandboxed, in the background: exit 0 once no installed link points into a lane and, where links read the main checkout, it holds the lane's merge (the lead's sync-main and reinstall ran); 1 at `--timeout` (default 7000 s) |
 | `lane asks` | every lane's open "Asks for Hayden", one list, then the Waiting on you list in the last reply of each lane's newest session not marked ended, marked `(chat, session <id>)` (read from the stop-check hook's record; runs sandboxed) |
 | `lane open <id>` | the lane's session in a new tmux window, in plan mode; `--model`/`--effort` override init's defaults for the launch; `--focus` switches to it, or to the live session's window; `--print` shows the tmux command |

@@ -271,10 +271,11 @@ def expand(path, home):
     return path
 
 
-def load_settings(env):
+def load_settings(env, every_scope=False):
     """Union of excludedCommands and allowWrite from user, managed, project and project-local
-    settings; denyWrite and Edit deny rules (editDeny, as paths) from user and managed only.
-    Returns (settings, errors): a file that
+    settings; denyWrite and Edit deny rules (editDeny, as paths) from user and managed only, or
+    with every_scope from all four (what binds this session's sandbox, for
+    git_protected_guard.py). Returns (settings, errors): a file that
     exists but can't be read makes the call a candidate (we may have missed a pattern); an empty
     one holds none."""
     home = env.get("HOME") or os.path.expanduser("~")
@@ -304,7 +305,7 @@ def load_settings(env):
             continue
         perms = data.get("permissions") if isinstance(data, dict) else None
         deny = perms.get("deny") if isinstance(perms, dict) else None
-        if machine_wide and isinstance(deny, list):
+        if (machine_wide or every_scope) and isinstance(deny, list):
             # `~` as Claude Code is likely to expand it: $HOME as given, so a symlinked home
             # fails Machine's no-symlink check rather than counting through the link.
             for parsed in (edit_rule_path(r, os.path.abspath(home)) for r in deny):
@@ -315,7 +316,7 @@ def load_settings(env):
             continue
         fs = sandbox.get("filesystem") if isinstance(sandbox.get("filesystem"), dict) else {}
         keys = [("excludedCommands", sandbox), ("allowWrite", fs)]
-        if machine_wide:
+        if machine_wide or every_scope:
             keys.append(("denyWrite", fs))
         for key, src in keys:
             values = src.get(key)
@@ -1097,9 +1098,6 @@ def check_git_words(sub, args):
 
 PINNED_PUSH = ("`git push origin <branch>:refs/heads/<branch> "
                "--force-with-lease=refs/heads/<branch>:<sha>`")
-# git's global options that take the next word as their value, so `git -C . push` finds `push`.
-GIT_GLOBAL_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
-                    "--super-prefix", "--exec-path"}
 LEASE_EXPECT = re.compile(r"[0-9a-f]{7,40}")
 # A branch name the pinned form takes: `/`-separated parts of these characters only.
 BRANCH_PART = re.compile(r"[A-Za-z0-9_.-]+")
@@ -1181,14 +1179,41 @@ def listed_protected_branches():
     return names
 
 
+_bash_words = None
+
+
+def bash_words():
+    """hooks/bash_words.py beside this file, for git's main-level options (GIT_GLOBAL_VALUE,
+    GIT_GLOBAL_FLAG), the one list the hooks share. Loaded by its path and compiled from its
+    source, as practices_check.py loads it (no dir joins sys.path, no .pyc is read), once, on
+    the first call that needs it."""
+    global _bash_words
+    if _bash_words is None:
+        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "bash_words.py")
+        with open(path, encoding="utf-8") as f:
+            source = f.read()
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_file_location(
+            "_excluded_guard_bash_words", path))
+        exec(compile(source, path, "exec"), mod.__dict__)  # noqa: S102 (our own module)
+        _bash_words = mod
+    return _bash_words
+
+
 def push_args(words):
-    """The words after `push` in a git call's argv (after git's global options, so `git -C .
-    push` counts), or None when it isn't a git push."""
+    """The words after `push` in a git call's argv (after git's main-level options, so `git -C .
+    push` counts), or None when it isn't a git push. An option git doesn't take there gives None:
+    git rejects the call, and check_path_arguments refuses any option before push."""
     if os.path.basename(words[0]) != "git":
         return None
+    bw = bash_words()
     i = 1
     while i < len(words) and words[i].startswith("-"):
-        i += 2 if words[i] in GIT_GLOBAL_VALUE else 1
+        if words[i] in bw.GIT_GLOBAL_VALUE:
+            i += 2
+        elif words[i].split("=", 1)[0] in bw.GIT_GLOBAL_VALUE | bw.GIT_GLOBAL_FLAG:
+            i += 1
+        else:
+            return None
     return words[i + 1:] if i < len(words) and words[i] == "push" else None
 
 
