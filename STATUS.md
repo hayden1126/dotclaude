@@ -305,7 +305,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     setup); he drops it there once #206 is installed. (2) `tests/setup`'s
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
-    the trial's load and fails 1 run in 15 alone with no merge.
+    the trial's load and fails 1 run in 15 alone with no merge. Seen again 2026-12-08 in two-machine's
+    3b trial at 55207b3 (0.59 s, merge run only; passes 3/3 alone).
   - **A dotclaude lane's install hold reaches every repo's sessions** (another repo's lead,
     2026-12-07 ~23:25Z): while a lane holds the install (from its `lane lock install -- ./setup.sh`
     before ready until the lead's reinstall from main after the merge), `~/.local/bin/lane` and the
