@@ -437,10 +437,14 @@ class Skew(ClaimBase):
         p = self.run_lane("addr", "lead")
         self.assertNotIn("lead@mac", p.stdout + p.stderr)
         self.assertNotIn("lead claimed on mac", self.lane("ls"))
+        return res
 
     def test_a_synced_claim_ahead_is_outstamped(self):
         self.lane("sync")  # the snapshot holds mac's claim before `lane lead` stamps
-        self.lead_here_wins()
+        res = self.lead_here_wins()
+        # cmd_lead's own stamp is past mac's: one sync publishes it, with no re-stamp after.
+        self.assertEqual(res["out"].count("coord: fetched"), 1, res["out"])
+        self.assertEqual(res["out"].count("published device/pc's lead claim"), 1, res["out"])
 
     def test_a_claim_ahead_the_publish_brings_is_outstamped_once_more(self):
         self.lead_here_wins()  # the snapshot is older than mac's claim: the sync brings it
