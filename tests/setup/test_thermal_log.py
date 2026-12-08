@@ -424,7 +424,7 @@ class Disk(Base):
                            ("0", 50), ("-5", 50), ("1.5", 50), ("", 50), ("9999999", 50),
                            ("7 0", 50), ("\u0667\u0660", 50), ("70\nabc", 70), ("\n70", 50),
                            ("70\r\n", 70), (" \t70 \r\n", 70), ("70\n# \u00e9", 70),
-                           ("7\x000\n", 70)):
+                           ("7\x000\n", 70), ("\x00" * 64 + "70", 70)):
             self.set_min(text)
             self.assertEqual(tl.disk_min_gb(), want, repr(text))
         os.remove(tl.DISK_MIN_FILE)
@@ -497,6 +497,31 @@ class Disk(Base):
         self.set_min("1000")
         tl.disk_alert()
         self.assertEqual(len(self.toasts), 2)
+
+    def test_a_line_change_clears_the_old_level_even_when_the_toast_fails(self):
+        self.free = 200.0
+        self.set_min("1000")
+        tl.disk_alert()
+        self.toast_error = "toast: powershell exit 1: boom"
+        self.set_min("500")
+        tl.disk_alert()  # fails, but the 1000 line's level is gone
+        self.assertEqual(self.alert_state(), {"level": None, "line": 500})
+        self.toast_error = None
+        tl.RETRY.update(at=None, error=None)
+        self.set_min("1000")
+        tl.disk_alert()
+        self.assertEqual(len(self.toasts), 2)
+
+    def test_a_climb_over_the_line_ends_a_pending_retry(self):
+        self.free = 45.0
+        with mock.patch.object(tl, "monotonic", lambda: 1000.0):
+            self.toast_error = "toast: powershell exit 1: boom"
+            tl.disk_alert()
+            self.toast_error = None
+            self.free = 51.0
+            self.assertEqual(tl.disk_alert(), {})
+            self.free = 45.0
+            self.assertIn("disk_alert", tl.disk_alert())  # no wait for the old retry time
 
     def test_the_line_from_the_file(self):
         self.set_min("100")
@@ -617,7 +642,8 @@ class Disk(Base):
         self.assertNotIn("C:", tl.fmt_row(r))
 
 
-RUN_WIN = tl.run_win  # the real one, before any test patches it
+RUN_WIN = tl.run_win  # the real ones, before any test patches them
+RUN_WSL_TO_WIN = tl.wsl_to_win
 
 
 class Toast(unittest.TestCase):
@@ -648,7 +674,20 @@ class Toast(unittest.TestCase):
         self.assertTrue(argv[6].endswith("\\notify-toast.ps1"))
         self.assertEqual(argv[7:], ["-Message", "C: has 1.0 GB free"])
         self.assertEqual(tl.TOAST_PS1, os.path.join(REPO, "notify-toast.ps1"))
-        self.assertLessEqual(timeout, 30)
+        self.assertEqual(timeout, 20)  # with wslpath's and the mute check's 5 s: under 30 s
+
+    def test_helper_timeouts(self):
+        seen = []
+
+        def run(argv, **kw):
+            seen.append((os.path.basename(argv[0]) if argv[0] != sys.executable else "python",
+                         kw.get("timeout")))
+            return subprocess.CompletedProcess(argv, 0, "x\n" if "wslpath" in argv[0] else "1 1 -\n", "")
+        self.mute({"sound": {"since": 1, "until": None}})
+        with mock.patch.object(tl.subprocess, "run", run):
+            RUN_WSL_TO_WIN("/x")
+            tl.sound_muted()
+        self.assertEqual(seen, [("wslpath", 5), ("python", 5)])
 
     def test_failure_refuses(self):
         self.rc = 1

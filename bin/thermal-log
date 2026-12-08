@@ -497,7 +497,8 @@ def disk_min_gb() -> int:
     anything else gives the default: never no line. hooks/disk-free.sh reads it the same way (NUL
     bytes dropped, as bash's read drops them)."""
     try:
-        text = read_small(DISK_MIN_FILE, 64).replace(b"\0", b"").split(b"\n")[0].strip(b" \t\r")
+        raw = read_small(DISK_MIN_FILE, 4096).replace(b"\0", b"")[:64]  # read -n 64 skips NULs
+        text = raw.split(b"\n")[0].strip(b" \t\r")
     except OSError:
         return DISK_MIN_DEFAULT
     if re.fullmatch(rb"[0-9]{1,6}", text) and int(text) > 0:
@@ -603,13 +604,16 @@ def disk_alert() -> dict:
     saved_level, saved_line = read_alert_state()
     level = alert_level(free, line)
     last = saved_level if saved_line == line else None
+    stale = saved_line is not None and saved_line != line
+    if stale or (level is None and last is not None and free >= line + DISK_REARM):
+        # Cleared before any toast try, so a failed or pending one can't leave the old line's
+        # level to come back.
+        try:
+            write_alert_level(None, line)
+        except OSError as e:
+            return {"disk_alert_error": f"state: {e.strerror}"}
     if level is None:
-        stale = saved_line is not None and saved_line != line
-        if stale or (last is not None and free >= line + DISK_REARM):
-            try:
-                write_alert_level(None, line)
-            except OSError as e:
-                return {"disk_alert_error": f"state: {e.strerror}"}
+        RETRY.update(at=None, error=None)  # a fresh crossing tries at once
         return {}
     if last is not None and level <= last:
         return {}
