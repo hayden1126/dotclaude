@@ -8189,9 +8189,15 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
                 if pushed:
                     lines.append(f"coord: published device/{coord.device}'s lead claim of {key}")
                 elif pushed is None:
-                    lines.append(f"coord: the lead claim isn't published: another clone of this "
-                                 f"project on this device publishes device/{coord.device}'s "
-                                 f"ledger of {key} (keep one clone per project per device)")
+                    # checkout_id can't tell another clone from this one under a new path or
+                    # salt, so the line names both and the way to take the ledger back.
+                    lines.append(f"coord: the lead claim isn't published: device/{coord.device}'s "
+                                 f"ledger of {key} names another checkout: another clone of this "
+                                 "project on this device (keep one clone per project per "
+                                 "device), or this clone from before a move or a new coord.salt. "
+                                 "If this is the only clone, take the ledger back: `lane init "
+                                 "--push-ok`, a bare `lane sync` (it publishes this repo's lanes "
+                                 "until the next), `lane init --no-push-ok`, a bare `lane sync`")
                 else:
                     lines.append(f"coord: device/{coord.device} already lists this repo's lead "
                                  "claim")

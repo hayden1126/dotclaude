@@ -410,8 +410,37 @@ class TwoClones(test_coord.CoordBase):
         out = self.lane("sync", cwd=other)
         self.assertEqual(self.ids("pc"), ["alpha"])
         self.assertNotIn("lead", self.ledger("pc"))
-        self.assertIn("the lead claim isn't published: another clone of this project", out)
+        self.assertIn("names another checkout: another clone of this project", out)
         self.assertNotIn("published device/pc's lead claim", out)
+
+    def test_this_clone_with_a_new_checkout_id_is_told_how_to_take_its_ledger_back(self):
+        # A moved clone or a remade coord.salt gives this clone a new checkout id: its own old
+        # ledger then reads as another clone's. The refusal says so and names the recovery,
+        # which must work: opt in, sync, opt out, sync.
+        self.lane("init", "--device", "pc", "--person", "Hayden", "--coord-repo", self.coord_url)
+        self.lane("new", "alpha")
+        repo = lanelib.Repo(self.main, self.common)
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"]):
+            lanelib.write_claim(repo, ago(60))
+        self.assertIn("published device/pc's lead claim", self.lane("sync"))
+        old = self.ledger("pc")["checkout"]
+        self.write(os.path.join(os.path.dirname(self.store()), "coord.salt"), "ab" * 16 + "\n")
+        newer = ago(5)
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"]):
+            lanelib.write_claim(repo, newer)
+        out = self.lane("sync")
+        for needle in ("the lead claim isn't published", "this clone from before a move",
+                       "a new coord.salt", "lane init --push-ok", "a bare `lane sync`",
+                       "lane init --no-push-ok"):
+            self.assertIn(needle, out)
+        self.assertEqual(self.ledger("pc")["checkout"], old)
+        self.lane("init", "--push-ok")
+        self.lane("sync")
+        self.lane("init", "--no-push-ok")
+        self.assertIn("published device/pc's lead claim", self.lane("sync"))
+        rec = self.ledger("pc")
+        self.assertNotEqual(rec["checkout"], old)
+        self.assertEqual((rec["lead"], rec["lanes"]), (newer, []))
 
 
 class Skew(ClaimBase):

@@ -2022,7 +2022,11 @@ bare `lane sync` there has emptied any ledger it published while opted in. A lea
 from any repo. Two clones
 of one origin on one device share a project key. Two opted-in ones replace each other's ledger at
 each publish. A clone not opted in never replaces a ledger another clone wrote, so while one is
-there its lead claim isn't published (its sync says so). Keep one clone per project per device, with its lanes as worktrees. A session with no summary yet (no
+there its lead claim isn't published (its sync says so). The checkout id can't tell another
+clone from this same clone after a move or a new `coord.salt`, so either makes its own old ledger
+read as another clone's, and its claim stops publishing. Then, if it is the only clone, take the
+ledger back: `lane init --push-ok`, a bare `lane sync` (which publishes the repo's lanes until the
+next sync), `lane init --no-push-ok`, and a bare `lane sync` again. Keep one clone per project per device, with its lanes as worktrees. A session with no summary yet (no
 cached label and an empty prompt) is titled with the bare key, which the send rule misses until
 its next prompt.
 
