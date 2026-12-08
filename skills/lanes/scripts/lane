@@ -13,6 +13,7 @@
   lane addr [--repo PATH] <id> | lane addr [--repo PATH] lead
   lane lead
   lane lock <name> [--shared] [--wait SECS] -- <cmd...>
+  lane locks [--json] [--repo PATH ...]
   lane serve [--port N] [--ready RE] [--timeout SECS] -- <cmd...> | lane serve --stop PORT
   lane port ls [<id>] | lane port who <port>
   lane trial [<id> ...] [--wait SECS] [--keep] [--link PATH ...] --run CMD [--run CMD ...]
@@ -1014,6 +1015,67 @@ def lock_lines(space: LockSpace, name: str, cap: int = 0, label: str = "locks") 
             f"{i}. {'shared' if mode == 'sh' else 'exclusive'} {line}"
             for i, (mode, line) in enumerate(st.queue, 1)))
     return out
+
+
+def lock_json(space: LockSpace, name: str) -> dict:
+    """lock_state as `lane locks --json` prints it: a contract bin/thermal-log logs."""
+    st = lock_state(space, name)
+    return {"held_by": st.exclusive, "shared": st.shared,
+            "queue": [{"mode": mode, "line": line} for mode, line in st.queue]}
+
+
+def cmd_locks(args) -> int:
+    """Who holds and who waits for each machine lock and each lock of the named repos (the
+    cwd's when none is named and it is a lanes repo), read without taking any, as `ls` reads
+    them but with no git, gh or process scan beyond resolving each repo. A repo or machine
+    config that can't be read goes under errors (exit 1) and the rest still prints: the
+    thermal log's sampler keeps logging what it can."""
+    out = {"machine": {}, "repos": {}, "errors": {}}
+    mcaps, caps = {}, {}
+    try:
+        order, mcaps = machine_locks(machine_config())
+        out["machine"] = {name: lock_json(machine_space(), name) for name in order}
+    except LaneError as e:
+        out["errors"]["machine"] = str(e)
+    repos = []
+    if args.repo:
+        for path in args.repo:
+            try:
+                if not path:
+                    raise LaneError("--repo: an empty path names no repo")
+                repos.append(handed_repo(path))
+            except LaneError as e:
+                out["errors"][path] = str(e)
+    else:
+        repo = lanelib.resolve(os.getcwd())
+        if repo is not None and repo.has_lanes:
+            repos.append(repo)
+    for repo in repos:
+        key = os.path.realpath(repo.main)
+        if key in out["repos"]:
+            continue
+        try:  # Repo.config raises the file's own errors, not LaneError
+            cfg = repo.config()
+            caps[key] = shared_locks(cfg)
+            names = parse_locks(str(cfg.get("locks", "")))
+            out["repos"][key] = {name: lock_json(repo_space(repo), name) for name in names}
+        except (LaneError, OSError, ValueError) as e:  # TOMLDecodeError is a ValueError
+            out["errors"][key] = f"{type(e).__name__}: {e}" if not isinstance(e, LaneError) else str(e)
+    if args.json:
+        say(json.dumps(out, indent=2))
+    else:
+        for name in out["machine"]:
+            for line in lock_lines(machine_space(), name, mcaps.get(name, 0), "machine"):
+                say(line)
+        for repo in repos:
+            key = os.path.realpath(repo.main)
+            for name in out["repos"].get(key, {}):
+                label = "locks" if not args.repo else f"locks {repo.main}"
+                for line in lock_lines(repo_space(repo), name, caps[key].get(name, 0), label):
+                    say(line)
+        for what, err in out["errors"].items():
+            warn(f"{what or '(empty)'}: {err}")
+    return 1 if out["errors"] else 0
 
 
 def sessions_in(live: list[dict], path: str) -> list[dict]:
@@ -10514,6 +10576,13 @@ def parser() -> argparse.ArgumentParser:
                    help=f"give up after SECS, exit {LOCK_BUSY} (default: wait as long as it "
                         f"takes); the command's own {LOCK_BUSY} looks the same, but only a "
                         "timeout prints \"gave up on lock\" on stderr")
+    p = sub.add_parser("locks", help="who holds and who waits for each machine lock and each "
+                                     "lock of the named repos; read-only, sandboxed")
+    p.add_argument("--json", action="store_true",
+                   help='{"machine": {lock: state}, "repos": {main: {lock: state}}, "errors": '
+                        '{what: why}}; state is {"held_by", "shared", "queue"}')
+    p.add_argument("--repo", metavar="PATH", action="append",
+                   help="a lanes repo's main checkout (repeatable; default the cwd's repo)")
     p = sub.add_parser("go", help="issue a lane a one-use ticket for a lock of lock-tickets "
                                   "(main checkout, bare)")
     p.add_argument("id")

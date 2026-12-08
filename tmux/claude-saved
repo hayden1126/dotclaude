@@ -940,7 +940,7 @@ tab() {
   [[ "$start" =~ ^[0-9]+$ && "$pid" =~ ^[0-9]+$ && "$panepid" =~ ^[0-9]+$ && -n "$socket" ]]
 }
 
-# The window's @claude_state (busy, wait, idle; empty where no Claude runs).
+# The window's @claude_state (busy, wait, unknown, idle; empty where no Claude runs).
 claude_state() { tmux show -wqv -t "$1" @claude_state 2>/dev/null; }
 
 # Set (on) or clear (off) the ★. A pane option, since a chat is per pane: window-status-format's

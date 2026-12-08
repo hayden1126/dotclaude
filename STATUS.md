@@ -1085,6 +1085,41 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **Lead resume point (lead session c4bc6489, 2026-12-08 ~02:40Z, passing at 481k):** merged and
+    chained since the last pass: #205, #207, #209, #212, #210, #213, #214 (each line below). Live
+    lanes: unknown-glyph (next in order; told to merge main at its turn, show Hayden the colours
+    before ready) and two-machine (Keep open, #217 draft for PR 3a, planning 3b in plan mode).
+    Parked: practices (#215 draft at a7079c2), demo-av (goes last, no PR). Order: unknown-glyph,
+    practices #215, two-machine #217, demo-av; mac-tests PR 2 (Mac, bridge
+    `bridge:session_01WdHsGfEYXBUHZLYSQEZX46`) after the PC lanes. Open with Hayden: whether
+    PC-Mac messages still prompt him and whether to drop `isolatePeerMachines` (both machine
+    files); the Mac's pull and `./setup.sh` for #205-#214; HAYPC cooling (84-91 C at light load
+    in the thermal log). Slots: trial only, `--wait 3600`, no optional pair runs while another
+    repo waits; verify every trial log yourself; carry by `git show` of STATUS.md only.
+  - **2026-12-08: unknown-glyph #216 trial accepted** at aac9612 (tests/setup 3197 OK, skipped 54,
+    TRIAL_EXIT 0; practices and two-machine untried, each must merge origin/main). Install given;
+    it holds the install until the lead's reinstall after the merge.
+  - **2026-12-08: #214 (thermal log) merged as 2d2a831**, chain done: DA15 clean, `lane sync-main
+    214` (0ef346d), reinstalled from main (hold released; `~/.local/bin/thermal-log` now links
+    into main), `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane closed. `thermal-log status`
+    from main: win and wsl rows fresh. The WSL unit (Restart=always) still runs the code it loaded
+    from the closed worktree until its next restart, which picks up main's link. unknown-glyph is
+    next (#? draft not yet); then practices #215 (README tests-table row: keep both), two-machine
+    #217, demo-av; mac-tests PR 2 after the PC lanes.
+  - **2026-12-08: two-machine PR 3a (`feat/lane-coord`, `lane sync` over the private coordination
+    repo) built and reviewed (4 rounds)**; pre-ready trial given. Order: thermal-log #214,
+    unknown-glyph, practices #215, two-machine PR 3a, demo-av; mac-tests PR 2 after the PC lanes.
+  - **2026-12-08: thermal-log #214 trial accepted** (setup 3190, lanes 1343, delegation 885 OK; the
+    policy.toml fix landed). For practices #215 at its turn: README.md's tests table conflicts with
+    thermal-log's `tests/setup/` row beside practices' `tests/practices/` row; keep both.
+    practices parked at a7079c2 (#215 draft).
+  - **2026-12-08: #213 (two-machine PR 2, push guards) merged as 71e872d**, chain done: DA15 clean,
+    `lane sync-main 213` (f365946), reinstalled from main (hold released), `./setup-tmux.sh` rc 0,
+    CLAUDE.md link checked. two-machine Keep open (told "run /pass"; PR 3a next from main). The
+    Mac needs a pull and `./setup.sh` for #213 (and #205-#212). thermal-log unparked (main:16) for
+    #214: merge main, add its two denyWrite paths to `skills/delegation/policy.toml`, rerun setup
+    with the WSL half, and the Windows task's sampler must match. Order: thermal-log #214,
+    unknown-glyph, practices ai-features, demo-av; mac-tests PR 2 after the PC lanes.
   - **2026-12-08: practices' next PR (ai-features skill, `feat/practices-ai-features` at 337445c,
     rule SEC-53)** asked to install; held, it isn't next. Order: two-machine #213 (trial running),
     thermal-log #214, unknown-glyph, practices ai-features, demo-av last; mac-tests PR 2 after
@@ -1208,16 +1243,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     spots; keep both). next-adopt merges first: tell it when it opens; two-machine resolves at its
     turn and retrials. HAYPC reset at ~19:05 EST (details in memory, not here); practices #205 waits
     on Hayden in its window.
-  - **Lead resume point (lead session c4bc6489, 2026-12-06 ~19:05 EST, passing at 480k):** live
-    lanes: practices (window main:14, its #205 merge turn just called) and two-machine (Keep
-    open, passing, then PR 2 via `lane next adopt`). Parked with drafts: next-adopt #207,
-    mocks-sidebar #209, handoff-gate #212, git-protected #210; demo-av, stop-check parked
-    (stop-check was due to reopen 2026-12-06: Hayden hasn't answered whether to). mac-tests PR 2
-    is on the Mac (reply to `bridge:session_01WdHsGfEYXBUHZLYSQEZX46`; Remote Control must be on
-    here). Open with Hayden: drop the PC's interim accept-program machine deny and rerun setup;
-    on the Mac confirm no keychain popup, pull and reinstall after #208, drop the `--attach`
-    deny. Slots: trial only, `--wait 3600` queued form; verify every trial log yourself; never
-    let a lane merge the lead branch (carry by `git show` of STATUS.md only).
   - **2026-12-06: #204 (two-machine PR 1, sync-main fix) merged as b226f4e**, chain done: DA15
     clean, `lane sync-main 204`, reinstalled from main (hold released), CLAUDE.md link checked.
     two-machine is Keep open (told "run /pass"; PR 2 push guards next via `lane next adopt`).
