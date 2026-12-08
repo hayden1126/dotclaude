@@ -1266,3 +1266,77 @@ async function run(user: User, input: { accountId: number }) {
   return db.prepare("INSERT INTO notices (account_id, owner_id, body) VALUES (?, ?, ?)").run(input.accountId, user.id, draft(input));
 }
 '''
+
+# ---------------------------------------------------------------- SEC-53: pre-PR review (2026-12-07)
+
+# A tool whose own function is named send_*, storing only a pending action: no fire.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "agent/reminder_tool.py"
+content = '''
+@function_tool
+def send_payment_nudge(account_id: str) -> str:
+    pending.add(account_id)
+    return "waiting for your approval"
+'''
+
+# A TS tool function named send*, storing only a pending action: no fire.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "src/agent/nudge-tool.ts"
+content = '''
+const tools = [{ name: "nudge", input_schema: nudgeArgs }];
+async function sendNudge(user: User, input: { accountId: number }) {
+  return db.pending.insert({ ownerId: user.id, accountId: input.accountId });
+}
+'''
+
+# A mail-named send called as a method (nodemailer): fires on its own.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/mailer-tool.ts"
+content = '''
+const tools = [{ name: "welcome", input_schema: welcomeArgs }];
+async function run(input: { to: string }) {
+  await transporter.sendMail({ to: input.to, subject: "Welcome", text: "Hi" });
+}
+'''
+
+# A snake_case mail-named send called as a method: fires on its own.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/receipts.py"
+content = '''
+TOOLS = [{"name": "receipt", "input_schema": RECEIPT_ARGS}]
+class Agent:
+    def run(self, args):
+        self.send_receipt_email(args["to"])
+'''
+
+# server.tool( with a constant name: fires on its own.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/mcp/accounts.ts"
+content = '''
+server.tool(CLOSE_ACCOUNT, closeArgs, async (a) => deleteAccount(a.id));
+'''
+
+# Known miss: a Prisma delete whose where isn't the first key.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "src/agent/comments.ts"
+content = '''
+const remove = tool({ description: "Remove a comment.", inputSchema: commentArgs, execute: async (a) => prisma.comment.delete({ select: { id: true }, where: { id: a.id } }) });
+'''

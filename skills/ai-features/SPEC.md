@@ -42,10 +42,11 @@ A tool definition is any of:
 An action call is any of:
 - a send whose name holds Mail, Email, Sms, SMS or Notification, in camelCase (`sendWelcomeEmail(`) or snake_case (`send_receipt_email(`), and Stripe's `.sendInvoice(` and `.send_invoice(`;
 - any bare `send<Name>(` or `send_<name>(` call that isn't a method, except `sendMessage(` and response helpers such as `sendJson(` and `sendStatus(`;
+- none of the send, charge and delete names counts after `def ` or `function `, since a tool's own function may be named `send_reminder` and only store a pending action;
 - a mail SDK's send: `.emails.send(` or `.Emails.send(`, `sgMail.send(` and `sgMail.sendMultiple(`, `SendEmailCommand`;
 - `chat.postMessage(` or `chat_postMessage(`, and `messages.create(` with a `from` or `from_` argument inside its parentheses (read through one level of nested parentheses);
 - a payment: `.create(` on `charges`, `paymentIntents`, `payment_intents`, `refunds`, `transfers` or `payouts`, or on `Charge`, `PaymentIntent`, `Refund`, `Transfer` or `Payout`, and a bare `charge<Name>(` call;
-- a delete: a bare call to `delete`, `remove` or `destroy` followed by an upper-case letter or an underscore, `DELETE FROM`, `.delete(` or `.deleteMany(` with a `where`, and `.delete()` followed by `.eq(`, `.match(` or `.in(`.
+- a delete: a bare call to `delete`, `remove` or `destroy` followed by an upper-case letter or an underscore, `DELETE FROM`, `.delete(` or `.deleteMany(` with `where` as the first key, and `.delete()` followed by `.eq(`, `.match(` or `.in(`.
 
 No marker excuses a file. Earlier drafts excused a file holding a pending or confirm marker (`pendingSends`, `confirmSend(`, `needsApproval`), and two review rounds found seven ways such names also appear in code where the model's call alone acts: a `spendingLimit` check, a tool named `approve_refund`, `needsApproval: false`, a confirm tool the model itself calls. Each fix opened another. Splitting files makes the rule exact for code that follows the skill, at the cost of one deny for a correct design kept in one file (decided 2026-12-07).
 
@@ -57,7 +58,8 @@ Collisions handled:
 Known misses:
 - a tool defined in one file whose action runs in another, through a helper under a name not listed (`notifyClient(`, `refundOrder(`); the skill text covers it;
 - a delete called as a method on another object (`db.deleteWorkspace(`), left out because collections and the DOM have methods named so;
-- an SDK form not listed: an SMS sent through a messaging service with no `from`, Mailgun and Postmark under other names, and a Discord or Slack webhook sent with `fetch`.
+- an SDK form not listed: an SMS sent through a messaging service with no `from`, Mailgun and Postmark under other names, and a Discord or Slack webhook sent with `fetch`;
+- a Prisma delete whose `where` isn't the first key, or a bare `deleteMany()`.
 
 Accepted false matches: a correct design that keeps the tool and the user's confirm handler in one file, which moves its action into the handler's file; a test file holding both halves (a glob can't exclude) and a form library's `type: "custom"` error in a file with no tool schema or definition, which take `practices-allow: SEC-53 <reason>`; and a bare send helper that isn't one (`sendEvent(`), an MCP server's progress `sendNotification(`, or a tool that deletes its own unsent draft before storing a new one, in a tool's file, which cost one resend at the edit and one at commit and push. The skill offers the allow comment only for a test file or a file that holds no tool schema or tool definition for a model: two facts a model can check (decided 2026-12-07). The deny text says so right before the engine's own generic false-positive line, and gives the resend route for a helper that only looks like a send. Judging "the matched code" was tried and let a model wave a real refund tool through, since the deny never names the matched text and the comment covers the whole file.
 
