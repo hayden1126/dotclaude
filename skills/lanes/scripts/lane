@@ -8277,13 +8277,14 @@ def remote_lanes(repo: Repo, coord: Coord, snap: dict) -> list[dict]:
 CLAIM_SKEW = 300  # seconds a claim may sit ahead of this device's clock and still count
 
 
-def remote_leads(repo: Repo, coord: Coord, snap: dict) -> list[dict]:
-    """Other devices' lead claims in repo's project, from the snapshot: {device, person, at},
-    each field checked as remote_lanes checks it, sorted by device. A ledger with a claim and no
-    lanes counts (a repo not opted in publishes just that). A claim more than CLAIM_SKEW ahead
-    of this device's clock is left out: one stamped in the future would hold the lead there
-    against every later `lane lead`."""
-    _, key = own_project(repo)
+def remote_leads(repo: Repo, coord: Coord, snap: dict, key: str | None = None) -> list[dict]:
+    """Other devices' lead claims in repo's project (key, its project key, when the caller has
+    it), from the snapshot: {device, person, at}, each field checked as remote_lanes checks it,
+    sorted by device. A ledger with a claim and no lanes counts (a repo not opted in publishes
+    just that). A claim more than CLAIM_SKEW ahead of this device's clock is left out: one
+    stamped in the future would hold the lead there against every later `lane lead`."""
+    if key is None:
+        _, key = own_project(repo)
     out = []
     for device, projects in sorted(snap["devices"].items()):
         ledger = projects.get(key) if isinstance(projects, dict) else None
@@ -8299,14 +8300,27 @@ def remote_leads(repo: Repo, coord: Coord, snap: dict) -> list[dict]:
     return out
 
 
+def ledger_pushed(snap: dict, device: str, key: str) -> float:
+    """When device's ledger of key was last pushed (its updated, checked as a claim's stamp is),
+    from the snapshot; -inf when there is no such ledger or stamp."""
+    projects = snap["devices"].get(device)
+    ledger = projects.get(key) if isinstance(projects, dict) else None
+    at = lanelib.claim_stamp(ledger.get("updated")) if isinstance(ledger, dict) else None
+    return lanelib.parse_iso(at) if at else float("-inf")
+
+
 def newest_claim(repo: Repo, coord: Coord, snap: dict) -> dict | None:
     """The newest lead claim of repo's project: this device's own (read_claim) or another's
     (remote_leads), as {device, person, at, own}; None when no device claims it. A tie goes to
-    this device's."""
-    claims = [dict(x, own=False) for x in remote_leads(repo, coord, snap)]
+    the ledger pushed last (ledger_pushed), then to this device's: a renamed device's old branch
+    keeps the claim its new name republished, and must lose to it on every device."""
+    _, key = own_project(repo)
+    claims = [dict(x, own=False) for x in remote_leads(repo, coord, snap, key)]
     if mine := lanelib.read_claim(repo):
         claims.append({"device": coord.device, "person": coord.person, "at": mine, "own": True})
-    return max(claims, key=lambda x: (lanelib.parse_iso(x["at"]), x["own"]), default=None)
+    return max(claims, key=lambda x: (lanelib.parse_iso(x["at"]),
+                                      ledger_pushed(snap, x["device"], key), x["own"]),
+               default=None)
 
 
 def coord_lines(repo: Repo) -> list[str]:

@@ -461,3 +461,27 @@ class Tie(Remote):
         with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"]):
             top = mod.newest_claim(self.repo(), coord, snap)
         self.assertEqual((top["device"], top["own"]), ("pc", True))
+
+    def test_a_tie_goes_to_the_ledger_pushed_last(self):
+        # A renamed device leaves its old branch behind with the same claim: the ledger its new
+        # name republished is newer, whichever name sorts first.
+        mod = load_lane_script()
+        at = ago(600)
+        _, key = mod.own_project(self.repo())
+        coord = mod.Coord(self.coord_url, "pc", "Hayden")
+        for old, new in (("laptop", "mac"), ("mac", "laptop")):
+            with self.subTest(old=old, new=new), \
+                    mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"]):
+                snap = {"devices": {
+                    old: {key: {"lead": at, "lanes": [], "updated": ago(3600)}},
+                    new: {key: {"lead": at, "lanes": [], "updated": ago(60)}}}}
+                self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], new)
+                self.claim(at)  # this device's own claim ties too, with an older ledger
+                snap["devices"]["pc"] = {key: {"lead": at, "lanes": [], "updated": ago(7200)}}
+                self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], new)
+                snap["devices"]["pc"][key]["updated"] = ago(1)
+                self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], "pc")
+                snap["devices"][new][key]["updated"] = "yesterday"  # unreadable: no stamp
+                snap["devices"]["pc"][key]["updated"] = 5
+                self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], old)
+                os.unlink(self.repo().claim_path)
