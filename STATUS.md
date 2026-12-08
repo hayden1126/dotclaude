@@ -1085,6 +1085,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-08: two-machine PR 3a (`feat/lane-coord`, `lane sync` over the private coordination
+    repo) built and reviewed (4 rounds)**; pre-ready trial given. Order: thermal-log #214,
+    unknown-glyph, practices #215, two-machine PR 3a, demo-av; mac-tests PR 2 after the PC lanes.
   - **2026-12-08: thermal-log #214 trial accepted** (setup 3190, lanes 1343, delegation 885 OK; the
     policy.toml fix landed). For practices #215 at its turn: README.md's tests table conflicts with
     thermal-log's `tests/setup/` row beside practices' `tests/practices/` row; keep both.
