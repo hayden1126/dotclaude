@@ -1070,8 +1070,10 @@ class Baseline(unittest.TestCase):
         for verb in ("lane port claim 5191", "lane port x"):  # only the read-only verbs
             self.assertFalse(matching("allow", verb), verb)
             self.assertFalse(excluded_by(verb), verb)
-        for raw in ("lane done x --abandon", "lane init --setup y", "lane init --root y"):
+        for raw in ("lane done x --abandon", "lane init --setup y", "lane init --root y",
+                    "lane init --push-ok", "lane init --cap 3 --push-ok"):
             self.assertTrue(matching("ask", raw), raw)
+        self.assertFalse(matching("ask", "lane init --no-push-ok"))  # turning it off is safe
 
     def test_memory_is_committed_at_session_start_and_stop(self):
         # Every SessionStart source (a /clear too) and every Stop: Bash edits to memory are
