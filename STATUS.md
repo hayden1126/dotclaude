@@ -1203,6 +1203,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     pair run showed only thermal-log's known policy.toml failure. git-protected unparked (main:14)
     for #210: merge main now. Order: git-protected #210, demo-av, two-machine #213, thermal-log
     #214; mac-tests PR 2 after the PC lanes.
+  - **Backlog: research file vs plan mode** (reported 2026-12-08 by rfsentry session d717cc5c):
+    a plan with a decision record needs a saved research file, but plan mode writes only the plan
+    file, so a `docs/research/...` path to be written later fails `[practices:RESEARCH:missing]`
+    (hooks/plan_check.py). Workaround that passes: the Research line names the plan file, whose
+    Research section holds the research, and the first commit copies it into the repo (the plan
+    file is overwritten by the next plan: [[plan-file-not-durable]]). Fix: say so in
+    research-discipline's "Every plan has a Research section", and name it in the hook's refusal
+    text. For practices' next PR (it owns the RESEARCH rule). Not picked.
   - **Backlog: 137 subagent worktrees under `.claude/worktrees/agent-*`** in the main checkout
     (two from session a48ef73a checked: clean, heads in main). Cleanup must not remove by path
     from sandbox-off code (the path is sandbox-writable; [[git-worktree-remove-follows-symlink]]):
