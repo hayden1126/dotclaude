@@ -367,3 +367,35 @@ class TwoClones(test_coord.CoordBase):
         self.assertNotIn("lead", self.ledger("pc"))
         self.assertIn("the lead claim isn't published: another clone of this project", out)
         self.assertNotIn("published device/pc's lead claim", out)
+
+
+class Skew(ClaimBase):
+    """Device mac's clock runs 200 s ahead (inside CLAIM_SKEW): its claim must not outlast a
+    later explicit `lane lead` here."""
+
+    def setUp(self):
+        super().setUp()
+        self.coord()
+        self.mac = test_coord.Device(self, "mac", "Hayden")
+        self.ahead = ago(-200)
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.mac.env["XDG_STATE_HOME"]):
+            lanelib.write_claim(lanelib.Repo(self.mac.main, os.path.join(self.mac.main, ".git")),
+                                self.ahead)
+        self.mac.lane("sync")
+
+    def lead_here_wins(self):
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        mine = lanelib.read_claim(self.repo())
+        self.assertGreater(lanelib.parse_iso(mine), lanelib.parse_iso(self.ahead))
+        self.assertEqual(self.ledger()["lead"], mine)
+        p = self.run_lane("addr", "lead")
+        self.assertNotIn("lead@mac", p.stdout + p.stderr)
+        self.assertNotIn("lead claimed on mac", self.lane("ls"))
+
+    def test_a_synced_claim_ahead_is_outstamped(self):
+        self.lane("sync")  # the snapshot holds mac's claim before `lane lead` stamps
+        self.lead_here_wins()
+
+    def test_a_claim_ahead_the_publish_brings_is_outstamped_once_more(self):
+        self.lead_here_wins()  # the snapshot is older than mac's claim: the sync brings it

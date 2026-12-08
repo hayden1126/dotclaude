@@ -6559,22 +6559,54 @@ def cmd_lead(args) -> None:
     say(shown(f"lead of {repo.main}: session {rec['sessionId']} in {window_label(session)}"))
     if args.expect_sid is None:
         try:
-            lanelib.write_claim(repo, rec["at"])
+            lanelib.write_claim(repo, claim_after(repo, rec["at"]))
         except OSError as e:
             raise LaneError(f"the lead is recorded, but its claim for other devices isn't: "
                             f"can't write {repo.claim_path} ({e.strerror})")
         publish_claim(repo)
 
 
+def claim_after(repo: Repo, at: str) -> str:
+    """The stamp an explicit `lane lead` claims with: at (now), or one second past the newest
+    claim another device holds in the snapshot when that is as late or later. Another device's
+    clock may run ahead (CLAIM_SKEW lets its claim count), and a later `lane lead` here must
+    still win. No coordination repo, no snapshot or an unreadable one: at."""
+    try:
+        coord = coord_config()
+        snap = coord_snapshot(coord) if coord else None
+        if snap is None:
+            return at
+        top = max((lanelib.parse_iso(x["at"]) for x in remote_leads(repo, coord, snap)),
+                  default=None)
+    except LaneError:
+        return at
+    now = lanelib.parse_iso(at)
+    if top is None or now is None or top < now:
+        return at
+    return datetime.datetime.fromtimestamp(math.floor(top) + 1, datetime.timezone.utc) \
+        .isoformat(timespec="seconds")
+
+
 def publish_claim(repo: Repo) -> None:
     """`lane lead`'s last step on a device with a coordination repo: sync, publishing the claim
-    (coord_sync does in any repo). A failure only warns: the lead is taken here either way."""
+    (coord_sync does in any repo). When the sync brought another device's claim newer than the
+    one just stamped (its clock ahead), the claim is stamped past it (claim_after) and synced
+    once more, never again. A failure only warns: the lead is taken here either way."""
     try:
         coord = coord_config()
         if coord is None:
             return
         for line in coord_sync(repo, coord, publish=True):
             say(line)
+        snap = coord_snapshot(coord)
+        mine = lanelib.read_claim(repo)
+        if snap is None or mine is None:
+            return
+        top = newest_claim(repo, coord, snap)
+        if top and not top["own"]:
+            lanelib.write_claim(repo, claim_after(repo, mine))
+            for line in coord_sync(repo, coord, publish=True):
+                say(line)
     except (LaneError, OSError, lanelib.Untrusted, subprocess.SubprocessError) as e:
         warn(f"coord: the lead claim isn't published ({e}). The lead is taken here: rerun a bare "
              "`lane sync`")

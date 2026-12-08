@@ -1989,7 +1989,10 @@ the lanes, and any other repo's ledger carries it alone. The newest claim across
 the lead; a tie goes to this device, and a claim stamped more than 5 minutes ahead of this
 device's clock is left out. When another device's claim is the newest, the board adds `remote:
 lead claimed on <device> (<person>) <age> ago`, and, when this device also records a lead, a
-`coord: the lead is on <device> now` line. A `lane lead` here takes the lead back.
+`coord: the lead is on <device> now` line. A `lane lead` here takes the lead back: it stamps its
+claim with now, or one second past the newest claim another device holds in the snapshot when
+that is later (that device's clock may run ahead), and when its sync brings a newer claim still,
+it stamps past that one and syncs once more.
 
 **`lane addr` for a session on another device.** `lane addr lead`, when the newest claim is
 another device's, and `lane addr <id>`, for a lane no record here holds that another device
