@@ -680,7 +680,7 @@ sendMessage({ text: input });
 # ---------------------------------------------------------------- SEC-53: names that look like a confirm step (all fire)
 
 # A name that looks like a confirm step excuses nothing while the action sits in the tool's file (no
-# marker excuses a file, Hayden's pick 2026-12-07). A pending row, camelCase: no excuse, the action call is in the same file as the tool, whoever calls it.
+# marker excuses a file, decided 2026-12-07). A pending row, camelCase: no excuse, the action call is in the same file as the tool, whoever calls it.
 [[sample]]
 kind = "rule"
 id = "SEC-53"
