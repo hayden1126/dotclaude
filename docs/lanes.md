@@ -1924,8 +1924,9 @@ A ledger stays under what other devices read (64 KiB): past it, the last lanes a
 counted (`left_out`). The snapshot is capped too (4 MiB): past it, the biggest device's ledgers
 are left out first, and the sync says so. A repo that leaves `--push-ok` keeps its last ledger
 until a bare `lane sync` there, which empties it. A ledger names the checkout that wrote it (16
-hex of a hash of its git dir, never the path), so a never-opted clone of the same origin on the
-device leaves it alone.
+hex of a hash of its git dir's path with a random salt the device keeps in the stores' dir,
+`coord.salt`, so the path can't be confirmed from it), so a never-opted clone of the same origin
+on the device leaves it alone.
 
 **What the board shows:** `lane ls` reads the snapshot without the network or the store's lock,
 so it works sandboxed and offline: one `remote: lane <id> (<branch>) on <device> (<person>),

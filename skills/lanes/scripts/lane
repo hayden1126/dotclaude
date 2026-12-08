@@ -7778,6 +7778,7 @@ def fill_new_store(repo: Repo, store: str, remote: str, branch: str, base_sha: s
 
 COORD_STORE = "coord"  # the store's name: <stores' dir>/coord.git
 COORD_SNAPSHOT = "coord.json"  # in the stores' dir: every device's ledgers as last fetched
+COORD_SALT = "coord.salt"  # in the stores' dir: this device's random salt for checkout ids
 COORD_REFS = "refs/coord/device/"  # where the store keeps each device's branch
 COORD_READ = 1 << 16  # bytes of one ledger read
 SNAPSHOT_MAX = 1 << 22  # bytes of the snapshot written or read
@@ -7847,7 +7848,7 @@ def own_project(repo: Repo) -> tuple[str, str]:
     return url, project_key(url)
 
 
-def coord_ledger(repo: Repo, coord: Coord, url: str) -> dict:
+def coord_ledger(repo: Repo, coord: Coord, url: str, salt: str) -> dict:
     """This device's ledger for repo: its live lanes, sorted by id. updated is left out (the
     push adds it), so two ledgers compare equal when only the time differs; left_out counts the
     lanes the size cap dropped."""
@@ -7863,14 +7864,15 @@ def coord_ledger(repo: Repo, coord: Coord, url: str) -> dict:
             lanes.append({"id": x["id"], "branch": x["branch"], "since": since,
                           "parked": parked_stamp(repo, x) is not None})
     ledger = {"device": coord.device, "person": coord.person, "project": url,
-              "checkout": checkout_id(repo), "lanes": lanes}
+              "checkout": checkout_id(repo, salt), "lanes": lanes}
     # Every field is bounded, the count isn't (lane.json records are sandbox-writable too): past
     # what other devices read (COORD_READ), they would drop the whole ledger, so the last lanes
     # are left out and counted.
-    # Bisected on the count, so a few encodes settle it however many records there are.
+    # Bisected on the count, so a few encodes settle it however many records there are. Each
+    # try measures what would be pushed: left_out only when a lane is left out.
     def fits(n: int) -> bool:
-        return len(ledger_text({**ledger, "lanes": lanes[:n],
-                                "left_out": len(lanes) - n}).encode()) <= COORD_READ
+        cut = {"left_out": len(lanes) - n} if n < len(lanes) else {}
+        return len(ledger_text({**ledger, "lanes": lanes[:n], **cut}).encode()) <= COORD_READ
     if not fits(len(lanes)):
         lo, hi = 0, len(lanes)  # fits(lo), not fits(hi)
         while hi - lo > 1:
@@ -7881,11 +7883,28 @@ def coord_ledger(repo: Repo, coord: Coord, url: str) -> dict:
     return ledger
 
 
-def checkout_id(repo: Repo) -> str:
-    """Which checkout of the project wrote a ledger: 16 hex of its git dir's path, never the
-    path itself. Two clones of one origin on one device share a project key; only the one that
+def checkout_id(repo: Repo, salt: str) -> str:
+    """Which checkout of the project wrote a ledger: 16 hex of its git dir's path hashed with
+    this device's salt (coord_salt), so a reader of the coordination repo can't confirm a guessed
+    path. Two clones of one origin on one device share a project key; only the one that
     published a ledger empties it."""
-    return hashlib.sha256(os.path.realpath(repo.common_dir).encode()).hexdigest()[:16]
+    data = f"{salt}\0{os.path.realpath(repo.common_dir)}".encode()
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def coord_salt(held: StoreDir) -> str:
+    """This device's salt for checkout ids: 32 random hex in the stores' dir, made once (0600)
+    and kept, since a new salt changes every checkout id and orphans the ledgers they wrote."""
+    raw = lanelib.read_nofollow(held.dfd, COORD_SALT)
+    salt = raw.decode(errors="replace").strip() if raw is not None else ""
+    if re.fullmatch(r"[0-9a-f]{32}", salt):
+        return salt
+    if raw is not None:
+        warn(f"{held.verified}/{COORD_SALT} isn't 32 hex: making a new one (this checkout's "
+             "ledgers from before stay until a publish replaces them)")
+    salt = secrets.token_hex(16)
+    lanelib.write_at(held.dfd, COORD_SALT, salt + "\n")
+    return salt
 
 
 def ledger_text(ledger: dict) -> str:
@@ -8003,9 +8022,10 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
               f"+refs/heads/device/*:{COORD_REFS}*"], held.path,
              sync_env(held.path, config=credential_config()),
              f"the fetch of {coord.url}", wait=SYNC_FETCH_WAIT)
+        salt = coord_salt(held)
         if publish and opted:
             held.intact(config, "Nothing was pushed: rerun")
-            ledger = coord_ledger(repo, coord, url)
+            ledger = coord_ledger(repo, coord, url, salt)
             n = len(ledger["lanes"])
             if coord_push(held.path, coord, key, ledger):
                 lines.append(f"coord: published device/{coord.device} ({n} lane"
@@ -8017,7 +8037,7 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
             # would show those lanes, and refuse their ids, for good.
             held.intact(config, "Nothing was pushed: rerun")
             empty = {"device": coord.device, "person": coord.person, "project": url,
-                     "checkout": checkout_id(repo), "lanes": []}
+                     "checkout": checkout_id(repo, salt), "lanes": []}
             if coord_push(held.path, coord, key, empty, only_ours=True):
                 lines.append(f"coord: emptied device/{coord.device}'s ledger of {key}: this repo "
                              "is no longer opted in")

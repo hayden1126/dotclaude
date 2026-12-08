@@ -146,6 +146,17 @@ class Sync(CoordBase):
         self.lane("sync")
         self.assertEqual(self.ids("pc"), [])
 
+    def test_the_salt_is_made_once_and_kept(self):
+        self.join()
+        self.lane("new", "alpha")
+        salt = os.path.join(os.path.dirname(self.store()), "coord.salt")
+        first = self.read(salt)
+        self.assertRegex(first, r"^[0-9a-f]{32}$")
+        self.assertEqual(os.stat(salt).st_mode & 0o777, 0o600)
+        checkout = self.ledger("pc")["checkout"]
+        self.lane("sync")
+        self.assertEqual((self.read(salt), self.ledger("pc")["checkout"]), (first, checkout))
+
     def test_a_repo_never_opted_in_publishes_nothing(self):
         self.lane("init", "--device", "pc", "--coord-repo", self.coord_url)
         self.lane("new", "alpha")
@@ -383,7 +394,7 @@ class Units(CoordBase):
                  {"id": "bad", "branch": "a..b", "created": None, "path": self.tmp}]
         repo = mock.Mock(lanes=lambda: lanes, common_dir=self.tmp)
         with mock.patch.object(self.mod, "parked_stamp", lambda r, x: None):
-            got = self.mod.coord_ledger(repo, coord, "https://github.com/o/r")["lanes"]
+            got = self.mod.coord_ledger(repo, coord, "https://github.com/o/r", "salt")["lanes"]
         self.assertEqual(got, [{"id": "big", "branch": "lane/big", "since": None,
                                 "parked": False},
                                {"id": "ok", "branch": "lane/ok",
@@ -415,7 +426,7 @@ class Units(CoordBase):
                   "created": "2026-12-08T00:00:00+00:00", "path": self.tmp} for i in range(400)]
         repo = mock.Mock(lanes=lambda: lanes, common_dir=self.tmp)
         with mock.patch.object(self.mod, "parked_stamp", lambda r, x: None):
-            ledger = self.mod.coord_ledger(repo, coord, "https://github.com/o/r")
+            ledger = self.mod.coord_ledger(repo, coord, "https://github.com/o/r", "salt")
         text = json.dumps({**ledger, "updated": "2026-12-08T00:00:00+00:00"}, indent=2) + "\n"
         self.assertLessEqual(len(text.encode()), self.mod.COORD_READ)
         self.assertGreater(ledger["left_out"], 0)
@@ -463,9 +474,29 @@ class Units(CoordBase):
             return real(ledger)
         with mock.patch.object(self.mod, "parked_stamp", lambda r, x: None), \
                 mock.patch.object(self.mod, "ledger_text", counted):
-            ledger = self.mod.coord_ledger(repo, coord, "u")
+            ledger = self.mod.coord_ledger(repo, coord, "u", "salt")
         self.assertLessEqual(len(calls), 20)
         self.assertLessEqual(len(real(ledger).encode()), self.mod.COORD_READ)
         # As many lanes as fit: one more would pass the cap.
         more = dict(ledger, lanes=lanes and ledger["lanes"] + [ledger["lanes"][-1]])
         self.assertGreater(len(real(more).encode()), self.mod.COORD_READ)
+
+    def test_a_ledger_exactly_at_the_cap_keeps_every_lane(self):
+        coord = self.mod.Coord("file:///x", "pc", "H")
+        lanes = [{"id": f"l{i:03d}", "branch": f"lane/l{i:03d}", "created": None,
+                  "path": self.tmp} for i in range(3)]
+        repo = mock.Mock(lanes=lambda: lanes, common_dir=self.tmp)
+        with mock.patch.object(self.mod, "parked_stamp", lambda r, x: None):
+            full = self.mod.coord_ledger(repo, coord, "u", "salt")
+            with mock.patch.object(self.mod, "COORD_READ",
+                                   len(self.mod.ledger_text(full).encode())):
+                got = self.mod.coord_ledger(repo, coord, "u", "salt")
+        self.assertEqual(len(got["lanes"]), 3)
+        self.assertNotIn("left_out", got)
+
+    def test_the_checkout_id_is_salted(self):
+        repo = mock.Mock(common_dir=self.tmp)
+        a, b = self.mod.checkout_id(repo, "one"), self.mod.checkout_id(repo, "two")
+        self.assertNotEqual(a, b)
+        bare = self.mod.hashlib.sha256(os.path.realpath(self.tmp).encode()).hexdigest()[:16]
+        self.assertNotIn(bare, (a, b))
