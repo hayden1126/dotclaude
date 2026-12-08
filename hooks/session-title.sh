@@ -25,14 +25,27 @@
 # Diagnostics go to STDERR only: any stray STDOUT would break Claude Code's
 # per-hook JSON parse and be injected into the prompt as context instead.
 #
-# Uses python3 (jq is not installed here). No git subprocess: the repo root is
-# found by walking up for a .git entry (dir=repo, file=worktree/submodule) from
+# Uses python3 (jq is not installed here). The repo root is found with no git
+# subprocess, by walking up for a .git entry (dir=repo, file=worktree/submodule) from
 # CLAUDE_PROJECT_DIR, the dir the session launched in. Not the payload cwd: a Bash
 # cd moves that (and $PWD), so a lead that cd'd into an agent worktree was retitled
-# after it; CLAUDE_PROJECT_DIR stays put (probed on 2.1.296). A lane launches in its
-# own worktree, so it shows the worktree's name (its lane id, unless adopted under
-# another). Reads
-# only the transcript TAIL for the DEDUP check, so cost is flat on any transcript size.
+# after it; CLAUDE_PROJECT_DIR stays put (probed on 2.1.296). Reads only the
+# transcript TAIL for the DEDUP check, so cost is flat on any transcript size.
+#
+# In a lanes repo (skills/lanes) the <repo> part becomes the session's cross-device
+# key, the one `lane addr` hands out for a session on another device, whose Remote
+# Control name is this title: "<project>/<lane id>" in a lane's worktree, and
+# "<project>/lead" in the main checkout for the session the lead record names. Every
+# other session keeps the dir name. lanelib is imported from beside this script's
+# real path (<hooks>/../skills/lanes/scripts), the common dir is read from the .git
+# entry, and the project name (lanelib.project_name) costs ONE git subprocess, which
+# reads the base remote's URL from the common dir's config; it runs only once a lane
+# or the recorded lead is found. A key is never clipped, and the summary after it gets
+# at least KEY_SUMMARY_MIN characters even past TITLE_MAX: `lane addr` tells senders
+# to match a name that starts "<key> · ". Known limit: with no summary at all (no
+# cached label and an empty prompt) the title is the bare key, which that match
+# misses until the next prompt. Any failure there (no lanelib, a broken config, no
+# remote) keeps the dir name.
 set -uo pipefail
 
 # The script goes to python3 as -c and the event on stdin: passed as one argv string, an event
@@ -47,6 +60,7 @@ TITLE_MAX          = 64          # total chars; terminals truncate long titles a
 REPO_MAX           = 40          # keep the repo (the disambiguator) always visible
 INCLUDE_BRANCH     = False       # append " (branch)" to the repo when in a git repo
 DEDUP              = True        # skip emitting if title == the one we last set
+KEY_SUMMARY_MIN    = 8           # a key title's least summary, past TITLE_MAX if need be
 # ---------------------------------------------------------------------------
 
 try:
@@ -115,6 +129,53 @@ else:
     name = ""
 if not name:
     fail_open()  # nothing meaningful to show; leave the existing title alone
+
+def common_dir(root):
+    """The checkout's git common dir, no git subprocess: a .git dir is it; a .git file names
+    the gitdir, <common>/worktrees/<name> for a linked worktree, whose commondir file gives the
+    common dir (relative to the gitdir); a gitdir with no commondir file is its own."""
+    gp = os.path.join(root, ".git")
+    if os.path.isdir(gp):
+        return gp
+    with open(gp, encoding="utf-8") as f:
+        ln = f.readline().strip()
+    if not ln.startswith("gitdir:"):
+        return None
+    gd = os.path.join(root, ln[len("gitdir:"):].strip())   # join keeps an absolute path
+    try:
+        with open(os.path.join(gd, "commondir"), encoding="utf-8") as f:
+            cd = f.readline().strip()
+    except FileNotFoundError:
+        return gd
+    return os.path.join(gd, cd) if cd else None
+
+def lane_key(root, session_id):
+    """"<project>/<lane id>" in a lane's worktree, "<project>/lead" in the main checkout for
+    the session the lead record names; None otherwise and on any error (fail open)."""
+    try:
+        hooks = sys.argv[1] if len(sys.argv) > 1 else ""
+        if not (hooks and root):
+            return None
+        common = common_dir(root)
+        if not common:
+            return None
+        sys.path.insert(0, os.path.join(os.path.dirname(hooks), "skills", "lanes", "scripts"))
+        import lanelib
+        repo = lanelib.Repo(root, common)
+        kind, lane = repo.identity()
+        if kind == "lane":
+            suffix = lane["id"]
+        elif kind == "main":
+            lead = lanelib.read_lead(repo)
+            if not (session_id and lead and lead["sessionId"] == session_id):
+                return None
+            suffix = "lead"
+        else:
+            return None
+        name = lanelib.project_name(repo)   # the one git call, only past the checks above
+        return name + "/" + suffix if name else None
+    except BaseException:
+        return None
 
 def head_branch(root):
     """Best-effort branch name, no git subprocess. '' on anything odd/detached."""
@@ -199,13 +260,14 @@ def clip(s, n):
     s = " ".join(s.split())         # collapse whitespace/newlines
     return s if len(s) <= n else s[:max(0, n - 1)].rstrip() + "…"   # …
 
-repo = clip(name, REPO_MAX)
-if INCLUDE_BRANCH and is_git:
+key = lane_key(root, session_id) if is_git else None
+repo = key or clip(name, REPO_MAX)                   # a key is never clipped
+if INCLUDE_BRANCH and is_git and not key:
     br = head_branch(root)
     if br:
         repo = "%s (%s)" % (repo, clip(br, 20))
 
-label = repo                                         # "dotclaude"
+label = repo                                         # "dotclaude", "dotclaude/lead"
 if label_cache:
     summary = label_cache                            # (1) our Haiku short label
 elif prompt:
@@ -214,6 +276,8 @@ else:
     summary = ""                                     # (3) repo only
 if summary:
     budget = TITLE_MAX - len(label) - len(SEP)
+    if key:
+        budget = max(budget, KEY_SUMMARY_MIN)
     title = label + SEP + clip(summary, budget) if budget >= 8 else label
 else:
     title = label
@@ -226,4 +290,7 @@ sys.stdout.write(json.dumps(
     ensure_ascii=False,
 ))
 PY
-python3 -I -c "$src" 2>/dev/null || exit 0
+# The hooks dir goes as argv[1], from this script's real path, so lane_key imports the lanelib
+# installed beside it. An empty one (readlink failed) only skips the key.
+here=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null) || here=""
+python3 -I -c "$src" "${here%/*}" 2>/dev/null || exit 0
