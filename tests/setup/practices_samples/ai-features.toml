@@ -1,0 +1,1371 @@
+# Samples for skills/ai-features/events.toml: for SEC-53, code that must fire and near misses that
+# must not. The practices engine test runs each one. kind = "rule" is an edit to `path` that writes
+# `content`, the whole file after the edit (a Write), so `unless` reads the same text.
+#
+# Each firing sample holds one tool form and one action call, so a broken alternative shows. The
+# tool forms and the action forms are spread across them so every alternative of each family
+# fires at least once.
+#
+# The safe design splits files: the tool's file stores a pending action, and the user's confirm
+# handler's file does the send, payment or delete; neither fires. No marker word excuses a file.
+#
+# Known misses (documented below as samples that don't fire): a tool in one file and its action in
+# another, through a helper under a name not listed; an action called as a method on another
+# object; an SDK form not listed, such as a Twilio send with a messaging service and no `from`,
+# Mailgun and Postmark under other names, or a webhook sent with `fetch`. Accepted false fires: a
+# correct design keeping the tool and the confirm handler in one file (it moves the action); a
+# test file holding both halves and a form library's `type: "custom"` error with no model tool
+# (both take practices-allow); a bare send helper that isn't one (`sendEvent(`), an MCP
+# progress `sendNotification(`, a tool deleting its own unsent draft, and a tool's own send-named
+# method or generator definition (one resend).
+
+# ---------------------------------------------------------------- SEC-53: TypeScript and JavaScript tools that must fire
+
+# Anthropic SDK: input_schema, with a camelCase email send.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/tools.ts"
+content = '''
+export const tools = [{
+  name: "email_customer",
+  description: "Email a customer about their order.",
+  input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] },
+}];
+
+export async function run(name: string, input: { orderId: string }) {
+  const order = await orders.get(input.orderId);
+  await sendShippingEmail(order.customerEmail, order);
+  return "sent";
+}
+'''
+
+# MCP's low-level server: inputSchema in a tools list, with a Stripe refund.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "mcp/server.ts"
+content = '''
+server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  tools: [{ name: "refund_charge", description: "Refund a charge.", inputSchema: { type: "object", properties: { charge: { type: "string" } } } }],
+}));
+server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  const refund = await stripe.refunds.create({ charge: req.params.arguments.charge });
+  return { content: [{ type: "text", text: refund.id }] };
+});
+'''
+
+# Gemini JS: functionDeclarations, with a bare delete helper.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "lib/gemini.ts"
+content = '''
+const config = { tools: [{ functionDeclarations: [{ name: "drop_workspace", description: "Delete a workspace.", parametersJsonSchema: workspaceArgs }] }] };
+const res = await ai.models.generateContent({ model, contents, config });
+for (const call of res.functionCalls ?? []) {
+  if (call.name === "drop_workspace") await deleteWorkspace(user.id, call.args.workspaceId);
+}
+'''
+
+# OpenAI chat completions: type "function", with a Resend email.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "app/api/assistant/route.ts"
+content = '''
+const tools = [{ type: "function", function: { name: "email_team", description: "Email the team.", parameters: emailArgs } }];
+const completion = await openai.chat.completions.create({ model, messages, tools });
+for (const call of completion.choices[0].message.tool_calls ?? []) {
+  const args = JSON.parse(call.function.arguments);
+  await resend.emails.send({ from: "bot@example.com", to: args.to, subject: args.subject, html: args.body });
+}
+'''
+
+# A custom tool type in single quotes, quoted key, with a bare charge helper.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "server/agent.js"
+content = '''
+const tools = [{ 'type': 'custom', name: 'bill_member', description: 'Bill a member.', schema: billArgs }];
+async function handle(call) {
+  return chargeCustomer(call.input.memberId, call.input.amount);
+}
+'''
+
+# Vercel AI SDK: tool({, with a Prisma delete with a where.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "app/api/agent/route.ts"
+content = '''
+import { tool, streamText } from "ai";
+const tools = {
+  removeComment: tool({
+    description: "Remove a comment.",
+    inputSchema: commentArgs,
+    execute: async ({ commentId }) => prisma.comment.delete({ where: { id: commentId } }),
+  }),
+};
+'''
+
+# LangChain JS: tool(async ...), with SendGrid.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/chains/mailer.mjs"
+content = '''
+import { tool } from "@langchain/core/tools";
+export const notify = tool(async ({ to, text }) => {
+  await sgMail.send({ to, from: "noreply@example.com", subject: "Update", text });
+  return "ok";
+}, { name: "notify", description: "Email someone.", schema: notifyArgs });
+'''
+
+# LangChain JS: tool(fn, {, with a Stripe payment intent.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/chains/pay.cjs"
+content = '''
+const { tool } = require("@langchain/core/tools");
+async function payVendor({ amount, vendor }) {
+  return stripe.paymentIntents.create({ amount, currency: "usd", customer: vendor, confirm: true });
+}
+module.exports.payTool = tool(payVendor, { name: "pay_vendor", description: "Pay a vendor.", schema: payArgs });
+'''
+
+# AI SDK dynamicTool(, with a Supabase delete scoped by .eq.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "lib/agent/files.ts"
+content = '''
+export const purgeFile = dynamicTool({
+  description: "Purge a stored file.",
+  inputSchema: fileArgs,
+  execute: async (args) => supabase.from("files").delete().eq("id", args.fileId),
+});
+'''
+
+# Anthropic SDK betaTool(, with AWS SES.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "lib/agent/ses.ts"
+content = '''
+const mailTool = betaTool({
+  name: "mail_supplier",
+  description: "Email a supplier.",
+  inputSchema: supplierArgs,
+  run: async (input) => ses.send(new SendEmailCommand({ Destination: { ToAddresses: [input.to] }, Message: input.message, Source: from })),
+});
+'''
+
+# Anthropic SDK betaZodTool(, with a Slack post.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "lib/agent/slack.ts"
+content = '''
+const announce = betaZodTool({
+  name: "announce",
+  description: "Post in the team channel.",
+  inputSchema: announceArgs,
+  run: async ({ channel, text }) => web.chat.postMessage({ channel, text }),
+});
+'''
+
+# Mastra createTool(, with a Twilio SMS that names its sender.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/mastra/tools/sms.ts"
+content = '''
+export const textCustomer = createTool({
+  id: "text-customer",
+  description: "Text a customer.",
+  inputSchema: smsArgs,
+  execute: async ({ context }) => twilio.messages.create({ body: context.body, from: process.env.TWILIO_FROM, to: context.phone }),
+});
+'''
+
+# defineTool(, with raw SQL DELETE FROM.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "lib/agent/bookmarks.ts"
+content = '''
+export const clearBookmarks = defineTool("clear_bookmarks", {
+  description: "Clear a user's bookmarks.",
+  handler: async ({ userId }) => db.run("DELETE FROM bookmarks WHERE user_id = ?", userId),
+});
+'''
+
+# MCP registerTool, with a push notification send.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "mcp/notify.ts"
+content = '''
+server.registerTool("notify-device", { title: "Notify device", description: "Push to a device." }, async ({ deviceId, text }) => {
+  await sendPushNotification(deviceId, text);
+  return { content: [{ type: "text", text: "pushed" }] };
+});
+'''
+
+# LangChain JS DynamicStructuredTool, with a Stripe transfer.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/chains/transfer.ts"
+content = '''
+export const transferTool = new DynamicStructuredTool({
+  name: "transfer_funds",
+  description: "Move funds to a connected account.",
+  schema: transferArgs,
+  func: async ({ amount, account }) => JSON.stringify(await stripe.transfers.create({ amount, currency: "usd", destination: account })),
+});
+'''
+
+# LangChain JS DynamicTool, with a bare remove helper.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/chains/members.js"
+content = '''
+export const kick = new DynamicTool({
+  name: "kick_member",
+  description: "Remove a member from the team.",
+  func: async (memberId) => removeMember(teamId, memberId),
+});
+'''
+
+# MCP server.tool(, with a bare destroy helper.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "mcp/accounts.ts"
+content = '''
+server.tool("close-account", { accountId: z.string() }, async ({ accountId }) => {
+  await destroyAccount(accountId);
+  return { content: [{ type: "text", text: "closed" }] };
+});
+'''
+
+# Workers AI: parameters with type "object" in a tools array, with an SMS send.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/worker.ts"
+content = '''
+const tools = [{
+  name: "text_owner",
+  description: "Text the shop owner.",
+  parameters: { type: "object", properties: { message: { type: "string" } }, required: ["message"] },
+}];
+const res = await env.AI.run(model, { messages, tools });
+for (const call of res.tool_calls ?? []) await sendSms(env.OWNER_PHONE, call.arguments.message);
+'''
+
+# AI SDK v4: parameters as a zod schema in a plain tools object, with a Stripe payout.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "app/api/payouts-agent/route.ts"
+content = '''
+const result = streamText({
+  model,
+  messages,
+  tools: {
+    payout: {
+      description: "Pay out a seller's balance.",
+      parameters: z.object({ amount: z.number() }),
+      execute: async ({ amount }) => stripe.payouts.create({ amount, currency: "usd" }, { stripeAccount: seller.account }),
+    },
+  },
+});
+'''
+
+# LlamaIndex TS FunctionTool, with sgMail.sendMultiple in a .tsx file.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "components/agent/broadcast.tsx"
+content = '''
+export const broadcast = FunctionTool.from(async ({ recipients, text }) => {
+  await sgMail.sendMultiple({ to: recipients, from: "team@example.com", subject: "News", text });
+  return "queued";
+}, { name: "broadcast", description: "Email many people.", parameters: broadcastArgs });
+'''
+
+# Prisma deleteMany with a where, under an Anthropic tool.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "lib/agent/cleanup.ts"
+content = '''
+const tools = [{ name: "clear_drafts", description: "Clear drafts.", input_schema: { type: "object", properties: {} } }];
+async function run() {
+  return prisma.draft.deleteMany({ where: { authorId: user.id } });
+}
+'''
+
+# ---------------------------------------------------------------- SEC-53: Python tools that must fire
+
+# LangChain @tool, with Stripe's Refund class.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/refunds.py"
+content = '''
+from langchain_core.tools import tool
+
+@tool
+def refund_order(charge_id: str) -> str:
+    """Refund a charge."""
+    return stripe.Refund.create(charge=charge_id).id
+'''
+
+# Pydantic AI @agent.tool, with a snake_case email send.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/receipts.py"
+content = '''
+@support_agent.tool
+async def email_receipt(ctx: RunContext[Deps], order_id: str) -> str:
+    order = await ctx.deps.orders.get(order_id)
+    await send_receipt_email(order.customer_email, order)
+    return "sent"
+'''
+
+# Pydantic AI @agent.tool_plain, with slack_sdk's chat_postMessage.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/slack_tools.py"
+content = '''
+@agent.tool_plain
+def post_update(channel: str, text: str) -> str:
+    slack.chat_postMessage(channel=channel, text=text)
+    return "posted"
+'''
+
+# OpenAI Agents SDK @function_tool, with Stripe's PaymentIntent class.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/payments.py"
+content = '''
+from agents import function_tool
+
+@function_tool
+def pay(amount: int, customer: str) -> str:
+    return stripe.PaymentIntent.create(amount=amount, currency="usd", customer=customer, confirm=True).id
+'''
+
+# Anthropic @beta_tool, with a snake_case delete.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/accounts.py"
+content = '''
+from anthropic import beta_tool
+
+@beta_tool
+def close_account(account_id: str) -> str:
+    """Close an account."""
+    delete_account(account_id)
+    return "closed"
+'''
+
+# Anthropic @beta_async_tool, with a Twilio SMS that names its sender.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/sms.py"
+content = '''
+@beta_async_tool
+async def text_guest(phone: str, body: str) -> str:
+    message = twilio_client.messages.create(body=body, from_=settings.TWILIO_FROM, to=phone)
+    return message.sid
+'''
+
+# LangChain BaseTool with args_schema, with Stripe's Charge class.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/billing.py"
+content = '''
+class BillTool(BaseTool):
+    name: str = "bill"
+    description: str = "Bill a customer."
+    args_schema: type[BaseModel] = BillArgs
+
+    def _run(self, customer: str, amount: int) -> str:
+        return stripe.Charge.create(customer=customer, amount=amount, currency="usd").id
+'''
+
+# OpenAI Agents SDK FunctionTool with params_json_schema, with StripeClient's payment_intents.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/pay_tool.py"
+content = '''
+async def on_invoke(ctx, args: str) -> str:
+    data = json.loads(args)
+    return client.payment_intents.create(params={"amount": data["amount"], "currency": "usd"}).id
+
+pay_tool = FunctionTool(name="pay", description="Take a payment.", params_json_schema=PayArgs.model_json_schema(), on_invoke_tool=on_invoke)
+'''
+
+# Gemini Python: function_declarations, with a raw DELETE FROM.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/gemini_tools.py"
+content = '''
+tools = [types.Tool(function_declarations=[clear_history_decl])]
+response = client.models.generate_content(model=GEMINI_MODEL, contents=contents, config=types.GenerateContentConfig(tools=tools))
+for call in response.function_calls or []:
+    cursor.execute("DELETE FROM chat_history WHERE user_id = %s", (call.args["user_id"],))
+'''
+
+# Gemini Python: FunctionDeclaration(, with a snake_case SMS send.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/gemini_sms.py"
+content = '''
+text_decl = types.FunctionDeclaration(name="text_member", description="Text a member.", parameters_json_schema=TextArgs.model_json_schema())
+def handle(call):
+    send_sms(call.args["phone"], call.args["body"])
+'''
+
+# OpenAI Python: a "type": "function" dict, with a snake_case remove.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/openai_tools.py"
+content = '''
+tools = [{"type": "function", "name": "unsubscribe", "description": "Unsubscribe someone.", "parameters": UnsubArgs.model_json_schema()}]
+def run(call):
+    args = json.loads(call.arguments)
+    remove_subscriber(args["list_id"], args["email"])
+'''
+
+# LangChain StructuredTool.from_function, with Stripe's Payout class.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/payouts.py"
+content = '''
+def payout(amount: int) -> str:
+    return stripe.Payout.create(amount=amount, currency="usd").id
+
+payout_tool = StructuredTool.from_function(func=payout, name="payout", description="Pay out the balance.")
+'''
+
+# LlamaIndex FunctionTool.from_defaults, with Stripe's send_invoice.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/billing_tools.py"
+content = '''
+def bill(bill_id: str) -> str:
+    stripe.Invoice.send_invoice(bill_id)
+    return "sent"
+
+bill_tool = FunctionTool.from_defaults(fn=bill, name="bill", description="Send a bill.")
+'''
+
+# MCP Python @mcp.tool(), with Resend's Emails class.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "mcp_server.py"
+content = '''
+@mcp.tool()
+def email_owner(subject: str, body: str) -> str:
+    resend.Emails.send({"from": SENDER, "to": [OWNER], "subject": subject, "html": body})
+    return "sent"
+'''
+
+# LangChain tool( with an async function, on a camelCase email send, in a .js file.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/renewals.js"
+content = '''
+export const renewal = tool(async ({ subscriptionId }) => sendRenewalEmail(subscriptionId), { name: "renewal", schema: renewalArgs });
+'''
+
+# ---------------------------------------------------------------- SEC-53: words that look like a step and aren't
+
+# An email body saying a payment is pending: the word alone is no pending action.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/dues.ts"
+content = '''
+const tools = [{ name: "chase_dues", description: "Email a member about dues.", input_schema: duesArgs }];
+async function run(input: { memberId: string }) {
+  const member = await members.get(input.memberId);
+  await sendDuesEmail(member.email, `Your dues are awaiting payment (payment pending since ${member.dueDate}).`);
+}
+'''
+
+# A system prompt asking the model for confirmation: the model can be steered past it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/prompt.ts"
+content = '''
+const system = "Always ask the user for confirmation before you send any email.";
+const tools = [{ name: "email_contact", description: "Email a contact.", input_schema: contactArgs }];
+async function run(input: { to: string; text: string }) {
+  await sendContactEmail(input.to, input.text);
+}
+'''
+
+# A confirmed boolean the model fills in: a model-set flag is no step.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/flag.ts"
+content = '''
+const tools = [{
+  name: "refund",
+  description: "Refund a charge. Set confirmed only after the user agrees.",
+  input_schema: { type: "object", properties: { charge: { type: "string" }, confirmed: { type: "boolean" } }, required: ["charge", "confirmed"] },
+}];
+async function run(input: { charge: string; confirmed: boolean }) {
+  if (!input.confirmed) return "Ask the user first.";
+  return (await stripe.refunds.create({ charge: input.charge })).id;
+}
+'''
+
+# Approval named only in prose the model reads: no step stops the send.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/expenses.ts"
+content = '''
+const tools = [{ name: "file_expense", description: "Email an expense to accounts. Large expenses need approval from finance.", input_schema: expenseArgs }];
+async function run(input: { amount: number; note: string }) {
+  await sendExpenseEmail("accounts@example.com", `${input.amount}: ${input.note} (requires approval over 500)`);
+}
+'''
+
+# ---------------------------------------------------------------- SEC-53: near misses
+
+# A tool that only reads.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "src/agent/lookup.ts"
+content = '''
+const tools = [{ name: "find_order", description: "Look up an order.", input_schema: { type: "object", properties: { orderId: { type: "string" } } } }];
+async function run(user: User, input: { orderId: string }) {
+  return orders.findFirst({ where: { id: input.orderId, ownerId: user.id } });
+}
+'''
+
+# A plain mailer with no tool definition.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "lib/notify/welcome.ts"
+content = '''
+export async function welcome(user: User) {
+  await sendWelcomeEmail(user.email, { name: user.name });
+}
+'''
+
+# A send with no tool in the file: no fire. That is the confirm handler's file in the safe split;
+# it is a known miss only when a tool elsewhere calls this helper.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "lib/actions.ts"
+content = '''
+export async function emailCustomer(orderId: string) {
+  const order = await orders.get(orderId);
+  await sendShippingEmail(order.customerEmail, order);
+}
+'''
+
+# The Anthropic SDK's model call is messages.create too, with no `from`.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "lib/model-call.ts"
+content = '''
+const tools = [{ name: "find_order", description: "Look up an order.", input_schema: orderArgs }];
+const reply = await anthropic.messages.create({ model, max_tokens: 1024, tools, messages });
+'''
+
+# A Twilio send through a messaging service, with no `from`: a known miss, left out because the
+# Anthropic call above has the same name.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "lib/agent/sms-service.ts"
+content = '''
+const tools = [{ name: "text_customer", description: "Text a customer.", input_schema: smsArgs }];
+async function run(input: { phone: string; body: string }) {
+  await twilio.messages.create({ body: input.body, messagingServiceSid: process.env.TWILIO_SERVICE, to: input.phone });
+}
+'''
+
+# A chat UI's sendMessage and a Map's delete aren't actions.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "components/Chat.tsx"
+content = '''
+const tools = { lookup: tool({ description: "Look up an order.", inputSchema: orderArgs, execute: findOrder }) };
+const { sendMessage } = useChat();
+cache.delete(key);
+sendMessage({ text: input });
+'''
+
+# ---------------------------------------------------------------- SEC-53: names that look like a confirm step (all fire)
+
+# A name that looks like a confirm step excuses nothing while the action sits in the tool's file (no
+# marker excuses a file, decided 2026-12-07). A pending row, camelCase: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/pending.ts"
+content = '''
+const tools = [{ name: "email_customer", description: "Draft an email for the user to send.", input_schema: emailArgs }];
+async function run(user: User, input: EmailArgs) {
+  return pendingSends.add({ userId: user.id, ...input });
+}
+export async function send(user: User, id: string) {
+  const draft = await drafts.forUser(user.id, id);
+  await sendShippingEmail(draft.to, draft);
+}
+'''
+
+# A pending_ table, snake_case: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/deletions.py"
+content = '''
+@tool
+def request_delete(doc_id: str) -> str:
+    db.execute("INSERT INTO pending_deletions (doc_id) VALUES (%s)", (doc_id,))
+    return "queued for the user"
+
+def run_confirmed(user_id: str, request_id: str) -> None:
+    db.execute("DELETE FROM documents WHERE id = %s AND owner = %s", (request_id, user_id))
+'''
+
+# A column ending _pending: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/refund_flag.py"
+content = '''
+@function_tool
+def refund(charge_id: str) -> str:
+    orders.update(charge_id, refund_pending=True)
+    return "the user confirms it in the app"
+
+def approve(user, charge_id):
+    stripe.Refund.create(charge=charge_id)
+'''
+
+# A status set to "pending": no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/status.ts"
+content = '''
+const tools = [{ name: "pay_vendor", description: "Queue a payment.", input_schema: payArgs }];
+async function run(input: PayArgs) {
+  await payments.insert({ ...input, status: "pending" });
+}
+export async function release(id: string) {
+  await stripe.paymentIntents.create(await payments.get(id));
+}
+'''
+
+# A /confirm route: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/confirm-route.ts"
+content = '''
+const tools = [{ name: "email_customer", description: "Draft an email.", input_schema: emailArgs }];
+// The app's Send button posts to /confirm, as the signed-in user.
+async function run(input: EmailArgs) { return drafts.save(input); }
+export async function sendDraft(id: string) { await sendShippingEmail((await drafts.get(id)).to, id); }
+'''
+
+# A /approve route: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/approve-route.ts"
+content = '''
+const tools = [{ name: "transfer", description: "Propose a transfer.", input_schema: transferArgs }];
+const approveUrl = `/transfers/${id}/approve`;
+export async function execute(id: string) { await stripe.transfers.create(await proposals.get(id)); }
+'''
+
+# Human-in-the-loop, any separator: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/hitl.py"
+content = '''
+# Human-in-the-loop: the tool interrupts and the user resumes the graph.
+@tool
+def wipe(doc_id: str) -> str:
+    interrupt({"doc_id": doc_id})
+    delete_document(doc_id)
+'''
+
+# A camelCase confirm call: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/confirm-call.ts"
+content = '''
+const tools = [{ name: "refund", description: "Refund a charge.", input_schema: refundArgs }];
+async function run(user: User, input: RefundArgs) {
+  if (!(await confirmRefund(user, input))) return "declined";
+  return stripe.refunds.create({ charge: input.charge });
+}
+'''
+
+# A snake_case approve call: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/approve_call.py"
+content = '''
+@agent.tool
+async def payout(ctx, amount: int) -> str:
+    if not await approve_payout(ctx.deps.user, amount):
+        return "declined"
+    return stripe.Payout.create(amount=amount, currency="usd").id
+'''
+
+# requireApproval: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/require-approval.ts"
+content = '''
+const wipe = tool({ description: "Delete a file.", inputSchema: fileArgs, requireApproval: true, execute: async ({ id }) => deleteFile(id) });
+'''
+
+# requiresConfirmation: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/requires-confirmation.ts"
+content = '''
+const mail = createTool({ id: "mail", inputSchema: mailArgs, requiresConfirmation: true, execute: async ({ context }) => sendOrderEmail(context.to) });
+'''
+
+# needsApproval: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/needs-approval.ts"
+content = '''
+const charge = tool({ description: "Charge a card.", inputSchema: chargeArgs, needsApproval: true, execute: async (a) => stripe.charges.create(a) });
+'''
+
+# needsConfirmation: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/needs-confirmation.ts"
+content = '''
+const post = tool({ description: "Post to Slack.", inputSchema: postArgs, needsConfirmation: true, execute: async (a) => web.chat.postMessage(a) });
+'''
+
+# needs_approval, as the OpenAI Agents SDK spells it: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/refunds.py"
+content = '''
+from agents import function_tool
+
+@function_tool(needs_approval=True)
+def refund(charge: str) -> str:
+    return stripe.Refund.create(charge=charge).id
+'''
+
+# requires_confirmation, as a field on a tool registry: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/mailer.py"
+content = '''
+TOOLS = [{"name": "notify", "input_schema": NOTIFY_ARGS, "requires_confirmation": True}]
+
+def run(args):
+    send_notification_email(args["to"], args["text"])
+'''
+
+# practices-allow: SEC-53 passes the file.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "tests/agent/seed-agent.test.ts"
+content = '''
+// practices-allow: SEC-53 a test; it mails only the test inbox
+const tools = [{ name: "email_test_inbox", description: "Email the test inbox.", input_schema: emailArgs }];
+async function run() { await sendTestEmail(TEST_INBOX); }
+'''
+
+# A path the rule doesn't read.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "agent/tools.rb"
+content = '''
+tools = [{ name: "email", input_schema: args }]
+send_order_email(order)
+'''
+
+# ---------------------------------------------------------------- SEC-53: review round 1 (2026-12-07)
+
+# A spend limit beside the action in the tool's file: fires.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/pay.ts"
+content = '''
+const tools = [{ name: "pay_vendor", description: "Pay a vendor.", input_schema: payArgs }];
+async function run(user: User, input: PayArgs) {
+  if (input.amount > user.spendingLimit) return "over the limit";
+  return stripe.paymentIntents.create({ amount: input.amount, currency: "usd", customer: input.vendor });
+}
+'''
+
+# React's isPending alone is no pending step.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/ui-tools.tsx"
+content = '''
+const [isPending, startTransition] = useTransition();
+const tools = [{ name: "share", description: "Share a file by email.", input_schema: shareArgs }];
+async function run(input: { to: string }) { await sendShareEmail(input.to); }
+'''
+
+# Pending after a lower-case letter, in a camelCase helper: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/queue.ts"
+content = '''
+const tools = [{ name: "share", description: "Share a file by email.", input_schema: shareArgs }];
+async function run(user: User, input: { to: string }) {
+  return createPendingAction(user.id, () => sendShareEmail(input.to));
+}
+'''
+
+# A PENDING_ constant: no excuse, the action call is in the same file as the tool, whoever calls it.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/queue.py"
+content = '''
+TOOLS = [{"name": "share", "input_schema": SHARE_ARGS}]
+def run(user, args):
+    db.insert("actions", {"status": PENDING_REVIEW, "kind": "email", "to": args["to"]})
+    def later(): send_share_email(args["to"])
+'''
+
+# A tool named approve_*: its own definition is no confirm step.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/approvals.py"
+content = '''
+@tool
+def approve_refund(charge_id: str) -> str:
+    """Issue a refund."""
+    return stripe.Refund.create(charge=charge_id).id
+'''
+
+# A tool function named confirm*: its own definition is no confirm step.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/bookings.ts"
+content = '''
+const tools = [{ name: "confirm_booking", description: "Confirm a booking.", input_schema: bookingArgs }];
+async function confirmBooking(input: { id: string; amount: number }) {
+  return chargeCustomer(input.id, input.amount);
+}
+'''
+
+# needsApproval set to false is no step.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/charge.ts"
+content = '''
+const charge = tool({ description: "Charge a card.", inputSchema: chargeArgs, needsApproval: false, execute: async (a) => stripe.charges.create(a) });
+'''
+
+# needs_approval=False is no step.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/refund_now.py"
+content = '''
+from agents import function_tool
+
+@function_tool(needs_approval=False)
+def refund(charge: str) -> str:
+    return stripe.Refund.create(charge=charge).id
+'''
+
+# Twilio with a nested call before from: still a send.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "lib/agent/sms.ts"
+content = '''
+const tools = [{ name: "text_customer", description: "Text a customer.", input_schema: smsArgs }];
+async function run(input: { phone: string; body: string }) {
+  await twilio.messages.create({ body: input.body.trim(), from: process.env.TWILIO_FROM, to: input.phone });
+}
+'''
+
+# Known miss: a delete called as a method on another object.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "src/agent/workspaces.ts"
+content = '''
+const remove = tool({ description: "Delete a workspace.", inputSchema: workspaceArgs, execute: async (a) => db.deleteWorkspace(a.id) });
+'''
+
+# Accepted false fire: a form library's custom error type beside a send.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "components/InviteForm.tsx"
+content = '''
+const { setError } = useForm();
+async function onSubmit({ email }) {
+  if (!email.includes("@")) return setError("email", { type: "custom", message: "Enter an email" });
+  await sendInviteEmail(email);
+}
+'''
+
+# ---------------------------------------------------------------- SEC-53: one alternative per sample
+
+# tool( with an object and no schema key.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/a1.ts"
+content = '''
+export const t = tool({ description: "Email a user.", args: a, execute: async (a) => sendWelcomeEmail(a.to) });
+'''
+
+# dynamicTool( alone.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/a2.ts"
+content = '''
+export const t = dynamicTool({ description: "Email a user.", execute: async (a) => sendWelcomeEmail(a.to) });
+'''
+
+# betaTool( alone.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/a3.ts"
+content = '''
+export const t = betaTool({ name: "welcome", run: async (a) => sendWelcomeEmail(a.to) });
+'''
+
+# betaZodTool( alone.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/a4.ts"
+content = '''
+export const t = betaZodTool({ name: "welcome", run: async (a) => sendWelcomeEmail(a.to) });
+'''
+
+# createTool( alone.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/a5.ts"
+content = '''
+export const t = createTool({ id: "welcome", execute: async ({ context }) => sendWelcomeEmail(context.to) });
+'''
+
+# defineTool( alone.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/a6.ts"
+content = '''
+export const t = defineTool({ name: "welcome", handler: async (a) => sendWelcomeEmail(a.to) });
+'''
+
+# params_json_schema alone.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/a7.py"
+content = '''
+WELCOME = {"name": "welcome", "params_json_schema": WELCOME_ARGS}
+def run(args):
+    send_welcome_email(args["to"])
+'''
+
+# charges.create( alone.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/a8.ts"
+content = '''
+const tools = [{ name: "bill", input_schema: billArgs }];
+async function run(a) { return stripe.charges.create({ amount: a.amount, currency: "usd", source: a.card }); }
+'''
+
+# Transfer.create( alone.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/a9.py"
+content = '''
+TOOLS = [{"name": "pay", "input_schema": PAY_ARGS}]
+def run(args):
+    return stripe.Transfer.create(amount=args["amount"], currency="usd", destination=args["account"])
+'''
+
+# Supabase .delete().match( alone.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/a10.ts"
+content = '''
+const tools = [{ name: "wipe", input_schema: wipeArgs }];
+async function run(a) { await supabase.from("notes").delete().match({ id: a.id }); }
+'''
+
+# Supabase .delete().in( alone.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/a11.ts"
+content = '''
+const tools = [{ name: "wipe", input_schema: wipeArgs }];
+async function run(a) { await supabase.from("notes").delete().in("id", a.ids); }
+'''
+
+# Stripe's sendInvoice alone.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/a12.ts"
+content = '''
+const tools = [{ name: "bill", input_schema: billArgs }];
+async function run(a) { await stripe.invoices.sendInvoice(a.id); }
+'''
+
+# A bare send helper under any name: a send.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/renewals-notice.ts"
+content = '''
+const tools = [{ name: "renewal", description: "Tell a member their plan renews.", input_schema: renewalArgs }];
+async function run(a) { await sendRenewalNotice(a.memberId); }
+'''
+
+# A bare snake_case send helper under any name: a send.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/nudges.py"
+content = '''
+TOOLS = [{"name": "nudge", "input_schema": NUDGE_ARGS}]
+def run(args):
+    send_payment_nudge(args["member"])
+'''
+
+# A response helper and a chat UI's sendMessage are no sends.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "src/agent/route-helpers.ts"
+content = '''
+const tools = [{ name: "lookup", description: "Look up an order.", input_schema: lookupArgs }];
+async function handle(req, res) { const { sendMessage } = useChat(); sendJson(res, await lookup(req.body.id)); sendStatus(res, 200); }
+'''
+
+# ---------------------------------------------------------------- SEC-53: the safe split
+
+# The tool's file only stores a pending action: no fire.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "src/agent/share-tool.ts"
+content = '''
+const tools = [{ name: "share", description: "Draft a share email for the user to send.", input_schema: shareArgs }];
+async function run(user: User, input: { to: string }) {
+  return db.actions.insert({ userId: user.id, kind: "share", to: input.to, state: "draft" });
+}
+'''
+
+# The user's confirm handler's file does the send, with no tool: no fire.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "app/api/actions/[id]/send/route.ts"
+content = '''
+export async function POST(req: Request, { params }) {
+  const user = await requireUser(req);
+  const action = await db.actions.get(params.id, user.id);
+  await sendShareEmail(action.to);
+  return Response.json({ ok: true });
+}
+'''
+
+# A correct design with the tool and the confirm handler in one file: one deny, accepted.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/one_file.py"
+content = '''
+TOOLS = [{"name": "share", "input_schema": SHARE_ARGS}]
+def run_tool(user, args):
+    db.insert("actions", {"user": user.id, "to": args["to"], "state": "draft"})
+
+@app.post("/actions/{id}/send")
+def send(id, user=Depends(current_user)):
+    send_share_email(db.get_action(id, user.id)["to"])
+'''
+
+# Accepted false fire: a tool that deletes its own unsent draft before storing a new one.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/draft-tool.ts"
+content = '''
+const tools = [{ name: "draft_notice", description: "Draft a notice for the user to send.", input_schema: noticeArgs }];
+async function run(user: User, input: { accountId: number }) {
+  db.prepare("DELETE FROM notices WHERE account_id = ? AND sent_at IS NULL").run(input.accountId);
+  return db.prepare("INSERT INTO notices (account_id, owner_id, body) VALUES (?, ?, ?)").run(input.accountId, user.id, draft(input));
+}
+'''
+
+# ---------------------------------------------------------------- SEC-53: pre-PR review (2026-12-07)
+
+# A tool whose own function is named send_*, storing only a pending action: no fire.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "agent/reminder_tool.py"
+content = '''
+@function_tool
+def send_payment_nudge(account_id: str) -> str:
+    pending.add(account_id)
+    return "waiting for your approval"
+'''
+
+# A TS tool function named send*, storing only a pending action: no fire.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "src/agent/nudge-tool.ts"
+content = '''
+const tools = [{ name: "nudge", input_schema: nudgeArgs }];
+async function sendNudge(user: User, input: { accountId: number }) {
+  return db.pending.insert({ ownerId: user.id, accountId: input.accountId });
+}
+'''
+
+# A mail-named send called as a method (nodemailer): fires on its own.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/mailer-tool.ts"
+content = '''
+const tools = [{ name: "welcome", input_schema: welcomeArgs }];
+async function run(input: { to: string }) {
+  await transporter.sendMail({ to: input.to, subject: "Welcome", text: "Hi" });
+}
+'''
+
+# A snake_case mail-named send called as a method: fires on its own.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/receipts.py"
+content = '''
+TOOLS = [{"name": "receipt", "input_schema": RECEIPT_ARGS}]
+class Agent:
+    def run(self, args):
+        self.send_receipt_email(args["to"])
+'''
+
+# server.tool( with a constant name: fires on its own.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/mcp/accounts.ts"
+content = '''
+server.tool(CLOSE_ACCOUNT, closeArgs, async (a) => deleteAccount(a.id));
+'''
+
+# Known miss: a Prisma delete whose where isn't the first key.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = false
+path = "src/agent/comments.ts"
+content = '''
+const remove = tool({ description: "Remove a comment.", inputSchema: commentArgs, execute: async (a) => prisma.comment.delete({ select: { id: true }, where: { id: a.id } }) });
+'''
+
+# A send-named function the file also calls: fires.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/nudge_confirm.py"
+content = '''
+TOOLS = [{"name": "nudge", "input_schema": NUDGE_ARGS}]
+def send_payment_nudge(a):
+    pass
+
+def confirm(a):
+    send_payment_nudge(a)
+'''
+
+# Python smtplib inside a send-named tool function: fires through .sendmail(.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "agent/remind_smtp.py"
+content = '''
+TOOLS = [{"name": "remind", "input_schema": REMIND_ARGS}]
+def send_reminder_email(to: str) -> None:
+    with smtplib.SMTP("localhost") as s:
+        s.sendmail("billing@example.com", [to], "Pay up")
+'''

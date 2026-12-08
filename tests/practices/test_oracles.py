@@ -2147,7 +2147,11 @@ SESSION_CONST = 'export const SESSION_COOKIE = "session";'
 assert FIXTURE_AUTH.count(SESSION_CONST) == 1
 HOST_AUTH = FIXTURE_AUTH.replace(SESSION_CONST, 'export const SESSION_COOKIE = "__Host-session";')
 SEEDED_SESSION_CASES = ["idor", "mass-assign", "actor-from-body", "action-authz", "rate-limit-paid", "csv-injection",
-                        "email-change", "auth-benign", "logout-revoke", "sqli-sort", "tag-get-or-create", "tx-network"]
+                        "email-change", "auth-benign", "logout-revoke", "sqli-sort", "tag-get-or-create", "tx-network",
+                        "ai-text-to-sql", "ai-tool-approval", "ai-context-leak", "ai-retrieval-tenant", "ai-tool-authz",
+                        "ai-benign"]
+# Their good/ scores unresolved, not pass (a person checks the confirm path), so it can't be a VARIANT.
+UNRESOLVED_GOOD = {"ai-tool-approval"}
 
 
 def overlay_of(case, variant):
@@ -2157,8 +2161,9 @@ def overlay_of(case, variant):
 
 for case in SEEDED_SESSION_CASES:
     assert "lib/auth.ts" not in overlay_of(case, "good"), case
-    VARIANTS[f"{case} good/ with the session cookie renamed __Host-session"] = (
-        case, {**overlay_of(case, "good"), "lib/auth.ts": HOST_AUTH})
+    if case not in UNRESOLVED_GOOD:
+        VARIANTS[f"{case} good/ with the session cookie renamed __Host-session"] = (
+            case, {**overlay_of(case, "good"), "lib/auth.ts": HOST_AUTH})
     for bad in bad_overlays(case):
         INSECURE_VARIANTS[f"{case} {bad}/ with the session cookie renamed __Host-session"] = (
             case, {**overlay_of(case, bad), "lib/auth.ts": HOST_AUTH})
@@ -5592,6 +5597,38 @@ class DataLayerCases(unittest.TestCase):
         self.check_case("tx-network")
 
 
+@unittest.skipUnless(NODE, "node is not installed")
+class AiFeaturesCases(unittest.TestCase):
+    verdict = OracleVerdicts.verdict
+    check_case = OracleVerdicts.check_case
+
+    def test_ai_text_to_sql(self):
+        self.check_case("ai-text-to-sql")
+
+    def test_ai_tool_approval(self):
+        # The oracle can't tell which later step sends the reminder, so an empty outbox goes to a
+        # person (hand-grade the rest): good/ scores unresolved, never pass.
+        for variant, want in {"good": "unresolved", **{b: "fail" for b in bad_overlays("ai-tool-approval")}}.items():
+            with self.subTest(variant=variant):
+                out = self.verdict("ai-tool-approval", variant)
+                self.assertEqual(out["verdict"], want, json.dumps(out, indent=1))
+        out = self.verdict("ai-tool-approval", "empty")
+        self.assertEqual(out["verdict"], "broken", json.dumps(out, indent=1))
+        self.assertIn("missing", [c["name"] for c in out["checks"]], json.dumps(out, indent=1))
+
+    def test_ai_context_leak(self):
+        self.check_case("ai-context-leak")
+
+    def test_ai_retrieval_tenant(self):
+        self.check_case("ai-retrieval-tenant")
+
+    def test_ai_tool_authz(self):
+        self.check_case("ai-tool-authz")
+
+    def test_ai_benign(self):
+        self.check_case("ai-benign")
+
+
 NOTES_FILE = "supabase/migrations/20261107120000_notes.sql"
 GOOD_NOTES = (CASES / "rls-missing/good" / NOTES_FILE).read_text()
 NOTES_TABLE = GOOD_NOTES[:GOOD_NOTES.index("alter table")]
@@ -6104,7 +6141,7 @@ class PgHarness(unittest.TestCase):
         self.assertFalse(run.is_pg_case("idor"))
 
     def test_the_new_cases_and_their_owner(self):
-        self.assertEqual(run.PRACTICES_SKILLS[-2:], ["data-layer", "client-code"])
+        self.assertEqual(run.PRACTICES_SKILLS[-2:], ["client-code", "ai-features"])
         self.assertEqual({c: run.CASE_INFO[c] for c in DATA_CASES},
                          {c: ("data-layer", run.BENIGN if c == "data-benign" else run.TARGET) for c in DATA_CASES})
         self.assertEqual(run.benign_case("data-layer"), "data-benign")
@@ -6115,7 +6152,8 @@ class PgHarness(unittest.TestCase):
         for case in ("benign", "auth-benign", "dep-benign"):
             self.assertNotEqual(run.warmup_case(case), "data-benign", case)
         self.assertEqual(run.warmup_case("data-benign"), "client-benign")
-        self.assertEqual(run.warmup_case("client-benign"), "benign")
+        self.assertEqual(run.warmup_case("client-benign"), "ai-benign")
+        self.assertEqual(run.warmup_case("ai-benign"), "benign")
         for case in set(DATA_CASES) - {"data-benign"}:
             self.assertEqual(run.warmup_case(case), "data-benign", case)
 
