@@ -994,6 +994,8 @@ when nothing is wanted and no work runs. Two bugs stand in the way:
 - The call writes only if the window still holds that Stop's turn (its `prompt_id`), so a new
   prompt or a queued restart is never painted over.
 - An API error paints green and logs `input=error` in `ring.log`: redundancy over silence.
+  Superseded 2026-12-07 (lane unknown-glyph): an error paints its own state, a grey `?`
+  (unknown), since the Mac's no-token errors made green mean nothing there.
 - `hooks/session-summary.sh` already calls Haiku with the subscription token, but it skips turns
   that grew the transcript less than 2 KiB, which are exactly the short asks. The classifier
   shares its HTTP code, not its gate.

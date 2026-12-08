@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Set @claude_state on the tmux window this session is shown in, for the per-window indicator
-# (tmux/claude.conf renders ◐ for busy, ✳ for wait, nothing for idle). Wired in settings.json:
+# (tmux/claude.conf renders ◐ for busy, ✳ for wait, ? for unknown, nothing for idle). Wired in
+# settings.json:
 #   busy  <- UserPromptSubmit, PreToolUse, PostToolUse, SubagentStop   (work is happening)
 #   wait  <- PermissionRequest, Notification permission_prompt|elicitation_dialog (a dialog)
 #   idle  <- SessionStart startup|resume|clear|fork          (a fresh, cleared or forked chat)
 # idle acts on SessionStart only: a machine overlay or a session started before the install may
 # still wire it on Stop, where it would empty the wait set under an open subagent dialog.
 # A Stop's state is hooks/stop-ring.sh's (busy while counted background work runs, wait when
-# hooks/wants_input.py reads the reply as wanting the person), since it has the task facts.
+# hooks/wants_input.py reads the reply as wanting the person, unknown when that check failed),
+# since it has the task facts.
 #
 # wait goes through the wait set (session-pane.sh): each dialog adds its owner's token and
 # each owner's own later event removes it, so the tab shows wait until every open dialog is
@@ -20,9 +22,10 @@
 # SubagentStop remove its token: approve fires its PostToolUse, deny ends it. The main
 # session's events remove the main token and the Stop's turn token, so a classifier still
 # running for that Stop never paints over newer work. Anyone's event removes "note": an
-# unowned dialog's answer can't be told apart, so its green lasts until the next activity.
-# A subagent's event leaves an idle tab idle (a teammate or dream working after a Stop that
-# counted none, the ring's rule); otherwise, with the set empty, it shows busy.
+# unowned dialog's answer can't be told apart, so its wait lasts until the next activity.
+# A subagent's event leaves an idle or unknown tab as it is (a teammate or dream working after a
+# Stop that counted none, the ring's rule; unknown is painted only over such a Stop's idle);
+# otherwise, with the set empty, it shows busy.
 #
 # session-pane.sh finds the window: a tab's own pane, a background session's mapped pane, or none
 # (outside tmux, an unmapped background session, a `claude -p` run).
@@ -62,7 +65,8 @@ case "$mode" in
       glyph_state "$pane" busy
     else
       [ "$agent" = - ] || glyph_drop "$pane" "agent-$agent"
-      glyph_state "$pane" "#{?#{==:#{@claude_state},idle},idle,busy}"
+      glyph_state "$pane" \
+        "#{?#{==:#{@claude_state},idle},idle,#{?#{==:#{@claude_state},unknown},unknown,busy}}"
     fi
     ;;
   wait)

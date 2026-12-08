@@ -372,7 +372,7 @@ def main() -> None:
             pass
     labels = ",".join(t.replace(" ", "_") for t in types if isinstance(t, str) and t.strip())
     # A subagent task's id is its agent_id (a task notice names it as <task-id>): the glyph keeps
-    # an agent's open dialog green across this Stop only while its task still runs. Every running
+    # an agent's open dialog waiting across this Stop only while its task still runs. Every running
     # task's id counts, and while a workflow runs "*" keeps every agent's token, since its agents
     # have ids of their own: dropping a live agent's token blanks its open dialog, while a stale
     # one lasts only until a Stop with no workflow running.
