@@ -216,6 +216,36 @@ it too. No doc said which window owns which ask.
   checkout), then reports it in its window with the pins below. Pushes and merges still need
   his ok. His merge click is now the one look between the gates and main, so the ready report
   carries what the ready ask used to.
+- **Standing push OKs** (Hayden, 2026-12-02 and 2026-12-05). In a repo opted in with `lane init
+  --push-ok` (a key in the repo's lanes config in the state dir, which no sandboxed command
+  writes; the flag asks for his click), two pushes need no ask: the lead's push of the lead
+  branch from the main checkout, and a shared lane's push of its own branch, `lane/<its id>`,
+  while it has it checked out. Lanes on two devices, or two people, then publish their work
+  without a round trip to Hayden for each checkpoint. `hooks/push-guard.sh` checks each push:
+  - only the plain `git push origin <branch>`, the one form that runs outside the sandbox, as
+    the whole command; never to main, master, HEAD, a protected branch or the remote's default;
+    and no push config that sends it elsewhere or adds refs;
+  - a lead-branch push only when each of its commits over the base touches only STATUS.md and
+    PLAN.md, a file committed and then deleted included;
+  - when GitHub doesn't call the remote private (any error counts as public), the pushed
+    range's messages, authors, added lines, file names and branch name against the private
+    denylists; a hit is refused, never asked, and the refusal never names the word.
+
+  Anything else from those two places asks (Hayden's pick "Prompt me", 2026-12-02), and so
+  does any other sandbox-off call whose text holds the word git and later the word push (Hayden's pick,
+  2026-12-05). A push hidden in a one-liner, a pipe into a shell or a heredoc publishes only
+  from such a call, since inside the sandbox it has no GitHub login. Guessing a push's shape
+  drew new findings in three review rounds running, so the rule matches words, and prose
+  naming both asks too: in an opted-in repo a PR body goes by `gh pr create --body-file
+  <file>`.
+  `lane new <id> --private-fix`, from the main checkout only, flags a lane that fixes a private
+  finding; while any lane is flagged, every push from every checkout of the repo asks, the two
+  OKs included, until `lane done` clears the flag (Hayden's pick, 2026-12-05). Following that
+  lane's work by branch name, then by commit, missed places it can live in four review rounds
+  running. The flag works in a repo not opted in too (Hayden, 2026-12-06): a flag only an
+  opted-in repo honoured let a lead flag a lane and get no prompts. Otherwise a repo not opted
+  in gets no output from the guard, and CLAUDE.md's prose rule stands.
+  `hooks/push_guard.py`'s docstring lists the accepted limits.
 
 Why it works this way:
 
@@ -1855,6 +1885,15 @@ refused`. `lane init --machine-locks <list>` from any main checkout rewrites it.
 starting with its repo's directory name. `lane park` needs no machine check: a run holds a machine
 lock only while it holds a repo lock, and park already refuses a lane holding or queued for one.
 
+**`lane locks`** (lane thermal-log, 2026-12-07) prints the same holder, shared and queue lines
+for the machine locks and each named repo's locks (`--repo PATH`, repeatable; the cwd's repo by
+default), with none of the board's git, gh or process reads. `--json` gives
+`{"machine": {lock: state}, "repos": {main: {lock: state}}, "errors": {what: why}}`, where a
+state is `{"held_by": line or null, "shared": [line], "queue": [{"mode": "ex" or "sh", "line"}]}`.
+A repo or machine config it can't read goes under `errors`, the rest still prints, and it exits
+1. It runs sandboxed. The thermal log's WSL sampler (docs/thermal-log.md) calls it every 15 s
+and logs the answer, so the shape is a contract: add keys, never rename them.
+
 ## macOS (lane macos-port, 2026-11-30)
 
 macOS has no `/proc`. There, lanelib reads every process fact this doc says comes from `/proc`
@@ -2025,7 +2064,8 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   the session's processes, and its docstring lists what it reads and why each input is safe.
   The excluded-command inventory (2026-10-13, `tests/delegation/command_inventory.py`) adds three
   asks: `lane init --setup` names the command each new lane runs, `lane init --root` moves where
-  lanes live, and `lane done --abandon` closes unmerged work. The rest of `lane` asks nothing.
+  lanes live, and `lane done --abandon` closes unmerged work. The push guard's PR adds
+  `lane init --push-ok`, which turns on the standing push OKs. The rest of `lane` asks nothing.
   The excluded-command guard (docs/delegation.md) then let `ls`, `port`, `new`, `adopt`, `open`, `done`,
   `park`, `go`, `sync-main`, `addr` and `lead` take allow rules, so the classifier never refuses them: an allow rule skips the
   classifier, and the guard checks each call's git config, PATH and cwd first. The three asks

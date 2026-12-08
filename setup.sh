@@ -886,6 +886,10 @@ cat <<'EOF'
      The gh publish check (hooks/gh-publish-check.sh) needs python3 and
      timeout (gtimeout on macOS), and FAILS CLOSED for gh pr, issue and api
      calls.
+     The push guard (hooks/push-guard.sh) needs python3, git, gh (to ask
+     GitHub whether the push's remote is private) and timeout (gtimeout on
+     macOS), and FAILS CLOSED: without it, any command naming git and then
+     push asks. It acts only in a repo opted in with lane init --push-ok.
      The git guard (hooks/git-protected-guard.sh) needs python3 >= 3.11
      (tomllib), git and timeout (gtimeout on macOS), and FAILS CLOSED for
      sandboxed git switch, checkout, reset, merge, rebase, cherry-pick,

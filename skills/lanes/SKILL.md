@@ -52,6 +52,11 @@ an unregistered worktree: `lane whoami` tells you which.
    In a repo whose suites need built dirs the setup made (a Node repo's `node_modules`),
    `lane init --trial-link node_modules` has each `lane trial` symlink the lane's into its
    scratch tree (comma-separated for more; an empty value removes it).
+   `lane init --push-ok` (it asks for Hayden's click too) turns on the two standing push OKs
+   that CLAUDE.md's push rule names and `hooks/push-guard.sh` checks (step 6). `lane new <id>
+   --private-fix`, from the main checkout only, flags a lane that fixes a private finding:
+   while it is open, every push from the repo asks, opted in or not, those two included,
+   until `lane done` clears the flag.
 2. **New lane:** `lane new chart-fix --claim 42 --goal "fix the axis labels" --files src/chart/
    --overlaps api-docs --done-when "axis test green"`. It fetches (and refuses if the fetch
    fails: a lane branches only from the commit the remote reports), branches from `origin/main`
@@ -125,7 +130,14 @@ an unregistered worktree: `lane whoami` tells you which.
    gates below pass, then tells Hayden in its window: the ready report, which names the commit the last review
    saw, `git diff --stat <sha>..HEAD` and the checks' last lines (the trial's included, below). Each push ask
    opens with the briefing CLAUDE.md's push rule describes (the goal, what's done, how far
-   along) and says when the push will open the draft. Where the project STATUS has a `Lead branch:` line (or the lead's
+   along) and says when the push will open the draft. In a repo opted in with `lane init
+   --push-ok`, two pushes need no ask and no briefing: the lead's push of the lead branch from
+   the main checkout, when its commits touch only STATUS.md and PLAN.md, and a shared lane's
+   push of its own branch (`lane new <id> --branch lane/<id>`) while it has that branch
+   checked out, each as a plain `git push origin <branch>` with nothing else on the line. The
+   push guard prompts on anything else from those two places, any other sandbox-off call whose
+   text names git and then push included, so there a PR body goes by `gh pr create --body-file
+   <file>`, never inline. Where the project STATUS has a `Lead branch:` line (or the lead's
    message names the branch), the lane next in merge order carries the lead's commits on that
    branch into its PR, before each push (the one that opens the draft included) and before
    ready (a carry then needs one more push). Hayden can merge the moment a PR goes ready,
@@ -651,7 +663,7 @@ what").
 | Ask or step | Owner | How |
 |---|---|---|
 | The lane's plan, design picks | the lane | its window and its record's Asks for Hayden |
-| Push, merge | the lane | on Hayden's approval in its window (a merge a repo's own skill gives the lead: the lead, in its window, The lead step 10) |
+| Push, merge | the lane | on Hayden's approval in its window (a merge a repo's own skill gives the lead: the lead, in its window, The lead step 10); in a `--push-ok` repo with no lane flagged `--private-fix`, a shared lane's push of its own `lane/<id>` and the lead's push of the lead branch need none (Lifecycle, step 6) |
 | Draft PR | the lane | covered by the approved push that opens it, no ask of its own |
 | Ready | the lane | no ask: marks it ready once its gates pass (Lifecycle, step 6), then reports it in its window |
 | That a PR merged | the lane that learns of it | `merged #N` to the lead, nothing more to Hayden |
@@ -712,6 +724,7 @@ resend passes.
 | `lane port ls [<id>]`, `lane port who <port>` | sandbox off (bare, no prompt): what holds each port of the lane's block (from main: every lane's), or any port: free, the lane's serve, or the listener's pid, command and lane |
 | `lane serve -- <cmd>` | from a lane, sandbox off: start `<cmd>` on a port of the lane's block (`{port}` or `$PORT`; `--port N` picks one) in a session of its own, wait for its listener (after `--ready RE`, if given), and fail unless every listener on the port is the serve's; `--stop PORT` ends what a serve started there |
 | `lane lock gate [--shared] -- <cmd>` | run `<cmd>` under the named lock, waiting in arrival order while another run holds it; `--shared` holds it beside other shared runs (a lock of init's `--shared-locks`, up to its cap); `--wait SECS` gives up with exit 75 (docs/lanes.md: telling it from the command's own 75); a lock of init's `--lock-tickets` also needs an unspent ticket from `lane go`, spent at the acquire; a lock of init's `--machine-map` also takes its machine locks, which every repo's lanes share |
+| `lane locks [--json] [--repo PATH ...]` | read-only, sandboxed: who holds and who waits for each machine lock and each named repo's locks (the cwd's by default), as the board's lock lines; `--json` is the thermal log's contract (docs/lanes.md, "Machine locks") |
 | `lane go <id> <lock>` | the lead issues lane `<id>` a one-use ticket for a lock of `--lock-tickets`, good for `--ttl` (default 60m); refuses while another unspent ticket for that lock stands; `--revoke` withdraws the lane's unspent one. Bare |
 | `lane trial --run "<suite>" ...` | from a lane: merge origin/main and every other live lane's commits (or only the ids given) onto its HEAD in a scratch tree, run each suite there under the `suite` lock (and init's `--trial-locks`), and rerun a failed one on HEAD plus origin/main alone to tell the merge's failures from the location's; with nothing merged, run them once on HEAD plus origin/main; exit 0 clean, 1 on a conflict, a failure of the merge's own or one with no test id to compare (a lane that conflicts with origin/main alone is untried, not a failure), 75 on `--wait`; `--keep` keeps the tree; `--link PATH` symlinks a lane dir into it |
 | `lane new` / `adopt` / `done` | lifecycle, above |
@@ -751,7 +764,7 @@ they run inherit their sandbox.
 
 `ls`, `port`, `new`, `adopt`, `open`, `done`, `park`, `go`, `sync-main`, `addr` and `lead` have allow rules, so auto mode's classifier never refuses
 them. Each call meets the excluded-command guard first (docs/delegation.md), and the asks on
-`init --setup`, `init --root` and `done --abandon` still win over the allow rules.
+`init --setup`, `init --root`, `init --push-ok` and `done --abandon` still win over the allow rules.
 
 ## What to write where
 

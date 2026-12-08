@@ -1416,6 +1416,36 @@ class ConfigTrust(LanesRepo):
         self.lane("init", "--no-autopass")
         self.assertEqual(autopass_state.lane_setting(self.main), False)
 
+    def test_init_sets_push_ok_only_when_asked(self):
+        # The opt-in hooks/push_guard.py reads: the standing push OKs hold only in a repo whose
+        # config says `push-ok = true`, which only a bare `lane init` can write.
+        (cfg,) = self.config_files()
+        self.assertNotIn("push-ok", self.read(cfg))
+        self.assertIn("push-ok = true", self.lane("init", "--push-ok"))
+        self.assertIn("push-ok = true\n", self.read(cfg))
+        self.lane("init", "--cap", "3")  # a re-init without the flag keeps it
+        self.assertIn("push-ok = true\n", self.read(cfg))
+        self.lane("init", "--no-push-ok")
+        self.assertIn("push-ok = false\n", self.read(cfg))
+
+    def test_new_private_fix_writes_the_flag_from_the_main_checkout_only(self):
+        flags = os.path.join(self.env["XDG_STATE_HOME"], "dotclaude", "lanes", "*.private-fix",
+                             "*.json")
+        self.lane("new", "pc-fix", "--private-fix")
+        (flag,) = glob.glob(flags)
+        self.assertEqual(os.path.basename(flag), "pc-fix.json")
+        self.assertEqual(flag, lanelib.Repo(self.main, self.common).private_fix_path("pc-fix"))
+        rec = json.loads(self.read(flag))
+        self.assertEqual((rec["id"], rec["created"]),
+                         ("pc-fix", self.lane_json("pc-fix")["created"]))
+        self.lane("new", "pc-plain")  # no flag without --private-fix
+        self.assertEqual(glob.glob(flags), [flag])
+        p = self.run_lane("new", "pc-other", "--private-fix", cwd=self.lane_path("pc-fix"))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("only the lead", p.stderr)
+        self.assertEqual(glob.glob(flags), [flag])
+        self.assertFalse(os.path.exists(self.lane_path("pc-other")))
+
     def test_init_writes_the_config_to_the_state_dir_not_the_repo(self):
         (cfg,) = self.config_files()
         self.assertIn(f"# repo: {os.path.realpath(self.common)}", self.read(cfg))
