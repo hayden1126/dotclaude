@@ -1919,7 +1919,10 @@ publishes only in a repo opted in with `lane init --push-ok`; elsewhere it only 
 opted-in repo, and a failure only warns (`coord: not published`): the lane stands, and a later
 `lane sync` catches up. Only checked fields leave the device (an id, a valid branch name, an ISO
 time), since lane.json is sandbox-writable; origin's URL goes without any user or token in it.
-The snapshot is capped (4 MiB): past it, the last devices by name are left out, and it says so.
+A ledger stays under what other devices read (64 KiB): past it, the last lanes are left out and
+counted (`left_out`). The snapshot is capped too (4 MiB): past it, the biggest device's ledgers
+are left out first, and the sync says so. A repo that leaves `--push-ok` keeps its last ledger
+until a bare `lane sync` there, which empties it.
 
 **What the board shows:** `lane ls` reads the snapshot without the network or the store's lock,
 so it works sandboxed and offline: one `remote: lane <id> (<branch>) on <device> (<person>),
@@ -1932,7 +1935,8 @@ guard lets a lane push without asking). It refuses an id another device lists in
 and a branch origin already has (`ls-remote`), unless `--reuse-branch`: the receiver's side of a
 handover (PR 3c adds the giver's `lane handover`). A reused branch still starts at the base,
 which is what `new` verifies the checkout against (LR7); `new` then prints the `git merge
---ff-only origin/lane/<id>` that brings the giver's commits, run in the lane. A snapshot that
+origin/lane/<id>` that brings the giver's commits, run in the lane (a plain merge: main may have
+moved since the giver branched, and the merge still pushes as a fast-forward of origin's branch). A snapshot that
 can't be read only warns: the ledger is display only.
 
 **`lane trial --remote <id>`** merges another device's lane: origin's `lane/<id>` as last
@@ -1942,7 +1946,8 @@ the bare `git fetch origin` to run first; an id this device has refuses too.
 
 Known limits: the snapshot is as old as the last sync, which the board says. A device that never
 syncs again keeps its last ledger on the board, with its age. The ledger reads only the live
-lanes of repos opted in with `--push-ok`; another repo's lanes stay off every other board.
+lanes of repos opted in with `--push-ok`; another repo's lanes stay off every other board, once a
+bare `lane sync` there has emptied any ledger it published while opted in.
 
 ## macOS (lane macos-port, 2026-11-30)
 

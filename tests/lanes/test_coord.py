@@ -139,6 +139,13 @@ class Sync(CoordBase):
         self.assertFalse(os.path.exists(marker))
         self.assertNotIn("fsmonitor", self.read(os.path.join(self.store(), "config")))
 
+    def test_leaving_push_ok_empties_the_ledger_at_the_next_sync(self):
+        self.join()
+        self.lane("new", "alpha")
+        self.lane("init", "--no-push-ok")
+        self.lane("sync")
+        self.assertEqual(self.ids("pc"), [])
+
     def test_two_devices_never_collide_and_each_board_shows_the_other(self):
         self.join()
         mac = Device(self, "mac", "Hayden")
@@ -222,6 +229,8 @@ class NewRefusals(CoordBase):
         self.git("push", "-q", "origin", "giver:refs/heads/lane/gamma")
         given = self.git("rev-parse", "HEAD").strip()
         self.git("switch", "-q", "main")
+        self.commit("later.txt", "main moved on\n")  # so the base is no ancestor of the giver's
+        self.git("push", "-q", "origin", "main")
         p = self.run_lane("new", "gamma")
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("lane/gamma", p.stderr)
@@ -230,10 +239,10 @@ class NewRefusals(CoordBase):
         self.assertEqual(self.lane_json("gamma")["branch"], "lane/gamma")
         # `new` checks out the base (its verification, LR7) and says how to take origin's
         # commits; that merge, run in the lane, brings the giver's work.
-        merge = "git merge --ff-only origin/lane/gamma"
-        self.assertIn(merge, out)
-        self.git(*merge.split()[1:], cwd=self.lane_path("gamma"))
-        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.lane_path("gamma")).strip(), given)
+        merge = "git merge origin/lane/gamma"
+        self.assertIn(f"`{merge}`", out)
+        self.git(*merge.split()[1:], "-q", "-m", "take over", cwd=self.lane_path("gamma"))
+        self.git("merge-base", "--is-ancestor", given, "HEAD", cwd=self.lane_path("gamma"))
 
     def test_a_broken_snapshot_warns_and_new_goes_on(self):
         self.join()
@@ -298,6 +307,25 @@ class TrialRemote(CoordBase):
         self.assertIn("remote beta", p.stdout)
 
 
+class OpenPublishes(CoordBase):
+    def test_open_publishes_only_an_unpark(self):
+        self.join()
+        self.lane("new", "alpha")
+        tip = self.git("--git-dir", self.coord, "rev-parse", "refs/heads/device/pc")
+        mod = load_lane_script()
+        called = []
+        with mock.patch.object(mod, "publish_ledger", lambda: called.append(1)), \
+                mock.patch.object(mod, "cmd_open", lambda args: None), \
+                mock.patch.dict(os.environ, self.env), mock.patch("os.getcwd", lambda: self.main):
+            mod.main(["open", "alpha"])
+            self.assertEqual(called, [])
+            with mock.patch.object(mod, "parked_stamp", lambda repo, lane: "2026-12-08"):
+                mod.main(["open", "alpha"])
+            self.assertEqual(called, [1])
+        self.assertEqual(self.git("--git-dir", self.coord, "rev-parse", "refs/heads/device/pc"),
+                         tip)
+
+
 class ParkPublishes(test_park.ParkBase):
     def test_park_publishes_the_lane_as_parked(self):
         coord = os.path.join(self.tmp, "coord.git")
@@ -325,6 +353,10 @@ class Units(CoordBase):
         self.assertEqual(strip("ssh://git:pw@host.example/o/r"), "ssh://host.example/o/r")
         self.assertEqual(strip("git@github.com:o/r.git"), "git@github.com:o/r.git")
         self.assertEqual(self.mod.project_key(strip("https://tok@github.com/O/R.git")), "o__r")
+        # Every spelling of one GitHub repo is one project, whatever each device cloned with.
+        for url in ("ssh://git@github.com/o/r.git", "git@github.com:o/r.git",
+                    "https://github.com/o/r", "ssh://github.com/o/r"):
+            self.assertEqual(self.mod.project_key(strip(url)), "o__r", url)
 
     def test_the_ledger_checks_each_lane_field(self):
         coord = self.mod.Coord("file:///x", "pc", "Hayden")
@@ -359,3 +391,39 @@ class Units(CoordBase):
         (push,) = [c for c in calls if c[0] == "push"]
         self.assertFalse([w for w in push if w.startswith("+") or w in ("-f", "--force")
                           or w.startswith("--force")], push)
+
+    def test_a_ledger_never_passes_what_other_devices_read(self):
+        coord = self.mod.Coord("file:///x", "pc", "Hayden")
+        lanes = [{"id": f"lane-{i:03d}", "branch": f"lane/lane-{i:03d}-{'x' * 150}",
+                  "created": "2026-12-08T00:00:00+00:00", "path": self.tmp} for i in range(400)]
+        repo = mock.Mock(lanes=lambda: lanes)
+        with mock.patch.object(self.mod, "parked_stamp", lambda r, x: None):
+            ledger = self.mod.coord_ledger(repo, coord, "https://github.com/o/r")
+        text = json.dumps({**ledger, "updated": "2026-12-08T00:00:00+00:00"}, indent=2) + "\n"
+        self.assertLessEqual(len(text.encode()), self.mod.COORD_READ)
+        self.assertGreater(ledger["left_out"], 0)
+        self.assertEqual(len(ledger["lanes"]) + ledger["left_out"], 400)
+
+    def test_the_snapshot_drops_the_biggest_device_first(self):
+        big = {f"p{i}": {"lanes": ["x" * 1000]} for i in range(40)}
+        snap = {"url": "u", "fetched": "t",
+                "devices": {"aaa": big, "mac": {"p": {"lanes": []}}, "pc": {"p": {"lanes": []}}}}
+        lines = []
+        with mock.patch.object(self.mod, "SNAPSHOT_MAX", 20000):
+            text = self.mod.fit_snapshot(snap, lines)
+        self.assertLessEqual(len(text.encode()), 20000)
+        self.assertEqual(sorted(json.loads(text)["devices"]), ["mac", "pc"])
+        self.assertEqual(len(lines), 1)
+        self.assertIn("aaa", lines[0])
+
+    def test_a_snapshot_past_the_cap_refuses_to_read(self):
+        verified = os.path.join(self.home, ".local", "state", "dotclaude", "verified")
+        os.makedirs(verified, exist_ok=True)
+        coord = self.mod.Coord("u", "pc", "")
+        with open(os.path.join(verified, "coord.json"), "w") as f:
+            json.dump({"url": "u", "fetched": "t", "devices": {}}, f)
+        with mock.patch.dict(os.environ, HOME=self.home):
+            self.assertIsNotNone(self.mod.coord_snapshot(coord))
+            with mock.patch.object(self.mod, "SNAPSHOT_MAX", 10), \
+                    self.assertRaisesRegex(self.mod.LaneError, "coord.json"):
+                self.mod.coord_snapshot(coord)

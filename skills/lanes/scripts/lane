@@ -1820,7 +1820,7 @@ def cmd_new(args) -> None:
         if taken:
             remote = base_parts(repo, cfg)[0]
             say(f"  {branch} starts at the base; origin's {branch} holds the giver's commits: "
-                f"in the lane, run `git merge --ff-only {remote}/{branch}` (fetched just now)")
+                f"in the lane, run `git merge {remote}/{branch}` (fetched just now)")
         say(f"cd {lane['path']} && claude")
 
 
@@ -7782,7 +7782,7 @@ COORD_REFS = "refs/coord/device/"  # where the store keeps each device's branch
 COORD_READ = 1 << 16  # bytes of one ledger read
 SNAPSHOT_MAX = 1 << 22  # bytes of the snapshot written or read
 PROJECT_RE = re.compile(r"[a-z0-9_.-]{1,128}")
-GITHUB_URL_RE = re.compile(r"(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)"
+GITHUB_URL_RE = re.compile(r"(?:https://github\.com/|ssh://(?:git@)?github\.com/|git@github\.com:)"
                            r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?")
 
 
@@ -7847,7 +7847,8 @@ def own_project(repo: Repo) -> tuple[str, str]:
 
 def coord_ledger(repo: Repo, coord: Coord, url: str) -> dict:
     """This device's ledger for repo: its live lanes, sorted by id. updated is left out (the
-    push adds it), so two ledgers compare equal when only the time differs."""
+    push adds it), so two ledgers compare equal when only the time differs; left_out counts the
+    lanes the size cap dropped."""
     lanes = []
     for x in sorted(filter(lanelib.is_live, repo.lanes()), key=lambda x: str(x.get("id"))):
         # lane.json is sandbox-writable: only checked fields leave the device, so no lane can
@@ -7859,7 +7860,20 @@ def coord_ledger(repo: Repo, coord: Coord, url: str) -> dict:
                 and isinstance(x.get("branch"), str) and lanelib.valid_branch(x["branch"]):
             lanes.append({"id": x["id"], "branch": x["branch"], "since": since,
                           "parked": parked_stamp(repo, x) is not None})
-    return {"device": coord.device, "person": coord.person, "project": url, "lanes": lanes}
+    ledger = {"device": coord.device, "person": coord.person, "project": url, "lanes": lanes}
+    # Every field is bounded, the count isn't (lane.json records are sandbox-writable too): past
+    # what other devices read (COORD_READ), they would drop the whole ledger, so the last lanes
+    # are left out and counted.
+    total = len(lanes)
+    while lanes and len(ledger_text(ledger).encode()) > COORD_READ:
+        lanes.pop()
+        ledger["left_out"] = total - len(lanes)
+    return ledger
+
+
+def ledger_text(ledger: dict) -> str:
+    """The ledger as pushed: with its update time."""
+    return json.dumps({**ledger, "updated": lanelib.now_iso()}, indent=2) + "\n"
 
 
 def coord_tree(store: str, env: dict[str, str], tree: str) -> dict[str, tuple[str, str, str]]:
@@ -7907,11 +7921,13 @@ def coord_read(store: str) -> dict[str, dict[str, dict]]:
     return out
 
 
-def coord_push(store: str, coord: Coord, key: str, ledger: dict) -> bool:
+def coord_push(store: str, coord: Coord, key: str, ledger: dict,
+               only_if_present: bool = False) -> bool:
     """Commit ledger as projects/<key>.json on top of this device's branch as last fetched and
     push it to device/<device>, never forced; False (nothing pushed) when the ledger there
     already lists the same lanes. A refused push (another writer moved the branch since the
-    fetch) raises, with the store's ref unmoved."""
+    fetch) raises, with the store's ref unmoved. only_if_present pushes nothing when the branch
+    holds no file for key (an empty ledger replaces only one that is there)."""
     env = sync_env(store)
     ref = COORD_REFS + coord.device
     tip = sgit(["rev-parse", "--verify", "--quiet", ref], store, env, "reading this device's "
@@ -7919,10 +7935,12 @@ def coord_push(store: str, coord: Coord, key: str, ledger: dict) -> bool:
     root = coord_tree(store, env, tip) if tip else {}
     files = coord_tree(store, env, f"{tip}:projects") if tip else {}
     name = f"{key}.json"
+    if only_if_present and name not in files:
+        return False
     if name in files and (old := coord_blob(store, env, files[name][2])) is not None:
         if {k: v for k, v in old.items() if k != "updated"} == ledger:
             return False
-    text = json.dumps({**ledger, "updated": lanelib.now_iso()}, indent=2) + "\n"
+    text = ledger_text(ledger)
     blob = sgit(["hash-object", "-w", "--stdin"], store, env, "writing the ledger",
                 input=text).stdout.strip()
     files[name] = ("100644", "blob", blob)
@@ -7978,22 +7996,36 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
             else:
                 lines.append(f"coord: device/{coord.device} already lists this repo's lanes")
         elif publish:
+            # Left --push-ok since its last publish: empty the ledger it left, or other boards
+            # would show those lanes, and refuse their ids, for good.
+            held.intact(config, "Nothing was pushed: rerun")
+            empty = {"device": coord.device, "person": coord.person, "project": url, "lanes": []}
+            if coord_push(held.path, coord, key, empty, only_if_present=True):
+                lines.append(f"coord: emptied device/{coord.device}'s ledger of {key}: this repo "
+                             "is no longer opted in")
             lines.append("coord: this repo isn't opted in (`lane init --push-ok`), so its lanes "
                          "aren't published")
         devices = coord_read(held.path)
         snap = {"url": coord.url, "fetched": lanelib.now_iso(), "devices": devices}
-        text = json.dumps(snap)
-        while len(text.encode()) > SNAPSHOT_MAX and devices:  # the reader's cap, never past it
-            dropped = sorted(devices)[-1]
-            del devices[dropped]
-            lines.append(f"coord: device {shown(dropped)}'s ledgers left out: the snapshot "
-                         f"would pass {SNAPSHOT_MAX} bytes")
-            text = json.dumps(snap)
-        lanelib.write_at(held.dfd, COORD_SNAPSHOT, text)
+        lanelib.write_at(held.dfd, COORD_SNAPSHOT, fit_snapshot(snap, lines))
     others = sorted(d for d in devices if d != coord.device)
     lines.append(f"coord: fetched {len(others)} other device{'' if len(others) == 1 else 's'}"
                  + (f" ({', '.join(others)})" if others else ""))
     return lines
+
+
+def fit_snapshot(snap: dict, lines: list[str]) -> str:
+    """snap as JSON within the reader's cap (SNAPSHOT_MAX), dropping the biggest device's
+    ledgers first, so one oversized device never pushes the others out; a line for each."""
+    devices = snap["devices"]
+    text = json.dumps(snap)
+    while len(text.encode()) > SNAPSHOT_MAX and devices:
+        dropped = max(sorted(devices), key=lambda d: len(json.dumps(devices[d])))
+        del devices[dropped]
+        lines.append(f"coord: device {shown(dropped)}'s ledgers left out: the snapshot would "
+                     f"pass {SNAPSHOT_MAX} bytes")
+        text = json.dumps(snap)
+    return text
 
 
 def coord_snapshot(coord: Coord) -> dict | None:
@@ -10599,6 +10631,11 @@ def main(argv=None) -> int:
         args.command = command
     if args.cmd == "serve":
         args.command = command
+    unpark = False  # `open` publishes only when it unparks: nothing else it does is in a ledger
+    if args.cmd == "open":
+        with contextlib.suppress(Exception):  # open itself refuses whatever this can't read
+            repo = lanes_repo()
+            unpark = parked_stamp(repo, load_lane(repo, args.id)) is not None
     try:
         rc = globals()["cmd_" + args.cmd.replace("-", "_")](args)
     except (LaneError, lanelib.Untrusted) as e:
@@ -10619,8 +10656,8 @@ def main(argv=None) -> int:
         take_lead()
     # Last, and only once the act succeeded: other devices' boards follow this one's lanes. A
     # failure only warns (publish_ledger).
-    if args.cmd in ("new", "adopt", "open", "done", "park") and not rc \
-            and not getattr(args, "print", False):
+    if (args.cmd in ("new", "adopt", "done", "park") or args.cmd == "open" and unpark) \
+            and not rc and not getattr(args, "print", False):
         publish_ledger()
     if rc and rc < 0:  # a command died of signal -rc, or a Ctrl-C hit `lane` itself
         return die_of(-rc)  # only now: the lock's holder line is cleared and the lock let go
