@@ -101,12 +101,13 @@ class Baseline(unittest.TestCase):
         # Sandbox audit, 2026-10-04. ccstatusline and the Notification hook run these unsandboxed
         # on every refresh or toast; setup.sh runs or installs the rest, including the plugins
         # and tools its JSON lists; the canary (an excluded command) runs tests/; bin/chrome-bg
-        # runs chrome-bg.ps1 sandbox-off on every start.
+        # runs chrome-bg.ps1 sandbox-off on every start; setup-thermal-log.sh runs sandbox-off and
+        # installs thermal-log-win's files into a SYSTEM task.
         deny = S["sandbox"]["filesystem"]["denyWrite"]
         for p in ("statusline", "notify-toast.ps1", "codex", "setup.sh", "merge-settings.py",
                   "install-state.py", "marked-block.py", "setup-chrome-wsl.sh", "sync.sh", "chrome-debug.ps1",
                   "chrome-bg.ps1", "git", "plugins", "tools.json", "tmux", "setup-tmux.sh", "bin",
-                  "tests"):
+                  "tests", "setup-thermal-log.sh", "thermal-log-win"):
             self.assertIn("~/dotclaude/" + p, deny)
 
     def test_tool_credentials_and_shell_history_are_read_protected(self):

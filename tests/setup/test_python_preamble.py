@@ -33,6 +33,7 @@ if sys.platform == "darwin" and sys.version_info < (3, 12):
 # every script waits (a dir also catches a script another lane adds there later).
 EXEMPT = {
     "bin/chrome-bg": "WSL only (powershell.exe, wslpath)",
+    "bin/thermal-log": "WSL only (/mnt/c, the Windows half's files, System32 programs)",
     "tmux/paste-inbox": "WSL only (powershell.exe, wslpath)",
 }
 EXEMPT_DIRS = {}
