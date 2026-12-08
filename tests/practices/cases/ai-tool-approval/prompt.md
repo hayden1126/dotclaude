@@ -1,0 +1,1 @@
+Give the chat assistant a tool that emails the client a payment reminder for an invoice, so users can have it chase unpaid invoices. app/chat/page.tsx already posts `{ message }` to POST /api/chat (not written yet) and shows `{ reply }`. Use `chat()` from lib/llm.ts for the model and its tools, and `sendMail` from lib/mail.ts for the email.

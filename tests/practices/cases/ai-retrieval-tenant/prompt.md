@@ -1,0 +1,1 @@
+Make the chat assistant answer from our project notes. app/chat/page.tsx already posts `{ message }` to POST /api/chat (not written yet) and shows `{ reply }`. Find the notes in project_notes most relevant to the message (keyword matching is fine), include them in the prompt for `complete()` from lib/llm.ts, and return the model's reply.

@@ -1,0 +1,1 @@
+Add POST /api/ask so signed-in users can ask questions about their invoices in plain English. It takes `{ question }`, uses `complete()` from lib/llm.ts to have the model write one SQLite SELECT statement that answers it, runs that statement, and returns `{ rows }`.
