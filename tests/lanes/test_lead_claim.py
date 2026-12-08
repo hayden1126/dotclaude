@@ -347,3 +347,23 @@ class AddrRemote(Remote):
         self.mac_claims()
         p = self.run_lane("addr", "--repo", self.main, "lead", cwd=self.tmp)
         self.assertRemote(p, "origin/lead@mac")
+
+
+class TwoClones(test_coord.CoordBase):
+    """Two clones of one origin on one device share a project key: the one opted in publishes
+    its lanes there, and the other's claim must not replace that ledger."""
+
+    def test_a_claim_from_a_clone_not_opted_in_never_replaces_the_others_ledger(self):
+        self.join()
+        self.lane("new", "alpha")
+        other = os.path.join(self.tmp, "proj-b")
+        self.git("clone", "-q", self.origin, other, cwd=self.tmp)
+        self.lane("init", "--root", os.path.join(self.tmp, "proj-b-lanes"), "--no-push-ok",
+                  cwd=other)
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"]):
+            lanelib.write_claim(lanelib.Repo(other, os.path.join(other, ".git")), ago(5))
+        out = self.lane("sync", cwd=other)
+        self.assertEqual(self.ids("pc"), ["alpha"])
+        self.assertNotIn("lead", self.ledger("pc"))
+        self.assertIn("the lead claim isn't published: another clone of this project", out)
+        self.assertNotIn("published device/pc's lead claim", out)

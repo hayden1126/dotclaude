@@ -2009,9 +2009,10 @@ Known limits: the snapshot is as old as the last sync, which the board says. A d
 syncs again keeps its last ledger on the board, with its age. The ledger lists only the live
 lanes of repos opted in with `--push-ok`; another repo's lanes stay off every other board, once a
 bare `lane sync` there has emptied any ledger it published while opted in. A lead claim publishes
-from any repo. Two opted-in clones
-of one origin on one device share a project key, so each publish replaces the other's ledger:
-keep one clone per project per device, with its lanes as worktrees. A session with no summary yet (no
+from any repo. Two clones
+of one origin on one device share a project key. Two opted-in ones replace each other's ledger at
+each publish. A clone not opted in never replaces a ledger another clone wrote, so while one is
+there its lead claim isn't published (its sync says so). Keep one clone per project per device, with its lanes as worktrees. A session with no summary yet (no
 cached label and an empty prompt) is titled with the bare key, which the send rule misses until
 its next prompt.
 

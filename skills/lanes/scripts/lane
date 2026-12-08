@@ -8055,12 +8055,14 @@ def coord_read(store: str) -> dict[str, dict[str, dict]]:
 
 
 def coord_push(store: str, coord: Coord, key: str, ledger: dict,
-               only_ours: bool = False) -> bool:
+               only_ours: bool = False, not_theirs: bool = False) -> bool | None:
     """Commit ledger as projects/<key>.json on top of this device's branch as last fetched and
     push it to device/<device>, never forced; False (nothing pushed) when the ledger there
     already lists the same lanes. A refused push (another writer moved the branch since the
     fetch) raises, with the store's ref unmoved. only_ours pushes nothing unless the branch holds
-    a file for key that this ledger's checkout wrote (an empty ledger replaces only that)."""
+    a file for key that this ledger's checkout wrote (an empty ledger replaces only that);
+    not_theirs pushes nothing when it holds one another checkout wrote (another clone of the
+    project on this device publishes there). Either refusal returns None."""
     env = sync_env(store)
     ref = COORD_REFS + coord.device
     tip = sgit(["rev-parse", "--verify", "--quiet", ref], store, env, "reading this device's "
@@ -8070,7 +8072,9 @@ def coord_push(store: str, coord: Coord, key: str, ledger: dict,
     name = f"{key}.json"
     old = coord_blob(store, env, files[name][2]) if name in files else None
     if only_ours and (old is None or old.get("checkout") != ledger.get("checkout")):
-        return False
+        return None
+    if not_theirs and old is not None and old.get("checkout") != ledger.get("checkout"):
+        return None
     if old is not None and {k: v for k, v in old.items() if k != "updated"} == ledger:
         return False
     text = ledger_text(ledger)
@@ -8143,8 +8147,14 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
             empty = {"device": coord.device, "person": coord.person, "project": url,
                      "checkout": checkout_id(repo, salt), "lanes": []}
             if claim:
-                if coord_push(held.path, coord, key, {**empty, "lead": claim}):
+                pushed = coord_push(held.path, coord, key, {**empty, "lead": claim},
+                                    not_theirs=True)
+                if pushed:
                     lines.append(f"coord: published device/{coord.device}'s lead claim of {key}")
+                elif pushed is None:
+                    lines.append(f"coord: the lead claim isn't published: another clone of this "
+                                 f"project on this device publishes device/{coord.device}'s "
+                                 f"ledger of {key} (keep one clone per project per device)")
                 else:
                     lines.append(f"coord: device/{coord.device} already lists this repo's lead "
                                  "claim")
