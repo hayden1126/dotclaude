@@ -374,6 +374,14 @@ class Repo:
         no lane's sandboxed Bash can make itself the lead. tmux/tmux-tab-bar reads this path."""
         return self.config_path.removesuffix(".toml") + ".lead.json"
 
+    @property
+    def claim_path(self) -> str:
+        """The lead claim (read_claim): when an explicit `lane lead` last ran on this device,
+        which `lane sync` publishes so the other devices' `addr lead` can tell where the lead
+        is. Beside the config, for the lead record's reason: no lane's sandboxed Bash may
+        claim the lead."""
+        return self.config_path.removesuffix(".toml") + ".claim.json"
+
     def closing_path(self, lane_id: str) -> str:
         """Where `lane done` records the pane shells it proved lane lane_id's for a rerun (the
         CLI's save_proof), beside the config: `done` signals by it, so only a bare command may
@@ -3004,6 +3012,35 @@ def lead_record(session: dict, tmux: tuple[str, int, int, str] | None) -> dict:
 def write_lead(repo: Repo, record: dict) -> None:
     """Atomic. The state dir is out of the sandbox's reach, so only a bare command gets here."""
     write_json(repo.lead_path, record)
+
+
+CLAIM_MAX = 256  # bytes of a lead claim; a longer one is no claim
+STAMP_MAX = 40  # characters of a time stamp read from a claim or a ledger
+
+
+def claim_stamp(stamp) -> str | None:
+    """stamp when it is a time stamp of a sane length (parse_iso reads it), else None."""
+    if isinstance(stamp, str) and len(stamp) <= STAMP_MAX and parse_iso(stamp) is not None:
+        return stamp
+    return None
+
+
+def write_claim(repo: Repo, at: str) -> None:
+    """Atomic, as write_lead: the state dir is out of the sandbox's reach."""
+    write_json(repo.claim_path, {"at": at})
+
+
+def read_claim(repo: Repo) -> str | None:
+    """When this device's last explicit `lane lead` ran (the claim's at), or None when the claim
+    is missing, a link, too long, not JSON, nested past json's reach or of another shape."""
+    data = read_head(repo.claim_path, CLAIM_MAX + 1)
+    if data is None or len(data) > CLAIM_MAX:
+        return None
+    try:
+        rec = json.loads(data)
+    except (ValueError, RecursionError):
+        return None
+    return claim_stamp(rec.get("at")) if isinstance(rec, dict) else None
 
 
 def read_lead(repo: Repo) -> dict | None:

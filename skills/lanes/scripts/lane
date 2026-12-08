@@ -6533,7 +6533,12 @@ def take_lead() -> None:
 
 def cmd_lead(args) -> None:
     """Hand the lead to the session that runs this, for `addr lead`, the board's footer and the
-    tab bar to name."""
+    tab bar to name. An explicit `lane lead` (no --expect-sid) also stamps the lead claim
+    (lanelib.write_claim) and, on a device with a coordination repo, syncs to publish it, so
+    another device's `addr lead` points here; that sync only warns when it fails. The
+    --expect-sid form is the lane-identity hook's heal of the same lead on a resume: it moves
+    the record and never re-stamps the claim, or a resume on one device would take the lead
+    back from another that claimed it since."""
     if not lanelib.pids_visible():
         raise LaneError(SANDBOXED_LEAD)
     repo = lanes_repo()
@@ -6546,6 +6551,27 @@ def cmd_lead(args) -> None:
     except OSError as e:
         raise LaneError(f"can't write {repo.lead_path} ({e.strerror})")
     say(shown(f"lead of {repo.main}: session {rec['sessionId']} in {window_label(session)}"))
+    if args.expect_sid is None:
+        try:
+            lanelib.write_claim(repo, rec["at"])
+        except OSError as e:
+            raise LaneError(f"the lead is recorded, but its claim for other devices isn't: "
+                            f"can't write {repo.claim_path} ({e.strerror})")
+        publish_claim(repo)
+
+
+def publish_claim(repo: Repo) -> None:
+    """`lane lead`'s last step on a device with a coordination repo: sync, publishing the claim
+    (coord_sync does in any repo). A failure only warns: the lead is taken here either way."""
+    try:
+        coord = coord_config()
+        if coord is None:
+            return
+        for line in coord_sync(repo, coord, publish=True):
+            say(line)
+    except (LaneError, OSError, lanelib.Untrusted, subprocess.SubprocessError) as e:
+        warn(f"coord: the lead claim isn't published ({e}). The lead is taken here: rerun a bare "
+             "`lane sync`")
 
 
 def close_record(repo: Repo,
@@ -7910,10 +7936,12 @@ def own_project(repo: Repo) -> tuple[str, str]:
     return url, project_key(url)
 
 
-def coord_ledger(repo: Repo, coord: Coord, url: str, salt: str) -> dict:
-    """This device's ledger for repo: its live lanes, sorted by id. updated is left out (the
-    push adds it), so two ledgers compare equal when only the time differs; left_out counts the
-    lanes the size cap dropped."""
+def coord_ledger(repo: Repo, coord: Coord, url: str, salt: str,
+                 lead: str | None = None) -> dict:
+    """This device's ledger for repo: its live lanes, sorted by id, and lead, this device's
+    lead claim (lanelib.read_claim) when it has one. updated is left out (the push adds it), so
+    two ledgers compare equal when only the time differs; left_out counts the lanes the size
+    cap dropped."""
     lanes = []
     for x in sorted(filter(lanelib.is_live, repo.lanes()), key=lambda x: str(x.get("id"))):
         # lane.json is sandbox-writable: only checked fields leave the device, so no lane can
@@ -7926,8 +7954,9 @@ def coord_ledger(repo: Repo, coord: Coord, url: str, salt: str) -> dict:
             lanes.append({"id": x["id"], "branch": x["branch"], "since": since,
                           "parked": parked_stamp(repo, x) is not None})
     ledger = {"device": coord.device, "person": coord.person, "project": url,
-              "checkout": checkout_id(repo, salt), "lanes": lanes}
-    # Every field is bounded, the count isn't (lane.json records are sandbox-writable too): past
+              "checkout": checkout_id(repo, salt), "lanes": lanes,
+              **({"lead": lead} if lead else {})}
+    # Every field is bounded (a claim to lanelib.STAMP_MAX), the count isn't (lane.json records are sandbox-writable too): past
     # what other devices read (COORD_READ), they would drop the whole ledger, so the last lanes
     # are left out and counted.
     # Bisected on the count, so a few encodes settle it however many records there are. Each
@@ -8070,9 +8099,13 @@ def coord_push(store: str, coord: Coord, key: str, ledger: dict,
 
 def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
     """Fetch every device's branch into the store, push this device's ledger for repo when
-    publish and the repo is opted in (--push-ok), and write the snapshot. The lines to say."""
+    publish, and write the snapshot. The lines to say. An opted-in repo (--push-ok) publishes
+    its lanes and this device's lead claim (lanelib.read_claim); one not opted in publishes the
+    claim alone with no lanes, when there is one, so another device's `addr lead` finds the
+    lead in any repo, and else empties a ledger this checkout left there."""
     url, key = own_project(repo)
     opted = repo.config().get("push-ok") is True
+    claim = lanelib.read_claim(repo)
     lines = []
     with store_guard(COORD_STORE, "lane sync", store_wait()) as held:
         # Made afresh each run, as `new`'s and sync-main's stores are: git reads the store's own
@@ -8087,20 +8120,29 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
         salt = coord_salt(held)
         if publish and opted:
             held.intact(config, "Nothing was pushed: rerun")
-            ledger = coord_ledger(repo, coord, url, salt)
+            ledger = coord_ledger(repo, coord, url, salt, lead=claim)
             n = len(ledger["lanes"])
+            with_claim = " and the lead claim" if claim else ""
             if coord_push(held.path, coord, key, ledger):
                 lines.append(f"coord: published device/{coord.device} ({n} lane"
-                             f"{'' if n == 1 else 's'} of {key})")
+                             f"{'' if n == 1 else 's'} of {key}{with_claim})")
             else:
-                lines.append(f"coord: device/{coord.device} already lists this repo's lanes")
+                lines.append(f"coord: device/{coord.device} already lists this repo's lanes"
+                             f"{with_claim}")
         elif publish:
-            # Left --push-ok since its last publish: empty the ledger it left, or other boards
-            # would show those lanes, and refuse their ids, for good.
+            # Not opted in: no lanes leave the device. Left --push-ok since its last publish,
+            # the ledger it left is emptied, or other boards would show those lanes, and refuse
+            # their ids, for good. A lead claim still goes, with no lanes beside it.
             held.intact(config, "Nothing was pushed: rerun")
             empty = {"device": coord.device, "person": coord.person, "project": url,
                      "checkout": checkout_id(repo, salt), "lanes": []}
-            if coord_push(held.path, coord, key, empty, only_ours=True):
+            if claim:
+                if coord_push(held.path, coord, key, {**empty, "lead": claim}):
+                    lines.append(f"coord: published device/{coord.device}'s lead claim of {key}")
+                else:
+                    lines.append(f"coord: device/{coord.device} already lists this repo's lead "
+                                 "claim")
+            elif coord_push(held.path, coord, key, empty, only_ours=True):
                 lines.append(f"coord: emptied device/{coord.device}'s ledger of {key}: this repo "
                              "is no longer opted in")
             lines.append("coord: this repo isn't opted in (`lane init --push-ok`), so its lanes "
