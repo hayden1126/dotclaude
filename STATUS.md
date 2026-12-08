@@ -1098,8 +1098,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     repo waits; verify every trial log yourself; carry by `git show` of STATUS.md only.
   - **2026-12-08: demo-av closed, PR 3 dropped** (Hayden's pick "Drop PR 3, close lane" in demo-av's
     dialog, session 04db08cd; lead checked the transcript). `lane done demo-av` ran; the branch is in
-    origin/main via #180. Left: four dead `Edit(~/dotclaude-lanes/demo-av/skills/*/scripts/**)` denies
-    in the PC machine file (Hayden's call), and writer worktree agent-acfc99a55fa2d1121 (clean, HEAD
+    origin/main via #180. Its four dead `Edit(~/dotclaude-lanes/demo-av/skills/*/scripts/**)` denies
+    are out of the PC machine file (Hayden's pick), setup rerun, gone from the live settings. Left:
+    writer worktree agent-acfc99a55fa2d1121 (clean, HEAD
     in main), which joins the agent-worktree cleanup backlog row: never removed by path. Order now:
     two-machine 3b, practices' next PR; mac-tests PR 2 after the PC lanes.
   - **2026-12-08: #217 (two-machine PR 3a: `lane sync` over the private coordination repo) merged
