@@ -1999,7 +1999,9 @@ another device's, and `lane addr <id>`, for a lane no record here holds that ano
 lists, print the key (`<project>/lead@<device>`, the claim's device, or `<project>/<id>`) on stdout instead of a `uds:` address.
 Stderr names the device, the claim's or ledger's age and the send rule: run ListAgents again and
 send to the live Remote Control row whose name starts `"<key> · "`, by its full name and
-`[ref]`; a bare key doesn't reach it. It reads only the snapshot, so it works sandboxed. With no
+`[ref]`; a bare key doesn't reach it. It reads this device's lane records, the repo's config
+(through git with no global or system config) and the snapshot, with no network and no write, so
+it works sandboxed. With no
 project name, no coordination repo or no snapshot, it answers as before.
 
 **Inbound messages.** settings.json sets `"crossSessionInbound": "accept"`, so a message from

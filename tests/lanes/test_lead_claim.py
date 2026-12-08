@@ -348,6 +348,16 @@ class AddrRemote(Remote):
         p = self.run_lane("addr", "--repo", self.main, "lead", cwd=self.tmp)
         self.assertRemote(p, "origin/lead@mac")
 
+    def test_repo_flag_runs_git_in_the_handed_repo_without_global_config(self):
+        # A repo `addr --repo` is only handed runs git under lanelib.HANDED_ENV: no global or
+        # system config. A global config git can't parse fails any git that reads it.
+        self.mac_claims()
+        bad = os.path.join(self.tmp, "bad-global")
+        self.write(bad, "[unclosed\n")
+        self.env["GIT_CONFIG_GLOBAL"] = bad
+        p = self.run_lane("addr", "--repo", self.main, "lead", cwd=self.tmp)
+        self.assertRemote(p, "origin/lead@mac")
+
 
 class TwoClones(test_coord.CoordBase):
     """Two clones of one origin on one device share a project key: the one opted in publishes

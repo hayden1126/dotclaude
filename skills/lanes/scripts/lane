@@ -7969,8 +7969,11 @@ def public_url(url: str) -> str:
 
 
 def own_project(repo: Repo) -> tuple[str, str]:
-    """(origin's URL as published, its project key) for this repo."""
-    url = public_url(remote_url(repo, base_parts(repo, repo.config())[0]))
+    """(origin's URL as published, its project key) for this repo. Its `git remote` runs under
+    lanelib.HANDED_ENV (no inherited GIT_*, no global or system config): `addr --repo` reaches
+    here for a repo it was only handed, and the sync and the board need nothing else."""
+    remote = base_parts(repo, repo.config(), env=lanelib.HANDED_ENV)[0]
+    url = public_url(remote_url(repo, remote))
     return url, project_key(url)
 
 
@@ -8339,7 +8342,8 @@ def remote_addr(repo: Repo, lane_id: str) -> tuple[str, str] | None:
     newest claim (newest_claim) is another device's, or a lane no record here holds that
     another device lists (remote_lanes; the most lately published when several do). None too
     with no project name (lanelib.project_name), no coordination repo or no snapshot; one that
-    can't be read only warns. It reads only the snapshot, so it answers sandboxed too."""
+    can't be read only warns. It reads the lane records, the repo's config (git under
+    HANDED_ENV) and the snapshot, with no network and no write, so it answers sandboxed too."""
     if lane_id != "lead":
         if not lanelib.valid_id(lane_id):
             return None
