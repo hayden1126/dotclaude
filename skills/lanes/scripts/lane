@@ -8026,6 +8026,24 @@ def checkout_id(repo: Repo, salt: str) -> str:
     return hashlib.sha256(data).hexdigest()[:16]
 
 
+def own_checkout(repo: Repo) -> str | None:
+    """This checkout's id (checkout_id) from the salt as it stands, read without the store's
+    lock and never made (`addr` and `ls` read sandboxed): None when there is no valid salt."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    try:
+        fd = lanelib.open_dir(home, VERIFIED_REL)
+    except OSError:
+        return None
+    try:
+        raw = lanelib.read_nofollow(fd, COORD_SALT)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    salt = raw.decode(errors="replace").strip() if raw is not None else ""
+    return checkout_id(repo, salt) if re.fullmatch(r"[0-9a-f]{32}", salt) else None
+
+
 def coord_salt(held: StoreDir) -> str:
     """This device's salt for checkout ids: 32 random hex in the stores' dir, made once (0600)
     and kept, since a new salt changes every checkout id and orphans the ledgers they wrote."""
@@ -8298,11 +8316,16 @@ def remote_leads(repo: Repo, coord: Coord, snap: dict, key: str | None = None) -
     the lead meanwhile."""
     if key is None:
         _, key = own_project(repo)
+    mine = own_checkout(repo)
     out = []
     for device, projects in sorted(snap["devices"].items()):
         ledger = projects.get(key) if isinstance(projects, dict) else None
         if device == coord.device or not DEVICE_RE.fullmatch(device) \
                 or not isinstance(ledger, dict):
+            continue
+        # This same checkout wrote it under another device name: the old branch a rename
+        # (`lane init --device`) leaves, whose claim is this device's own.
+        if mine is not None and ledger.get("checkout") == mine:
             continue
         at = lanelib.claim_stamp(ledger.get("lead"))
         if at is None or lanelib.parse_iso(at) > time.time() + CLAIM_SKEW:
@@ -8325,17 +8348,18 @@ def ledger_pushed(snap: dict, device: str, key: str) -> float:
 def newest_claim(repo: Repo, coord: Coord, snap: dict) -> dict | None:
     """The newest lead claim of repo's project: this device's own (read_claim) or another's
     (remote_leads), as {device, person, at, own}; None when no device claims it. A tie goes to
-    this device's own claim: a real tie with another device can't happen (claim_after stamps
-    past the newest claim seen), so one is this device's own claim under its old name, after
-    `lane init --device` renamed it and before a sync published the new name. A tie between two
-    other devices goes to the ledger pushed last (ledger_pushed): a renamed device's old branch
-    keeps the claim its new name republished, and must lose to it on every device."""
+    the ledger pushed last (ledger_pushed), then to this device's. Claims are stamped to the
+    second and claim_after sees only the last snapshot, so two devices claiming in the same
+    second before either syncs tie: the ledger rule gives every device the same answer. A
+    renamed device's old branch keeps the claim its new name republished, and must lose to it
+    on every device; on the renamed device itself, remote_leads leaves that branch out (its
+    checkout id is this clone's), so the lead stays here before the first sync too."""
     _, key = own_project(repo)
     claims = [dict(x, own=False) for x in remote_leads(repo, coord, snap, key)]
     if mine := lanelib.read_claim(repo):
         claims.append({"device": coord.device, "person": coord.person, "at": mine, "own": True})
-    return max(claims, key=lambda x: (lanelib.parse_iso(x["at"]), x["own"],
-                                      ledger_pushed(snap, x["device"], key)),
+    return max(claims, key=lambda x: (lanelib.parse_iso(x["at"]),
+                                      ledger_pushed(snap, x["device"], key), x["own"]),
                default=None)
 
 

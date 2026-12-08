@@ -1988,11 +1988,13 @@ lane-identity hook's heal on a resume (`lane lead --expect-sid`) moves the lead 
 stamps the claim, so a resume on one device can't take the lead back from another device that
 claimed it since. The claim publishes from every repo: an opted-in repo's ledger carries it beside
 the lanes, and any other repo's ledger carries it alone. The newest claim across devices names
-the lead; a tie goes to this device's own claim, and a tie between two other devices to the
-ledger pushed last (its `updated`). A claim stamped more than 5 minutes ahead of this device's
+the lead; a tie (claims are stamped to the second, so two devices claiming in the same second
+before either syncs tie) goes to the ledger pushed last (its `updated`), then to this device, so
+every device gives the same answer. A claim stamped more than 5 minutes ahead of this device's
 clock is left out. Renaming a device (`lane init --device <new>`) leaves its old branch in the
-coordination repo with the same claim: the renamed device keeps the lead by the first rule, other
-devices hand it to the new name's republished ledger by the second, but delete the old `device/<old>`
+coordination repo with the same claim: the renamed device leaves that branch's claim out (its
+checkout id is its own), and other devices hand the lead to the new name's republished ledger by
+the tie rule, but delete the old `device/<old>`
 branch there after a rename, or every board keeps showing its lanes. When another device's claim is the newest, the board adds `remote:
 lead claimed on <device> (<person>) <age> ago`, and, when this device also records a lead, a
 `coord: the lead is on <device> now` line. A `lane lead` here takes the lead back: it stamps its
