@@ -1989,12 +1989,16 @@ stamps the claim, so a resume on one device can't take the lead back from anothe
 claimed it since. The claim publishes from every repo: an opted-in repo's ledger carries it beside
 the lanes, and any other repo's ledger carries it alone. The newest claim across devices names
 the lead; a tie (claims are stamped to the second, so two devices claiming in the same second
-before either syncs tie) goes to the ledger pushed last (its `updated`), then to this device, so
-every device gives the same answer. A claim stamped more than 5 minutes ahead of this device's
+before either syncs tie) goes to the ledger pushed last (its `updated`), then to the greater
+device name, so every device gives the same answer. A claim stamped more than 5 minutes ahead of this device's
 clock is left out. Renaming a device (`lane init --device <new>`) leaves its old branch in the
 coordination repo with the same claim: the renamed device leaves that branch's claim out (its
-checkout id is its own), and other devices hand the lead to the new name's republished ledger by
-the tie rule, but delete the old `device/<old>`
+checkout id is its own) and still stamps its next claim past it, and other devices hand the lead
+to the new name's republished ledger by the tie rule. A checkout id is the device's
+`coord.salt` hashed with the repo's path, so never copy `coord.salt` to another device (a
+restored home, a cloned disk image, a WSL export imported elsewhere): two devices with the same
+salt and repo path drop each other's claims, and each takes itself for the lead. Delete the copy's
+`coord.salt` and a new one is made at the next sync. Also delete the old `device/<old>`
 branch there after a rename, or every board keeps showing its lanes. When another device's claim is the newest, the board adds `remote:
 lead claimed on <device> (<person>) <age> ago`, and, when this device also records a lead, a
 `coord: the lead is on <device> now` line. A `lane lead` here takes the lead back: it stamps its

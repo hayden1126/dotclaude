@@ -499,16 +499,43 @@ class Skew(ClaimBase):
 
 
 class Tie(Remote):
-    def test_a_tie_goes_to_this_devices_claim(self):
+    def test_a_full_tie_goes_to_one_device_name_everywhere(self):
+        # Same claim second and same publish second (both ran `lane lead` together): the device
+        # name decides, which every device reads the same, never "this device".
         mod = load_lane_script()
-        at = ago(60)
+        at, pushed = ago(60), ago(10)
         self.claim(at)
         _, key = mod.own_project(self.repo())
-        snap = {"devices": {"mac": {key: {"lead": at, "person": "Hayden", "lanes": []}}}}
-        coord = mod.Coord(self.coord_url, "pc", "Hayden")
-        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"]):
-            top = mod.newest_claim(self.repo(), coord, snap)
-        self.assertEqual((top["device"], top["own"]), ("pc", True))
+        for a, b in (("pc", "mac"), ("mac", "pc")):
+            with self.subTest(here=a), mock.patch.dict(
+                    os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"], HOME=self.home):
+                snap = {"devices": {d: {key: {"lead": at, "lanes": [], "updated": pushed}}
+                                    for d in (a, b)}}
+                here = mod.newest_claim(self.repo(), mod.Coord(self.coord_url, a, "Hayden"),
+                                        snap)
+                there = mod.newest_claim(self.repo(), mod.Coord(self.coord_url, b, "Hayden"),
+                                         snap)
+                self.assertEqual(here["device"], there["device"])
+
+    def test_claim_after_stamps_past_this_clones_old_name(self):
+        # A rename leaves device/old with this clone's own claim: remote_leads drops it from the
+        # lead pick, but a new `lane lead` must still stamp past it, or a clock stepped back
+        # would leave other devices naming lead@old.
+        mod = load_lane_script()
+        salt = "cd" * 16
+        self.write(os.path.join(os.path.dirname(self.store()), "coord.salt"), salt + "\n")
+        _, key = mod.own_project(self.repo())
+        ahead = ago(-30)
+        snap = {"devices": {"old": {key: {"lead": ahead, "lanes": [], "updated": ago(60),
+                                          "checkout": mod.checkout_id(self.repo(), salt)}}}}
+        now = ago(0)
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"],
+                             HOME=self.home), \
+                mock.patch.object(mod, "coord_config",
+                                  return_value=mod.Coord(self.coord_url, "new", "Hayden")), \
+                mock.patch.object(mod, "coord_snapshot", return_value=snap):
+            stamp = mod.claim_after(self.repo(), now)
+        self.assertGreater(mod.lanelib.parse_iso(stamp), mod.lanelib.parse_iso(ahead))
 
     def test_a_tie_goes_to_the_ledger_pushed_last(self):
         # A renamed device leaves its old branch behind with the same claim: the ledger its new

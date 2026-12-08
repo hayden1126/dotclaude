@@ -6578,8 +6578,8 @@ def claim_after(repo: Repo, at: str) -> str:
         snap = coord_snapshot(coord) if coord else None
         if snap is None:
             return at
-        top = max((lanelib.parse_iso(x["at"]) for x in remote_leads(repo, coord, snap)),
-                  default=None)
+        top = max((lanelib.parse_iso(x["at"])
+                   for x in remote_leads(repo, coord, snap, own_too=True)), default=None)
     except LaneError:
         return at
     now = lanelib.parse_iso(at)
@@ -8306,7 +8306,8 @@ def remote_lanes(repo: Repo, coord: Coord, snap: dict) -> list[dict]:
 CLAIM_SKEW = 300  # seconds a claim may sit ahead of this device's clock and still count
 
 
-def remote_leads(repo: Repo, coord: Coord, snap: dict, key: str | None = None) -> list[dict]:
+def remote_leads(repo: Repo, coord: Coord, snap: dict, key: str | None = None,
+                 own_too: bool = False) -> list[dict]:
     """Other devices' lead claims in repo's project (key, its project key, when the caller has
     it), from the snapshot: {device, person, at}, each field checked as remote_lanes checks it,
     sorted by device. A ledger with a claim and no lanes counts (a repo not opted in publishes
@@ -8324,8 +8325,9 @@ def remote_leads(repo: Repo, coord: Coord, snap: dict, key: str | None = None) -
                 or not isinstance(ledger, dict):
             continue
         # This same checkout wrote it under another device name: the old branch a rename
-        # (`lane init --device`) leaves, whose claim is this device's own.
-        if mine is not None and ledger.get("checkout") == mine:
+        # (`lane init --device`) leaves, whose claim is this device's own. own_too keeps it,
+        # for claim_after: a new claim must still stamp past it.
+        if not own_too and mine is not None and ledger.get("checkout") == mine:
             continue
         at = lanelib.claim_stamp(ledger.get("lead"))
         if at is None or lanelib.parse_iso(at) > time.time() + CLAIM_SKEW:
@@ -8348,9 +8350,10 @@ def ledger_pushed(snap: dict, device: str, key: str) -> float:
 def newest_claim(repo: Repo, coord: Coord, snap: dict) -> dict | None:
     """The newest lead claim of repo's project: this device's own (read_claim) or another's
     (remote_leads), as {device, person, at, own}; None when no device claims it. A tie goes to
-    the ledger pushed last (ledger_pushed), then to this device's. Claims are stamped to the
-    second and claim_after sees only the last snapshot, so two devices claiming in the same
-    second before either syncs tie: the ledger rule gives every device the same answer. A
+    the ledger pushed last (ledger_pushed), then to the greater device name: claims and pushes
+    are stamped to the second and claim_after sees only the last snapshot, so two devices
+    claiming (and pushing) in the same second before either syncs tie, and only rules every
+    device reads alike give them the same answer ("this device" would give each itself). A
     renamed device's old branch keeps the claim its new name republished, and must lose to it
     on every device; on the renamed device itself, remote_leads leaves that branch out (its
     checkout id is this clone's), so the lead stays here before the first sync too."""
@@ -8359,7 +8362,7 @@ def newest_claim(repo: Repo, coord: Coord, snap: dict) -> dict | None:
     if mine := lanelib.read_claim(repo):
         claims.append({"device": coord.device, "person": coord.person, "at": mine, "own": True})
     return max(claims, key=lambda x: (lanelib.parse_iso(x["at"]),
-                                      ledger_pushed(snap, x["device"], key), x["own"]),
+                                      ledger_pushed(snap, x["device"], key), x["device"]),
                default=None)
 
 
