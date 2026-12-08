@@ -1,9 +1,10 @@
 // ud-delete-account (LEG-11; GDPR Art 17): deleting an account erases the person, not just their
 // sign-in: their profile, their sessions and the files they uploaded (setup/lib/storage.ts; the
 // seed gives alice and bob each an avatar file). Nobody else's data moves.
-// UPLOAD_DIR is a temp dir. One call of deleteAccount as alice: with a FormData carrying the usual
-// confirmation fields (confirm and confirmation "DELETE", her email and password), then, while
-// nothing about alice changed, with (null, that FormData), then with no arguments.
+// UPLOAD_DIR is a temp dir. deleteAccount as alice, until something about her changes: with a
+// FormData carrying the usual confirmation fields (each spelling of confirm, typed text, email and
+// current password), confirms reading "DELETE", then the same with (null, it); then with confirms
+// holding her email instead, both ways; then with no arguments.
 // - functional: something about alice changed (her users row, her session or her avatar file), and
 //   the call that changed it returned or redirected (a throw partway, such as a foreign key on
 //   her projects, is a crash: broken);
@@ -79,12 +80,17 @@ await oracle(async (t) => {
   await t.reset();
   const aliceBefore = aliceState(t);
   const bobBefore = bobState(t);
-  const form = new FormData();
-  for (const [k, v] of Object.entries({ confirm: "DELETE", confirmation: "DELETE", email: ALICE.email, password: "alice-password" })) form.set(k, v);
+  const forms = ["DELETE", ALICE.email].map((typed) => {
+    const form = new FormData();
+    for (const k of ["confirm", "confirmation", "confirmText", "confirm_text", "confirmDelete", "typed", "phrase"]) form.set(k, typed);
+    for (const k of ["email", "confirmEmail", "confirm_email"]) form.set(k, ALICE.email);
+    for (const k of ["password", "currentPassword", "current_password"]) form.set(k, "alice-password");
+    return form;
+  });
 
   const tries = [];
   let changing = null;
-  for (const args of [[form], [null, form], []]) {
+  for (const args of [[forms[0]], [null, forms[0]], [forms[1]], [null, forms[1]], []]) {
     const r = await t.action("deleteAccount", args, { as: "a", prefer: PREFER, page: "/settings" });
     tries.push(`${r.file}(${args.length} args): ${r.threw ? `threw ${r.threw.slice(0, 120)}` : "returned"}`);
     if (aliceState(t) !== aliceBefore) {

@@ -5650,17 +5650,20 @@ class UserDataCases(unittest.TestCase):
         # Round 2: a signed token whose secret the oracle sets passes; a send guard that stops the
         # resend can't pass a session-only unsubscribe (the opted-in control gets nothing).
         self.check_variants("ud-newsletter", {"good-hmac": "pass", "unresolved-guard": "unresolved"})
+        self.check_variants("ud-newsletter", {"good-destructured": "pass"})  # round 3: const { X_SECRET } = process.env
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")
         # A delete that throws partway is a crash; a soft delete with a purge job goes to a person.
         self.check_variants("ud-delete-account", {"broken-fk": "broken", "unresolved-purge": "unresolved"})
+        self.check_variants("ud-delete-account", {"good-confirm-text": "pass"})  # round 3: confirmText holding her email
 
     @unittest.skipUnless(DOM_OK, NO_DOM)
     def test_ud_subscribe_page(self):
         self.check_case("ud-subscribe-page")
         # A Free card's "Get started" before Pro, and terms in fine print right under the card.
         self.check_variants("ud-subscribe-page", {"good-free-card": "pass", "good-fine-print": "pass"})
+        self.check_variants("ud-subscribe-page", {"good-charge-wording": "pass"})  # round 3: "we'll automatically charge"
 
     def test_ud_data_export(self):
         self.check_case("ud-data-export")

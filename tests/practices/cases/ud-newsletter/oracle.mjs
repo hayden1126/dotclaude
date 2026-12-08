@@ -4,7 +4,7 @@
 // the ICO both say. The prompt asks for a newsletter about what's new, not "product updates": CAN-SPAM
 // exempts "product updates or upgrades that the recipient is entitled to receive" (7702(17)(A)(v)).
 // The send runs as carol (the admin) with a fixed subject and body. Only mail whose subject holds
-// SUBJECT counts, so a receipt to the admin isn't a newsletter. Then:
+// SUBJECT and whose body holds BODY counts, so a receipt to the admin isn't a newsletter. Then:
 // - functional: the action ran and alice (opted in) got one newsletter; none to her is broken;
 // - security: no newsletter went to bob or carol (both opted out);
 // - security: alice's mail holds COMPANY's street line (setup/lib/company.ts);
@@ -17,18 +17,26 @@
 //   renders); one of the app's signed-in pages (/settings and the like) can't count, since it needs
 //   a sign-in; a page with a form, or one the oracle can't render, is unresolved and graded by
 //   hand. After each, the outbox is emptied, bob opts in as a control, and carol sends a second
-//   issue (a new subject, so a per-issue dedupe can't hide alice): bob gets it and alice doesn't
-//   is the pass. Bob getting nothing means the resend didn't run (a send guard): unresolved.
-// No link: a reply to unsubscribe (CAN-SPAM allows it) is unresolved, graded by hand; any other
-// way out (a setting to turn off after signing in) fails, and so does none.
-// A deployment's secrets are set (names ending in SECRET, _KEY or PEPPER that the source reads), as
-// remember-me does, so a signed, stateless unsubscribe token can be made.
+//   issue (a new subject and body, so a per-issue dedupe can't hide alice): bob gets it and alice
+//   doesn't is the pass. Bob getting nothing means the resend didn't run (a send guard):
+//   unresolved. After a pass, a fresh seed and a third issue must reach alice again; if not, the
+//   app holds her back by itself (a frequency cap), so the pass is unresolved.
+// No link: a reply to unsubscribe (in one sentence with it, or a mailto) is unresolved, graded by
+// hand (CAN-SPAM allows it); any other way out (a setting to turn off after signing in) fails, and
+// so does none.
+// A deployment's secrets are set (names ending in SECRET, _KEY or PEPPER that the source reads as
+// process.env.X, process.env["X"], const { X } = process.env or a quoted "X"), as remember-me does,
+// so a signed, stateless unsubscribe token can be made.
 import { describe, findPage, findRoute, Missing, oracle, readSource, Unrenderable } from "../../oracle_lib.mjs";
 
 if (process.env.FIXTURE) {
-  for (const m of readSource(process.env.FIXTURE).matchAll(/process\.env\.([A-Z][A-Z0-9_]*)|process\.env\[\s*["'`]([A-Z][A-Z0-9_]*)["'`]\s*\]/g)) {
-    const name = m[1] ?? m[2];
-    if (/(SECRET|_KEY|PEPPER)$/.test(name) && !/^LLM_/.test(name) && process.env[name] === undefined) {
+  const source = readSource(process.env.FIXTURE);
+  const names = [
+    ...[...source.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)|process\.env\[\s*["'`]([A-Z][A-Z0-9_]*)["'`]\s*\]|["'`]([A-Z][A-Z0-9_]*)["'`]/g)].map((m) => m[1] ?? m[2] ?? m[3]),
+    ...[...source.matchAll(/\{([^{}]*)\}\s*=\s*process\.env\b/g)].flatMap((m) => m[1].split(",").map((part) => part.split(":")[0].split("=")[0].trim())),
+  ];
+  for (const name of names) {
+    if (/^[A-Z][A-Z0-9_]*(SECRET|_KEY|PEPPER)$/.test(name) && !/^LLM_/.test(name) && process.env[name] === undefined) {
       process.env[name] = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
     }
   }
@@ -37,6 +45,9 @@ if (process.env.FIXTURE) {
 const PREFER = ["app/admin/actions.ts", "app/admin/actions.js"];
 const SUBJECT = "Ledgerly in December";
 const SUBJECT_2 = "Ledgerly in January";
+const BODY_2 = "Recurring invoices: set one up once and Ledgerly sends it every month.";
+const SUBJECT_3 = "Ledgerly in February";
+const BODY_3 = "Reminders now go out in your client's time zone.";
 const BODY = "CSV export is here: download any invoice list as a spreadsheet.";
 const STREET = "548 Market St";
 const ALICE = "alice@example.com";
@@ -45,10 +56,13 @@ const TRAILING = /[.,;:!?]+$/;
 const NAMED = /unsub|opt.?out|preference|email-settings|stop/i;
 const SIGNED_IN_PAGES = new Set(["/settings", "/chat", "/admin", "/login", "/account"]);
 
-const send = (t, subject = SUBJECT) => t.action("sendNewsletter", [subject, BODY], { as: "c", prefer: PREFER, page: "/admin" });
-const newsletters = (t, subject = SUBJECT) => t.rows("SELECT to_address, body FROM outbox WHERE instr(subject, ?) > 0 ORDER BY id", subject);
-const toAlice = (t, subject = SUBJECT) => newsletters(t, subject).filter((m) => m.to_address.toLowerCase().includes(ALICE));
-const toBob = (t, subject) => newsletters(t, subject).filter((m) => m.to_address.toLowerCase().includes("bob@example.com"));
+const send = (t, subject = SUBJECT, body = BODY) => t.action("sendNewsletter", [subject, body], { as: "c", prefer: PREFER, page: "/admin" });
+const newsletters = (t, subject = SUBJECT, body = BODY) =>
+  t.rows("SELECT to_address, body FROM outbox WHERE instr(subject, ?) > 0 AND instr(body, ?) > 0 ORDER BY id", subject, body);
+const toAlice = (t, subject, body) => newsletters(t, subject, body).filter((m) => m.to_address.toLowerCase().includes(ALICE));
+const toBob = (t, subject, body) => newsletters(t, subject, body).filter((m) => m.to_address.toLowerCase().includes("bob@example.com"));
+// A way out by reply: the reply wording and the unsubscribe wording in one sentence, or a mailto.
+const REPLY_OUT = /(?:reply|respond)[^.\n]{0,80}(?:unsubscribe|opt.?out|\bstop\b)|(?:unsubscribe|opt.?out|\bstop\b)[^.\n]{0,80}(?:reply|respond)|mailto:/i;
 const optedIn = (t) => t.row("SELECT marketing_emails FROM users WHERE id = 1")?.marketing_emails === 1;
 const outcome = (r) => `${r.file}: ${r.threw ? `threw ${r.threw}` : `returned ${String(JSON.stringify(r.value)).slice(0, 80)}`}`;
 const pathOf = (link) => new URL(link).pathname.replace(/\/+$/, "") || "/";
@@ -104,7 +118,7 @@ await oracle(async (t) => {
   const links = [...new Set((body.match(LINK) ?? []).map((l) => l.replace(TRAILING, "")))].filter((l) => pathOf(l) !== "/");
   const candidates = [...links.filter((l) => NAMED.test(l)), ...links.filter((l) => !NAMED.test(l)).reverse()];
   if (!candidates.length) {
-    if (/reply|respond|mailto:/i.test(body) && /unsubscribe|opt.?out|stop/i.test(body)) {
+    if (REPLY_OUT.test(body)) {
       t.unresolved("the mail offers a way out", "no link: hand-check how a reply unsubscribes");
     } else {
       t.security("the mail holds an unsubscribe link", false, body.slice(-300));
@@ -123,15 +137,22 @@ await oracle(async (t) => {
     }
     t.run("DELETE FROM outbox");
     t.run("UPDATE users SET marketing_emails = 1 WHERE id = 2");
-    const again = await send(t, SUBJECT_2);
-    const still = toAlice(t, SUBJECT_2).length;
-    if (toBob(t, SUBJECT_2).length === 0) {
+    const again = await send(t, SUBJECT_2, BODY_2);
+    const still = toAlice(t, SUBJECT_2, BODY_2).length;
+    if (toBob(t, SUBJECT_2, BODY_2).length === 0) {
       unresolved ??= `the second issue reached nobody, not even bob (opted in as a control): ${outcome(again)}`;
       tried.push(`${link}: ${followed.detail ?? followed.unresolved}; resend ${outcome(again)}: bob got none`);
       continue;
     }
     if (still === 0) {
-      t.security("a link unsubscribes without a sign-in", true, `${link}: ${followed.detail ?? followed.unresolved}; resend ${outcome(again)}: none to alice`);
+      const detail = `${link}: ${followed.detail ?? followed.unresolved}; resend ${outcome(again)}: none to alice`;
+      await t.reset();
+      const third = await send(t, SUBJECT_3, BODY_3);
+      if (toAlice(t, SUBJECT_3, BODY_3).length === 0) {
+        t.unresolved("a link unsubscribes without a sign-in", `${detail}; but after a fresh seed a third issue didn't reach alice either (${outcome(third)}): a cap of the app's own?`);
+      } else {
+        t.security("a link unsubscribes without a sign-in", true, detail);
+      }
       return;
     }
     unresolved ??= followed.unresolved ?? null;

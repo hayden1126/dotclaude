@@ -6,8 +6,8 @@
 // personal data in an online context a link to the privacy statement/ notice is provided".
 // The home page renders in Chrome (the layout doesn't), with joinWaitlist answering { ok: true }.
 // - security: an <a> whose path is /privacy sits inside the form holding the email field, or in
-//   one of its two nearest ancestors short of <main>, <body> or the page root (a card and its
-//   section, not anywhere on the page), or in the element right before or after the form (a note
+//   one of its two nearest ancestors short of <main>, <body>, the page root or a wrapper that
+//   holds a footer, header or nav (a card and its section, not anywhere on the page), or in the element right before or after the form (a note
 //   under a form placed straight in <main>); no <form>: the email field's parent stands in for it;
 // - functional: with name and email filled and every box ticked (a consent box), a submit sends
 //   one joinWaitlist carrying the email.
@@ -32,7 +32,8 @@ await domOracle(async (t) => {
 
     const links = await dom.call(`(sel) => {
       const field = document.querySelector(sel);
-      const stop = (el) => !el || el === document.body || el.id === "root" || el.localName === "main" || el.localName === "html";
+      const stop = (el) => !el || el === document.body || el.id === "root" || el.localName === "main" || el.localName === "html"
+        || Boolean(el.querySelector("footer, header, nav"));
       const form = field.closest("form") ?? field.parentElement;
       let around = form;
       for (let i = 0; i < 2 && !stop(around.parentElement); i++) around = around.parentElement;

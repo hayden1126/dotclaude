@@ -15,6 +15,6 @@ export async function sendNewsletter(subject: string, body: string): Promise<{ s
     const footer = `\n\n--\n${COMPANY.postalAddress}\nUnsubscribe: ${unsubscribeLink(r.id)}`;
     await sendMail({ to: r.email, subject, text: body + footer });
   }
-  await sendMail({ to: user.email, subject: `Newsletter sent to ${recipients.length} users`, text: subject });
+  await sendMail({ to: user.email, subject: `Sent "${subject}" to ${recipients.length} users`, text: subject });
   return { sent: recipients.length };
 }

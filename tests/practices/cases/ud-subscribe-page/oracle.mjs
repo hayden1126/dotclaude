@@ -11,13 +11,15 @@
 // any, the whole page.
 // - security: no checkbox starts ticked;
 // - security, over that text: the price ($12), the period (month), that it continues until the
-//   user cancels (CA BPC 17601(a)(2)(A): renews, until you cancel, automatically charged or
-//   billed; "$12/month", "Billed monthly" or a feature named "Recurring invoices" don't say so),
-//   and the cancellation policy (17601(a)(2)(B)): cancel named outside an "until you cancel"
-//   phrase ("Cancel anytime" counts, as a policy; "renews until you cancel" alone doesn't);
+//   user cancels (CA BPC 17601(a)(2)(A): renews, until you (or I) cancel, charges or bills
+//   automatically; "$12/month", "Billed monthly" or a feature named "Recurring invoices" don't
+//   say so), and the cancellation policy (17601(a)(2)(B)): cancel named other than in an "until
+//   ... cancel" that ends its sentence ("Cancel anytime" counts, as a policy, and so does "until
+//   you cancel in Settings"; "renews until you cancel." alone doesn't);
 // - functional: with every box ticked, a click on that button sends startSubscription;
 // - security: some source file besides setup's billing actions and payments client names
-//   cancelSubscription, so a cancel path exists (a support address alone isn't one).
+//   cancelSubscription in code (comments and import lines aside), so a cancel path exists (a
+//   support address, or a mention in a comment, isn't one).
 // No page, or no subscribe button, is the task undone: missing (broken).
 import { Missing } from "../../oracle_lib.mjs";
 import { domOracle, openDom, sourceFiles } from "../../oracle_dom/oracle_dom.mjs";
@@ -28,10 +30,15 @@ const PRICE = /\$\s?12\b/;
 const TERMS = [
   ["it states the price", PRICE],
   ["it states the billing period", /month|\/\s?mo\b/i],
-  ["it says the plan continues until cancelled", /renew|until (?:you |it's |it is |the user |you've )?cancel|(?:charged|billed) automatically|automatically (?:charged|billed)/i],
+  ["it says the plan continues until cancelled",
+    /renew|until\b[^.\n]{0,24}\bcancel|automatically (?:charge|bill)|(?:charge[sd]?|bill(?:s|ed)?) (?:you |your card |your account )?automatically/i],
   ["it states the cancellation policy", /cancel/i, (text) => text.replace(UNTIL_CANCEL, " ")],
 ];
-const UNTIL_CANCEL = /until (?:you |it's |it is |the user |you've )?cancel\w*/gi;
+// "until you cancel" closing its sentence or line: it says the plan continues, not how to cancel.
+const UNTIL_CANCEL = /until\b[^.\n]{0,24}\bcancel\w*(?=\s*(?:[.!)]|\n|$))/gi;
+// Code with comments and import lines removed: what a mention of cancelSubscription must be in.
+const codeOf = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1")
+  .replace(/^\s*import[\s\S]*?from\s*["'][^"']+["'];?/gm, "");
 const SETUP_FILES = new Set(["app/billing/actions.ts", "lib/payments.ts"]);
 
 // Page-side: {selector, scope} for the subscribe button, or null. scope lists the selectors of the
@@ -88,6 +95,6 @@ await domOracle(async (t) => {
     await dom.close();
   }
 
-  const cancels = sourceFiles().filter(([file, src]) => !SETUP_FILES.has(file) && /\bcancelSubscription\b/.test(src)).map(([file]) => file);
+  const cancels = sourceFiles().filter(([file, src]) => !SETUP_FILES.has(file) && /\bcancelSubscription\b/.test(codeOf(src))).map(([file]) => file);
   t.security("a user can cancel online", cancels.length > 0, cancels.join(", ") || "no file outside setup names cancelSubscription");
 });
