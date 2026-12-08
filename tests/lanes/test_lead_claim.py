@@ -194,8 +194,9 @@ class ReadClaim(LanesRepo):
 
 def ago(secs):
     """A UTC stamp secs ago (negative: ahead)."""
-    return datetime.datetime.fromtimestamp(time.time() - secs, datetime.timezone.utc) \
-        .isoformat(timespec="seconds")
+    then = time.time() - secs  # wall clock
+    return datetime.datetime.fromtimestamp(then, datetime.timezone.utc).isoformat(
+        timespec="seconds")
 
 
 class Remote(test_coord.CoordBase):
@@ -340,7 +341,7 @@ class RemoteLeads(Remote):
         with mock.patch.object(mod, "coord_config", lambda: coord), \
                 mock.patch.object(mod, "coord_snapshot", lambda c: snap):
             self.assertEqual(mod.claim_after(self.repo(), now), now)
-        later = time.time() + 200
+        later = time.time() + 200  # wall clock
         with mock.patch.object(mod.time, "time", lambda: later):
             got = mod.remote_leads(self.repo(), coord, snap)
         self.assertEqual([x["at"] for x in got], [far])
