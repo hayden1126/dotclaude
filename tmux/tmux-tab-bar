@@ -905,15 +905,15 @@ def entry(wid: str, index: int, slot: int) -> str:
         9-cell slot would draw 2 past it and push every later tab right."""
         return fit(cells) if cells >= 2 else "…" if cells == 1 else ""
 
-    def one(style: str, bg: str, fg: str) -> str:
+    def one(style: str, fg: str) -> str:
         if base < 4:                    # no room for a star and a glyph (a client a few cells
             text = f" {index} "[:slot]  # wide, a 4-digit index): the index, cut to the slot
             return ("#[range=window|#{window_index}]" + style + text.ljust(slot) + "#[norange]"
                     + NORM)
-        # busy ◐; an ask is an orange pill that hands the tab's colors back; a reply the
-        # classifier couldn't judge is a grey ?. Each is 2 cells (GLYPH_ON).
+        # busy ◐, an ask a green ✳, a reply the classifier couldn't judge a grey ?. Each is 2
+        # cells (GLYPH_ON).
         glyph = ("#{?#{==:#{@claude_state},busy},◐ ,#{?#{==:#{@claude_state},wait},"
-                 f"#[bg=colour208]#[fg=colour16]✳ #[bg={bg}]#[fg={fg}],"
+                 f"#[fg=colour46]✳ #[fg={fg}],"
                  "#{?#{==:#{@claude_state},unknown},"
                  f"#[fg=colour245]? #[fg={fg}],}}}}}}")
         rest = (f"#{{?@claude_star,#{{?{GLYPH_ON},{label(base - 4)},{label(base - 2)}}},"
@@ -922,8 +922,8 @@ def entry(wid: str, index: int, slot: int) -> str:
                 + rest + "#[norange]" + NORM)
 
     match = f"#{{==:#{{window_id}},{wid}}}"
-    return (f"#{{W:#{{?{match},{one(NORM, 'colour236', 'colour250')},}},"
-            f"#{{?{match},{one(CUR, 'colour24', 'colour231')},}}}}")
+    return (f"#{{W:#{{?{match},{one(NORM, 'colour250')},}},"
+            f"#{{?{match},{one(CUR, 'colour231')},}}}}")
 
 
 def name_part(g: int, cells: int) -> str:

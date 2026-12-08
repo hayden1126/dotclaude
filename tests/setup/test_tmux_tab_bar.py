@@ -646,10 +646,9 @@ class Render(unittest.TestCase):
         self.assertEqual(sorted(set(re.findall(r"#\{p(\d+):", e))), ["23", "25", "27"])
         self.assertEqual(sorted(set(re.findall(r"#\{=/(\d+)/…:", e))), ["22", "24", "26"])
         self.assertIn("#[bg=colour24]#[fg=colour231]#[bold]", e)
-        # The ask is an orange pill that hands back the tab's own colors; a reply the
-        # classifier couldn't judge is a grey ?.
-        self.assertIn("#[bg=colour208]#[fg=colour16]✳ #[bg=colour236]#[fg=colour250]", e)
-        self.assertIn("#[bg=colour208]#[fg=colour16]✳ #[bg=colour24]#[fg=colour231]", e)
+        # The ask is the green ✳; a reply the classifier couldn't judge is a grey ?.
+        self.assertIn("#[fg=colour46]✳ #[fg=colour250]", e)
+        self.assertIn("#[fg=colour46]✳ #[fg=colour231]", e)
         self.assertIn("#[fg=colour245]? #[fg=colour250]", e)
         self.assertIn("#[fg=colour245]? #[fg=colour231]", e)
         self.assertIn("#[range=window|#{window_index}]", e)

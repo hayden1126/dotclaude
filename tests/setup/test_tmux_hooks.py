@@ -1721,8 +1721,8 @@ class RealTmux(unittest.TestCase):
         self.assertEqual(self.glyph(), ("busy", ""))  # counted work stays busy
 
     def test_the_tab_formats_draw_each_state_on_real_tmux(self):
-        # claude.conf's two window-status formats, expanded by tmux itself: the ask's orange
-        # pill, the unknown's grey ?, busy's half circle, and nothing for idle.
+        # claude.conf's two window-status formats, expanded by tmux itself: the ask's green
+        # ✳, the unknown's grey ?, busy's half circle, and nothing for idle.
         conf = os.path.join(os.path.dirname(HOOKS), "tmux", "claude.conf")
         formats = {}
         with open(conf, encoding="utf-8") as f:
@@ -1733,10 +1733,10 @@ class RealTmux(unittest.TestCase):
                     formats[m.group(1)] = m.group(2).replace("\\\\", "\\")
         self.assertEqual(set(formats), {"window-status-format", "window-status-current-format"})
         want = {"window-status-format": {
-                    "wait": "#[bg=colour208]#[fg=colour16]✳ #[bg=colour236]#[fg=colour250]",
+                    "wait": "#[fg=colour46]✳ #[fg=colour250]",
                     "unknown": "#[fg=colour245]? #[fg=colour250]", "busy": "◐ "},
                 "window-status-current-format": {
-                    "wait": "#[bg=colour208]#[fg=colour16]✳ #[bg=colour24]#[fg=colour231]",
+                    "wait": "#[fg=colour46]✳ #[fg=colour231]",
                     "unknown": "#[fg=colour245]? #[fg=colour231]", "busy": "◐ "}}
         subprocess.run(self.server + ["select-pane", "-t", self.pane, "-T", "title"], check=True)
         for name, fmt in formats.items():

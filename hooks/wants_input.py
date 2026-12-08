@@ -2,7 +2,7 @@
 
 hooks/stop-ring.sh's detached child runs this file with python3 -I, the Stop event on stdin,
 and reads one line back: "<verdict> <reason> <ms>", where verdict is yes, no or error, reason
-names the path that decided, and ms is the wall time. yes paints the tab's ask (an orange star),
+names the path that decided, and ms is the wall time. yes paints the tab's ask (a green star),
 error its unknown (a grey ?), and no leaves it. The reasons, in the order tried:
 - empty (no): an empty last_assistant_message, nothing to read.
 - wait-you (yes): the reply has a Waiting on you (or Waiting on Hayden) list, read with
