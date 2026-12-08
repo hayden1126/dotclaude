@@ -8199,7 +8199,10 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
                                  "device), or this clone from before a move or a new coord.salt. "
                                  "If this is the only clone, take the ledger back: `lane init "
                                  "--push-ok`, a bare `lane sync` (it publishes this repo's lanes "
-                                 "until the next), `lane init --no-push-ok`, a bare `lane sync`")
+                                 "until the next), `lane init --no-push-ok`, a bare `lane sync`. "
+                                 "--push-ok also turns on the standing push OKs until the opt-out, "
+                                 "so run the four back to back, with no session pushing or "
+                                 "running `lane new` meanwhile")
                 else:
                     lines.append(f"coord: device/{coord.device} already lists this repo's lead "
                                  "claim")
@@ -8322,14 +8325,17 @@ def ledger_pushed(snap: dict, device: str, key: str) -> float:
 def newest_claim(repo: Repo, coord: Coord, snap: dict) -> dict | None:
     """The newest lead claim of repo's project: this device's own (read_claim) or another's
     (remote_leads), as {device, person, at, own}; None when no device claims it. A tie goes to
-    the ledger pushed last (ledger_pushed), then to this device's: a renamed device's old branch
+    this device's own claim: a real tie with another device can't happen (claim_after stamps
+    past the newest claim seen), so one is this device's own claim under its old name, after
+    `lane init --device` renamed it and before a sync published the new name. A tie between two
+    other devices goes to the ledger pushed last (ledger_pushed): a renamed device's old branch
     keeps the claim its new name republished, and must lose to it on every device."""
     _, key = own_project(repo)
     claims = [dict(x, own=False) for x in remote_leads(repo, coord, snap, key)]
     if mine := lanelib.read_claim(repo):
         claims.append({"device": coord.device, "person": coord.person, "at": mine, "own": True})
-    return max(claims, key=lambda x: (lanelib.parse_iso(x["at"]),
-                                      ledger_pushed(snap, x["device"], key), x["own"]),
+    return max(claims, key=lambda x: (lanelib.parse_iso(x["at"]), x["own"],
+                                      ledger_pushed(snap, x["device"], key)),
                default=None)
 
 

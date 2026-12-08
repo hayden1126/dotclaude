@@ -449,7 +449,8 @@ class TwoClones(test_coord.CoordBase):
         out = self.lane("sync")
         for needle in ("the lead claim isn't published", "this clone from before a move",
                        "a new coord.salt", "lane init --push-ok", "a bare `lane sync`",
-                       "lane init --no-push-ok"):
+                       "lane init --no-push-ok", "turns on the standing push OKs",
+                       "back to back"):
             self.assertIn(needle, out)
         self.assertEqual(self.ledger("pc")["checkout"], old)
         self.lane("init", "--push-ok")
@@ -523,12 +524,24 @@ class Tie(Remote):
                     old: {key: {"lead": at, "lanes": [], "updated": ago(3600)}},
                     new: {key: {"lead": at, "lanes": [], "updated": ago(60)}}}}
                 self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], new)
-                self.claim(at)  # this device's own claim ties too, with an older ledger
-                snap["devices"]["pc"] = {key: {"lead": at, "lanes": [], "updated": ago(7200)}}
-                self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], new)
-                snap["devices"]["pc"][key]["updated"] = ago(1)
-                self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], "pc")
                 snap["devices"][new][key]["updated"] = "yesterday"  # unreadable: no stamp
-                snap["devices"]["pc"][key]["updated"] = 5
                 self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], old)
+                # This device's own claim wins any tie, whatever its ledger's age: a real tie
+                # with another device can't happen (claim_after stamps past the newest seen).
+                self.claim(at)
+                snap["devices"]["pc"] = {key: {"lead": at, "lanes": [], "updated": ago(7200)}}
+                self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], "pc")
                 os.unlink(self.repo().claim_path)
+
+    def test_a_renamed_device_keeps_the_lead_before_its_first_sync(self):
+        # `lane init --device new` doesn't sync: the snapshot still holds device/old with this
+        # device's claim and no ledger under the new name. The lead stays here, not on <old>.
+        mod = load_lane_script()
+        at = ago(600)
+        self.claim(at)
+        _, key = mod.own_project(self.repo())
+        snap = {"devices": {"old": {key: {"lead": at, "lanes": [], "updated": ago(60)}}}}
+        coord = mod.Coord(self.coord_url, "new", "Hayden")
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"]):
+            top = mod.newest_claim(self.repo(), coord, snap)
+        self.assertEqual((top["device"], top["own"]), ("new", True))
