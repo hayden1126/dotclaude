@@ -1096,6 +1096,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     files); the Mac's pull and `./setup.sh` for #205-#214; HAYPC cooling (84-91 C at light load
     in the thermal log). Slots: trial only, `--wait 3600`, no optional pair runs while another
     repo waits; verify every trial log yourself; carry by `git show` of STATUS.md only.
+  - **2026-12-08: #217 (two-machine PR 3a: `lane sync` over the private coordination repo) merged
+    as 473069f**, chain done: DA15 clean, `lane sync-main 217` (092e424), reinstalled from main (hold
+    released; `lane` links into main), `./setup-tmux.sh` rc 0, CLAUDE.md link checked. settings.json
+    +3 lines: allow and excludedCommands `lane sync`, ask on `lane init *--coord-repo*`. two-machine
+    Keep open for 3b (messaging, key-in-title design) and 3c (lifecycle), told "run /pass". demo-av
+    unparked (main:16) to plan PR 3 with Hayden on a fresh branch. Order: demo-av PR 3, two-machine
+    3b, practices' next PR; mac-tests PR 2 after the PC lanes. The Mac needs a pull and
+    `./setup.sh` through #217 before the 3b pair test.
   - **2026-12-08: two-machine #217 trial accepted** at b2b7eee (lanes 1377 OK, setup 3197 OK,
     delegation 885 OK, trial exit 0). Installed from the lane. Live smoke (a) on ~/dotclaude: `lane
     init --coord-repo` added device, person and coord-repo to the device-wide lanes-machine.toml
