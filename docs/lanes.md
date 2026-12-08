@@ -1894,6 +1894,75 @@ A repo or machine config it can't read goes under `errors`, the rest still print
 1. It runs sandboxed. The thermal log's WSL sampler (docs/thermal-log.md) calls it every 15 s
 and logs the answer, so the shape is a contract: add keys, never rename them.
 
+## Lanes on several devices (lane two-machine, PR 3a, 2026-12-08)
+
+Lanes may run on several devices, and a lane may change hands between devices and people
+(decisions in the lane's record, 2026-12-05 and 2026-12-07). Each device has its own lanes
+registry, state dir and sessions; this part lets every board show the other devices' lanes. It
+is display only: no claim, push OK or lock comes from another device's ledger.
+
+**Setup, once per device:** a bare `lane init --coord-repo <url> --device <name> --person <who>`.
+The three keys go in the machine config (`lanes-machine.toml` in the state dir), so every repo on
+the device shares them. `--coord-repo` asks (it names where the device's ledger is pushed);
+`--device` and `--person` don't. The coordination repo is one private GitHub repo of Hayden's for
+every project: public repos keep only `lane/<id>` branches and PRs, and device names and people
+stay out of them.
+
+**Layout:** one branch per device, `device/<name>`, so two devices never push the same ref. Each
+holds `projects/<key>.json` per project, where key is `owner__name` for a GitHub remote and
+`url-` plus 16 hex of the URL's sha256 for any other. A file lists the device's live lanes in that
+repo (id, branch, since, parked), its device, person, project URL and `updated` (UTC).
+
+**`lane sync`** (bare, an excluded command with an allow rule) fetches every `device/*` branch
+into `coord.git` in the stores' dir (`~/.local/state/dotclaude/verified`, beside sync-main's and
+`new`'s stores, so the two settings rules that keep every lane out of those cover it). Like
+theirs, the store is made afresh each run and held to the config git init wrote, so nothing
+planted there while the rules were off runs; the fetch brings every branch back. It commits
+this repo's ledger on top of the device's branch as fetched, and pushes it, never forced. When
+the ledger lists the same lanes as last time, nothing is pushed. A refused push (another writer
+moved the branch since the fetch: the same `--device` on two machines) fails the sync and moves
+nothing. Then it writes a snapshot (`coord.json` beside the store) of every device's ledgers. It
+publishes only in a repo opted in with `lane init --push-ok`; elsewhere it fetches, and only
+empties a ledger this same checkout published while it was opted in (below). `new`,
+`adopt`, `open` (which unparks), `done` and `park` run the same sync as their last step in an
+opted-in repo, and a failure only warns (`coord: not published`): the lane stands, and a later
+`lane sync` catches up. Only checked fields leave the device (an id, a valid branch name, an ISO
+time), since lane.json is sandbox-writable; origin's URL goes without any user or token in it.
+A ledger stays under what other devices read (64 KiB): past it, the last lanes are left out and
+counted (`left_out`). The snapshot is capped too (4 MiB): past it, the biggest device's ledgers
+are left out first, and the sync says so. A repo that leaves `--push-ok` keeps its last ledger
+until a bare `lane sync` there, which empties it. A ledger names the checkout that wrote it (16
+hex of a hash of its git dir's path with a random salt the device keeps in the stores' dir,
+`coord.salt`, so the path can't be confirmed from it), so a never-opted clone of the same origin
+on the device leaves it alone.
+
+**What the board shows:** `lane ls` reads the snapshot without the network or the store's lock,
+so it works sandboxed and offline: one `remote: lane <id> (<branch>) on <device> (<person>),
+published <age> ago` line per lane of this repo on another device, then `coord: synced <age> ago`
+(or `coord: never synced`). `lane ls --json` stays this device's lanes: hooks/handoff_gate.py
+matches its rows by branch, and a lane handed over keeps the branch the giver's row shows.
+
+**`lane new` in an opted-in repo** names the branch `lane/<id>` (the shared-lane branch the push
+guard lets a lane push without asking). It refuses an id another device lists in the snapshot,
+and a branch origin already has (`ls-remote`), unless `--reuse-branch`: the receiver's side of a
+handover (PR 3c adds the giver's `lane handover`). A reused branch still starts at the base,
+which is what `new` verifies the checkout against (LR7); `new` then prints the `git merge
+origin/lane/<id>` that brings the giver's commits, run in the lane (a plain merge: main may have
+moved since the giver branched, and the merge still pushes as a fast-forward of origin's branch). A snapshot that
+can't be read only warns: the ledger is display only.
+
+**`lane trial --remote <id>`** merges another device's lane: origin's `lane/<id>` as last
+fetched, after the local lanes named, or alone when none is (so a remote conflict's "try it
+alone" line works). The trial runs sandboxed and never fetches, so a missing ref refuses with
+the bare `git fetch origin` to run first; an id this device has refuses too.
+
+Known limits: the snapshot is as old as the last sync, which the board says. A device that never
+syncs again keeps its last ledger on the board, with its age. The ledger reads only the live
+lanes of repos opted in with `--push-ok`; another repo's lanes stay off every other board, once a
+bare `lane sync` there has emptied any ledger it published while opted in. Two opted-in clones
+of one origin on one device share a project key, so each publish replaces the other's ledger:
+keep one clone per project per device, with its lanes as worktrees.
+
 ## macOS (lane macos-port, 2026-11-30)
 
 macOS has no `/proc`. There, lanelib reads every process fact this doc says comes from `/proc`
@@ -2065,10 +2134,12 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   The excluded-command inventory (2026-10-13, `tests/delegation/command_inventory.py`) adds three
   asks: `lane init --setup` names the command each new lane runs, `lane init --root` moves where
   lanes live, and `lane done --abandon` closes unmerged work. The push guard's PR adds
-  `lane init --push-ok`, which turns on the standing push OKs. The rest of `lane` asks nothing.
+  `lane init --push-ok`, which turns on the standing push OKs, and the coordination PR adds
+  `lane init --coord-repo`, which names where `lane sync` pushes this device's ledger. The rest
+  of `lane` asks nothing.
   The excluded-command guard (docs/delegation.md) then let `ls`, `port`, `new`, `adopt`, `open`, `done`,
-  `park`, `go`, `sync-main`, `addr` and `lead` take allow rules, so the classifier never refuses them: an allow rule skips the
-  classifier, and the guard checks each call's git config, PATH and cwd first. The three asks
+  `park`, `go`, `sync`, `sync-main`, `addr` and `lead` take allow rules, so the classifier never refuses them: an allow rule skips the
+  classifier, and the guard checks each call's git config, PATH and cwd first. The asks
   still win.
   A lane that installs from its worktree (`lane lock install -- ./setup.sh`) points the installed
   hooks, skills, agents and bin at files its own sandboxed Bash can write, so the install adds the
