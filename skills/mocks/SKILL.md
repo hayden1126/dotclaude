@@ -18,13 +18,19 @@ The shell is fixed. Design freedom goes into the render.
    - `FRAMES` are the device sizes. The render sits in an iframe of that size, so its media queries see the frame's width.
    - `MODES` are the themes `render` honours through `state.mode`. One entry hides the Mode buttons.
    - `SCREENS` are the screens the mock shows, as a top-row group; `render` gets `state.screen`. Leave it out, or give one entry, and the group hides.
-   - `QUESTIONS` holds each decision the mock exists to settle, with `options` that switch the render live. An optional `screens: [...]` lists where the question's subject shows: changing its answer jumps to the first listed screen when the current one isn't listed, and its box gets a "Shows on" row of buttons that jump to each.
+   - `QUESTIONS` holds each decision the mock exists to settle, with `options` that switch the render live, and a `detail` that explains it. Each of these is optional:
+     - `screens: [...]` lists where the question's subject shows. Changing its answer jumps to the first listed screen when the current one isn't listed, and its title gets a chip for each screen, which jumps there.
+     - `tips: { "Option": "What it does." }` gives an option a line of its own. It shows on hovering the option, and on a touch screen under the row for the picked option.
+     - `group: "Name"` prints a heading where a run of questions starts. Keep a group's questions together; numbers run on across groups.
+     - `width: "half"` or `"full"` overrides the pairing. By default, two questions in a row share a line when each one's buttons fit on three lines at half width; a lone one stays full width.
+   - `DETAILS` sets how every question's `detail` shows: `"tip"` (the default) puts an info mark on the title that opens it on hover, focus or a tap; `"collapsed"` puts a toggle before the title; `"inline"` prints it under the title. An empty detail shows nothing.
    - `CONTROLS` adds a button group to the top row for a choice that applies to the whole render. With `corner: true`, the group sits in the render's corner beside the zoom instead. Its label can't be `frame`, `mode`, `zoom`, `screen` or `answers`: the shell keeps its own state under those names.
+   - `SETS` ships picks with the page: `[{ name: "Ann", text: "..." }]`, where `text` is what Ann's Copy choices gave. Each set gets a button beside Mine, as a pasted set does, that no viewer can remove, and the panel outlines its picks only once the viewer has shown it. A browser's stored copy of a set (same name and text) stays hidden. Leave it out, or empty, for none.
    - `ABOUT` is HTML for the intro and any secondary notes, such as swatches.
 
-   The shell adds these to every mock. The corner zoom has Fit, 100%, 200% and 300%; when the zoomed render passes the frame, drag it to pan, and the scroll positions (the render's page and any element in it that scrolls) hold while the frame and screen stay the same. Give an element that scrolls an id, and its position holds even when an answer adds or drops something above it. The "Copy choices" button copies each question's answer as plain text, to paste back in chat. Each pick is saved in the viewer's browser, so a reload or a new version of the mock opens on it, while that question's title and option still exist; "Reset choices" clears them.
+   The shell adds these to every mock. The corner zoom has Fit, 100%, 200% and 300%; when the zoomed render passes the frame, drag it to pan, and the scroll positions (the render's page and any element in it that scrolls) hold while the frame and screen stay the same. Give an element that scrolls an id, and its position holds even when an answer adds or drops something above it. The "Copy choices" button copies each question's answer as plain text, to paste back in chat. Each pick is saved in the viewer's browser, so a reload or a new version of the mock opens on it, while that question's title and option still exist; "Reset choices" clears them. "Compare with someone's choices" takes another viewer's copied text: each pasted set gets a name and a button beside Mine that shows its picks in the render, the panel outlines their picks where they differ from yours, and lines whose question or option no longer exists are listed under the set.
 
-   The config can't reach the shell's code: the shell runs in its own scope. Everything a mock needs goes through these fields and `render(state)`.
+   The config can't reach the shell's code: the shell runs in its own scope. Everything a mock needs goes through these fields and `render(state)`. The shell reads the names above as the config declares them, so a render's own data needs other names.
 3. **Inline everything** the render needs. A published page can't reach localhost. Inside `render`'s string, write `<\/script>`: a plain closing tag ends the page's own script. Screenshots in a mock are lossless (PNG, or lossless WebP): lossy compression smears small UI text, and lossless costs only about 10% more on flat UI.
 4. **Run the check**, and fix what it reports until the last line is `LAYOUT_OK`:
    `python3 <skill dir>/scripts/layout_check.py <page>`
@@ -39,6 +45,7 @@ A big mock may keep its config and generated assets in separate files and splice
 ## Patterns
 
 - Comparing typefaces in place on real screens, without shipping the fonts: read `<skill dir>/references/type-in-place.md`.
+- A question that turns on an input the reviewer lacks (a trackpad flick, touch, a slow network), or render content that drags: read `<skill dir>/references/render-inputs.md`.
 
 ## With the Artifact tool and artifact-design
 
@@ -53,6 +60,9 @@ Saved picks stay in each viewer's own browser. To share picks across viewers, ad
 ## Known edges
 
 - A Phone frame on a big window leaves a very wide questions column.
+- Pairing reads only a question's buttons, so a long title in a half-width box wraps over several lines. An explicit `width: "half"` beside a full-width question leaves a gap.
+- A tip on the panel's last row can run past the panel's bottom edge and be cut off.
+- The check's headless Chromium has no hover, so it lays out the panel as a touch screen does, with the picked tips under their rows.
 - Fit stops at 100%, so a big monitor leaves space under the render. Larger would misstate the real size.
 - Zoom above 100% enlarges the paint and doesn't reflow the render: its media queries still see the frame's width.
 - Drag to pan starts after a few pixels of movement. It never starts on a control (by tag, ARIA role or `onclick`), on an element with its own cursor such as `pointer` or `grab`, or on anything marked `data-no-pan`: add that to a render's own draggable or clickable piece that has none of these.
@@ -63,5 +73,6 @@ Saved picks stay in each viewer's own browser. To share picks across viewers, ad
 - It clicks each control from the page's defaults, not every combination.
 - `WARN` is a hint: it can't see a canvas redrawn in place.
 - Saved picks never reach another viewer, another device or Claude: Copy choices is how they get to chat.
-- A reworded question, or a renamed option, opens on its first option again.
+- A reworded question, or a renamed option, opens on its first option again. A pasted line for it is listed as no longer matching, and the render shows your pick for that question.
+- Pasted sets stay in one browser, like picks. Put a set that should reach every viewer in `SETS`.
 - Two questions with options and one title would share a saved pick, so the shell names that as a config mistake.

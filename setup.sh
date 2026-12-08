@@ -875,8 +875,9 @@ cat <<'EOF'
      (hooks/overwrite-guard.sh), the delete guard (hooks/delete-guard.sh)
      and the ask check (hooks/ask-check.sh) need python3 and fail open;
      memory-git.sh needs git and never blocks. The practices check
-     (hooks/practices-check.sh) needs python3 >= 3.11 (tomllib) and fails
-     open but loud: session start reports its errors.
+     (hooks/practices-check.sh) and the research gate (hooks/plan-check.sh)
+     need python3 >= 3.11 (tomllib) and fail open but loud: session start
+     reports their errors.
      The excluded-command guard (hooks/excluded-guard.sh) needs python3 and
      FAILS CLOSED for excluded commands: without it, git push, gh, lane,
      claude and the other excluded heads are refused. Setup ends with its
@@ -885,6 +886,14 @@ cat <<'EOF'
      The gh publish check (hooks/gh-publish-check.sh) needs python3 and
      timeout (gtimeout on macOS), and FAILS CLOSED for gh pr, issue and api
      calls.
+     The push guard (hooks/push-guard.sh) needs python3, git, gh (to ask
+     GitHub whether the push's remote is private) and timeout (gtimeout on
+     macOS), and FAILS CLOSED: without it, any command naming git and then
+     push asks. It acts only in a repo opted in with lane init --push-ok.
+     The git guard (hooks/git-protected-guard.sh) needs python3 >= 3.11
+     (tomllib), git and timeout (gtimeout on macOS), and FAILS CLOSED for
+     sandboxed git switch, checkout, reset, merge, rebase, cherry-pick,
+     revert, am, stash, restore and bisect, and refuses a sandboxed git pull.
      The lane hooks (hooks/lane-identity.sh, hooks/lane-guard.sh) need
      python3 >= 3.11 (tomllib) and fail open; see docs/lanes.md.
 

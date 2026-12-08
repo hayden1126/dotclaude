@@ -7,8 +7,9 @@ assertion name in the check to a mutant. Every edit is matched
 against the template in a browser-free test, so renaming a rule fails loudly
 instead of turning a mutant into a pass. Browser cases skip with the reason
 printed to stderr when no chrome-headless-shell is found. fixtures/previous-template.html is
-the template from before the corner zoom, and fixtures/template-2026-11.html the one from before
-saved picks: mocks built from either must keep passing. A temp copy gets its own MOCK_ID, as a
+the template from before the corner zoom, fixtures/template-2026-11.html the one from before
+saved picks, and fixtures/template-2026-12.html the one from before the compact sidebar: mocks
+built from any of them must keep passing. A temp copy gets its own MOCK_ID, as a
 mock built from the template does.
 """
 import importlib.util
@@ -27,6 +28,9 @@ CHECK = ROOT / "skills/mocks/scripts/layout_check.py"
 PREVIOUS_TEMPLATE = ROOT / "tests/mocks/fixtures/previous-template.html"
 # The template as it shipped before saved picks, with no MOCK_ID.
 NOVEMBER_TEMPLATE = ROOT / "tests/mocks/fixtures/template-2026-11.html"
+# The template as it shipped before the compact sidebar (one full-width box a question), with a
+# MOCK_ID of its own, as a mock built from it has.
+DECEMBER_TEMPLATE = ROOT / "tests/mocks/fixtures/template-2026-12.html"
 
 spec = importlib.util.spec_from_file_location("layout_check", CHECK)
 layout_check = importlib.util.module_from_spec(spec)
@@ -335,6 +339,12 @@ class CleanPages(TemporaryPages):
 
     def test_a_mock_from_before_saved_picks_still_passes(self):
         result = run_check(NOVEMBER_TEMPLATE)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "LAYOUT_OK")
+        self.assertNotIn("WARN", result.stdout)
+
+    def test_a_mock_from_before_the_compact_sidebar_still_passes(self):
+        result = run_check(DECEMBER_TEMPLATE)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.splitlines()[-1], "LAYOUT_OK")
         self.assertNotIn("WARN", result.stdout)

@@ -378,25 +378,40 @@ def cd_target(args, cwd, values=literal):
 
 # --- git ---------------------------------------------------------------------------------------
 
-GIT_ARG_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
-                "--super-prefix", "--exec-path"}
+# git's main-level options (git 2.43), the one list the hooks share; tests pin it equal to
+# skills/delegation/scripts/subagent-policy's. GIT_GLOBAL_VALUE take a value as the next word or
+# attached with `=`; GIT_GLOBAL_FLAG take no next word (--exec-path and --list-cmds take theirs
+# attached only). git matches these exactly and rejects any other, so git_call treats any other
+# as unreadable: a value option missing here would have its value read as the subcommand.
+GIT_GLOBAL_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix",
+                    "--config-env", "--attr-source", "--shallow-file"}
+GIT_GLOBAL_FLAG = {"-p", "--paginate", "-P", "--no-pager", "--no-replace-objects", "--bare",
+                   "--literal-pathspecs", "--no-literal-pathspecs", "--glob-pathspecs",
+                   "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks",
+                   "--no-advice", "--no-lazy-fetch", "--exec-path", "--html-path",
+                   "--man-path", "--info-path", "--list-cmds", "-v", "--version", "-h",
+                   "--help"}
 
 
 class Unreadable(Exception):
-    """A git location this parser can't resolve (a variable or a substitution in it)."""
+    """A git call this parser can't read: a variable or a substitution in its location, or an
+    option git doesn't take before its subcommand."""
 
 
 def git_call(args, prefix, cwd):
     """(subcommand, its args, {"cwd", "git_dir", "work_tree"}) for git's argv after `git`, given
     its prefix assignments and the cwd it starts in (None when unknown), or None when there is
     no subcommand. Each -C applies in order, and --git-dir, --work-tree and GIT_DIR resolve
-    against the cwd after them. Raises Unreadable when one of those holds an expansion."""
+    against the cwd after them. Raises Unreadable when one of those holds an expansion, or for
+    an option before the subcommand that isn't one of git's main-level options (git rejects it,
+    and its value could be read as the subcommand)."""
     where = {"cwd": cwd, "git_dir": None, "work_tree": None}
     env = dict(prefix)
     i = 0
     while i < len(args):
         a = args[i]
-        if a in GIT_ARG_OPTS or (a.startswith("--") and a.split("=", 1)[0] in GIT_ARG_OPTS):
+        if a in GIT_GLOBAL_VALUE or (a.startswith("--") and a.split("=", 1)[0] in
+                                     GIT_GLOBAL_VALUE):
             if "=" in a and a.startswith("--"):
                 opt, val = a.split("=", 1)
                 i += 1
@@ -418,6 +433,8 @@ def git_call(args, prefix, cwd):
             args = [*args[:i], "-C", a[2:], *args[i + 1:]]
             continue
         if a.startswith("-"):
+            if a.split("=", 1)[0] not in GIT_GLOBAL_FLAG:
+                raise Unreadable(f"git {a}, not an option git takes before its subcommand")
             i += 1
             continue
         break
