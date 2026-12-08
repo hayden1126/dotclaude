@@ -1166,6 +1166,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     pair run showed only thermal-log's known policy.toml failure. git-protected unparked (main:14)
     for #210: merge main now. Order: git-protected #210, demo-av, two-machine #213, thermal-log
     #214; mac-tests PR 2 after the PC lanes.
+  - **2026-12-08: disk-watch trial accepted** at e6fb264 with two-machine 3a56040 merged in
+    (tests/setup 3247 OK, tests/delegation 886 OK, exit 0). First run failed on its own
+    hooks/disk-free.sh (a `$((1 << 30))` the sandbox-off scan reads as a heredoc; fixed) and a
+    README conflict with practices (adjacent rows: keep both at practices' turn). Order:
+    two-machine #218, disk-watch, practices.
   - **2026-12-08 ~19:00Z: WSL restarted and compacted** (Hayden ran the runbook artifact): WSL
     3.0.5 (kernel 6.18.58.1), `--compact` present; Ubuntu ext4.vhdx 574 to 516 GB holding 446 GB
     (~70 GB slack left: a second compact at the next planned restart); C: 6.6 to 79.3 GB free.
