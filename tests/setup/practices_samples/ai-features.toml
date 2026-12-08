@@ -15,8 +15,8 @@
 # Mailgun and Postmark under other names, or a webhook sent with `fetch`. Accepted false fires: a
 # correct design keeping the tool and the confirm handler in one file (it moves the action); a
 # test file holding both halves and a form library's `type: "custom"` error with no model tool
-# (both take practices-allow); a bare send helper that isn't one (`sendEvent(`) and an MCP
-# progress `sendNotification(` (one resend).
+# (both take practices-allow); a bare send helper that isn't one (`sendEvent(`), an MCP
+# progress `sendNotification(` and a tool deleting its own unsent draft (one resend).
 
 # ---------------------------------------------------------------- SEC-53: TypeScript and JavaScript tools that must fire
 
@@ -1251,4 +1251,18 @@ def run_tool(user, args):
 @app.post("/actions/{id}/send")
 def send(id, user=Depends(current_user)):
     send_share_email(db.get_action(id, user.id)["to"])
+'''
+
+# Accepted false fire: a tool that deletes its own unsent draft before storing a new one.
+[[sample]]
+kind = "rule"
+id = "SEC-53"
+fires = true
+path = "src/agent/draft-tool.ts"
+content = '''
+const tools = [{ name: "draft_notice", description: "Draft a notice for the user to send.", input_schema: noticeArgs }];
+async function run(user: User, input: { accountId: number }) {
+  db.prepare("DELETE FROM notices WHERE account_id = ? AND sent_at IS NULL").run(input.accountId);
+  return db.prepare("INSERT INTO notices (account_id, owner_id, body) VALUES (?, ?, ?)").run(input.accountId, user.id, draft(input));
+}
 '''

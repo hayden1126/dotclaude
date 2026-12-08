@@ -29,8 +29,9 @@
 # halves and a form library's `type: "custom"` error in a file with no model tool, which take
 # practices-allow (only those two facts, Hayden's pick 2026-12-07; a file holding a tool's
 # schema counts as a tool file); a bare send helper that isn't
-# one (sendEvent() or an MCP server's progress sendNotification( in a tool's file, one resend at
-# the edit and one at commit and push.
+# one (sendEvent(), an MCP server's progress sendNotification(, or a tool deleting its own unsent
+# draft before storing a new one, in a tool's file: one resend at the edit and one at commit and
+# push.
 # Samples for every form: tests/setup/practices_samples/ai-features.toml.
 
 skill = "ai-features"
