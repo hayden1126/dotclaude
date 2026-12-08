@@ -1802,7 +1802,8 @@ def bash_calls(event):
         try:
             g = bash_words.git_call(args, prefix, c)
         except bash_words.Unreadable as e:
-            log("git-skipped", f"{e}: an expansion in a git location, so this call wasn't checked")
+            log("git-skipped", f"{e}: an expansion in a git location or an option git doesn't "
+                "take before its subcommand, so this call wasn't checked")
             continue
         if g:
             gits.append(g)

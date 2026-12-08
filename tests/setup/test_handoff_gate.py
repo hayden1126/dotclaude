@@ -5,11 +5,13 @@ judge runs in process, on a throwaway repo whose origin points at github.com/o/r
 fetched). gh is a FakeGh patched over run_gh, so no gh runs, and the lane runner (lane_rows) is
 patched where a test needs a lanes repo. handoff-check runs for real, with HOME and the Claude
 config dir in the temp dir."""
+import concurrent.futures
 import importlib.util
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -1192,6 +1194,29 @@ class Shim(unittest.TestCase):
                     self.assertIn("could not run", out["permissionDecisionReason"])
                 for command in ("ls", "gh pr view 5", "gh run list", "echo ready"):
                     self.assertEqual(self.run_shim(command), "", command)
+
+    def test_the_shim_reads_an_event_from_a_socket(self):
+        # Claude Code may hand a hook its stdin as a socket, where `$(</dev/stdin)` reads nothing
+        # (bash reopens /proc/self/fd/0, ENXIO) and the shim refuses every call. A stub module
+        # checks that the whole event arrived: it exits 3 otherwise, and the shim fails closed.
+        # 8 MB read a byte at a time would take about 6 s, past the timeout.
+        with open(os.path.join(self.hooks, "handoff_gate.py"), "w") as f:
+            f.write("import json, sys\nsys.exit(0 if len(json.load(sys.stdin)['pad']) == 8 << 20 "
+                    "else 3)\n")
+        event = json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh pr ready 5"},
+                            "cwd": self.tmp, "pad": "x" * (8 << 20)})
+        a, b = socket.socketpair()
+
+        def send():
+            a.sendall(event.encode())
+            a.shutdown(socket.SHUT_WR)
+
+        # The pool closes last: closing b first ends a send the hook stopped reading.
+        with concurrent.futures.ThreadPoolExecutor(1) as pool, a, b:
+            pool.submit(send)
+            p = subprocess.run(["bash", os.path.join(self.hooks, "handoff-gate.sh")], stdin=b,
+                               capture_output=True, text=True, timeout=4)
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
 
     def test_an_empty_event_is_refused(self):
         p = subprocess.run(["bash", SHIM], input="", capture_output=True, text=True, timeout=30)

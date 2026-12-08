@@ -203,8 +203,14 @@ write_denied = ["~/.claude", "~/.gitconfig", "~/.config/git", "~/.zshrc", "~/.zs
   # The ledger and the liveness index: an agent that rewrote its own index could reset its
   # deadline clock. The sandbox already keeps Bash out; this covers the file tools.
   "{state_dir}"]
-# Relative to the agent's root: its own project config and git internals.
-root_write_denied = [".claude", ".mcp.json", ".git/hooks", ".git/config", ".git/info"]
+# Relative to the agent's root: its own project config and git internals, and the names the
+# sandbox mounts read-only at the project root (measured from /proc/self/mountinfo, 2026-12-05):
+# a .gitmodules submodule URL, a shell rc or a .vscode/.idea task that runs on folder open would
+# otherwise be one Write away. hooks/git_protected_guard.py reads this list as the sandbox's
+# read-only names, and tests/setup/test_git_protected_guard.py checks it against the mounts.
+root_write_denied = [".claude", ".mcp.json", ".git/hooks", ".git/config", ".git/info",
+  ".gitmodules", ".gitconfig", ".bashrc", ".bash_profile", ".profile", ".zshrc", ".zprofile",
+  ".ripgreprc", ".idea", ".vscode"]
 root_write_allowed = [".claude/worktrees"]
 # Never read through Read, Grep or Glob (the sandbox's filesystem.denyRead is added at runtime,
 # so the two lists can't drift apart; these stay even where no sandbox is configured).
