@@ -857,6 +857,7 @@ sys.modules["practices_check"] = m
 spec.loader.exec_module(m)
 m.passwd_home = lambda: sys.argv[2]
 m.load_gh_publish().INDEX = "/nonexistent/gh-denylists"  # never the real private lists
+m.handoff_gate_denies = lambda event: False  # HandoffGateYield covers the gate in process
 m.run()
 """
 GATE_DRIVER = """
@@ -2927,7 +2928,9 @@ class Push(BashBase):
 def hook_with_gh(case, event, stdin, paths, gh_yield=True):
     """The engine with GH_PATHS replaced, so a test never reaches the real gh or GitHub. Without
     gh_yield, practices never stands down for hooks/gh_publish_check.py (its own tests cover
-    that), so a check whose call that hook would deny can still be tested."""
+    that), so a check whose call that hook would deny can still be tested. DRIVER never stands
+    down for hooks/handoff_gate.py, which would deny a --repo no remote of the test repo points
+    at, or a call outside a checkout."""
     driver = DRIVER.replace("m.passwd_home = lambda: sys.argv[2]", f"m.GH_PATHS = {paths!r}"
                             + ("" if gh_yield else "\nm.gh_publish_denies = lambda event: False"))
     p = subprocess.run([sys.executable, "-I", "-c", driver, ENGINE, "-"],
@@ -3519,6 +3522,85 @@ class L3r(BashBase):
         self.assertIsNone(self.pre("gh pr ready"))
 
 
+class HandoffGateYield(BashBase):
+    """Where hooks/handoff_gate.py's local part (local_denies) denies a call, practices stands
+    down, as it does for the gh publish check: two hooks denying one call show only the last
+    finisher's reason, and L3r denies once. Run in process with the gate replaced, so no test
+    reaches handoff-check, lane or gh."""
+
+    COMMAND = "gh pr create --title x --body 'Skipped: nothing'"  # reads no PR body with gh
+
+    def setUp(self):
+        super().setUp()
+        base = self.commit(**{"README": "x\n"})
+        self.sh("update-ref", "refs/remotes/origin/main", base)
+        self.commit(**{"app__api__x__route.ts": "export const x = 1\n"})
+        self.denies = os.path.join(self.state, "dotclaude", "practices", "denies")
+
+    def gate(self, local_denies):
+        return mock.patch.object(PC, "load_handoff_gate",
+                                 lambda: mock.Mock(local_denies=local_denies))
+
+    def run_pre(self, gate):
+        now = time.monotonic()  # a fresh time budget, as a hook run gets
+        with mock.patch.dict(os.environ, self.env, clear=True), gate, \
+                mock.patch.object(PC, "START", now), \
+                mock.patch.object(PC, "PROCESS_START", now), \
+                mock.patch.object(PC, "GH_PATHS", ()), \
+                mock.patch.object(PC, "gh_publish_denies", lambda event: False):
+            out = PC.pre_tool_use(self.event(self.COMMAND, "PreToolUse", "b-gate"))
+        PC.CRUMB.clear()
+        return out and out["hookSpecificOutput"]["permissionDecisionReason"]
+
+    def keys(self):
+        return sorted(os.listdir(self.denies)) if os.path.isdir(self.denies) else []
+
+    def test_it_stands_down_where_the_gate_denies_and_keeps_no_key(self):
+        seen = []
+
+        def denies(event):
+            seen.append(event["tool_input"]["command"])
+            return "[handoff-gate] A PR opens without --draft only after a current handoff."
+
+        self.assertIsNone(self.run_pre(self.gate(denies)))
+        self.assertEqual(seen, [self.COMMAND])
+        self.assertEqual(self.keys(), [])
+        self.assertIn("handoff-gate-yield", self.log())
+        reason = self.run_pre(self.gate(lambda event: None))  # L3r still has its one deny
+        self.assertTrue(reason.startswith("[practices:L3r]"), reason)
+        self.assertIsNone(self.run_pre(self.gate(lambda event: None)))
+
+    def test_l3r_denies_as_before_where_the_gate_finds_nothing(self):
+        reason = self.run_pre(self.gate(lambda event: None))
+        self.assertTrue(reason.startswith("[practices:L3r]"), reason)
+        self.assertNotIn("handoff-gate", self.log())
+
+    def test_a_gate_that_fails_to_load_leaves_l3r_as_it_was(self):
+        reason = self.run_pre(mock.patch.object(PC, "load_handoff_gate",
+                                                side_effect=SyntaxError("x")))
+        self.assertTrue(reason.startswith("[practices:L3r]"), reason)
+        self.assertIn("handoff-gate-skipped", self.log())
+
+    def test_a_gate_that_raises_leaves_l3r_as_it_was(self):
+        reason = self.run_pre(self.gate(mock.Mock(side_effect=OSError("x"))))
+        self.assertTrue(reason.startswith("[practices:L3r]"), reason)
+        self.assertIn("handoff-gate-skipped", self.log())
+
+    def test_a_call_naming_no_gh_never_loads_the_gate(self):
+        loads = mock.Mock(side_effect=AssertionError("loaded"))
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "load_handoff_gate", loads):
+            PC.pre_tool_use(self.event("git commit -m x", "PreToolUse", "b-nogh"))
+        PC.CRUMB.clear()
+        loads.assert_not_called()
+
+    def test_the_real_gate_loads_beside_the_engine(self):
+        gate = PC.load_handoff_gate()
+        self.assertTrue(callable(gate.local_denies))
+        self.assertEqual(os.path.realpath(gate.__file__),
+                         os.path.join(REPO, "hooks", "handoff_gate.py"))
+
+
 class SkippedLine(BashBase):
     """A PR marked ready, or opened as one, must say what didn't run: refused until its body has
     a Skipped line. gh here is a stub, which records how the hook ran it."""
@@ -3817,6 +3899,7 @@ class SkippedLine(BashBase):
         event = self.event("gh pr create -t x --body y", "PreToolUse", "b-spent")
         with mock.patch.dict(os.environ, self.env, clear=True), \
                 mock.patch.object(PC, "START", time.monotonic()), \
+                mock.patch.object(PC, "handoff_gate_denies", lambda event: False), \
                 mock.patch.object(PC, "discover", side_effect=PC.Budget("skill discovery")):
             out = PC.bash_pre(event)
         self.assertIn(self.REFUSED, out["hookSpecificOutput"]["permissionDecisionReason"])
