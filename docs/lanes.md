@@ -1914,7 +1914,8 @@ this repo's ledger on top of the device's branch as fetched, and pushes it, neve
 the ledger lists the same lanes as last time, nothing is pushed. A refused push (another writer
 moved the branch since the fetch: the same `--device` on two machines) fails the sync and moves
 nothing. Then it writes a snapshot (`coord.json` beside the store) of every device's ledgers. It
-publishes only in a repo opted in with `lane init --push-ok`; elsewhere it only fetches. `new`,
+publishes only in a repo opted in with `lane init --push-ok`; elsewhere it fetches, and only
+empties a ledger this same checkout published while it was opted in (below). `new`,
 `adopt`, `open` (which unparks), `done` and `park` run the same sync as their last step in an
 opted-in repo, and a failure only warns (`coord: not published`): the lane stands, and a later
 `lane sync` catches up. Only checked fields leave the device (an id, a valid branch name, an ISO
@@ -1922,7 +1923,9 @@ time), since lane.json is sandbox-writable; origin's URL goes without any user o
 A ledger stays under what other devices read (64 KiB): past it, the last lanes are left out and
 counted (`left_out`). The snapshot is capped too (4 MiB): past it, the biggest device's ledgers
 are left out first, and the sync says so. A repo that leaves `--push-ok` keeps its last ledger
-until a bare `lane sync` there, which empties it.
+until a bare `lane sync` there, which empties it. A ledger names the checkout that wrote it (16
+hex of a hash of its git dir, never the path), so a never-opted clone of the same origin on the
+device leaves it alone.
 
 **What the board shows:** `lane ls` reads the snapshot without the network or the store's lock,
 so it works sandboxed and offline: one `remote: lane <id> (<branch>) on <device> (<person>),
@@ -1947,7 +1950,9 @@ the bare `git fetch origin` to run first; an id this device has refuses too.
 Known limits: the snapshot is as old as the last sync, which the board says. A device that never
 syncs again keeps its last ledger on the board, with its age. The ledger reads only the live
 lanes of repos opted in with `--push-ok`; another repo's lanes stay off every other board, once a
-bare `lane sync` there has emptied any ledger it published while opted in.
+bare `lane sync` there has emptied any ledger it published while opted in. Two opted-in clones
+of one origin on one device share a project key, so each publish replaces the other's ledger:
+keep one clone per project per device, with its lanes as worktrees.
 
 ## macOS (lane macos-port, 2026-11-30)
 

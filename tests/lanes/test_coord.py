@@ -146,6 +146,23 @@ class Sync(CoordBase):
         self.lane("sync")
         self.assertEqual(self.ids("pc"), [])
 
+    def test_a_repo_never_opted_in_publishes_nothing(self):
+        self.lane("init", "--device", "pc", "--coord-repo", self.coord_url)
+        self.lane("new", "alpha")
+        self.lane("sync")
+        self.assertEqual(self.git("--git-dir", self.coord, "for-each-ref", "refs/heads/device/"),
+                         "")
+
+    def test_another_clone_never_empties_this_ones_ledger(self):
+        # Two clones of one origin on one device: each its own lanes registry, one project key.
+        self.join()
+        self.lane("new", "alpha")
+        other = os.path.join(self.tmp, "proj-b")
+        self.git("clone", "-q", self.origin, other, cwd=self.tmp)
+        self.lane("init", "--root", os.path.join(self.tmp, "proj-b-lanes"), cwd=other)
+        self.lane("sync", cwd=other)
+        self.assertEqual(self.ids("pc"), ["alpha"])
+
     def test_two_devices_never_collide_and_each_board_shows_the_other(self):
         self.join()
         mac = Device(self, "mac", "Hayden")
@@ -364,7 +381,7 @@ class Units(CoordBase):
                   "path": self.tmp},
                  {"id": "big", "branch": "lane/big", "created": "x" * 70000, "path": self.tmp},
                  {"id": "bad", "branch": "a..b", "created": None, "path": self.tmp}]
-        repo = mock.Mock(lanes=lambda: lanes)
+        repo = mock.Mock(lanes=lambda: lanes, common_dir=self.tmp)
         with mock.patch.object(self.mod, "parked_stamp", lambda r, x: None):
             got = self.mod.coord_ledger(repo, coord, "https://github.com/o/r")["lanes"]
         self.assertEqual(got, [{"id": "big", "branch": "lane/big", "since": None,
@@ -396,7 +413,7 @@ class Units(CoordBase):
         coord = self.mod.Coord("file:///x", "pc", "Hayden")
         lanes = [{"id": f"lane-{i:03d}", "branch": f"lane/lane-{i:03d}-{'x' * 150}",
                   "created": "2026-12-08T00:00:00+00:00", "path": self.tmp} for i in range(400)]
-        repo = mock.Mock(lanes=lambda: lanes)
+        repo = mock.Mock(lanes=lambda: lanes, common_dir=self.tmp)
         with mock.patch.object(self.mod, "parked_stamp", lambda r, x: None):
             ledger = self.mod.coord_ledger(repo, coord, "https://github.com/o/r")
         text = json.dumps({**ledger, "updated": "2026-12-08T00:00:00+00:00"}, indent=2) + "\n"
@@ -427,3 +444,28 @@ class Units(CoordBase):
             with mock.patch.object(self.mod, "SNAPSHOT_MAX", 10), \
                     self.assertRaisesRegex(self.mod.LaneError, "coord.json"):
                 self.mod.coord_snapshot(coord)
+
+    def test_a_long_repo_name_keys_within_what_readers_take(self):
+        key = self.mod.project_key("https://github.com/" + "a" * 39 + "/" + "b" * 100)
+        self.assertTrue(self.mod.PROJECT_RE.fullmatch(key), key)
+        self.assertEqual(key, self.mod.project_key("git@github.com:" + "A" * 39 + "/"
+                                                   + "b" * 100 + ".git"))
+
+    def test_the_ledger_cap_encodes_a_handful_of_times(self):
+        coord = self.mod.Coord("file:///x", "pc", "Hayden")
+        lanes = [{"id": f"l{i:05d}", "branch": f"lane/l{i:05d}", "created": None,
+                  "path": self.tmp} for i in range(5000)]
+        repo = mock.Mock(lanes=lambda: lanes, common_dir=self.tmp)
+        real, calls = self.mod.ledger_text, []
+
+        def counted(ledger):
+            calls.append(1)
+            return real(ledger)
+        with mock.patch.object(self.mod, "parked_stamp", lambda r, x: None), \
+                mock.patch.object(self.mod, "ledger_text", counted):
+            ledger = self.mod.coord_ledger(repo, coord, "u")
+        self.assertLessEqual(len(calls), 20)
+        self.assertLessEqual(len(real(ledger).encode()), self.mod.COORD_READ)
+        # As many lanes as fit: one more would pass the cap.
+        more = dict(ledger, lanes=lanes and ledger["lanes"] + [ledger["lanes"][-1]])
+        self.assertGreater(len(real(more).encode()), self.mod.COORD_READ)

@@ -7811,7 +7811,9 @@ def project_key(url: str) -> str:
     """A project's file name in a device's ledger: owner__name for a GitHub remote (lowercase, as
     GitHub ignores case), else url- and 16 hex of the URL's sha256."""
     if m := GITHUB_URL_RE.fullmatch(url):
-        return f"{m[1]}__{m[2]}".lower()
+        key = f"{m[1]}__{m[2]}".lower()
+        # GitHub allows 39 + 2 + 100 characters; readers take PROJECT_RE's 128.
+        return key if len(key) <= 128 else "gh-" + hashlib.sha256(key.encode()).hexdigest()[:16]
     return "url-" + hashlib.sha256(url.encode()).hexdigest()[:16]
 
 
@@ -7860,15 +7862,30 @@ def coord_ledger(repo: Repo, coord: Coord, url: str) -> dict:
                 and isinstance(x.get("branch"), str) and lanelib.valid_branch(x["branch"]):
             lanes.append({"id": x["id"], "branch": x["branch"], "since": since,
                           "parked": parked_stamp(repo, x) is not None})
-    ledger = {"device": coord.device, "person": coord.person, "project": url, "lanes": lanes}
+    ledger = {"device": coord.device, "person": coord.person, "project": url,
+              "checkout": checkout_id(repo), "lanes": lanes}
     # Every field is bounded, the count isn't (lane.json records are sandbox-writable too): past
     # what other devices read (COORD_READ), they would drop the whole ledger, so the last lanes
     # are left out and counted.
-    total = len(lanes)
-    while lanes and len(ledger_text(ledger).encode()) > COORD_READ:
-        lanes.pop()
-        ledger["left_out"] = total - len(lanes)
+    # Bisected on the count, so a few encodes settle it however many records there are.
+    def fits(n: int) -> bool:
+        return len(ledger_text({**ledger, "lanes": lanes[:n],
+                                "left_out": len(lanes) - n}).encode()) <= COORD_READ
+    if not fits(len(lanes)):
+        lo, hi = 0, len(lanes)  # fits(lo), not fits(hi)
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            lo, hi = (mid, hi) if fits(mid) else (lo, mid)
+        ledger["left_out"] = len(lanes) - lo
+        ledger["lanes"] = lanes[:lo]
     return ledger
+
+
+def checkout_id(repo: Repo) -> str:
+    """Which checkout of the project wrote a ledger: 16 hex of its git dir's path, never the
+    path itself. Two clones of one origin on one device share a project key; only the one that
+    published a ledger empties it."""
+    return hashlib.sha256(os.path.realpath(repo.common_dir).encode()).hexdigest()[:16]
 
 
 def ledger_text(ledger: dict) -> str:
@@ -7922,12 +7939,12 @@ def coord_read(store: str) -> dict[str, dict[str, dict]]:
 
 
 def coord_push(store: str, coord: Coord, key: str, ledger: dict,
-               only_if_present: bool = False) -> bool:
+               only_ours: bool = False) -> bool:
     """Commit ledger as projects/<key>.json on top of this device's branch as last fetched and
     push it to device/<device>, never forced; False (nothing pushed) when the ledger there
     already lists the same lanes. A refused push (another writer moved the branch since the
-    fetch) raises, with the store's ref unmoved. only_if_present pushes nothing when the branch
-    holds no file for key (an empty ledger replaces only one that is there)."""
+    fetch) raises, with the store's ref unmoved. only_ours pushes nothing unless the branch holds
+    a file for key that this ledger's checkout wrote (an empty ledger replaces only that)."""
     env = sync_env(store)
     ref = COORD_REFS + coord.device
     tip = sgit(["rev-parse", "--verify", "--quiet", ref], store, env, "reading this device's "
@@ -7935,11 +7952,11 @@ def coord_push(store: str, coord: Coord, key: str, ledger: dict,
     root = coord_tree(store, env, tip) if tip else {}
     files = coord_tree(store, env, f"{tip}:projects") if tip else {}
     name = f"{key}.json"
-    if only_if_present and name not in files:
+    old = coord_blob(store, env, files[name][2]) if name in files else None
+    if only_ours and (old is None or old.get("checkout") != ledger.get("checkout")):
         return False
-    if name in files and (old := coord_blob(store, env, files[name][2])) is not None:
-        if {k: v for k, v in old.items() if k != "updated"} == ledger:
-            return False
+    if old is not None and {k: v for k, v in old.items() if k != "updated"} == ledger:
+        return False
     text = ledger_text(ledger)
     blob = sgit(["hash-object", "-w", "--stdin"], store, env, "writing the ledger",
                 input=text).stdout.strip()
@@ -7999,8 +8016,9 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
             # Left --push-ok since its last publish: empty the ledger it left, or other boards
             # would show those lanes, and refuse their ids, for good.
             held.intact(config, "Nothing was pushed: rerun")
-            empty = {"device": coord.device, "person": coord.person, "project": url, "lanes": []}
-            if coord_push(held.path, coord, key, empty, only_if_present=True):
+            empty = {"device": coord.device, "person": coord.person, "project": url,
+                     "checkout": checkout_id(repo), "lanes": []}
+            if coord_push(held.path, coord, key, empty, only_ours=True):
                 lines.append(f"coord: emptied device/{coord.device}'s ledger of {key}: this repo "
                              "is no longer opted in")
             lines.append("coord: this repo isn't opted in (`lane init --push-ok`), so its lanes "
