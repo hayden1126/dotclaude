@@ -1887,18 +1887,17 @@ lock only while it holds a repo lock, and park already refuses a lane holding or
 
 ## Lanes on several devices (lane two-machine, PR 3a, 2026-12-08)
 
-Hayden runs lanes on three or four devices on one Tailscale network, possibly in different
-countries, and a lane may change hands between devices and people (decisions in the lane's
-record, 2026-12-05 and 2026-12-07). Each device has its own lanes registry, state dir and
-sessions; this part lets every board show the other devices' lanes. It is display only: no
-claim, push OK or lock comes from another device's ledger.
+Lanes may run on several devices, and a lane may change hands between devices and people
+(decisions in the lane's record, 2026-12-05 and 2026-12-07). Each device has its own lanes
+registry, state dir and sessions; this part lets every board show the other devices' lanes. It
+is display only: no claim, push OK or lock comes from another device's ledger.
 
 **Setup, once per device:** a bare `lane init --coord-repo <url> --device <name> --person <who>`.
 The three keys go in the machine config (`lanes-machine.toml` in the state dir), so every repo on
 the device shares them. `--coord-repo` asks (it names where the device's ledger is pushed);
 `--device` and `--person` don't. The coordination repo is one private GitHub repo of Hayden's for
-every project (hayden1126/lanes-coord): public repos keep only `lane/<id>` branches and PRs, and
-device names and people stay out of them.
+every project: public repos keep only `lane/<id>` branches and PRs, and device names and people
+stay out of them.
 
 **Layout:** one branch per device, `device/<name>`, so two devices never push the same ref. Each
 holds `projects/<key>.json` per project, where key is `owner__name` for a GitHub remote and
