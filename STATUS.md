@@ -13,10 +13,10 @@ Lead branch: `chore/after-pr4` (the lead's STATUS commits; the lane next in merg
 them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Done (recent; git, the linked plans and memory hold the detail)
-- **tmux indicator and sounds** (live on HAYPC; [[dotclaude-tmux-indicator]]):
+- **tmux indicator and sounds** (live on the PC; [[dotclaude-tmux-indicator]]):
   `hooks/session-pane.sh` decides tab vs off-tab (its header holds the rules), `tmux-claude-status`
   maps a background session to its tab. Ring decisions: `ring.log`.
-- **Sandbox gap fixes** (installed on HAYPC): code that runs outside the sandbox is `denyWrite`, tool
+- **Sandbox gap fixes** (installed on the PC): code that runs outside the sandbox is `denyWrite`, tool
   tokens and shell history are `denyRead`. Findings: `~/scratch/sandbox-audit/FINDINGS.md` (private).
 - **Merged and live:** PRs #62 to #73 (watch guard, hook payload sweep, git permission
   rules, `rm` never asks, tmux and sandbox fixes, the chrome-devtools 1.9.0 pin, the deck geometry
@@ -34,17 +34,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   `PLAN.md`, behavior in README "Tabs come back after a reboot", decisions in
   [[dotclaude-tmux-restore]]). Ran for real on 2026-10-13 (`restore.log`, 13:58
   local).
-- **Green only for a real ask** (PR #74, live on HAYPC): the wait hook matches
+- **Green only for a real ask** (PR #74, live on the PC): the wait hook matches
   `permission_prompt|elicitation_dialog`. The cause is inferred, not proven; if a window goes green
   again with no ask, log `notification_type` in `tmux-state.sh`.
-- **Overwrite guard and memory under git** (PR #75; installed and smoke-tested on HAYPC
+- **Overwrite guard and memory under git** (PR #75; installed and smoke-tested on the PC
   2026-10-06: a fresh session's blind Write was denied, and `memory.git` took its first commit).
   The brief's "Results" holds the experiments and Hayden's calls. **Watch:** `overwrite-guard.log`
   for denies that were really reads (the replay predicts about 6% of overwrites). The Write tool's
   own check is gone since 2.1.286; if Anthropic restores it, read-proof becomes redundant but
   harmless.
 - **Delete guard for sandbox-off commands** (PR #78; installed from its branch and smoke-tested on
-  HAYPC 2026-10-06: a fresh session's sandbox-off `rm -rf "$TMPDIR"/...` was
+  the PC 2026-10-06: a fresh session's sandbox-off `rm -rf "$TMPDIR"/...` was
   denied before it ran). Rules and accepted limits: `hooks/delete_guard.py`'s docstring.
   Its replay numbers are in that docstring. **Watch:** `delete-guard.log` for a
   deny of a safe command. Same PR: the finish-before-merge rule (CLAUDE.md Boundaries, handoff
@@ -54,7 +54,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   2026-10-07, while `git log --output=` asked). The rules and their `cd`/`-C` limits: README.
   The classifier refuses edits that add allow rules ("Self-Modification"): Hayden applies those.
 - **A plain `setup-tmux.sh` re-run keeps `base.conf`** (`fix/tmux-base-sticky`; installed from its
-  branch 2026-10-07, and a plain re-run on HAYPC left `~/.tmux.conf` unchanged). The PR #70 install
+  branch 2026-10-07, and a plain re-run on the PC left `~/.tmux.conf` unchanged). The PR #70 install
   ran it without `--base`, which then meant "drop base.conf"; the live server kept `mouse on` until
   a reboot brought up a server with no mouse, click-to-tab or Ctrl-b Enter menu. `--no-base` now
   drops it.
@@ -63,7 +63,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   `gh pr ready 999999` straight to GitHub). The verbs and the test that ties rules to the
   workflow docs: README's permissions paragraph; why: [[policy-to-complete-rules]].
 - **Star and Shelve Claude tabs** (PR #83, `feat/tmux-shelf`; installed from its branch and
-  smoke-tested by Hayden on HAYPC 2026-10-08: right-click Star and Shelve, the Shelf, reopen).
+  smoke-tested by Hayden on the PC 2026-10-08: right-click Star and Shelve, the Shelf, reopen).
   Right-click a tab, Ctrl-b S or Ctrl-b Enter: Star (★, a bookmark that follows the tab across
   `/clear`) or Shelve (save and close; restore skips it; reopening takes it off). Design,
   situations, limits: `PLAN.md`; behavior: README "Star and Shelve keep a chat after its tab
@@ -102,7 +102,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     stop-check` for that replay. Lock-guard merged 2026-11-30 as #193 (merge 8a16acb: opt-in
     PATH wrappers refuse an unlocked heavy run in a lane session, and one-use lock tickets, opt-in
     per repo with `lane init --lock-tickets`), installed from main; its scoped `systemd-run` test
-    skips on HAYPC, which has no systemd user manager. Macos-port's PR 1 merged 2026-11-30 as #192
+    skips on the PC, which has no systemd user manager. Macos-port's PR 1 merged 2026-11-30 as #192
     (merge b6c1fd3: setup.sh and the hooks run on macOS, smoke-tested on Hayden's Mac), installed
     from main; the lane stays open for PR 2 (the /proc readers, lane, /pass, tmux), which follows
     lock-queue. Lock-queue's PR 1 merged 2026-11-30 as #194 (merge 7d26b37: `lane lock` queues
@@ -230,7 +230,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     after the merge command returns, and `lane ls --check` shows the gate's reason; installed
     from main),
     practices (#169, 2026-11-07, merge 459bda9: the `dependencies` skill and SEC-64, the install
-    check, live on HAYPC; hackathon mode turns SEC-64 off through Hayden's own `practices-gate`
+    check, live on the PC; hackathon mode turns SEC-64 off through Hayden's own `practices-gate`
     line at kickoff; installed from main; the lane stays open for later PRs),
     hackathon (#168, 2026-11-06, merge 18869e2: the hackathon mode skills, `interview`,
     `frontend-motion`, `secret-scan`, the SEC-64 kickoff step; installed from main),
@@ -512,7 +512,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     skill). Small; it changes lane practices' file. Picked: rides practices' next turn (Hayden,
     2026-11-19).
   - **A macOS port of setup** (Hayden, 2026-11-19: "Remote now, port later"; a new MacBook
-    reaches HAYPC over ssh meanwhile): setup has never run on macOS. Known gaps from the code:
+    reaches the PC over ssh meanwhile): setup has never run on macOS. Known gaps from the code:
     lanes, /pass, the delete guard, the session registry and the tmux scripts read /proc; the
     excluded-command hook in settings.json calls GNU `timeout`, and its fallback blocks git push,
     gh and lane when that fails; hooks need python 3.11 or 3.12 (macOS ships 3.9); notifications
@@ -748,7 +748,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - **Links in tmux panes don't open** (Hayden, 2026-11-11): tmux 3.7c drops OSC 8 hyperlinks
     unless the outer terminal has the `hyperlinks` feature, and Windows Terminal isn't
     auto-detected (`tmux list-clients -F '#{client_termfeatures}'` showed none). The lead set
-    `terminal-features ',xterm-256color:hyperlinks'` live on HAYPC's server (gone at the next
+    `terminal-features ',xterm-256color:hyperlinks'` live on the PC's server (gone at the next
     server start). Hayden confirmed links open at once with plain Ctrl+click: no reattach, and
     `mouse on` doesn't block it. Fix: one line beside the `progressbar` one in
     `tmux/claude.conf`; rides the next PR after Nov 16.
@@ -1069,9 +1069,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   `~/.claude/settings.json` first and diff it after: the baseline's `permissions` replaces the live
   one (personal rules go in `settings.machine.json`). Without an overlay, install by hand per the
   docs' install order: the policy hook fails closed. Remove a dangling
-  `~/.claude/hooks/danger-guard.sh` link (ask first). HAYPC is done. `./setup-tmux.sh` where tmux is
+  `~/.claude/hooks/danger-guard.sh` link (ask first). The PC is done. `./setup-tmux.sh` where tmux is
   used; a fresh WSL clone needs `./setup-chrome-wsl.sh` once.
-- **Delegation hardening: live on HAYPC** (`docs/delegation.md`; `skills/delegation/SKILL.md` is the
+- **Delegation hardening: live on the PC** (`docs/delegation.md`; `skills/delegation/SKILL.md` is the
   operating guide). Retune `[deadline]` and `liveness.toml` only when `due` asks for `audit
   --monthly`, and only for groups not marked `too few to retune`. After a probe run by hand,
   `delegation-ledger exclude --id <id> --why probe`.
@@ -1097,7 +1097,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `bridge:session_01WdHsGfEYXBUHZLYSQEZX46`) after the PC lanes. Open with Hayden: the C: reclaim
     steps (Temp, fstrim, `wsl --update`, `wsl --shutdown`, `wsl --manage Ubuntu --compact`, then
     Docker); the Mac's pull and `./setup.sh` through #217; PC-Mac message prompts and
-    `isolatePeerMachines`; HAYPC cooling. After the restart check: `df -h /mnt/c`, the Ubuntu
+    `isolatePeerMachines`; the PC cooling. After the restart check: `df -h /mnt/c`, the Ubuntu
     ext4.vhdx size, `vm.compaction_proactiveness` (resets to 0 each boot). Slots: trial only,
     `--wait 3600`; verify every trial log yourself.
   - **2026-12-08: #214 (thermal log) merged as 2d2a831**, chain done: DA15 clean, `lane sync-main
@@ -1145,8 +1145,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     **For two-machine when it reopens (mac-tests relayed after the park):** the Mac lead's two
     "spike-5" sends (bare name, then name [ref] after re-listing) both delivered, which is why
     the PC lead got it twice; refs to other PC sessions failed "not reachable" earlier the same
-    day. One PC session reached the Mac under three from-names (haypc-dynamic-petal,
-    haypc-valiant-curry, haypc-parsed-volcano) from one bridge id, while its Mac listing row kept
+    day. One PC session reached the Mac under three from-names (three generated
+    Remote Control names) from one bridge id, while its Mac listing row kept
     one name; the bridge id was the only stable address. Two sends with isolatePeerMachines true
     returned at once with no ask in the sender's session.
   - **2026-12-07, from the Mac's report (Hayden's picks in the Mac window):** (1) two-machine
@@ -1177,7 +1177,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `vm.compaction_proactiveness` reads 20 after this boot. Docker not started yet. disk-watch
     opened (main:16) with the run rules.
   - **2026-12-08: Docker Desktop died at 08:30Z because C: filled** (vulcan lead's report, Hayden's
-    ask; private memory haypc-docker-disk-full-2026-12-08 holds the evidence). The offlined data disk
+    ask; the lead's private memory holds the evidence). The offlined data disk
     stays busy until `wsl --shutdown`. Hayden's picks: reclaim Ubuntu's ~107 GB vhdx slack with
     `sudo fstrim -a`, `wsl --update` (2.5.10 to 3.0.5), `wsl --shutdown`, `wsl --manage Ubuntu
     --compact` (he runs them; no backup fits); and lane disk-watch (created from 473069f, not opened
@@ -1255,7 +1255,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     load, memory and lane lock holders; opt-in `setup-thermal-log.sh`, a `thermal-log` reader.
     Merges after the current order. practices #205 given its trial slot (carry fb88151 first).
   - **2026-12-07 ~11:50:** two-machine parked (draft #213 at 4a83c36, pushed; PR 3a's plan
-    approved in its record, after #213; reopen at #213's turn). HAYPC's 05:59 restart was a
+    approved in its record, after #213; reopen at #213's turn). The PC's 05:59 restart was a
     planned Windows Update, not a crash. practices #205: review 3 rerunning after the restart,
     then its slot ask.
   - **2026-12-07: the Mac's dotclaude is current at b226f4e** (#211, #206, #204 on top of #208;
@@ -1267,7 +1267,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     accepted: lanes 1249, setup 2944, delegation 882 OK; trial exit 1 only for a textual conflict
     with next-adopt in `skills/lanes/scripts/lane` (both add a `lane init` flag at the same two
     spots; keep both). next-adopt merges first: tell it when it opens; two-machine resolves at its
-    turn and retrials. HAYPC reset at ~19:05 EST (details in memory, not here); practices #205 waits
+    turn and retrials. The PC reset at ~19:05 EST (details in memory, not here); practices #205 waits
     on Hayden in its window.
   - **2026-12-06: #204 (two-machine PR 1, sync-main fix) merged as b226f4e**, chain done: DA15
     clean, `lane sync-main 204`, reinstalled from main (hold released), CLAUDE.md link checked.
@@ -1457,7 +1457,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     post-upgrade quick canary (`delegation-ledger due --background quick audit`, 2.1.303) from
     cross-lane's `delegation-ledger` about when #123's reinstall ran. Wait for it to exit
     (about 5 min), then rerun `lane done`; the job is blockfix's, so never kill it.
-  - **Watch (PR 4, live on HAYPC):** `context-watch.err` in the state dir (a Stop that timed out
+  - **Watch (PR 4, live on the PC):** `context-watch.err` in the state dir (a Stop that timed out
     waiting for its reply, and the watcher's Python errors; once compact-check merges, also a line
     when a checkout under a lanes root resolves to no lane, so autopass falls back to off). Not yet
     seen live: a refused pass's
@@ -1466,7 +1466,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `.claude/worktrees/`): `tests/setup`, `tests/pass`, `tests/lanes`, `tests/delegation`. The
     last full run (lane guard-b at 210c7e2, 2026-10-14, under `lane lock suite`) was green:
     setup 992, lanes 260, delegation 671.
-  - **Root cause of the timing flakes (lane lane-addr, 2026-10-14):** HAYPC's wall clock steps
+  - **Root cause of the timing flakes (lane lane-addr, 2026-10-14):** the PC's wall clock steps
     -2.7 s then +5.4 s about every 33 s (`time.time()` minus `time.monotonic()`; evidence:
     `.git/lanes/_closed/lane-addr-2026-10-14/.lane/artifacts/clock-steps.txt`). It matches the setup, ctx, handoff-reminder and
     ledger flakes. `systemd-timesyncd` is active inside WSL2 beside WSL's own host time sync,
@@ -1525,7 +1525,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - Evaluated and SKIPPED, do not re-raise: (a) wiring `handoff-reminder.sh` into the
   loop-engineering inner loop; (b) cross-platform notifiers for the toast (YAGNI on WSL-only);
   (c) a CLAUDE.md nudge to create more native tasks (revisit only if a 4-6 step job with no tasks
-  shows up); (d) scrubbing `HAYPC`, `hq` and `~/vault` from STATUS.md, `skills/delegation/SKILL.md`
+  shows up); (d) scrubbing the PC's device name, `hq` and `~/vault` from STATUS.md, `skills/delegation/SKILL.md`
   and `BRIEF.md` (the post's code links pin `7ed72e9`, which already shows them); (e) a `/pass
   clear` mode that types `/clear` and lets the model call `EnterPlanMode` instead of respawning
   (Hayden dropped it 2026-11-08): plan mode would rest on the model's choice instead of the
