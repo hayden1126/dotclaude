@@ -503,6 +503,30 @@ class LockSpace(NamedTuple):
 MACHINE_LOCKS = os.path.join("~", ".cache", "claude-sandbox", "lane-locks")
 MACHINE_CONFIG = "lanes-machine.toml"  # in the state dir, beside lanes/: no sandbox writes it
 MACHINE_READ = 1 << 16  # bytes of the machine config read
+# Cross-device coordination: the machine config's keys -> init's flags (dest names). device
+# names this device's branch in the coordination repo (device/<device>), person who works on it,
+# coord-repo the private repo every device's ledger lives in (docs/lanes.md, "Lanes on several
+# devices").
+COORD_KEYS = {"device": "device", "person": "person", "coord-repo": "coord_repo"}
+DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+PERSON_RE = re.compile(r"[^\x00-\x1f\x7f]{1,64}")
+# https, ssh or file (the transports sync_env allows), or scp-like user@host:path; never a
+# leading '-' (an option to git) or another transport (ext:: runs a command).
+COORD_URL_RE = re.compile(r"(?:https://|ssh://|file://)[^\s]+|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:"
+                          r"[^\s]+")
+
+
+def coord_problem(key: str, value: str) -> str | None:
+    """Why value can't be the machine config's key (COORD_KEYS), or None."""
+    if key == "device" and not DEVICE_RE.fullmatch(value):
+        return (f"--device {value!r}: lowercase letters, digits and '-', starting with a letter or "
+                "digit, at most 32 (it names the branch device/<name>)")
+    if key == "person" and not PERSON_RE.fullmatch(value):
+        return f"--person {value!r}: 1 to 64 printable characters"
+    if key == "coord-repo" and not COORD_URL_RE.fullmatch(value):
+        return (f"--coord-repo {value!r}: an https://, ssh:// or file:// URL, or user@host:path, "
+                "with no spaces")
+    return None
 
 
 def machine_space() -> LockSpace:
@@ -596,7 +620,8 @@ def machine_map(cfg: dict, mcfg: dict) -> dict[str, list[tuple[str, bool]]]:
 
 
 def machine_flags(args) -> bool:
-    return args.machine_locks is not None or args.machine_shared_locks is not None
+    return any(getattr(args, k) is not None for k in ("machine_locks", "machine_shared_locks",
+                                                       *COORD_KEYS.values()))
 
 
 @contextlib.contextmanager
@@ -637,12 +662,20 @@ def init_machine(args) -> dict:
     _, shared = machine_locks(mcfg)  # after --machine-locks too: one that drops a shared lock
     if shared:
         mcfg["shared-locks"] = ",".join(n + (f"={c}" if c else "") for n, c in shared.items())
+    for key, attr in COORD_KEYS.items():  # this device's coordination (cross-device lanes)
+        value = getattr(args, attr)
+        if value == "":
+            mcfg.pop(key, None)
+        elif value is not None:
+            if why := coord_problem(key, value):
+                raise LaneError(why)
+            mcfg[key] = value
     return mcfg
 
 
 def write_machine_config(mcfg: dict) -> None:
-    body = ("# machine lock config, written by `lane init`; flat keys only. Every repo's lanes "
-            "share these locks.\n")
+    body = ("# machine config, written by `lane init`; flat keys only. Every repo's lanes "
+            "share these locks and this device's coordination keys.\n")
     body += "".join(f"{k} = {toml_value(v)}\n" for k, v in mcfg.items())
     lanelib.write_text(machine_config_path(), body)
 
@@ -1713,13 +1746,19 @@ def cmd_new(args) -> None:
                         f"{repo.main}")
     cfg = repo.config()
     reqs = requests(args.claim)
-    branch = args.branch or args.id
+    # In a repo opted in with --push-ok a lane's branch is lane/<id> (Hayden's pick, 2026-12-07):
+    # the name a shared lane may push without asking (hooks/push_guard.py), and the one other
+    # devices' trials fetch (`lane trial --remote`).
+    opted = cfg.get("push-ok") is True
+    branch = args.branch or (f"lane/{args.id}" if opted else args.id)
     if not lanelib.valid_branch(branch):
         raise LaneError(f"bad branch name {branch!r}: letters, digits, '.', '_', '/', '+', '-', "
                         "starting with a letter or digit")
     path = os.path.join(cfg["root"], args.id)
     base = cfg.get("base", "origin/main")
     check_unregistered(repo, args.id)  # again under the lock; first so a rerun says so, not gh
+    if why := held_elsewhere(repo, args.id):  # offline, from the last `lane sync`
+        raise LaneError(f"{why}. {NO_LANE}")
     harden_git_env(repo)  # no hook fires on its fetch or `worktree add` (post-checkout)
     # Its fetch and `worktree add -b` move refs, and a reflog link takes their log lines (LR4).
     tamper_gate(repo, "Nothing was written: find out who made each, remove it, then rerun")
@@ -1750,6 +1789,14 @@ def cmd_new(args) -> None:
                     raise LaneError(f"branch {branch} was the head of {prs}: `lane ls` would show "
                                     "that PR as this lane's. Name another with --branch, or pass "
                                     "--reuse-branch")
+            # Another device's lane, or one handed over: never two lanes on one branch. Asked
+            # with --reuse-branch too, which takes it over: the lane starts at the base (its
+            # check, LR7, is against the base's tree) and merges origin's branch itself.
+            taken = opted and on_remote(repo, cfg, branch)
+            if taken and not args.reuse_branch:
+                raise LaneError(f"origin already has branch {branch}: another device's lane, or "
+                                "one handed over. Pick another id, or pass --reuse-branch to "
+                                f"take it over. {NO_LANE}")
             config = fresh_store(vstore, NO_LANE)
             vstore.recheck(NO_LANE)
             fill_new_store(repo, vstore.path, *base_parts(repo, cfg), base_sha)
@@ -1832,6 +1879,10 @@ def cmd_new(args) -> None:
         run_setup(repo, lane)
         check_worktree(lane, seed_ask=True)  # after the setup, which may set core.hooksPath
         lane = finished_lane(repo, lane)
+        if taken:
+            remote = base_parts(repo, cfg)[0]
+            say(f"  {branch} starts at the base; origin's {branch} holds the giver's commits: "
+                f"in the lane, run `git merge {remote}/{branch}` (fetched just now)")
         say(f"cd {lane['path']} && claude")
 
 
@@ -2672,6 +2723,10 @@ def cmd_ls(args) -> int | None:
         print_board(rows)
     else:
         say("no lanes (`lane new <id>` makes one)")
+    # Text only: `--json` stays this device's lanes, since hooks/handoff_gate.py matches its rows
+    # by branch, and a lane handed over here keeps the branch the giver's row shows.
+    for line in coord_lines(repo):
+        say(line)
     try:
         caps = shared_locks(repo.config())
     except LaneError as e:  # the lock lines still show; `lane lock` refuses until it is fixed
@@ -5233,6 +5288,36 @@ def trial_lanes(repo: Repo, me: dict, ids: list[str],
     return [x for x in live if not ids or x["id"] in ids]
 
 
+def on_remote(repo: Repo, cfg: dict, branch: str) -> bool:
+    """Whether the base's remote has branch, asked now (`ls-remote`)."""
+    remote = base_parts(repo, cfg)[0]
+    head = f"refs/heads/{branch}"
+    p = git(["ls-remote", remote, head], repo.toplevel)
+    if p.returncode != 0:
+        line = (p.stderr.strip().splitlines() or ["unknown error"])[-1]
+        raise LaneError(f"ls-remote {remote} {head} failed ({line}). {NO_LANE}")
+    return any(f[1:] == [head] for f in map(str.split, p.stdout.splitlines()))
+
+
+def trial_remotes(repo: Repo, me: dict, ids: list[str]) -> list[tuple[str, str]]:
+    """(id, sha) of each other device's lane `--remote` names: the base remote's lane/<id> as
+    last fetched. The trial never fetches (it runs sandboxed, without the credential); a lane
+    this device has, or a ref missing, refuses."""
+    remote = base_parts(repo, repo.config())[0]
+    local = {x["id"] for x in repo.lanes()}
+    out = []
+    for lane_id in dict.fromkeys(ids):
+        check_id(lane_id)
+        if lane_id == me["id"] or lane_id in local:
+            raise LaneError(f"lane {lane_id} is a lane of this device: name it without --remote")
+        ref = f"refs/remotes/{remote}/lane/{lane_id}"
+        if (sha := rev(repo, ref)) is None:
+            raise LaneError(f"no {remote}/lane/{lane_id} here: run a bare `git fetch {remote}` "
+                            "first, then rerun (a trial merges what was last fetched)")
+        out.append((lane_id, sha))
+    return out
+
+
 def cmd_trial(args) -> int:
     """Merge the base and every other live lane's commits onto this lane's HEAD in dangling
     commits, check the merge out in a fresh scratch tree, and run each suite there under a
@@ -5247,6 +5332,7 @@ def cmd_trial(args) -> int:
                         "scratch trees by path, safe only where the sandbox bounds what a symlink "
                         "swapped in for one could reach")
     args.links = trial_links(repo, args.link)  # refused now, never after a wait for the lock
+    trial_remotes(repo, me, args.remote)  # likewise; trial() reads the refs again
     if why := ref_storage_problem(repo):  # likewise
         raise LaneError(why)
     if held_by_caller(repo, TRIAL_LOCK):  # held_locks would let it in, and its sweep then clear
@@ -5262,7 +5348,8 @@ def cmd_trial(args) -> int:
     for name in [*extra, TRIAL_LOCK]:  # each ticket first, as before machine locks existed
         if not held_by_caller(repo, name):
             ticket_needed(repo, name)
-    command = ["lane", "trial", *args.ids, *[x for c in args.run for x in ("--run", c)]]
+    command = ["lane", "trial", *args.ids, *[x for r in args.remote for x in ("--remote", r)],
+               *[x for c in args.run for x in ("--run", c)]]
     # The config's trial-locks first, then `suite`, then their machine locks, under one --wait:
     # the order the docs give wherever both are taken, so a gate holding its own lock and then
     # `suite` can't deadlock with a trial. Every refusal (a ticket, a machine lock) comes before
@@ -5291,7 +5378,9 @@ def trial(repo: Repo, me: dict, args) -> int:
     base_name = cfg.get("base", "origin/main")
     links = args.links  # checked in cmd_trial, before the lock
     trees = worktree_heads(repo)
-    others = trial_lanes(repo, me, args.ids, trees)
+    # --remote with no ids merges only the remote lanes, so a remote conflict's "alone" hint
+    # (conflict_line) tries it with this lane alone.
+    others = [] if args.remote and not args.ids else trial_lanes(repo, me, args.ids, trees)
     tmp = os.path.realpath(tempfile.gettempdir())
     root = trial_root(repo)
     trial_leftovers(repo, me["id"], root)
@@ -5328,6 +5417,17 @@ def trial(repo: Repo, me: dict, args) -> int:
             else:
                 conflicts[lane["id"]] = conflict_line(repo, lane["id"], sha, conflicted, chain,
                                                       merged, args.run, args.link)
+        for lane_id, sha in trial_remotes(repo, me, args.remote):  # after this device's lanes
+            label = f"remote {lane_id}"
+            if merged_in(repo, sha, cur):
+                already.append(label)
+                continue
+            cur, conflicted = merge_onto(repo, cur, norm(sha), label)
+            if conflicted is None:
+                merged.append((label, sha))
+            else:
+                conflicts[label] = conflict_line(repo, label, sha, conflicted, chain, merged,
+                                                 args.run, args.link, remote=lane_id)
         lead = norm.lead if norm.changed else None
     if lead:
         say(f"lane trial: STATUS.md is the lead's notes on {lead.name} ({lead.commit[:12]}) in "
@@ -5412,7 +5512,7 @@ def alone_report(commands: list[str], runs: list[SuiteRun], what: str) -> int:
 
 def conflict_line(repo: Repo, lane_id: str, sha: str, conflicted: list[str], chain: dict,
                   merged: list[tuple[str, str]], commands: list[str],
-                  links: list[str]) -> tuple[str, bool]:
+                  links: list[str], remote: str | None = None) -> tuple[str, bool]:
     """(the report's line for lane lane_id, whose head sha conflicted with the merge so far, and
     whether it is the first verdict below: the lane went untried, which fails nothing). chain
     holds the base commit and its name, the baseline, and norm. Merges decide, in this order:
@@ -5424,7 +5524,7 @@ def conflict_line(repo: Repo, lane_id: str, sha: str, conflicted: list[str], cha
         lane's own changes: this lane's conflict;
       - else it is with lanes merged before it: the line names each of them it conflicts with by
         itself (or, when none does, the merge of them all) and how to try the lane with this one
-        alone.
+        alone (`--remote <id>` for another device's lane, remote naming it).
     Not by paths: git conflicts by hunk, not by file, and names a renamed file by its new path.
     Not by this lane's HEAD: it may hold the base already, and then conflicts wherever the base
     does. A lane behind the base that also conflicts with this lane gets the first verdict
@@ -5451,7 +5551,8 @@ def conflict_line(repo: Repo, lane_id: str, sha: str, conflicted: list[str], cha
             "the merge of lane " + ", ".join(other for other, _ in merged) + f" ({paths})")
     # With this trial's `--link`s (the config's apply anyway): unlinked, a suite that can't load
     # fails alike on both runs, which passes, so the rerun would test nothing.
-    alone = shlex.join(["lane", "trial", lane_id, *[x for p in links for x in ("--link", p)],
+    alone = shlex.join(["lane", "trial", *(["--remote", remote] if remote else [lane_id]),
+                        *[x for p in links for x in ("--link", p)],
                         *[x for c in commands for x in ("--run", c)]])
     return (f"lane trial: lane {lane_id} conflicts with {whom}, not with this lane: {lane_id} "
             f"was left out; try it with this lane alone: {alone}"), False
@@ -7728,6 +7829,424 @@ def fill_new_store(repo: Repo, store: str, remote: str, branch: str, base_sha: s
                         "now (force-pushed meanwhile?): rerun")
 
 
+# ---- cross-device coordination ------------------------------------------------------------
+# Each device keeps one ledger file per project (its live lanes in that repo) on its own branch,
+# device/<device>, of a private coordination repo (Hayden's picks, 2026-12-05 and 2026-12-07).
+# `lane sync` fetches every device's branch into a store beside sync-main's (coord.git, which the
+# stores' settings rules keep every lane out of), pushes only this device's branch as a
+# fast-forward, and writes a snapshot (COORD_SNAPSHOT) that `ls` and `new` read offline. `new`,
+# `done` and `park` sync as their last step in a repo opted in with --push-ok, and only warn when
+# it fails. The ledger is display only: no push OK or claim comes from it.
+
+COORD_STORE = "coord"  # the store's name: <stores' dir>/coord.git
+COORD_SNAPSHOT = "coord.json"  # in the stores' dir: every device's ledgers as last fetched
+COORD_SALT = "coord.salt"  # in the stores' dir: this device's random salt for checkout ids
+COORD_REFS = "refs/coord/device/"  # where the store keeps each device's branch
+COORD_READ = 1 << 16  # bytes of one ledger read
+SNAPSHOT_MAX = 1 << 22  # bytes of the snapshot written or read
+PROJECT_RE = re.compile(r"[a-z0-9_.-]{1,128}")
+GITHUB_URL_RE = re.compile(r"(?:https://github\.com/|ssh://(?:git@)?github\.com/|git@github\.com:)"
+                           r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?")
+
+
+class Coord(NamedTuple):
+    url: str
+    device: str
+    person: str
+
+
+def coord_config() -> Coord | None:
+    """This device's coordination keys from the machine config, or None when coord-repo or device
+    is unset (then nothing here runs). A value that fails its check refuses: the file is written
+    only by `lane init`, but not by this run."""
+    mcfg = machine_config()
+    url, device = str(mcfg.get("coord-repo", "")), str(mcfg.get("device", ""))
+    if not url or not device:
+        return None
+    person = str(mcfg.get("person", ""))
+    for key, value in (("coord-repo", url), ("device", device), ("person", person)):
+        if value and (why := coord_problem(key, value)):
+            raise LaneError(f"the machine config {machine_config_path()}: {why}")
+    return Coord(url, device, person)
+
+
+def project_key(url: str) -> str:
+    """A project's file name in a device's ledger: owner__name for a GitHub remote (lowercase, as
+    GitHub ignores case), else url- and 16 hex of the URL's sha256."""
+    if m := GITHUB_URL_RE.fullmatch(url):
+        key = f"{m[1]}__{m[2]}".lower()
+        # GitHub allows 39 + 2 + 100 characters; readers take PROJECT_RE's 128.
+        return key if len(key) <= 128 else "gh-" + hashlib.sha256(key.encode()).hexdigest()[:16]
+    return "url-" + hashlib.sha256(url.encode()).hexdigest()[:16]
+
+
+def age_text(secs: float) -> str:
+    secs = max(0, int(secs))
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if secs >= size:
+            return f"{secs // size}{unit}"
+    return f"{secs}s"
+
+
+def stamp_age(stamp) -> str:
+    when = lanelib.parse_iso(stamp)
+    return "an unknown time" if when is None else age_text(time.time() - when)
+
+
+def public_url(url: str) -> str:
+    """url without the user and password of a scheme://user:pw@host form, which may carry a
+    token: the ledger goes to a repo collaborators may read. An scp-like user@host:path keeps
+    its user (a login name, never a secret git takes there)."""
+    scheme, sep, rest = url.partition("://")
+    if not sep:
+        return url
+    host, slash, path = rest.partition("/")
+    return f"{scheme}://{host.rpartition('@')[2]}{slash}{path}"
+
+
+def own_project(repo: Repo) -> tuple[str, str]:
+    """(origin's URL as published, its project key) for this repo."""
+    url = public_url(remote_url(repo, base_parts(repo, repo.config())[0]))
+    return url, project_key(url)
+
+
+def coord_ledger(repo: Repo, coord: Coord, url: str, salt: str) -> dict:
+    """This device's ledger for repo: its live lanes, sorted by id. updated is left out (the
+    push adds it), so two ledgers compare equal when only the time differs; left_out counts the
+    lanes the size cap dropped."""
+    lanes = []
+    for x in sorted(filter(lanelib.is_live, repo.lanes()), key=lambda x: str(x.get("id"))):
+        # lane.json is sandbox-writable: only checked fields leave the device, so no lane can
+        # grow the ledger past what other devices read (COORD_READ).
+        since = x.get("created")
+        if not (isinstance(since, str) and len(since) <= 40 and lanelib.parse_iso(since)):
+            since = None
+        if isinstance(x.get("id"), str) and lanelib.ID_RE.fullmatch(x["id"]) \
+                and isinstance(x.get("branch"), str) and lanelib.valid_branch(x["branch"]):
+            lanes.append({"id": x["id"], "branch": x["branch"], "since": since,
+                          "parked": parked_stamp(repo, x) is not None})
+    ledger = {"device": coord.device, "person": coord.person, "project": url,
+              "checkout": checkout_id(repo, salt), "lanes": lanes}
+    # Every field is bounded, the count isn't (lane.json records are sandbox-writable too): past
+    # what other devices read (COORD_READ), they would drop the whole ledger, so the last lanes
+    # are left out and counted.
+    # Bisected on the count, so a few encodes settle it however many records there are. Each
+    # try measures what would be pushed: left_out only when a lane is left out.
+    def fits(n: int) -> bool:
+        cut = {"left_out": len(lanes) - n} if n < len(lanes) else {}
+        return len(ledger_text({**ledger, "lanes": lanes[:n], **cut}).encode()) <= COORD_READ
+    if not fits(len(lanes)):
+        lo, hi = 0, len(lanes)  # fits(lo), not fits(hi)
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            lo, hi = (mid, hi) if fits(mid) else (lo, mid)
+        ledger["left_out"] = len(lanes) - lo
+        ledger["lanes"] = lanes[:lo]
+    return ledger
+
+
+def checkout_id(repo: Repo, salt: str) -> str:
+    """Which checkout of the project wrote a ledger: 16 hex of its git dir's path hashed with
+    this device's salt (coord_salt), so a reader of the coordination repo can't confirm a guessed
+    path. Two clones of one origin on one device share a project key; only the one that
+    published a ledger empties it."""
+    data = f"{salt}\0{os.path.realpath(repo.common_dir)}".encode()
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def coord_salt(held: StoreDir) -> str:
+    """This device's salt for checkout ids: 32 random hex in the stores' dir, made once (0600)
+    and kept, since a new salt changes every checkout id and orphans the ledgers they wrote."""
+    raw = lanelib.read_nofollow(held.dfd, COORD_SALT)
+    salt = raw.decode(errors="replace").strip() if raw is not None else ""
+    if re.fullmatch(r"[0-9a-f]{32}", salt):
+        return salt
+    if raw is not None:
+        warn(f"{held.verified}/{COORD_SALT} isn't 32 hex: making a new one (this checkout's "
+             "ledgers from before stay until a publish replaces them)")
+    salt = secrets.token_hex(16)
+    lanelib.write_at(held.dfd, COORD_SALT, salt + "\n")
+    return salt
+
+
+def ledger_text(ledger: dict) -> str:
+    """The ledger as pushed: with its update time."""
+    return json.dumps({**ledger, "updated": lanelib.now_iso()}, indent=2) + "\n"
+
+
+def coord_tree(store: str, env: dict[str, str], tree: str) -> dict[str, tuple[str, str, str]]:
+    """name -> (mode, type, sha) of a tree's entries; {} when tree names none."""
+    p = sgit(["ls-tree", "-z", "--end-of-options", tree], store, env, "reading the ledger",
+             ok=(0, 128))
+    out = {}
+    for entry in p.stdout.split("\0") if p.returncode == 0 else []:
+        meta, tab, name = entry.partition("\t")
+        if tab and len(parts := meta.split()) == 3:
+            out[name] = (parts[0], parts[1], parts[2])
+    return out
+
+
+def coord_blob(store: str, env: dict[str, str], sha: str) -> dict | None:
+    """A ledger blob parsed, or None when too big or not a JSON object."""
+    size = sgit(["cat-file", "-s", sha], store, env, "reading a ledger", ok=None)
+    if size.returncode or not size.stdout.strip().isdigit() or int(size.stdout) > COORD_READ:
+        return None
+    p = sgit(["cat-file", "blob", sha], store, env, "reading a ledger", ok=None)
+    try:
+        data = json.loads(p.stdout) if p.returncode == 0 else None
+    except (ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def coord_read(store: str) -> dict[str, dict[str, dict]]:
+    """device -> project key -> ledger, from every device branch the store holds."""
+    env = sync_env(store)
+    p = sgit(["for-each-ref", "--format=%(refname) %(objectname)", COORD_REFS], store, env,
+             "listing the devices")
+    out: dict[str, dict[str, dict]] = {}
+    for line in p.stdout.splitlines():
+        ref, _, sha = line.partition(" ")
+        device = ref.removeprefix(COORD_REFS)
+        if not DEVICE_RE.fullmatch(device):
+            continue
+        files = coord_tree(store, env, f"{sha}:projects")
+        for name, (_, kind, blob) in sorted(files.items()):
+            key = name.removesuffix(".json")
+            if kind == "blob" and name.endswith(".json") and PROJECT_RE.fullmatch(key):
+                if (ledger := coord_blob(store, env, blob)) is not None:
+                    out.setdefault(device, {})[key] = ledger
+    return out
+
+
+def coord_push(store: str, coord: Coord, key: str, ledger: dict,
+               only_ours: bool = False) -> bool:
+    """Commit ledger as projects/<key>.json on top of this device's branch as last fetched and
+    push it to device/<device>, never forced; False (nothing pushed) when the ledger there
+    already lists the same lanes. A refused push (another writer moved the branch since the
+    fetch) raises, with the store's ref unmoved. only_ours pushes nothing unless the branch holds
+    a file for key that this ledger's checkout wrote (an empty ledger replaces only that)."""
+    env = sync_env(store)
+    ref = COORD_REFS + coord.device
+    tip = sgit(["rev-parse", "--verify", "--quiet", ref], store, env, "reading this device's "
+               "branch", ok=(0, 1)).stdout.strip()
+    root = coord_tree(store, env, tip) if tip else {}
+    files = coord_tree(store, env, f"{tip}:projects") if tip else {}
+    name = f"{key}.json"
+    old = coord_blob(store, env, files[name][2]) if name in files else None
+    if only_ours and (old is None or old.get("checkout") != ledger.get("checkout")):
+        return False
+    if old is not None and {k: v for k, v in old.items() if k != "updated"} == ledger:
+        return False
+    text = ledger_text(ledger)
+    blob = sgit(["hash-object", "-w", "--stdin"], store, env, "writing the ledger",
+                input=text).stdout.strip()
+    files[name] = ("100644", "blob", blob)
+
+    def mktree(entries):
+        body = "".join(f"{m} {t} {s}\t{n}\0" for n, (m, t, s) in sorted(entries.items()))
+        return sgit(["mktree", "-z"], store, env, "writing the ledger's tree",
+                    input=body).stdout.strip()
+    root["projects"] = ("040000", "tree", mktree(files))
+    who = coord.person or coord.device
+    ident = {f"GIT_{r}_{f}": v for r in ("AUTHOR", "COMMITTER")
+             for f, v in (("NAME", who), ("EMAIL", f"{coord.device}@lanes.invalid"))}
+    lanes = len(ledger["lanes"])
+    commit = sgit(["commit-tree", mktree(root), *(["-p", tip] if tip else []), "-m",
+                   f"{coord.device}: {key}, {lanes} lane{'' if lanes == 1 else 's'}"], store,
+                  sync_env(store, **ident), "committing the ledger").stdout.strip()
+    try:
+        sgit(["push", "--quiet", "--end-of-options", coord.url,
+              f"{commit}:refs/heads/device/{coord.device}"], store,
+             sync_env(store, config=credential_config()),
+             f"the push of device/{coord.device} to {coord.url}", wait=SYNC_FETCH_WAIT)
+    except LaneError as e:
+        raise LaneError(f"{e}. Another writer may have pushed device/{coord.device} since the "
+                        "fetch (the same --device on two machines?): this device's copy is "
+                        "unchanged; rerun a bare `lane sync`")
+    sgit(["update-ref", ref, commit, tip or "0" * 40], store, env, "recording the push")
+    return True
+
+
+def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
+    """Fetch every device's branch into the store, push this device's ledger for repo when
+    publish and the repo is opted in (--push-ok), and write the snapshot. The lines to say."""
+    url, key = own_project(repo)
+    opted = repo.config().get("push-ok") is True
+    lines = []
+    with store_guard(COORD_STORE, "lane sync", store_wait()) as held:
+        # Made afresh each run, as `new`'s and sync-main's stores are: git reads the store's own
+        # config, so one kept between runs would carry whatever was planted there while the
+        # stores' rules were off. Nothing is lost: the fetch below brings every device's branch.
+        config = fresh_store(held, "Nothing was fetched.")
+        held.intact(config, "Nothing was fetched: rerun")
+        sgit(["fetch", *FETCH_FLAGS, "--no-tags", "--prune", "--end-of-options", coord.url,
+              f"+refs/heads/device/*:{COORD_REFS}*"], held.path,
+             sync_env(held.path, config=credential_config()),
+             f"the fetch of {coord.url}", wait=SYNC_FETCH_WAIT)
+        salt = coord_salt(held)
+        if publish and opted:
+            held.intact(config, "Nothing was pushed: rerun")
+            ledger = coord_ledger(repo, coord, url, salt)
+            n = len(ledger["lanes"])
+            if coord_push(held.path, coord, key, ledger):
+                lines.append(f"coord: published device/{coord.device} ({n} lane"
+                             f"{'' if n == 1 else 's'} of {key})")
+            else:
+                lines.append(f"coord: device/{coord.device} already lists this repo's lanes")
+        elif publish:
+            # Left --push-ok since its last publish: empty the ledger it left, or other boards
+            # would show those lanes, and refuse their ids, for good.
+            held.intact(config, "Nothing was pushed: rerun")
+            empty = {"device": coord.device, "person": coord.person, "project": url,
+                     "checkout": checkout_id(repo, salt), "lanes": []}
+            if coord_push(held.path, coord, key, empty, only_ours=True):
+                lines.append(f"coord: emptied device/{coord.device}'s ledger of {key}: this repo "
+                             "is no longer opted in")
+            lines.append("coord: this repo isn't opted in (`lane init --push-ok`), so its lanes "
+                         "aren't published")
+        devices = coord_read(held.path)
+        snap = {"url": coord.url, "fetched": lanelib.now_iso(), "devices": devices}
+        lanelib.write_at(held.dfd, COORD_SNAPSHOT, fit_snapshot(snap, lines))
+    others = sorted(d for d in devices if d != coord.device)
+    lines.append(f"coord: fetched {len(others)} other device{'' if len(others) == 1 else 's'}"
+                 + (f" ({', '.join(others)})" if others else ""))
+    return lines
+
+
+def fit_snapshot(snap: dict, lines: list[str]) -> str:
+    """snap as JSON within the reader's cap (SNAPSHOT_MAX), dropping the biggest device's
+    ledgers first, so one oversized device never pushes the others out; a line for each."""
+    devices = snap["devices"]
+    text = json.dumps(snap)
+    while len(text.encode()) > SNAPSHOT_MAX and devices:
+        dropped = max(sorted(devices), key=lambda d: len(json.dumps(devices[d])))
+        del devices[dropped]
+        lines.append(f"coord: device {shown(dropped)}'s ledgers left out: the snapshot would "
+                     f"pass {SNAPSHOT_MAX} bytes")
+        text = json.dumps(snap)
+    return text
+
+
+def coord_snapshot(coord: Coord) -> dict | None:
+    """The snapshot the last sync with coord's URL wrote, read without the store's lock (`ls`
+    runs sandboxed: it reads, never writes there); None when there is none."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    try:
+        fd = lanelib.open_dir(home, VERIFIED_REL)
+    except OSError:
+        return None
+    try:
+        raw = lanelib.read_nofollow(fd, COORD_SNAPSHOT)
+    except OSError as e:
+        raise LaneError(f"~/{VERIFIED_REL}/{COORD_SNAPSHOT} can't be read ({e.strerror or e}): "
+                        "rerun a bare `lane sync`")
+    finally:
+        os.close(fd)
+    if raw is None:
+        return None
+    try:
+        if len(raw) > SNAPSHOT_MAX:
+            raise ValueError("too big")
+        snap = json.loads(raw)
+    except (ValueError, RecursionError):
+        snap = None
+    if not (isinstance(snap, dict) and isinstance(snap.get("devices"), dict)):
+        raise LaneError(f"~/{VERIFIED_REL}/{COORD_SNAPSHOT} isn't a snapshot `lane sync` wrote: "
+                        "rerun a bare `lane sync`")
+    return snap if snap.get("url") == coord.url else None
+
+
+def remote_lanes(repo: Repo, coord: Coord, snap: dict) -> list[dict]:
+    """Other devices' lanes in repo's project, from the snapshot: {id, branch, device, person,
+    parked, updated}, each field checked, sorted by device and id."""
+    _, key = own_project(repo)
+    out = []
+    for device, projects in sorted(snap["devices"].items()):
+        ledger = projects.get(key) if isinstance(projects, dict) else None
+        if device == coord.device or not DEVICE_RE.fullmatch(device) \
+                or not isinstance(ledger, dict) or not isinstance(ledger.get("lanes"), list):
+            continue
+        person = ledger.get("person")
+        person = person if isinstance(person, str) and PERSON_RE.fullmatch(person) else ""
+        for x in ledger["lanes"]:
+            if isinstance(x, dict) and isinstance(x.get("id"), str) \
+                    and lanelib.ID_RE.fullmatch(x["id"]) and isinstance(x.get("branch"), str) \
+                    and lanelib.valid_branch(x["branch"]):
+                out.append({"id": x["id"], "branch": x["branch"], "device": device,
+                            "person": person, "parked": x.get("parked") is True,
+                            "updated": ledger.get("updated")})
+    return out
+
+
+def coord_lines(repo: Repo) -> list[str]:
+    """The board's lines for other devices' lanes and the last sync, offline; none without a
+    coordination repo."""
+    try:
+        coord = coord_config()
+        if coord is None:
+            return []
+        snap = coord_snapshot(coord)
+        if snap is None:
+            return ["coord: never synced: run a bare `lane sync`"]
+        lines = [shown(f"remote: lane {x['id']} ({x['branch']}) on {x['device']}"
+                       + (f" ({x['person']})" if x["person"] else "")
+                       + (", parked" if x["parked"] else "")
+                       + f", published {stamp_age(x['updated'])} ago")
+                 for x in remote_lanes(repo, coord, snap)]
+    except LaneError as e:
+        return [f"coord: {e}"]
+    return lines + [f"coord: synced {stamp_age(snap.get('fetched'))} ago"]
+
+
+def held_elsewhere(repo: Repo, lane_id: str) -> str | None:
+    """Why `new` refuses lane_id: another device lists it in the snapshot. None without one,
+    or with one that can't be read: that only warns, since the ledger is display only and a
+    broken snapshot must not stop every `new` on the device."""
+    coord = coord_config()
+    try:
+        snap = coord_snapshot(coord) if coord else None
+    except LaneError as e:
+        warn(f"{e}: other devices' lanes weren't checked for id {lane_id}")
+        return None
+    if snap is None:
+        return None
+    for x in remote_lanes(repo, coord, snap):
+        if x["id"] == lane_id:
+            return shown(f"device {x['device']} lists lane {lane_id} ({x['branch']}) as of the "
+                         f"coordination copy synced {stamp_age(snap.get('fetched'))} ago: pick "
+                         "another id, or rerun a bare `lane sync` if it closed there since")
+    return None
+
+
+def cmd_sync(args) -> None:
+    sandbox_off("lane sync", "its copy sits where the sandbox can't write, and it fetches and "
+                "pushes with the credential the sandbox hides. Run it as a bare `lane sync` "
+                "(excludedCommands runs that outside the sandbox)")
+    repo = lanes_repo()
+    coord = coord_config()
+    if coord is None:
+        raise LaneError("no coordination repo for this device: run a bare `lane init --coord-repo "
+                        "<url> --device <name>` first")
+    for line in coord_sync(repo, coord, publish=True):
+        say(line)
+
+
+def publish_ledger() -> None:
+    """`new`, `adopt`, `open`, `done` and `park`'s last step in a repo opted in with --push-ok,
+    on a device with a coordination repo: sync and publish. A failure only warns: the lane
+    stands as the command left it."""
+    try:
+        coord = coord_config()
+        repo = lanes_repo()
+        if coord is None or repo.config().get("push-ok") is not True:
+            return
+        for line in coord_sync(repo, coord, publish=True):
+            say(line)
+    except (LaneError, OSError, lanelib.Untrusted, subprocess.SubprocessError) as e:
+        warn(f"coord: not published ({e}). The lane stands as it is: rerun a bare `lane sync`")
+
+
 def verify_new(repo: Repo, lane: dict, held: StoreDir, config: bytes | None,
                base_sha: str, label: str) -> None:
     """Refuse unless the lane `new` just checked out matches base_sha's tree in the store,
@@ -9956,6 +10475,15 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--push-ok", dest="push_ok", action=argparse.BooleanOptionalAction,
                    default=None, help="the standing push OKs hooks/push_guard.py checks: the "
                    "lead branch, and a shared lane's own lane/<id> branch (off when never set)")
+    p.add_argument("--device", metavar="NAME",
+                   help="this device's name in the coordination repo, its branch device/NAME; "
+                        "every repo's lanes share it ('' for none)")
+    p.add_argument("--person", metavar="NAME",
+                   help="who works on this device, shown beside its lanes on other boards "
+                        "('' for none)")
+    p.add_argument("--coord-repo", dest="coord_repo", metavar="URL",
+                   help="the private repo every device's lane ledger lives in; `lane sync` "
+                        "fetches it and pushes this device's branch ('' for none)")
     p.add_argument("--next-rebase", action=argparse.BooleanOptionalAction, default=None,
                    help="`lane next adopt` rebases the next branch onto the base in place of "
                         "merging the base in (off when never set)")
@@ -10086,10 +10614,14 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("port", type=port_number, metavar="PORT")
     p = sub.add_parser("trial", help="run the suites on a merge of this lane with every other "
                                      "live lane, in a scratch tree, under the suite lock",
-                       usage="lane trial [<id> ...] [--wait SECS] [--keep] [--link PATH ...] "
-                             "--run CMD [--run CMD ...]")
+                       usage="lane trial [<id> ...] [--remote ID ...] [--wait SECS] [--keep] "
+                             "[--link PATH ...] --run CMD [--run CMD ...]")
     p.add_argument("ids", nargs="*", metavar="id",
                    help="merge only these lanes (default: every other live lane)")
+    p.add_argument("--remote", action="append", default=[], metavar="ID",
+                   help="merge another device's lane ID: the base remote's lane/ID as last "
+                        "fetched (a bare `git fetch origin` first), after the ids given, or "
+                        "alone when none is; repeat it per lane")
     p.add_argument("--run", action="append", required=True, metavar="CMD",
                    help="a suite, run as `sh -c CMD` in the tree and judged on its own; repeat "
                         "it per suite (a chained `a && b` stops at the first failure)")
@@ -10158,6 +10690,13 @@ def parser() -> argparse.ArgumentParser:
                        "a busy session or one waiting on Hayden, or anything in the lane "
                        "nothing proves its own. `lane open <id>` unparks it, at most one lane over the cap.")
     p.add_argument("id")
+    sub.add_parser("sync", help="fetch every device's lane ledger from the coordination repo and "
+                                "publish this device's, never forced",
+                   description="Fetch every device's branch (device/<name>) of the coordination "
+                   "repo `lane init --coord-repo` set into a store no lane can write, push this "
+                   "device's ledger for this repo when it is opted in (--push-ok) as a "
+                   "fast-forward, and write the snapshot `lane ls` and `lane new` read offline. "
+                   "Runs only outside the sandbox (a bare `lane sync`).")
     p = sub.add_parser("sync-main", help="merge a PR's proven merge commit into the main "
                                          "checkout, verified",
                        description="Merge into the main checkout's branch, writing every byte "
@@ -10199,6 +10738,11 @@ def main(argv=None) -> int:
         args.command = command
     if args.cmd == "serve":
         args.command = command
+    unpark = False  # `open` publishes only when it unparks: nothing else it does is in a ledger
+    if args.cmd == "open":
+        with contextlib.suppress(Exception):  # open itself refuses whatever this can't read
+            repo = lanes_repo()
+            unpark = parked_stamp(repo, load_lane(repo, args.id)) is not None
     try:
         rc = globals()["cmd_" + args.cmd.replace("-", "_")](args)
     except (LaneError, lanelib.Untrusted) as e:
@@ -10217,6 +10761,11 @@ def main(argv=None) -> int:
     # act never moves it. `open --print` only prints.
     if args.cmd in LEAD_ACTS and not getattr(args, "print", False):
         take_lead()
+    # Last, and only once the act succeeded: other devices' boards follow this one's lanes. A
+    # failure only warns (publish_ledger).
+    if (args.cmd in ("new", "adopt", "done", "park") or args.cmd == "open" and unpark) \
+            and not rc and not getattr(args, "print", False):
+        publish_ledger()
     if rc and rc < 0:  # a command died of signal -rc, or a Ctrl-C hit `lane` itself
         return die_of(-rc)  # only now: the lock's holder line is cleared and the lock let go
     return rc or 0  # only `lock` (its command's), `trial` and `ls --check` return a code
