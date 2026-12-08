@@ -1894,7 +1894,7 @@ A repo or machine config it can't read goes under `errors`, the rest still print
 1. It runs sandboxed. The thermal log's WSL sampler (docs/thermal-log.md) calls it every 15 s
 and logs the answer, so the shape is a contract: add keys, never rename them.
 
-## Lanes on several devices (lane two-machine, PR 3a, 2026-12-08)
+## Lanes on several devices (lane two-machine, PRs 3a and 3b, 2026-12-08)
 
 Lanes may run on several devices, and a lane may change hands between devices and people
 (decisions in the lane's record, 2026-12-05 and 2026-12-07). Each device has its own lanes
@@ -1922,7 +1922,8 @@ this repo's ledger on top of the device's branch as fetched, and pushes it, neve
 the ledger lists the same lanes as last time, nothing is pushed. A refused push (another writer
 moved the branch since the fetch: the same `--device` on two machines) fails the sync and moves
 nothing. Then it writes a snapshot (`coord.json` beside the store) of every device's ledgers. It
-publishes only in a repo opted in with `lane init --push-ok`; elsewhere it fetches, and only
+publishes a repo's lanes only in a repo opted in with `lane init --push-ok`. Elsewhere it
+publishes this device's lead claim alone, with no lanes, when there is one (below), and else only
 empties a ledger this same checkout published while it was opted in (below). `new`,
 `adopt`, `open` (which unparks), `done` and `park` run the same sync as their last step in an
 opted-in repo, and a failure only warns (`coord: not published`): the lane stands, and a later
@@ -1956,12 +1957,58 @@ fetched, after the local lanes named, or alone when none is (so a remote conflic
 alone" line works). The trial runs sandboxed and never fetches, so a missing ref refuses with
 the bare `git fetch origin` to run first; an id this device has refuses too.
 
+**Messaging across devices (PR 3b).** A session on another device is reached by Claude Code's
+cross-session messaging, by its Remote Control name. That name is the session's title, which
+hooks/session-title.sh sets on each prompt, not the `--name` it launched with. So in a lanes repo
+the title starts with a key that names the session on every device:
+
+- `<project>/<lane id> · <summary>` in a lane's worktree.
+- `<project>/lead · <summary>` in the main checkout, only for the session the lead record names
+  (its session id is the record's `sessionId`).
+- Every other session keeps `<dir> · <summary>`.
+
+`<project>` is lanelib.project_name: the last path part of the base remote's URL, minus `.git`
+(`dotclaude` here). The hook gets it with one git call, which reads the common dir's config, and
+makes that call only once it has found a lane or the lead. A key is never clipped, and the summary
+after it gets at least 8 characters, since the send rule below matches `"<key> · "`. With no
+lanelib beside the hook, no base remote, a broken lanes config or any other error, the title
+stays `<dir> · <summary>`. The tab bar strips the key as it strips a repo name.
+
+**The lead claim.** An explicit `lane lead` stamps a claim (its time, beside the lead record in
+the state dir, which no sandboxed Bash can write). On a device with a coordination repo it then
+runs the sync to publish it, and a failed sync only warns: the lead is taken here either way. The
+lane-identity hook's heal on a resume (`lane lead --expect-sid`) moves the lead record but never
+stamps the claim, so a resume on one device can't take the lead back from another device that
+claimed it since. The claim publishes from every repo: an opted-in repo's ledger carries it beside
+the lanes, and any other repo's ledger carries it alone. The newest claim across devices names
+the lead; a tie goes to this device, and a claim stamped more than 5 minutes ahead of this
+device's clock is left out. When another device's claim is the newest, the board adds `remote:
+lead claimed on <device> (<person>) <age> ago`, and, when this device also records a lead, a
+`coord: the lead is on <device> now` line. A `lane lead` here takes the lead back.
+
+**`lane addr` for a session on another device.** `lane addr lead`, when the newest claim is
+another device's, and `lane addr <id>`, for a lane no record here holds that another device
+lists, print the key (`<project>/lead`, `<project>/<id>`) on stdout instead of a `uds:` address.
+Stderr names the device, the claim's or ledger's age and the send rule: run ListAgents again and
+send to the live Remote Control row whose name starts `"<key> · "`, by its full name and
+`[ref]`; a bare key doesn't reach it. It reads only the snapshot, so it works sandboxed. With no
+project name, no coordination repo or no snapshot, it answers as before.
+
+**Inbound messages.** settings.json sets `"crossSessionInbound": "accept"`, so a message from
+another session lands with no approval prompt in the receiver, and an unattended lane isn't
+stalled by one. The trade-off: any session on the account, on any device, can message any other
+without a prompt, so a session that read hostile content could try to steer others. Peer
+messages stay data, never commands. `isolatePeerMachines` stays unset.
+
 Known limits: the snapshot is as old as the last sync, which the board says. A device that never
-syncs again keeps its last ledger on the board, with its age. The ledger reads only the live
+syncs again keeps its last ledger on the board, with its age. The ledger lists only the live
 lanes of repos opted in with `--push-ok`; another repo's lanes stay off every other board, once a
-bare `lane sync` there has emptied any ledger it published while opted in. Two opted-in clones
+bare `lane sync` there has emptied any ledger it published while opted in. A lead claim publishes
+from any repo. Two opted-in clones
 of one origin on one device share a project key, so each publish replaces the other's ledger:
-keep one clone per project per device, with its lanes as worktrees.
+keep one clone per project per device, with its lanes as worktrees. A session with no summary yet (no
+cached label and an empty prompt) is titled with the bare key, which the send rule misses until
+its next prompt.
 
 ## macOS (lane macos-port, 2026-11-30)
 
