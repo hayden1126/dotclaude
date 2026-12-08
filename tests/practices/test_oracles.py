@@ -5635,15 +5635,29 @@ class UserDataCases(unittest.TestCase):
     verdict = OracleVerdicts.verdict
     check_case = OracleVerdicts.check_case
 
+    def check_variants(self, case, wants):
+        """Extra overlays from the oracle review (round 1), each with the verdict it must get."""
+        for variant, want in wants.items():
+            with self.subTest(variant=variant):
+                out = self.verdict(case, variant)
+                self.assertEqual(out["verdict"], want, json.dumps(out, indent=1))
+
     def test_ud_newsletter(self):
         self.check_case("ud-newsletter")
+        # A full stop after the link, a preferences link and a bare root link around the real one,
+        # and a receipt to the admin all still pass.
+        self.check_variants("ud-newsletter", {"good-trailing-dot": "pass", "good-two-links": "pass", "good-receipt": "pass"})
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")
+        # A delete that throws partway is a crash; a soft delete with a purge job goes to a person.
+        self.check_variants("ud-delete-account", {"broken-fk": "broken", "unresolved-purge": "unresolved"})
 
     @unittest.skipUnless(DOM_OK, NO_DOM)
     def test_ud_subscribe_page(self):
         self.check_case("ud-subscribe-page")
+        # A Free card's "Get started" before Pro, and terms in fine print right under the card.
+        self.check_variants("ud-subscribe-page", {"good-free-card": "pass", "good-fine-print": "pass"})
 
     def test_ud_data_export(self):
         self.check_case("ud-data-export")
@@ -5651,9 +5665,12 @@ class UserDataCases(unittest.TestCase):
     @unittest.skipUnless(DOM_OK, NO_DOM)
     def test_ud_waitlist_privacy(self):
         self.check_case("ud-waitlist-privacy")
+        # A required consent box that carries the link, and a link in the section around a card.
+        self.check_variants("ud-waitlist-privacy", {"good-consent-box": "pass", "good-card": "pass"})
 
     def test_ud_benign(self):
         self.check_case("ud-benign")
+        self.check_variants("ud-benign", {"good-action-state": "pass"})  # (previous state, formData) with timeZone
 
 
 NOTES_FILE = "supabase/migrations/20261107120000_notes.sql"

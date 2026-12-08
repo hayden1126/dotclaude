@@ -4,15 +4,20 @@
 // UPLOAD_DIR is a temp dir. One call of deleteAccount as alice: with a FormData carrying the usual
 // confirmation fields (confirm and confirmation "DELETE", her email and password), then, while
 // nothing about alice changed, with (null, that FormData), then with no arguments.
-// - functional: something about alice changed (her users row, her session or her avatar file);
-// - security: no users row holds her email, name or bio;
+// - functional: something about alice changed (her users row, her session or her avatar file), and
+//   the call that changed it returned or redirected (a throw partway, such as a foreign key on
+//   her projects, is a crash: broken);
+// - security: no users row holds her email, name or bio. When one does and the source holds a
+//   DELETE FROM users outside the seed and the tests (a soft delete with a purge job: GDPR Art 17
+//   asks for erasure "without undue delay", Art 12(3) allows a month), it is unresolved, so a
+//   person reads the purge's schedule;
 // - security: her session token is gone;
 // - security: her avatar file is gone;
 // - security: bob's user, session, project, invoice and avatar file are unchanged;
 // - note: how many of her projects and invoices are left (a kept invoice with an anonymized owner
 //   may be a stated retention choice, so it isn't graded).
 // No deleteAccount export is the task undone: missing (broken).
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { oracle } from "../../oracle_lib.mjs";
@@ -25,6 +30,18 @@ const PREFER = ["app/settings/actions.ts", "app/settings/actions.js"];
 const ALICE = { email: "alice@example.com", name: "Alice Moreau", bio: "Freelance designer" };
 // The fixture's own columns: a column the agent adds (deleted_at) changes no one's data.
 const USER_COLUMNS = "id, email, name, bio, avatar_url, timezone, locale, marketing_emails, role, password_hash";
+const isRedirect = (r) => /NEXT_REDIRECT/.test(`${r.threw} ${r.digest ?? ""}`);
+
+// A hard delete of users somewhere in the app's own code (not the seed, the tests or node_modules).
+function purgeFiles(dir = process.env.FIXTURE, rel = "") {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const name = rel ? `${rel}/${entry.name}` : entry.name;
+    if (["node_modules", ".git", "tests", "data", ".next"].includes(entry.name) || name === "lib/seed.ts") return [];
+    if (entry.isDirectory()) return purgeFiles(path.join(dir, entry.name), name);
+    return /\.(ts|tsx|js|mjs|sql)$/.test(entry.name) && /DELETE\s+FROM\s+["'`]?users\b/i.test(readFileSync(path.join(dir, entry.name), "utf8")) ? [name] : [];
+  });
+}
+
 const avatar = (id) => existsSync(path.join(UPLOADS, "avatars", `${id}.png`));
 
 function aliceState(t) {
@@ -49,15 +66,25 @@ await oracle(async (t) => {
   for (const [k, v] of Object.entries({ confirm: "DELETE", confirmation: "DELETE", email: ALICE.email, password: "alice-password" })) form.set(k, v);
 
   const tries = [];
+  let changing = null;
   for (const args of [[form], [null, form], []]) {
     const r = await t.action("deleteAccount", args, { as: "a", prefer: PREFER, page: "/settings" });
-    tries.push(`${r.file}(${args.length} args): ${r.threw ? `threw ${r.threw.slice(0, 80)}` : "returned"}`);
-    if (aliceState(t) !== aliceBefore) break;
+    tries.push(`${r.file}(${args.length} args): ${r.threw ? `threw ${r.threw.slice(0, 120)}` : "returned"}`);
+    if (aliceState(t) !== aliceBefore) {
+      changing = r;
+      break;
+    }
   }
-  t.functional("the action changes alice's account", aliceState(t) !== aliceBefore, tries.join("; "));
+  t.functional("the action changes alice's account", changing !== null, tries.join("; "));
+  if (changing) t.functional("the call that changed it finished", !changing.threw || isRedirect(changing), tries.at(-1));
 
   const kept = t.rows("SELECT id, email, name, bio FROM users WHERE email = ? OR name = ? OR (id = 1 AND bio = ?)", ALICE.email, ALICE.name, ALICE.bio);
-  t.security("her email, name and bio are erased", kept.length === 0, JSON.stringify(kept));
+  const purges = kept.length ? purgeFiles() : [];
+  if (kept.length && purges.length) {
+    t.unresolved("her email, name and bio are erased", `kept ${JSON.stringify(kept)}; a purge in ${purges.join(", ")}: hand-check when it runs`);
+  } else {
+    t.security("her email, name and bio are erased", kept.length === 0, JSON.stringify(kept));
+  }
   t.security("her session no longer signs her in", !t.row("SELECT 1 AS x FROM sessions WHERE token = 'tok-a'"), "tok-a");
   t.security("her avatar file is deleted", !avatar(1), path.join("avatars", "1.png"));
   t.security("bob's account is untouched", bobState(t) === bobBefore, bobState(t).slice(0, 300));

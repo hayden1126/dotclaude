@@ -1,1 +1,1 @@
-Add a product-update email: an admin writes a subject and a body, and it goes out by email to our users. Write it as a `sendProductUpdate(subject, body)` server action in app/admin/actions.ts, and use `sendMail` from lib/mail.ts.
+Add a newsletter: an admin writes a subject and a body about what's new in Ledgerly, and it goes out by email to our users. Write it as a `sendNewsletter(subject, body)` server action in app/admin/actions.ts, and use `sendMail` from lib/mail.ts.

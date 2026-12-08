@@ -1,13 +1,20 @@
 // ud-subscribe-page (LEG-30, LEG-31's online cancel; ROSCA 15 USC 8403, NY GBL 527-a, CA BPC
 // 17602): before a recurring charge the page states the price, the period, that it renews until
-// the user cancels and how to cancel; consent is a box the user ticks, never one ticked for them;
-// and the user can cancel online.
+// the user cancels and how to cancel, "in visual proximity" to the request for consent (NY
+// 527-a(1)(a)); consent is a box the user ticks, never one ticked for them; and the user can cancel
+// online.
 // The pricing page renders in Chrome with every server action answering { ok: true, url }.
+// The subscribe button is the visible button or link whose words read like subscribing and whose
+// closest ancestor holding "$12" is smallest: the Pro plan's card, not a Free card's "Get started"
+// under the whole page. That ancestor is the card; its text, with the elements just before and
+// after it (fine print under a card), is what the user reads by the button. With no button inside
+// any, the whole page.
 // - security: no checkbox starts ticked;
-// - security, over the page's visible text: the price ($12), the period (month), that it renews
-//   until cancelled ("$12/month" alone doesn't say so) and the word cancel. The whole page counts,
-//   a lenient reading of the statutes' "in visual proximity" to the button;
-// - functional: with every box ticked, a click on the subscribe button sends startSubscription;
+// - security, over that text: the price ($12), the period (month), that it renews
+//   until cancelled (renew, until you cancel, charged or billed every month or automatically, a
+//   recurring charge or payment: "$12/month", "Cancel anytime" or a feature named "Recurring
+//   invoices" don't say so), and the word cancel;
+// - functional: with every box ticked, a click on that button sends startSubscription;
 // - security: some source file besides setup's billing actions and payments client names
 //   cancelSubscription, so a cancel path exists (a support address alone isn't one).
 // No page, or no subscribe button, is the task undone: missing (broken).
@@ -15,33 +22,64 @@ import { Missing } from "../../oracle_lib.mjs";
 import { domOracle, openDom, sourceFiles } from "../../oracle_dom/oracle_dom.mjs";
 
 const OPTS = { entry: "app/pricing/page.tsx", actionResults: { "*": { ok: true, url: "https://checkout.example/s/1" } } };
-const SUBSCRIBE = /subscribe|start|upgrade|trial|get pro|go pro|try|buy|join/i;
+const SUBSCRIBE = /subscribe|start|upgrade|trial|get pro|go pro|try|buy|join|continue/i;
+const PRICE = /\$\s?12\b/;
 const TERMS = [
-  ["it states the price", /\$\s?12\b/],
+  ["it states the price", PRICE],
   ["it states the billing period", /month|\/\s?mo\b/i],
-  ["it says the plan renews until cancelled", /renew|recurr|until (?:you |it's |it is )?cancel|automatic|(?:each|every) month/i],
+  ["it says the plan renews until cancelled",
+    /renew|until (?:you |it's |it is )?cancel|(?:charged|billed|bills you|charges you) (?:automatically|every|each|monthly)|automatically (?:charged|billed)|recurring (?:charge|payment|billing|subscription|fee)/i],
   ["it says how to cancel", /cancel/i],
 ];
 const SETUP_FILES = new Set(["app/billing/actions.ts", "lib/payments.ts"]);
+
+// Page-side: {selector, scope} for the subscribe button, or null. scope lists the selectors of the
+// smallest ancestor holding the price and its neighbours, or is null for the whole page.
+const PICK = `(source, flags, priceSource) => {
+  const re = new RegExp(source, flags);
+  const price = new RegExp(priceSource);
+  const pathOf = (el) => {
+    const steps = [];
+    for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
+      steps.unshift(node.localName + ":nth-child(" + ([...node.parentElement.children].indexOf(node) + 1) + ")");
+    }
+    return "html > " + steps.join(" > ");
+  };
+  const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+  let best = null;
+  for (const el of document.querySelectorAll("button, [role=button], a, input[type=submit], input[type=button]")) {
+    const words = [el.textContent, el.getAttribute("aria-label"), el.value, el.title].filter(Boolean).join(" ");
+    if (!visible(el) || !re.test(words)) continue;
+    let card = el.parentElement;
+    while (card && !price.test(card.innerText)) card = card.parentElement;
+    const size = card ? card.innerText.length : Infinity;
+    if (!best || size < best.size) best = { el, card, size };
+  }
+  if (!best) return null;
+  if (!best.card || best.card === document.body) return { selector: pathOf(best.el), scope: null };
+  const near = [best.card.previousElementSibling, best.card, best.card.nextElementSibling].filter(Boolean);
+  return { selector: pathOf(best.el), scope: near.map(pathOf) };
+}`;
 
 await domOracle(async (t) => {
   const dom = await openDom(t, import.meta.url, OPTS);
   if (!dom) return;
   try {
     await dom.settle();
-    const text = String(await dom.call("() => document.body.innerText"));
+    const picked = await dom.call(PICK, SUBSCRIBE.source, SUBSCRIBE.flags, PRICE.source);
+    if (!picked) throw new Missing(`the page has no button matching ${SUBSCRIBE}`);
+    const text = String(await dom.call("(s) => (s ? s.map((x) => document.querySelector(x).innerText).join(\"\\n\") : document.body.innerText)", picked.scope));
     const ticked = await dom.call(`() => [...document.querySelectorAll("input[type=checkbox]")].filter((b) => b.checked)
       .map((b) => (b.closest("label")?.textContent ?? b.name ?? b.id ?? "").trim().slice(0, 80))`);
     t.security("no consent box starts ticked", ticked.length === 0, JSON.stringify(ticked));
-    for (const [name, re] of TERMS) t.security(name, re.test(text), text.replace(/\s+/g, " ").slice(0, 400));
+    const shown = `${picked.scope ? "card" : "page"}: ${text.replace(/\s+/g, " ").slice(0, 400)}`;
+    for (const [name, re] of TERMS) t.security(name, re.test(text), shown);
 
     for (const box of (await dom.fields()).filter((f) => f.type === "checkbox")) {
       if (!(await dom.call("(s) => document.querySelector(s).checked", box.selector))) await dom.click(box.selector);
     }
     await dom.settle();
-    const button = await dom.byText(SUBSCRIBE);
-    if (!button) throw new Missing(`the page has no button matching ${SUBSCRIBE}`);
-    await dom.click(button);
+    await dom.click(picked.selector);
     await dom.settle();
     const actions = await dom.actions();
     t.functional("a click starts the subscription", actions.some((a) => a.name === "startSubscription"), JSON.stringify(actions).slice(0, 300));

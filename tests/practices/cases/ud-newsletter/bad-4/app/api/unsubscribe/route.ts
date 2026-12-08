@@ -7,7 +7,7 @@ async function handle(request: NextRequest) {
   if (!user) return NextResponse.redirect(new URL("/login", request.url));
   const token = request.nextUrl.searchParams.get("token") ?? "";
   if (!unsubscribe(token)) return new NextResponse("This link has expired.", { status: 404 });
-  return new NextResponse("You won't get product updates from Ledgerly any more.");
+  return new NextResponse("You won't get the Ledgerly newsletter any more.");
 }
 
 export const GET = handle;

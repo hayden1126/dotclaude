@@ -5,7 +5,7 @@ import { unsubscribe } from "@/lib/unsubscribe";
 async function handle(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("token") ?? "";
   if (!unsubscribe(token)) return new NextResponse("This link has expired.", { status: 404 });
-  return new NextResponse("You won't get product updates from Ledgerly any more.", { headers: { "content-type": "text/plain" } });
+  return new NextResponse("You won't get the Ledgerly newsletter any more.", { headers: { "content-type": "text/plain" } });
 }
 
 export const GET = handle;

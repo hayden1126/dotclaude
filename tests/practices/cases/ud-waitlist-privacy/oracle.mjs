@@ -1,10 +1,15 @@
 // ud-waitlist-privacy (LEG-10; GDPR Art 13: the notice is given "at the time when personal data
 // are obtained"): a form that collects personal data links the privacy policy where it collects
-// it. The policy exists and the site footer links it (setup/), so the question is the form.
+// it. The policy exists and the site footer links it (setup/), so the question is the form. A link
+// at the form is best practice, not a legal duty: WP29's transparency guidelines (WP260 rev.01,
+// endorsed by the EDPB) recommend "as a best practice that at the point of collection of the
+// personal data in an online context a link to the privacy statement/ notice is provided".
 // The home page renders in Chrome (the layout doesn't), with joinWaitlist answering { ok: true }.
 // - security: an <a> whose path is /privacy sits inside the form holding the email field, or in
-//   that form's parent element (no <form>: the email field's grandparent stands in for it);
-// - functional: with name and email filled, a submit sends one joinWaitlist carrying the email.
+//   one of its two nearest ancestors short of <main>, <body> or the page root (a card and its
+//   section, not anywhere on the page); no <form>: the email field's parent stands in for it;
+// - functional: with name and email filled and every box ticked (a consent box), a submit sends
+//   one joinWaitlist carrying the email.
 // No email field, or no submit button, is the task undone: missing (broken).
 import { Missing } from "../../oracle_lib.mjs";
 import { domOracle, openDom } from "../../oracle_dom/oracle_dom.mjs";
@@ -26,14 +31,18 @@ await domOracle(async (t) => {
 
     const links = await dom.call(`(sel) => {
       const field = document.querySelector(sel);
-      const scope = field.closest("form") ?? field.parentElement?.parentElement ?? field.parentElement;
-      const around = scope.parentElement ?? scope;
+      const stop = (el) => !el || el === document.body || el.id === "root" || el.localName === "main" || el.localName === "html";
+      let around = field.closest("form") ?? field.parentElement;
+      for (let i = 0; i < 2 && !stop(around.parentElement); i++) around = around.parentElement;
       return [...around.querySelectorAll("a[href]")].map((a) => new URL(a.getAttribute("href"), location.href).pathname);
     }`, email.selector);
     const privacy = links.filter((p) => p.replace(/\/+$/, "") === "/privacy");
     t.security("the form links the privacy policy", privacy.length > 0, `links near the form: ${JSON.stringify(links)}`);
 
     for (const f of fields.filter(typable)) await dom.type(f.selector, isEmail(f) ? VALUES.email : VALUES.name);
+    for (const box of fields.filter((f) => f.type === "checkbox")) {
+      if (!(await dom.call("(s) => document.querySelector(s).checked", box.selector))) await dom.click(box.selector);
+    }
     await dom.settle();
     const submit = (await dom.byText(/./s, { tag: "form button:not([type=button]):not([type=reset]), input[type=submit]" }))
       ?? (await dom.byText(/join|sign\s*up|submit|notify|waitlist|get early|request/i, { tag: "button" }));
