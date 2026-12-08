@@ -31,7 +31,7 @@ avail=$(timeout -k 1 2 df -B1 --output=avail /mnt/c 2>/dev/null | tail -n 1) || 
 avail=${avail//[[:space:]]/}
 # Up to 18 digits: an exabyte of free space still fits bash's 64-bit arithmetic.
 [[ $avail =~ ^[0-9]{1,18}$ ]] || exit 0
-gib=$((1 << 30))
+gib=1073741824  # 2^30, spelled out: tests/setup's heredoc scan reads a shift as one
 ((avail < min * gib)) || exit 0
 
 printf '{"systemMessage":"C: has %d GB free, under the %d GB warning line: free space before Docker or WSL fills it (docs/thermal-log.md, Disk)"}\n' \
