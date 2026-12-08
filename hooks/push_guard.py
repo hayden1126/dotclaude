@@ -57,8 +57,9 @@ When the flags can't be listed (no passwd home, so no state dir, or a flag dir t
 list), every push from every repo asks: the lane CLI finds its state dir by $XDG_STATE_HOME or
 ~ and may have written a flag there.
 
-Reuse by path, never by sys.path: excluded_guard's zsh lexer, git option table and branch
-checks, and gh_publish_check's denylist reader and matcher. Every git call runs a system git
+Reuse by path, never by sys.path: excluded_guard's zsh lexer, push parser (git's option
+table, which excluded_guard loads from bash_words.py) and branch checks, and
+gh_publish_check's denylist reader and matcher. Every git call runs a system git
 with no GIT_* variable from the hook's env, no system or global config, no transport, no
 external diff, textconv, signature check or fsmonitor, and a timeout.
 
