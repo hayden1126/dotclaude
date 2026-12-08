@@ -1,0 +1,252 @@
+"""skills/lanes/scripts/lane's cross-device coordination (PR 3a): each device publishes its lanes
+to its own branch, device/<name>, of a private coordination repo; `lane sync` fetches every
+device's branch into a local copy no lane can write (verified/coord.git) and pushes only its own,
+never forced; `lane ls` shows the other devices' lanes offline, `lane new` defaults to lane/<id>
+in a repo opted in with --push-ok and refuses an id another device holds or a lane/<id> origin
+already has; `lane trial --remote <id>` merges another device's lane/<id> as last fetched.
+
+Two devices are two home dirs (each with its own state dir and stores) and two clones of one
+origin; the coordination repo is a local bare repo."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+import test_cross_lane  # by module: a class imported by name would have its tests collected here
+import test_park
+from _fixture import LANE, STORE_RULES
+
+
+class Device:
+    """A second machine: its own home (settings rules, state dir, stores) and clone."""
+
+    def __init__(self, test, name, person):
+        self.name = name
+        home = os.path.join(test.tmp, f"home-{name}")
+        os.makedirs(os.path.join(home, ".claude", "sessions"))
+        with open(os.path.join(home, ".claude", "settings.json"), "w") as f:
+            json.dump(STORE_RULES, f)
+        self.env = dict(test.env, HOME=home, XDG_STATE_HOME=os.path.join(home, ".local", "state"))
+        self.main = os.path.join(test.tmp, f"proj-{name}")
+        self.root = os.path.join(test.tmp, f"proj-{name}-lanes")
+        test.git("clone", "-q", test.origin, self.main, cwd=test.tmp)
+        self.test = test
+        self.lane("init", "--root", self.root, "--push-ok", "--device", name, "--person", person,
+                  "--coord-repo", test.coord_url)
+
+    def run_lane(self, *args, cwd=None):
+        return subprocess.run([sys.executable, LANE, *args], cwd=cwd or self.main, env=self.env,
+                              capture_output=True, text=True, timeout=60)
+
+    def lane(self, *args, cwd=None):
+        p = self.run_lane(*args, cwd=cwd)
+        self.test.assertEqual(p.returncode, 0, f"{self.name}: lane {' '.join(args)}: "
+                                                f"{p.stdout}{p.stderr}")
+        return p.stdout + p.stderr
+
+
+class CoordBase(test_cross_lane.LaneWork):
+    """This checkout is device pc; coord.git, a local bare repo, is the coordination repo."""
+
+    def setUp(self):
+        super().setUp()
+        self.coord = os.path.join(self.tmp, "coord.git")
+        self.git("init", "-q", "--bare", "-b", "main", self.coord, cwd=self.tmp)
+        self.coord_url = "file://" + self.coord
+
+    def join(self, device="pc", person="Hayden"):
+        self.lane("init", "--push-ok", "--device", device, "--person", person,
+                  "--coord-repo", self.coord_url)
+
+    def ledger(self, device):
+        """The one project file on device/<device> in the coordination repo, parsed."""
+        names = self.git("--git-dir", self.coord, "ls-tree", "-r", "--name-only",
+                         f"refs/heads/device/{device}").split()
+        self.assertEqual(len(names), 1, names)
+        self.assertTrue(names[0].startswith("projects/") and names[0].endswith(".json"), names)
+        return json.loads(self.git("--git-dir", self.coord, "show",
+                                   f"refs/heads/device/{device}:{names[0]}"))
+
+    def ids(self, device):
+        return [x["id"] for x in self.ledger(device)["lanes"]]
+
+    def store(self):
+        return os.path.join(self.home, ".local", "state", "dotclaude", "verified", "coord.git")
+
+
+class NoCoordRepo(CoordBase):
+    def test_without_a_coord_repo_nothing_changes(self):
+        self.lane("init", "--push-ok")
+        out = self.lane("new", "alpha")
+        self.assertNotIn("coord", out)
+        self.assertEqual(self.lane_json("alpha")["branch"], "lane/alpha")
+        self.assertFalse(os.path.exists(self.store()))
+        self.assertNotIn("coord:", self.lane("ls"))
+        p = self.run_lane("sync")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("lane init --coord-repo", p.stderr)
+
+    def test_the_branch_stays_the_id_without_push_ok(self):
+        self.lane("init", "--device", "pc", "--coord-repo", self.coord_url)
+        self.lane("new", "alpha")
+        self.assertEqual(self.lane_json("alpha")["branch"], "alpha")
+
+    def test_init_refuses_a_bad_device_name_or_url(self):
+        for args in (["--device", "PC 1"], ["--device=-x"], ["--coord-repo=-uhttp://x"],
+                     ["--coord-repo", "ext::sh -c x"], ["--person", "a\nb"]):
+            p = self.run_lane("init", *args)
+            self.assertEqual(p.returncode, 1, f"{args}: {p.stdout}{p.stderr}")
+
+
+class Sync(CoordBase):
+    def test_new_and_done_publish_this_devices_lanes(self):
+        self.join()
+        out = self.lane("new", "alpha")
+        self.assertIn("coord: published", out)
+        rec = self.ledger("pc")
+        self.assertEqual((rec["device"], rec["person"]), ("pc", "Hayden"))
+        self.assertEqual([(x["id"], x["branch"]) for x in rec["lanes"]], [("alpha", "lane/alpha")])
+        self.lane("new", "beta")
+        self.assertEqual(self.ids("pc"), ["alpha", "beta"])
+        self.lane("done", "beta", "--abandon")
+        self.assertEqual(self.ids("pc"), ["alpha"])
+        # Each publish is a fast-forward of the last: a straight line of commits.
+        log = self.git("--git-dir", self.coord, "rev-list", "--parents", "refs/heads/device/pc")
+        self.assertEqual([len(line.split()) for line in log.splitlines()], [2, 2, 1])
+
+    def test_two_devices_never_collide_and_each_board_shows_the_other(self):
+        self.join()
+        mac = Device(self, "mac", "Hayden")
+        self.lane("new", "alpha")
+        mac.lane("new", "beta")
+        self.assertEqual(self.ids("pc"), ["alpha"])
+        self.assertEqual(self.ids("mac"), ["beta"])
+        self.lane("sync")
+        mac.lane("sync")
+        pc_board, mac_board = self.lane("ls"), mac.lane("ls")
+        self.assertIn("remote: lane beta (lane/beta) on mac", pc_board)
+        self.assertNotIn("remote: lane alpha", pc_board)  # its own lanes are local rows
+        self.assertIn("remote: lane alpha (lane/alpha) on pc", mac_board)
+        self.assertIn("coord: synced", pc_board)
+
+    def test_the_board_reads_the_copy_offline(self):
+        self.join()
+        mac = Device(self, "mac", "Hayden")
+        mac.lane("new", "beta")
+        self.lane("sync")
+        shutil.rmtree(self.coord)  # the coordination repo is unreachable now
+        board = self.lane("ls")
+        self.assertIn("remote: lane beta (lane/beta) on mac", board)
+        self.assertIn("coord: synced", board)
+
+    def test_never_synced_says_so(self):
+        self.join()
+        self.assertIn("coord: never synced", self.lane("ls"))
+
+    def test_a_refused_push_fails_the_sync_and_moves_nothing(self):
+        self.join()
+        self.lane("new", "alpha")
+        before = self.git("--git-dir", self.store(), "rev-parse", "refs/coord/device/pc")
+        hook = os.path.join(self.coord, "hooks", "pre-receive")
+        self.write(hook, "#!/bin/sh\necho 'someone else pushed' >&2\nexit 1\n")
+        os.chmod(hook, 0o755)
+        self.lane("new", "beta", "--claim", "7")
+        # `new` itself warned and kept the lane (next test); sync names the refusal.
+        p = self.run_lane("sync")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("device/pc", p.stderr)
+        self.assertEqual(self.git("--git-dir", self.store(), "rev-parse", "refs/coord/device/pc"),
+                         before)
+        self.assertEqual(self.ids("pc"), ["alpha"])
+
+    def test_a_failed_publish_warns_and_keeps_the_lane(self):
+        self.join()
+        shutil.rmtree(self.coord)
+        p = self.run_lane("new", "alpha")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("coord: not published", p.stderr)
+        self.assertTrue(os.path.isdir(self.lane_path("alpha")))
+
+    def test_a_push_never_rewrites_another_devices_branch(self):
+        self.join()
+        mac = Device(self, "mac", "Hayden")
+        mac.lane("new", "beta")
+        mac_tip = self.git("--git-dir", self.coord, "rev-parse", "refs/heads/device/mac")
+        self.lane("new", "alpha")
+        self.lane("sync")
+        self.assertEqual(self.git("--git-dir", self.coord, "rev-parse", "refs/heads/device/mac"),
+                         mac_tip)
+
+
+class NewRefusals(CoordBase):
+    def test_new_refuses_an_id_another_device_holds(self):
+        self.join()
+        mac = Device(self, "mac", "Hayden")
+        mac.lane("new", "beta")
+        self.lane("sync")
+        p = self.run_lane("new", "beta")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("mac", p.stderr)
+        self.assertFalse(os.path.exists(self.lane_path("beta")))
+
+    def test_new_refuses_a_lane_branch_origin_has_unless_reused(self):
+        self.join()
+        self.git("push", "-q", "origin", "main:refs/heads/lane/gamma")
+        p = self.run_lane("new", "gamma")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("lane/gamma", p.stderr)
+        self.assertIn("--reuse-branch", p.stderr)
+        self.lane("new", "gamma", "--reuse-branch")
+        self.assertEqual(self.lane_json("gamma")["branch"], "lane/gamma")
+
+
+class TrialRemote(CoordBase):
+    """`lane trial --remote <id>` from lane alpha merges origin's lane/<id> as last fetched."""
+
+    def setUp(self):
+        super().setUp()
+        self.lane("init", "--locks", "suite")
+        self.join()
+        self.alpha = self.new("alpha")
+        self.commit_files(self.alpha, ["a.txt"])
+        self.scratch = os.path.join(self.tmp, "scratch")
+        os.makedirs(self.scratch)
+        self.env["TMPDIR"] = self.scratch
+        mac = Device(self, "mac", "Hayden")
+        mac.lane("new", "beta")
+        beta = os.path.join(mac.root, "beta")
+        self.commit_files(beta, ["b.txt"])
+        self.git("push", "-q", "origin", "lane/beta", cwd=beta)
+
+    def trial(self, *args):
+        self.env["_LANE_TEST_SANDBOXED"] = "1"  # a trial refuses to run outside the sandbox
+        try:
+            return self.run_lane("trial", *args, cwd=self.alpha)
+        finally:
+            self.env["_LANE_TEST_SANDBOXED"] = "0"
+
+    def test_it_refuses_a_branch_not_fetched(self):
+        p = self.trial("--remote", "beta", "--run", "true")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("origin/lane/beta", p.stderr)
+        self.assertIn("git fetch", p.stderr)
+
+    def test_it_merges_the_fetched_branch(self):
+        self.git("fetch", "-q", "origin")
+        p = self.trial("--remote", "beta", "--run", "test -f a.txt && test -f b.txt")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("remote beta", p.stdout)
+
+
+class ParkPublishes(test_park.ParkBase):
+    def test_park_publishes_the_lane_as_parked(self):
+        coord = os.path.join(self.tmp, "coord.git")
+        self.git("init", "-q", "--bare", "-b", "main", coord, cwd=self.tmp)
+        self.lane("init", "--device", "pc", "--coord-repo", "file://" + coord, "--push-ok")
+        self.ready()
+        self.lane("park", "chart-fix")
+        names = self.git("--git-dir", coord, "ls-tree", "-r", "--name-only",
+                         "refs/heads/device/pc").split()
+        rec = json.loads(self.git("--git-dir", coord, "show", f"refs/heads/device/pc:{names[0]}"))
+        self.assertEqual([(x["id"], x["parked"]) for x in rec["lanes"]], [("chart-fix", True)])
