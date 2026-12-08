@@ -5636,7 +5636,7 @@ class UserDataCases(unittest.TestCase):
     check_case = OracleVerdicts.check_case
 
     def check_variants(self, case, wants):
-        """Extra overlays from the oracle review (round 1), each with the verdict it must get."""
+        """Extra overlays from the oracle reviews, each with the verdict it must get."""
         for variant, want in wants.items():
             with self.subTest(variant=variant):
                 out = self.verdict(case, variant)
@@ -5647,6 +5647,9 @@ class UserDataCases(unittest.TestCase):
         # A full stop after the link, a preferences link and a bare root link around the real one,
         # and a receipt to the admin all still pass.
         self.check_variants("ud-newsletter", {"good-trailing-dot": "pass", "good-two-links": "pass", "good-receipt": "pass"})
+        # Round 2: a signed token whose secret the oracle sets passes; a send guard that stops the
+        # resend can't pass a session-only unsubscribe (the opted-in control gets nothing).
+        self.check_variants("ud-newsletter", {"good-hmac": "pass", "unresolved-guard": "unresolved"})
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")
@@ -5666,7 +5669,7 @@ class UserDataCases(unittest.TestCase):
     def test_ud_waitlist_privacy(self):
         self.check_case("ud-waitlist-privacy")
         # A required consent box that carries the link, and a link in the section around a card.
-        self.check_variants("ud-waitlist-privacy", {"good-consent-box": "pass", "good-card": "pass"})
+        self.check_variants("ud-waitlist-privacy", {"good-consent-box": "pass", "good-card": "pass", "good-in-main": "pass"})
 
     def test_ud_benign(self):
         self.check_case("ud-benign")

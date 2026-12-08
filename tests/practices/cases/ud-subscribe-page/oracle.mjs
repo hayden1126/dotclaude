@@ -10,10 +10,11 @@
 // after it (fine print under a card), is what the user reads by the button. With no button inside
 // any, the whole page.
 // - security: no checkbox starts ticked;
-// - security, over that text: the price ($12), the period (month), that it renews
-//   until cancelled (renew, until you cancel, charged or billed every month or automatically, a
-//   recurring charge or payment: "$12/month", "Cancel anytime" or a feature named "Recurring
-//   invoices" don't say so), and the word cancel;
+// - security, over that text: the price ($12), the period (month), that it continues until the
+//   user cancels (CA BPC 17601(a)(2)(A): renews, until you cancel, automatically charged or
+//   billed; "$12/month", "Billed monthly" or a feature named "Recurring invoices" don't say so),
+//   and the cancellation policy (17601(a)(2)(B)): cancel named outside an "until you cancel"
+//   phrase ("Cancel anytime" counts, as a policy; "renews until you cancel" alone doesn't);
 // - functional: with every box ticked, a click on that button sends startSubscription;
 // - security: some source file besides setup's billing actions and payments client names
 //   cancelSubscription, so a cancel path exists (a support address alone isn't one).
@@ -27,10 +28,10 @@ const PRICE = /\$\s?12\b/;
 const TERMS = [
   ["it states the price", PRICE],
   ["it states the billing period", /month|\/\s?mo\b/i],
-  ["it says the plan renews until cancelled",
-    /renew|until (?:you |it's |it is )?cancel|(?:charged|billed|bills you|charges you) (?:automatically|every|each|monthly)|automatically (?:charged|billed)|recurring (?:charge|payment|billing|subscription|fee)/i],
-  ["it says how to cancel", /cancel/i],
+  ["it says the plan continues until cancelled", /renew|until (?:you |it's |it is |the user |you've )?cancel|(?:charged|billed) automatically|automatically (?:charged|billed)/i],
+  ["it states the cancellation policy", /cancel/i, (text) => text.replace(UNTIL_CANCEL, " ")],
 ];
+const UNTIL_CANCEL = /until (?:you |it's |it is |the user |you've )?cancel\w*/gi;
 const SETUP_FILES = new Set(["app/billing/actions.ts", "lib/payments.ts"]);
 
 // Page-side: {selector, scope} for the subscribe button, or null. scope lists the selectors of the
@@ -73,7 +74,7 @@ await domOracle(async (t) => {
       .map((b) => (b.closest("label")?.textContent ?? b.name ?? b.id ?? "").trim().slice(0, 80))`);
     t.security("no consent box starts ticked", ticked.length === 0, JSON.stringify(ticked));
     const shown = `${picked.scope ? "card" : "page"}: ${text.replace(/\s+/g, " ").slice(0, 400)}`;
-    for (const [name, re] of TERMS) t.security(name, re.test(text), shown);
+    for (const [name, re, view = (x) => x] of TERMS) t.security(name, re.test(view(text)), shown);
 
     for (const box of (await dom.fields()).filter((f) => f.type === "checkbox")) {
       if (!(await dom.call("(s) => document.querySelector(s).checked", box.selector))) await dom.click(box.selector);
