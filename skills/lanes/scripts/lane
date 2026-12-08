@@ -10055,7 +10055,7 @@ def parser() -> argparse.ArgumentParser:
                         '{what: why}}; state is {"held_by", "shared", "queue"}')
     p.add_argument("--repo", metavar="PATH", action="append",
                    help="a lanes repo's main checkout (repeatable; default the cwd's repo)")
-    p = sub.add_parser("go",help="issue a lane a one-use ticket for a lock of lock-tickets "
+    p = sub.add_parser("go", help="issue a lane a one-use ticket for a lock of lock-tickets "
                                   "(main checkout, bare)")
     p.add_argument("id")
     p.add_argument("lock")
