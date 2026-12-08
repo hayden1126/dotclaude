@@ -1096,6 +1096,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     files); the Mac's pull and `./setup.sh` for #205-#214; HAYPC cooling (84-91 C at light load
     in the thermal log). Slots: trial only, `--wait 3600`, no optional pair runs while another
     repo waits; verify every trial log yourself; carry by `git show` of STATUS.md only.
+  - **2026-12-08: #216 (unknown-glyph: grey ? for an unknown ask state, green ✳ kept for an ask)
+    merged as c4fa3f2**, chain done: DA15 clean, `lane sync-main 216` (8ed8f9f), reinstalled from
+    main (hold released), `./setup-tmux.sh` rc 0 (tmux links and ~/.tmux.conf block back on main),
+    settings.json unchanged, CLAUDE.md link checked, lane closed. practices unparked (main:14) for
+    #215; two-machine told to merge origin/main. Order: practices #215, two-machine #217, demo-av;
+    mac-tests PR 2 after the PC lanes.
   - **2026-12-08: unknown-glyph #216 trial accepted** at aac9612 (tests/setup 3197 OK, skipped 54,
     TRIAL_EXIT 0; practices and two-machine untried, each must merge origin/main). Install given;
     it holds the install until the lead's reinstall after the merge.
