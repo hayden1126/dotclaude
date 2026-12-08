@@ -646,6 +646,11 @@ class Render(unittest.TestCase):
         self.assertEqual(sorted(set(re.findall(r"#\{p(\d+):", e))), ["23", "25", "27"])
         self.assertEqual(sorted(set(re.findall(r"#\{=/(\d+)/…:", e))), ["22", "24", "26"])
         self.assertIn("#[bg=colour24]#[fg=colour231]#[bold]", e)
+        # The ask is the green ✳; a reply the classifier couldn't judge is a grey ?.
+        self.assertIn("#[fg=colour46]✳ #[fg=colour250]", e)
+        self.assertIn("#[fg=colour46]✳ #[fg=colour231]", e)
+        self.assertIn("#[fg=colour245]? #[fg=colour250]", e)
+        self.assertIn("#[fg=colour245]? #[fg=colour231]", e)
         self.assertIn("#[range=window|#{window_index}]", e)
         for bad in (("@7x", 7), ("7", 7), ("@7", -1), ("@7", "7")):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
@@ -661,7 +666,7 @@ class Render(unittest.TestCase):
             for slot in (1, 2, 3, 5, 8, tb.MIN_SLOT_PHONE, tb.MIN_SLOT_PHONE + 1,
                          tb.MIN_SLOT_PHONE + 2, tb.MIN_SLOT, tb.DEFAULT_SLOT):
                 for star in ("", "1"):
-                    for state in ("idle", "busy", "wait"):
+                    for state in ("idle", "busy", "wait", "unknown"):
                         for current in ("@5", "@6"):
                             with self.subTest(index=index, slot=slot, star=star, state=state,
                                               current=current):

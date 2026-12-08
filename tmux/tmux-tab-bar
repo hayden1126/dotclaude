@@ -179,7 +179,8 @@ CUR = "#[bg=colour24]#[fg=colour231]#[bold]"
 # (format-draw.c:949), so a range also claims the cell after it: a click on the divider acts
 # on the tab to its left.
 SEP = "#[fg=colour240]│#[fg=colour250]"
-GLYPH_ON = "#{?#{==:#{@claude_state},busy},1,#{?#{==:#{@claude_state},wait},1,0}}"
+GLYPH_ON = ("#{?#{==:#{@claude_state},busy},1,#{?#{==:#{@claude_state},wait},1,"
+            "#{?#{==:#{@claude_state},unknown},1,0}}}")
 # The label: the pane title (else the running command) with two substitutions, applied in order
 # after the lookup (tmux 3.7c format.c format_replace1):
 # - s/[#]/♯/ first: a # left in would start a style (`#[...]`) when the row is drawn, and a q/h
@@ -909,8 +910,12 @@ def entry(wid: str, index: int, slot: int) -> str:
             text = f" {index} "[:slot]  # wide, a 4-digit index): the index, cut to the slot
             return ("#[range=window|#{window_index}]" + style + text.ljust(slot) + "#[norange]"
                     + NORM)
+        # busy ◐, an ask a green ✳, a reply the classifier couldn't judge a grey ?. Each is 2
+        # cells (GLYPH_ON).
         glyph = ("#{?#{==:#{@claude_state},busy},◐ ,#{?#{==:#{@claude_state},wait},"
-                 f"#[fg=colour46]✳ #[fg={fg}],}}}}")
+                 f"#[fg=colour46]✳ #[fg={fg}],"
+                 "#{?#{==:#{@claude_state},unknown},"
+                 f"#[fg=colour245]? #[fg={fg}],}}}}}}")
         rest = (f"#{{?@claude_star,#{{?{GLYPH_ON},{label(base - 4)},{label(base - 2)}}},"
                 f"#{{?{GLYPH_ON},{label(base - 2)},{label(base)}}}}}")
         return ("#[range=window|#{window_index}]" + style + " #I #{?@claude_star,★ ,}" + glyph

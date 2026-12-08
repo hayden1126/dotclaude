@@ -14,6 +14,7 @@ The real-tmux tests repeat the glyph sequences on a tmux server when one can sta
 import importlib.util
 import json
 import os
+import re
 import select
 import shutil
 import subprocess
@@ -519,16 +520,79 @@ class Hooks(unittest.TestCase):
         line = self.stop("no haiku 640")
         self.assertIn("stop input=no reason=haiku ms=640 painted=- ", line)
 
-    def test_a_failed_classifier_paints_green_and_logs_why(self):
+    def test_a_failed_classifier_paints_unknown_and_logs_why(self):
+        # A reply the classifier couldn't judge is its own state, not the ask's: on the Mac
+        # no-token errors were about half of all verdicts (ring.log, 2026-12-07), and painting
+        # them as asks made the ask color mean nothing there.
         for answer, logged in (("error http-429 12", "input=error reason=http-429 ms=12"),
                                ("error no-token 3", "input=error reason=no-token ms=3"),
                                ("", "input=error reason=crash ms=-"),
                                ("garbage here", "input=error reason=crash ms=-")):
             with self.subTest(answer=answer):
                 line = self.stop(answer)
-                self.assertEqual(self.glyph(), ("wait", "!main!"))
+                self.assertEqual(self.glyph(), ("unknown", ""))
                 self.assertIn(logged + " painted=1", line)
                 self.tool()
+                self.assertEqual(self.glyph(), ("busy", ""))
+
+    def test_an_unjudged_reply_beside_an_open_subagent_dialog_shows_the_dialog(self):
+        self.dialog("a1")
+        line = self.stop("error no-token 3", background_tasks=[
+            {"id": "a1", "type": "subagent", "status": "running"}])
+        self.assertEqual(self.glyph(), ("wait", "!agent-a1!"))
+        self.assertIn("input=error reason=no-token ms=3 painted=1", line)
+        self.tool("a1")
+        self.assertEqual(self.glyph(), ("busy", ""))
+
+    def test_an_unjudged_reply_keeps_a_stop_that_counted_work_busy(self):
+        # Busy is known: a subagent or shell the turn started still runs. Unknown over it would
+        # hide the ◐ for the whole run, and claude-saved's Shelve confirms only on busy.
+        tasks = [{"id": "a1", "type": "subagent", "status": "running"}]
+        line = self.stop("error no-token 3", background_tasks=tasks)
+        self.assertEqual(self.glyph(), ("busy", ""))
+        self.assertIn("input=error reason=no-token ms=3 painted=1", line)
+        self.tool("a1")
+        self.event("SubagentStop", "busy", "a1")
+        self.assertEqual(self.glyph(), ("busy", ""))
+
+    def test_a_subagents_event_leaves_an_unknown_tab_unknown(self):
+        # As it leaves an idle tab idle: a teammate or dream working on after the Stop.
+        self.stop("error timeout 8000",
+                  background_tasks=[{"id": "t1", "type": "teammate", "status": "running"}])
+        self.assertEqual(self.glyph(), ("unknown", ""))
+        self.tool("t1")
+        self.event("SubagentStop", "busy", "t1")
+        self.run_hook("tmux-state.sh", TAB, {"hook_event_name": "PostToolUse",
+                                             "agent_type": "dream"}, args=("busy",))
+        self.assertEqual(self.glyph(), ("unknown", ""))
+        self.dialog("t1")
+        self.assertEqual(self.glyph(), ("wait", "!agent-t1!"))
+        self.tool("t1")
+        self.assertEqual(self.glyph(), ("busy", ""))
+
+    def test_unknown_ends_at_the_main_sessions_next_event(self):
+        for end, state in (("prompt", "busy"), ("dialog", "wait"), ("clear", "idle"),
+                           ("stop", "idle")):
+            with self.subTest(end=end):
+                self.stop("error network 40")
+                self.assertEqual(self.glyph(), ("unknown", ""))
+                if end == "prompt":
+                    self.event("UserPromptSubmit", "busy", prompt="next")
+                elif end == "dialog":
+                    self.dialog()
+                elif end == "clear":
+                    self.event("SessionStart", "idle", source="clear")
+                else:
+                    self.stop("no - 5")
+                self.assertEqual(self.glyph()[0], state)
+                self.event("UserPromptSubmit", "busy", prompt="reset")
+
+    def test_an_unknown_paint_never_lands_after_a_newer_event(self):
+        self.env["STUB_INPUT_DELAY"] = "1"
+        self.stop("error timeout 900", wait=False)
+        self.event("UserPromptSubmit", "busy", prompt="next")
+        self.assertIn("input=error reason=timeout ms=900 painted=0", self.classified())
+        self.assertEqual(self.glyph(), ("busy", ""))
 
     def test_a_paint_never_lands_after_a_newer_event(self):
         self.env["STUB_INPUT_DELAY"] = "1"
@@ -1637,6 +1701,54 @@ class RealTmux(unittest.TestCase):
             f.write(json.dumps(Hooks.DEQUEUE) + "\n")
         self.assertIn("resumed=1", self.settled(n))
         self.assertEqual(self.glyph(), ("busy", ""))
+
+    def test_an_unjudged_reply_on_real_tmux(self):
+        # The error paint's nested formula, and an agent event's unknown-stays-unknown.
+        n = self.stop("error no-token 3")
+        self.assertIn("input=error reason=no-token ms=3 painted=1", self.settled(n))
+        self.assertEqual(self.glyph(), ("unknown", ""))
+        self.hook("tmux-state.sh", "busy", "t1", hook_event_name="PostToolUse")
+        self.assertEqual(self.glyph(), ("unknown", ""))
+        self.hook("tmux-state.sh", "wait", "a1", hook_event_name="PermissionRequest")
+        n = self.stop("error no-token 3", background_tasks=[{"id": "a1", "type": "subagent"}])
+        self.assertIn("painted=1", self.settled(n))
+        self.assertEqual(self.glyph(), ("wait", "!agent-a1!"))
+        self.hook("tmux-state.sh", "busy", hook_event_name="UserPromptSubmit")
+        self.hook("tmux-state.sh", "busy", "a1", hook_event_name="SubagentStop")
+        self.assertEqual(self.glyph(), ("busy", ""))
+        n = self.stop("error no-token 3", background_tasks=[{"id": "a2", "type": "subagent"}])
+        self.assertIn("painted=1", self.settled(n))
+        self.assertEqual(self.glyph(), ("busy", ""))  # counted work stays busy
+
+    def test_the_tab_formats_draw_each_state_on_real_tmux(self):
+        # claude.conf's two window-status formats, expanded by tmux itself: the ask's green
+        # ✳, the unknown's grey ?, busy's half circle, and nothing for idle.
+        conf = os.path.join(os.path.dirname(HOOKS), "tmux", "claude.conf")
+        formats = {}
+        with open(conf, encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r'setw -g (window-status(?:-current)?-format)\s+"(.*)"$',
+                             line.rstrip("\n"))
+                if m:
+                    formats[m.group(1)] = m.group(2).replace("\\\\", "\\")
+        self.assertEqual(set(formats), {"window-status-format", "window-status-current-format"})
+        want = {"window-status-format": {
+                    "wait": "#[fg=colour46]✳ #[fg=colour250]",
+                    "unknown": "#[fg=colour245]? #[fg=colour250]", "busy": "◐ "},
+                "window-status-current-format": {
+                    "wait": "#[fg=colour46]✳ #[fg=colour231]",
+                    "unknown": "#[fg=colour245]? #[fg=colour231]", "busy": "◐ "}}
+        subprocess.run(self.server + ["select-pane", "-t", self.pane, "-T", "title"], check=True)
+        for name, fmt in formats.items():
+            for state in ("wait", "unknown", "busy", "idle"):
+                with self.subTest(name=name, state=state):
+                    subprocess.run(self.server + ["set", "-w", "-t", self.pane, "@claude_state",
+                                                  state], check=True)
+                    out = subprocess.run(self.server + ["display", "-p", "-t", self.pane, fmt],
+                                         capture_output=True, text=True).stdout
+                    head = re.match(r"^(?:#\[[^\]]*\])? \d+ (.*)title $", out.rstrip("\n"))
+                    self.assertIsNotNone(head, out)
+                    self.assertEqual(head.group(1), want[name].get(state, ""))
 
 
 if __name__ == "__main__":

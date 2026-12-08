@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# setup-tmux.sh: the tmux side of the per-window Claude indicator (◐ busy, ✳ waiting) and the
-# delegation token in the status bar, and what lets a background session's hooks find its tab
-# (tmux-claude-status writes that map), plus claude-restore, which reopens main's Claude tabs
-# after the tmux server dies, claude-saved, which stars and shelves a tab's chat (the
+# setup-tmux.sh: the tmux side of the per-window Claude indicator (◐ busy, ✳ waiting,
+# ? unknown) and the delegation token in the status bar, and what lets a background session's
+# hooks find its tab (tmux-claude-status writes that map), plus claude-restore, which reopens
+# main's Claude tabs after the tmux server dies, claude-saved, which stars and shelves a tab's chat (the
 # right-click menu, Ctrl-b S), pass-last, which shows what Claude said before a /pass (Ctrl-b Up),
 # paste-inbox, which pastes a screenshot or file sent from another device (Alt+V; WSL only),
 # tmux-tab-bar, which lays out the status bar in rows grouped by project, and claude-mute, which
