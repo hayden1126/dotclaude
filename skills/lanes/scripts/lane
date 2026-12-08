@@ -13,6 +13,7 @@
   lane addr [--repo PATH] <id> | lane addr [--repo PATH] lead
   lane lead
   lane lock <name> [--shared] [--wait SECS] -- <cmd...>
+  lane locks [--json] [--repo PATH ...]
   lane serve [--port N] [--ready RE] [--timeout SECS] -- <cmd...> | lane serve --stop PORT
   lane port ls [<id>] | lane port who <port>
   lane trial [<id> ...] [--wait SECS] [--keep] [--link PATH ...] --run CMD [--run CMD ...]
@@ -983,6 +984,67 @@ def lock_lines(space: LockSpace, name: str, cap: int = 0, label: str = "locks") 
     return out
 
 
+def lock_json(space: LockSpace, name: str) -> dict:
+    """lock_state as `lane locks --json` prints it: a contract bin/thermal-log logs."""
+    st = lock_state(space, name)
+    return {"held_by": st.exclusive, "shared": st.shared,
+            "queue": [{"mode": mode, "line": line} for mode, line in st.queue]}
+
+
+def cmd_locks(args) -> int:
+    """Who holds and who waits for each machine lock and each lock of the named repos (the
+    cwd's when none is named and it is a lanes repo), read without taking any, as `ls` reads
+    them but with no git, gh or process scan beyond resolving each repo. A repo or machine
+    config that can't be read goes under errors (exit 1) and the rest still prints: the
+    thermal log's sampler keeps logging what it can."""
+    out = {"machine": {}, "repos": {}, "errors": {}}
+    mcaps, caps = {}, {}
+    try:
+        order, mcaps = machine_locks(machine_config())
+        out["machine"] = {name: lock_json(machine_space(), name) for name in order}
+    except LaneError as e:
+        out["errors"]["machine"] = str(e)
+    repos = []
+    if args.repo:
+        for path in args.repo:
+            try:
+                if not path:
+                    raise LaneError("--repo: an empty path names no repo")
+                repos.append(handed_repo(path))
+            except LaneError as e:
+                out["errors"][path] = str(e)
+    else:
+        repo = lanelib.resolve(os.getcwd())
+        if repo is not None and repo.has_lanes:
+            repos.append(repo)
+    for repo in repos:
+        key = os.path.realpath(repo.main)
+        if key in out["repos"]:
+            continue
+        try:  # Repo.config raises the file's own errors, not LaneError
+            cfg = repo.config()
+            caps[key] = shared_locks(cfg)
+            names = parse_locks(str(cfg.get("locks", "")))
+            out["repos"][key] = {name: lock_json(repo_space(repo), name) for name in names}
+        except (LaneError, OSError, ValueError) as e:  # TOMLDecodeError is a ValueError
+            out["errors"][key] = f"{type(e).__name__}: {e}" if not isinstance(e, LaneError) else str(e)
+    if args.json:
+        say(json.dumps(out, indent=2))
+    else:
+        for name in out["machine"]:
+            for line in lock_lines(machine_space(), name, mcaps.get(name, 0), "machine"):
+                say(line)
+        for repo in repos:
+            key = os.path.realpath(repo.main)
+            for name in out["repos"].get(key, {}):
+                label = "locks" if not args.repo else f"locks {repo.main}"
+                for line in lock_lines(repo_space(repo), name, caps[key].get(name, 0), label):
+                    say(line)
+        for what, err in out["errors"].items():
+            warn(f"{what or '(empty)'}: {err}")
+    return 1 if out["errors"] else 0
+
+
 def sessions_in(live: list[dict], path: str) -> list[dict]:
     """The live sessions whose cwd is path or under it."""
     return [s for s in live if lanelib.inside(s.get("cwd") or "/nonexistent", path)]
@@ -1546,6 +1608,8 @@ def cmd_init(args) -> None:
         parse_block(cfg.get("block", 1), parse_ports(cfg["ports"]))  # the two, as they'll stand
         if args.autopass is not None:  # unset means on (autopass_state.decide)
             cfg["autopass"] = args.autopass
+        if args.push_ok is not None:  # unset means off (hooks/push_guard.py)
+            cfg["push-ok"] = args.push_ok
         if args.next_rebase is not None:  # unset means merge (next_adopt)
             cfg["next_rebase"] = args.next_rebase
         for key in PICKS:  # empty means no flag at `open`: the pin, or the default effort
@@ -1642,6 +1706,11 @@ def cmd_new(args) -> None:
                 "fetches with the credential the sandbox hides. Run it as a bare `lane new ...` "
                 "(excludedCommands runs that outside the sandbox)")
     repo = lanes_repo()
+    if args.private_fix and not repo.is_main:
+        # The flag makes each push of the lane ask (hooks/push_guard.py): the lead sets it.
+        raise LaneError(f"refusing: only the lead (the main checkout) flags a lane as fixing a "
+                        f"private finding: run `lane new {args.id} --private-fix` from "
+                        f"{repo.main}")
     cfg = repo.config()
     reqs = requests(args.claim)
     branch = args.branch or args.id
@@ -1713,6 +1782,13 @@ def cmd_new(args) -> None:
                 lane = new_record(args.id, branch, os.path.realpath(path), base_sha, block,
                                   reqs)
                 lane.update(state="setup-failed", setup_failed="verify")
+                if args.private_fix:  # before the tree exists: no moment runs it unflagged
+                    flag = repo.private_fix_path(args.id)
+                    try:
+                        write_json(flag, {"id": args.id, "created": lane["created"]})
+                    except OSError as e:
+                        raise LaneError(f"lane {args.id}'s private-fix flag {flag} couldn't be "
+                                        f"written ({e.strerror or e}). {NO_LANE}")
                 if args.reuse_branch:  # its branch may hold a PR older than the lane (merges_of)
                     lane["reused"] = True
                 # The lane's finishing lock first, held to the end: from here until `new` has
@@ -6756,6 +6832,14 @@ def close_lane(args) -> None:
              f"harmless, since no later lane {args.id} takes it (it names this one's created "
              "stamp)")
     try:
+        os.remove(repo.private_fix_path(args.id))
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        warn(f"lane {args.id}'s private-fix flag is kept at {repo.private_fix_path(args.id)} "
+             f"({e.strerror}): a later lane {args.id} would ask before each push until it is "
+             "removed")
+    try:
         if finishing_fd is not None and (top := stores_fd()) is not None:
             try:
                 drop_mark(top, repo, args.id)
@@ -9869,6 +9953,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--locks", help="comma-separated names `lane lock` accepts, e.g. gate,e2e")
     p.add_argument("--autopass", action=argparse.BooleanOptionalAction, default=None,
                    help="auto-pass in the lanes and the main checkout (on when never set)")
+    p.add_argument("--push-ok", dest="push_ok", action=argparse.BooleanOptionalAction,
+                   default=None, help="the standing push OKs hooks/push_guard.py checks: the "
+                   "lead branch, and a shared lane's own lane/<id> branch (off when never set)")
     p.add_argument("--next-rebase", action=argparse.BooleanOptionalAction, default=None,
                    help="`lane next adopt` rebases the next branch onto the base in place of "
                         "merging the base in (off when never set)")
@@ -9916,6 +10003,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--overlaps", help="lanes (by id) whose files overlap")
     p.add_argument("--done-when", dest="done_when", help="done criteria")
     p.add_argument("--constraints")
+    p.add_argument("--private-fix", dest="private_fix", action="store_true",
+                   help="the lane fixes a private finding: while it's open every push from "
+                   "the repo asks (main checkout only; `lane done` clears it)")
     p = sub.add_parser("adopt", help="register an existing worktree as a lane, or finish one "
                                      "`new` left setup-failed")
     p.add_argument("path")
@@ -9958,6 +10048,13 @@ def parser() -> argparse.ArgumentParser:
                    help=f"give up after SECS, exit {LOCK_BUSY} (default: wait as long as it "
                         f"takes); the command's own {LOCK_BUSY} looks the same, but only a "
                         "timeout prints \"gave up on lock\" on stderr")
+    p = sub.add_parser("locks", help="who holds and who waits for each machine lock and each "
+                                     "lock of the named repos; read-only, sandboxed")
+    p.add_argument("--json", action="store_true",
+                   help='{"machine": {lock: state}, "repos": {main: {lock: state}}, "errors": '
+                        '{what: why}}; state is {"held_by", "shared", "queue"}')
+    p.add_argument("--repo", metavar="PATH", action="append",
+                   help="a lanes repo's main checkout (repeatable; default the cwd's repo)")
     p = sub.add_parser("go", help="issue a lane a one-use ticket for a lock of lock-tickets "
                                   "(main checkout, bare)")
     p.add_argument("id")

@@ -219,6 +219,7 @@
       "Bash(gh api graphql *mutation*)",
       "Bash(lane init *--setup*)",
       "Bash(lane init *--root*)",
+      "Bash(lane init *--push-ok*)",
       "Bash(lane done *--abandon*)",
       "Bash(codex-delegate *--network*)",
       "Bash(codex-delegate *--no-scope*)",
@@ -491,6 +492,8 @@
         "~/dotclaude/install-state.py",
         "~/dotclaude/marked-block.py",
         "~/dotclaude/setup-chrome-wsl.sh",
+        "~/dotclaude/setup-thermal-log.sh",
+        "~/dotclaude/thermal-log-win",
         "~/dotclaude/sync.sh",
         "~/dotclaude/chrome-debug.ps1",
         "~/dotclaude/chrome-bg.ps1",
@@ -656,6 +659,26 @@
           {
             "type": "command",
             "command": "i=$(cat); printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*gh([^\"\\\\]|\\\\.)*(pr|issue|api)' || exit 0; t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 4 bash \"$HOME/.claude/hooks/gh-publish-check.sh\" || { echo \"gh-publish-check missing, failed or timed out: this gh call is blocked\" >&2; exit 2; }",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "i=$(cat); printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*git([^\"\\\\]|\\\\.)*push' || exit 0; t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 15 bash \"$HOME/.claude/hooks/push-guard.sh\" || printf '%s\\n' '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"[push-guard] push-guard missing, failed or timed out: this push asks\"}}'",
+            "timeout": 20
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "i=$(cat); printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*git([^\"\\\\]|\\\\.)*(switch|checkout|reset|merge|rebase|cherry-pick|revert|am|stash|restore|pull|bisect)[^[:alnum:]_-]' || exit 0; t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 4 bash \"$HOME/.claude/hooks/git-protected-guard.sh\" || { echo \"git-protected-guard missing, failed or timed out: this git command is blocked\" >&2; exit 2; }",
             "timeout": 5
           }
         ]

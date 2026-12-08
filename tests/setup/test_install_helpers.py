@@ -918,7 +918,8 @@ class SetupWiring(unittest.TestCase):
         # isn't in denyWrite (only its files and subdirs are), so every Python they start runs
         # isolated: no import path from the cwd, the script's dir or the environment.
         scripts = sorted(os.path.basename(p) for p in glob.glob(os.path.join(REPO, "*.sh")))
-        self.assertEqual(scripts, ["setup-chrome-wsl.sh", "setup-tmux.sh", "setup.sh", "sync.sh"])
+        self.assertEqual(scripts, ["setup-chrome-wsl.sh", "setup-thermal-log.sh", "setup-tmux.sh",
+                                   "setup.sh", "sync.sh"])
         calls = {}
         for name in scripts:
             with open(os.path.join(REPO, name)) as f:
@@ -948,6 +949,7 @@ class SetupWiring(unittest.TestCase):
         self.assertEqual(len(calls["sync.sh"]), 2)
         self.assertEqual(len(calls["setup-tmux.sh"]), 2)  # swap_in's os.replace, marked-block.py
         self.assertEqual(len(calls["setup-chrome-wsl.sh"]), 2)  # the plugin version and the config merge
+        self.assertEqual(calls["setup-thermal-log.sh"], [])  # its Python runs as bin/thermal-log
 
     def test_the_isolation_scan_flags_every_other_way_to_start_python(self):
         planted = [

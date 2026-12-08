@@ -306,6 +306,15 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
     the trial's load and fails 1 run in 15 alone with no merge.
+  - **A dotclaude lane's install hold reaches every repo's sessions** (another repo's lead,
+    2026-12-07 ~23:25Z): while a lane holds the install (from its `lane lock install -- ./setup.sh`
+    before ready until the lead's reinstall from main after the merge), `~/.local/bin/lane` and the
+    hooks resolve into that lane's worktree for every session on the machine, and the excluded
+    guard refuses a bare `lane` call that resolves into a lane-writable tree, so other repos' leads
+    and lanes lose `lane addr` and the rest for that window. By design so far (install and smoke
+    from the branch before ready), but the cross-repo cost wasn't written down. Options, not picked:
+    keep the window short (install just before ready, reinstall at once after the merge), or have
+    the excluded guard accept a lane worktree that holds the install.
   - **A hung lock holder keeps the machine locks** (2026-12-07, two repos' leads): another repo's
     lane gate held machine `suite` and `quiet` from 20:06 to ~21:45Z at load 0.7, its browser step
     hung on a dead page; three of another repo's suite waits and one dotclaude trial (`--wait
@@ -1076,6 +1085,70 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-08: two-machine PR 3a (`feat/lane-coord`, `lane sync` over the private coordination
+    repo) built and reviewed (4 rounds)**; pre-ready trial given. Order: thermal-log #214,
+    unknown-glyph, practices #215, two-machine PR 3a, demo-av; mac-tests PR 2 after the PC lanes.
+  - **2026-12-08: thermal-log #214 trial accepted** (setup 3190, lanes 1343, delegation 885 OK; the
+    policy.toml fix landed). For practices #215 at its turn: README.md's tests table conflicts with
+    thermal-log's `tests/setup/` row beside practices' `tests/practices/` row; keep both.
+    practices parked at a7079c2 (#215 draft).
+  - **2026-12-08: #213 (two-machine PR 2, push guards) merged as 71e872d**, chain done: DA15 clean,
+    `lane sync-main 213` (f365946), reinstalled from main (hold released), `./setup-tmux.sh` rc 0,
+    CLAUDE.md link checked. two-machine Keep open (told "run /pass"; PR 3a next from main). The
+    Mac needs a pull and `./setup.sh` for #213 (and #205-#212). thermal-log unparked (main:16) for
+    #214: merge main, add its two denyWrite paths to `skills/delegation/policy.toml`, rerun setup
+    with the WSL half, and the Windows task's sampler must match. Order: thermal-log #214,
+    unknown-glyph, practices ai-features, demo-av; mac-tests PR 2 after the PC lanes.
+  - **2026-12-08: practices' next PR (ai-features skill, `feat/practices-ai-features` at 337445c,
+    rule SEC-53)** asked to install; held, it isn't next. Order: two-machine #213 (trial running),
+    thermal-log #214, unknown-glyph, practices ai-features, demo-av last; mac-tests PR 2 after
+    the PC lanes. Its pre-ready trial queued without a slot; allowed this once.
+  - **2026-12-08: #210 (git-protected: the git guard on sandboxed git over protected paths, the
+    gh hooks' stdin reads) merged as dfdd004**, chain done: DA15 clean, `lane sync-main 210`
+    (ae1e6e2), reinstalled from main (hold released), `./setup-tmux.sh` rc 0, CLAUDE.md link
+    checked, lane closed. XG1 is fixed by it (the lead reran the repro on main: both options now
+    yield the push args; private findings updated). Trial green except thermal-log untried; the
+    pair run was skipped (thermal-log trials after). demo-av has no PR built and goes last
+    (Hayden 2026-11-17), so two-machine is next: unparked (main:15) for #213, merge main now
+    (next-adopt's `lane init` flag conflict is its to resolve). Order: two-machine #213,
+    thermal-log #214, unknown-glyph, demo-av; mac-tests PR 2 after the PC lanes.
+  - **2026-12-07: two-machine's PR 3b messaging spike done** (record in its lane folder, private):
+    Mac to PC and PC to Mac work by name over Remote Control (both ends need it; both machines
+    start with it on, same version), idle receivers get a new turn. Open: `lane addr --repo
+    ~/dotclaude lead` on the Mac still prints a Mac session; names and refs differ by machine (a
+    tab title never reaches the other machine's listing; fixed names must be the session's own
+    name set at launch, addresses carry no ref); the listing doesn't name a row's machine.
+    `isolatePeerMachines: true` is in both machine files and per the docs asks before each
+    cross-machine send from a prompting-mode session; whether to drop it waits on Hayden.
+    **For two-machine when it reopens (mac-tests relayed after the park):** the Mac lead's two
+    "spike-5" sends (bare name, then name [ref] after re-listing) both delivered, which is why
+    the PC lead got it twice; refs to other PC sessions failed "not reachable" earlier the same
+    day. One PC session reached the Mac under three from-names (haypc-dynamic-petal,
+    haypc-valiant-curry, haypc-parsed-volcano) from one bridge id, while its Mac listing row kept
+    one name; the bridge id was the only stable address. Two sends with isolatePeerMachines true
+    returned at once with no ask in the sender's session.
+  - **2026-12-07, from the Mac's report (Hayden's picks in the Mac window):** (1) two-machine
+    reopened (main:16) to run PR 3b's Mac-to-PC messaging spike now, ahead of its merge turn;
+    `crossSessionInbound: "accept"` is live on both machines, test that first. (2) Lane
+    unknown-glyph opened (main:15): on the Mac every Haiku wants-input call errors `no-token`
+    (login in the Keychain, no `.credentials.json`), and an error paints the ask color; Hayden
+    picked (b): a distinct unknown state, and a more evident ask color; (a), Keychain reads in
+    `haiku.py`, not picked (KC1). (3) Mac local ports: Hayden confirmed here
+    `sandbox.network.allowLocalBinding: true` in the Mac's machine file only (his edit); the
+    Mac TMPDIR failures are another repo's no-template BSD `mktemp`, its own fix.
+    Live 2026-12-07: the Mac's settings.json:931 has it (machine file :29, setup rc 0, mac-tests
+    on Hayden's word there); a sandboxed 127.0.0.1 bind works; AF_UNIX binds stay denied.
+  - **2026-12-07: #212 (handoff gate) merged as 283f692**, chain done: DA15 clean, `lane sync-main
+    212` (b44177f), reinstalled from main (hold released; the handoff-gate gh hook is live),
+    `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane closed. Trial 3 green; its thermal-log
+    pair run showed only thermal-log's known policy.toml failure. git-protected unparked (main:14)
+    for #210: merge main now. Order: git-protected #210, demo-av, two-machine #213, thermal-log
+    #214; mac-tests PR 2 after the PC lanes.
+  - **Backlog: 137 subagent worktrees under `.claude/worktrees/agent-*`** in the main checkout
+    (two from session a48ef73a checked: clean, heads in main). Cleanup must not remove by path
+    from sandbox-off code (the path is sandbox-writable; [[git-worktree-remove-follows-symlink]]):
+    check each is clean and merged, then remove by admin dir, or extend `lane`'s O_NOFOLLOW
+    removal. Not picked.
   - **2026-12-07: `crossSessionInbound: "accept"` pulled forward from two-machine PR 3b** (Hayden's
     pick, trade-off named in the dialog): in the PC's `~/.claude/settings.machine.json` (lead edit
     at Hayden's ask), setup rerun, live in settings.json; the Mac too (its settings.json:1077, from

@@ -101,12 +101,13 @@ class Baseline(unittest.TestCase):
         # Sandbox audit, 2026-10-04. ccstatusline and the Notification hook run these unsandboxed
         # on every refresh or toast; setup.sh runs or installs the rest, including the plugins
         # and tools its JSON lists; the canary (an excluded command) runs tests/; bin/chrome-bg
-        # runs chrome-bg.ps1 sandbox-off on every start.
+        # runs chrome-bg.ps1 sandbox-off on every start; setup-thermal-log.sh runs sandbox-off and
+        # installs thermal-log-win's files into a SYSTEM task.
         deny = S["sandbox"]["filesystem"]["denyWrite"]
         for p in ("statusline", "notify-toast.ps1", "codex", "setup.sh", "merge-settings.py",
                   "install-state.py", "marked-block.py", "setup-chrome-wsl.sh", "sync.sh", "chrome-debug.ps1",
                   "chrome-bg.ps1", "git", "plugins", "tools.json", "tmux", "setup-tmux.sh", "bin",
-                  "tests"):
+                  "tests", "setup-thermal-log.sh", "thermal-log-win"):
             self.assertIn("~/dotclaude/" + p, deny)
 
     def test_tool_credentials_and_shell_history_are_read_protected(self):
@@ -714,6 +715,44 @@ class Baseline(unittest.TestCase):
                                        capture_output=True, text=True, env=env, timeout=10)
                     self.assertEqual(p.returncode, rc, p.stderr)
 
+    def test_the_git_protected_guard_runs_on_sandboxed_tree_writes_and_fails_closed(self):
+        # A missing shim blocks every call its prefilter passes (git and a guarded subcommand
+        # word in the command), and the prefilter starts nothing for any other command. A
+        # sandbox-off call passes the prefilter too: sandbox.allowUnsandboxedCommands false
+        # runs it sandboxed, and only the module reads the settings that say so.
+        (entry,) = [e for e in S["hooks"]["PreToolUse"]
+                    if any("git-protected-guard" in h["command"] for h in e["hooks"])]
+        self.assertEqual(entry["matcher"], "Bash")
+        (h,) = entry["hooks"]
+        self.assertIn('"$t" 4 bash "$HOME/.claude/hooks/git-protected-guard.sh"', h["command"])
+        self.assertLessEqual(h["timeout"], 5)
+        self.assertTrue(os.access(os.path.join(REPO, "hooks", "git-protected-guard.sh"),
+                                  os.X_OK))
+        home = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"gpg-home-{os.getpid()}")
+        os.makedirs(home, exist_ok=True)
+        self.addCleanup(shutil.rmtree, home, True)
+        env = dict(os.environ, HOME=home)
+        cases = (("git rebase origin/main", False, 2), ("cd x && git -C .. switch main", False, 2),
+                 ("git stash pop", False, 2), ("git cherry-pick a..b", False, 2),
+                 ("git pull", False, 2), ("git\tam p.mbox", False, 2),
+                 ("git bisect start a b", False, 2),
+                 ("git rebase origin/main", True, 2), ("git status", True, 0),
+                 ("git status", False, 0),
+                 ("git commit -m x", False, 0), ("ls -la", False, 0),
+                 ("git push origin feat/x", False, 0), ("git log --merges", False, 0))
+        for command, off, rc in cases:
+            for sep in ((",", ":"), (", ", ": ")):
+                tool_input = {"command": command, **({"dangerouslyDisableSandbox": True}
+                                                     if off else {})}
+                payload = json.dumps({"tool_name": "Bash", "tool_input": tool_input},
+                                     separators=sep)
+                with self.subTest(command=command, off=off, sep=sep):
+                    p = subprocess.run(["sh", "-c", h["command"]], input=payload,
+                                       capture_output=True, text=True, env=env, timeout=10)
+                    self.assertEqual(p.returncode, rc, p.stderr)
+                    if rc:
+                        self.assertIn("blocked", p.stderr)
+
     def test_the_handoff_gate_runs_on_gh_calls_and_fails_closed(self):
         # The gate refuses ready, merge and non-draft create while the handoff is stale. Its
         # prefilter passes any command naming the word gh (an alias such as `gh ship 5` names no
@@ -754,15 +793,17 @@ class Baseline(unittest.TestCase):
         # takes its fail-closed branch. A guard that outlives the limit is killed and blocks.
         guard_cmd, = [h["command"] for e in S["hooks"]["PreToolUse"] for h in e["hooks"]
                       if "excluded-guard" in h["command"]]
+        tree_cmd, = [h["command"] for e in S["hooks"]["PreToolUse"] for h in e["hooks"]
+                     if "git-protected-guard" in h["command"]]
         policy_cmd, = commands("PreToolUse", "*")
-        for cmd in (guard_cmd, policy_cmd):
+        for cmd in (guard_cmd, tree_cmd, policy_cmd):
             self.assertIn("t=$(command -v timeout || command -v gtimeout) && ", cmd)
             self.assertNotRegex(cmd, r"(^|[ |;(])timeout [0-9]")
         root = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"eg-timeout-{os.getpid()}")
         self.addCleanup(shutil.rmtree, root, True)
         hooks = os.path.join(root, "home", ".claude", "hooks")
         os.makedirs(hooks)
-        for name in ("excluded-guard.sh", "subagent-policy.sh"):
+        for name in ("excluded-guard.sh", "git-protected-guard.sh", "subagent-policy.sh"):
             with open(os.path.join(hooks, name), "w") as f:
                 f.write('cat >/dev/null; [ -z "${GUARD_SLEEP:-}" ] || sleep "$GUARD_SLEEP"\n'
                         'echo guard-ran\n')
@@ -782,6 +823,7 @@ class Baseline(unittest.TestCase):
         git = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push"}})
         sub = json.dumps({"agent_id": "a1", "tool_name": "Bash", "tool_input": {"command": "ls"}})
         ls = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
+        rebase = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git rebase main"}})
 
         def run(cmd, payload, path, **extra):
             env = {"HOME": os.path.join(root, "home"), "PATH": path, **extra}
@@ -790,19 +832,21 @@ class Baseline(unittest.TestCase):
 
         for timeout_as in ("timeout", "gtimeout"):
             path = bin_dir(timeout_as, timeout_as)
-            for cmd, payload in ((guard_cmd, git), (policy_cmd, sub)):
+            for cmd, payload in ((guard_cmd, git), (tree_cmd, rebase), (policy_cmd, sub)):
                 with self.subTest(timeout_as=timeout_as, cmd=cmd[:40]):
                     p = run(cmd, payload, path)
                     self.assertEqual((p.returncode, p.stdout), (0, "guard-ran\n"), p.stderr)
         path = bin_dir("neither", None)
-        for cmd, payload, rc in ((guard_cmd, git, 2), (guard_cmd, ls, 0), (policy_cmd, sub, 2)):
+        for cmd, payload, rc in ((guard_cmd, git, 2), (guard_cmd, ls, 0), (tree_cmd, rebase, 2),
+                                 (tree_cmd, ls, 0), (policy_cmd, sub, 2)):
             with self.subTest(neither=cmd[:40], payload=payload):
                 p = run(cmd, payload, path)
                 self.assertEqual((p.returncode, p.stdout), (rc, ""), p.stderr)
                 if rc:
                     self.assertIn("blocked", p.stderr)
-        p = run(guard_cmd, git, os.path.join(root, "gtimeout"), GUARD_SLEEP="9")
-        self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+        for cmd, payload in ((guard_cmd, git), (tree_cmd, rebase)):
+            p = run(cmd, payload, os.path.join(root, "gtimeout"), GUARD_SLEEP="9")
+            self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
 
     def test_managed_settings_paths_follow_the_platform(self):
         # code.claude.com/docs/en/managed-settings.md: /etc/claude-code on Linux and WSL,
@@ -1027,8 +1071,10 @@ class Baseline(unittest.TestCase):
         for verb in ("lane port claim 5191", "lane port x"):  # only the read-only verbs
             self.assertFalse(matching("allow", verb), verb)
             self.assertFalse(excluded_by(verb), verb)
-        for raw in ("lane done x --abandon", "lane init --setup y", "lane init --root y"):
+        for raw in ("lane done x --abandon", "lane init --setup y", "lane init --root y",
+                    "lane init --push-ok", "lane init --cap 3 --push-ok"):
             self.assertTrue(matching("ask", raw), raw)
+        self.assertFalse(matching("ask", "lane init --no-push-ok"))  # turning it off is safe
 
     def test_memory_is_committed_at_session_start_and_stop(self):
         # Every SessionStart source (a /clear too) and every Stop: Bash edits to memory are
