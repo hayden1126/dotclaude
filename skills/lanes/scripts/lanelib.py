@@ -520,6 +520,62 @@ def resolve(cwd: str, env: dict[str, str] | None = None, timeout: float = 60) ->
     return Repo(lines[1], lines[0])
 
 
+PROJECT_NAME_MAX = 100  # characters of a project name; a longer one is none
+PROJECT_NAME_BAD = re.compile(r"[/\s\x00-\x1f\x7f-\x9f]")
+PROJECT_GIT_WAIT = 5  # seconds for project_name's one git call
+
+
+def project_name(repo: Repo) -> str | None:
+    """The project's short name, as a session's title starts with it (`<name>/lead`,
+    `<name>/<lane id>`): the last path component of the base remote's URL, minus a trailing
+    .git. The base remote is the one `lane`'s base_parts picks, the longest remote name that
+    prefixes the config's base. https, ssh:// and scp-like user@host:owner/name.git all work,
+    and a local path. None with no lanes config, no such remote, no usable URL, or a name that
+    is empty, holds a '/', whitespace or a control character, or runs past PROJECT_NAME_MAX.
+
+    Cheap, since a UserPromptSubmit hook calls it on every prompt: the config file and one git
+    call, which reads the common dir's config alone (no lane's sandbox can write it) with no
+    inherited GIT_* and no global or system config (HANDED_ENV). Never raises."""
+    try:
+        base = repo.config().get("base", "origin/main")
+    except (OSError, ValueError):  # tomllib.TOMLDecodeError is a ValueError
+        return None
+    if not isinstance(base, str):
+        return None
+    ref = base if base.startswith("refs/") else f"refs/remotes/{base}"
+    if not ref.startswith("refs/remotes/"):
+        return None
+    rest = ref.removeprefix("refs/remotes/")
+    try:
+        p = git(["config", "-z", "--file", os.path.join(repo.common_dir, "config"),
+                 "--get-regexp", r"^remote\."], repo.common_dir, timeout=PROJECT_GIT_WAIT,
+                env=HANDED_ENV)
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        return None
+    if p.returncode != 0:
+        return None
+    remotes, urls = set(), {}
+    for entry in p.stdout.split("\0"):
+        key, _, value = entry.partition("\n")
+        name, dot, var = key.removeprefix("remote.").rpartition(".")
+        if key.startswith("remote.") and dot and name:
+            remotes.add(name)  # as `git remote` lists them: any key of the section
+            if var == "url":
+                urls.setdefault(name, value)  # the first, as a fetch takes it
+    remote = max((r for r in remotes if rest.startswith(r + "/") and len(rest) > len(r) + 1),
+                 key=len, default=None)
+    url = urls.get(remote or "", "").rstrip("/")
+    if "://" in url:
+        url = url.partition("://")[2].partition("/")[2]  # the path after the host
+    elif re.match(r"[^/]*:", url):  # scp-like: the path after the colon
+        url = url.partition(":")[2]
+    name = url.rpartition("/")[2].removesuffix(".git")
+    if not name or len(name) > PROJECT_NAME_MAX or name in (".", "..") \
+            or PROJECT_NAME_BAD.search(name):
+        return None
+    return name
+
+
 def resolve_path(path: str) -> Repo | None:
     """The Repo holding a file path that may not exist yet: resolved from its nearest existing dir."""
     d = os.path.dirname(os.path.realpath(path))
