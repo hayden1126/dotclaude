@@ -81,6 +81,7 @@ GB = 1 << 30  # what Windows shows as a GB
 DISK_MIN_DEFAULT = 50  # GB: the warning line when DISK_MIN_FILE gives none
 DISK_STEP = 10  # GB: one more toast each time free space falls this much further
 DISK_REARM = 5  # GB over the line before the next fall under it toasts again
+TOAST_RETRY = 60.0  # seconds after a failed toast before the next try: rows keep their 15 s
 FORMAT = 1
 FILE_RE = re.compile(r"(win|wsl)-(\d{8})\.jsonl")
 
@@ -493,9 +494,10 @@ def read_small(path: str, limit: int) -> bytes:
 def disk_min_gb() -> int:
     """The warning line in GB: DISK_MIN_FILE's first line, with spaces, tabs and CRs trimmed from
     its ends, when that is 1 to 6 ASCII digits above 0. A file that is missing, unreadable or says
-    anything else gives the default: never no line. hooks/disk-free.sh reads it the same way."""
+    anything else gives the default: never no line. hooks/disk-free.sh reads it the same way (NUL
+    bytes dropped, as bash's read drops them)."""
     try:
-        text = read_small(DISK_MIN_FILE, 64).split(b"\n")[0].strip(b" \t\r")
+        text = read_small(DISK_MIN_FILE, 64).replace(b"\0", b"").split(b"\n")[0].strip(b" \t\r")
     except OSError:
         return DISK_MIN_DEFAULT
     if re.fullmatch(rb"[0-9]{1,6}", text) and int(text) > 0:
@@ -517,22 +519,19 @@ def alert_state_path() -> str:
     return os.path.join(STATE, "dotclaude", "disk-alert.json")
 
 
-def read_alert_level(line: int) -> int | None:
-    """The level last toasted under this warning line, kept across restarts: with C: full,
-    `append` fails and systemd restarts the unit every 15 s. A level saved under another line
-    counts as none, since its steps were counted from that line (a line lowered from 100 to 50
-    would otherwise hide every toast down to 0). So does a state that can't be read: one toast
-    too many beats a silent miss."""
+def read_alert_state() -> tuple[int | None, int | None]:
+    """(level last toasted, the line it counts from), kept across restarts: with C: full,
+    `append` fails and systemd restarts the unit every 15 s. A part that can't be read is None:
+    one toast too many beats a silent miss."""
     try:
         state = json.loads(read_small(alert_state_path(), 4096))
-        level, saved = state.get("level"), state.get("line")
+        level, line = state.get("level"), state.get("line")
     except (OSError, ValueError, AttributeError, RecursionError):
-        return None
-    if saved != line or isinstance(saved, bool):
-        return None
-    if isinstance(level, int) and not isinstance(level, bool) and level >= 0:
-        return level
-    return None
+        return None, None
+
+    def count(v):
+        return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+    return count(level), count(line)
 
 
 def write_alert_level(level: int | None, line: int) -> None:
@@ -546,7 +545,7 @@ def write_alert_level(level: int | None, line: int) -> None:
 
 def wsl_to_win(path: str) -> str:
     try:
-        p = subprocess.run([WSLPATH, "-w", path], capture_output=True, text=True, timeout=10,
+        p = subprocess.run([WSLPATH, "-w", path], capture_output=True, text=True, timeout=5,
                            stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Refusal(f"wslpath: {e}") from None
@@ -563,7 +562,7 @@ def sound_muted() -> bool:
         return False
     try:
         p = subprocess.run([sys.executable, "-I", MUTE_STATE, "check"], capture_output=True,
-                           text=True, timeout=10, stdin=subprocess.DEVNULL)
+                           text=True, timeout=5, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return False
     return p.stdout.split()[:1] == ["1"]
@@ -577,24 +576,36 @@ def toast(message: str) -> None:
             wsl_to_win(TOAST_PS1), "-Message", message]
     if sound_muted():
         argv.append("-Silent")
-    p = run_win(argv, 30, hint="")
+    p = run_win(argv, 20, hint="")
     if p.returncode != 0:
         raise Refusal(f"toast: powershell exit {p.returncode}: {p.stderr.strip()[:200]}")
 
 
+# A failed toast's retry time (monotonic) and error, per process: the toast runs on the row
+# path and can block for half a minute when interop hangs, so it is tried once a TOAST_RETRY.
+RETRY = {"at": None, "error": None}
+
+
 def disk_alert() -> dict:
     """Toast when C: is under the warning line: once at the crossing, once more per DISK_STEP GB
-    further down, again only after it climbs DISK_REARM GB over the line. The fields it returns
-    go in the row: the toast sent, or why it couldn't check or send one (the next tick retries).
-    Known limit: a state write that fails leaves the next tick to toast again; the row names it."""
+    further down, again only after it climbs DISK_REARM GB over the line. A level saved under
+    another line counts as none and is cleared, since its steps were counted from that line (a
+    line lowered from 100 to 50 would otherwise hide every toast down to 0, and one changed and
+    changed back would bring an old level back). The fields it returns go in the row: the toast
+    sent, or why it couldn't check or send one (retried after TOAST_RETRY s, the error repeated
+    in each row till then). Known limit: a state write that fails leaves the next tick to toast
+    again; the row names it."""
     try:
         free = disk_free_gb()
     except OSError as e:
         return {"disk_alert_error": f"statvfs {DISK}: {e.strerror}"}
     line = disk_min_gb()
-    level, last = alert_level(free, line), read_alert_level(line)
+    saved_level, saved_line = read_alert_state()
+    level = alert_level(free, line)
+    last = saved_level if saved_line == line else None
     if level is None:
-        if last is not None and free >= line + DISK_REARM:
+        stale = saved_line is not None and saved_line != line
+        if stale or (last is not None and free >= line + DISK_REARM):
             try:
                 write_alert_level(None, line)
             except OSError as e:
@@ -602,11 +613,15 @@ def disk_alert() -> dict:
         return {}
     if last is not None and level <= last:
         return {}
+    if RETRY["at"] is not None and monotonic() < RETRY["at"]:
+        return {"disk_alert_error": RETRY["error"]}
     try:
         toast(f"C: has {free:.1f} GB free, under the {line} GB warning line. Free space before "
               f"Docker or WSL fills it.")
     except Refusal as e:
-        return {"disk_alert_error": str(e)[:300]}
+        RETRY.update(at=monotonic() + TOAST_RETRY, error=str(e)[:300])
+        return {"disk_alert_error": RETRY["error"]}
+    RETRY.update(at=None, error=None)
     out = {"disk_alert": {"free_gb": round(free, 2), "min_gb": line, "level": level}}
     try:
         write_alert_level(level, line)

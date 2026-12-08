@@ -94,7 +94,7 @@ class DiskFree(unittest.TestCase):
         self.avail(0)  # under any line, so the message always names the line
         for raw in (b"70\r\n", b" \t70 \r\n", b"70\r\r\n", b"\r70\n", b"70\n# \xc3\xa9",
                     b"70\nabc", b"1 00", b"\n100", b"0070", b"7" * 7, b"\xd9\xa7\xd9\xa0",
-                    b" " * 70 + b"70", b"70" + b" " * 70, b""):
+                    b" " * 70 + b"70", b"70" + b" " * 70, b"7\x000\n", b""):
             self.set_min(raw)
             want = tl.disk_min_gb()
             self.assertIn(f"under the {want} GB warning line", self.message(), raw)

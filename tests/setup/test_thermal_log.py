@@ -82,7 +82,8 @@ class Base(unittest.TestCase):
         self.toasts = []
         self.toast_error = None
         for name, value in (("DISK_MIN_FILE", os.path.join(self.tmp, "disk-free-min-gb")),
-                            ("disk_free_gb", lambda: self.free), ("toast", self.fake_toast)):
+                            ("disk_free_gb", lambda: self.free), ("toast", self.fake_toast),
+                            ("RETRY", {"at": None, "error": None})):
             p = mock.patch.object(tl, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -422,7 +423,8 @@ class Disk(Base):
         for text, want in (("70\n", 70), (" 70 ", 70), ("999999", 999999), ("abc", 50),
                            ("0", 50), ("-5", 50), ("1.5", 50), ("", 50), ("9999999", 50),
                            ("7 0", 50), ("\u0667\u0660", 50), ("70\nabc", 70), ("\n70", 50),
-                           ("70\r\n", 70), (" \t70 \r\n", 70), ("70\n# \u00e9", 70)):
+                           ("70\r\n", 70), (" \t70 \r\n", 70), ("70\n# \u00e9", 70),
+                           ("7\x000\n", 70)):
             self.set_min(text)
             self.assertEqual(tl.disk_min_gb(), want, repr(text))
         os.remove(tl.DISK_MIN_FILE)
@@ -484,19 +486,48 @@ class Disk(Base):
             tl.disk_alert()
         self.assertEqual(len(self.toasts) - n, 4)
 
+    def test_a_line_changed_and_changed_back_starts_afresh(self):
+        # The docs' try-it, twice: a high line, back to the default, the high line again.
+        self.free = 200.0
+        self.set_min("1000")
+        tl.disk_alert()
+        os.remove(tl.DISK_MIN_FILE)
+        self.assertEqual(tl.disk_alert(), {})
+        self.assertEqual(self.alert_state(), {"level": None, "line": 50})
+        self.set_min("1000")
+        tl.disk_alert()
+        self.assertEqual(len(self.toasts), 2)
+
     def test_the_line_from_the_file(self):
         self.set_min("100")
         self.free = 79.3
         self.assertEqual(tl.disk_alert()["disk_alert"]["min_gb"], 100)
         self.assertIn("under the 100 GB warning line", self.toasts[0])
 
-    def test_a_failed_toast_is_recorded_and_retried(self):
+    def test_a_failed_toast_is_recorded_and_retried_a_minute_on(self):
+        # A toast can block for half a minute when interop hangs, and it runs on the row path:
+        # after a failure the next try waits TOAST_RETRY s, and each row repeats the error.
         self.free = 45.0
-        self.toast_error = "toast: powershell exit 1: boom"
-        self.assertEqual(tl.disk_alert(), {"disk_alert_error": "toast: powershell exit 1: boom"})
+        mono = [1000.0]
+        tries = []
+
+        def failing(message):
+            tries.append(mono[0])
+            raise tl.Refusal("toast: powershell exit 1: boom")
+        err = {"disk_alert_error": "toast: powershell exit 1: boom"}
+        with mock.patch.object(tl, "monotonic", lambda: mono[0]), \
+                mock.patch.object(tl, "toast", failing):
+            self.assertEqual(tl.disk_alert(), err)
+            for t in (1015.0, 1030.0, 1059.9):
+                mono[0] = t
+                self.assertEqual(tl.disk_alert(), err)
+            mono[0] = 1060.0
+            self.assertEqual(tl.disk_alert(), err)
+        self.assertEqual(tries, [1000.0, 1060.0])
         self.assertFalse(os.path.exists(os.path.join(self.state, "dotclaude", "disk-alert.json")))
-        self.toast_error = None
-        self.assertIn("disk_alert", tl.disk_alert())
+        with mock.patch.object(tl, "monotonic", lambda: 1120.0):
+            self.assertIn("disk_alert", tl.disk_alert())
+            self.assertEqual(tl.RETRY, {"at": None, "error": None})
         self.assertEqual(len(self.toasts), 1)
 
     def test_unreadable_free_space_is_recorded(self):

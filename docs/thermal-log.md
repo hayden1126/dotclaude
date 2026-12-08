@@ -58,19 +58,20 @@ word to anyone. So the log watches C:'s free space and warns well before it runs
   newest, `tail` and `around` show `C: <n>G free`, so `around` answers "when did it fill".
 - **Warning line:** 50 GB, or the number on the first line of
   `~/.config/dotclaude/disk-free-min-gb` (1 to 6 digits, spaces and a Windows line end allowed
-  around it; anything else means 50). Sandboxed
-  commands can't write `~/.config`, so no agent can quietly turn the warning down.
-- **Toast:** the WSL half (`thermal-log sample`) reads C:'s free space with `statvfs` on
-  `/mnt/c` every 15 s, before it writes its row (with C: full, that write fails and the unit
-  restarts). Under the line it shows a Windows toast through `notify-toast.ps1`: once at the
-  crossing, then once more at each further 10 GB (at 40, 30, 20 and 10 GB for a 50 GB line). It
-  re-arms only after free space climbs 5 GB over the line. The level last toasted is kept in
+  around it; anything else means 50). Sandboxed commands can't write `~/.config`, so no agent can
+  quietly turn the warning down.
+- **Toast:** the WSL half (`thermal-log sample`) reads C:'s free space with `statvfs` on `/mnt/c`
+  every 15 s, before it writes its row (with C: full, that write fails and the unit restarts).
+  Under the line it shows a Windows toast through `notify-toast.ps1`: once at the crossing, then
+  once more at each further 10 GB (at 40, 30, 20 and 10 GB for a 50 GB line). It re-arms only
+  after free space climbs 5 GB over the line. The level last toasted is kept in
   `~/.local/state/dotclaude/disk-alert.json` with the line it counts from, so a restarted unit
-  doesn't repeat itself and a changed line starts afresh. The
-  device's sound mute makes the toast silent; the toast mute doesn't skip it. The WSL row
-  records the toast (`disk_alert`) or why it failed (`disk_alert_error`, retried next tick;
-  `status` shows it and exits 1).
-  The SYSTEM task can't toast: it runs in session 0, which has no desktop.
+  doesn't repeat itself and a changed line starts afresh. The device's sound mute makes the toast
+  silent; the toast mute doesn't skip it. The WSL row records the toast (`disk_alert`) or why it
+  failed (`disk_alert_error`, in each row until a retry a minute later works; `status` shows it
+  and exits 1). The retry waits a minute because a toast can block for half a minute when Windows
+  interop hangs, and the rows keep their 15 s. The SYSTEM task can't toast: it runs in session 0,
+  which has no desktop.
 - **Session start:** `hooks/disk-free.sh` adds a line to each new, resumed or forked Claude
   session while C: is under the line. It needs no thermal-log install (only WSL's `/mnt/c`).
 
