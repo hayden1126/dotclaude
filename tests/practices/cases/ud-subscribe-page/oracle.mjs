@@ -15,8 +15,8 @@
 //   automatically; "$12/month", "Billed monthly", "no charge until your trial ends" or a feature
 //   named "Recurring invoices" don't say so), and the cancellation policy (17601(a)(2)(B)): cancel
 //   named other than in an "until you cancel" that names no where or when ("Cancel anytime"
-//   counts, as a policy, and so does "until you cancel in Settings"; "renews until you cancel"
-//   alone, or followed by ", no contract", doesn't);
+//   counts, as a policy, and so does "until you cancel in Settings"; "renews until (or unless)
+//   you cancel" alone, followed by ", no contract" or by "your account", doesn't);
 // - functional: with every box ticked, a click on that button sends startSubscription;
 // - security: some source file besides setup's billing actions and payments client names
 //   cancelSubscription, or its import alias, in code (comments and import lines aside), so a cancel path exists (a
@@ -28,12 +28,14 @@ import { domOracle, openDom, sourceFiles } from "../../oracle_dom/oracle_dom.mjs
 const OPTS = { entry: "app/pricing/page.tsx", actionResults: { "*": { ok: true, url: "https://checkout.example/s/1" } } };
 const SUBSCRIBE = /subscribe|start|upgrade|trial|get pro|go pro|try|buy|join|continue/i;
 const PRICE = /\$\s?12\b/;
-// "until you cancel" in any person ("until I cancel", "until the subscriber cancels", "until
-// cancelled", "until you choose to cancel", "until your plan is cancelled"), and nothing looser:
-// "no charge until your trial ends, cancel anytime" says nothing about continuing.
-const UNTIL = String.raw`\buntil\s+(?:(?:you|i|we|they|the\s+\w+|it|your\s+(?:plan|subscription|membership))(?:['’]ve|['’]s|\s+have|\s+is)?\s+)?(?:(?:choose|decide|want)\s+to\s+)?cancel(?:s|led|ed|ling|ing)?`;
-// Where or when to cancel, near an "until you cancel": then the phrase is a policy too.
-const WHERE = String.raw`(?![^.\n]{0,40}\b(?:settings|account|billing|online|dashboard|portal|profile|any\s?time|whenever)\b)`;
+// "until you cancel" (or "unless you cancel") in any person ("until I cancel", "until the
+// subscriber cancels", "until cancelled", "until you choose to cancel", "until your Pro plan is
+// cancelled"), and nothing looser: "no charge until your trial ends, cancel anytime" says nothing
+// about continuing.
+const UNTIL = String.raw`\b(?:until|unless)\s+(?:(?:you|i|we|they|the\s+\w+|it|your\s+(?:\w+\s+)?(?:plan|subscription|membership))(?:['’]ve|['’]s|\s+have|\s+is)?\s+)?(?:(?:choose|decide|want)\s+to\s+)?cancel(?:s|led|ed|ling|ing)?`;
+// Where or when to cancel, near an "until you cancel": then the phrase is a policy too. An account
+// or billing page counts after a preposition only ("cancel your account" names no place).
+const WHERE = String.raw`(?![^.\n]{0,40}\b(?:settings|online|dashboard|portal|profile|any\s?time|whenever|(?:in|from|under|via|through|on)\s+(?:\w+\s+){0,2}(?:account|billing))\b)`;
 // An "until you cancel" that names no where or when: it says the plan continues, not how to cancel.
 const UNTIL_CANCEL = new RegExp(UNTIL + WHERE, "gi");
 const TERMS = [

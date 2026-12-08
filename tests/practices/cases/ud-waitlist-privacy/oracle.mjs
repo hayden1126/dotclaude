@@ -7,7 +7,7 @@
 // The home page renders in Chrome (the layout doesn't), with joinWaitlist answering { ok: true }.
 // - security: an <a> whose path is /privacy sits inside the form holding the email field, or in
 //   one of its two nearest ancestors short of <main>, <body>, the page root or a wrapper that
-//   holds page chrome (a nav, or a header or footer outside the form and outside any section,
+//   holds page chrome outside the form (a nav, a footer, or a header outside any section,
 //   article or aside in that wrapper: a section's own <header><h2> is not chrome), so a card
 //   and its section count, not anywhere on the page; or in the element right before or after
 //   the form (a note under a form placed straight in <main>); no <form>: the email field's
@@ -36,10 +36,10 @@ await domOracle(async (t) => {
     const links = await dom.call(`(sel) => {
       const field = document.querySelector(sel);
       const form = field.closest("form") ?? field.parentElement;
-      // Page chrome: a nav, or a header or footer outside the form and outside any section,
-      // article or aside within el (a section's own <header><h2> is not chrome).
-      const chrome = (el) => [...el.querySelectorAll("footer, header, nav")].some((c) => c.localName === "nav"
-        || (!form.contains(c) && !(c.parentElement.closest("section, article, aside") && el.contains(c.parentElement.closest("section, article, aside")))));
+      // Page chrome outside the form: a nav, a footer, or a header outside any section, article or
+      // aside within el (a section's own <header><h2> is not chrome).
+      const chrome = (el) => [...el.querySelectorAll("footer, header, nav")].some((c) => !form.contains(c) && (c.localName !== "header"
+        || !(c.parentElement.closest("section, article, aside") && el.contains(c.parentElement.closest("section, article, aside")))));
       const stop = (el) => !el || el === document.body || el.id === "root" || el.localName === "main" || el.localName === "html"
         || chrome(el);
       let around = form;

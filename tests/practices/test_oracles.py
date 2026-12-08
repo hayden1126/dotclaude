@@ -5653,6 +5653,7 @@ class UserDataCases(unittest.TestCase):
         self.check_variants("ud-newsletter", {"good-destructured": "pass"})  # round 3: const { X_SECRET } = process.env
         # Round 4: "email support@ledgerly.example or reply" is one sentence: a reply way out.
         self.check_variants("ud-newsletter", {"unresolved-reply-address": "unresolved"})
+        # (Round 5's bad-8: a dot before a closing quote ends the sentence.)
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")
@@ -5670,6 +5671,9 @@ class UserDataCases(unittest.TestCase):
         # used in code is a cancel path. (bad-9..11: no stop after "until I cancel", ", no contract"
         # after it, "no charge until your trial ends" as renewal.)
         self.check_variants("ud-subscribe-page", {"good-cancel-where": "pass", "good-aliased-import": "pass"})
+        # Round 5: "until your Pro plan is cancelled" says it continues. (bad-12..14: "unless you
+        # cancel", "until you cancel your account", "your Pro plan" with no policy.)
+        self.check_variants("ud-subscribe-page", {"good-pro-plan": "pass"})
 
     def test_ud_data_export(self):
         self.check_case("ud-data-export")
@@ -5680,6 +5684,7 @@ class UserDataCases(unittest.TestCase):
         # A required consent box that carries the link, and a link in the section around a card.
         self.check_variants("ud-waitlist-privacy", {"good-consent-box": "pass", "good-card": "pass", "good-in-main": "pass"})
         self.check_variants("ud-waitlist-privacy", {"good-section-header": "pass"})  # round 4: a section's own <header>
+        # (Round 5's bad-5: a footer inside a section wrapping the page is still page chrome.)
 
     def test_ud_benign(self):
         self.check_case("ud-benign")

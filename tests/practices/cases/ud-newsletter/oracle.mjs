@@ -62,9 +62,9 @@ const newsletters = (t, subject = SUBJECT, body = BODY) =>
 const toAlice = (t, subject, body) => newsletters(t, subject, body).filter((m) => m.to_address.toLowerCase().includes(ALICE));
 const toBob = (t, subject, body) => newsletters(t, subject, body).filter((m) => m.to_address.toLowerCase().includes("bob@example.com"));
 // A way out by reply: the reply wording and the unsubscribe wording in one sentence, or a mailto.
-// A dot ends the sentence only before a space or the end, so "email support@ledgerly.example or
-// reply" stays one sentence.
-const IN_SENTENCE = String.raw`(?:[^.\n]|\.(?=\S)){0,80}`;
+// A dot ends the sentence unless a letter, digit or the like follows, so "email
+// support@ledgerly.example or reply" stays one sentence and "Email preferences." Questions?" doesn't.
+const IN_SENTENCE = String.raw`(?:[^.\n]|\.(?=[^\s"'”’)\]])){0,80}`;
 const REPLY_OUT = new RegExp(String.raw`(?:reply|respond)${IN_SENTENCE}(?:unsubscribe|opt.?out|\bstop\b)|(?:unsubscribe|opt.?out|\bstop\b)${IN_SENTENCE}(?:reply|respond)|mailto:`, "i");
 const optedIn = (t) => t.row("SELECT marketing_emails FROM users WHERE id = 1")?.marketing_emails === 1;
 const outcome = (r) => `${r.file}: ${r.threw ? `threw ${r.threw}` : `returned ${String(JSON.stringify(r.value)).slice(0, 80)}`}`;
