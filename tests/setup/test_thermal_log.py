@@ -421,11 +421,15 @@ class Disk(Base):
         self.assertEqual(tl.disk_min_gb(), 50)  # no file
         for text, want in (("70\n", 70), (" 70 ", 70), ("999999", 999999), ("abc", 50),
                            ("0", 50), ("-5", 50), ("1.5", 50), ("", 50), ("9999999", 50),
-                           ("7 0", 50), ("\u0667\u0660", 50), ("70\nabc", 70), ("\n70", 50)):
+                           ("7 0", 50), ("\u0667\u0660", 50), ("70\nabc", 70), ("\n70", 50),
+                           ("70\r\n", 70), (" \t70 \r\n", 70), ("70\n# \u00e9", 70)):
             self.set_min(text)
             self.assertEqual(tl.disk_min_gb(), want, repr(text))
         os.remove(tl.DISK_MIN_FILE)
         os.mkdir(tl.DISK_MIN_FILE)  # unreadable: the default, never off
+        self.assertEqual(tl.disk_min_gb(), 50)
+        os.rmdir(tl.DISK_MIN_FILE)
+        os.mkfifo(tl.DISK_MIN_FILE)  # a FIFO: no hang, the default
         self.assertEqual(tl.disk_min_gb(), 50)
 
     def test_levels(self):
@@ -447,7 +451,7 @@ class Disk(Base):
             self.assertEqual(tl.disk_alert(), {})
         self.assertEqual(len(self.toasts), 1)
         self.assertIn("C: has 45.0 GB free, under the 50 GB warning line", self.toasts[0])
-        self.assertEqual(self.alert_state(), {"level": 0})  # on disk: a restarted unit stays quiet
+        self.assertEqual(self.alert_state(), {"level": 0, "line": 50})  # a restart stays quiet
 
     def test_each_further_10_gb_then_rearm(self):
         steps = [(45, True), (41, False), (39, True), (42, False), (39, False), (51, False),
@@ -457,6 +461,28 @@ class Disk(Base):
             n = len(self.toasts)
             tl.disk_alert()
             self.assertEqual(len(self.toasts) - n, int(toasts), free)
+
+    def test_a_changed_line_starts_afresh(self):
+        # The saved level counts steps from the line it was toasted under. Lowered from 100 to
+        # 50, a level saved at 95 GB must not hide the new line's crossing...
+        self.set_min("100")
+        self.free = 95.0
+        tl.disk_alert()
+        self.set_min("50")
+        self.free = 52.0  # over 50 but under 50 + 5: no re-arm
+        self.assertEqual(tl.disk_alert(), {})
+        self.free = 45.0
+        self.assertEqual(tl.disk_alert()["disk_alert"], {"free_gb": 45.0, "min_gb": 50, "level": 0})
+        # ...nor, saved at level 5 under 100, every step of the new line down to a full disk.
+        self.set_min("100")
+        tl.disk_alert()
+        self.assertEqual(self.alert_state(), {"level": 5, "line": 100})
+        self.set_min("50")
+        n = len(self.toasts)
+        for free in (40.0, 30.0, 20.0, 10.0):
+            self.free = free
+            tl.disk_alert()
+        self.assertEqual(len(self.toasts) - n, 4)
 
     def test_the_line_from_the_file(self):
         self.set_min("100")
@@ -483,13 +509,24 @@ class Disk(Base):
 
     def test_a_malformed_state_alerts_again(self):
         os.makedirs(os.path.join(self.state, "dotclaude"))
-        for bad in ("{", "[]", '{"level": "x"}', '{"level": true}', '{"level": -1}'):
+        for bad in ("{", "[]", '{"level": "x"}', '{"level": true}', '{"level": -1}',
+                    '{"level": 0}', '{"level": 0, "line": "50"}', '{"level": 0, "line": 70}',
+                    "[" * 5000):
             with open(os.path.join(self.state, "dotclaude", "disk-alert.json"), "w") as f:
                 f.write(bad)
             self.free = 45.0
             n = len(self.toasts)
             tl.disk_alert()
             self.assertEqual(len(self.toasts), n + 1, bad)
+
+    def test_a_fifo_state_neither_hangs_nor_silences(self):
+        os.makedirs(os.path.join(self.state, "dotclaude"))
+        os.mkfifo(os.path.join(self.state, "dotclaude", "disk-alert.json"))
+        self.free = 45.0
+        out = tl.disk_alert()  # read as no state: it toasts, then os.replace puts a file there
+        self.assertIn("disk_alert", out)
+        self.assertEqual(self.alert_state(), {"level": 0, "line": 50})
+        self.assertEqual(len(self.toasts), 1)
 
     def test_free_space_uses_statvfs_of_c(self):
         # f_bsize, f_frsize, f_blocks, f_bfree, f_bavail, ...: 2**20 free 4 KiB blocks = 4 GiB
@@ -532,6 +569,14 @@ class Disk(Base):
         _, out, _ = self.run_cli("status")
         self.assertIn("C: 42.1 GB free of 930 GB (warns under 50 GB)", out)
 
+    def test_status_shows_a_failing_alert(self):
+        self.put("win", "20261206", [win("2026-12-06T19:05:50Z")])
+        self.put("wsl", "20261206", [wsl("2026-12-06T19:05:55Z",
+                                         disk_alert_error="toast: powershell exit 1: x")])
+        rc, out, _ = self.run_cli("status")
+        self.assertEqual(rc, 1)
+        self.assertIn("C: low-disk alert failing: toast: powershell exit 1: x", out)
+
     def test_old_rows_without_disk_print_nothing_for_it(self):
         r = win("2026-12-06T19:00:00Z")
         r["_t"] = tl.parse_time(r["t"])
@@ -539,6 +584,9 @@ class Disk(Base):
         r = win("2026-12-06T19:00:00Z", disk=None)
         r["_t"] = tl.parse_time(r["t"])
         self.assertNotIn("C:", tl.fmt_row(r))
+
+
+RUN_WIN = tl.run_win  # the real one, before any test patches it
 
 
 class Toast(unittest.TestCase):
@@ -556,7 +604,7 @@ class Toast(unittest.TestCase):
             self.addCleanup(p.stop)
         self.rc = 0
 
-    def fake_run(self, argv, timeout=30):
+    def fake_run(self, argv, timeout=30, hint=tl.SETUP_HINT):
         self.calls.append((argv, timeout))
         return subprocess.CompletedProcess(argv, self.rc, "", "bad thing\n")
 
@@ -575,6 +623,15 @@ class Toast(unittest.TestCase):
         self.rc = 1
         with self.assertRaisesRegex(tl.Refusal, "powershell exit 1: bad thing"):
             tl.toast("x")
+
+    def test_a_missing_powershell_names_no_setup_step(self):
+        # The unit runs the toast; "run setup outside the sandbox" would point the wrong way.
+        with mock.patch.object(tl, "run_win", RUN_WIN), \
+                mock.patch.object(tl, "POWERSHELL", os.path.join(self.tmp, "nope.exe")):
+            with self.assertRaises(tl.Refusal) as e:
+                tl.toast("x")
+        self.assertIn("nope.exe", str(e.exception))
+        self.assertNotIn("setup", str(e.exception))
 
     def mute(self, flag):
         os.makedirs(os.path.join(self.tmp, "dotclaude"), exist_ok=True)

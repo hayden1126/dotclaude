@@ -2,6 +2,8 @@
 less free space than the warning line ($XDG_CONFIG_HOME/dotclaude/disk-free-min-gb, default
 50 GB). Each test runs the hook with bash on a JSON payload, the way Claude Code does, with a
 fake `df` first on PATH. WSL only: the hook stays silent where /mnt/c doesn't exist."""
+import importlib.machinery
+import importlib.util
 import json
 import os
 import shutil
@@ -13,6 +15,15 @@ import unittest
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HOOK = os.path.join(REPO, "hooks", "disk-free.sh")
 GIB = 1 << 30
+
+
+def thermal_log():
+    loader = importlib.machinery.SourceFileLoader("thermal_log_parity",
+                                                  os.path.join(REPO, "bin", "thermal-log"))
+    spec = importlib.util.spec_from_loader("thermal_log_parity", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
 
 
 @unittest.skipUnless(os.path.isdir("/mnt/c"), "WSL only: no /mnt/c")
@@ -39,8 +50,8 @@ class DiskFree(unittest.TestCase):
 
     def set_min(self, text):
         os.makedirs(os.path.join(self.tmp, "config", "dotclaude"), exist_ok=True)
-        with open(os.path.join(self.tmp, "config", "dotclaude", "disk-free-min-gb"), "w") as f:
-            f.write(text)
+        with open(os.path.join(self.tmp, "config", "dotclaude", "disk-free-min-gb"), "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode())
 
     def run_hook(self):
         start = time.monotonic()
@@ -76,6 +87,18 @@ class DiskFree(unittest.TestCase):
             self.set_min(text)
             self.assertIn(f"under the {line} GB", self.message(), text)
 
+    def test_the_same_line_as_thermal_log(self):
+        # The toast and this line warn at one line: both read the file by one rule.
+        tl = thermal_log()
+        tl.DISK_MIN_FILE = os.path.join(self.tmp, "config", "dotclaude", "disk-free-min-gb")
+        self.avail(0)  # under any line, so the message always names the line
+        for raw in (b"70\r\n", b" \t70 \r\n", b"70\r\r\n", b"\r70\n", b"70\n# \xc3\xa9",
+                    b"70\nabc", b"1 00", b"\n100", b"0070", b"7" * 7, b"\xd9\xa7\xd9\xa0",
+                    b" " * 70 + b"70", b"70" + b" " * 70, b""):
+            self.set_min(raw)
+            want = tl.disk_min_gb()
+            self.assertIn(f"under the {want} GB warning line", self.message(), raw)
+
     def test_bad_line_falls_back_to_50(self):
         self.avail(45 * GIB)
         for bad in ("abc", "0", "-3", "1.5", "9999999", "", "$(touch x)"):
@@ -87,6 +110,12 @@ class DiskFree(unittest.TestCase):
                      "echo Avail; echo 99999999999999999999999"):
             self.fake_df(body)
             self.assertIsNone(self.message(), body)
+
+    def test_a_fifo_line_file_is_skipped(self):
+        self.avail(45 * GIB)
+        os.makedirs(os.path.join(self.tmp, "config", "dotclaude"))
+        os.mkfifo(os.path.join(self.tmp, "config", "dotclaude", "disk-free-min-gb"))
+        self.assertIn("under the 50 GB warning line", self.message())
 
     def test_a_hung_df_is_cut_short(self):
         self.fake_df("exec sleep 20")

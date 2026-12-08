@@ -1,8 +1,9 @@
 #!/usr/bin/python3 -I
 """thermal-log: an always-on machine log for diagnosing hard resets on a WSL2 PC (stdlib only).
 
-  thermal-log status                          newest row age of each half, the last boot; exit 1
-                                              when a half's newest row is over 30 s old
+  thermal-log status                          newest row age of each half, C: free, the last
+                                              boot; exit 1 when a half's newest row is over 30 s
+                                              old or the low-disk alert is failing
   thermal-log tail [-n N]                     the newest N rows of both halves, merged by time
   thermal-log around <UTC time> [--before MIN] [--after MIN]
   thermal-log around --last-41                the rows before the newest Kernel-Power 41
@@ -38,6 +39,7 @@ import io
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -330,6 +332,9 @@ def cmd_status(args) -> int:
             if free is not None:
                 print(f"  C: {num(free, '{:.1f}')} GB free of {num(total)} GB "
                       f"(warns under {disk_min_gb()} GB)")
+        if src == "wsl" and r.get("disk_alert_error"):
+            print(f"  C: low-disk alert failing: {r['disk_alert_error']}")
+            rc = 1
     start = newest("win", "start")
     if start:
         print(fmt_row(start))
@@ -473,16 +478,27 @@ def boot_id() -> str | None:
 
 # ---- C: free space: the WSL half warns, since the SYSTEM task can't show a toast ------------
 
-def disk_min_gb() -> int:
-    """The warning line in GB: DISK_MIN_FILE's first line, its ends trimmed, one number of 1 to
-    6 ASCII digits above 0. A file that is missing, unreadable or says anything else gives the
-    default: never no line."""
+def read_small(path: str, limit: int) -> bytes:
+    """Up to `limit` bytes of a regular file. Opened non-blocking, so a FIFO planted at the path
+    can't hang the sampler; anything but a regular file is an OSError."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
     try:
-        with open(DISK_MIN_FILE, encoding="ascii") as f:
-            text = f.read(64).split("\n")[0].strip()
-    except (OSError, ValueError):
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"{path}: not a regular file")
+        return os.read(fd, limit)
+    finally:
+        os.close(fd)
+
+
+def disk_min_gb() -> int:
+    """The warning line in GB: DISK_MIN_FILE's first line, with spaces, tabs and CRs trimmed from
+    its ends, when that is 1 to 6 ASCII digits above 0. A file that is missing, unreadable or says
+    anything else gives the default: never no line. hooks/disk-free.sh reads it the same way."""
+    try:
+        text = read_small(DISK_MIN_FILE, 64).split(b"\n")[0].strip(b" \t\r")
+    except OSError:
         return DISK_MIN_DEFAULT
-    if re.fullmatch(r"[0-9]{1,6}", text, re.ASCII) and int(text) > 0:
+    if re.fullmatch(rb"[0-9]{1,6}", text) and int(text) > 0:
         return int(text)
     return DISK_MIN_DEFAULT
 
@@ -501,26 +517,30 @@ def alert_state_path() -> str:
     return os.path.join(STATE, "dotclaude", "disk-alert.json")
 
 
-def read_alert_level() -> int | None:
-    """The level last toasted, kept across restarts: with C: full, `append` fails and systemd
-    restarts the unit every 15 s. A state that can't be read counts as none (one toast too many
-    beats a silent miss)."""
+def read_alert_level(line: int) -> int | None:
+    """The level last toasted under this warning line, kept across restarts: with C: full,
+    `append` fails and systemd restarts the unit every 15 s. A level saved under another line
+    counts as none, since its steps were counted from that line (a line lowered from 100 to 50
+    would otherwise hide every toast down to 0). So does a state that can't be read: one toast
+    too many beats a silent miss."""
     try:
-        with open(alert_state_path(), "rb") as f:
-            level = json.loads(f.read(4096)).get("level")
-    except (OSError, ValueError, AttributeError):
+        state = json.loads(read_small(alert_state_path(), 4096))
+        level, saved = state.get("level"), state.get("line")
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return None
+    if saved != line or isinstance(saved, bool):
         return None
     if isinstance(level, int) and not isinstance(level, bool) and level >= 0:
         return level
     return None
 
 
-def write_alert_level(level: int | None) -> None:
+def write_alert_level(level: int | None, line: int) -> None:
     path = alert_state_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w") as f:
-        json.dump({"level": level}, f)
+        json.dump({"level": level, "line": line}, f)
     os.replace(tmp, path)
 
 
@@ -557,7 +577,7 @@ def toast(message: str) -> None:
             wsl_to_win(TOAST_PS1), "-Message", message]
     if sound_muted():
         argv.append("-Silent")
-    p = run_win(argv, 30)
+    p = run_win(argv, 30, hint="")
     if p.returncode != 0:
         raise Refusal(f"toast: powershell exit {p.returncode}: {p.stderr.strip()[:200]}")
 
@@ -572,11 +592,11 @@ def disk_alert() -> dict:
     except OSError as e:
         return {"disk_alert_error": f"statvfs {DISK}: {e.strerror}"}
     line = disk_min_gb()
-    level, last = alert_level(free, line), read_alert_level()
+    level, last = alert_level(free, line), read_alert_level(line)
     if level is None:
         if last is not None and free >= line + DISK_REARM:
             try:
-                write_alert_level(None)
+                write_alert_level(None, line)
             except OSError as e:
                 return {"disk_alert_error": f"state: {e.strerror}"}
         return {}
@@ -589,7 +609,7 @@ def disk_alert() -> dict:
         return {"disk_alert_error": str(e)[:300]}
     out = {"disk_alert": {"free_gb": round(free, 2), "min_gb": line, "level": level}}
     try:
-        write_alert_level(level)
+        write_alert_level(level, line)
     except OSError as e:
         out["disk_alert_error"] = f"state: {e.strerror}"
     return out
@@ -640,13 +660,16 @@ def sha256(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
 
-def run_win(argv: list[str], timeout: float = 30) -> subprocess.CompletedProcess:
+SETUP_HINT = " (run setup outside the Claude sandbox)"
+
+
+def run_win(argv: list[str], timeout: float = 30,
+            hint: str = SETUP_HINT) -> subprocess.CompletedProcess:
     """A Windows program by its System32 path (never PATH), its output decoded."""
     try:
         p = subprocess.run(argv, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise Refusal(f"{os.path.basename(argv[0])}: {e} (run setup outside the Claude sandbox)") \
-            from None
+        raise Refusal(f"{os.path.basename(argv[0])}: {e}{hint}") from None
     out = p.stdout.decode("utf-8", "replace").replace("\r", "")
     err = p.stderr.decode("utf-8", "replace").replace("\r", "")
     return subprocess.CompletedProcess(argv, p.returncode, out, err)
