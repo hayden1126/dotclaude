@@ -305,7 +305,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     setup); he drops it there once #206 is installed. (2) `tests/setup`'s
     `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
     timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
-    the trial's load and fails 1 run in 15 alone with no merge.
+    the trial's load and fails 1 run in 15 alone with no merge. Seen again 2026-12-08 in two-machine's
+    3b trial at 55207b3 (0.59 s, merge run only; passes 3/3 alone).
   - **A dotclaude lane's install hold reaches every repo's sessions** (another repo's lead,
     2026-12-07 ~23:25Z): while a lane holds the install (from its `lane lock install -- ./setup.sh`
     before ready until the lead's reinstall from main after the merge), `~/.local/bin/lane` and the
@@ -1085,43 +1086,20 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **Lead resume point (lead session c4bc6489, 2026-12-08 ~02:40Z, passing at 481k):** merged and
-    chained since the last pass: #205, #207, #209, #212, #210, #213, #214 (each line below). Live
-    lanes: unknown-glyph (next in order; told to merge main at its turn, show Hayden the colours
-    before ready) and two-machine (Keep open, #217 draft for PR 3a, planning 3b in plan mode).
-    Parked: practices (#215 draft at a7079c2), demo-av (goes last, no PR). Order: unknown-glyph,
-    practices #215, two-machine #217, demo-av; mac-tests PR 2 (Mac, bridge
-    `bridge:session_01WdHsGfEYXBUHZLYSQEZX46`) after the PC lanes. Open with Hayden: whether
-    PC-Mac messages still prompt him and whether to drop `isolatePeerMachines` (both machine
-    files); the Mac's pull and `./setup.sh` for #205-#214; HAYPC cooling (84-91 C at light load
-    in the thermal log). Slots: trial only, `--wait 3600`, no optional pair runs while another
-    repo waits; verify every trial log yourself; carry by `git show` of STATUS.md only.
-  - **2026-12-08: two-machine #217 trial accepted** at b2b7eee (lanes 1377 OK, setup 3197 OK,
-    delegation 885 OK, trial exit 0). Installed from the lane. Live smoke (a) on ~/dotclaude: `lane
-    init --coord-repo` added device, person and coord-repo to the device-wide lanes-machine.toml
-    (lead checked); `lane ls` shows `coord: synced`, 0 other devices; nothing published (dotclaude
-    has no push-ok). Publishing waits for the Mac pair test in 3b. Undo is in two-machine's record.
-  - **2026-12-08: #215 (practices: ai-features skill, rule SEC-53) merged as caca54b**, chain done:
-    DA15 clean (a first `find .git/lanes` raced practices' mirror rewrite; rerun clean), `lane
-    sync-main 215` (3ce6692), reinstalled from main (hold released; skills/ai-features links into
-    main), `./setup-tmux.sh` rc 0, settings.json unchanged, CLAUDE.md link checked. practices Keep
-    open (told "run /pass"). two-machine given its merge turn for #217 (PR 3a). Order: two-machine
-    #217, demo-av, practices' next PR; mac-tests PR 2 after the PC lanes.
-  - **2026-12-08: practices #215 trial accepted** at d12e573 (two-machine a6df671 merged in;
-    tests/setup 3197 OK, tests/practices 332 OK with 6 skipped, TRIAL_EXIT 0). Install given; lane
-    install rc 0, SEC-53 live smoke passed (one Haiku `claude -p`, user tier). Nested bwrap is still
-    gone (`run.bwrap_usable()` False, max_user_namespaces 0): the 135-vs-6 practices skip count
-    tracks the trial's two `--link` node_modules flags (PGLITE_OK, DOM_OK), not bwrap; practices
-    corrected rg-bwrap-skip.md.
-  - **2026-12-08: #216 (unknown-glyph: grey ? for an unknown ask state, green ✳ kept for an ask)
-    merged as c4fa3f2**, chain done: DA15 clean, `lane sync-main 216` (8ed8f9f), reinstalled from
-    main (hold released), `./setup-tmux.sh` rc 0 (tmux links and ~/.tmux.conf block back on main),
-    settings.json unchanged, CLAUDE.md link checked, lane closed. practices unparked (main:14) for
-    #215; two-machine told to merge origin/main. Order: practices #215, two-machine #217, demo-av;
-    mac-tests PR 2 after the PC lanes.
-  - **2026-12-08: unknown-glyph #216 trial accepted** at aac9612 (tests/setup 3197 OK, skipped 54,
-    TRIAL_EXIT 0; practices and two-machine untried, each must merge origin/main). Install given;
-    it holds the install until the lead's reinstall after the merge.
+  - **Lead resume point (lead session c4bc6489, 2026-12-08 ~18:10Z, before Hayden's `wsl --shutdown`):**
+    merged and chained since the last point: #216, #215, #217 (lines below); demo-av closed (PR 3
+    dropped). Live lanes: two-machine (Keep open; 3b draft #218 at 3a56040, needs a Mac session for
+    its P7 check, then a fresh full trial on the lead's slot, rerun once if the tab-bar flake hits),
+    practices (Keep open; next PR feat/practices-user-data), disk-watch (created, not opened: `lane
+    open disk-watch` after the restart, and send it the run rules: trial only on the lead's slot,
+    `--wait 3600`, ask before installing, carry STATUS by `git show`). Order: two-machine 3b,
+    disk-watch, practices' next PR; mac-tests PR 2 (Mac, bridge
+    `bridge:session_01WdHsGfEYXBUHZLYSQEZX46`) after the PC lanes. Open with Hayden: the C: reclaim
+    steps (Temp, fstrim, `wsl --update`, `wsl --shutdown`, `wsl --manage Ubuntu --compact`, then
+    Docker); the Mac's pull and `./setup.sh` through #217; PC-Mac message prompts and
+    `isolatePeerMachines`; HAYPC cooling. After the restart check: `df -h /mnt/c`, the Ubuntu
+    ext4.vhdx size, `vm.compaction_proactiveness` (resets to 0 each boot). Slots: trial only,
+    `--wait 3600`; verify every trial log yourself.
   - **2026-12-08: #214 (thermal log) merged as 2d2a831**, chain done: DA15 clean, `lane sync-main
     214` (0ef346d), reinstalled from main (hold released; `~/.local/bin/thermal-log` now links
     into main), `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane closed. `thermal-log status`
@@ -1188,6 +1166,31 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     pair run showed only thermal-log's known policy.toml failure. git-protected unparked (main:14)
     for #210: merge main now. Order: git-protected #210, demo-av, two-machine #213, thermal-log
     #214; mac-tests PR 2 after the PC lanes.
+  - **2026-12-08: disk-watch trial accepted** at e6fb264 with two-machine 3a56040 merged in
+    (tests/setup 3247 OK, tests/delegation 886 OK, exit 0). First run failed on its own
+    hooks/disk-free.sh (a `$((1 << 30))` the sandbox-off scan reads as a heredoc; fixed) and a
+    README conflict with practices (adjacent rows: keep both at practices' turn). Order:
+    two-machine #218, disk-watch, practices.
+  - **2026-12-08 ~19:00Z: WSL restarted and compacted** (Hayden ran the runbook artifact): WSL
+    3.0.5 (kernel 6.18.58.1), `--compact` present; Ubuntu ext4.vhdx 574 to 516 GB holding 446 GB
+    (~70 GB slack left: a second compact at the next planned restart); C: 6.6 to 79.3 GB free.
+    `vm.compaction_proactiveness` reads 20 after this boot. Docker not started yet. disk-watch
+    opened (main:16) with the run rules.
+  - **2026-12-08: Docker Desktop died at 08:30Z because C: filled** (vulcan lead's report, Hayden's
+    ask; private memory haypc-docker-disk-full-2026-12-08 holds the evidence). The offlined data disk
+    stays busy until `wsl --shutdown`. Hayden's picks: reclaim Ubuntu's ~107 GB vhdx slack with
+    `sudo fstrim -a`, `wsl --update` (2.5.10 to 3.0.5), `wsl --shutdown`, `wsl --manage Ubuntu
+    --compact` (he runs them; no backup fits); and lane disk-watch (created from 473069f, not opened
+    yet: open it after the WSL restart) for C: free space in the thermal log, a toast under 50 GB
+    and a session-start line. Order: two-machine 3b, disk-watch, practices' next PR.
+  - **Backlog: research file vs plan mode** (reported 2026-12-08 by rfsentry session d717cc5c):
+    a plan with a decision record needs a saved research file, but plan mode writes only the plan
+    file, so a `docs/research/...` path to be written later fails `[practices:RESEARCH:missing]`
+    (hooks/plan_check.py). Workaround that passes: the Research line names the plan file, whose
+    Research section holds the research, and the first commit copies it into the repo (the plan
+    file is overwritten by the next plan: [[plan-file-not-durable]]). Fix: say so in
+    research-discipline's "Every plan has a Research section", and name it in the hook's refusal
+    text. For practices' next PR (it owns the RESEARCH rule). Not picked.
   - **Backlog: 137 subagent worktrees under `.claude/worktrees/agent-*`** in the main checkout
     (two from session a48ef73a checked: clean, heads in main). Cleanup must not remove by path
     from sandbox-off code (the path is sandbox-writable; [[git-worktree-remove-follows-symlink]]):
