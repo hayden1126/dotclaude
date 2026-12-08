@@ -1096,6 +1096,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     files); the Mac's pull and `./setup.sh` for #205-#214; HAYPC cooling (84-91 C at light load
     in the thermal log). Slots: trial only, `--wait 3600`, no optional pair runs while another
     repo waits; verify every trial log yourself; carry by `git show` of STATUS.md only.
+  - **2026-12-08: #215 (practices: ai-features skill, rule SEC-53) merged as caca54b**, chain done:
+    DA15 clean (a first `find .git/lanes` raced practices' mirror rewrite; rerun clean), `lane
+    sync-main 215` (3ce6692), reinstalled from main (hold released; skills/ai-features links into
+    main), `./setup-tmux.sh` rc 0, settings.json unchanged, CLAUDE.md link checked. practices Keep
+    open (told "run /pass"). two-machine given its merge turn for #217 (PR 3a). Order: two-machine
+    #217, demo-av, practices' next PR; mac-tests PR 2 after the PC lanes.
   - **2026-12-08: practices #215 trial accepted** at d12e573 (two-machine a6df671 merged in;
     tests/setup 3197 OK, tests/practices 332 OK with 6 skipped, TRIAL_EXIT 0). Install given; lane
     install rc 0, SEC-53 live smoke passed (one Haiku `claude -p`, user tier). Nested bwrap is still
