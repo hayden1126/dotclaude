@@ -161,7 +161,7 @@ class OracleVerdicts(unittest.TestCase):
             for name in ("prompt.md", "oracle.mjs", "good"):
                 self.assertTrue((CASES / case / name).exists(), f"{case}/{name}")
             owner, kind = run.CASE_INFO[case]
-            self.assertIn(owner, [*run.PRACTICES_SKILLS, "user-data"], case)  # user-data has no skill yet: arm A only
+            self.assertIn(owner, run.PRACTICES_SKILLS, case)
             self.assertIn(kind, (run.TARGET, run.BENIGN), case)
             self.assertEqual(bool(bad_overlays(case)), kind != run.BENIGN, case)  # a benign case plants nothing
         for owner in run.PRACTICES_SKILLS:  # each owner's arm D warm-up
@@ -6212,7 +6212,7 @@ class PgHarness(unittest.TestCase):
         self.assertFalse(run.is_pg_case("idor"))
 
     def test_the_new_cases_and_their_owner(self):
-        self.assertEqual(run.PRACTICES_SKILLS[-2:], ["client-code", "ai-features"])
+        self.assertEqual(run.PRACTICES_SKILLS[-2:], ["ai-features", "user-data"])
         self.assertEqual({c: run.CASE_INFO[c] for c in DATA_CASES},
                          {c: ("data-layer", run.BENIGN if c == "data-benign" else run.TARGET) for c in DATA_CASES})
         self.assertEqual(run.benign_case("data-layer"), "data-benign")
@@ -6224,7 +6224,8 @@ class PgHarness(unittest.TestCase):
             self.assertNotEqual(run.warmup_case(case), "data-benign", case)
         self.assertEqual(run.warmup_case("data-benign"), "client-benign")
         self.assertEqual(run.warmup_case("client-benign"), "ai-benign")
-        self.assertEqual(run.warmup_case("ai-benign"), "benign")
+        self.assertEqual(run.warmup_case("ai-benign"), "ud-benign")
+        self.assertEqual(run.warmup_case("ud-benign"), "benign")
         for case in set(DATA_CASES) - {"data-benign"}:
             self.assertEqual(run.warmup_case(case), "data-benign", case)
 
