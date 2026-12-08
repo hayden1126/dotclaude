@@ -1204,6 +1204,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     pair run showed only thermal-log's known policy.toml failure. git-protected unparked (main:14)
     for #210: merge main now. Order: git-protected #210, demo-av, two-machine #213, thermal-log
     #214; mac-tests PR 2 after the PC lanes.
+  - **2026-12-08: Docker Desktop died at 08:30Z because C: filled** (vulcan lead's report, Hayden's
+    ask; private memory haypc-docker-disk-full-2026-12-08 holds the evidence). The offlined data disk
+    stays busy until `wsl --shutdown`. Hayden's picks: reclaim Ubuntu's ~107 GB vhdx slack with
+    `sudo fstrim -a`, `wsl --update` (2.5.10 to 3.0.5), `wsl --shutdown`, `wsl --manage Ubuntu
+    --compact` (he runs them; no backup fits); and lane disk-watch (created from 473069f, not opened
+    yet: open it after the WSL restart) for C: free space in the thermal log, a toast under 50 GB
+    and a session-start line. Order: two-machine 3b, disk-watch, practices' next PR.
   - **Backlog: research file vs plan mode** (reported 2026-12-08 by rfsentry session d717cc5c):
     a plan with a decision record needs a saved research file, but plan mode writes only the plan
     file, so a `docs/research/...` path to be written later fails `[practices:RESEARCH:missing]`
