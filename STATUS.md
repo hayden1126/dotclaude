@@ -1085,6 +1085,20 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-08: two-machine PR 3a (`feat/lane-coord`, `lane sync` over the private coordination
+    repo) built and reviewed (4 rounds)**; pre-ready trial given. Order: thermal-log #214,
+    unknown-glyph, practices #215, two-machine PR 3a, demo-av; mac-tests PR 2 after the PC lanes.
+  - **2026-12-08: thermal-log #214 trial accepted** (setup 3190, lanes 1343, delegation 885 OK; the
+    policy.toml fix landed). For practices #215 at its turn: README.md's tests table conflicts with
+    thermal-log's `tests/setup/` row beside practices' `tests/practices/` row; keep both.
+    practices parked at a7079c2 (#215 draft).
+  - **2026-12-08: #213 (two-machine PR 2, push guards) merged as 71e872d**, chain done: DA15 clean,
+    `lane sync-main 213` (f365946), reinstalled from main (hold released), `./setup-tmux.sh` rc 0,
+    CLAUDE.md link checked. two-machine Keep open (told "run /pass"; PR 3a next from main). The
+    Mac needs a pull and `./setup.sh` for #213 (and #205-#212). thermal-log unparked (main:16) for
+    #214: merge main, add its two denyWrite paths to `skills/delegation/policy.toml`, rerun setup
+    with the WSL half, and the Windows task's sampler must match. Order: thermal-log #214,
+    unknown-glyph, practices ai-features, demo-av; mac-tests PR 2 after the PC lanes.
   - **2026-12-08: practices' next PR (ai-features skill, `feat/practices-ai-features` at 337445c,
     rule SEC-53)** asked to install; held, it isn't next. Order: two-machine #213 (trial running),
     thermal-log #214, unknown-glyph, practices ai-features, demo-av last; mac-tests PR 2 after

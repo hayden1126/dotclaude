@@ -492,6 +492,8 @@
         "~/dotclaude/install-state.py",
         "~/dotclaude/marked-block.py",
         "~/dotclaude/setup-chrome-wsl.sh",
+        "~/dotclaude/setup-thermal-log.sh",
+        "~/dotclaude/thermal-log-win",
         "~/dotclaude/sync.sh",
         "~/dotclaude/chrome-debug.ps1",
         "~/dotclaude/chrome-bg.ps1",
