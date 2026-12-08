@@ -1085,6 +1085,19 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
+  - **2026-12-08: practices' next PR (ai-features skill, `feat/practices-ai-features` at 337445c,
+    rule SEC-53)** asked to install; held, it isn't next. Order: two-machine #213 (trial running),
+    thermal-log #214, unknown-glyph, practices ai-features, demo-av last; mac-tests PR 2 after
+    the PC lanes. Its pre-ready trial queued without a slot; allowed this once.
+  - **2026-12-08: #210 (git-protected: the git guard on sandboxed git over protected paths, the
+    gh hooks' stdin reads) merged as dfdd004**, chain done: DA15 clean, `lane sync-main 210`
+    (ae1e6e2), reinstalled from main (hold released), `./setup-tmux.sh` rc 0, CLAUDE.md link
+    checked, lane closed. XG1 is fixed by it (the lead reran the repro on main: both options now
+    yield the push args; private findings updated). Trial green except thermal-log untried; the
+    pair run was skipped (thermal-log trials after). demo-av has no PR built and goes last
+    (Hayden 2026-11-17), so two-machine is next: unparked (main:15) for #213, merge main now
+    (next-adopt's `lane init` flag conflict is its to resolve). Order: two-machine #213,
+    thermal-log #214, unknown-glyph, demo-av; mac-tests PR 2 after the PC lanes.
   - **2026-12-07: two-machine's PR 3b messaging spike done** (record in its lane folder, private):
     Mac to PC and PC to Mac work by name over Remote Control (both ends need it; both machines
     start with it on, same version), idle receivers get a new turn. Open: `lane addr --repo

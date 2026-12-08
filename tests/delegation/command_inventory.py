@@ -394,6 +394,8 @@ OTHER_RULES = [
     Rule("Bash(lane init *--setup*)", "names the command each new lane runs",
          ["lane init --setup 'npm ci'"]),
     Rule("Bash(lane init *--root*)", "moves where lanes live", ["lane init --root ~/x-lanes"]),
+    Rule("Bash(lane init *--push-ok*)", "turns on the standing push OKs (hooks/push_guard.py)",
+         ["lane init --push-ok", "lane init --cap 3 --push-ok"]),
     Rule("Bash(lane done *--abandon*)", "closes a lane with unmerged work",
          ["lane done chart-fix --abandon"]),
     Rule("Bash(codex-delegate *--network*)", "opens the network to the delegated codex",
@@ -452,6 +454,8 @@ NO_ASK = ["lane ls", "lane ls --json", "lane open chart-fix", "lane open chart-f
 
 # Skill commands that ask by design, each rare and run by a person's decision.
 SKILL_ASKS = {"lane init --root": "moves where lanes live; the lead runs it once per repo",
+              "lane init --push-ok": "turns on the standing push OKs; Hayden okays it once per "
+                                     "repo and machine (CLAUDE.md Boundaries)",
               "claude stop": "ends a background session that lane done refuses to close",
               "gh pr merge": "a merge waits on Hayden's click (CLAUDE.md Boundaries)",
               "lane done --abandon": "closes unmerged or kept-open work, never in the lead's "

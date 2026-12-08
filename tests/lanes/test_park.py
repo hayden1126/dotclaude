@@ -155,6 +155,13 @@ class Park(ParkBase):
         self.assertEqual(glob.glob(self.flag_glob()), [])
 
 
+    def test_done_removes_the_private_fix_flag(self):
+        cfg = os.path.splitext(self.config_files()[0])[0]
+        flag = os.path.join(cfg + ".private-fix", "chart-fix.json")
+        self.write(flag, json.dumps({"id": "chart-fix"}))
+        self.lane("done", "chart-fix", "--abandon")
+        self.assertFalse(os.path.exists(flag))
+
 class ParkedBoard(ParkBase):
     def test_a_parked_lane_still_shows_main_touched(self):
         # No session reads a message to a parked lane, so the board is what the lead reads.
