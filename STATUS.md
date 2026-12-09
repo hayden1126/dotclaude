@@ -1183,6 +1183,16 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     --compact` (he runs them; no backup fits); and lane disk-watch (created from 473069f, not opened
     yet: open it after the WSL restart) for C: free space in the thermal log, a toast under 50 GB
     and a session-start line. Order: two-machine 3b, disk-watch, practices' next PR.
+  - **Backlog: excluded-guard refuses from `.lane-next/tree`** (2nd report 2026-12-09, vulcan lane
+    suggest session 78bbebac; first 2026-12-02 two-machine; [[lane-next-tree-excluded-guard]]).
+    From a cwd in `<lane>/.lane-next/tree`, any Bash call whose text holds an excluded-looking
+    call (here `handoff-check`/`lane ls --check` after a heredoc) is refused "rule1: the git dir
+    .../.lane-next/git has an unexpected layout". Cause: `gitdir_info` (hooks/excluded_guard.py)
+    accepts a `commondir` only under `<common>/worktrees/<name>`, and lane next's clone keeps one
+    elsewhere; it fails closed on purpose (a planted `commondir` must not pick the trusted common
+    dir). The lanes skill tells lanes to build there, so the fix is structural: teach the guard
+    lane next's layout with a proof `lane` controls (not a pointer alone). Workaround: run such
+    calls from the lane root with absolute paths. Not picked.
   - **Backlog: research file vs plan mode** (reported 2026-12-08 by rfsentry session d717cc5c):
     a plan with a decision record needs a saved research file, but plan mode writes only the plan
     file, so a `docs/research/...` path to be written later fails `[practices:RESEARCH:missing]`
