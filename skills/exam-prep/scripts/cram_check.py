@@ -12,7 +12,7 @@ ending -must-know or, with --plain, its title Must know, has no Depth line and s
 exempt from the label rules below), a `**Skip:**` line and a last `## Tonight` section with at
 least one `- ` item. The short plan's rows take the tiers' row form and rules, are numbered on
 their own from 1 and aren't in the intro's total; its M is at most SHORT_MAX (75) and its rows' sum,
-it comes before ## Tier 1, once, and holds at least one row, each section once, and a need in it is
+it comes after the intro and before ## Tier 1, once, and holds at least one row, each section once, and a need in it is
 an earlier short-plan row or on the Read already line (a tier's need, likewise, an earlier tier
 row). It replaces the old `**Out of time?**` line, which must link a Must-know list
 (`#sec-N-must-know`): an order with that line and no short plan was written before it and passes,
@@ -221,8 +221,11 @@ def check(lines, ids, plain=False, warnings=None):
                        f'in double quotes')
         if OTHER_LINK.search(t):
             bad.append(f"{n}: a reference-style link or an autolink: write [text](URL#id)")
-        if not tiers and short is None and intro is None and INTRO.search(t):
+        if not tiers and intro is None and INTRO.search(t):
             intro = (n, int(INTRO.search(t).group(1)), int(INTRO.search(t).group(2)))
+            if short is not None:  # the intro, read in the short plan's place: name the order
+                bad.append(f"{short['line']}: the short plan comes before the intro (line {n}): it "
+                           "comes right after the intro line")
         if t.startswith("**Out of time?**"):
             out_of_time = n
             if plain and "Must-know" not in t:

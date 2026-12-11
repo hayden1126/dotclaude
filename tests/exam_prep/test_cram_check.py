@@ -17,8 +17,8 @@ Read already line lists it, and fail naming the line, the need and the fix when 
 reads it, no row does, or it is the row itself; a need whose id the notes page lacks fails like any
 link, and a needs list or Read already line off the format fails by its own name, in both link and
 plain-text forms. The sample hub's cram order, whose rows name their needs, passes. The short plan
-fails when its minutes aren't its rows' sum or are over 75, it has no rows, it comes after a
-tier, it appears twice, a row is out of its own numbering or repeats a section in it, or a row's need
+fails when its minutes aren't its rows' sum or are over 75, it has no rows, it comes before the
+intro (named so, not as a missing intro) or after a tier, it appears twice, a row is out of its own numbering or repeats a section in it, or a row's need
 is read only by the tiers (and a tier row's only by the short plan). An order with the old Out of
 time line and no short plan passes with one WARN naming 10-polish, the line still linking a
 Must-know list; one with both fails, and one with neither. A `**Then timed practice:**` line
@@ -539,6 +539,15 @@ class Cram(unittest.TestCase):
         moved = text.replace(short, "", 1).replace("**Skip:**", short + "**Skip:**", 1)
         self.fails(moved, "the short plan after a tier: it comes right after the intro, before ## Tier 1",
                    "## Short plan")
+
+    def test_the_short_plan_before_the_intro_is_named(self):
+        # The intro line still names the total; the failure names the order, not a missing intro.
+        text = read(FIXTURE)
+        short = text[text.index("## Short plan"):text.index("## Tier 1:")]
+        moved = text.replace(short, "", 1).replace("\n\n", "\n\n" + short, 1)
+        self.assertLess(moved.index("## Short plan"), moved.index("70 minutes in 2 tiers"))
+        self.fails(moved, "the short plan comes before the intro", "## Short plan")
+        self.assertNotIn("no intro line", self.run_on(moved)[2])
 
     def test_the_short_plans_needs_are_its_own(self):
         # Two reading lists: a short-plan row's need is an earlier short-plan row (or read
