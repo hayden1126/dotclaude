@@ -127,7 +127,8 @@ The main session runs these, since delegated agents can't run scripts (L07):
 7. `python3 -I <skill>/scripts/notes_size.py` from `<root>` (`--section N` for one file). It
    prints each section's words and minutes against its ceiling, each subsection over its cap
    (`over its cap: <id>, <label>, <words> words, cap <cap> (N% over)`), each subsection with no
-   Depth line (`cap unknown`), each section over its ceiling (`over its ceiling: <W> words in its
+   Depth line (`cap unknown`; it reads a Depth line only as `**Depth:** ` with a space, as the
+   other readers do, so `**Depth:**Use` counts as none), each section over its ceiling (`over its ceiling: <W> words in its
    capped subsections, ceiling <C> (<p>% over)`), and the total against PLAN.md's `Notes:`
    minutes. W, set against the ceiling, is the section's capped subsections' words summed (every
    `##` subsection but the `-must-know` one and each one whose Depth line reads `Not on <exam>`),

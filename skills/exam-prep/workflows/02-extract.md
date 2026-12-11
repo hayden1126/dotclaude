@@ -279,6 +279,8 @@ STATUS).
    A recording's doubtful stretch is re-read the same way on a clip, re-transcribed
    (`01-ingest` step 2), and a value still doubtful is marked `(inaudible on re-transcription:
    <what, and at what time>)`, handled from here on exactly as an illegible one.
+   `extract_check.py` tells a recording's flag (its doc's MANIFEST file is audio or video, or its
+   block's locator is a time, `[R5 12:30]`) and says to re-read it by re-transcribing a clip.
    Once the student gives the value, the main session replaces the mark with it, noting
    `(given by the student)`; if the checker exists, it turns the self-test's `skip` for that part
    (`05-verify` step 1, which names the mark) back into a `check` of the value. It then reruns

@@ -281,8 +281,9 @@ The night before, the student gets a reading list into the verified notes, never
   line says to bring back the paper and the misses: on the student's word the
   session records the set attempted and moves the sections the misses point at (step 8.6).
   `cram_check.py` reads it as it reads a mock line: text, not a reading row, exempt from the
-  notes-link check over its whole paragraph, so its link may wrap to the next line and carry a
-  fragment. With `Timed practice: none: <why>`, the cram order has no such line.
+  notes-link check over its whole paragraph, so its link may carry a fragment. The paragraph ends
+  at a blank line, a heading, a numbered row or another `**Label:**` line; each link stays on one
+  line. With `Timed practice: none: <why>`, the cram order has no such line.
 - With mocks on PLAN.md's `Mocks:` line, a mock the student hasn't taken yet gets its line after
   the tier that prepares it, the harder set last. The line says to bring the misses back: the
   session moves the sections they point at to just after the line (step 8.4) and, with a sheet,

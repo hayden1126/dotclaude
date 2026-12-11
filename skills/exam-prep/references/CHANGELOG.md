@@ -388,7 +388,8 @@ evidence ids.
     is `none`). The student brings the timed practice's paper and misses back, and on their word
     `08-practice` step 8.6 records the set attempted and moves the sections the misses point at;
     `cram_check.py` skips the notes-link checks over a mock or timed practice line's whole
-    paragraph, so its link may wrap; step 8.6 runs only item 4's delete and move, the card left
+    paragraph (it ends at a blank line, a heading, a numbered row or another `**Label:**` line,
+    and each link stays on one line); step 8.6 runs only item 4's delete and move, the card left
     as it is, since a timed practice builds no final sheet (M.O, N1.C33,
     N1.C37, N2.C14, N2.C30, M2.C25, D.O, E.O, F.O, I.O, J.O).
   - FB-016: the exam-week check opens each session in the exam's last seven days and on the exam
@@ -452,6 +453,9 @@ evidence ids.
     re-transcription: <what>)`, which `extract_check.py` lists; a local speech-to-text tool can
     fail decoding a recording's own audio format, so `01-ingest` decodes it to 16 kHz mono WAV
     with `ffmpeg` first, into a `_build/media/<doc>/` folder made beforehand (M2.G1, M2.C12).
+    `extract_check.py` tells a recording's flag and says to re-transcribe a clip (`02-extract`
+    step 3.2 says so); `notes_size.py` reads a Depth line only as `**Depth:** ` with a space, as
+    the other readers do (`04-write` step 4.7).
   - L22, K74: the hub CLAUDE.md's Tools line, with no package directory, leaves
     `EXAM_PREP_PLAYWRIGHT` unset (M2.G7); each parallel agent keeps scratch files in a folder
     named for its section or topic (M1.G9).
