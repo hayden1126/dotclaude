@@ -15,8 +15,8 @@ Skip line into the notes page's exam-day map on every build (06-site step 4), th
 as its own group, and 08-practice step 7.4 republishes the page. Each row's depth label is its
 section's (S33), the label's words alone (Know cold, Use, Recognize), without the statement it
 rests on; cram_check.py refuses anything else. A Must-know list's row (its id ending -must-know)
-has no label, since the list has no Depth line, and cram_check.py refuses one that carries a
-label. A row that relies on earlier subsections ends in
+has no label, since the list has no Depth line; one that carries a label (an order written before
+round 3) passes with a WARN naming the 10-polish box pass that drops it. A row that relies on earlier subsections ends in
 ` needs: [§N.K](<notes URL>#<id>), ...` (FB-193), from the backbone's concept order; each need is a row
 above it or on the Read already line, which lists what the student says they have read (`nothing`
 when they haven't said), and cram_check.py refuses a need that is neither. A self-contained row
