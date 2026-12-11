@@ -160,19 +160,19 @@ class NotesSize(unittest.TestCase):
 
 {words(20)}
 
-## 3.1 Teeth {{{{#sec-3-teeth}}}}
+## 3.1 Teeth {{#sec-3-teeth}}
 
 **Depth:** Recognize
 
 {words(137)}
 
-## 3.2 Pitch {{{{#sec-3-pitch}}}}
+## 3.2 Pitch {{#sec-3-pitch}}
 
 **Depth:** Recognize
 
 {words(137)}
 
-## 3.3 Must know {{{{#sec-3-must-know}}}}
+## 3.3 Must know {{#sec-3-must-know}}
 
 - {words(60)}
 """)
