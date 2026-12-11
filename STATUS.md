@@ -1198,6 +1198,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     --compact` (he runs them; no backup fits); and lane disk-watch (created from 473069f, not opened
     yet: open it after the WSL restart) for C: free space in the thermal log, a toast under 50 GB
     and a session-start line. Order: two-machine 3b, disk-watch, practices' next PR.
+  - **Backlog: hooks/session-title.sh overwrites a `/rename`** (Mac lead report, 2026-12-11): the
+    UserPromptSubmit hook retitles every prompt (first line of the prompt when no Haiku label is
+    cached, as on the Mac) and DEDUP skips only an identical title, so a user-set name lasts one
+    turn. Fix shape: record the title the hook last set; if the transcript's last custom-title
+    differs, the user renamed, so stop retitling that session. Sent to two-machine (#218 rewrites
+    the hook). Not picked.
+  - **Backlog: `lane done` on macOS refuses on transient `sleep` processes** (Mac Vulcan lead,
+    2026-12-11): two `sleep`s in the lane cwd "can't be proven" (macOS hides their environment),
+    new pids on each try; the third try closed. Likely the lane session's own short wait loops.
+    Fix shape: re-scan briefly before refusing on short-lived processes, or name them as
+    transient. Not picked.
   - **Queued lane: LR8** (private FINDINGS id; found by sync-main-forward's review round 5,
     2026-12-11; Hayden picked its own lane). Fix in lanelib.py, which two-machine #218 changes, so
     open it after #218 merges. sync-main-forward also carries two hardening extras in the lane
