@@ -225,7 +225,9 @@ mock parts the held items would spoil, says to add them.
   step 5). For a sheet, that list's rebuild is step 5's audit limited to the change, then step 4.
   A fix to a fact goes into both sheets; an addition the mock prompted goes into the final sheet
   only (FB-133).
-- Space a later scope cut frees stays blank for the final sheet's items. Check which sections it
+- Space a later scope cut frees stays blank for the final sheet's items while a mock is pending.
+  With none pending (`Mocks: none`, or every mock taken), there is no final sheet to come: the
+  space is refilled as an addition through the list above. Either way, check which sections it
   would help, list them in STATUS, and ask the student when they are next here (FB-140).
 
 ## Tag the review (no sheet allowed)

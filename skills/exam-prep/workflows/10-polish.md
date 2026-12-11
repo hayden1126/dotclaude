@@ -149,8 +149,8 @@ step 1 says.
     `.edrill` line, when it names cut material, to the kept part or to the next shape to drill;
   - the chassis's exam line, refilled from MANIFEST.md (`06-site` step 1), and its `.lede` reworded
     when it names cut material;
-  - each sheet item on cut material goes, the space left blank for the final sheet
-    (`07-cheatsheet`'s "After shipping", FB-140); so does a queued addition on it, a STATUS
+  - each sheet item on cut material goes, the space left blank for the final sheet while a mock
+    is pending, else refilled (`07-cheatsheet`'s "After shipping", FB-140); so does a queued addition on it, a STATUS
     final-sheet item struck with why, or a tutor log `sheet line` dropped on the student's word
     (`09-tutor` step 5, "One open patch");
   - the Review view, when PLAN.md gives it minutes: a `.rv` tag on cut material comes off, in the
@@ -179,7 +179,8 @@ step 1 says.
   `OLD_OUT_OF_TIME`, list the cram order's `**Out of time?**` line: the fix writes the `## Short
   plan (<M> min)` section after the intro as `08-practice` step 7 says, from the Must-know lists
   that line links and the staff review material's topics, and deletes the line (`cram_check.py`
-  fails a cram order with both), then `08-practice` step 7's items 1, 2 and 4.
+  fails a cram order with both), then `08-practice` step 7's items 1 to 4, item 3's audit run on
+  the new short-plan rows.
 - **Figure.** The main session alone, as `03-backbone` step 5 runs: the mechanism sweep over the
   named sections' notes and their slides' diagrams (their extract blocks and page images), each
   candidate kept or cut with its reason; each section marked `Diagram-taught: yes` or `no` (in
