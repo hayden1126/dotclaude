@@ -1166,6 +1166,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     pair run showed only thermal-log's known policy.toml failure. git-protected unparked (main:14)
     for #210: merge main now. Order: git-protected #210, demo-av, two-machine #213, thermal-log
     #214; mac-tests PR 2 after the PC lanes.
+  - **2026-12-11: Vulcan tracker tools ask first on the PC** (Sapphire lead's relay, then Hayden's
+    own pick in the lead's dialog): triage_request and suggest_resolve, both name forms, added to the
+    PC machine file's `ask` beside file_request, reply_to_request and post_request_update; setup
+    rerun, live in settings.json. The Mac has none of these asks.
   - **2026-12-11: lane exam-prep-retro-3 opened** (main:15) for the exam-prep skill's round 3 retro,
     at Hayden's ask in the hq session; he picked the scope there (two hub-exams, named in the lane's
     record only). Carries in trials K02, K67, K68. The retro's gates go to Hayden in its window; hq
