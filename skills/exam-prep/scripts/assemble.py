@@ -76,7 +76,8 @@ none: <why>`, or no such line, strips the toggle and refuses any class rv. Class
 a worked example (details.callout.example.wex) or a Pitfall (div.callout.warn whose label is
 Pitfall), each directly inside its section, and never in a section whose Not on <exam> or
 Unverified banner comes before its first h3: the view leaves such a section out whole, its
-Must-know list and its words included.
+Must-know list and its words included. A subsection whose Depth line (p.connects) reads `Depth: Not
+on <exam>` leaves the view whole too, its h3, its box and its words (review_parts).
 
 The cram block (K02): when practice/cram-order.md exists, it must pass cram_check.py against the
 assembled page's ids, and its short plan (first, its own .eq headed `Short plan (M min)`),
@@ -168,6 +169,8 @@ READING_RATE = 150
 REVIEW_LINE = re.compile(r"^- Review view:(.*)$")
 # A banner label that takes a section out of the Review view when it comes before the first h3.
 OUT_LABEL = re.compile(r"Not on \S.*|Unverified")
+# A subsection's Depth line (p.connects) that takes it out of the Review view, h3 and box.
+NOT_ON_DEPTH = re.compile(r"Depth:\s*Not on\s+\S")
 TOGGLE = re.compile(r"<!-- REVIEW TOGGLE -->(.*?)<!-- /REVIEW TOGGLE -->", re.S)
 CRAM = os.path.join("practice", "cram-order.md")
 # What a writer agent leaves behind in a fragment, by line: its tool-call markup, as a tag or as
@@ -793,19 +796,26 @@ def review_parts(section):
     applies the same rule): its h2, each rv block and concise box, each h3 whose subsection holds
     one, and each
     Must-know h3 (id ending -must-know) with the first list after it; none of a section a banner
-    takes out (out_of_review)."""
+    takes out (out_of_review), and none of a subsection whose Depth line (p.connects) reads
+    `Depth: Not on <exam>` (S33): its h3, its box and its rv blocks stay out."""
     if out_of_review(section):
         return []
-    shown, h3, must = [], None, False
+    shown, h3, must, cut = [], None, False, False
     for k in section["kids"]:
         if not isinstance(k, dict):
             continue
         if k["tag"] == "h2":
             shown.append(k)
         elif k["tag"] == "h3":
-            h3, must = k, k["attrs"].get("id", "").endswith("-must-know")
+            h3, must, cut = k, k["attrs"].get("id", "").endswith("-must-know"), False
             if must:
                 shown.append(k)
+        elif h3 is not None and k["tag"] == "p" and "connects" in classes_of(k) \
+                and NOT_ON_DEPTH.match(" ".join(text_of(k).split())):
+            cut = True
+            shown = [e for e in shown if e is not h3]  # by identity: == on these dicts recurses
+        elif cut:
+            continue
         elif {"rv", "concise"} & classes_of(k):
             if h3 is not None and h3 not in shown:
                 shown.append(h3)

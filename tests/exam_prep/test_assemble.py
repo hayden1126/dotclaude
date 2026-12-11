@@ -28,8 +28,9 @@ fragment and line, a bare (S33), (L07), (K02) or (C1), after "rule" too, warns o
 builds; code and math pass. PLAN.md's `- Review view: <N> minutes of reading` keeps
 the toggle, `none` or no line strips it and refuses class rv; rv anywhere but a worked example or
 a Pitfall directly in its section, rv in a section whose Not on or Unverified banner comes before
-its first h3, an unreadable line, and a view over its minutes are refused; the map's cram block
-and a section such a banner takes out are left out of the minutes, and every build with the view
+its first h3, an unreadable line, and a view over its minutes are refused; the map's cram block,
+a section such a banner takes out and a subsection whose Depth line reads Not on <exam> (its h3
+and box) are left out of the view and its minutes, and every build with the view
 prints its minutes in one line.
 A concise box builds and joins the Review view; one before the first h3, after other text, twice
 in a subsection, nested, not one list of labelled items, or with a label unknown, repeated or out
@@ -1154,6 +1155,28 @@ class AssembleTest(unittest.TestCase):
         section = assemble.Tree(self.boxed()).root["kids"][0]
         shown = [e["tag"] + "." + e["attrs"].get("class", "") for e in assemble.review_parts(section)]
         self.assertEqual(shown, ["h2.", "h3.", "div.concise"])
+
+    def test_a_subsection_not_on_the_exam_leaves_the_review_view_whole(self):
+        # Its Depth line reads Not on <exam>: its h3, its box and any rv block in it stay out; the
+        # subsection after it, and the section, stay in.
+        cut = ('<h3 id="sec-1-cut">1.0 Cut</h3>\n  <p class="connects"><strong>Depth:</strong> Not on Exam 1 '
+               '<a class="slink">D1 p.2</a>.</p>\n  ' + self.BOX.replace("widgets nest", "word " * 400) + RV_PITFALL)
+        sec1 = SEC1.replace('<h3 id="sec-1-basics">1.1 Basics</h3>\n',
+                            cut + '<h3 id="sec-1-basics">1.1 Basics</h3>\n  ' + self.BOX, 1)
+        section = assemble.Tree(sec1).root["kids"][0]
+        shown = [e["tag"] + "#" + e["attrs"].get("id", "") + "." + e["attrs"].get("class", "")
+                 for e in assemble.review_parts(section)]
+        self.assertEqual(shown, ["h2#.", "h3#sec-1-basics.", "div#.concise"])
+        # Use, or a Depth line naming the exam another way, keeps it.
+        kept = sec1.replace("</strong> Not on Exam 1", "</strong> Use")
+        shown = [e["attrs"].get("id", "") for e in assemble.review_parts(assemble.Tree(kept).root["kids"][0])]
+        self.assertIn("sec-1-cut", shown)
+        # Its 400 words are out of the minutes: a 2-minute view builds.
+        h = self.cram_hub(plan="- Review view: 2 minutes of reading\n", sec1=sec1, cram=None)
+        rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+        self.assertRefused(self.cram_hub(plan="- Review view: 2 minutes of reading\n", sec1=kept, cram=None),
+                           "over PLAN.md's 2")
 
     def test_a_concise_box_out_of_form_refused(self):
         li = '<li><strong>{}:</strong> x.</li>'
