@@ -36,8 +36,9 @@ WARN line (PRE_S33, FB-015) naming 10-polish as the pass that adds the labels, a
 its rows without them, so a hub built before the rule still builds.
 A notes link is any `](URL#id)` on any line, a title in double quotes after the URL allowed;
 a practice line (PRACTICE_LINE: `**Then the mock:**` and its mock page, or `**Then timed
-practice:** <set name and file or link> (<minutes> minutes, ...)`) links with no `#id`, so it isn't
-one; it is text the map leaves out, and may wrap. A link target holding a `#` in
+practice:** <set name and file or link> (<minutes> minutes, ...)`) links a paper or the mock page,
+so no link on its first line is one, a fragment such as `#page=1` included; it is text the map
+leaves out, and may wrap (a wrapped line's later lines are read as any line). A link target holding a `#` in
 any other form (angle brackets, a title in single quotes or parentheses), a link split across
 lines, a raw <a> tag, a bare URL with a `#`, reference-style links and autolinks are refused, and
 so is a reading row written as a bullet or indented.
@@ -209,7 +210,9 @@ def check(lines, ids, plain=False, warnings=None):
     for k, (n, t) in enumerate(lines):
         if "{{" in t:
             bad.append(f"{n}: a {{{{ placeholder is left")
-        found, odd = notes_links(t)
+        # A practice line links a paper or the mock page, not the notes, so a `#` in its link
+        # (`pe2.pdf#page=1`) is no notes link.
+        found, odd = ([], []) if PRACTICE_LINE.match(t) else notes_links(t)
         links += [(n, base, i) for base, i in found]
         if plain and found:
             bad.append(f"{n}: a notes link, with plain-text notes: name the section as text, §x.y Title")

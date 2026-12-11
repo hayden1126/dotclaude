@@ -476,6 +476,18 @@ class Cram(unittest.TestCase):
         self.assertTrue(cram_check.PRACTICE_LINE.match(self.TIMED))
         self.assertTrue(cram_check.PRACTICE_LINE.match(mock))
 
+    def test_a_practice_lines_link_may_hold_a_fragment(self):
+        # A practice line links a paper or a mock page, never the notes: a `#page=1` in it is no
+        # second notes base and no unknown id.
+        text = read(FIXTURE)
+        mock = text[text.index("**Then the mock:**"):text.index("\n\n## Tier 2:")]
+        timed = "**Then timed practice:** [PE2](https://x.example/pe2.pdf#page=1) (60 minutes, 1.2 a point times 50)."
+        for line in (timed, "**Then the mock:** [Mock 1](https://x.example/m1.html#start), timed (50 minutes)."):
+            with self.subTest(line):
+                rc, out, err = self.run_on(text.replace(mock, line, 1))
+                self.assertEqual((rc, err), (0, ""))
+                self.assertIn("9 links into the notes", out)
+
     # ---- the short plan and the old Out of time line ----
 
     OUT_OF_TIME = (f"**Out of time?** Read only the Must-know lists: [§1]({BASE}#sec-1-must-know), "
