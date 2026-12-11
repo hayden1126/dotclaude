@@ -1166,6 +1166,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     pair run showed only thermal-log's known policy.toml failure. git-protected unparked (main:14)
     for #210: merge main now. Order: git-protected #210, demo-av, two-machine #213, thermal-log
     #214; mac-tests PR 2 after the PC lanes.
+  - **2026-12-11: lane exam-prep-retro-3 opened** (main:15) for the exam-prep skill's round 3 retro,
+    at Hayden's ask in the hq session; he picked the scope there (two hub-exams, named in the lane's
+    record only). Carries in trials K02, K67, K68. The retro's gates go to Hayden in its window; hq
+    holds an archive of one hub until the lane releases it. disk-watch is parked with #219. Order:
+    two-machine #218, disk-watch #219, then practices or the retro, whichever is ready first.
   - **2026-12-08: disk-watch trial accepted** at e6fb264 with two-machine 3a56040 merged in
     (tests/setup 3247 OK, tests/delegation 886 OK, exit 0). First run failed on its own
     hooks/disk-free.sh (a `$((1 << 30))` the sandbox-off scan reads as a heredoc; fixed) and a
