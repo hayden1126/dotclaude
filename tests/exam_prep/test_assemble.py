@@ -1132,6 +1132,27 @@ class AssembleTest(unittest.TestCase):
         rc, out = h.run()
         self.assertEqual(rc, 0, out)
 
+    def test_rv_in_a_cut_subsection_refused(self):
+        # A subsection whose Depth line reads Not on <exam> leaves the Review view whole, so an rv
+        # block in it would never show; it is refused as the banner case is, wherever the Depth
+        # line sits in the subsection. The subsection after it is no part of the cut.
+        plan = "- Review view: 5 minutes of reading\n"
+        depth = '<p class="connects"><strong>Depth:</strong> Not on Exam 1 <a class="slink">D1 p.2</a>.</p>\n  '
+        for name, cut in (("after the Depth line", depth + RV_PITFALL), ("before it", RV_PITFALL + depth),
+                          ("a worked example", depth + RV_WEX)):
+            with self.subTest(name):
+                sec1 = SEC1.replace('<h3 id="sec-1-basics">1.1 Basics</h3>\n',
+                                    '<h3 id="sec-1-cut">1.0 Cut</h3>\n  ' + cut
+                                    + '<h3 id="sec-1-basics">1.1 Basics</h3>\n', 1)
+                self.assertRefused(self.cram_hub(plan=plan, sec1=sec1, cram=None),
+                                   "frag/sec1.html: an rv block in sec-1-cut, whose Depth line (Not on <exam>) "
+                                   "takes it out of the Review view")
+        kept = SEC1.replace('<h3 id="sec-1-basics">1.1 Basics</h3>\n',
+                            '<h3 id="sec-1-cut">1.0 Cut</h3>\n  ' + depth
+                            + '<h3 id="sec-1-basics">1.1 Basics</h3>\n  ' + RV_PITFALL, 1)
+        rc, out = self.cram_hub(plan=plan, sec1=kept, cram=None).run()
+        self.assertEqual(rc, 0, out)
+
     def test_a_section_a_banner_takes_out_is_left_out_of_the_minutes(self):
         long = "word " * 400
         for label, ok in (("Unverified", True), ("Not on Exam 1", True), ("Pitfall", False)):
@@ -1191,8 +1212,9 @@ class AssembleTest(unittest.TestCase):
         kept = sec1.replace("</strong> Not on Exam 1", "</strong> Use")
         shown = [e["attrs"].get("id", "") for e in assemble.review_parts(assemble.Tree(kept).root["kids"][0])]
         self.assertIn("sec-1-cut", shown)
-        # Its 400 words are out of the minutes: a 2-minute view builds.
-        h = self.cram_hub(plan="- Review view: 2 minutes of reading\n", sec1=sec1, cram=None)
+        # Its 400 words are out of the minutes: a 2-minute view builds (with no rv block in it,
+        # which the build refuses, test_rv_in_a_cut_subsection_refused).
+        h = self.cram_hub(plan="- Review view: 2 minutes of reading\n", sec1=sec1.replace(RV_PITFALL, ""), cram=None)
         rc, out = h.run()
         self.assertEqual(rc, 0, out)
         self.assertRefused(self.cram_hub(plan="- Review view: 2 minutes of reading\n", sec1=kept, cram=None),

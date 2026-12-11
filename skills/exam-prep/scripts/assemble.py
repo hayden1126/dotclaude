@@ -78,7 +78,8 @@ a worked example (details.callout.example.wex) or a Pitfall (div.callout.warn wh
 Pitfall), each directly inside its section, and never in a section whose Not on <exam> or
 Unverified banner comes before its first h3: the view leaves such a section out whole, its
 Must-know list and its words included. A subsection whose Depth line (p.connects) reads `Depth: Not
-on <exam>` leaves the view whole too, its h3, its box and its words (review_parts).
+on <exam>` leaves the view whole too, its h3, its box and its words (review_parts), and class rv
+in it is refused the same way.
 
 The cram block (K02): when practice/cram-order.md exists, it must pass cram_check.py against the
 assembled page's ids, and its short plan (FB-197; first, its own .eq headed `Short plan (M min)`),
@@ -648,9 +649,36 @@ def out_of_review(section):
     return False
 
 
+def cut_h3s(kids):
+    """The h3s among one section's element kids whose subsection holds a Depth line (p.connects)
+    reading `Depth: Not on <exam>` (S33), wherever in it the line sits: review_parts leaves each
+    such subsection out of the Review view whole, as the chassis and verify_page.mjs do."""
+    cuts, h3 = [], None
+    for k in kids:
+        if k["tag"] == "h3":
+            h3 = k
+        elif h3 is not None and k["tag"] == "p" and "connects" in classes_of(k) \
+                and NOT_ON_DEPTH.match(" ".join(content_of(k).split())):
+            cuts.append(h3)
+    return cuts
+
+
+def cut_subsection_of(e, section):
+    """The id of the cut subsection (cut_h3s) e sits in directly, or None."""
+    kids = [k for k in section["kids"] if isinstance(k, dict)]
+    cuts, h3 = cut_h3s(kids), None
+    for k in kids:
+        if k is e:  # by identity: == on these dicts recurses
+            return h3["attrs"].get("id", "?") if h3 is not None and any(c is h3 for c in cuts) else None
+        if k["tag"] == "h3":
+            h3 = k
+    return None
+
+
 def rv_problems(name, tree):
     """Where class rv sits on anything but a worked example or a Pitfall directly in its section, or
-    in a section a banner takes out of the Review view."""
+    in a section a banner takes out of the Review view, or in a subsection whose Depth line reads
+    `Not on <exam>` (cut_h3s), which the view never shows."""
     out = []
     for e in elements(tree.root):
         c = classes_of(e)
@@ -674,6 +702,9 @@ def rv_problems(name, tree):
             out.append(f"{name}: an rv block in §{parent['attrs'].get('id', '?').removeprefix('sec-')}, "
                        "which a Not on <exam> or Unverified banner before its first h3 takes out of the "
                        "Review view")
+        elif cut_subsection_of(e, parent):
+            out.append(f"{name}: an rv block in {cut_subsection_of(e, parent)}, whose Depth line (Not on "
+                       "<exam>) takes it out of the Review view")
     return out
 
 
@@ -813,13 +844,7 @@ def review_parts(section):
     if out_of_review(section):
         return []
     kids = [k for k in section["kids"] if isinstance(k, dict)]
-    cuts, h3 = [], None
-    for k in kids:
-        if k["tag"] == "h3":
-            h3 = k
-        elif h3 is not None and k["tag"] == "p" and "connects" in classes_of(k) \
-                and NOT_ON_DEPTH.match(" ".join(content_of(k).split())):
-            cuts.append(h3)
+    cuts = cut_h3s(kids)
     shown, h3, must, cut = [], None, False, False
     for k in kids:
         if k["tag"] == "h2":
