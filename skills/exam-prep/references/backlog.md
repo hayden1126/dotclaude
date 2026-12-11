@@ -85,7 +85,7 @@ no hub had it, carried on (`trying (round N+2)`). An item nobody picks stays `op
 | K78 | A figure shows its counts and its construction on hover or tap: each part's count, and how the structure is built, beside the drawing. | harvest | I1.C19, I3.C4, J1.C12 | open |
 | K81 | Near a homework deadline, defer the ingest of a new source and answer from the notes, offering the source's pipeline after the deadline. | harvest | I2.C1 | open |
 | K83 | A notes-only correction to a fact an untaken mock's key cites makes the key gate due, as a source added does. **Conflicts:** FB-159 (the key gate's triggers). | retro review | round 1 review, r8-2 | open |
-| K85 | A script that merges the watch list's ranker outputs into one list per topic, so the main session no longer merges them by hand. | harvest | M2 (skill-fixes 12-05) | open |
+| K85 | A script that merges the watch list's ranker outputs into one list per topic, so the main session no longer merges them by hand. | harvest | M2 (skill-fixes) | open |
 | K86 | Fewer false hits from `mock_leak.py`: a common small number, or a formula that differs only in spacing, matches an unattempted set's text and is flagged. | harvest | N1.G5 | open |
 
 ## Low
@@ -112,7 +112,7 @@ no hub had it, carried on (`trying (round N+2)`). An item nobody picks stays `op
 | K71 | Intake: the approval dialog's summary sits in the visible message before the dialog; ask whether late or classmates' notes may still arrive, and record a `pending` MANIFEST row for them. | harvest | D1.C4, E1.C4 | open |
 | K72 | `09-tutor` step 5.4's "the hub is free" made concrete: `git status --short notes _build/frag` prints nothing and STATUS has no `Polish:` line. | harvest | E1.C8 | open |
 | K73 | A font with wide Unicode coverage ahead of the body font, for courses whose symbols need it, chosen at `06-site` by rendering the course's symbol list. | harvest | E1 (section 4) | open |
-| K74 | Scratch files go in the session's scratchpad, never `$TMPDIR`, which sessions share. As applied (round 3): each parallel agent keeps its scratch files in a folder named for its section or topic (`templates/agent-briefs.md`). | harvest | E1.G8, M2.G7, M1.G9, N1.G5, N1.G12 | kept (round 3) |
+| K74 | Scratch files go in the session's scratchpad, never `$TMPDIR`, which sessions share. As applied (round 3): each parallel agent keeps its scratch files in a folder named for its section or topic (`templates/agent-briefs.md`). | harvest | E1.G8, M1.G9 | kept (round 3) |
 | K75 | `12-retro`: handle a hub in a subdirectory whose sessions run from the parent folder (its transcripts sit under the parent's project folder). | harvest | round 1 retro (12-retro step 2), I3 | kept (round 2) |
 | K79 | An embedded video player with timestamped notes beside it, on the student's own site, where a player can run. **Conflicts:** WATCH W33 (links only, never an embedded player). | harvest | I1.C11, I3.C4 | open |
 | K80 | A migration path for a hub the skill didn't build: which of its files map to the hub layout, what is rebuilt, and what stays as the student made it. | harvest | I3.C7, I3.C25, I2.C25 | open |
