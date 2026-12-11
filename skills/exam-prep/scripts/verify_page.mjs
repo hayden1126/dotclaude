@@ -46,7 +46,8 @@
 // figures, which it hides, aside), its shots named <width>-<scheme>-review-..., and checks there
 // that the view shows exactly what CHASSIS.md says (every rv block and concise box (FB-094), worked examples
 // open, each h3 over one, each Must-know h3 and its list, the map, the source key, the fixed line)
-// and hides the rest, a section with a Not on <exam> or Unverified banner before its first h3 whole, and that
+// and hides the rest, a section with a Not on <exam> or Unverified banner before its first h3 whole, a
+// subsection whose Depth line (p.connects) reads "Depth: Not on <exam>" whole (its h3 and box too), and that
 // clicking a link to something it hides (a figure aside: C5 pins it) switches to Full notes and lands on it, as do a hash change
 // to it and a load of the page at its hash with the Review view remembered (near the top, both).
 // Then the long jump (CHASSIS.md, C1), at 390 and 1280 px with smooth scrolling on, in Chromium and
@@ -253,13 +254,22 @@ for (const width of [390, 1280]) {
             if (vis(sec)) bad.push(`shows ${name(sec)}, which its banner takes out`);
             continue;
           }
+          // A subsection whose Depth line reads "Depth: Not on <exam>" leaves the view whole.
+          const cuts = new Set();
+          let sub = null;
+          for (const k of sec.children) {
+            if (k.tagName.toLowerCase() === 'h3') sub = k;
+            else if (sub && k.matches('p.connects') && /^Depth: Not on \S/.test(k.textContent.replace(/\s+/g, ' ').trim())) cuts.add(sub);
+          }
           let h3 = null;
           let must = false;
+          let cut = false;
           const want = new Map();
           for (const k of sec.children) {
             const tag = k.tagName.toLowerCase();
             if (tag === 'h2') want.set(k, true);
-            else if (tag === 'h3') { h3 = k; must = /-must-know$/.test(k.id); want.set(k, must); }
+            else if (tag === 'h3') { h3 = k; cut = cuts.has(k); must = !cut && /-must-know$/.test(k.id); want.set(k, must); }
+            else if (cut) want.set(k, false);
             else if (k.classList.contains('rv') || k.classList.contains('concise')) { want.set(k, true); if (h3) want.set(h3, true); }
             else if (must && (tag === 'ul' || tag === 'ol')) { want.set(k, true); must = false; } else want.set(k, false);
           }

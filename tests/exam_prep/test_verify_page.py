@@ -27,7 +27,9 @@ there too; its page broken to show an untagged paragraph, hide an rv block or dr
 list fails, and so does a link to a hidden target that doesn't switch to Full notes; a section
 with an Unverified banner before its first h3 is hidden whole, and shown it fails; and a load at
 a hidden target's hash, or a hash change to one, with the Review view remembered, that doesn't
-switch to Full notes fails. The sample's theme chrome (CHASSIS.md, C2 to C4) passes, and its page
+switch to Full notes fails. A subsection whose Depth line reads "Depth: Not on <exam>" leaves the Review
+view whole, and shown it fails; a jump to a section marks the section in every view, and the old
+spy, which marked its first subsection in the Review view, fails. The sample's theme chrome (CHASSIS.md, C2 to C4) passes, and its page
 broken to give the root a transparent or unset scrollbar track, put a worded theme button in the
 rail, unfix the theme icon, let T flip the theme with Ctrl held or typed in an input, drop the T
 key, or show or hide the full-screen buttons against what the frame grants, fails."""
@@ -233,13 +235,13 @@ class BrowserCatchesTest(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp)
 
-    def fails(self, name, want, page=None, steps="same", long_jump=False):
-        r = self.verify(name, page, steps, long_jump)
+    def fails(self, name, want, page=None, steps="same", long_jump=False, spy="sec-1-sums"):
+        r = self.verify(name, page, steps, long_jump, spy)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn(want, r.stdout)
         return r.stdout
 
-    def verify(self, name, page=None, steps="same", long_jump=False):
+    def verify(self, name, page=None, steps="same", long_jump=False, spy="sec-1-sums"):
         """verify_page.mjs on page; without long_jump it passes --no-long-jump, which saves eight
         page loads a run (test_assemble's sample page run checks the default)."""
         page = self.page if page is None else page
@@ -247,8 +249,7 @@ class BrowserCatchesTest(unittest.TestCase):
         os.makedirs(d)
         with open(os.path.join(d, "notes.html"), "w", encoding="utf-8") as f:
             f.write(page)
-        args = [NODE, VERIFY_PAGE, os.path.join(d, "notes.html"), os.path.join(d, "shots"), "--spy",
-                "sec-1-sums"]
+        args = [NODE, VERIFY_PAGE, os.path.join(d, "notes.html"), os.path.join(d, "shots"), "--spy", spy]
         if steps is not None:
             with open(os.path.join(d, "steps.json"), "w", encoding="utf-8") as f:
                 json.dump(self.steps if steps == "same" else steps, f)
@@ -444,6 +445,34 @@ class BrowserCatchesTest(unittest.TestCase):
         self.assertEqual(page.count(rule), 1)
         self.fails("rvoutshown", "the Review view shows section#sec-2.note, which its banner takes out",
                    page=page.replace(rule, ""))
+
+    # Round 3: a subsection whose Depth line reads "Depth: Not on <exam>" is cut from the Review view.
+    CUT = ('<h3 id="sec-1-rules">1.2 Three counting rules</h3>\n'
+           '  <p class="connects"><strong>Depth:</strong> Not on Exam 1 (inferred: no practice asks it)</p>\n'
+           '  <div class="callout warn offexam"><div class="lab">Not on Exam 1</div><p>Read it after the exam.</p></div>')
+
+    def test_a_cut_subsection_leaves_the_review_view_whole(self):
+        # 1.2 holds a Pitfall tagged rv: cut, its h3 and the Pitfall hide too, and its rail entry.
+        page = self.edit('<h3 id="sec-1-rules">1.2 Three counting rules</h3>', self.CUT)
+        r = self.verify("rvcut", page=page)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("  review view shows its blocks and hides the rest", r.stdout)
+        rule = "if(cut){ k.classList.add('rvhide'); return; }"
+        self.assertEqual(page.count(rule), 1)
+        out = self.fails("rvcutshown", "the Review view shows div.callout.warn.rv", page=page.replace(rule, ""))
+        self.assertIn("the Review view shows h3#sec-1-rules", out)
+
+    def test_a_jump_to_a_section_marks_the_section(self):
+        # In the Review view a section's first subsection sits within the spy's line once the
+        # section is scrolled to: the section, whose own top is in view, wins over it.
+        r = self.verify("spysec", spy="sec-1,sec-2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("[1280-light-review]\n", r.stdout)
+        self.assertEqual(r.stdout.count("  spy ok #sec-1\n"), 8)
+        rule = "    if(bs&&bs.getBoundingClientRect().top>=0) best=bs.id;\n"
+        self.assertEqual(self.page.count(rule), 1)
+        self.fails("spysecold", "scroll-spy at #sec-1 marks sec-1-sums", page=self.page.replace(rule, ""),
+                   spy="sec-1,sec-2")
 
     def test_a_hidden_target_link_that_doesnt_switch_views(self):
         self.fails("rvlink", "hidden in the Review view, didn't switch to Full notes",

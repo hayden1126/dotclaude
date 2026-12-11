@@ -45,7 +45,9 @@ the skill's.
   what the view is. A section whose `Not on <exam>` or `Unverified` banner (`.callout.warn`) comes
   before its first `h3` (a section cut whole, or an unverified section, which ends with its own
   Must-know list) is left out whole, its Must-know list and rail entries included, and
-  `assemble.py` refuses an `rv` block in it; a banner further down hides only itself. Once the map has a cram block, sections and their rail entries take the order
+  `assemble.py` refuses an `rv` block in it; a banner further down hides only itself. A subsection
+  whose Depth line (`p.connects`) reads `Depth: Not on <exam>` leaves the view whole: its `h3`, its
+  concise box, its `rv` blocks and the rest, and its rail entry. Once the map has a cram block, sections and their rail entries take the order
   of each section's first row in it (CSS `order`; subsections keep theirs, and sections it names
   no row for follow in page order). A link to anything the view hides switches to Full notes, then
   jumps (a link to a figure pins the figure instead and stays in the view: C5), and so does a load of the page at such a target's hash, or a hash change to one, with the
@@ -70,7 +72,8 @@ the classes written `.class` in its first column are the only ones a fragment ma
 | `section.note`, `h2 .n` | a section and its § number |
 | `ol.steps` | a procedure; the CSS draws each "Step N" badge |
 | `.callout`, `.lab` | a callout and its label; a plain one holds background material (S20) |
-| `.callout.def`, `.callout.key`, `.callout.warn` | a definition, a key rule, and a pitfall or a "Not on <exam>" banner |
+| `.callout.def`, `.callout.key`, `.callout.warn` | a definition, a key rule, and a pitfall or an "Unverified" banner |
+| `.callout.warn.offexam` | a "Not on <exam>" banner, quiet: a small dashed line (a dashed hairline border, a thin warn-coloured left edge, no fill, smaller muted text and label); still a `.callout.warn` to the build's checks |
 | `details.callout.example.wex`, `.wex-t` | a worked example, closed, and its title |
 | `p.connects` | a "How it's tested", "Connects to" or "Depth" line |
 | `a.slink`, `a.xref` | a source citation, linked by assemble.py to its row in the source key, and a cross-reference |
@@ -108,7 +111,10 @@ Only a step-through may add unstyled hook classes for its handler, each named `f
   on a phone (L13).
 - No math inside SVG text or headings (L14); a label the rail or a cross-reference shows is typed
   text, never a CSS counter (L16); figures stay inside their section (L17).
-- Scroll-spy is a scroll handler, and a check waits for scrolling to settle (L18). At the page's
+- Scroll-spy is a scroll handler, and a check waits for scrolling to settle (L18). It marks the
+  last heading above a line 130 px from the top, but a section whose own top is in view wins over
+  its subsections: a jump to a section marks the section, even where its first subsection sits
+  within the line (the Review view hides what comes between them). At the page's
   bottom it marks the last section active: a short one (the source key) never reaches its line.
   So that rule never overrides a subsection sitting at the line, the script gives the column room
   at its foot (`--tail`, refitted as the column or viewport resizes) until the last shown
