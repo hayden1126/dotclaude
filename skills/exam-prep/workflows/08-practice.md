@@ -321,7 +321,7 @@ keeps it in STATUS. Any student's links on the
    gap-wave ranking or old cuts as this run's: `git rm -q -f --ignore-unmatch '_build/watch/cand-*'
    '_build/watch/rank-*' '_build/watch/annot-*' _build/watch/merge-log.md`, then `rm -f` any of
    them still there (a run cut short before its commit). Git keeps the committed ones in history.
-   `fetch-log.md` stays: item 2's first fetch starts it fresh. Draft the topic list in `_build/watch/topics.md`: one topic per notes
+   `fetch-log.md` stays: item 2's first fetch (`--fresh`) starts it empty. Draft the topic list in `_build/watch/topics.md`: one topic per notes
    section (its key, name, section label), its ideas in teaching order (W22), each with the notes
    ids it maps to (the backbone's id registry). Load the delegation skill before the first spawn.
 2. **The rankers**, in three parts, since a delegated agent can't run `yt-dlp`, a Python program
@@ -330,18 +330,21 @@ keeps it in STATUS. Any student's links on the
    1. **Search.** One "Watch list ranker" (`<skill>/templates/agent-briefs.md`, part `search`) per
       topic, in waves of a few, each writing its candidates with their video ids to its own
       `_build/watch/cand-<topic>.json`.
-   2. **Fetch**, by the main session, single-threaded: each candidate's captions, chapters and
-      storyboard frames into `_build/videos/<topic>/`, named by video id, with `yt-dlp` and W36 to
-      W39's fixes (a looped child's stdin from `/dev/null`, `--sub-langs "en.*,en"`, one fetch at a
-      time with a pause, H.264, one frame opened before any is judged). It runs with the video
-      hosts in `allowed_domains` (exact hosts, as the sandbox's block names them). In a build
-      that is the only way: a sandbox-off call can stop at a permission prompt no one answers
-      (hard rule 1), and it would run `yt-dlp` on untrusted pages outside the sandbox. Run alone,
-      with the student present, a fetch the sandbox still blocks runs with the sandbox off only
-      when the student says so. The run's first fetch starts `_build/watch/fetch-log.md` fresh
-      (`: > _build/watch/fetch-log.md`), so no earlier run's entry reaches the judge; each
-      candidate it can't fetch goes in it with why, and the build goes on. A later wave's fetch
-      appends, and a re-fetch that succeeds takes its candidate's line out.
+   2. **Fetch**, by the main session, single-threaded, with the script (W40), never hand-written
+      `yt-dlp` calls: `python3 -I <skill>/scripts/watch_fetch.py --fresh` for the run's first
+      wave, `python3 -I <skill>/scripts/watch_fetch.py <topic>...` for a later wave or a re-fetch.
+      It writes each candidate's info (its chapters among it), captions and storyboard frames into
+      `_build/videos/<topic>/`, named by video id, with W36 to W39's fixes, and skips an id already
+      on disk. Then open one frame before any is judged (W39). It runs with the video hosts in
+      `allowed_domains` (exact hosts, as the sandbox's block names them). In a build that is the
+      only way: a sandbox-off call can stop at a permission prompt no one answers (hard rule 1),
+      and it would run `yt-dlp` on untrusted pages outside the sandbox. Run alone, with the student
+      present, a fetch the sandbox still blocks runs with the sandbox off only when the student
+      says so. `--fresh` starts `_build/watch/fetch-log.md` empty, so no earlier run's entry
+      reaches the judge; each candidate the script can't fetch gets a line in it with why, and it
+      exits 1 while the build goes on (exit 2 is bad usage: fix what it names and rerun). A later
+      run replaces the lines of the ids it fetches, so a re-fetch that succeeds takes its
+      candidate's line out.
    3. **Judge.** Each topic's ranker, resumed (SendMessage to its id) or a fresh one from the
       same brief, part `judge`, ranks from those files into its own
       `_build/watch/rank-<topic>.json`; a fetch it asks for again goes back through item 2.

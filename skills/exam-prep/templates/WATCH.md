@@ -112,16 +112,33 @@ section; an idea is one row group inside it, mapped to the notes subsections it 
 The main session does every fetch: the rankers search and judge, but a delegated agent can't run
 `yt-dlp`, a Python program (L07), or reach a host the sandbox doesn't list (L02), so the main
 session fetches each candidate's captions, chapters and storyboard frames into `_build/videos/`
-between the rankers' two parts (`08-practice`, "Watch list", step 2). Each gotcha met in the first
-run, with its fix, and the lesson that records it (`references/lessons.md`).
+between the rankers' two parts (`08-practice`, "Watch list", step 2), with `scripts/watch_fetch.py`
+(W40), which carries W36 to W39's fixes. Each gotcha met in the first run, with its fix, and the
+lesson that records it (`references/lessons.md`).
 
 - **W36. A child eats the loop's input.** A shell loop that reads its list from stdin
   (`while read`) loses the rest of the list to a `yt-dlp` or `ffmpeg` it runs: give the child
   `< /dev/null` (L72).
-- **W37. Caption languages and pace.** Auto-captions come as `en` or `en-GB`: ask for
-  `--sub-langs "en.*,en"`. Caption fetches are rate-limited: pace them, one at a time with a pause
-  (L73).
+- **W37. Caption languages and pace.** Auto-captions come as `en`, `en-orig` or a regional `en`:
+  ask for `--sub-langs "en,en-orig,en-US,en-GB"`, the four named, not the pattern `en.*`. Caption fetches are rate-limited: pace them, one at a
+  time with a pause, and retry one answered with HTTP 429 after a longer wait (L73).
 - **W38. Formats.** `yt-dlp` warns when no JavaScript runtime is installed, and some formats it
   offers are AV1, which a local `ffmpeg` may not decode: request H.264 (`-S vcodec:h264`) (L74).
 - **W39. Storyboard frames, byte-exact.** Parse storyboard frames exactly: a parser that drops a
-  byte per image corrupts every frame. Check that one frame opens before judging any (L75).
+  byte per image corrupts every frame. Cut each part by its `Content-Length` header, matching header
+  names in any case (they can come in lower case), and expect WebP as well as JPEG frames. Check that
+  one frame opens before judging any (L75).
+- **W40. The fetch script.** Fetch with `python3 -I <skill>/scripts/watch_fetch.py [--fresh]
+  [--pause SECONDS] [<topic>...]` from the hub root, never with hand-written `yt-dlp` calls. For each
+  candidate id in `_build/watch/cand-<topic>.json` and `cand-<topic>-gaps.json` (every topic's,
+  when none is named) it writes `<id>.info.json`, the captions (`<id>.<lang>.vtt`) and the
+  storyboard frames (`<id>.sb-001.jpg` or `.webp` on) into `_build/videos/<topic>/`, one `yt-dlp`
+  call each, with W36 to W39's fixes: every child's stdin `/dev/null`, the caption languages of
+  W37, one caption fetch at a time `--pause` seconds apart (default 3) with a 429 retried after 10,
+  20 and 40 times the pause, the storyboard cut by Content-Length. An id already on disk (its info,
+  a caption and a frame) is skipped, so a rerun fetches only what failed. Each candidate it can't
+  fetch gets one line in `_build/watch/fetch-log.md`, `- <id> (<topic>): <part>: <why>`, which the
+  judge reads; a rerun replaces the lines of the ids it fetches, and `--fresh` empties the log
+  first. It prints one line per id and `FETCHED: N ids, M not fetched`, and exits 0 when every
+  candidate is on disk, 1 when any isn't (each logged; the build goes on), 2 on bad usage (no
+  candidate file, a file off the search part's shape, no `yt-dlp` on PATH).
