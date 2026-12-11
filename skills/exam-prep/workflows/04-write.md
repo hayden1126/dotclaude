@@ -21,7 +21,7 @@ link id (FB-054); a wiring pass then joins the files single-threaded (FB-091).
   subsection carries before its text.
 - The backbone holds its figure shortlist (`03-backbone` step 5.4: logged in STATUS while the
   build's `Build running` line or `11-next-exam`'s source path's stands; run alone without one,
-  or in a `10-polish` figure pass, shown to the student), and each section carries its
+  or in a `10-polish` figure pass, named in the report with "say so to change it"), and each section carries its
   `Diagram-taught` line: `yes`, `no`, or `pre-S11` for a section written before the widened S11
   (FB-015).
 

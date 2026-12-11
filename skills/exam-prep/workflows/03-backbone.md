@@ -123,9 +123,10 @@ sweep, then a cut (STYLE S11).
    and cuts go in by a `10-polish` figure pass, a cut of a figure the build already drew among
    them. Run alone, which
    means with no `Build running` line, on request with the student present, or as a `10-polish`
-   figure pass (which runs this step under its own `Build running` line), show the shortlist and
-   the cut rows, one line each, before any figure is built (FB-062), and apply what they add or
-   cut.
+   figure pass (which runs this step under its own `Build running` line), name the shortlist and
+   the cut rows, one line each, in the run's report before any figure is built (FB-062), ending
+   with "say so to change it", and build from the shortlist as it stands without waiting: the
+   answer is known, so it isn't asked (FB-022). Apply any add or cut the student then sends.
 
 `coverage_check.py` (step 8) fails a `Diagram-taught: yes` section whose Figures line names no
 figure.
@@ -168,6 +169,6 @@ every id is in the registry; every subsection has its Depth cell and every secti
 line (step 2); every section this run writes has its Diagram-taught line, and every
 older section without one is marked `pre-S11` (step 5.2, FB-015); the backbone holds the figure
 shortlist (logged in STATUS as one `Figure shortlist:` line while the build's or the source
-path's `Build running` line stands, shown to the student when run alone or in a `10-polish`
-figure pass); every practice question part has its How it's tested row; `examples.py` exits 0, or PLAN.md's Checker line says nothing in the course
+path's `Build running` line stands, named in the report with "say so to change it" when run
+alone or in a `10-polish` figure pass); every practice question part has its How it's tested row; `examples.py` exits 0, or PLAN.md's Checker line says nothing in the course
 is computable; and the backbone is committed.
