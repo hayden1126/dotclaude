@@ -448,6 +448,11 @@ often than any other. Every line must be true, carry its conditions, and point w
   or links somewhere that doesn't say it, and each point the section teaches as must-know that
   the condensation leaves out (not for the cram order, whose rows each name one thing on
   purpose).
+- {{SHEET: For the cheat sheet, then list every symbol and abbreviation on the sheet and its
+  legend, one line each: the symbol, its meaning, and the sheet line that defines it (or the
+  legend's), or `undefined` when none does (STYLE S15). A letter used with two meanings gets a
+  line per meaning. This list sits outside the report's word limit; each `undefined` line is a
+  finding too. | OTHER CONDENSATION: drop this item}}
 - Answers: read no official answer. Read a source in its extract,
   {{ROOT}}/_build/extract/<name>.md ({{EXTRACT FILES: the extracts above}}), which holds its
   questions without their answers; the official solutions live in {{ROOT}}/_build/solutions/,
