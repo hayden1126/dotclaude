@@ -254,7 +254,7 @@ more than the minutes before item 2 tags anything: nothing is tagged, and the mi
 below. This is the one rule for who sets them, and every other site points here.
 
 The pass that needs new minutes sets them and reports them, never asks (FB-022): the minutes the
-view now takes, from `assemble.py`'s line, rounded up, on PLAN.md's `Review view:` line, logged in
+view now takes, from `assemble.py`'s line (the view's words over 150, rounded up), on PLAN.md's `Review view:` line, logged in
 STATUS as `Review view: set to <N> minutes (measured); say so to change it`, and named in the run's
 report the same way. That holds in every run: an unattended build, a stage run alone, a
 `10-polish` pass, a source path, a patch's merge, `08-practice` step 8.4. The minutes give away no

@@ -125,10 +125,11 @@ The main session runs these, since delegated agents can't run scripts (L07):
 7. `python3 -I <skill>/scripts/notes_size.py` from `<root>` (`--section N` for one file). It
    prints each section's words and minutes against its ceiling, each subsection over its cap
    (`over its cap: <id>, <label>, <words> words, cap <cap> (N% over)`), each subsection with no
-   Depth line (`cap unknown`), each section over its ceiling (`over its ceiling: <words> words,
-   ceiling <W> (N% over)`), and the total against PLAN.md's `Notes:` minutes. A section's words,
-   set against its ceiling, are its capped subsections' words summed (every `##` subsection but
-   the `-must-know` one), never the whole file. It warns and never blocks (FB-015): it exits 0
+   Depth line (`cap unknown`), each section over its ceiling (`over its ceiling: <W> words in its
+   capped subsections, ceiling <C> (<p>% over)`), and the total against PLAN.md's `Notes:`
+   minutes. W, set against the ceiling, is the section's capped subsections' words summed (every
+   `##` subsection but the `-must-know` one), never the whole file; the section's own line still
+   prints the whole file's words and minutes. It warns and never blocks (FB-015): it exits 0
    whatever it finds. In a section this run writes, a section more than 15% over its ceiling, or a
    Know cold, Use or Recognize subsection more than 15% over its cap, goes back to its writer
    (SendMessage to its id) with those numbers and S35's cuts; one at 15% or less stays. A `Not on
