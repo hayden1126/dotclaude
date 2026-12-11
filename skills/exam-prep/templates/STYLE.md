@@ -137,4 +137,10 @@ from later corrections. A retired rule is struck through and keeps its number. A
   every symbol in the box is defined in the box, since it is read alone; each line keeps its
   condition and its instance (S18, S23). The full explanation follows the box, and the box never
   replaces it: each point in the box is taught below it, and the box says nothing the text below
-  doesn't support.
+  doesn't support, but a Recognize subsection is its box alone (S35).
+- **S35. Length follows depth.** A Know cold subsection holds its box, its full explanation and
+  one worked example; a Use subsection holds its box, then only what the box can't carry, and at
+  most one worked example; a Recognize subsection is its box, plus its figure when the section is
+  taught through diagrams. Each depth has a word cap (`03-backbone`), which holds however much
+  time the student has. Meet a cap by cutting repeats, second examples and background, never a
+  definition, a condition or the tiny instance (S18).
