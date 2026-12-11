@@ -292,6 +292,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     of the 306 had an autopass soft or hard notice first; then fix the tiers or the threshold.
     Hayden keeps auto-compact on at 600k as the net behind autopass (2026-12-01: he declined
     Claude Code's new 400k default; on the Mac too, 2026-12-02, per a Mac session).
+  - **claude 2.1.346 flag `--allow-account-switch` unclassified (seen 2026-12-11, #218's trial
+    at 59a6e43):** `tests/delegation` `test_installed_claude_flags_and_subcommands_are_classified`
+    fails on main's baseline too, so every trial shows it as none of the merge's. Needs a
+    classification in `tests/delegation/command_inventory.py` (Hayden's call if it should be a
+    deny, as accept-program was); rides in the next PC lane PR that touches tests/delegation.
   - **Two failures every trial now shows (seen 2026-12-04, next-adopt's trial on 7b39014):**
     (1) `tests/delegation` fails on main's baseline too: claude 2.1.337 added the subcommand
     `accept-program [path]` ("Let Claude Code run a moved or newly installed program, such as
@@ -1092,8 +1097,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     opened: exam-prep-retro-3 (main:15/22, review rounds; asks for the final-head slot: full browser
     suite sandbox-off, ~80 min measured for a subset, then `lane trial`) and sync-main-forward
     (main:17/27, fix done, tests/lanes + review 6 running, then slot). Queued: LR8 lane after #218.
-    two-machine #218 final trial at 59a6e43 running on the lead's slot (verify its log; it may fold
-    in the title-hook /rename fix: its answer pending). Order: #218, disk-watch #219, then
+    two-machine #218 final trial at 59a6e43 accepted (lanes 1416, setup 3247 OK; delegation's one
+    failure is the baseline `--allow-account-switch` gap; exit 1 only practices vs disk-watch in
+    README.md); it brings Hayden the push, then ready. Order: #218, disk-watch #219, then
     sync-main-forward, practices or the retro, whichever is ready; LR8 opens after #218. Done today:
     Vulcan tracker asks on the PC, isolatePeerMachines removed on both machines (Hayden ran the
     seds), the device name on the denylist (STATUS/PLAN scrubbed; ~10 older tracked lines remain).
