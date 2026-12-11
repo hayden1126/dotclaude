@@ -1101,9 +1101,11 @@ class AssembleTest(unittest.TestCase):
         h = self.cram_hub(plan=plan, sec1=untagged, cram=None)
         rc, out = h.run()
         self.assertNotEqual(rc, 0, out)
-        took = re.search(r"the Review view reads in about ([\d.]+) minutes", out)
+        # The minutes from the word count, not the rounded `about 3.0`: 451 words print 3.0 and
+        # take 4 minutes.
+        took = re.search(r"the Review view reads in about [\d.]+ minutes \((\d+) words", out)
         self.assertIsNotNone(took, out)
-        n = math.ceil(float(took.group(1)))
+        n = math.ceil(int(took.group(1)) / assemble.READING_RATE)
         self.assertIn("over PLAN.md's 2: no rv tag is left to untag, so the main session sets PLAN.md's "
                       f"`- Review view:` line to {n} minutes of reading (the minutes the view takes, "
                       "rounded up), logs `Review view: set to " f"{n} minutes (measured); say so to "
