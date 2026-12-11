@@ -28,7 +28,9 @@ both the way CONVERT.md maps one onto the other, and compares, in order:
 - the callouts: each worked example (its id and number), Pitfall, Not on <exam>, Unverified,
   Background, How it's tested, Connects to and Depth, and whether each joins the Review view (the
   Markdown's `.rv` in its attribute block, `{#ex-N-slug .rv}` or `**Pitfall:** {.rv}`, against
-  class `rv`); a `.rv` on any other Markdown line is a difference too. An attribute block counts
+  class `rv`); a `.rv` on any other Markdown line is a difference too, and so is one in a `##`
+subsection whose `**Depth:**` line reads `Not on <exam>` (the Review view leaves it out whole,
+wherever the line sits, as assemble.py's rv check refuses it). An attribute block counts
   only where CONVERT.md puts one, after a space at a line's end or right after a callout's label;
   braces anywhere else, as in `x^{.5}`, are text;
 - the list items and steps, with their ids: a `Step N:` line against an `<li>` of
@@ -157,6 +159,7 @@ class Doc:
     def __init__(self):
         self.text, self.headings, self.cites, self.links = [], [], [], []
         self.callouts, self.items, self.misplaced = [], [], []
+        self.cut_rv = []  # (section label, subsection id) of each .rv in a cut subsection
 
 
 # ---- the Markdown side ----------------------------------------------------------------------
@@ -175,6 +178,9 @@ def end_attrs(text):
 
 def read_md(md, ids):
     doc, label, item, fence, fold = Doc(), "top", False, False, False
+    # The `##` subsection a line sits in, those whose Depth line reads Not on <exam> (cut whole,
+    # wherever the line sits), and each .rv on a worked example or Pitfall with its subsection.
+    sub, cut, rv_at = None, set(), []
     cite = cite_pattern(ids)
     for raw in md.split("\n"):
         q = QUOTE.match(raw)
@@ -205,6 +211,8 @@ def read_md(md, ids):
             m = H1.match(body)
             label = ids[0] if ids else (f"sec-{m.group(1)}" if m else label)
             doc.headings.append(((level, ids[0] if ids else "", title), label))
+            if level <= 3:
+                sub = (len(doc.headings), label) if level == 3 else None
             item = False
             continue
         body, block = end_attrs(body)
@@ -218,17 +226,24 @@ def read_md(md, ids):
         if m:
             doc.callouts.append((("example", ids[0] if ids else "",
                                   f"Worked example {m.group(1)}", rv), label))
+            if rv:
+                rv_at.append((sub, label))
             body = body[m.end():]
         elif LABEL.match(body):
             m = LABEL.match(body)
             kind = "warn" if m.group(1).startswith(WARN) else "background"
             if rv and m.group(1) != "Pitfall":
                 doc.misplaced.append(label)
+            elif rv:
+                rv_at.append((sub, label))
             doc.callouts.append(((kind, "", words(m.group(1)), rv), label))
             body = body[m.end():]
             fold = True
         elif CONNECTS.match(body):
-            doc.callouts.append((("connects", "", words(CONNECTS.match(body).group(1)), ""), label))
+            c = CONNECTS.match(body)
+            doc.callouts.append((("connects", "", words(c.group(1)), ""), label))
+            if c.group(1) == "Depth" and sub is not None and re.match(r"Not on \S", body[c.end():].strip()):
+                cut.add(sub)
             if rv:
                 doc.misplaced.append(label)
         elif rv:
@@ -256,6 +271,7 @@ def read_md(md, ids):
         if fold and toks:
             toks[0], fold = toks[0].lower(), False
         doc.text += [(t, label) for t in toks]
+    doc.cut_rv = [(label, s[1]) for s, label in rv_at if s in cut]
     return doc
 
 
@@ -414,6 +430,8 @@ def compare_pair(md, html, name, ids):
                     getattr(a, what), getattr(b, what))
     out += [f"{name} {label}: the notes put .rv on a line that is no worked example or Pitfall: "
             "only those join the Review view" for label in a.misplaced]
+    out += [f"{name} {label}: the notes put .rv in {sub}, whose Depth line (Not on <exam>) takes it out "
+            "of the Review view" for label, sub in a.cut_rv]
     return out
 
 

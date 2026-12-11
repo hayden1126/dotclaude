@@ -359,6 +359,23 @@ class Fidelity(Hub):
         self.assertIn("sec2.html sec-2-bfs: the notes put .rv on a line that is no worked example or Pitfall",
                       r.stdout)
 
+    def test_rv_in_a_cut_subsection_fails(self):
+        # A subsection whose Depth line reads Not on <exam> leaves the Review view whole, so a .rv
+        # in it is misplaced, wherever the Depth line sits; the next subsection is no part of it.
+        depth_md = "**Depth:** Not on Exam 1 [D2 p.20].\n\n"
+        depth_html = ('<p class="connects"><strong>Depth:</strong> Not on Exam 1 <a class="slink">D2 p.20</a>.'
+                      '</p>\n  ')
+        self.edit("notes/02-paths.md", "**How it's tested:**", depth_md + "**How it's tested:**")
+        self.edit("_build/frag/sec2.html", '<p class="connects"><strong>How it', depth_html
+                  + '<p class="connects"><strong>How it')
+        self.assertEqual(self.fidelity().returncode, 0, self.fidelity().stdout)
+        self.edit("notes/02-paths.md", "{#ex-2-bfs}", "{#ex-2-bfs .rv}")
+        self.edit("_build/frag/sec2.html", 'class="callout example wex"', 'class="callout example wex rv"')
+        r = self.fidelity()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("sec2.html sec-2-bfs: the notes put .rv in sec-2-bfs, whose Depth line (Not on <exam>) "
+                      "takes it out of the Review view", r.stdout)
+
     def test_a_noop_rv_plant_trips_the_guard(self):
         self.install("fidelity.py", "fidelity.py",
                      ('        return splice(html, m.start(1), m.end(1), ""), m.group(0)[:40]\n',
