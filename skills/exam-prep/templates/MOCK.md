@@ -6,6 +6,11 @@ A hub keeps a copy in `_build/MOCK.md`. Every mock writer follows it exactly: `m
 the mock line by line and refuses anything outside this format, naming the line, and
 `mock_key.py` reads the key's `Answer:` lines.
 
+Mocks are built only when the student asks for them (FB-198): PLAN.md's `- Mocks:` line names
+their slugs, and while it reads `none: built on request` the hub has no mock and no key, and the
+exam's timed practice is the staff practice papers or the sets the student hasn't attempted
+(`08-practice`'s opening). This format applies from the first mock asked for.
+
 ## The mock: `practice/mock-<slug>.md`
 
 The header, everything before the first `---` line:
