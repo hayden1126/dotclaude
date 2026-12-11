@@ -72,7 +72,9 @@ no rv tag left, new minutes: the minutes the view takes, rounded up, which the m
 PLAN.md's line, logs in STATUS and reports, never asking the student, as 07-cheatsheet's Tag the
 review opening says, FB-022); the map's cram block is left out of that count. Every build with the view
 prints one line on stdout, `Review view: about <m> minutes of reading (<words> words at
-READING_RATE a minute), of PLAN.md's <N>`, so a pass reads the minutes without asking (S35). `- Review view:
+READING_RATE a minute), of PLAN.md's <N>`, so a pass reads the minutes without asking (S35). A
+chassis with the toggle but no Depth: Not on cut rule (a reopened hub's older copy, no CUT_RULE)
+builds with one WARN naming the recopy (FB-015), since verify_page.mjs would fail on it. `- Review view:
 none: <why>`, or no such line, strips the toggle and refuses any class rv. Class rv goes only on
 a worked example (details.callout.example.wex) or a Pitfall (div.callout.warn whose label is
 Pitfall), each directly inside its section, and never in a section whose Not on <exam> or
@@ -178,6 +180,15 @@ OUT_LABEL = re.compile(r"Not on \S.*|Unverified")
 # verify_page.mjs read /^Depth: Not on \S/.
 NOT_ON_DEPTH = re.compile(r"^Depth: Not on \S")
 TOGGLE = re.compile(r"<!-- REVIEW TOGGLE -->(.*?)<!-- /REVIEW TOGGLE -->", re.S)
+# The chassis's Review view script cuts a Depth: Not on subsection by this function; a reopened
+# hub's older copy lacks it, shows such a subsection, and fails verify_page.mjs: it builds, with
+# this warning (FB-015).
+CUT_RULE = "cutSubs"
+OLD_CHASSIS = ("chassis.html has no Depth: Not on cut rule (cutSubs), so its Review view shows a "
+               "subsection this build leaves out of the minutes, and verify_page.mjs fails on it: "
+               "recopy the chassis (11-next-exam step 5's reconcile, or "
+               "cat <skill>/templates/notes-chassis.html > _build/chassis.html, its placeholders "
+               "filled as 06-site step 1 says)")
 CRAM = os.path.join("practice", "cram-order.md")
 # What a writer agent leaves behind in a fragment, by line: its tool-call markup, as a tag or as
 # text, and a skill rule id in parentheses (STYLE's S, the feedback log's FB, the lessons' L, the
@@ -1106,6 +1117,8 @@ def build(root, warnings=None, info=None):
         if not TOGGLE.search(page):
             problems.append("chassis.html has no <!-- REVIEW TOGGLE --> block, and PLAN.md gives the "
                             "Review view minutes (copy the skill's current templates/notes-chassis.html)")
+        elif CUT_RULE not in page and warnings is not None:
+            warnings.append(OLD_CHASSIS)
         page = TOGGLE.sub(lambda m: m.group(1), page)
         shown = [e for s in Tree(body).root["kids"] if isinstance(s, dict)
                  and s["tag"] == "section" and "note" in classes_of(s)

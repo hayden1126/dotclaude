@@ -1051,6 +1051,29 @@ class AssembleTest(unittest.TestCase):
                 self.assertEqual("Review view: only each subsection's concise box" in h.page(), kept)
                 self.assertNotIn("REVIEW TOGGLE", h.page())
 
+    def test_an_old_chassis_with_no_cut_rule_warns_once_and_builds(self):
+        # A reopened hub's chassis from before the cut rule (no cutSubs) shows a Depth: Not on
+        # subsection in the Review view, which verify_page.mjs expects hidden: one WARN names the
+        # recopy; never a refusal (FB-015). With no Review view minutes there is nothing to warn of.
+        old = filled_chassis().replace("cutSubs", "oldSubs")
+        self.assertNotIn("cutSubs", old)
+        for plan, warned in (("- Review view: 5 minutes of reading\n", True),
+                             ("- Review view: none: a sheet is allowed\n", False)):
+            with self.subTest(plan=plan):
+                h = self.hub(sections={1: SEC1_MK, 2: SEC2}, chassis=old)
+                h.write("PLAN.md", plan)
+                rc, out = h.run()
+                self.assertEqual(rc, 0, out)
+                warns = [line for line in out.splitlines() if "WARN" in line]
+                self.assertEqual(len(warns), int(warned), out)
+                if warned:
+                    self.assertIn("chassis.html has no Depth: Not on cut rule (cutSubs)", warns[0])
+                    self.assertIn("11-next-exam step 5", warns[0])
+                    self.assertIn("cat <skill>/templates/notes-chassis.html > _build/chassis.html", warns[0])
+        rc, out = self.cram_hub(plan="- Review view: 5 minutes of reading\n", cram=None).run()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("WARN", out)
+
     def test_rv_with_no_review_view_refused(self):
         sec1 = SEC1_MK.replace('<div class="callout def">', RV_PITFALL + '<div class="callout def">')
         for plan in ("- Review view: none: the student declined it\n", "# Plan\n", None):
