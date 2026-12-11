@@ -432,6 +432,5 @@ evidence ids.
 - **Retired:** none.
 - **Backlog:** K02, K67 and K68 `kept (round 3)` (M1.G7); K23 `kept (round 3)`, applied as
   FB-147; K74 `kept (round 3)`; K05 `trying (round 4)`; K07's notation half applied (FB-072), its
-  wording half still `open`; K85 to K87 new and `open` (a watch-list merge script, fewer
-  `mock_leak.py` false hits, regrade help after a rubric change). K84 is skipped on purpose, its backlog row
-  struck: round 2's draft assigned it and removed it before it shipped, and ids are never reused.
+  wording half still `open`; K84 to K86 new and `open` (a watch-list merge script, fewer
+  `mock_leak.py` false hits, regrade help after a rubric change).
