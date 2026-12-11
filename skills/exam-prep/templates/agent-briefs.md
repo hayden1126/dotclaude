@@ -5,7 +5,9 @@ Baseline as of 2026-11-12; changes only via `12-retro`.
 One brief per role the pipeline spawns. Fill the `{{...}}` slots per agent and keep the rest as
 written. Each brief follows the delegation skill's shape (purpose, end state, scope, hard
 boundaries, when blocked, budget): load that skill before the first spawn, spawn every agent
-unnamed, and give each one its own output file.
+unnamed, and give each one its own output file and its own scratch folder, named for its section
+or topic (K74): agents of one wave run side by side, and two that keep scratch files in one folder
+overwrite each other's.
 
 The standing blocks every brief ends with:
 
@@ -21,6 +23,11 @@ If a tool call is denied, or the brief is ambiguous about something that changes
 stop that line of work. Add it to `blocked_actions` as `<intent>: <action> (<why>)`, with the
 intent one of hard_stop, use_alternative, scope_down, manual_only, stop_and_explain. Never work
 around a denial. Finish the rest of the task if you can, and report `blocked` or `partial`.
+
+## Scratch files
+- Keep any scratch file in a folder named `{{UNIT: your section or topic, such as sec-3 or
+  topic-search}}` inside your session's scratchpad: never loose there or in `$TMPDIR`, which
+  sessions share, and never in the hub.
 
 ## Budget
 - {{TOOL CALLS}} tool calls; finish within {{MINUTES}} minutes.

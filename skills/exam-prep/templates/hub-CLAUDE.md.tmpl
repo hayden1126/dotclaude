@@ -57,6 +57,7 @@
 
 ## Tools
 
-- Browser checks: `EXAM_PREP_PLAYWRIGHT={{THE PLAYWRIGHT PACKAGE DIRECTORY, found once at intake |
-  none: _build/node_modules/ holds it}}` before each `verify_page.mjs`, `verify_videos.mjs` and
-  `print_sheet.mjs` run, so no session hunts for it again.
+- Browser checks: {{FOUND: set `EXAM_PREP_PLAYWRIGHT=<the Playwright package directory, found
+  once at intake>` before each | NONE: leave EXAM_PREP_PLAYWRIGHT unset: `_build/node_modules/`
+  holds Playwright, for each}} `verify_page.mjs`, `verify_videos.mjs` and `print_sheet.mjs` run,
+  so no session hunts for it again.

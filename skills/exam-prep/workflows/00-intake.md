@@ -138,8 +138,9 @@ the plan:
   case it sits in `<root>`, under the hub's own `CLAUDE.md`. Its Tools line records the Playwright
   package directory the browser checks need (`06-site` step 5.3, L22), found once now so no later
   session hunts for it: `EXAM_PREP_PLAYWRIGHT` when the environment sets it, else
-  `<npm root -g>/playwright` when `ls` finds its `package.json` there; with neither, `none:
-  _build/node_modules/ holds it`, and `06-site` installs it there.
+  `<npm root -g>/playwright` when `ls` finds its `package.json` there; with neither, the line reads
+  "leave EXAM_PREP_PLAYWRIGHT unset: `_build/node_modules/` holds Playwright", and `06-site`
+  installs it there.
 - **`PLAN.md`** from `<skill>/templates/PLAN.md.tmpl`, still reading `Approved: not yet`. Every
   answer goes in its Decisions block with its source: the student, an Ed thread number, the details
   file, or (default), except question 5's name and id, which only the profile holds, and the
