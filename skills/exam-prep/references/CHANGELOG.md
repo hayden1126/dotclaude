@@ -353,19 +353,30 @@ evidence ids.
     worked examples per depth label, a second for Know cold only when the student asks; `11-next-exam`
     asks a reopen's reading time for its `Notes:` line, which the plan template's Decisions lead
     names beside intake's question; and `assemble.py` prints the Review view's
-    minutes (M.O, N.O, M1.C12, M2.C4, M2.C8).
+    minutes (M.O, N.O, M1.C12, M2.C4, M2.C8, I.O). The length pass lists each worked example it
+    would cut by its `ex-` id; for an approved cut the main session takes the example out of
+    `_build/verify/examples.py`, `examples.out.md` and the backbone's `Worked examples:` line, both
+    checker files join the pass's paths, step 5.4 runs `compare_notes.py`, and the fidelity
+    reviewer takes the cut id as no finding. The Polish brief's LENGTH variant carries the
+    approved Depth labels and adds them. The pass reports the Review view's new minutes from
+    `assemble.py`, keeps PLAN.md's `Review view:` line and retags to fill the freed budget; its
+    default scope takes a section over its ceiling too (`11-next-exam`'s offer the same); its
+    scratch copy keeps the hub's paths, which `notes_size.py` reads.
   - FB-196: staff review material ranks the cram order and the Review view's tagging; a
     generated mock never ranks, and a staff review source added later re-ranks both (M.O,
-    M2.C16, M2.C2). The cram order's intro and the cram night's tier line name that ranking, and
+    M2.C16, M2.C2, M2 (skill-fixes)). The cram order's intro and the cram night's tier line name that ranking, and
     a graded exam's shape file only re-weights the How it's tested ranking, never above the staff
     review material (`11-next-exam` row 08).
   - FB-197: the cram order's short plan, `## Short plan (<M> min)`, M at most 75, replaces the
     `**Out of time?**` line; `cram_check.py` checks it and warns on an order with only the old
     line, `assemble.py` shows it first in the map's cram block, and `10-polish` converts an old
     order, its audit included; FB-157 keeps the tiers. A cram row that links a `-must-know` id
-    carries no depth label, and `cram_check.py` refuses one that carries one; a link title in
+    carries no depth label, and `cram_check.py` warns once on one that carries one, naming
+    `10-polish`'s box pass, and the map drops it; a link title in
     double quotes passes only on a line the map leaves out (the intro, `## Tonight`); CHASSIS.md's cram
-    block matches `06-site` step 4, the short plan first (M.O, M2.C15).
+    block matches `06-site` step 4, the short plan first (M.O, M2.C15). `10-polish` converts an
+    old order by `08-practice` step 7's items 1 to 3 and step 5.4's rebuild, its republish left to
+    the pass's step 7.1.
   - FB-198: generated mocks only on request, PLAN.md's `Mocks: none: built on request` by default;
     intake names the timed practice, which gets a `**Then timed practice:**` line in the cram
     order (`Timed practice: none: <why>` drops the line), and with no mock the hub runs as when
@@ -376,7 +387,9 @@ evidence ids.
     template and `08-practice` say so alike, and its Done when asks for the line unless PLAN.md's
     is `none`). The student brings the timed practice's paper and misses back, and on their word
     `08-practice` step 8.6 records the set attempted and moves the sections the misses point at;
-    `cram_check.py` skips the notes-link checks on a mock or timed practice line (M.O, N1.C33,
+    `cram_check.py` skips the notes-link checks over a mock or timed practice line's whole
+    paragraph, so its link may wrap; step 8.6 runs only item 4's delete and move, the card left
+    as it is, since a timed practice builds no final sheet (M.O, N1.C33,
     N1.C37, N2.C14, N2.C30, M2.C25, D.O, E.O, F.O, I.O, J.O).
   - FB-016: the exam-week check opens each session in the exam's last seven days and on the exam
     morning: an Ed re-pull, the `pending` MANIFEST rows, and a question about new files; only
@@ -387,43 +400,48 @@ evidence ids.
     Cold read and the sheet audit; a letter another section uses differently says so at first use
     (N1.C35, N2.C12, N2.C17 to N2.C21, N2.C24 to N2.C28, M2.C17, M2.C19).
   - FB-147: one layout for every sheet topic block, Formulas, Rules, Steps, Traps, Answer forms,
-    each with a `.hd` label; FB-139 points to it (N2.C10, N2.C27, N1.C31, N1.C32).
+    each with a `.hd` label; FB-139 points to it (N2.C10, N2.C27, N1.C31, N1.C32, I.O).
   - FB-022, FB-143: a pass that changes the Review view's minutes reports them without asking (the
     tutor's patch path, `assemble.py`'s over-budget message and a resumed polish pass too), and the
-    figure shortlist is named in the report, not asked (M2.C4, M2.C13, N2.C6).
-  - K02, K67, K68: the round's hubs had the trials; all three kept (M1.G7). K02's cram block now
+    figure shortlist is named in the report, not asked, FB-062's row saying so too (M2.C4,
+    M2.C13, N2.C6).
+  - K02, K67, K68: the round's hubs had the trials; all three kept (M1.G7, M2 (skill-fixes)). K02's cram block now
     renders `*italics*` and literal brackets, and `cram_check.py` refuses what `assemble.py`
     would, by one shared rule; K67's comparison lists an id-only example as reviewer-checked, and
     `templates/compare-notes.py`'s docstring gives its values to the section reviewer, and the
     Review brief's `{{REVIEWER-CHECKED}}` slot, which `05-verify` step 3 fills from those lines,
     has the reviewer redo each such example from its cited sources;
     K68's checker reads MANIFEST.md doc ids as citations, in any case, and ignores `<sub>`, `<sup>`, `<br>`, the
-    box's `**In short:**` heading and a capital after a callout label.
+    box's `**In short:**` heading and a capital after a callout label. `compare-notes.py` skips
+    K05's `(recipe step N)` tag, which is no value.
   - FB-180: a subsection whose Depth line reads `Depth: Not on <exam>` leaves the Review view
     whole, in the chassis and in `assemble.py`'s minutes count, `assemble.py` refuses an `rv` tag
     inside one as it does in a banner's section, the `Not on <exam>` banner is quiet (`.callout.warn.offexam`), and a section whose top
     is in view wins the scroll-spy over its subsections (M1.C15, M2.C1, M2.C3, M1.G8, M2.G9).
+    `assemble.py` warns when the chassis lacks the view's cut rule, naming the recopy, which
+    `06-site` step 5 and `11-next-exam`'s template reconcile say.
   - L27, L28, L29: `verify_page.mjs` scrolls a figure link clear of the pinned panel before the
     click, checks only the fonts some shown text uses, and skips a link in a closed `<details>`
     body; `--views` on a page with no view bar is bad usage (N1.G1, N1.G2, N1.G3, M1.G18, M2.G8).
   - FB-126: a republish to a new artifact rewrites every link to the old URL, the watch list's
     `notes_url` in `practice/videos.json` among them (`grep -rlsF`, so a hub with no watch list
-    passes), and lists every republished link; each page's head carries a `claude:search` meta tag (M2.C6, M2.G12, N2.C4).
+    passes), and lists every republished link; each page's head carries a `claude:search` meta tag (M2.C6, M2.G12, N2.C4, N2).
   - FB-158, FB-144, FB-164, FB-166, FB-192: the cram night's opening adds a map of the tested
     topics; the tutor checks each answer for where the fact sits on the sheet, coined labels and
     undefined symbols before it goes out, answers from a held passage only on the student's go
-    (the hub CLAUDE.md's held-passage rule says the same),
+    (the hub CLAUDE.md's held-passage rule says the same; FB-191's row names it),
     and logs a gap found on the exam morning (M2.C9, M2.C11, M2.C17, N2.C11, N2.C18, N2.C23).
   - FB-194, W40, L73, L75: `watch_fetch.py` fetches the watch list's captions and storyboard frames
     with W36 to W39's fixes; W37 and L73 name the four caption languages and retry an HTTP 429,
     W39 and L75 cut storyboard parts by Content-Length, header names in any case, WebP or JPEG
     (N1.G6, N1.G7, M1.G13, M2.G14).
   - FB-146, FB-140: the room a sheet prune frees goes to the final sheet's items while a mock is
-    pending, else to an addition, as `07-cheatsheet`'s "After shipping" says.
+    pending, else to an addition, as `07-cheatsheet`'s "After shipping" says (M.O, N1.C33,
+    N1.C37, N2.C14, N2.C30, M2.C25).
   - FB-043: a new export zip is compared file by file by SHA-256 and deleted after the match
     (N1.C10).
-  - FB-040: a `.pptx` with no reader goes to PDF through the student's PowerPoint (M1.C13,
-    M2.C27).
+  - FB-040: a `.pptx` with no reader goes to PDF through the student's PowerPoint, asked at
+    intake with its missing-sources question when step 2 lists the file (M1.C13, M2.C27).
   - FB-021: `11-next-exam` lists the graded work on disk before asking what mirrors the exam
     (M1.C8).
   - FB-106: `11-next-exam` runs the known-errors pass after the reconcile when the finished
@@ -433,7 +451,7 @@ evidence ids.
   - L09, new: a lecture recording is transcribed locally, a doubtful value marked `(inaudible on
     re-transcription: <what>)`, which `extract_check.py` lists; a local speech-to-text tool can
     fail decoding a recording's own audio format, so `01-ingest` decodes it to 16 kHz mono WAV
-    with `ffmpeg` first (M2.G1, M2.C12).
+    with `ffmpeg` first, into a `_build/media/<doc>/` folder made beforehand (M2.G1, M2.C12).
   - L22, K74: the hub CLAUDE.md's Tools line, with no package directory, leaves
     `EXAM_PREP_PLAYWRIGHT` unset (M2.G7); each parallel agent keeps scratch files in a folder
     named for its section or topic (M1.G9).
@@ -441,7 +459,7 @@ evidence ids.
   - L77, new: zsh doesn't word-split an unquoted variable, so a command built in one runs as one
     word; build it as an array or split it with `${=var}` (N1.G12).
   - K05: worked examples reuse a recipe's step numbers and a sheet block keeps them (STYLE S7,
-    `07-cheatsheet` step 3), on trial (N1.C36, N2.C22).
+    the Write brief's worked-example line, `07-cheatsheet` step 3), on trial (N1.C36, N2.C22).
 - **Retired:** none.
 - **Backlog:** K02, K67 and K68 `kept (round 3)` (M1.G7); K23 `kept (round 3)`, applied as
   FB-147; K74 `kept (round 3)`; K05 `trying (round 4)`; K07's notation half applied (FB-072), its
