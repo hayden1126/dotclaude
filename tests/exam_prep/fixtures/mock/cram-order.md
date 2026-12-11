@@ -10,8 +10,8 @@ thing to take from it.
 Only 30 minutes? Read these three instead of the tiers, then stop.
 
 1. [§2.2 Walks](https://claude.ai/artifact/00000000-notes#sec-2-walks) (20 min): Use: a walk count is an entry of a power of the adjacency matrix.
-2. [§1.3 Must know](https://claude.ai/artifact/00000000-notes#sec-1-must-know) (5 min): Know cold: the range sum and the three rules.
-3. [§2.3 Must know](https://claude.ai/artifact/00000000-notes#sec-2-must-know) (5 min): Know cold: the degree sum and the walk count.
+2. [§1.3 Must know](https://claude.ai/artifact/00000000-notes#sec-1-must-know) (5 min): the range sum and the three rules.
+3. [§2.3 Must know](https://claude.ai/artifact/00000000-notes#sec-2-must-know) (5 min): the degree sum and the walk count.
 
 ## Tier 1: Traces and counts (45 min)
 

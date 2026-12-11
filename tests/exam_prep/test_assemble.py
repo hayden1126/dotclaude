@@ -103,7 +103,7 @@ The night before Exam 1: 15 minutes in 2 tiers of reading.
 
 ## Short plan (3 min)
 
-1. [§1.2 Must know](https://notes.example.com/w#sec-1-must-know) (3 min): Know cold: The two widget rules.
+1. [§1.2 Must know](https://notes.example.com/w#sec-1-must-know) (3 min): The two widget rules.
 
 ## Tier 1: Gadgets first (10 min)
 
@@ -868,8 +868,9 @@ class AssembleTest(unittest.TestCase):
         # The short plan comes first, its own group, its rows as a tier's are.
         short = page.index('<div class="eqh">Short plan (3 min)</div>')
         self.assertLess(short, page.index('<div class="eqh">Tier 1:'))
-        self.assertIn('<li><b>The two widget rules</b> → <a class="xref" href="#sec-1-must-know">§1.2 Must know</a> '
-                      '(Know cold)</li>', page[short:page.index('<div class="eqh">Tier 1:')])
+        # A Must-know list's row has no depth label (it has no Depth line, S33).
+        self.assertIn('<li><b>The two widget rules</b> → <a class="xref" href="#sec-1-must-know">§1.2 Must know</a>'
+                      '</li>', page[short:page.index('<div class="eqh">Tier 1:')])
         self.assertNotIn("Only 3 minutes", page)
         block = page[page.index('class="ecram"'):page.index('class="efound"')]
         self.assertNotIn("notes.example.com", block)

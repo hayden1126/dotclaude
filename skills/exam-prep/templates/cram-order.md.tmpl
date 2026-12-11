@@ -13,7 +13,8 @@ refuses beside the section. It is the one copy: assemble.py renders its short pl
 Skip line into the notes page's exam-day map on every build (06-site step 4), the short plan first
 as its own group, and 08-practice step 7.4 republishes the page. Each row's depth label is its
 section's (S33), the label's words alone (Know cold, Use, Recognize), without the statement it
-rests on; cram_check.py refuses anything else. A row that relies on earlier subsections ends in
+rests on; cram_check.py refuses anything else. A Must-know list's row (its id ending -must-know)
+has no label, since the list has no Depth line. A row that relies on earlier subsections ends in
 ` needs: [§N.K](<notes URL>#<id>), ...` (FB-193), from the backbone's concept order; each need is a row
 above it or on the Read already line, which lists what the student says they have read (`nothing`
 when they haven't said), and cram_check.py refuses a need that is neither. A self-contained row
@@ -37,7 +38,7 @@ thing to take from it.
 Only {{SHORT MINUTES}} minutes? Read these rows instead of the tiers, then stop.
 
 1. [§{{N.K}} {{SECTION TITLE}}]({{NOTES URL}}#{{ID}}) ({{MINUTES}} min): {{DEPTH LABEL}}: {{THE ONE THING}}.
-2. [§{{N.K}} Must know]({{NOTES URL}}#{{MUST-KNOW ID}}) ({{MINUTES}} min): {{DEPTH LABEL}}: {{THE ONE THING}}.
+2. [§{{N.K}} Must know]({{NOTES URL}}#{{MUST-KNOW ID}}) ({{MINUTES}} min): {{THE ONE THING}}.
 
 ## Tier 1: {{TIER NAME}} ({{MINUTES}} min)
 

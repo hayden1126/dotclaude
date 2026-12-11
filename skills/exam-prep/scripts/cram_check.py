@@ -7,7 +7,9 @@ The cram order is templates/cram-order.md.tmpl filled: a `# Cram order: <exam>` 
 line naming the tiers' total (`<total> minutes in <N> tiers`), a `## Short plan (M min)` section
 right after it, then tiers `## Tier N: <name> (M min)` numbered from 1, rows
 `K. [§x.y Title](URL#id) (m min): <depth label>: the one thing` numbered from 1 across the tiers, the depth label (S33) the label's words alone (Know cold,
-Use, Recognize or Not on <exam>), without the statement it rests on, a `**Skip:**` line and a last `## Tonight` section with at
+Use, Recognize or Not on <exam>), without the statement it rests on (a Must-know list's row, its id
+ending -must-know or, with --plain, its title Must know, has no Depth line and so no label, and is
+exempt from the label rules below), a `**Skip:**` line and a last `## Tonight` section with at
 least one `- ` item. The short plan's rows take the tiers' row form and rules, are numbered on
 their own from 1 and aren't in the intro's total; its M is at most SHORT_MAX (75) and its rows' sum,
 it comes before ## Tier 1, once, and holds at least one row, each section once, and a need in it is
@@ -89,6 +91,15 @@ OTHER_LINK = re.compile(r"\]\[[^\]]*\]|^\s*\[[^\]]+\]:\s*\S|(?<!\]\()<https?://[
 INTRO = re.compile(r"\b(\d+) minutes in (\d+) tiers?\b")
 # A row's text after its minutes: the depth label's words alone, a colon, the one thing (S33).
 DEPTH = re.compile(r"(Know cold|Use|Recognize|Not on [^:]+): (\S.*)")
+# A Must-know list has no Depth line (S33): its row, its link's id ending -must-know (plain-text
+# notes: its section title Must know or Must-know), carries no label and is exempt from the rule.
+PLAIN_MUST_KNOW = re.compile(r"^\d+\. §[\d.]+ Must[- ]know \(", re.I)
+
+
+def must_know(t, key):
+    """Whether the reading row t, its section key `#id` or (plain-text notes) `§x.y`, is a Must-know
+    list's."""
+    return key.endswith("-must-know") if key.startswith("#") else bool(PLAIN_MUST_KNOW.match(t))
 # A row's prerequisites (FB-193), at its end after the one thing: `needs: ` and a list, a full stop
 # allowed after it. A need is a notes link, its text the section number alone or with its title
 # (plain-text notes: the number alone).
@@ -271,11 +282,13 @@ def check(lines, ids, plain=False, warnings=None):
             text, needs, ok = split_needs(t.split(" min): ", 1)[1], plain)
             if not ok:
                 bad.append(f"{n}: a needs list is `{NEEDS_FORM[plain]}`, at the row's end")
-            if DEPTH.fullmatch(text):
+            name = m.group(2) if plain else f"#{m.group(2)}"
+            if must_know(t, name):
+                pass  # no Depth line, so no label (S33)
+            elif DEPTH.fullmatch(text):
                 labelled += 1
             else:
                 unlabelled.append(n)
-            name = m.group(2) if plain else f"#{m.group(2)}"
             if name in own["seen"]:
                 bad.append(f"{n}: {name} again (line {own['seen'][name][0]}): read each section once"
                            + (" in the short plan" if section == "short" else ""))
@@ -432,7 +445,7 @@ def map_item(t, where, labels, problems):
         return None
     text, needs, _ = split_needs(m.group(3))
     d = DEPTH.fullmatch(text)
-    if not labels:
+    if not labels or m.group(2).endswith("-must-know"):  # a Must-know list's row has no label
         label, thing = None, text
     elif d:
         label, thing = d.group(1), d.group(2)
@@ -457,7 +470,8 @@ def map_block(lines, problems):
     following = dict(lines)
     every = [t for _, t in (parts["short"] or (0, [], 0))[1]] + [t for _, _, rows, _ in parts["tiers"] for _, t in rows]
     # Written before S33: no row has a label, and the map shows none (check() warned).
-    labels = any(DEPTH.fullmatch(split_needs(m.group(3))[0]) for m in map(CRAM_ROW.match, every) if m)
+    labels = any(DEPTH.fullmatch(split_needs(m.group(3))[0]) for m in map(CRAM_ROW.match, every)
+                 if m and not m.group(2).endswith("-must-know"))
 
     def group(head, line, rows):
         if "TODO-VERIFY" in head:

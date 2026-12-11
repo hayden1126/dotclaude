@@ -10,7 +10,8 @@ tier at all, an intro whose total or tier count isn't the tiers', and a bad link
 notes link in angle brackets, with a title in single quotes or parentheses, split across lines,
 as a raw <a> or a bare URL is refused by its own name. With --plain (plain-text notes), rows name
 their section as text and the same checks hold, no link allowed. An order with no depth label on
-any row (written before S33) passes with one WARN; one labelled row makes every row need one.
+any row (written before S33) passes with one WARN; one labelled row makes every row need one but
+a Must-know list's (id ending -must-know), which has no Depth line, and the map shows it unlabelled.
 A row's needs (K52) pass when an earlier row reads each one, in its tier or an earlier one, or the
 Read already line lists it, and fail naming the line, the need and the fix when only a later row
 reads it, no row does, or it is the row itself; a need whose id the notes page lacks fails like any
@@ -106,7 +107,7 @@ class Cram(unittest.TestCase):
                  "{{MUST-KNOW ID}}": ["sec-1-must-know"], "{{SHORT MINUTES}}": ["15", "15"],
                  "{{MINUTES}}": ["10", "5", "30", "10", "20", "15", "15"],
                  "{{N.K}}": ["2.2", "1.3", "2.1", "2.2", "2.1", "1.2"], "{{TOTAL}}": ["45"], "{{TIERS}}": ["2"],
-                 "{{DEPTH LABEL}}": ["Use", "Know cold", "Know cold", "Use", "Recognize"], read_slot: ["nothing"]}
+                 "{{DEPTH LABEL}}": ["Use", "Know cold", "Use", "Recognize"], read_slot: ["nothing"]}
         for slot, values in fills.items():
             for v in values:
                 self.assertIn(slot, text)
@@ -255,6 +256,28 @@ class Cram(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn(message, err)
 
+    def test_a_must_know_row_carries_no_depth_label(self):
+        # A Must-know list has no Depth line (S33), so its row (id ending -must-know) carries no
+        # label while the other rows do; any other row with none still fails, and the map shows the
+        # Must-know row with no label.
+        text = read(FIXTURE)
+        self.assertRegex(text, r"#sec-1-must-know\) \(5 min\): the range sum")
+        rc, out, err = self.run_on(text)
+        self.assertEqual((rc, err), (0, ""))
+        rc, out, err = self.run_plain(self.plain())
+        self.assertEqual((rc, err), (0, ""))
+        self.fails(self.edited(("Know cold: the degrees sum", "the degrees sum")),
+                   "no depth label (Know cold, Use, Recognize or Not on <exam>", "1. [§2.1 Basics]")
+        spec = importlib.util.spec_from_file_location("cram_check", CRAM_CHECK)
+        cram_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cram_check)
+        drawn = []
+        block = cram_check.map_block(list(enumerate(text.splitlines(), 1)), drawn)
+        self.assertEqual(drawn, [])
+        item = next(t for t in block.splitlines() if "#sec-1-must-know" in t)
+        self.assertTrue(item.endswith("§1.3 Must know</a></li>"), item)
+        self.assertIn("§2.1 Basics</a> (Know cold)</li>", block)
+
     def test_a_cram_order_written_before_s33_passes_with_one_warn(self):
         # No row carries a label: the order predates S33 and passes, warning once that 10-polish
         # adds them. One labelled row makes every other row need its label again.
@@ -271,7 +294,7 @@ class Cram(unittest.TestCase):
         self.assertNotEqual(half, unlabelled)
         rc, out, err = self.run_on(half)
         self.assertEqual(rc, 1, out)
-        self.assertEqual(err.count(": no depth label"), 7, err)  # 8 rows, the short plan's 3 among them
+        self.assertEqual(err.count(": no depth label"), 5, err)  # 8 rows, 2 of them Must-know lists
         self.assertNotIn("WARN", err)
         rc, out, err = self.run_plain(re.sub(r"(\(\d+ min\): )(Know cold|Use|Recognize): ", r"\1", self.plain()))
         self.assertEqual(rc, 0, err)
