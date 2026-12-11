@@ -120,8 +120,9 @@ lesson that records it (`references/lessons.md`).
   (`while read`) loses the rest of the list to a `yt-dlp` or `ffmpeg` it runs: give the child
   `< /dev/null` (L72).
 - **W37. Caption languages and pace.** Auto-captions come as `en`, `en-orig` or a regional `en`:
-  ask for `--sub-langs "en,en-orig,en-US,en-GB"`, the four named, not the pattern `en.*`. Caption fetches are rate-limited: pace them, one at a
-  time with a pause, and retry one answered with HTTP 429 after a longer wait (L73).
+  ask for `--sub-langs "en,en-orig,en-US,en-GB"`, the four named, not the pattern `en.*`. Caption
+  fetches are rate-limited: pace them, one at a time with a pause, and retry one answered with
+  HTTP 429 after a longer wait (L73).
 - **W38. Formats.** `yt-dlp` warns when no JavaScript runtime is installed, and some formats it
   offers are AV1, which a local `ffmpeg` may not decode: request H.264 (`-S vcodec:h264`) (L74).
 - **W39. Storyboard frames, byte-exact.** Parse storyboard frames exactly: a parser that drops a
