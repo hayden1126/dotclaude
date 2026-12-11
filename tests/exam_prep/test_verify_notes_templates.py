@@ -20,8 +20,8 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 TEMPLATES = os.path.join(REPO, "skills", "exam-prep", "templates")
 FIXTURE = os.path.join(HERE, "fixtures", "verify-notes")
 FILLED = ("FILLED = {}", 'FILLED = {"value-codes": "notes/01-counting.md"}')
-NOOP_COMPARE = ("def compare(notes, out_text, filled):\n",
-                "def compare(notes, out_text, filled):\n    return []\n")
+NOOP_COMPARE = ("def compare(notes, out_text, filled, checked=None):\n",
+                "def compare(notes, out_text, filled, checked=None):\n    return []\n")
 NOOP_SPLICE = ("def splice(text, line, start, end, new):\n",
                "def splice(text, line, start, end, new):\n    return text\n")
 NOOP_PAIR = ("def compare_pair(md, html, name):\n",
@@ -119,6 +119,30 @@ class CompareNotes(Hub):
         r = self.compare()
         self.assertEqual(r.returncode, 1)
         self.assertIn("the notes omit S, A, B, G, which the checker prints", r.stdout)
+
+    def test_an_id_only_section_is_reviewer_checked_not_compared(self):
+        # A writer-built example (a proof, a sketch) has nothing for examples.py to compute: its
+        # section holds only its id line, so its values are the reviewer's, not the comparison's.
+        self.edit("notes/01-counting.md", "## 1.2 Three counting rules",
+                  "> **Worked example 1.2: Why pairing works** {#ex-1-why}\n"
+                  "> Pair 1 with 7 and 2 with 6: each pair sums to 8, and 3 pairs leave 4.\n\n"
+                  "## 1.2 Three counting rules")
+        self.edit("_build/verify/examples.out.md", "## value-codes",
+                  "## ex-1-why: Why pairing works\n\n## value-codes")
+        r = self.compare()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines(), [
+            "notes/01-counting.md:29 §1.1 ex-1-why: REVIEWER-CHECKED: its examples.out.md section "
+            "holds only its id line, so nothing is compared",
+            "NOTES MATCH: 3 worked examples (1 reviewer-checked), 1 values"])
+        r = self.compare("--self-test")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # A section with any body line is still compared.
+        self.edit("_build/verify/examples.out.md", "## ex-1-why: Why pairing works\n",
+                  "## ex-1-why: Why pairing works\n\n3 pairs of 8, then 4: 28\n")
+        r = self.compare()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ex-1-why: the notes print", r.stdout)
 
     def test_values_todo_and_coverage(self):
         self.install("compare-notes.py", "compare_notes.py")
