@@ -20,8 +20,11 @@ fails when its minutes aren't its rows' sum or are over 75, it has no rows, it c
 tier, it appears twice, a row is out of its own numbering or repeats a section in it, or a row's need
 is read only by the tiers (and a tier row's only by the short plan). An order with the old Out of
 time line and no short plan passes with one WARN naming 10-polish, the line still linking a
-Must-know list; one with both fails, and one with neither. A missing file, or one that isn't UTF-8,
-is bad usage."""
+Must-know list; one with both fails, and one with neither. A `**Then timed practice:**` line
+passes as the mock line does, and the map leaves both out. The map's own renderer (K02) runs here:
+*italics* and [bracketed] text pass, and Markdown the map can't render, a link with no #id, a
+MathJax macro that makes HTML, a TODO-VERIFY or a Skip line that runs on fail, naming the line (not
+with plain-text notes, which have no map). A missing file, or one that isn't UTF-8, is bad usage."""
 import contextlib
 import importlib.util
 import io
@@ -390,6 +393,30 @@ class Cram(unittest.TestCase):
         lines[a], lines[a + 1] = "1." + lines[a + 1][2:], "2." + lines[a][2:]
         self.fails("\n".join(lines) + "\n", "needs §2.1 (#sec-2-basics), which no earlier row reads", "1. [§2.2 Walks]")
 
+    # ---- what the map renders (K02) ----
+
+    def test_italics_and_bracketed_text_pass(self):
+        text = self.edited(("which rule fits which count.", "which *rule* fits which count [D1 p.6]."))
+        rc, out, err = self.run_on(text)
+        self.assertEqual((rc, err), (0, ""))
+
+    def test_markdown_the_map_cant_render_is_refused_here(self):
+        # The build's own renderer runs here, so step 7.1 refuses what the build would.
+        row = "[§1.2 Rules]"
+        for thing, message in (("a <b>raw</b> tag", "`<b` in"), ("a _stressed_ word", "`_` in"),
+                               ("two * three", "`*` in"), ("see [it](https://e.example.com/a)",
+                                                         "a link with no #id (https://e.example.com/a)"),
+                               ("see [it](a b)", "`](` in"), ("\\(\\href{x}{y}\\)", "MathJax macros that make HTML"),
+                               ("TODO-VERIFY the rule", "a TODO-VERIFY is left")):
+            with self.subTest(thing=thing):
+                self.fails(self.edited(("which rule fits which count", thing)), message, row)
+        self.fails(self.edited(("**Skip:** nothing; both sections are on the exam.",
+                                "**Skip:** nothing;\nboth sections are on the exam.")),
+                   "the Skip line runs on: keep it to one line", "both sections are on")
+        # Plain-text notes have no map: the rule is the map's.
+        rc, out, err = self.run_plain(self.plain().replace("which rule fits", "which <b>rule</b> fits", 1))
+        self.assertEqual((rc, err), (0, ""))
+
     # ---- the timed practice line ----
 
     TIMED = ("**Then timed practice:** Practice exam 2, [practice/pe2.pdf](https://course.example.com/pe2.pdf) "
@@ -417,7 +444,7 @@ class Cram(unittest.TestCase):
         cram_check = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cram_check)
         parts = cram_check.blocks(list(enumerate(text.replace(mock, self.TIMED, 1).splitlines(), 1)))
-        shown = [t for _, t in parts["short"][1]] + [t for _, _, rows in parts["tiers"] for _, t in rows]
+        shown = [t for _, t in parts["short"][1]] + [t for _, _, rows, _ in parts["tiers"] for _, t in rows]
         self.assertFalse([t for t in shown if "timed practice" in t or "Then the mock" in t])
         self.assertTrue(cram_check.PRACTICE_LINE.match(self.TIMED))
         self.assertTrue(cram_check.PRACTICE_LINE.match(mock))

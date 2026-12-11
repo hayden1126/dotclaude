@@ -82,8 +82,12 @@ The cram block (K02): when practice/cram-order.md exists, it must pass cram_chec
 assembled page's ids, and its short plan (first, its own .eq headed `Short plan (M min)`),
 tiers, rows and Skip line are rendered into a div.ecram at the start of the map's .ebody on every
 build, the map opened (`open`); its links become `#id`. An order written before the short plan
-shows its Out of time line after the Skip line, and cram_check.py's OLD_OUT_OF_TIME warns once. Inline Markdown in those lines is escaped, with **bold**, `code`, \\( math \\) and
-[text](URL#id) rendered; anything else is refused. A cram order written before S33, no row with a
+shows its Out of time line after the Skip line, and cram_check.py's OLD_OUT_OF_TIME warns once.
+cram_check.py renders the block (map_block, inline) and its check() runs that same renderer, so
+the build refuses nothing cram_check.py passed: Markdown in those lines is escaped, with **bold**,
+*italics*, `code`, \\( math \\) and [text](URL#id) rendered and a bracket that opens no link kept
+as text; anything else, a MathJax macro that makes HTML in the math, a TODO-VERIFY and a Skip or
+Out of time line running on past one line are refused. A cram order written before S33, no row with a
 depth label, renders its rows without one and prints one WARN line naming 10-polish (cram_check.py's
 PRE_S33, FB-015); one with some rows labelled needs them all. A row's needs list (FB-193), split off by
 cram_check.py's own parser, shows after the row as `· needs §x.y` links; the Read already line stays
@@ -156,7 +160,7 @@ BOX_LABELS = ("Rule", "Why", "Steps", "Example", "Trap", "Answer form")
 FIG_COMMENT = re.compile(r"\s*FIG\s+fig-[\w-]+\b[^<>]*")
 # MathJax's html extension, autoloaded, turns these into links, styles, classes and ids that the
 # tag walk never sees; MathJax leaves code and pre alone.
-TEX_HTML = re.compile(r"\\(?:href|style|class|cssId|data|mmlToken|require|bbox)(?![A-Za-z])")
+TEX_HTML = cram_check.TEX_HTML
 KEY_TITLE = "Source key"
 # Words a minute for the Review view's budget: an unmeasured estimate for dense study notes
 # (CHASSIS.md says how math and code count).
@@ -166,11 +170,6 @@ REVIEW_LINE = re.compile(r"^- Review view:(.*)$")
 OUT_LABEL = re.compile(r"Not on \S.*|Unverified")
 TOGGLE = re.compile(r"<!-- REVIEW TOGGLE -->(.*?)<!-- /REVIEW TOGGLE -->", re.S)
 CRAM = os.path.join("practice", "cram-order.md")
-DEPTH = cram_check.DEPTH  # one pattern, so cram_check.py at step 7.1 refuses what this refuses
-CRAM_ROW = re.compile(r"^\d+\. \[(§[\d.]+ [^\]]+)\]\([^)\s#]*#([^)\s]+)\) \(\d+ min\): (.*)$")
-# What one cram-order line may hold besides text: math, code, bold and notes links.
-INLINE = re.compile(r"\\\((.*?)\\\)|`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\(([^)\s]*)\)")
-UNRENDERED = re.compile(r"[*`\[\]\\]|(?<!\w)_|_(?!\w)|<[A-Za-z/!?]")
 # What a writer agent leaves behind in a fragment, by line: its tool-call markup, as a tag or as
 # text, and a skill rule id in parentheses (STYLE's S, the feedback log's FB, the lessons' L, the
 # backlog's K, CHASSIS's C). Markup, FB and a C id right after CHASSIS are refused. A bare S, L,
@@ -856,97 +855,6 @@ def review_budget(root, problems):
     return None
 
 
-def inline(text, where, problems):
-    """One cram-order line's Markdown as HTML: text escaped, **bold**, `code`, \\( math \\) and
-    [text](URL#id) (as <a class="xref" href="#id">) rendered; anything else refused."""
-    out, last = [], 0
-
-    def plain(s):
-        bad = UNRENDERED.search(s)
-        if bad:
-            problems.append(f"{where}: `{bad.group(0)}` in {s.strip()[:40]!r}: the map renders only "
-                            "text, **bold**, `code`, \\( math \\) and [text](URL#id) links")
-        return html.escape(s, quote=False)
-    for m in INLINE.finditer(text):
-        out.append(plain(text[last:m.start()]))
-        math, code, bold, label, target = m.groups()
-        if math is not None:
-            out.append("\\(" + html.escape(math, quote=False) + "\\)")
-        elif code is not None:
-            out.append("<code>" + html.escape(code, quote=False) + "</code>")
-        elif bold is not None:
-            out.append("<strong>" + inline(bold, where, problems) + "</strong>")
-        elif "#" in target:
-            ref = target.split("#", 1)[1]
-            out.append(f'<a class="xref" href="#{html.escape(ref, quote=True)}">'
-                       + inline(label, where, problems) + "</a>")
-        else:
-            problems.append(f"{where}: a link with no #id ({target}): the map links only into the notes")
-        last = m.end()
-    out.append(plain(text[last:]))
-    return "".join(out)
-
-
-def cram_block(lines, problems):
-    """The map's cram block from a checked cram order: a div.ecram holding the short plan's .eq,
-    then one .eq per tier, and an .edrill with the Skip line (and the Out of time line of
-    an order written before the short plan)."""
-    parts = cram_check.blocks(lines)
-    following = dict(lines)
-    every = [t for _, t in (parts["short"] or (0, []))[1]] + [t for _, _, rows in parts["tiers"] for _, t in rows]
-    # Written before S33: no row has a label, and the map shows none (cram_check.check warned).
-    labels = any(DEPTH.fullmatch(cram_check.split_needs(m.group(3))[0]) for m in map(CRAM_ROW.match, every) if m)
-
-    def group(head, where, rows):
-        items = []
-        for n, t in rows:
-            item = cram_item(t, f"{CRAM}:{n}", labels, problems)
-            if item:
-                items.append(item)
-        return (f'      <div class="eq"><div class="eqh">{inline(head, where, problems)}</div><ul>\n'
-                + "\n".join(items) + "</ul></div>")
-    groups = []
-    if parts["short"]:
-        minutes, rows = parts["short"]
-        groups.append(group(f"Short plan ({minutes} min)", f"{CRAM} short plan", rows))
-    for k, (name, minutes, rows) in enumerate(parts["tiers"], 1):
-        groups.append(group(f"Tier {k}: {name} ({minutes} min)", f"{CRAM} tier {k}", rows))
-    drill = []
-    for key in ("skip", "out_of_time"):
-        if parts[key]:
-            n, t = parts[key]
-            if following.get(n + 1, "").strip():
-                problems.append(f"{CRAM}:{n + 1}: the {'Skip' if key == 'skip' else 'Out of time'} line "
-                                "runs on: keep it to one line, so the map shows all of it")
-            drill.append(inline(t, f"{CRAM}:{n}", problems))
-    return ('<div class="ecram">\n    <div class="egrid">\n' + "\n".join(groups) + "\n    </div>\n"
-            f'    <p class="edrill">{" ".join(drill)}</p>\n  </div>\n  ')
-
-
-def cram_item(t, where, labels, problems):
-    """One reading row's <li> in the map: the one thing in <b>, the section as an a.xref, the depth
-    label in parentheses, its needs (FB-193) after it; None when the row has no label and others do."""
-    m = CRAM_ROW.match(t)
-    # The row's needs list (FB-193), split off by cram_check's own parser, which has passed it.
-    text, needs, _ = cram_check.split_needs(m.group(3)) if m else (None, None, True)
-    d = DEPTH.fullmatch(text) if m else None
-    if m and not labels:
-        label, thing = None, text
-    elif d:
-        label, thing = d.group(1), d.group(2)
-    else:
-        problems.append(f"{where}: no depth label (Know cold, Use, Recognize or Not on <exam>, "
-                        "then a colon) before the one thing (S33)")
-        return None
-    thing = thing[:-1] if thing.endswith(".") else thing
-    return (f'        <li><b>{inline(thing, where, problems)}</b> → <a class="xref" '
-            f'href="#{html.escape(m.group(2), quote=True)}">{inline(m.group(1), where, problems)}'
-            "</a>" + (f" ({html.escape(label, quote=False)})" if label else "")
-            + (" · needs " + ", ".join(f'<a class="xref" href="#{html.escape(k[1:], quote=True)}">'
-                                       f"{html.escape(num, quote=False)}</a>" for num, k in needs)
-               if needs else "") + "</li>")
-
-
 def hand_cram(nav_tree):
     """What in the hand-written map is a cram block or an open attribute (assemble.py's own)."""
     out = []
@@ -1122,7 +1030,10 @@ def build(root, warnings=None, info=None):
                 warnings += [f"{CRAM}: {w}" for w in warned]
             problems += [f"{CRAM}:{b}" if b[0].isdigit() else f"{CRAM}: {b}" for b in bad]
             if not bad:
-                block = cram_block(lines, problems)
+                # cram_check.check has run this same renderer over the order and passed it (K02).
+                drawn = []
+                block = cram_check.map_block(lines, drawn)
+                problems += [f"{CRAM}:{b}" if b[0].isdigit() else f"{CRAM}: {b}" for b in drawn]
                 check_fragment(f"the map's cram block (from {CRAM})", block, classes, problems, markers=False)
                 ebody = re.findall(r"""<div\s+class=["']ebody["']\s*>""", nav)
                 details = re.findall(r"""<details\s+class=["']examnav["']""", nav)

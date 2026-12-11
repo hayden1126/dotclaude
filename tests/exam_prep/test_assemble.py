@@ -17,7 +17,9 @@ cites, is refused. With a practice/cram-order.md, the map gets its cram block (a
 short plan first, then the tiers, rows with #id links and depth labels, the Skip line; no mock
 line, no Tonight) and opens; an order with the old Out of time line instead of a short plan builds,
 the line in the map, with one WARN, and one with both is refused; with none, the map stays closed; a cram order failing cram_check (an unknown id among
-them), a row with no depth label while others have one or Markdown the map can't render, a
+them), a row with no depth label while others have one or Markdown the map can't render (by
+cram_check.py's own renderer, which passes *italics* and [bracketed] text, so cram_check refuses
+exactly what the build does), a
 hand-written cram block or an open attribute in examnav.html is refused; a cram order with no label
 on any row (written before S33) builds bare, with one WARN naming 10-polish. A citation finds its
 row in any case (`Ed` the row ED) and links with the row's spelling. A writer's leftovers in a
@@ -909,9 +911,35 @@ class AssembleTest(unittest.TestCase):
         self.assertRefused(self.cram_hub(CRAM.replace("(10 min)", "(12 min)", 1)),
                            "the tier says 12 min, its rows sum to 10")
 
+    def test_cram_italics_and_bracketed_text_render(self):
+        h = self.cram_hub(CRAM.replace("Know cold: Widgets nest", "Know cold: Widgets *nest* [D1 p.2]"))
+        rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+        self.assertIn('<li><b>Widgets <em>nest</em> [D1 p.2]</b> → <a class="xref" href="#sec-1-basics">', h.page())
+
+    def test_cram_check_refuses_exactly_what_the_build_refuses(self):
+        # K02: one renderer, cram_check's, so step 7.1 never passes an order the build refuses.
+        spec = importlib.util.spec_from_file_location("cram_check", os.path.join(SKILL, "scripts", "cram_check.py"))
+        cram_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cram_check)
+        h = self.cram_hub()
+        self.assertEqual(h.run()[0], 0)
+        ids = cram_check.Ids()
+        ids.feed(h.page())
+        for thing in ("an *italic* word", "a [D1 p.2] cite", "a **bold** `x<y` \\(a < b\\)", "a <b>raw</b> tag",
+                      "a _stressed_ word", "two * three", "see [it](https://e.example.com/a)", "see [it](a b)",
+                      "\\(\\href{x}{y}\\)", "TODO-VERIFY it", "a [see [§2.1](https://notes.example.com/w#sec-2-more)] note"):
+            with self.subTest(thing=thing):
+                cram = CRAM.replace("Know cold: Widgets nest", f"Know cold: {thing}")
+                rc, out = self.cram_hub(cram).run()
+                bad, _ = cram_check.check(list(enumerate(cram.splitlines(), 1)), ids.ids)
+                self.assertEqual(rc != 0, bool(bad), out + "\n".join(bad))
+                for b in bad:
+                    self.assertIn(f"practice/cram-order.md:{b}", out)
+
     def test_cram_markdown_the_map_cant_render_refused(self):
-        for thing, needle in (("an *italic* word", "`*` in"), ("a <b>raw</b> tag", "`<b` in"),
-                              ("a _stressed_ word", "`_` in"), ("a [D1 p.2] cite", "`[` in")):
+        for thing, needle in (("two * three", "`*` in"), ("a <b>raw</b> tag", "`<b` in"),
+                              ("a _stressed_ word", "`_` in"), ("see [it](a b)", "`](` in")):
             with self.subTest(thing=thing):
                 self.assertRefused(self.cram_hub(CRAM.replace("Know cold: Widgets nest", f"Know cold: {thing}")),
                                    needle)

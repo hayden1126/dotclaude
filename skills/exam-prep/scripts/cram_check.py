@@ -39,6 +39,12 @@ one; it is text the map leaves out, and may wrap. A link target holding a `#` in
 any other form (angle brackets, a title in single quotes or parentheses), a link split across
 lines, a raw <a> tag, a bare URL with a `#`, reference-style links and autolinks are refused, and
 so is a reading row written as a bullet or indented.
+The notes page's map renders the short plan, the tiers' names and rows, and the Skip and Out of
+time lines; map_block, here, is the renderer assemble.py places, and check() runs it, so this
+refuses exactly what the build would (K02): only text, **bold**, *italics*, `code`, \\( math \\)
+and [text](URL#id) render, and a bracket that opens no link (`[D1 p.2]`) is text; any other
+Markdown or a raw tag, a link with no `#id`, a MathJax macro that makes HTML (TEX_HTML) in the math,
+a TODO-VERIFY, and a Skip or Out of time line that runs on past one line fail, naming the line.
 
 With --plain, for plain-text notes (04-write step 6: no notes page, cross-references as text),
 a row names its section as text, `K. §x.y Title (m min): the one thing`, an old Out of time line
@@ -60,6 +66,7 @@ if sys.platform == "darwin" and sys.version_info < (3, 12):
     sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
 
 import argparse
+import html
 import html.parser
 import os
 import re
@@ -101,6 +108,19 @@ PRE_S33 = ("no row carries an S33 depth label (Know cold, Use, Recognize or Not 
 OLD_OUT_OF_TIME = ("an **Out of time?** line and no ## Short plan section: a cram order written before "
                    "the short plan, which still builds; a 10-polish pass replaces the line with "
                    "the section")
+
+# The map's cram block, which assemble.py builds with map_block below (K02); check() runs the same
+# renderer, so it refuses exactly what the build would. A row as the map reads it: its section's
+# link text, its id and its text after the minutes.
+CRAM_ROW = re.compile(r"^\d+\. \[(§[\d.]+ [^\]]+)\]\([^)\s#]*#([^)\s]+)\) \(\d+ min\): (.*)$")
+# What one line may hold besides text: math, code, bold, a notes link and italics (bold tried
+# first). A bracket not opening a link, `[D1 p.2]`, is text.
+INLINE = re.compile(r"\\\((.*?)\\\)|`([^`]+)`|\*\*(.+?)\*\*|\[([^\[\]]+)\]\(([^)\s]*)\)"
+                    r"|\*(?![\s*])([^*]*?[^\s*])\*")
+UNRENDERED = re.compile(r"[*`\\]|\]\(|(?<!\w)_|_(?!\w)|<[A-Za-z/!?]")
+# MathJax's html extension, autoloaded, turns these into links, styles, classes and ids that a tag
+# walk never sees (assemble.py refuses them on the whole page; here, in a line's math).
+TEX_HTML = re.compile(r"\\(?:href|style|class|cssId|data|mmlToken|require|bbox)(?![A-Za-z])")
 
 
 def split_needs(text, plain=False):
@@ -323,6 +343,8 @@ def check(lines, ids, plain=False, warnings=None):
     elif bases and not bases[0].startswith("https://"):
         bad.append(f"the notes links' base {bases[0] or '(none)'} isn't the published page's https:// URL")
     bad += [f"{n}: #{i} isn't an id in the notes page" for n, _, i in links if i not in ids]
+    if not plain:
+        map_block(lines, bad)  # what the notes page's map can't render, by the build's own renderer
     tail = "sections named as text" if plain else f"{len(links)} links into the notes"
     head = f"short plan {len(short['rows'])} rows, {short['minutes']} min; " if short else ""
     return bad, f"{head}{len(tiers)} tiers, {lists['tier']['rows']} rows, {total} min; {tail}"
@@ -330,8 +352,9 @@ def check(lines, ids, plain=False, warnings=None):
 
 def blocks(lines):
     """The parts the notes page's exam-day map shows, from a cram order check() passed (assemble.py
-    renders them): {"short": (minutes, [(line, row text)]) or None, "tiers": [(name, minutes,
-    [(line, row text)])], "skip": (line, text) or None, "out_of_time": (line, text) or None}. A
+    renders them): {"short": (minutes, [(line, row text)], heading line) or None, "tiers": [(name,
+    minutes, [(line, row text)], heading line)], "skip": (line, text) or None, "out_of_time": (line,
+    text) or None}. A
     row's text is the whole `K. [...](...) (m min): ...` line; mock and timed-practice lines, the
     intro and ## Tonight are left out."""
     short, tiers, skip, out_of_time, section = None, [], None, None, None
@@ -346,19 +369,122 @@ def blocks(lines):
             continue
         m, s = TIER.match(t), SHORT.match(t)
         if m:
-            tiers.append((m.group(2), int(m.group(3)), []))
+            tiers.append((m.group(2), int(m.group(3)), [], n))
             section = "tier"
             continue
         if s:
-            short = (int(s.group(1)), [])
+            short = (int(s.group(1)), [], n)
             section = "short"
             continue
         if t.strip() == "## Tonight":
             section = "tonight"
             continue
         if section in ("tier", "short") and ROW.match(t):
-            (short if section == "short" else tiers[-1])[-1].append((n, t))
+            (short if section == "short" else tiers[-1])[1 if section == "short" else 2].append((n, t))
     return {"short": short, "tiers": tiers, "skip": skip, "out_of_time": out_of_time}
+
+
+def inline(text, where, problems):
+    """One cram-order line's Markdown as the map's HTML: text escaped, **bold**, *italics*, `code`,
+    \\( math \\) and [text](URL#id) (as <a class="xref" href="#id">) rendered and a bracket not
+    opening a link kept as text; anything else is appended to problems, naming where."""
+    out, last = [], 0
+
+    def plain(s):
+        bad = UNRENDERED.search(s)
+        if bad:
+            problems.append(f"{where}: `{bad.group(0)}` in {s.strip()[:40]!r}: the map renders only "
+                            "text, **bold**, *italics*, `code`, \\( math \\), [text](URL#id) links and "
+                            "[bracketed] text")
+        return html.escape(s, quote=False)
+    for m in INLINE.finditer(text):
+        out.append(plain(text[last:m.start()]))
+        math, code, bold, label, target, italic = m.groups()
+        if math is not None:
+            tex = TEX_HTML.findall(math)
+            if tex:
+                problems.append(f"{where}: MathJax macros that make HTML: {', '.join(sorted(set(tex)))}")
+            out.append("\\(" + html.escape(math, quote=False) + "\\)")
+        elif code is not None:
+            out.append("<code>" + html.escape(code, quote=False) + "</code>")
+        elif bold is not None:
+            out.append("<strong>" + inline(bold, where, problems) + "</strong>")
+        elif italic is not None:
+            out.append("<em>" + inline(italic, where, problems) + "</em>")
+        elif "#" in target:
+            ref = target.split("#", 1)[1]
+            out.append(f'<a class="xref" href="#{html.escape(ref, quote=True)}">'
+                       + inline(label, where, problems) + "</a>")
+        else:
+            problems.append(f"{where}: a link with no #id ({target}): the map links only into the notes")
+        last = m.end()
+    out.append(plain(text[last:]))
+    return "".join(out)
+
+
+def map_item(t, where, labels, problems):
+    """One reading row's <li> in the map: the one thing in <b>, the section as an a.xref, the depth
+    label in parentheses, its needs (FB-193) after it; None for a row check() refuses (no label
+    while others carry one)."""
+    m = CRAM_ROW.match(t)
+    if not m:
+        return None
+    text, needs, _ = split_needs(m.group(3))
+    d = DEPTH.fullmatch(text)
+    if not labels:
+        label, thing = None, text
+    elif d:
+        label, thing = d.group(1), d.group(2)
+    else:
+        return None
+    thing = thing[:-1] if thing.endswith(".") else thing
+    return (f'        <li><b>{inline(thing, where, problems)}</b> → <a class="xref" '
+            f'href="#{html.escape(m.group(2), quote=True)}">{inline(m.group(1), where, problems)}'
+            "</a>" + (f" ({html.escape(label, quote=False)})" if label else "")
+            + (" · needs " + ", ".join(f'<a class="xref" href="#{html.escape(k[1:], quote=True)}">'
+                                       f"{html.escape(num, quote=False)}</a>" for num, k in needs)
+               if needs else "") + "</li>")
+
+
+def map_block(lines, problems):
+    """The map's cram block (assemble.py places it): a div.ecram holding the short plan's .eq, then
+    one .eq per tier, and an .edrill with the Skip line (and the Out of time line of an order
+    written before the short plan). What it can't render goes to problems by line: Markdown beyond
+    inline()'s, a TODO-VERIFY, and a Skip or Out of time line that runs on past one line."""
+    parts = blocks(lines)
+    following = dict(lines)
+    every = [t for _, t in (parts["short"] or (0, [], 0))[1]] + [t for _, _, rows, _ in parts["tiers"] for _, t in rows]
+    # Written before S33: no row has a label, and the map shows none (check() warned).
+    labels = any(DEPTH.fullmatch(split_needs(m.group(3))[0]) for m in map(CRAM_ROW.match, every) if m)
+
+    def group(head, line, rows):
+        items = []
+        for n, t in rows:
+            if "TODO-VERIFY" in t:
+                problems.append(f"{n}: a TODO-VERIFY is left (05-verify isn't done)")
+            item = map_item(t, str(n), labels, problems)
+            if item:
+                items.append(item)
+        return (f'      <div class="eq"><div class="eqh">{inline(head, str(line), problems)}</div><ul>\n'
+                + "\n".join(items) + "</ul></div>")
+    groups = []
+    if parts["short"]:
+        minutes, rows, line = parts["short"]
+        groups.append(group(f"Short plan ({minutes} min)", line, rows))
+    for k, (name, minutes, rows, line) in enumerate(parts["tiers"], 1):
+        groups.append(group(f"Tier {k}: {name} ({minutes} min)", line, rows))
+    drill = []
+    for key in ("skip", "out_of_time"):
+        if parts[key]:
+            n, t = parts[key]
+            if following.get(n + 1, "").strip():
+                problems.append(f"{n + 1}: the {'Skip' if key == 'skip' else 'Out of time'} line runs on: "
+                                "keep it to one line, so the map shows all of it")
+            if "TODO-VERIFY" in t:
+                problems.append(f"{n}: a TODO-VERIFY is left (05-verify isn't done)")
+            drill.append(inline(t, str(n), problems))
+    return ('<div class="ecram">\n    <div class="egrid">\n' + "\n".join(groups) + "\n    </div>\n"
+            f'    <p class="edrill">{" ".join(drill)}</p>\n  </div>\n  ')
 
 
 def main(argv=None):
