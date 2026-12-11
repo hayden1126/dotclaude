@@ -343,7 +343,7 @@ def state_dir() -> str:
 MACHINE_CONFIG = "lanes-machine.toml"  # in the state dir, beside lanes/: no sandbox writes it
 MACHINE_READ = 1 << 16  # bytes of the machine config read
 # A coordination device's name: it names the branch device/<name> in the coordination repo and
-# ends the recorded lead's title key (`<project>/lead@<name>`).
+# ends the recorded lead's title key (`<project>/lead/<name>`).
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 
 

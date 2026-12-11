@@ -68,7 +68,7 @@ class TitleKey(LanesRepo):
         # apart, so the send rule `lane addr lead` gives picks one row.
         self.set_lead("sid-1")
         self.device('device = "pc"\ncoord-repo = "file:///x/coord.git"\n')
-        self.assertEqual(self.title(self.main), "dotclaude/lead@pc · fix it")
+        self.assertEqual(self.title(self.main), "dotclaude/lead/pc · fix it")
         self.assertEqual(self.title(self.lane_path("lane-x")), "dotclaude/lane-x · fix it")
         self.device('coord-repo = "file:///x/coord.git"\n')  # no device: no coordination
         self.assertEqual(self.title(self.main), "dotclaude/lead · fix it")

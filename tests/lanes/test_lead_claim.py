@@ -350,12 +350,12 @@ class RemoteLeads(Remote):
 class AddrRemote(Remote):
     def test_lead_on_another_device_answers_its_key(self):
         self.mac_claims()
-        self.assertRemote(self.addr("lead"), "origin/lead@mac", "claimed 1m ago")
+        self.assertRemote(self.addr("lead"), "origin/lead/mac", "claimed 1m ago")
 
     def test_sandboxed_the_remote_answer_still_comes(self):
         self.mac_claims()
         self.env["_LANE_TEST_SANDBOXED"] = "1"
-        self.assertRemote(self.addr("lead"), "origin/lead@mac")
+        self.assertRemote(self.addr("lead"), "origin/lead/mac")
         self.claim(ago(1))  # this device's claim is newer now: today's sandboxed refusal
         self.assertLocal(self.addr("lead"), "sandboxed")
 
@@ -390,17 +390,17 @@ class AddrRemote(Remote):
         self.mac_claims()
         mod = load_lane_script()
         with mock.patch.dict(os.environ, HOME=self.home):
-            self.assertEqual(mod.remote_addr(self.repo(), "lead")[0], "origin/lead@mac")
+            self.assertEqual(mod.remote_addr(self.repo(), "lead")[0], "origin/lead/mac")
             with mock.patch.object(lanelib, "project_name", lambda repo: None):
                 self.assertIsNone(mod.remote_addr(self.repo(), "lead"))
-        self.assertRemote(self.addr("lead"), "origin/lead@mac")
+        self.assertRemote(self.addr("lead"), "origin/lead/mac")
         self.lane("init", "--device", "", "--coord-repo", "")
         self.assertLocal(self.addr("lead"), "no live session in the main checkout")
 
     def test_repo_flag_answers_for_that_repo(self):
         self.mac_claims()
         p = self.run_lane("addr", "--repo", self.main, "lead", cwd=self.tmp)
-        self.assertRemote(p, "origin/lead@mac")
+        self.assertRemote(p, "origin/lead/mac")
 
     def test_repo_flag_runs_git_in_the_handed_repo_without_global_config(self):
         # A repo `addr --repo` is only handed runs git under lanelib.HANDED_ENV: no global or
@@ -410,7 +410,7 @@ class AddrRemote(Remote):
         self.write(bad, "[unclosed\n")
         self.env["GIT_CONFIG_GLOBAL"] = bad
         p = self.run_lane("addr", "--repo", self.main, "lead", cwd=self.tmp)
-        self.assertRemote(p, "origin/lead@mac")
+        self.assertRemote(p, "origin/lead/mac")
 
 
 class TwoClones(test_coord.CoordBase):
@@ -484,7 +484,7 @@ class Skew(ClaimBase):
         self.assertGreater(lanelib.parse_iso(mine), lanelib.parse_iso(self.ahead))
         self.assertEqual(self.ledger()["lead"], mine)
         p = self.run_lane("addr", "lead")
-        self.assertNotIn("lead@mac", p.stdout + p.stderr)
+        self.assertNotIn("lead/mac", p.stdout + p.stderr)
         self.assertNotIn("lead claimed on mac", self.lane("ls"))
         return res
 
@@ -521,7 +521,7 @@ class Tie(Remote):
     def test_claim_after_stamps_past_this_clones_old_name(self):
         # A rename leaves device/old with this clone's own claim: remote_leads drops it from the
         # lead pick, but a new `lane lead` must still stamp past it, or a clock stepped back
-        # would leave other devices naming lead@old.
+        # would leave other devices naming lead/old.
         mod = load_lane_script()
         salt = "cd" * 16
         self.write(os.path.join(os.path.dirname(self.store()), "coord.salt"), salt + "\n")

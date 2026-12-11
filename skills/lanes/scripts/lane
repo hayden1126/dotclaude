@@ -8426,7 +8426,7 @@ def remote_addr(repo: Repo, lane_id: str) -> tuple[str, str] | None:
             if not top or top["own"]:
                 return None
             where = f"on {top['device']}, claimed {stamp_age(top['at'])} ago"
-            key = f"{name}/lead@{top['device']}"  # hooks/session-title.sh's lead key there
+            key = f"{name}/lead/{top['device']}"  # hooks/session-title.sh's lead key there
         else:
             listed = [x for x in remote_lanes(repo, coord, snap) if x["id"] == lane_id]
             if not listed:

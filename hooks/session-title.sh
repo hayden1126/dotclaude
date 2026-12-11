@@ -35,7 +35,7 @@
 # In a lanes repo (skills/lanes) the <repo> part becomes the session's cross-device
 # key, the one `lane addr` hands out for a session on another device, whose Remote
 # Control name is this title: "<project>/<lane id>" in a lane's worktree, and
-# "<project>/lead@<device>" in the main checkout for the session the lead record names,
+# "<project>/lead/<device>" in the main checkout for the session the lead record names,
 # device being this machine's coordination name (lanelib.coord_device; "<project>/lead"
 # with none). Each device records its own lead, so the device keeps two devices' leads
 # apart in ListAgents. Every other session keeps the dir name. lanelib is imported from beside this script's
@@ -156,7 +156,7 @@ def common_dir(lanelib, root):
     return os.path.join(gd, cd) if cd else None
 
 def lane_key(root, session_id):
-    """"<project>/<lane id>" in a lane's worktree, "<project>/lead@<device>" in the main
+    """"<project>/<lane id>" in a lane's worktree, "<project>/lead/<device>" in the main
     checkout for the session the lead record names ("<project>/lead" with no coordination
     device); None otherwise and on any error (fail open)."""
     try:
@@ -177,7 +177,7 @@ def lane_key(root, session_id):
             if not (session_id and lead and lead["sessionId"] == session_id):
                 return None
             device = lanelib.coord_device()   # raises on a broken machine config: today's title
-            suffix = "lead@" + device if device else "lead"
+            suffix = "lead/" + device if device else "lead"
         else:
             return None
         name = lanelib.project_name(repo)   # the one git call, only past the checks above
@@ -275,7 +275,7 @@ if INCLUDE_BRANCH and is_git and not key:
     if br:
         repo = "%s (%s)" % (repo, clip(br, 20))
 
-label = repo                                         # "dotclaude", "dotclaude/lead@pc"
+label = repo                                         # "dotclaude", "dotclaude/lead/pc"
 if label_cache:
     summary = label_cache                            # (1) our Haiku short label
 elif prompt:

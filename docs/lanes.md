@@ -1963,10 +1963,11 @@ hooks/session-title.sh sets on each prompt, not the `--name` it launched with. S
 the title starts with a key that names the session on every device:
 
 - `<project>/<lane id> · <summary>` in a lane's worktree.
-- `<project>/lead@<device> · <summary>` in the main checkout, only for the session the lead
+- `<project>/lead/<device> · <summary>` in the main checkout, only for the session the lead
   record names (its session id is the record's `sessionId`). `<device>` is this machine's
   coordination name (the machine config's `device`, read with its `coord-repo`, as `lane` reads
-  them); with no coordination repo the key is `<project>/lead`. Each device records its own lead,
+  them); with no coordination repo the key is `<project>/lead`. The separator is `/`, never `@`:
+  SendMessage reads `name@team` and refuses any address holding `@`. Each device records its own lead,
   so without the device two devices' leads would both title `<project>/lead` and the send rule
   below couldn't pick one row.
 - Every other session keeps `<dir> · <summary>`.
@@ -2019,7 +2020,7 @@ left out there too. The fix is the skewed device's clock.
 
 **`lane addr` for a session on another device.** `lane addr lead`, when the newest claim is
 another device's, and `lane addr <id>`, for a lane no record here holds that another device
-lists, print the key (`<project>/lead@<device>`, the claim's device, or `<project>/<id>`) on stdout instead of a `uds:` address.
+lists, print the key (`<project>/lead/<device>`, the claim's device, or `<project>/<id>`) on stdout instead of a `uds:` address.
 Stderr names the device, the claim's or ledger's age and the send rule: run ListAgents again and
 send to the live Remote Control row whose name starts `"<key> · "`, by its full name and
 `[ref]`; a bare key doesn't reach it. It reads this device's lane records, the repo's config
