@@ -376,6 +376,26 @@ class Fidelity(Hub):
         self.assertIn("sec2.html sec-2-bfs: the notes put .rv in sec-2-bfs, whose Depth line (Not on <exam>) "
                       "takes it out of the Review view", r.stdout)
 
+    def test_a_loose_depth_line_cuts_nothing(self):
+        # The same pattern as assemble.py, the chassis and verify_page.mjs: `^Depth: Not on \S` on
+        # the whitespace-normalised line, so `**Depth:**Not on` (no space) cuts nothing, and a Depth
+        # line inside a `>` callout is no subsection's Depth line.
+        for md, html in (("**Depth:**Not on Exam 1 [D2 p.20].\n\n",
+                          '<p class="connects"><strong>Depth:</strong>Not on Exam 1 <a class="slink">D2 p.20</a>.'
+                          '</p>\n  '),
+                         ("> **Depth:** Not on Exam 1 [D2 p.20].\n\n",
+                          '<div class="callout"><p class="connects"><strong>Depth:</strong> Not on Exam 1 '
+                          '<a class="slink">D2 p.20</a>.</p></div>\n  ')):
+            with self.subTest(md=md):
+                self.setUp()
+                self.edit("notes/02-paths.md", "**How it's tested:**", md + "**How it's tested:**")
+                self.edit("_build/frag/sec2.html", '<p class="connects"><strong>How it', html
+                          + '<p class="connects"><strong>How it')
+                self.edit("notes/02-paths.md", "{#ex-2-bfs}", "{#ex-2-bfs .rv}")
+                self.edit("_build/frag/sec2.html", 'class="callout example wex"', 'class="callout example wex rv"')
+                r = self.fidelity()
+                self.assertNotIn("takes it out of the Review view", r.stdout)
+
     def test_a_noop_rv_plant_trips_the_guard(self):
         self.install("fidelity.py", "fidelity.py",
                      ('        return splice(html, m.start(1), m.end(1), ""), m.group(0)[:40]\n',

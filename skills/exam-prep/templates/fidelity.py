@@ -81,6 +81,10 @@ WEX = re.compile(r"^\s*\*\*Worked example\s+(\d+(?:\.\d+)*)\s*:\s*")
 LABEL = re.compile(r"^\s*\*\*(Pitfall|Not on [^*:]+|Unverified|Background)\s*:\s*\*\*")
 CONNECTS = re.compile(r"^\s*\*\*(How it['’]s tested|Connects to|Depth)\s*:\s*\*\*")
 WARN = ("Pitfall", "Not on", "Unverified")
+# A subsection's Depth line that cuts it, read as text with its whitespace normalised: the same
+# pattern as assemble.py, the chassis and verify_page.mjs, so `**Depth:**Not on` (no space) cuts
+# nothing, and a Depth line inside a `>` callout is no subsection's Depth line.
+NOT_ON_DEPTH = re.compile(r"^Depth: Not on \S")
 
 SYMBOLS = {
     "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "neq": "≠", "ne": "≠", "Rightarrow": "⇒",
@@ -242,7 +246,8 @@ def read_md(md, ids):
         elif CONNECTS.match(body):
             c = CONNECTS.match(body)
             doc.callouts.append((("connects", "", words(c.group(1)), ""), label))
-            if c.group(1) == "Depth" and sub is not None and re.match(r"Not on \S", body[c.end():].strip()):
+            if c.group(1) == "Depth" and sub is not None and not q and NOT_ON_DEPTH.match(
+                    " ".join((c.group(0).replace("*", "") + body[c.end():]).split())):
                 cut.add(sub)
             if rv:
                 doc.misplaced.append(label)
