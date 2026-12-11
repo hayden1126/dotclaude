@@ -69,7 +69,9 @@ keeps the page's Review / Full notes toggle (the chassis's `<!-- REVIEW TOGGLE -
 the build fails when the view's words, read at READING_RATE words a minute, take more than N
 minutes (both numbers printed, and the remedy: untag from the last ranked subsection up, or, with
 no rv tag left, new minutes, asked of the student or set and logged as 07-cheatsheet's Tag the
-review opening says); the map's cram block is left out of that count. `- Review view:
+review opening says); the map's cram block is left out of that count. Every build with the view
+prints one line on stdout, `Review view: about <m> minutes of reading (<words> words at
+READING_RATE a minute), of PLAN.md's <N>`, so a pass reads the minutes without asking (S35). `- Review view:
 none: <why>`, or no such line, strips the toggle and refuses any class rv. Class rv goes only on
 a worked example (details.callout.example.wex) or a Pitfall (div.callout.warn whose label is
 Pitfall), each directly inside its section, and never in a section whose Not on <exam> or
@@ -949,9 +951,9 @@ def hand_cram(nav_tree):
             if "hand-written" in p else f"frag/examnav.html: {p}" for p in dict.fromkeys(out)]
 
 
-def build(root, warnings=None):
+def build(root, warnings=None, info=None):
     """(page, problems); what builds but wants a later pass (a cram order written before S33) is
-    appended to warnings, a list, when one is given."""
+    appended to warnings, a list, when one is given, and the Review view's minutes to info."""
     b = os.path.join(root, "_build")
     frag = os.path.join(b, "frag")
     problems = []
@@ -1136,6 +1138,9 @@ def build(root, warnings=None):
         # minutes must not fail at the first build with a cram order (08 step 7.4).
         words = sum(reading_words(text_of(e)) for e in shown) \
             + reading_words(text_of(Tree(nav).root, skip={"ecram"}))
+        if info is not None:
+            info.append(f"Review view: about {words / READING_RATE:.1f} minutes of reading ({words} words at "
+                        f"{READING_RATE} a minute), of PLAN.md's {budget}")
         if words > budget * READING_RATE:
             tagged = any("rv" in classes_of(e) for s in sections for e in elements(Tree(s).root))
             problems.append(f"the Review view reads in about {words / READING_RATE:.1f} minutes ({words} "
@@ -1162,10 +1167,12 @@ def main(argv=None):
         print("assemble: no _build/chassis.html here (copy the skill's templates/notes-chassis.html)",
               file=sys.stderr)
         return 2
-    warnings = []
-    page, problems = build(args.root, warnings)
+    warnings, info = [], []
+    page, problems = build(args.root, warnings, info)
     for w in warnings:
         print(f"WARN: {w}")
+    for line in info:
+        print(line)
     if problems:
         for m in problems:
             print(f"  {m}")

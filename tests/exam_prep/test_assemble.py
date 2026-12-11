@@ -986,6 +986,23 @@ class AssembleTest(unittest.TestCase):
         rc, out = h.run()
         self.assertEqual(rc, 0, out)
 
+    def test_every_build_with_the_view_prints_its_minutes_once(self):
+        # S35: the main session reads the view's minutes off every build, without asking.
+        long = RV_PITFALL.replace("Overlaps count twice.", "word " * 300)
+        sec1 = SEC1_MK.replace('<div class="callout def">', long + '<div class="callout def">')
+        h = self.cram_hub(plan="- Review view: 4 minutes of reading\n", sec1=sec1)
+        rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+        lines = [line for line in out.splitlines() if line.startswith("Review view:")]
+        self.assertEqual(len(lines), 1, out)
+        self.assertRegex(lines[0], r"^Review view: about \d+\.\d minutes of reading \(\d+ words at "
+                                   rf"{assemble.READING_RATE} a minute\), of PLAN\.md's 4$")
+        for plan in ("- Review view: none: a sheet is allowed\n", None):
+            with self.subTest(plan=plan):
+                rc, out = self.cram_hub(plan=plan).run()
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("Review view:", out)
+
     def test_over_its_minutes_the_remedy_is_untagging_then_new_minutes(self):
         # 07-cheatsheet's "Tag the review": untag while a tag is left; with none, ask for minutes.
         plan = "- Review view: 2 minutes of reading\n"
