@@ -358,6 +358,25 @@ class ExtractCheck(unittest.TestCase):
         self.assertIn("_build/extract/D3.md:3: (illegible at 300 dpi: a weight), counted, not a "
                       "failure", out)
 
+    def test_a_value_inaudible_on_re_transcription_is_counted_and_passes(self):
+        # A lecture recording's doubtful value, still doubtful on the clip's re-transcription, is
+        # marked so (01-ingest) and listed as an illegible one is: counted, never a failure.
+        self.extract("D3.md", FULL["D3.md"] + "The cost is "
+                     "(inaudible on re-transcription: a two-digit number).\n"
+                     "(illegible at 300 dpi: a weight)\n")
+        code, out = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("D3: 3 pages in scope, 3 rendered, 3 with a block, 0 image only, "
+                      "0 UNREADABLE, 1 illegible at 300 dpi, 1 inaudible on re-transcription\n",
+                      out)
+        self.assertIn("_build/extract/D3.md:3: (inaudible on re-transcription: a two-digit "
+                      "number), counted, not a failure", out)
+        # Before a file's first block it is named too.
+        self.extract("D9.md", "# Notes\n(inaudible on re-transcription: a date)\n")
+        code, out = self.run_check()
+        self.assertIn("_build/extract/D9.md:2: (inaudible on re-transcription: a date), counted, "
+                      "not a failure", out)
+
     def test_the_coverage_line_counts_no_flag(self):
         self.extract("D1.md", FULL["D1.md"]
                      + "Coverage: pages 1-7; 7 blocks; 1 (image only: p.1); UNREADABLE: none.\n")
