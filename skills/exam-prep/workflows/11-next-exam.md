@@ -41,7 +41,9 @@ A reopen already under way (step 2, "A resume") goes straight to its log.
   on.
 - Known errors in the finished exam's notes (a list the student brings, a review's open items)
   are fixed first, as a `10-polish` `edit` pass: the new sections would copy them (FB-106). Then
-  come back here.
+  come back here. When a finished exam's mock is still untaken (STATUS records no attempt of it),
+  that pass would run inside the untaken mocks' fence for an exam that is over: it runs instead
+  right after step 5.2, once the archive and the reconcile are done, before step 5.3.
 
 ## Step 2: Tag the hub and open the log
 
@@ -80,7 +82,10 @@ Ask in one round, as `00-intake` step 3 says (at most two question dialogs; a pr
 shown with its quote, date and source; options in the message, hard rule 11), only its per-exam
 questions, each only when the reading left it open:
 
-1. Scope authority, for this exam (`00-intake` question 1).
+1. Scope authority, for this exam (`00-intake` question 1). Before asking which graded work
+   mirrors the exam, list the graded work on disk in the question itself: each homework, quiz,
+   practice exam and past exam MANIFEST.md holds, with its doc id and its Answers cell, so the
+   student picks from what the hub has.
 2. Which files belong to this exam (question 2), the proposed split covering the `reserved` rows
    for this exam, any new files, rows still reserved for a later exam, and every row that is
    `out` or was `in` for the finished exam: on this exam, or not. That answer makes the exam
@@ -278,13 +283,13 @@ check the references by hand and rebuild `notes/combined.md` from the section fi
 |---|---|
 | Before 01 | Rebuild the page as it stands with the reconciled chassis and copies (`06-site` steps 3 and 5): a fragment, a check or a screenshot that fails is fixed at its source, as `06-site` says, and committed. |
 | 01 | Only the rows this exam added or changed: copy, render (a row whose range grew renders its new pages, `render_pdf.sh <file> <doc> <first> <last>`). |
-| 02 | Extract only what has no block yet; `extract_check.py` runs over the whole MANIFEST (its warnings on an `out` row's blocks are expected). |
+| 02 | First, an extract older than `_build/solutions/` (one that still holds a set's solution blocks itself) has those blocks moved into its solutions file, `_build/solutions/<name>.md`, as `02-extract`'s "The solutions file" says, before any agent reads it. Then extract only what has no block yet; `extract_check.py` runs over the whole MANIFEST (its warnings on an `out` row's blocks are expected). |
 | 03 | Extend `_build/backbone.md`. Its title names this exam. The Conventions keep the old lines and add this exam's; the old cut lines go, and each part of the old notes this exam doesn't cover gets a cut line as a topic cut does (`03-backbone` step 1): each subsection whose sources in the coverage matrix all lie outside this exam's scope (an `out` row; pages or slides outside an `in` row's range for this exam, as when a deck is split across exams; or this exam's topic cuts), a whole section as `§N (all)`, each with why (MANIFEST's row or range, or the cut's source). New material goes in new sections after the last (`sec-<N+1>`, `notes/<NN+1>-<slug>.md`); a short addition to an old section is a new subsection placed just before its Must know, whose number moves up by one and whose id stays. Nothing else is renumbered, and no id or file is reused (the cram order, the map and Must-know lines link them). Each old section with no `Diagram-taught` line gets `- Diagram-taught: pre-S11` (`03-backbone` step 5.2, FB-015): `coverage_check.py` warns on it, naming `10-polish`'s figure pass, which sets `yes` or `no`, and fails a section left with no line once any section carries one. New coverage-matrix and How it's tested rows; `coverage_check.py` over everything. |
 | 04 | Writers for the new sections only, each brief carrying the `## Patterns` lines of `_build/logs/tutor.md` (where this student stalled before), labelled in the brief "evidence from one past exam, never an exam-format claim" (hard rule 8, FB-182). The main session writes a new subsection in an old section itself, in the Write brief's Format, adds its Must-know line, and updates any text that names the moved Must know by number. It banners what each cut line names, `> **Not on <exam>:** <why, cited>`, at the top of a whole section or at the subsection, and judges each old `Not on <old exam>` banner: material this exam covers loses it, material still out gets this exam's name, and one inside a section-level banner goes. In a section cut only in part, its Must-know lines follow `10-polish` step 3's rule for a cut: a line that names only cut material goes, one that names cut and kept material is reworded to the kept part (a section cut whole keeps its list, under its banner). `linkcheck.py` over everything. |
 | 05 | The checker grows: this exam's examples added, the self-test extended to its sets' official parts, every old assertion kept. Reviewers read the new sections and subsections and any old text that changed beyond a banner. |
 | 06 | The exam-day map is rewritten from this exam's How it's tested rows (a shape on cut material stays out, as `06-site` step 4 says). The whole page is rebuilt and checked, then republished to the notes URL STATUS holds (`06-site` step 6, its live read first), its version bumped. When that URL can't be updated (STATUS's owner for it isn't this account, or the session has no write access), a new private artifact as `06-site` step 6 says: the hand-off leads with the new link, and the old page is marked stale in STATUS (FB-118). |
 | 07 | This exam's sheets, `cheatsheet/<exam-slug>-mock.html` and on, from the template, never from the archived ones. With no sheet allowed, the Review view when PLAN.md's `Review view:` line gives minutes, tagged afresh as `07-cheatsheet`'s "Tag the review" says (step 5.1 took the finished exam's tags off). When this exam covers an earlier exam's material, `diff` each archive's mock and final sheets (`cheatsheet/<slug>/`, every earlier exam's): the lines a final sheet added are the student's earlier misses, and each in this exam's scope is a candidate at step 2's picking. |
-| 08 | A fresh `_build/mock-plan.md`, `_build/verify/mock_key.py` from the template, mocks under this exam's slug, and a fresh cram order whose skip list names the old material the cut lines name, and whose Out of time line leaves out the sections cut whole. With `_build/<old-slug>-shape.md` (step 4), the plan's minutes per question follow the minutes its shapes took against their points, and the cram order's first tier leads with the topics that lost points for knowledge, each a modelling choice from one exam logged in STATUS (hard rule 8), never a claim about this exam's questions. When this exam covers an earlier exam's material, step 3.4 also compares each clone with every archived mock (`practice/<slug>/mock-<slug>.md`, listed and read by path, never a key), so a new mock doesn't reuse an instance the student has already seen answered. |
+| 08 | A fresh cram order, ranked as `08-practice` step 7 ranks (this exam's staff review material first, FB-196), whose skip list names the old material the cut lines name, and whose short plan leaves out the sections cut whole; with mocks on PLAN.md's `Mocks:` line (FB-198), a fresh `_build/mock-plan.md`, `_build/verify/mock_key.py` from the template and mocks under this exam's slug. With `_build/<old-slug>-shape.md` (step 4), the plan's minutes per question follow the minutes its shapes took against their points, and the cram order's first tier leads with the topics that lost points for knowledge, each a modelling choice from one exam logged in STATUS (hard rule 8), never a claim about this exam's questions. When this exam covers an earlier exam's material, step 3.4 also compares each clone with every archived mock (`practice/<slug>/mock-<slug>.md`, listed and read by path, never a key), so a new mock doesn't reuse an instance the student has already seen answered. |
 | 09, 10 | As written. The tutor log goes on, its old sections kept. |
 
 ## A source added to this exam
@@ -376,13 +381,16 @@ build is this build's end, not a stage's.
    chassis exam line refilled from MANIFEST.md and its `.lede` reworded when it names the scope,
    as `10-polish` step 3 does, step 2's step-throughs, made for a figure 03 shortlisted and rerun
    when 03 or 05 changed the checker, and step 4's exam-day map when 03 added How it's tested rows;
-   the cram order taking the material as a row in its last tier, then the notes page's rebuild,
+   the cram order ranking the material as `08-practice` step 7 ranks its rows; a source that is
+   staff review material (a review session or its notes, a staff topic list, a staff practice
+   exam) ranks before every other evidence there (FB-196), so it re-ranks the whole cram order and
+   retags the Review view from `07-cheatsheet`'s "Tag the review" item 1; then the notes page's rebuild,
    which renders the row into the map and checks its id (`assemble.py`), then the row's audit as
    `08-practice` step 7's item 3 says and step 7's items 1 and 2, rebuilding again when the audit
    changes a row (08's "Changing the notes or a sheet" item 3, whose ids come from the page); a
-   rebuild over the Review view's minutes with no `.rv` tag left, new minutes set and logged as
-   `07-cheatsheet`'s "Tag the review" opening says (this path asks nothing; while a mock is
-   untaken, `held for the look-back`); an
+   rebuild over the Review view's minutes with no `.rv` tag left, new minutes set and reported as
+   `07-cheatsheet`'s "Tag the review" opening says, never asked (FB-022), and named in step 5's
+   report; an
    untaken mock isn't edited (`08-practice` step 8.1's key gate rechecks its keys against this
    source before the next attempt, from step 5's `done` line). The log marks each stage's end once
    its commit is made (`02 done`), each product's (`page done`, `sheets done`, `cram order done`),
@@ -407,8 +415,7 @@ build is this build's end, not a stage's.
    off and commit, and end the reply with one line, `The change is checked: type /clear, then "go on
    with the source added".`, as `08-practice` step 7.5 does; the fresh session finds this step as "A
    stop" says, and any session that starts fresh at this step skips the clear. Then the student
-   looks back; show them each sheet's change (FB-137) and each text logged `changed (how)`, and ask
-   each confirm logged `held for the look-back` (the Review view's minutes). A change
+   looks back; show them each sheet's change (FB-137) and each text logged `changed (how)`. A change
    they reject is reworded by them and made as step 4 makes one, logged `redo <what>`: they look
    away again, and once its compare passes and it is committed, a new `clear asked` round comes
    before they see it; or it is taken out (no new compare, only `10-polish` step 5.4's rebuild and
@@ -416,10 +423,11 @@ build is this build's end, not a stage's.
    republish once, as `08-practice`'s "Changing the notes or a sheet" item 5 says (each changed
    product that is published, its version bumped), and log `republished`. Then the report to the
    student: what was added where (a placement that differs from step 2's report), each text
-   reworded, the version, and what they must redo, as that item 5 lists it (a changed sheet printed
-   again, the cram order's next mock line). After `Stage 08 built`, a `Figure shortlist:` line
-   this path's `03-backbone` step 5.4 wrote is offered in the same report, as `08-practice` step
-   8's opening offers one (a no logged and the line taken out). Last, log `step 5 done`, hand off and commit;
+   reworded, a re-ranked cram order and the source that ranked it, new Review view minutes step 4
+   set (with "say so to change it"), the version, and what they must redo, as that item 5 lists it
+   (a changed sheet printed again, the cram order's next mock line). After `Stage 08 built`, a
+   `Figure shortlist:` line this path's `03-backbone` step 5.4 wrote is named in the same report
+   with "say so to change it", never asked, as `08-practice` step 8's opening names one (FB-022). Last, log `step 5 done`, hand off and commit;
    the closing commit takes out the `Build running` line and any `Skip asked:` line for it, and
    rewrites the source's line as `Source added: <doc> <date>: done (<the log>)`. This path
    spawns no key recheck: while a mock is untaken, that line is what `08-practice` step 8.1's key
@@ -594,9 +602,8 @@ type /clear, then "why did the addition stop?"`, since the student, looking away
 6. **Report.** While a mock was untaken, the look-back first: the screen holds edits the compare
    caught, so hand off and commit, and end the reply with one line, `The change is checked: type
    /clear, then "what was added?"`, as `08-practice` step 7.5 does; the fresh session answers from
-   STATUS, asks each confirm logged `held for the look-back` (the Review view's minutes, set as
-   `07-cheatsheet`'s "Tag the review" opening says), then runs `10-polish` step 7.5. The report: what went in and where, any rewording, the
-   version, and that the material stays bannered, off every sheet, out of the mocks and the cram
+   STATUS, then runs `10-polish` step 7.5. The report: what went in and where, any rewording, new
+   Review view minutes item 4 set (with "say so to change it", FB-022), the version, and that the material stays bannered, off every sheet, out of the mocks and the cram
    order's reading rows, and out of `09` until verified.
 
 **A stop.** A session that finds `Build running` beside an `Unverified add: <doc>, started` line
