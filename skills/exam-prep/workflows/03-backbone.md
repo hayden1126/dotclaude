@@ -49,7 +49,10 @@ its table, `- Words: <W>`, W the smaller of:
 
 Round W down to a whole word. `notes_size.py` (`04-write` step 4) reads the first `Words:` in the
 section's block, from its `## §N` heading to the next `## ` (`Words: 2,400` reads too), and counts
-each subsection from its `##` heading to the next heading of that level or higher.
+each subsection from its `##` heading to the next heading of that level or higher. It sets W
+against the section's capped subsections' words summed, every `##` subsection but the
+`-must-know` one, never the whole file: the Must-know list, which has no cap, counts toward no
+ceiling.
 
 ## Step 3: Fix the ids
 
@@ -165,8 +168,10 @@ but isn't one.
 ## Done when
 
 `coverage_check.py` exits 0 (every block mapped, every diagram-taught section with its figure);
-every id is in the registry; every subsection has its Depth cell and every section its `Words:`
-line (step 2); every section this run writes has its Diagram-taught line, and every
+every id is in the registry; every subsection of a section this run writes has its Depth cell,
+and every such section its `Words:` line (step 2); an older section on a reopened hub without
+them is reported, never sent back, until a `10-polish` pass rewrites it; every section this run
+writes has its Diagram-taught line, and every
 older section without one is marked `pre-S11` (step 5.2, FB-015); the backbone holds the figure
 shortlist (logged in STATUS as one `Figure shortlist:` line while the build's or the source
 path's `Build running` line stands, named in the report with "say so to change it" when run

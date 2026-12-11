@@ -9,8 +9,11 @@ link id (FB-054); a wiring pass then joins the files single-threaded (FB-091).
 
 ## Step 1: Check the inputs
 
-- `_build/backbone.md` is committed, gives every subsection its Depth cell and every section its
-  `Words:` ceiling (`03-backbone` step 2), and `coverage_check.py` reports 0 unmapped.
+- `_build/backbone.md` is committed, gives every subsection of a section this run writes its
+  Depth cell and every such section its `Words:` ceiling (`03-backbone` step 2), and
+  `coverage_check.py` reports 0 unmapped. An older section on a reopened hub, written before
+  depth labels, has neither: it is measured and reported (step 4.7), never sent back, until a
+  `10-polish` pass rewrites it.
 - `_build/verify/examples.out.md` holds the data and traces of every worked example the backbone
   lists (`03-backbone`, step 7). When PLAN.md's Checker line says nothing in the course is
   computable there is no such file: writers build the examples from their cited sources, and
@@ -75,7 +78,8 @@ lines). What every writer is held to, beyond STYLE:
   with a `> **In short:**` box of labelled bullets (Rule, Why, Steps, Example, Trap, Answer form:
   only those that apply, in that order). Concise cuts words, never a step, a condition or the tiny
   example (S18); every symbol in the box is defined there; the full explanation follows and says
-  everything the box does.
+  everything the box does, but a Recognize subsection is its box alone, plus its figure when the
+  section is `Diagram-taught: yes` (S35).
 - **Length follows depth** (S35). Each subsection stays within its depth's word cap (Know cold
   900, Use 600, Recognize 150, Not on <exam> 150; the Must-know list has none), and the section
   within its backbone `Words:` ceiling; the brief carries both. A cap is met by cutting repeats,
@@ -122,11 +126,17 @@ The main session runs these, since delegated agents can't run scripts (L07):
    prints each section's words and minutes against its ceiling, each subsection over its cap
    (`over its cap: <id>, <label>, <words> words, cap <cap> (N% over)`), each subsection with no
    Depth line (`cap unknown`), each section over its ceiling (`over its ceiling: <words> words,
-   ceiling <W> (N% over)`), and the total against PLAN.md's `Notes:` minutes. It warns and never
-   blocks (FB-015): it exits 0 whatever it finds. A section more than 15% over its ceiling, or a
-   subsection more than 15% over its cap, goes back to its writer (SendMessage to its id) with
-   those numbers and S35's cuts; one at 15% or less stays. A `cap unknown` subsection gets its
-   Depth line (S33). Save the output to `_build/logs/notes_size.txt`.
+   ceiling <W> (N% over)`), and the total against PLAN.md's `Notes:` minutes. A section's words,
+   set against its ceiling, are its capped subsections' words summed (every `##` subsection but
+   the `-must-know` one), never the whole file. It warns and never blocks (FB-015): it exits 0
+   whatever it finds. In a section this run writes, a section more than 15% over its ceiling, or a
+   Know cold, Use or Recognize subsection more than 15% over its cap, goes back to its writer
+   (SendMessage to its id) with those numbers and S35's cuts; one at 15% or less stays. A `Not on
+   <exam>` subsection over its cap stays as it is, reported as a note: its material is kept, never
+   cut (FB-121). A `cap unknown` subsection in a section this run writes gets its Depth line (S33).
+   An older section on a reopened hub (no `Words:` line, no Depth lines, old lengths) is measured
+   and reported, never sent back, until a `10-polish` pass rewrites it. Save the output to
+   `_build/logs/notes_size.txt`.
 8. A missing or thin section goes back to its writer (SendMessage to its id) with what is missing.
 
 ## Step 5: The wiring pass
@@ -160,6 +170,7 @@ section file in order (FB-093).
 
 ## Done when
 
-Every backbone section has its file; no section is more than 15% over its ceiling and no
-subsection more than 15% over its cap (step 4.7); `linkcheck.py` exits 0 (or, for a plain-text tool, every
+Every backbone section has its file; of the sections this run writes, none is more than 15% over
+its ceiling and no Know cold, Use or Recognize subsection more than 15% over its cap (step 4.7),
+an older section on a reopened hub measured and reported only; `linkcheck.py` exits 0 (or, for a plain-text tool, every
 reference was checked); the `TODO-VERIFY` list is in STATUS; the notes are committed.
