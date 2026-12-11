@@ -122,7 +122,7 @@ each marked "(default)", beside `00-intake` step 3's own:
 - Old material this exam doesn't cover stays, under a `Not on <exam>` banner (FB-121): a whole
   section's at its top, part of one at that part.
 - Old sections aren't rewritten to rules the skill added since they were written; a `10-polish`
-  pass does that on request.
+  pass does that on request (S35's word caps by its `length` pass, offered once after the build).
 
 Tell the student, with the questions: a mock of the finished exam they never took is archived as
 it is (step 5). Its page stays published and they may still take it, but they mark it themselves,
@@ -297,6 +297,13 @@ check the references by hand and rebuild `notes/combined.md` from the section fi
 | 07 | This exam's sheets, `cheatsheet/<exam-slug>-mock.html` and on, from the template, never from the archived ones. With no sheet allowed, the Review view when PLAN.md's `Review view:` line gives minutes, tagged afresh as `07-cheatsheet`'s "Tag the review" says (step 5.1 took the finished exam's tags off). When this exam covers an earlier exam's material, `diff` each archive's mock and final sheets (`cheatsheet/<slug>/`, every earlier exam's): the lines a final sheet added are the student's earlier misses, and each in this exam's scope is a candidate at step 2's picking. |
 | 08 | A fresh cram order, ranked as `08-practice` step 7 ranks (this exam's staff review material first, FB-196), whose skip list names the old material the cut lines name, and whose short plan leaves out the sections cut whole; with mocks on PLAN.md's `Mocks:` line (FB-198), a fresh `_build/mock-plan.md`, `_build/verify/mock_key.py` from the template and mocks under this exam's slug. With `_build/<old-slug>-shape.md` (step 4), the plan's minutes per question follow the minutes its shapes took against their points, and the cram order keeps `08-practice` step 7's order, the staff review material first: the shape file only re-weights within the rows the How it's tested rows rank, where a topic that lost points for knowledge moves up, each a modelling choice from one exam logged in STATUS (hard rule 8), never a claim about this exam's questions. When this exam covers an earlier exam's material, step 3.4 also compares each clone with every archived mock (`practice/<slug>/mock-<slug>.md`, listed and read by path, never a key), so a new mock doesn't reuse an instance the student has already seen answered. |
 | 09, 10 | As written. The tutor log goes on, its old sections kept. |
+
+**The length pass, offered once.** The build's closing report, after its last stage, names the old
+in-scope sections that `notes_size.py` measures with no `Words:` line or with a subsection over
+its cap (`04-write` step 4.7's output), each with its words and reading minutes, and offers
+`10-polish`'s `length` pass for them once: it labels their subsections, sets their ceilings and
+cuts them to S35's caps. It runs only on the student's ask, never unasked, and the offer isn't
+repeated.
 
 ## A source added to this exam
 

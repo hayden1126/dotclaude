@@ -13,7 +13,7 @@ link id (FB-054); a wiring pass then joins the files single-threaded (FB-091).
   Depth cell and every such section its `Words:` ceiling (`03-backbone` step 2), and
   `coverage_check.py` reports 0 unmapped. An older section on a reopened hub, written before
   depth labels, has neither: it is measured and reported (step 4.7), never sent back, until a
-  `10-polish` pass rewrites it.
+  `10-polish` `length` pass (on the student's ask) rewrites it.
 - `_build/verify/examples.out.md` holds the data and traces of every worked example the backbone
   lists (`03-backbone`, step 7). When PLAN.md's Checker line says nothing in the course is
   computable there is no such file: writers build the examples from their cited sources, and
@@ -139,7 +139,8 @@ The main session runs these, since delegated agents can't run scripts (L07):
    <exam>` subsection over its cap stays as it is, reported as a note: its material is kept, never
    cut (FB-121). A `cap unknown` subsection in a section this run writes gets its Depth line (S33).
    An older section on a reopened hub (no `Words:` line, no Depth lines, old lengths) is measured
-   and reported, never sent back, until a `10-polish` pass rewrites it. Save the output to
+   and reported, never sent back, until a `10-polish` `length` pass (on the student's ask)
+   rewrites it. Save the output to
    `_build/logs/notes_size.txt`.
 8. A missing or thin section goes back to its writer (SendMessage to its id) with what is missing.
 

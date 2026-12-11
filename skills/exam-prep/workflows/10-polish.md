@@ -24,9 +24,12 @@ from then on, in the cram night's session (`08-practice` step 8, its one tab), b
 | Scope | every product a scope change touches (FB-180) | the main session | the whole hub |
 | Box | subsections with no concise box (S34, FB-094) or no Depth line (S33) | the main session | every section, or the ones the student names |
 | Figure | mechanisms with no figure, and sections with no `Diagram-taught` line or a `pre-S11` one (S11, FB-115) | the main session, by `03-backbone` step 5's sweep | every section, or the ones the student names |
+| Length | subsections over their word caps and sections over their ceilings (S35, FB-096) | the main session, by `notes_size.py` | the sections the student names, by default every in-scope section with no `Words:` line or with a subsection over its cap |
 
-The box and figure passes bring a hub built before S34 or the widened S11 up to them, a reopened
-hub's old sections among them (`11-next-exam` otherwise leaves those as written). Three build
+The box, figure and length passes bring a hub built before S34, the widened S11 or S35's caps up
+to them, a reopened hub's old sections among them (`11-next-exam` otherwise leaves those as
+written; `03-backbone` and `04-write` measure and report their lengths, never sending them back,
+until a length pass rewrites them). Three build
 warnings name them (FB-015): a cram order with no S33 depth label on any row (`cram_check.py` and
 `assemble.py` warn `PRE_S33`) gets its labels in a box pass; a cram order with the old `**Out of
 time?**` line and no short plan (`cram_check.py` warns `OLD_OUT_OF_TIME`) gets its short plan in a
@@ -99,9 +102,10 @@ From the student's ask: the pass, the sections, and the pattern.
 - **Scope** starts from the source for the change, quoted: staff-authored text or an endorsed
   answer (hard rule 7), never a student's post alone.
 - **Box** and **figure** take no pattern: their rules, S34 and S11, are the pattern.
+- **Length** runs only on an ask, and takes no pattern: S35 is the pattern.
 
 Name the pass's log, `_build/logs/polish-<pass>-<date>.md` (`<pass>` one of `clarity`, `causation`,
-`numbering`, `redundancy`, `scope`, `box`, `figure`, `edit`; a second pass of the same kind that day adds `-2`, then
+`numbering`, `redundancy`, `scope`, `box`, `figure`, `length`, `edit`; a second pass of the same kind that day adds `-2`, then
 `-3`, before `.md`, and that name is the pass's everywhere, its STATUS line and its baseline file
 included). Start it: the ask in the student's words, the pass, the sections, the pattern, and the
 hub's head (`git rev-parse HEAD`) as `before <sha>`. The log marks each step's end as it finishes
@@ -197,6 +201,16 @@ step 1 says.
   a cut leaves those links dangling and `linkcheck.py` fails until step 5 rewords them.
   A `Diagram-taught: yes` section keeps at least one figure: a cut that would leave it none is
   listed with that note, and applies only with an add this pass makes to the same section.
+- **Length.** The main session alone, over the sections the student names (by default every
+  in-scope section with no `Words:` line or with a subsection over its cap). First, as
+  `03-backbone` step 2 sets them, give each subsection with no Depth cell its label (S33), and
+  each section with no `Words:` line its ceiling: the labels are a judgment, so the report lists
+  each one the scan gave, for the student to change. Nothing in the hub changes before step 5
+  (FB-170): copy `notes/`, PLAN.md and `_build/backbone.md` into the session scratchpad, write the
+  proposed Depth cells, Depth lines and `Words:` lines into the copy, and run `python3 -I
+  <skill>/scripts/notes_size.py --root <the copy>`. List each subsection over its cap (id, label,
+  words, cap) and each section over its ceiling, with the words to cut from each. A `Not on
+  <exam>` subsection over its cap is listed as a note, never cut (FB-121).
 
 ## Step 4: Report
 
@@ -220,14 +234,17 @@ step 1 says.
    two changes for step 5.6 (outside the pass's paths, so a stop before that commit leaves the
    rows still waiting): `_build/logs/figures.md` rewritten without the rows of the sections this
    pass covered, and STATUS's `Figure shortlist:` line (it keeps one) replaced by the recount of
-   the rows left, or taken out when none is left (with no line, none is added).
+   the rows left, or taken out when none is left (with no line, none is added). A length pass's
+   report is each Depth label and `Words:` line the scan gave (say so to change one), then each
+   section's and subsection's words against its cap or ceiling with the words to cut, one line
+   each, and the sections' reading minutes before the cut.
 4. The student answers with a rank, numbers, "your recommendation" or a scope; text they add to an
    item is shown again before it goes in (while a mock is untaken, from the log once it passes).
    Log the answer and commit.
 
 ## Step 5: Apply
 
-**A box or figure pass applies through writers**, in place of item 3's one-fix edits: the new
+**A box, figure or length pass applies through writers**, in place of item 3's one-fix edits: the new
 text is the notes' own, so it is written the way the build writes it. Item 2's baseline comes
 first, as for any pass. For a figure pass the main session then adds to the backbone the Mechanism
 sweep table, each covered section's `Diagram-taught` line (`yes` or `no`, in place of any
@@ -238,12 +255,19 @@ shortlist rows; for each approved cut of a drawn figure it takes out its shortli
 entry on the section's Figures line together (`03-backbone` step 5.3) and marks its sweep row cut
 with the student's reason. After that `coverage_check.py` exits 0, its only figure warnings the
 `pre-S11` sections this pass didn't cover. It crops each approved slide image into
-`_build/img/` (`04-write` step 4.5, its `.gitignore` line added first when the hub lacks it). Then one writer per section file, spawned at once from the
+`_build/img/` (`04-write` step 4.5, its `.gitignore` line added first when the hub lacks it).
+For a length pass the main session first writes the approved Depth cells and `Words:` lines into
+the backbone. Then one writer per section file, spawned at once from the
 "Write" brief's "Polish variant", each changing only its own file: a box pass adds the
 approved boxes (S34) and missing Depth lines and changes nothing else; a figure pass adds the
 approved FIG markers, a diagram-taught section's first figure right after its first box, trims
 prose that only re-describes a new figure (S11), and takes out the FIG marker of each approved cut,
-rewording any text that points at that figure. A line step 3 listed in another section's file as
+rewording any text that points at that figure; a length pass adds the approved Depth lines and
+cuts each listed subsection to its cap and the section to its ceiling by S35's rule (repeats,
+second examples and background; never a definition, a condition or the tiny instance), keeping
+every id, anchor and citation, and never cutting a `Not on <exam>` subsection (FB-121). After a
+length pass's writers, the main session runs `notes_size.py` again: a section or subsection still
+more than 15% over goes back to its writer, as `04-write` step 4.7 says. A line step 3 listed in another section's file as
 referring to a cut figure is reworded too: by that file's writer, its brief naming the line, when
 this pass spawns one for that file, else by the main session as item 1's forced change; either
 way that section's fragment takes the change, and step 7's report names each line. While a mock
@@ -252,8 +276,8 @@ checks that `git diff` names only those files and only those changes (these rewo
 them), and runs one fresh section reviewer per changed file from the
 "Review" brief (`05-verify`'s), settling its findings as `05-verify` does. Then each changed
 section's fragment takes the change in `CONVERT.md`'s forms (its boxes, its new figures drawn as
-`06-site` draws them, a cut figure's drawing taken out), and a box pass labels the cram order's
-rows from the new Depth lines. Items 4 to 6 run as for any pass.
+`06-site` draws them, a cut figure's drawing taken out, a length pass's cut text taken out), and a
+box or length pass labels the cram order's rows from the new Depth lines. Items 4 to 6 run as for any pass.
 
 1. Apply the approved items and nothing else (FB-170). An item the student adds is applied and
    logged with the others. A scope list starts with its MANIFEST.md change (after item 2's
@@ -286,7 +310,8 @@ rows from the new Depth lines. Items 4 to 6 run as for any pass.
    page with its Review view and the map's cram block, each sheet, the cram order), the touched
    sections' screenshots seen; its republish waits for step 7.1. A rebuild over the Review view's
    minutes with no `.rv` tag left gets new minutes as `07-cheatsheet`'s "Tag the review" opening
-   says: set from `assemble.py`'s minutes line and reported, never asked (FB-022).
+   says: set from `assemble.py`'s minutes line and reported, never asked (FB-022). A length pass
+   re-measures the Review view's minutes the same way, since its cuts change them.
 5. That section's item 4: the questions check when the pass changed the notes or a sheet, `python3 -I
    <skill>/scripts/mock_leak.py --hub .` run by the main session (the script
    builds its file list from MANIFEST.md's attempt marks), and while a mock is untaken the leak compare with the pass's baseline file, never a new
@@ -301,6 +326,8 @@ rows from the new Depth lines. Items 4 to 6 run as for any pass.
 
 One fresh `reviewer` (no model set), from the "Polish reader" brief's fidelity variant, checks each
 applied fix against its approved item and that nothing else in the change alters what the notes say.
+After a length pass it runs on the cut sections, and a cut that drops a definition, a condition,
+the tiny instance (S18), an id, an anchor or a citation is a finding.
 Write its input first, into a file in the session scratchpad (written again on a resume): `git diff
 <before> HEAD -- <the pass's paths>`. When it reports, log `fidelity review run` and every finding
 at once, then each one's outcome as it is settled. Check each finding against the file (step 4.1).

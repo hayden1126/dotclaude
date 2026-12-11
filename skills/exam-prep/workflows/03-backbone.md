@@ -45,7 +45,9 @@ its table, `- Words: <W>`, W the smaller of:
   subsection, as `notes_size.py` leaves them out;
 - its share of the reading time: PLAN.md's `Notes: <N> minutes of reading` times 150 words a
   minute, times the section's weight over the weight of every section, a subsection weighing 3
-  for Know cold, 2 for Use, 1 for Recognize and Not on <exam> (the Must-know list nothing). With
+  for Know cold, 2 for Use, 1 for Recognize and Not on <exam> (the Must-know list nothing). On a
+  reopened hub, an older in-scope subsection with no Depth cell weighs 1 until a `10-polish`
+  `length` pass labels it, so the old sections still take their share of the minutes. With
   `Notes: none: caps only` there is no share, and W is the caps' sum.
 
 Round W down to a whole word. `notes_size.py` (`04-write` step 4) reads the first `Words:` in the
@@ -180,7 +182,8 @@ but isn't one.
 `coverage_check.py` exits 0 (every block mapped, every diagram-taught section with its figure);
 every id is in the registry; every subsection of a section this run writes has its Depth cell,
 and every such section its `Words:` line (step 2); an older section on a reopened hub without
-them is reported, never sent back, until a `10-polish` pass rewrites it; every section this run
+them is reported, never sent back, until a `10-polish` `length` pass (on the student's ask)
+rewrites it; every section this run
 writes has its Diagram-taught line, and every
 older section without one is marked `pre-S11` (step 5.2, FB-015); the backbone holds the figure
 shortlist (logged in STATUS as one `Figure shortlist:` line while the build's or the source

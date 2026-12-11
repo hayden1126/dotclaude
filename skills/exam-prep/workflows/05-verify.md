@@ -82,6 +82,9 @@ Spawn one `reviewer` per section file, all at once (FB-102), each from
 
 Each brief names the sets the student hasn't attempted (each one whose own MANIFEST.md row lacks
 `attempted`): the notes quote none of their official solutions, and a quote is a blocker. Its
+`{{REVIEWER-CHECKED}}` slot names the ids of the section's examples on `compare_notes.py`'s
+`REVIEWER-CHECKED` lines (step 2), or is dropped when there are none: the reviewer redoes every
+step of each from its cited sources, since no checker computed its values. Its
 `{{SOLUTIONS FILES}}` slot names the solutions files that hold the
 blocks of the question parts and answers docs the section's extract blocks cite, each block
 found in its home file (`02-extract`, "The solutions file"), never by a search across

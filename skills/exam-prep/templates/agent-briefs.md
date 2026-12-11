@@ -340,24 +340,30 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   section ("§{{M}}.K <its title>").}}
 ```
 
-**Polish variant** (`10-polish`'s box and figure passes, on a reviewed file that already
-exists). Same role, one per section file. Replace the title, Purpose and the End state's "Done
+**Polish variant** (`10-polish`'s box, figure and length passes, on a reviewed file that
+already exists). Same role, one per section file. Replace the title, Purpose and the End state's "Done
 means" with the lines below, and keep the rest; while a mock is untaken, the pass's fence (its
 step 1) replaces the Scope's reading lines.
 
 ```text
-# Brief: add {{the concise boxes | the approved figures}} to §{{N}} {{TITLE}} in notes/{{OUT}}
+# Brief: {{add the concise boxes to | add the approved figures to | cut to the word caps}} §{{N}} {{TITLE}} in notes/{{OUT}}
 
 ## Purpose
 §{{N}} was written and reviewed before the {{concise box (S34) | widened diagram-first rule
-(S11)}}. The student approved this list: {{ITEMS: each subsection and what it gets}}. Add exactly
-that, so the reviewed text stays as it is.
+(S11) | word caps (S35)}}. The student approved this list: {{ITEMS: each subsection and what it
+gets | LENGTH: each subsection over its cap with its label, words and cap, and the section's
+ceiling, from `notes_size.py`}}. {{Add exactly that | Cut exactly that}}, so the reviewed text
+stays as it is otherwise.
 
 - Done means: {{BOX: every listed subsection opens, after its Depth line, with its concise box
   (Format), and a listed subsection with no Depth line gets one; nothing else changes |
   FIGURE: each approved figure's marker is in place (Format), a diagram-taught section's first
   figure right after its first subsection's box, and prose that only re-describes a new figure is
-  trimmed; nothing else changes}}. Your summary lists each change by subsection.
+  trimmed; nothing else changes | LENGTH: each listed subsection is at or under its cap, and
+  the section at or under its ceiling, cut by S35's rule (repeats, second examples, background;
+  never a definition, a condition or the tiny instance, S18); every id, anchor and citation
+  stays; a `Not on <exam>` subsection is never cut (FB-121); nothing else changes}}. Your
+  summary lists each change by subsection, with its words before and after.
 ```
 
 ## Review (stage 05)
@@ -395,7 +401,10 @@ main session checks each finding and applies the fixes.
   {{ROOT}}/_build/STYLE.md. {{CHECKER: Every worked example's numbers come from
   {{ROOT}}/_build/verify/examples.out.md. | NO CHECKER: Nothing in this course is computable, so
   there is no checker output: redo every step of each worked example from its cited sources, and
-  report each step that doesn't follow.}}{{DIAGRAMS: Also compare these diagram pages, which no
+  report each step that doesn't follow.}}{{REVIEWER-CHECKED: the ids from compare_notes'
+  REVIEWER-CHECKED lines, or drop this sentence: These worked examples' values come from no
+  checker: {{IDS}}. Redo every step of these examples from their cited sources, and report each
+  step that doesn't follow.}}{{DIAGRAMS: Also compare these diagram pages, which no
   checker trace covers, with their extract blocks and page images
   ({{ROOT}}/_build/pages/<doc>/p-NNN.png): {{PAGES}}.}}
 - Check in this order, and spend most of your effort on the first:
