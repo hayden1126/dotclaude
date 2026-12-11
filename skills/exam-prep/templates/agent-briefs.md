@@ -279,10 +279,20 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
 - Depth: {{concise | full}}, as the backbone marks it. A slide-only derivation that no practice
   question asks for goes in a Background quote (Format).
 - Depth label (STYLE.md S33): each subsection opens, under its heading, with `**Depth:** <Know
-  cold | Use | Recognize | Not on {{EXAM}}>`, then the instructor's memorization or format
-  statement it rests on, cited, or `(inferred: <why>)`. {{FORMAT STATEMENT: the exam-format
+  cold | Use | Recognize | Not on {{EXAM}}>`, the label in its backbone row's Depth cell, then the
+  instructor's memorization or format statement it rests on, cited, or `(inferred: <why>)`. {{FORMAT STATEMENT: the exam-format
   statement's lines on what is memorized and what is provided, quoted from CLAUDE.md with their
   source | NONE: no statement says; mark each label inferred}}.
+- Length (STYLE.md S35): each subsection stays within its depth's word cap, whatever the time
+  the student has: Know cold 900 words (its box, its full explanation and one worked example),
+  Use 600 (its box, then only what the box can't carry, at most one worked example), Recognize
+  150 (its box alone{{DIAGRAM-TAUGHT: , plus its figure}}), Not on {{EXAM}} 150; the Must-know
+  list has none. The whole section stays within its ceiling, {{WORDS: the backbone's `Words:`
+  line for §{{N}}}} words. A subsection's words run from its `##` heading to the next heading of
+  that level or higher. Meet a cap by cutting repeats, second examples and background, never a
+  definition, a condition or the tiny instance (S18). The main session measures the file after
+  you report and sends back a section more than 15% over its ceiling or a subsection more than
+  15% over its cap.
 - Concise box (STYLE.md S34): each subsection but the Must-know list opens, after its Depth line,
   with its box, then the full explanation, which the box never replaces:
 

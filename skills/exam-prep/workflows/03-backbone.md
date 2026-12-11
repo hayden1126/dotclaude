@@ -32,6 +32,25 @@ into sections of a size one writer can own, one file each (`notes/NN-<slug>.md`)
 Weight depth by how the exam tests (FB-064): a procedure the practice traces gets full depth and a
 worked example; definitional material stays brief. Mark each section `concise` or `full`.
 
+**Depth labels and word ceilings** (STYLE S33, S35). Give each subsection its depth label in its
+row's Depth cell: Know cold, Use, Recognize or Not on <exam>, from CLAUDE.md's exam-format
+statement, or `inferred` with the reason; its writer opens the subsection with that label. Each
+label has a fixed word cap, whatever the hours: Know cold 900, Use 600, Recognize 150 (its concise
+box alone, plus its figure when the section is `Diagram-taught: yes`), Not on <exam> 150; the
+Must-know list has none. The caps are unmeasured starting values, about half of round 3's
+medians, which a later retro tunes. Then write each section's word ceiling on its own line under
+its table, `- Words: <W>`, W the smaller of:
+
+- its subsections' caps added up;
+- its share of the reading time: PLAN.md's `Notes: <N> minutes of reading` times 150 words a
+  minute, times the section's weight over the weight of every section, a subsection weighing 3
+  for Know cold, 2 for Use, 1 for Recognize and Not on <exam> (the Must-know list nothing). With
+  `Notes: none: caps only` there is no share, and W is the caps' sum.
+
+Round W down to a whole word. `notes_size.py` (`04-write` step 4) reads the first `Words:` in the
+section's block, from its `## §N` heading to the next `## ` (`Words: 2,400` reads too), and counts
+each subsection from its `##` heading to the next heading of that level or higher.
+
 ## Step 3: Fix the ids
 
 Every section, subsection, lettered set member, figure and worked example gets its id now:
@@ -142,7 +161,8 @@ but isn't one.
 ## Done when
 
 `coverage_check.py` exits 0 (every block mapped, every diagram-taught section with its figure);
-every id is in the registry; every section this run writes has its Diagram-taught line, and every
+every id is in the registry; every subsection has its Depth cell and every section its `Words:`
+line (step 2); every section this run writes has its Diagram-taught line, and every
 older section without one is marked `pre-S11` (step 5.2, FB-015); the backbone holds the figure
 shortlist (logged in STATUS as one `Figure shortlist:` line while the build's or the source
 path's `Build running` line stands, shown to the student when run alone or in a `10-polish`
