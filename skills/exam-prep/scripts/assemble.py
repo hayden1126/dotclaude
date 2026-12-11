@@ -79,15 +79,16 @@ Unverified banner comes before its first h3: the view leaves such a section out 
 Must-know list and its words included.
 
 The cram block (K02): when practice/cram-order.md exists, it must pass cram_check.py against the
-assembled page's ids, and its tiers, rows, Skip line and Out of time line are rendered into a
-div.ecram at the start of the map's .ebody on every build, the map opened (`open`); its links
-become `#id`. Inline Markdown in those lines is escaped, with **bold**, `code`, \\( math \\) and
+assembled page's ids, and its short plan (first, its own .eq headed `Short plan (M min)`),
+tiers, rows and Skip line are rendered into a div.ecram at the start of the map's .ebody on every
+build, the map opened (`open`); its links become `#id`. An order written before the short plan
+shows its Out of time line after the Skip line, and cram_check.py's OLD_OUT_OF_TIME warns once. Inline Markdown in those lines is escaped, with **bold**, `code`, \\( math \\) and
 [text](URL#id) rendered; anything else is refused. A cram order written before S33, no row with a
 depth label, renders its rows without one and prints one WARN line naming 10-polish (cram_check.py's
 PRE_S33, FB-015); one with some rows labelled needs them all. A row's needs list (FB-193), split off by
 cram_check.py's own parser, shows after the row as `· needs §x.y` links; the Read already line stays
 out of the map. The hand-written map may hold no cram block (an
-.ecram, a `Tier N:` group, a Skip or Out of time line) and no open attribute. Stdlib only."""
+.ecram, a `Tier N:` or `Short plan` group, a Skip or Out of time line) and no open attribute. Stdlib only."""
 
 # macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
 # python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
@@ -887,40 +888,29 @@ def inline(text, where, problems):
 
 
 def cram_block(lines, problems):
-    """The map's cram block from a checked cram order: a div.ecram holding one .eq per tier and an
-    .edrill with the Skip and Out of time lines."""
+    """The map's cram block from a checked cram order: a div.ecram holding the short plan's .eq,
+    then one .eq per tier, and an .edrill with the Skip line (and the Out of time line of
+    an order written before the short plan)."""
     parts = cram_check.blocks(lines)
     following = dict(lines)
-    groups = []
+    every = [t for _, t in (parts["short"] or (0, []))[1]] + [t for _, _, rows in parts["tiers"] for _, t in rows]
     # Written before S33: no row has a label, and the map shows none (cram_check.check warned).
-    labels = any(DEPTH.fullmatch(cram_check.split_needs(m.group(3))[0]) for m in
-                 (CRAM_ROW.match(t) for _, _, rows in parts["tiers"] for _, t in rows) if m)
-    for k, (name, minutes, rows) in enumerate(parts["tiers"], 1):
+    labels = any(DEPTH.fullmatch(cram_check.split_needs(m.group(3))[0]) for m in map(CRAM_ROW.match, every) if m)
+
+    def group(head, where, rows):
         items = []
         for n, t in rows:
-            where = f"{CRAM}:{n}"
-            m = CRAM_ROW.match(t)
-            # The row's needs list (FB-193), split off by cram_check's own parser, which has passed it.
-            text, needs, _ = cram_check.split_needs(m.group(3)) if m else (None, None, True)
-            d = DEPTH.fullmatch(text) if m else None
-            if m and not labels:
-                label, thing = None, text
-            elif d:
-                label, thing = d.group(1), d.group(2)
-            else:
-                problems.append(f"{where}: no depth label (Know cold, Use, Recognize or Not on <exam>, "
-                                "then a colon) before the one thing (S33)")
-                continue
-            thing = thing[:-1] if thing.endswith(".") else thing
-            items.append(f'        <li><b>{inline(thing, where, problems)}</b> → <a class="xref" '
-                         f'href="#{html.escape(m.group(2), quote=True)}">{inline(m.group(1), where, problems)}'
-                         "</a>" + (f" ({html.escape(label, quote=False)})" if label else "")
-                         + (" · needs " + ", ".join(f'<a class="xref" href="#{html.escape(k[1:], quote=True)}">'
-                                                    f"{html.escape(num, quote=False)}</a>" for num, k in needs)
-                            if needs else "") + "</li>")
-        groups.append(f'      <div class="eq"><div class="eqh">Tier {k}: '
-                      f'{inline(name, f"{CRAM} tier {k}", problems)} ({minutes} min)</div><ul>\n'
-                      + "\n".join(items) + "</ul></div>")
+            item = cram_item(t, f"{CRAM}:{n}", labels, problems)
+            if item:
+                items.append(item)
+        return (f'      <div class="eq"><div class="eqh">{inline(head, where, problems)}</div><ul>\n'
+                + "\n".join(items) + "</ul></div>")
+    groups = []
+    if parts["short"]:
+        minutes, rows = parts["short"]
+        groups.append(group(f"Short plan ({minutes} min)", f"{CRAM} short plan", rows))
+    for k, (name, minutes, rows) in enumerate(parts["tiers"], 1):
+        groups.append(group(f"Tier {k}: {name} ({minutes} min)", f"{CRAM} tier {k}", rows))
     drill = []
     for key in ("skip", "out_of_time"):
         if parts[key]:
@@ -933,6 +923,30 @@ def cram_block(lines, problems):
             f'    <p class="edrill">{" ".join(drill)}</p>\n  </div>\n  ')
 
 
+def cram_item(t, where, labels, problems):
+    """One reading row's <li> in the map: the one thing in <b>, the section as an a.xref, the depth
+    label in parentheses, its needs (FB-193) after it; None when the row has no label and others do."""
+    m = CRAM_ROW.match(t)
+    # The row's needs list (FB-193), split off by cram_check's own parser, which has passed it.
+    text, needs, _ = cram_check.split_needs(m.group(3)) if m else (None, None, True)
+    d = DEPTH.fullmatch(text) if m else None
+    if m and not labels:
+        label, thing = None, text
+    elif d:
+        label, thing = d.group(1), d.group(2)
+    else:
+        problems.append(f"{where}: no depth label (Know cold, Use, Recognize or Not on <exam>, "
+                        "then a colon) before the one thing (S33)")
+        return None
+    thing = thing[:-1] if thing.endswith(".") else thing
+    return (f'        <li><b>{inline(thing, where, problems)}</b> → <a class="xref" '
+            f'href="#{html.escape(m.group(2), quote=True)}">{inline(m.group(1), where, problems)}'
+            "</a>" + (f" ({html.escape(label, quote=False)})" if label else "")
+            + (" · needs " + ", ".join(f'<a class="xref" href="#{html.escape(k[1:], quote=True)}">'
+                                       f"{html.escape(num, quote=False)}</a>" for num, k in needs)
+               if needs else "") + "</li>")
+
+
 def hand_cram(nav_tree):
     """What in the hand-written map is a cram block or an open attribute (assemble.py's own)."""
     out = []
@@ -943,7 +957,7 @@ def hand_cram(nav_tree):
         c = classes_of(e)
         if "ecram" in c:
             out.append("a hand-written cram block (.ecram)")
-        elif "eqh" in c and re.match(r"\s*Tier \d+:", text_of(e)):
+        elif "eqh" in c and re.match(r"\s*(Tier \d+:|Short plan\b)", text_of(e)):
             out.append(f"a hand-written cram tier ({' '.join(text_of(e).split())[:40]})")
         elif e["tag"] in ("strong", "b") and re.match(r"\s*(Skip:|Out of time\?)", text_of(e)):
             out.append(f"a hand-written {' '.join(text_of(e).split())} line")

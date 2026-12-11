@@ -2,10 +2,16 @@
 08-practice step 7 fills it into practice/cram-order.md, dropping this comment, and
 cram_check.py checks it. It is a reading list into the published notes, ranked by points per
 minute (FB-157): it adds no new text. Every notes link is <notes URL>#<id>, the URL STATUS holds
-for the notes page (plain-text notes name `§N.K <title>` as text instead, the Out of time line
-names the Must-know lists, and cram_check.py runs with --plain). It is the one copy: assemble.py
-renders its tiers, rows, Skip and Out of time lines into the notes page's exam-day map on every
-build (06-site step 4), and 08-practice step 7.4 republishes the page. Each row's depth label is its
+for the notes page (plain-text notes name `§N.K <title>` as text instead, and cram_check.py runs
+with --plain). The short plan comes right after the intro: `## Short plan (<M> min)`, M at
+most 75, its rows in the tiers' row form (link, minutes, depth label, needs), numbered on their own
+from 1, led by the staff review material's topics, then the Must-know lists of the highest-ranked
+sections; its minutes are its rows' sum and aren't counted in the intro's total or the tiers, and a
+need in it is an earlier short-plan row or on the Read already line. It replaces the old
+`**Out of time?**` line, which cram_check.py still passes alone with a WARN naming 10-polish and
+refuses beside the section. It is the one copy: assemble.py renders its short plan, tiers, rows and
+Skip line into the notes page's exam-day map on every build (06-site step 4), the short plan first
+as its own group, and 08-practice step 7.4 republishes the page. Each row's depth label is its
 section's (S33), the label's words alone (Know cold, Use, Recognize), without the statement it
 rests on; cram_check.py refuses anything else. A row that relies on earlier subsections ends in
 ` needs: [§N.K](<notes URL>#<id>), ...` (FB-193), from the backbone's concept order; each need is a row
@@ -22,9 +28,14 @@ minute, plus the time of each mock below.
 Read in order and stop where time runs out. Each row is one section of the notes and the one
 thing to take from it.
 
-**Out of time?** Read only the Must-know lists: [§1]({{NOTES URL}}#sec-1-must-know), [§2]({{NOTES URL}}#sec-2-must-know).
-
 **Read already:** {{NOTHING, OR EACH SUBSECTION THE STUDENT SAYS THEY HAVE READ: [§N.K](<notes URL>#<id>), ...}}.
+
+## Short plan ({{SHORT MINUTES}} min)
+
+Only {{SHORT MINUTES}} minutes? Read these rows instead of the tiers, then stop.
+
+1. [§{{N.K}} {{SECTION TITLE}}]({{NOTES URL}}#{{ID}}) ({{MINUTES}} min): {{DEPTH LABEL}}: {{THE ONE THING}}.
+2. [§{{N.K}} Must know]({{NOTES URL}}#{{MUST-KNOW ID}}) ({{MINUTES}} min): {{DEPTH LABEL}}: {{THE ONE THING}}.
 
 ## Tier 1: {{TIER NAME}} ({{MINUTES}} min)
 

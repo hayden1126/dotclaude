@@ -13,9 +13,10 @@ cites (from MANIFEST.md, an uncited row left out; a Made by column only when a c
 cell; what a source is from Notes, with its file name under it, the file line alone without
 them; three columns at most), each citation linked to its row; a code with no
 row, an empty citation or one with its own href, a MANIFEST it can't read, or none when the page
-cites, is refused. With a practice/cram-order.md, the map gets its cram block (an .ecram of tiers,
-rows with #id links and depth labels, the Skip and Out of time lines; no mock line, no Tonight)
-and opens; with none, the map stays closed; a cram order failing cram_check (an unknown id among
+cites, is refused. With a practice/cram-order.md, the map gets its cram block (an .ecram of the
+short plan first, then the tiers, rows with #id links and depth labels, the Skip line; no mock
+line, no Tonight) and opens; an order with the old Out of time line instead of a short plan builds,
+the line in the map, with one WARN, and one with both is refused; with none, the map stays closed; a cram order failing cram_check (an unknown id among
 them), a row with no depth label while others have one or Markdown the map can't render, a
 hand-written cram block or an open attribute in examnav.html is refused; a cram order with no label
 on any row (written before S33) builds bare, with one WARN naming 10-polish. A citation finds its
@@ -26,7 +27,8 @@ builds; code and math pass. PLAN.md's `- Review view: <N> minutes of reading` ke
 the toggle, `none` or no line strips it and refuses class rv; rv anywhere but a worked example or
 a Pitfall directly in its section, rv in a section whose Not on or Unverified banner comes before
 its first h3, an unreadable line, and a view over its minutes are refused; the map's cram block
-and a section such a banner takes out are left out of the minutes.
+and a section such a banner takes out are left out of the minutes, and every build with the view
+prints its minutes in one line.
 A concise box builds and joins the Review view; one before the first h3, after other text, twice
 in a subsection, nested, not one list of labelled items, or with a label unknown, repeated or out
 of order is refused, as is class rv on it. A slide-image figure has its img/ file embedded as a
@@ -90,11 +92,14 @@ SEC1_MK = SEC1.replace("</section>", '  <h3 id="sec-1-must-know">1.2 Must know</
 RV_PITFALL = '<div class="callout warn rv"><div class="lab">Pitfall</div><p>Overlaps count twice.</p></div>\n'
 RV_WEX = ('<details class="callout example wex rv" id="ex-1-w"><summary><span class="lab">Worked example 1.1'
           '</span><span class="wex-t">W</span></summary><p>Setup.</p></details>\n')
+OUT_OF_TIME = "**Out of time?** Read only the Must-know lists: [§1](https://notes.example.com/w#sec-1-must-know)."
 CRAM = """# Cram order: Exam 1
 
 The night before Exam 1: 15 minutes in 2 tiers of reading.
 
-**Out of time?** Read only the Must-know lists: [§1](https://notes.example.com/w#sec-1-must-know).
+## Short plan (3 min)
+
+1. [§1.2 Must know](https://notes.example.com/w#sec-1-must-know) (3 min): Know cold: The two widget rules.
 
 ## Tier 1: Gadgets first (10 min)
 
@@ -846,12 +851,36 @@ class AssembleTest(unittest.TestCase):
         self.assertIn('<li><b>A walk is <strong>two</strong> steps, \\(a &lt; b\\) &amp; <code>x&lt;y</code></b> → '
                       '<a class="xref" href="#sec-2-more">§2.1 More</a> (Use)</li>', page)
         self.assertIn('<a class="xref" href="#sec-1-basics">§1.1 Basics</a> (Know cold)</li>', page)
-        self.assertIn('<p class="edrill"><strong>Skip:</strong> nothing. <strong>Out of time?</strong> Read only '
-                      'the Must-know lists: <a class="xref" href="#sec-1-must-know">§1</a>.</p>', page)
+        self.assertIn('<p class="edrill"><strong>Skip:</strong> nothing.</p>', page)
+        # The short plan comes first, its own group, its rows as a tier's are.
+        short = page.index('<div class="eqh">Short plan (3 min)</div>')
+        self.assertLess(short, page.index('<div class="eqh">Tier 1:'))
+        self.assertIn('<li><b>The two widget rules</b> → <a class="xref" href="#sec-1-must-know">§1.2 Must know</a> '
+                      '(Know cold)</li>', page[short:page.index('<div class="eqh">Tier 1:')])
+        self.assertNotIn("Only 3 minutes", page)
         block = page[page.index('class="ecram"'):page.index('class="efound"')]
         self.assertNotIn("notes.example.com", block)
         self.assertNotIn("mock", block.lower())
         self.assertNotIn("Bring", block)  # ## Tonight stays out
+
+    def test_a_cram_order_with_the_old_out_of_time_line_builds_and_warns_once(self):
+        # Written before the short plan: the map shows the Out of time line, as it did, and one
+        # WARN names the pass that replaces it.
+        old = CRAM[:CRAM.index("## Short plan")] + OUT_OF_TIME + "\n\n" + CRAM[CRAM.index("## Tier 1:"):]
+        h = self.cram_hub(old)
+        rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+        warns = [line for line in out.splitlines() if "WARN" in line]
+        self.assertEqual(len(warns), 1, out)
+        self.assertIn("WARN: practice/cram-order.md: an **Out of time?** line and no ## Short plan section", warns[0])
+        self.assertIn("10-polish", warns[0])
+        page = h.page()
+        self.assertIn('<p class="edrill"><strong>Skip:</strong> nothing. <strong>Out of time?</strong> Read only '
+                      'the Must-know lists: <a class="xref" href="#sec-1-must-know">§1</a>.</p>', page)
+        self.assertNotIn("Short plan", page)
+        # Both forms at once fail.
+        both = CRAM.replace("## Short plan", OUT_OF_TIME + "\n\n## Short plan", 1)
+        self.assertRefused(self.cram_hub(both), "an **Out of time?** line beside the ## Short plan section")
 
     def test_no_cram_order_means_no_cram_block_and_a_closed_map(self):
         h = self.cram_hub(cram=None)
@@ -862,7 +891,7 @@ class AssembleTest(unittest.TestCase):
 
     def test_a_cram_row_with_an_unknown_id_fails(self):
         self.assertRefused(self.cram_hub(CRAM.replace("#sec-1-basics", "#sec-9-gone")),
-                           "practice/cram-order.md:15: #sec-9-gone isn't an id in the notes page")
+                           "practice/cram-order.md:17: #sec-9-gone isn't an id in the notes page")
 
     def test_a_cram_order_that_fails_its_check_fails_the_build(self):
         self.assertRefused(self.cram_hub(CRAM.replace("(10 min)", "(12 min)", 1)),
@@ -877,7 +906,7 @@ class AssembleTest(unittest.TestCase):
 
     def test_a_cram_row_with_no_depth_label_refused(self):
         self.assertRefused(self.cram_hub(CRAM.replace("Know cold: Widgets nest", "Widgets nest")),
-                           "practice/cram-order.md:15: no depth label")
+                           "practice/cram-order.md:17: no depth label")
 
     def test_a_cram_rows_needs_show_after_it_as_links(self):
         # K52: row 2 needs row 1's section; the map shows it after the row, linked, and the
@@ -895,12 +924,13 @@ class AssembleTest(unittest.TestCase):
     def test_a_cram_row_whose_need_comes_later_fails_the_build(self):
         self.assertRefused(self.cram_hub(CRAM.replace(
             "`x<y`.", "`x<y`. needs: [§1.1](https://notes.example.com/w#sec-1-basics)")),
-            "practice/cram-order.md:9: needs §1.1 (#sec-1-basics), which no earlier row reads")
+            "practice/cram-order.md:11: needs §1.1 (#sec-1-basics), which no earlier row reads")
 
     def test_a_cram_order_written_before_s33_builds_without_labels_and_warns_once(self):
         # No row carries a depth label: the hub predates S33, and a rebuild mid-exam must not be
         # refused for it. The map shows the rows bare and one WARN names the pass that adds them.
-        pre = CRAM.replace("(10 min): Use: ", "(10 min): ").replace("(5 min): Know cold: ", "(5 min): ")
+        pre = CRAM.replace("(10 min): Use: ", "(10 min): ").replace("(5 min): Know cold: ", "(5 min): ") \
+            .replace("(3 min): Know cold: ", "(3 min): ")
         h = self.cram_hub(pre)
         rc, out = h.run()
         self.assertEqual(rc, 0, out)
@@ -918,7 +948,7 @@ class AssembleTest(unittest.TestCase):
 
     def test_a_half_labelled_cram_order_still_needs_every_label(self):
         h = self.cram_hub(CRAM.replace("(5 min): Know cold: ", "(5 min): "))
-        self.assertRefused(h, "practice/cram-order.md:15: no depth label")
+        self.assertRefused(h, "practice/cram-order.md:17: no depth label")
         self.assertNotIn("WARN", h.run()[1])
 
     def test_a_hand_written_cram_block_in_the_map_refused(self):
@@ -926,6 +956,9 @@ class AssembleTest(unittest.TestCase):
                 (NAV.replace("</div></details>", '<div class="egrid"><div class="eq"><div class="eqh">Tier 1: '
                              'Rules (5 min)</div><ul><li>x</li></ul></div></div></div></details>'),
                  "a hand-written cram tier (Tier 1: Rules (5 min))"),
+                (NAV.replace("</div></details>", '<div class="eq"><div class="eqh">Short plan (5 min)</div><ul><li>x'
+                             '</li></ul></div></div></details>'),
+                 "a hand-written cram tier (Short plan (5 min))"),
                 (NAV.replace('<p class="efound">', '<div class="ecram"></div><p class="efound">'),
                  "a hand-written cram block (.ecram)"),
                 (NAV.replace("</p></div>", " <strong>Out of time?</strong> Read §1.</p></div>"),

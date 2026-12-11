@@ -5,9 +5,16 @@ time of the mock below.
 Read in order and stop where time runs out. Each row is one section of the notes and the one
 thing to take from it.
 
-**Out of time?** Read only the Must-know lists: [§1](https://notes.example.com/widgets#sec-1-must-know), [§2](https://notes.example.com/widgets#sec-2-must-know).
-
 **Read already:** nothing.
+
+## Short plan (25 min)
+
+Only 25 minutes? Read these instead of the tiers, then stop.
+
+1. [§2.1 Nodes and edges](https://notes.example.com/widgets#sec-2-basics) (5 min): Know cold: At most \(\binom{n}{2}\) edges.
+2. [§2.2 Walks](https://notes.example.com/widgets#sec-2-walks) (10 min): Use: A walk count is an entry of a power of the adjacency matrix. needs: [§2.1](https://notes.example.com/widgets#sec-2-basics)
+3. [§1.3 Must know](https://notes.example.com/widgets#sec-1-must-know) (5 min): Know cold: The range sum and the three counting rules.
+4. [§2.3 Must know](https://notes.example.com/widgets#sec-2-must-know) (5 min): Know cold: The degree sum and the walk count.
 
 ## Tier 1: Traces and counts (45 min)
 

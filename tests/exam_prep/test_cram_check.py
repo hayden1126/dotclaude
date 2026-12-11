@@ -5,8 +5,7 @@ hub's assembled notes page, and so does the template with its placeholders fille
 raw template fails on them. Broken one way at a time, the fixture fails naming the line: a
 tier's minutes that aren't its rows' sum, a tier with no rows or out of order, a row out of
 order, off the format, outside a tier or repeating a section, an id the notes page lacks, two
-link bases or one that isn't https://, no Out of time line or one with no Must-know link, no
-Skip line, a tier after Tonight, no Tonight or one with no item, another heading, no title, no
+link bases or one that isn't https://, no Skip line, a tier after Tonight, no Tonight or one with no item, another heading, no title, no
 tier at all, an intro whose total or tier count isn't the tiers', and a bad link on any line; a
 notes link in angle brackets, with a title in single quotes or parentheses, split across lines,
 as a raw <a> or a bare URL is refused by its own name. With --plain (plain-text notes), rows name
@@ -16,8 +15,13 @@ A row's needs (K52) pass when an earlier row reads each one, in its tier or an e
 Read already line lists it, and fail naming the line, the need and the fix when only a later row
 reads it, no row does, or it is the row itself; a need whose id the notes page lacks fails like any
 link, and a needs list or Read already line off the format fails by its own name, in both link and
-plain-text forms. The sample hub's cram order, whose rows name their needs, passes. A missing
-file, or one that isn't UTF-8, is bad usage."""
+plain-text forms. The sample hub's cram order, whose rows name their needs, passes. The short plan
+fails when its minutes aren't its rows' sum or are over 75, it has no rows, it comes after a
+tier, it appears twice, a row is out of its own numbering or repeats a section in it, or a row's need
+is read only by the tiers (and a tier row's only by the short plan). An order with the old Out of
+time line and no short plan passes with one WARN naming 10-polish, the line still linking a
+Must-know list; one with both fails, and one with neither. A missing file, or one that isn't UTF-8,
+is bad usage."""
 import contextlib
 import importlib.util
 import io
@@ -88,16 +92,18 @@ class Cram(unittest.TestCase):
     def test_the_fixture_passes(self):
         rc, out, err = self.run_on(read(FIXTURE))
         self.assertEqual((rc, err), (0, ""))
-        self.assertEqual(out.strip(), "CRAM OK: 2 tiers, 5 rows, 70 min; 8 links into the notes")
+        self.assertEqual(out.strip(), "CRAM OK: short plan 3 rows, 30 min; 2 tiers, 5 rows, 70 min; 9 links into the notes")
 
     def test_the_template_filled_in_order_passes(self):
         text = read(TEMPLATE)
         text = text[text.index("-->\n") + 4:]
         read_slot = re.search(r"\{\{NOTHING, OR [^{}]+\}\}", text).group(0)
-        fills = {"{{NOTES URL}}": [BASE] * 6, "{{ID}}": ["sec-2-basics", "sec-2-walks", "sec-2-basics", "sec-1-rules"],
-                 "{{MINUTES}}": ["30", "10", "20", "15", "15"], "{{N.K}}": ["2.1", "2.2", "2.1", "1.2"],
-                 "{{TOTAL}}": ["45"], "{{TIERS}}": ["2"], "{{DEPTH LABEL}}": ["Know cold", "Use", "Recognize"],
-                 read_slot: ["nothing"]}
+        fills = {"{{NOTES URL}}": [BASE] * 6,
+                 "{{ID}}": ["sec-2-walks", "sec-2-basics", "sec-2-walks", "sec-2-basics", "sec-1-rules"],
+                 "{{MUST-KNOW ID}}": ["sec-1-must-know"], "{{SHORT MINUTES}}": ["15", "15"],
+                 "{{MINUTES}}": ["10", "5", "30", "10", "20", "15", "15"],
+                 "{{N.K}}": ["2.2", "1.3", "2.1", "2.2", "2.1", "1.2"], "{{TOTAL}}": ["45"], "{{TIERS}}": ["2"],
+                 "{{DEPTH LABEL}}": ["Use", "Know cold", "Know cold", "Use", "Recognize"], read_slot: ["nothing"]}
         for slot, values in fills.items():
             for v in values:
                 self.assertIn(slot, text)
@@ -106,7 +112,7 @@ class Cram(unittest.TestCase):
             text = text.replace(slot, "x")
         rc, out, err = self.run_on(text)
         self.assertEqual(rc, 0, err)
-        self.assertIn("CRAM OK: 2 tiers, 3 rows, 45 min", out)
+        self.assertIn("CRAM OK: short plan 2 rows, 15 min; 2 tiers, 3 rows, 45 min", out)
         # Row 2's need is row 1; pointed at row 3's section instead, it fails.
         later = text.replace(f"needs: [§2.1]({BASE}#sec-2-basics)", f"needs: [§1.2]({BASE}#sec-1-rules)")
         self.assertNotEqual(later, text)
@@ -129,9 +135,17 @@ class Cram(unittest.TestCase):
             ((row4, row4.replace("#sec-1-rules", "#sec-1-sums")), f"#sec-1-sums again (line {row2})", "[§1.2 Rules]"),
             ((row4, row4.replace("#sec-1-rules", "#sec-1-ruels")), "#sec-1-ruels isn't an id in the notes page",
              "[§1.2 Rules]"),
-            (("**Out of time?**", "Out of time?"), "no **Out of time?** line", None),
-            (("#sec-1-must-know), [§2]", "#sec-1-sums), [§2]"), ("#sec-2-must-know)", "#sec-2-walks)"),
-             "the Out of time line links no Must-know list", "**Out of time?**"),
+            (("## Short plan (30 min)", "## Short plan (35 min)"), "the short plan says 35 min, its rows sum to 30",
+             "## Short plan"),
+            (("## Short plan (30 min)", "## Short plan (80 min)"), "the short plan is 80 min: at most 75",
+             "## Short plan"),
+            (("## Short plan (30 min)", "## Shortlist (30 min)"), "no ## Short plan (M min) section", None),
+            (("2. [§1.3 Must know]", "4. [§1.3 Must know]"),
+             "row 4 where row 2 belongs (the short plan numbers its rows from 1)", "4. [§1.3 Must know]"),
+            (("#sec-1-must-know) (5 min)", "#sec-2-walks) (5 min)"),
+             "#sec-2-walks again (line 12): read each section once in the short plan", "2. [§1.3 Must know]"),
+            (("## Tier 2: Rules (25 min)", "## Tier 2: Rules (25 min)\n\n## Short plan (5 min)"),
+             "a second ## Short plan section (line 8): keep one", "## Short plan (5 min)"),
             (("**Skip:** nothing", "Nothing to skip"), "no **Skip:** line", None),
             (("## Tonight", "## Tier 3: Tonight (0 min)"), "the last section is ## Tonight", None),
             (("## Tonight", "## Tonight\n\n## Tier 3: Late (5 min)"), "a tier after ## Tonight", "## Tier 3: Late"),
@@ -147,8 +161,7 @@ class Cram(unittest.TestCase):
              "**Skip:**"),
             (("read the loop, don't write it.", f"read the loop; see [§2]({BASE}#sec-2-nope)."),
              "#sec-2-nope isn't an id in the notes page", "#sec-2-nope"),
-            (("[§2](https://claude.ai/artifact/00000000-notes#sec-2-must-know).",
-              "[§2](https://claude.ai/artifact/00000000-notes#sec-2-must-know)\nand [§3](https://claude.ai/artifact/00000000-notes#sec-3-must-know)."),
+            (("while you read on.", "while you read on, then\n[§3](https://claude.ai/artifact/00000000-notes#sec-3-must-know)."),
              "#sec-3-must-know isn't an id in the notes page", "#sec-3-must-know"),
             (("## Tier 2: Rules (25 min)", "### Aside\n\n## Tier 2: Rules (25 min)"), "a heading that is neither",
              "### Aside"),
@@ -188,12 +201,13 @@ class Cram(unittest.TestCase):
                 self.fails(text[:text.index("## Tonight")] + tail, "## Tonight has no - item", None)
 
     def plain(self):
-        """The fixture as plain-text notes write it: rows and the Out of time line name sections
-        as text."""
-        text = re.sub(r"^(\d+\. )\[(§[\d.]+ [^\]]+)\]\([^)]*\)", r"\1\2", read(FIXTURE), flags=re.M)
+        return self.plain_of(read(FIXTURE))
+
+    def plain_of(self, text):
+        """A cram order as plain-text notes write it: rows and needs name sections as text."""
+        text = re.sub(r"^(\d+\. )\[(§[\d.]+ [^\]]+)\]\([^)]*\)", r"\1\2", text, flags=re.M)
         text = re.sub(r"\[(§[\d.]+)\]\([^)]*\)", r"\1", text)  # a needs link, as text
-        return re.sub(r"^\*\*Out of time\?\*\* .*$", "**Out of time?** Read only the Must-know lists of §1 and §2.",
-                      text, count=1, flags=re.M)
+        return text
 
     def run_plain(self, text):
         path = os.path.join(self.tmp, "cram-order.md")
@@ -206,15 +220,14 @@ class Cram(unittest.TestCase):
     def test_plain_text_notes(self):
         rc, out, err = self.run_plain(self.plain())
         self.assertEqual(rc, 0, err)
-        self.assertIn("CRAM OK: 2 tiers, 5 rows, 70 min; sections named as text", out)
+        self.assertIn("CRAM OK: short plan 3 rows, 30 min; 2 tiers, 5 rows, 70 min; sections named as text", out)
         rc, out, err = self.run_plain(self.plain().replace("4. §1.2 Rules", "4. §1.2 Rules (counting)", 1))
         self.assertEqual(rc, 0, err)
         for edit, message in (
                 (("4. §1.2 Rules", "4. §1.1 Sums"), ": §1.1 again"),
                 (("4. §1.2 Rules", f"4. [§1.2 Rules]({BASE}#sec-1-rules)"), "a row is K. §x.y Title (m min)"),
                 (("**Skip:** nothing", f"**Skip:** [§3]({BASE}#sec-3-gone)"), "a notes link, with plain-text notes"),
-                (("the Must-know lists of", "the lists of"), "the Out of time line names no Must-know list"),
-                (("(20 min)", "(25 min)"), "the tier says 45 min, its rows sum to 50"),
+                (("(20 min)", "(25 min)"), "the short plan says 30 min, its rows sum to 35"),
                 (("4. §1.2 Rules", "- §1.2 Rules"), "a row is K. §x.y Title (m min): the one thing, numbered"),
                 (("4. §1.2 Rules", "4) §1.2 Rules"), "a row is K. §x.y Title (m min): the one thing, numbered")):
             with self.subTest(message):
@@ -246,7 +259,7 @@ class Cram(unittest.TestCase):
         self.assertNotRegex(unlabelled, r"min\): (Know cold|Use|Recognize):")
         rc, out, err = self.run_on(unlabelled)
         self.assertEqual(rc, 0, err)
-        self.assertIn("CRAM OK: 2 tiers, 5 rows, 70 min", out)
+        self.assertIn("CRAM OK: short plan 3 rows, 30 min; 2 tiers, 5 rows, 70 min", out)
         warns = [line for line in err.splitlines() if "WARN" in line]
         self.assertEqual(len(warns), 1, err)
         self.assertIn("no row carries an S33 depth label", warns[0])
@@ -255,7 +268,7 @@ class Cram(unittest.TestCase):
         self.assertNotEqual(half, unlabelled)
         rc, out, err = self.run_on(half)
         self.assertEqual(rc, 1, out)
-        self.assertEqual(err.count(": no depth label"), 4, err)
+        self.assertEqual(err.count(": no depth label"), 7, err)  # 8 rows, the short plan's 3 among them
         self.assertNotIn("WARN", err)
         rc, out, err = self.run_plain(re.sub(r"(\(\d+ min\): )(Know cold|Use|Recognize): ", r"\1", self.plain()))
         self.assertEqual(rc, 0, err)
@@ -278,7 +291,7 @@ class Cram(unittest.TestCase):
         return text.replace(after, f"{after} needs: {tail}", 1)
 
     def read_already(self, text, line):
-        mark = "\n\n## Tier 1:"
+        mark = "\n\n## Short plan"
         self.assertIn(mark, text)
         return text.replace(mark, f"\n\n{line}{mark}", 1)
 
@@ -292,7 +305,7 @@ class Cram(unittest.TestCase):
         text = text.replace("before you add.", f"before you add. needs: [§2.1]({BASE}#sec-2-basics).", 1)
         rc, out, err = self.run_on(text)
         self.assertEqual((rc, err), (0, ""))
-        self.assertEqual(out.strip(), "CRAM OK: 2 tiers, 5 rows, 70 min; 12 links into the notes")
+        self.assertEqual(out.strip(), "CRAM OK: short plan 3 rows, 30 min; 2 tiers, 5 rows, 70 min; 13 links into the notes")
         # Read as needs, not as the one thing's text: the parser assemble.py shares splits them off.
         spec = importlib.util.spec_from_file_location("cram_check", CRAM_CHECK)
         cram_check = importlib.util.module_from_spec(spec)
@@ -368,14 +381,85 @@ class Cram(unittest.TestCase):
         text = read(os.path.join(SITE, "practice", "cram-order.md"))
         rc, out, err = self.run_on(text)
         self.assertEqual((rc, err), (0, ""))
-        self.assertEqual(out.strip(), "CRAM OK: 2 tiers, 5 rows, 70 min; 10 links into the notes")
-        # Its needs are live: §2.2 Walks ranked back above the §2.1 it needs (the order before
-        # K52, the tier's minutes unchanged) fails.
+        self.assertEqual(out.strip(), "CRAM OK: short plan 4 rows, 25 min; 2 tiers, 5 rows, 70 min; 13 links into the notes")
+        # Its needs are live: §2.2 Walks ranked back above the §2.1 it needs, in its short plan (the
+        # first such pair), fails.
         lines = text.splitlines()
         a = next(k for k, t in enumerate(lines) if t.startswith("1. [§2.1 Nodes and edges]"))
         self.assertTrue(lines[a + 1].startswith("2. [§2.2 Walks]"))
         lines[a], lines[a + 1] = "1." + lines[a + 1][2:], "2." + lines[a][2:]
         self.fails("\n".join(lines) + "\n", "needs §2.1 (#sec-2-basics), which no earlier row reads", "1. [§2.2 Walks]")
+
+    # ---- the short plan and the old Out of time line ----
+
+    OUT_OF_TIME = (f"**Out of time?** Read only the Must-know lists: [§1]({BASE}#sec-1-must-know), "
+                   f"[§2]({BASE}#sec-2-must-know).")
+
+    def old_form(self):
+        """The fixture as a cram order written before the short plan: the Out of time line in its
+        place."""
+        text = read(FIXTURE)
+        return text[:text.index("## Short plan")] + self.OUT_OF_TIME + "\n\n" + text[text.index("## Tier 1:"):]
+
+    def test_the_old_out_of_time_line_passes_with_one_warn(self):
+        rc, out, err = self.run_on(self.old_form())
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out.strip(), "CRAM OK: 2 tiers, 5 rows, 70 min; 8 links into the notes")
+        warns = err.splitlines()
+        self.assertEqual(len(warns), 1, err)
+        self.assertIn("WARN", warns[0])
+        self.assertIn("an **Out of time?** line and no ## Short plan section", warns[0])
+        self.assertIn("10-polish", warns[0])
+        # It still links a Must-know list, and plain-text notes still name one.
+        self.fails(self.old_form().replace("#sec-1-must-know), [§2]", "#sec-1-sums), [§2]")
+                   .replace("#sec-2-must-know)", "#sec-2-walks)"),
+                   "the Out of time line links no Must-know list", "**Out of time?**")
+        plain = re.sub(r"^\*\*Out of time\?\*\* .*$", "**Out of time?** Read only the Must-know lists of §1 and §2.",
+                       self.plain_of(self.old_form()), count=1, flags=re.M)
+        rc, out, err = self.run_plain(plain)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(err.count("WARN"), 1, err)
+        rc, out, err = self.run_plain(plain.replace("the Must-know lists of", "the lists of"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("the Out of time line names no Must-know list", err)
+
+    def test_both_forms_fail(self):
+        text = read(FIXTURE).replace("## Short plan", self.OUT_OF_TIME + "\n\n## Short plan", 1)
+        line = next(k for k, t in enumerate(text.splitlines(), 1) if t.startswith("**Out of time?**"))
+        self.fails(text, f"an **Out of time?** line beside the ## Short plan section (line {line + 2}), which "
+                         "replaces it: drop the line", "**Out of time?**")
+        self.assertNotIn("WARN", self.run_on(text)[2])
+
+    def test_neither_form_fails(self):
+        text = read(FIXTURE)
+        text = text[:text.index("## Short plan")] + text[text.index("## Tier 1:"):]
+        self.fails(text, "no ## Short plan (M min) section, M at most 75, right after the intro")
+
+    def test_the_short_plan_comes_before_the_tiers(self):
+        text = read(FIXTURE)
+        short = text[text.index("## Short plan"):text.index("## Tier 1:")]
+        moved = text.replace(short, "", 1).replace("**Skip:**", short + "**Skip:**", 1)
+        self.fails(moved, "the short plan after a tier: it comes right after the intro, before ## Tier 1",
+                   "## Short plan")
+
+    def test_the_short_plans_needs_are_its_own(self):
+        # Two reading lists: a short-plan row's need is an earlier short-plan row (or read
+        # already), never a tier's row, and a tier row's never a short-plan row.
+        walks = "power of the adjacency matrix.\n2. [§1.3"
+        text = read(FIXTURE).replace(walks, walks.replace(".\n", f". needs: [§2.1]({BASE}#sec-2-basics)\n"), 1)
+        self.fails(text, "needs §2.1 (#sec-2-basics), which no earlier row reads and the **Read already:** line "
+                         "doesn't list: add a row for §2.1 before it, inside the short plan's budget", "1. [§2.2 Walks]")
+        rc, _, err = self.run_on(self.read_already(text, f"**Read already:** [§2.1]({BASE}#sec-2-basics)."))
+        self.assertEqual((rc, err), (0, ""))
+        self.fails(self.needs(read(FIXTURE), self.BASICS, ("2.3", "sec-2-must-know")),
+                   "needs §2.3 (#sec-2-must-know), which no earlier row reads", self.ROW1)
+
+    def test_a_short_plan_with_no_rows(self):
+        text = read(FIXTURE)
+        a, b = text.index("1. [§2.2 Walks]"), text.index("\n## Tier 1:")
+        text = text[:a] + text[b:]
+        self.fails(text.replace("## Short plan (30 min)", "## Short plan (0 min)"), "a short plan with no rows",
+                   "## Short plan")
 
     def test_a_tier_with_no_rows(self):
         text = self.edited(("## Tier 2: Rules (25 min)", "## Tier 2: Rules (0 min)"))
@@ -388,8 +472,8 @@ class Cram(unittest.TestCase):
         no_tiers = "\n".join(l for l in lines if not l.startswith(("## Tier", "1.", "2.", "3.", "4.", "5.")))
         self.fails(no_tiers, "no ## Tier N: <name> (M min) heading")
         row = f"9. [§2.1 Basics]({BASE}#sec-2-basic) (5 min): x."
-        self.fails(self.edited(("**Out of time?**", row + "\n\n**Out of time?**")), "a reading row outside a tier",
-                   "9. [§2.1 Basics]")
+        self.fails(self.edited(("## Short plan", row + "\n\n## Short plan")),
+                   "a reading row outside a tier or the short plan", "9. [§2.1 Basics]")
 
     def test_one_https_base(self):
         self.fails(self.edited((f"{BASE}#sec-2-basics", "https://claude.ai/artifact/other#sec-2-basics")),

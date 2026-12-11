@@ -3,13 +3,19 @@
 
   cram_check.py [practice/cram-order.md] [--notes _build/notes.html] [--plain]
 
-The cram order is templates/cram-order.md.tmpl filled: a `# Cram order: <exam>` title, an
-`**Out of time?**` line linking at least one Must-know list (`#sec-N-must-know`), tiers
-`## Tier N: <name> (M min)` numbered from 1, an intro line before them naming the total
-(`<total> minutes in <N> tiers`), rows `K. [§x.y Title](URL#id) (m min): <depth label>: the one
-thing` numbered from 1 across the tiers, the depth label (S33) the label's words alone (Know cold,
+The cram order is templates/cram-order.md.tmpl filled: a `# Cram order: <exam>` title, an intro
+line naming the tiers' total (`<total> minutes in <N> tiers`), a `## Short plan (M min)` section
+right after it, then tiers `## Tier N: <name> (M min)` numbered from 1, rows
+`K. [§x.y Title](URL#id) (m min): <depth label>: the one thing` numbered from 1 across the tiers, the depth label (S33) the label's words alone (Know cold,
 Use, Recognize or Not on <exam>), without the statement it rests on, a `**Skip:**` line and a last `## Tonight` section with at
-least one `- ` item. It fails, naming the line, when a tier's minutes aren't its rows' sum or the
+least one `- ` item. The short plan's rows take the tiers' row form and rules, are numbered on
+their own from 1 and aren't in the intro's total; its M is at most SHORT_MAX (75) and its rows' sum,
+it comes before ## Tier 1, once, and holds at least one row, each section once, and a need in it is
+an earlier short-plan row or on the Read already line (a tier's need, likewise, an earlier tier
+row). It replaces the old `**Out of time?**` line, which must link a Must-know list
+(`#sec-N-must-know`): an order with that line and no short plan was written before it and passes,
+with one WARN (OLD_OUT_OF_TIME, FB-015) naming 10-polish as the pass that replaces it; one with
+both fails, and one with neither. It fails, naming the line, when a tier's minutes aren't its rows' sum or the
 intro's total and tier count aren't the tiers' (run B's two copies drifted apart on exactly
 this), a tier has no rows, Tonight has no item, a row or tier is out of order or off the format
 or outside a tier, a row has no depth label or more than its words while another row has one
@@ -27,13 +33,13 @@ A cram order in which no row carries a depth label was written before S33: it pa
 WARN line (PRE_S33, FB-015) naming 10-polish as the pass that adds the labels, and assemble.py's map shows
 its rows without them, so a hub built before the rule still builds.
 A notes link is any `](URL#id)` on any line, a title in double quotes after the URL allowed;
-the mock line links the mock page with no `#id`, so it isn't one. A link target holding a `#` in
+the mock line (`**Then the mock:**`) links the mock page with no `#id`, so it isn't one. A link target holding a `#` in
 any other form (angle brackets, a title in single quotes or parentheses), a link split across
 lines, a raw <a> tag, a bare URL with a `#`, reference-style links and autolinks are refused, and
 so is a reading row written as a bullet or indented.
 
 With --plain, for plain-text notes (04-write step 6: no notes page, cross-references as text),
-a row names its section as text, `K. §x.y Title (m min): the one thing`, the Out of time line
+a row names its section as text, `K. §x.y Title (m min): the one thing`, an old Out of time line
 names the Must-know lists, no notes link is allowed and no notes page is read; every other check
 holds, a need and a Read already item named as text too (`needs: §x.y, §p.q`).
 
@@ -59,6 +65,9 @@ import sys
 
 TITLE = re.compile(r"^# Cram order: \S")
 TIER = re.compile(r"^## Tier (\d+): (.+) \((\d+) min\)$")
+# The short plan: one section right after the intro, its own rows, at most SHORT_MAX minutes.
+SHORT = re.compile(r"^## Short plan \((\d+) min\)$")
+SHORT_MAX = 75
 ROW = re.compile(r"^(\d+)\. \[§[\d.]+ [^\]]+\]\([^)\s#]*#([^)\s]+)\) \((\d+) min\): \S.*$")
 PLAIN_ROW = re.compile(r"^(\d+)\. (§[\d.]+) [^\[\]]+? \((\d+) min\): \S.*$")
 TARGET = re.compile(r"\]\(([^)]*)\)")
@@ -82,6 +91,11 @@ NEEDS_FORM = {False: "needs: [§x.y](URL#id), [§p.q](URL#id)", True: "needs: §
 PRE_S33 = ("no row carries an S33 depth label (Know cold, Use, Recognize or Not on <exam>): a cram "
            "order written before S33, so the map shows its rows without labels; a 10-polish pass "
            "adds them")
+# A cram order written before the short plan carries the **Out of time?** line instead; it builds,
+# with this warning.
+OLD_OUT_OF_TIME = ("an **Out of time?** line and no ## Short plan section: a cram order written before "
+                   "the short plan, which still builds; a 10-polish pass replaces the line with "
+                   "the section")
 
 
 def split_needs(text, plain=False):
@@ -142,13 +156,17 @@ def check(lines, ids, plain=False, warnings=None):
     """(problems, summary) for the cram order's lines against the notes page's ids; with plain,
     for plain-text notes, whose rows name their section as text. When no row carries a depth
     label (a cram order written before S33), PRE_S33 is appended to warnings (a list) instead of
-    a problem per row; when some rows carry one, each row without one is a problem."""
+    a problem per row; when some rows carry one, each row without one is a problem. A cram order
+    with the old **Out of time?** line and no short plan appends OLD_OUT_OF_TIME to warnings."""
     row_re, row_form = (PLAIN_ROW, "K. §x.y Title (m min): the one thing") if plain else \
         (ROW, "K. [§x.y Title](URL#id) (m min): the one thing")
-    bad, links, tiers, rows, seen = [], [], [], 0, {}
-    section, out_of_time, skip, intro, tonight = None, False, False, None, 0
+    bad, links, tiers, short = [], [], [], None
+    section, out_of_time, skip, intro, tonight = None, None, False, None, 0
     labelled, unlabelled = 0, []
-    read, read_line, wants = {}, None, []
+    read, read_line = {}, None
+    # The short plan's rows and the tiers' are two reading lists: each numbers its rows from 1,
+    # reads each section once, and meets a row's needs from its own earlier rows.
+    lists = {"short": {"rows": 0, "seen": {}, "wants": []}, "tier": {"rows": 0, "seen": {}, "wants": []}}
     if not lines or not TITLE.match(lines[0][1]):
         bad.append(f"{lines[0][0] if lines else 1}: the file starts with its # Cram order: <exam> title")
     for k, (n, t) in enumerate(lines):
@@ -163,10 +181,10 @@ def check(lines, ids, plain=False, warnings=None):
                        f'in double quotes')
         if OTHER_LINK.search(t):
             bad.append(f"{n}: a reference-style link or an autolink: write [text](URL#id)")
-        if not tiers and intro is None and INTRO.search(t):
+        if not tiers and short is None and intro is None and INTRO.search(t):
             intro = (n, int(INTRO.search(t).group(1)), int(INTRO.search(t).group(2)))
         if t.startswith("**Out of time?**"):
-            out_of_time = True
+            out_of_time = n
             if plain and "Must-know" not in t:
                 bad.append(f"{n}: the Out of time line names no Must-know list")
             elif not plain and not any(i.endswith("-must-know") for _, i in found):
@@ -187,7 +205,7 @@ def check(lines, ids, plain=False, warnings=None):
             read_line = n if read_line is None else read_line
             continue
         if t.startswith("#") and k:
-            m = TIER.match(t)
+            m, s = TIER.match(t), SHORT.match(t)
             if m:
                 if section == "tonight":
                     bad.append(f"{n}: a tier after ## Tonight")
@@ -195,22 +213,35 @@ def check(lines, ids, plain=False, warnings=None):
                     bad.append(f"{n}: tier {m.group(1)} where tier {len(tiers) + 1} belongs")
                 tiers.append({"line": n, "minutes": int(m.group(3)), "rows": []})
                 section = "tier"
+            elif s:
+                if short is not None:
+                    bad.append(f"{n}: a second ## Short plan section (line {short['line']}): keep one")
+                elif tiers or section == "tonight":
+                    bad.append(f"{n}: the short plan after a tier: it comes right after the intro, "
+                               "before ## Tier 1")
+                if int(s.group(1)) > SHORT_MAX:
+                    bad.append(f"{n}: the short plan is {s.group(1)} min: at most {SHORT_MAX}")
+                short = short or {"line": n, "minutes": int(s.group(1)), "rows": []}
+                section = "short"
             elif t.strip() == "## Tonight":
                 section = "tonight"
             else:
-                bad.append(f"{n}: a heading that is neither ## Tier N: <name> (M min) nor ## Tonight")
+                bad.append(f"{n}: a heading that is neither ## Short plan (M min), ## Tier N: <name> "
+                           "(M min) nor ## Tonight")
                 section = None
             continue
         if section == "tonight" and re.match(r"^- \S", t):
             tonight += 1
-        if re.match(r"^\d+\. ", t) and section == "tier":
+        if re.match(r"^\d+\. ", t) and section in ("tier", "short"):
             m = row_re.match(t)
             if not m:
                 bad.append(f"{n}: a row is {row_form}")
                 continue
-            rows += 1
-            if int(m.group(1)) != rows:
-                bad.append(f"{n}: row {m.group(1)} where row {rows} belongs")
+            own = lists[section]
+            own["rows"] += 1
+            if int(m.group(1)) != own["rows"]:
+                bad.append(f"{n}: row {m.group(1)} where row {own['rows']} belongs"
+                           + (" (the short plan numbers its rows from 1)" if section == "short" else ""))
             text, needs, ok = split_needs(t.split(" min): ", 1)[1], plain)
             if not ok:
                 bad.append(f"{n}: a needs list is `{NEEDS_FORM[plain]}`, at the row's end")
@@ -219,26 +250,29 @@ def check(lines, ids, plain=False, warnings=None):
             else:
                 unlabelled.append(n)
             name = m.group(2) if plain else f"#{m.group(2)}"
-            if name in seen:
-                bad.append(f"{n}: {name} again (line {seen[name][0]}): read each section once")
-            wants += [(n, num, key, rows) for num, key in needs or []]
-            seen.setdefault(name, (n, rows))
-            tiers[-1]["rows"].append(int(m.group(3)))
+            if name in own["seen"]:
+                bad.append(f"{n}: {name} again (line {own['seen'][name][0]}): read each section once"
+                           + (" in the short plan" if section == "short" else ""))
+            own["wants"] += [(n, num, key, own["rows"]) for num, key in needs or []]
+            own["seen"].setdefault(name, (n, own["rows"]))
+            (short if section == "short" else tiers[-1])["rows"].append(int(m.group(3)))
         elif row_re.match(t):
-            bad.append(f"{n}: a reading row outside a tier")
-        elif section == "tier" and (found or odd or "§" in t) and re.match(r"^\s*([-*+]|\d+\.)\s", t):
+            bad.append(f"{n}: a reading row outside a tier or the short plan")
+        elif section in ("tier", "short") and (found or odd or "§" in t) and re.match(r"^\s*([-*+]|\d+\.)\s", t):
             bad.append(f"{n}: a row is {row_form}, numbered and unindented")
-        elif section == "tier" and re.search(r"\(\d+ min\)", t):
+        elif section in ("tier", "short") and re.search(r"\(\d+ min\)", t):
             bad.append(f"{n}: a row is {row_form}, numbered `K.`")
-    for n, num, key, row in wants:
-        at = seen.get(key)
-        if key in read or (at and at[1] < row):
-            continue
-        what = num if plain else f"{num} ({key})"
-        later = f" (line {at[0]} reads it later)" if at and at[1] > row else ""
-        bad.append(f"{n}: needs {what}, which no earlier row reads and the **Read already:** line "
-                   f"doesn't list{later}: add a row for {num} before it, inside the tier's budget, or "
-                   f"start this row at {num}")
+    for which, own in lists.items():
+        for n, num, key, row in own["wants"]:
+            at = own["seen"].get(key)
+            if key in read or (at and at[1] < row):
+                continue
+            what = num if plain else f"{num} ({key})"
+            later = f" (line {at[0]} reads it later)" if at and at[1] > row else ""
+            where = "the short plan's" if which == "short" else "the tier's"
+            bad.append(f"{n}: needs {what}, which no earlier row reads and the **Read already:** line "
+                       f"doesn't list{later}: add a row for {num} before it, inside {where} budget, or "
+                       f"start this row at {num}")
     if labelled:
         bad += [f"{n}: no depth label (Know cold, Use, Recognize or Not on <exam>, its words alone, then "
                 "a colon) before the one thing (S33), which the order's other rows carry" for n in unlabelled]
@@ -252,14 +286,25 @@ def check(lines, ids, plain=False, warnings=None):
             bad.append(f"{tier['line']}: a tier with no rows")
         elif got != tier["minutes"]:
             bad.append(f"{tier['line']}: the tier says {tier['minutes']} min, its rows sum to {got}")
+    if short is not None:
+        got = sum(short["rows"])
+        if not short["rows"]:
+            bad.append(f"{short['line']}: a short plan with no rows")
+        elif got != short["minutes"]:
+            bad.append(f"{short['line']}: the short plan says {short['minutes']} min, its rows sum to {got}")
     total = sum(t["minutes"] for t in tiers)
     if intro is None:
         bad.append("no intro line naming the total and the tiers (<total> minutes in <N> tiers)")
     elif (intro[1], intro[2]) != (total, len(tiers)):
         bad.append(f"{intro[0]}: the intro says {intro[1]} minutes in {intro[2]} tiers, the tiers make "
                    f"{total} minutes in {len(tiers)}")
-    if not out_of_time:
-        bad.append("no **Out of time?** line")
+    if short is not None and out_of_time is not None:
+        bad.append(f"{out_of_time}: an **Out of time?** line beside the ## Short plan section (line "
+                   f"{short['line']}), which replaces it: drop the line")
+    elif out_of_time is not None and warnings is not None:
+        warnings.append(OLD_OUT_OF_TIME)
+    elif short is None and out_of_time is None:
+        bad.append(f"no ## Short plan (M min) section, M at most {SHORT_MAX}, right after the intro")
     if not skip:
         bad.append("no **Skip:** line (write **Skip:** nothing, when nothing is skipped)")
     if section != "tonight":
@@ -274,15 +319,17 @@ def check(lines, ids, plain=False, warnings=None):
         bad.append(f"the notes links' base {bases[0] or '(none)'} isn't the published page's https:// URL")
     bad += [f"{n}: #{i} isn't an id in the notes page" for n, _, i in links if i not in ids]
     tail = "sections named as text" if plain else f"{len(links)} links into the notes"
-    return bad, f"{len(tiers)} tiers, {rows} rows, {total} min; {tail}"
+    head = f"short plan {len(short['rows'])} rows, {short['minutes']} min; " if short else ""
+    return bad, f"{head}{len(tiers)} tiers, {lists['tier']['rows']} rows, {total} min; {tail}"
 
 
 def blocks(lines):
     """The parts the notes page's exam-day map shows, from a cram order check() passed (assemble.py
-    renders them): {"tiers": [(name, minutes, [(line, row text)])], "skip": (line, text) or None,
-    "out_of_time": (line, text) or None}. A row's text is the whole `K. [...](...) (m min): ...`
-    line; mock lines, the intro and ## Tonight are left out."""
-    tiers, skip, out_of_time, section = [], None, None, None
+    renders them): {"short": (minutes, [(line, row text)]) or None, "tiers": [(name, minutes,
+    [(line, row text)])], "skip": (line, text) or None, "out_of_time": (line, text) or None}. A
+    row's text is the whole `K. [...](...) (m min): ...` line; mock and timed-practice lines, the
+    intro and ## Tonight are left out."""
+    short, tiers, skip, out_of_time, section = None, [], None, None, None
     for n, t in lines:
         if t.startswith("**Out of time?**"):
             out_of_time = (n, t)
@@ -290,17 +337,21 @@ def blocks(lines):
         if t.startswith("**Skip:**"):
             skip = (n, t)
             continue
-        m = TIER.match(t)
+        m, s = TIER.match(t), SHORT.match(t)
         if m:
             tiers.append((m.group(2), int(m.group(3)), []))
             section = "tier"
             continue
+        if s:
+            short = (int(s.group(1)), [])
+            section = "short"
+            continue
         if t.strip() == "## Tonight":
             section = "tonight"
             continue
-        if section == "tier" and ROW.match(t):
-            tiers[-1][2].append((n, t))
-    return {"tiers": tiers, "skip": skip, "out_of_time": out_of_time}
+        if section in ("tier", "short") and ROW.match(t):
+            (short if section == "short" else tiers[-1])[-1].append((n, t))
+    return {"short": short, "tiers": tiers, "skip": skip, "out_of_time": out_of_time}
 
 
 def main(argv=None):

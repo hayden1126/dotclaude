@@ -5,7 +5,13 @@ minute, plus the time of each mock below.
 Read in order and stop where time runs out. Each row is one section of the notes and the one
 thing to take from it.
 
-**Out of time?** Read only the Must-know lists: [§1](https://claude.ai/artifact/00000000-notes#sec-1-must-know), [§2](https://claude.ai/artifact/00000000-notes#sec-2-must-know).
+## Short plan (30 min)
+
+Only 30 minutes? Read these three instead of the tiers, then stop.
+
+1. [§2.2 Walks](https://claude.ai/artifact/00000000-notes#sec-2-walks) (20 min): Use: a walk count is an entry of a power of the adjacency matrix.
+2. [§1.3 Must know](https://claude.ai/artifact/00000000-notes#sec-1-must-know) (5 min): Know cold: the range sum and the three rules.
+3. [§2.3 Must know](https://claude.ai/artifact/00000000-notes#sec-2-must-know) (5 min): Know cold: the degree sum and the walk count.
 
 ## Tier 1: Traces and counts (45 min)
 
