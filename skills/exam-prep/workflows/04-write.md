@@ -78,11 +78,13 @@ lines). What every writer is held to, beyond STYLE:
   with a `> **In short:**` box of labelled bullets (Rule, Why, Steps, Example, Trap, Answer form:
   only those that apply, in that order). Concise cuts words, never a step, a condition or the tiny
   example (S18); every symbol in the box is defined there; the full explanation follows and says
-  everything the box does, but a Recognize subsection is its box alone, plus its figure when the
-  section is `Diagram-taught: yes` (S35).
+  everything the box does, but a Recognize subsection is its Depth line, its box and its How it's
+  tested line, plus its figure when the section is `Diagram-taught: yes` (S35).
 - **Length follows depth** (S35). Each subsection stays within its depth's word cap (Know cold
-  900, Use 600, Recognize 150, Not on <exam> 150; the Must-know list has none), and the section
-  within its backbone `Words:` ceiling; the brief carries both. A cap is met by cutting repeats,
+  900, Use 600, Recognize 150, Not on <exam> 150; the Must-know list has none), and the section's
+  capped subsections (all but the Must-know list and any `Not on <exam>` one) within its backbone
+  `Words:` ceiling; the brief carries both. Its worked examples are the ones the backbone lists,
+  at most S35's count for the label. A cap is met by cutting repeats,
   second examples and background, never a definition, a condition or the tiny instance (S18).
 - **Diagram first** (S11, FB-115). A section the backbone marks `Diagram-taught: yes` leads with its
   figure, right after the first subsection's box, and its words annotate the figure. Each figure
@@ -128,7 +130,8 @@ The main session runs these, since delegated agents can't run scripts (L07):
    Depth line (`cap unknown`), each section over its ceiling (`over its ceiling: <W> words in its
    capped subsections, ceiling <C> (<p>% over)`), and the total against PLAN.md's `Notes:`
    minutes. W, set against the ceiling, is the section's capped subsections' words summed (every
-   `##` subsection but the `-must-know` one), never the whole file; the section's own line still
+   `##` subsection but the `-must-know` one and each one whose Depth line reads `Not on <exam>`),
+   never the whole file; the section's own line still
    prints the whole file's words and minutes. It warns and never blocks (FB-015): it exits 0
    whatever it finds. In a section this run writes, a section more than 15% over its ceiling, or a
    Know cold, Use or Recognize subsection more than 15% over its cap, goes back to its writer

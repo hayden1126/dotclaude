@@ -269,15 +269,16 @@ them on PLAN.md's line and the view rebuilt from item 2 here (more minutes tag m
    backbone's How it's tested rows. A generated mock never ranks. The ranking rests on one exam's
    evidence (hard rule 8), so STATUS logs which source ranked it, as a modelling choice. Once the
    cram order exists (`08-practice` step 7, ranked the same way), follow its rows' order. A
-   subsection under a `Not on <exam>` banner, or one a MANIFEST.md topic cut takes out, has no
-   rank.
+   subsection under a `Not on <exam>` banner or whose Depth line reads `Not on <exam>`, or one a
+   MANIFEST.md topic cut takes out, has no rank.
 2. **Tag**, in that order, in the Markdown: per subsection one worked example, `> **Worked example
    N.K: title** {#ex-N-slug .rv}`, and the pitfall that goes with it, `> **Pitfall:** {.rv} ...`
    (`_build/CONVERT.md`'s `.rv`), until the budget is spent. Only a block directly inside its
    section takes the tag, never one inside a list, another callout, a `Not on <exam>` banner or an
    `Unverified` callout, nor any block of a section whose banner comes before its first `##`
    subsection (its first `h3` on the page: cut or unverified whole, so the view leaves it out,
-   Must-know list and all): `assemble.py` refuses
+   Must-know list and all), nor any block of a subsection whose Depth line reads `Not on <exam>`
+   (the view leaves it out whole too): `assemble.py` refuses
    each. Must-know lists and concise boxes are otherwise always in the view, untagged, and count toward
    the budget before any tag does. No text is added: a subsection with no worked example or pitfall shows only through
    its Must-know line.

@@ -47,7 +47,8 @@ the skill's.
   Must-know list) is left out whole, its Must-know list and rail entries included, and
   `assemble.py` refuses an `rv` block in it; a banner further down hides only itself. A subsection
   whose Depth line (`p.connects`) reads `Depth: Not on <exam>` leaves the view whole: its `h3`, its
-  concise box, its `rv` blocks and the rest, and its rail entry. Once the map has a cram block, sections and their rail entries take the order
+  concise box and the rest, and its rail entry; `assemble.py` refuses an `rv` block in it, as in a
+  banner's section. Once the map has a cram block, sections and their rail entries take the order
   of each section's first row in it (CSS `order`; subsections keep theirs, and sections it names
   no row for follow in page order). A link to anything the view hides switches to Full notes, then
   jumps (a link to a figure pins the figure instead and stays in the view: C5), and so does a load of the page at such a target's hash, or a hash change to one, with the

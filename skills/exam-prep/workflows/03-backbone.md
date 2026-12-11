@@ -35,13 +35,14 @@ worked example; definitional material stays brief. Mark each section `concise` o
 **Depth labels and word ceilings** (STYLE S33, S35). Give each subsection its depth label in its
 row's Depth cell: Know cold, Use, Recognize or Not on <exam>, from CLAUDE.md's exam-format
 statement, or `inferred` with the reason; its writer opens the subsection with that label. Each
-label has a fixed word cap, whatever the hours: Know cold 900, Use 600, Recognize 150 (its concise
-box alone, plus its figure when the section is `Diagram-taught: yes`), Not on <exam> 150; the
-Must-know list has none. The caps are unmeasured starting values, about half of round 3's
+label has a fixed word cap, whatever the hours: Know cold 900, Use 600, Recognize 150 (its Depth
+line, its concise box and its How it's tested line, plus its figure when the section is
+`Diagram-taught: yes`), Not on <exam> 150; the Must-know list has none. The caps are unmeasured starting values, about half of round 3's
 medians, which a later retro tunes. Then write each section's word ceiling on its own line under
 its table, `- Words: <W>`, W the smaller of:
 
-- its subsections' caps added up;
+- its subsections' caps added up, leaving out the Must-know list and every `Not on <exam>`
+  subsection, as `notes_size.py` leaves them out;
 - its share of the reading time: PLAN.md's `Notes: <N> minutes of reading` times 150 words a
   minute, times the section's weight over the weight of every section, a subsection weighing 3
   for Know cold, 2 for Use, 1 for Recognize and Not on <exam> (the Must-know list nothing). With
@@ -51,8 +52,16 @@ Round W down to a whole word. `notes_size.py` (`04-write` step 4) reads the firs
 section's block, from its `## §N` heading to the next `## ` (`Words: 2,400` reads too), and counts
 each subsection from its `##` heading to the next heading of that level or higher. It sets W
 against the section's capped subsections' words summed, every `##` subsection but the
-`-must-know` one, never the whole file: the Must-know list, which has no cap, counts toward no
-ceiling.
+`-must-know` one and each one whose Depth line reads `Not on <exam>`, never the whole file: the
+Must-know list, which has no cap, counts toward no ceiling, and a `Not on <exam>` subsection, kept
+and never cut (FB-121), counts toward none either; its words over its 150 cap are reported as a
+note.
+
+**Worked examples per depth** (S35). The section's `Worked examples:` line lists at most S35's
+count for each subsection's label: one for Know cold, at most one for Use, none for Recognize or
+`Not on <exam>`. A second example for a Know cold subsection is listed only when the student asked
+for it, with the ask logged in STATUS. `compare-notes.py` fails NOT IN THE NOTES on any listed
+example the notes leave out, so an example past the count would force its writer past S35.
 
 ## Step 3: Fix the ids
 
@@ -146,6 +155,7 @@ answer), never a student signal or a guess (FB-012).
 
 ## Step 7: Generate the worked examples
 
+Generate only the examples the backbone lists, within step 2's count per depth label (S35).
 Worked examples use fresh numbers, not the homework's (FB-071). Their data and every trace come
 from the checker (`python3 -I _build/verify/examples.py` writes
 `_build/verify/examples.out.md`): a hand-picked input has been unsolvable or degenerate, and hand

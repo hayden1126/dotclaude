@@ -299,10 +299,11 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
 - Length (STYLE.md S35): each subsection stays within its depth's word cap, whatever the time
   the student has: Know cold 900 words (its box, its full explanation and one worked example),
   Use 600 (its box, then only what the box can't carry, at most one worked example), Recognize
-  150 (its box alone{{DIAGRAM-TAUGHT: , plus its figure}}), Not on {{EXAM}} 150; the Must-know
-  list has none. The section's capped subsections (every `##` subsection but the Must-know list)
+  150 (its Depth line, its box and its How it's tested line{{DIAGRAM-TAUGHT: , plus its
+  figure}}, no worked example), Not on {{EXAM}} 150; the Must-know list has none. The section's
+  capped subsections (every `##` subsection but the Must-know list and each Not on {{EXAM}} one)
   stay within its ceiling together, {{WORDS: the backbone's `Words:` line for §{{N}}}} words; the
-  Must-know list counts toward no ceiling. A subsection's words run from its `##` heading to the
+  Must-know list and a Not on {{EXAM}} subsection count toward no ceiling. A subsection's words run from its `##` heading to the
   next heading of that level or higher. Meet a cap by cutting repeats, second examples and background, never a
   definition, a condition or the tiny instance (S18). The main session measures the file after
   you report and sends back a section more than 15% over its ceiling or a Know cold, Use or
@@ -310,7 +311,8 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   note, its material kept (FB-121).
 - Concise box (STYLE.md S34): each subsection but the Must-know list opens, after its Depth line,
   with its box, then the full explanation, which the box never replaces, but a Recognize
-  subsection is its box alone{{DIAGRAM-TAUGHT: , plus its figure}} (S35):
+  subsection is its Depth line, its box and its How it's tested line{{DIAGRAM-TAUGHT: , plus its
+  figure}} (S35):
 
   > **In short:**
   > - **Rule:** <the rule, with its condition>
@@ -407,7 +409,8 @@ main session checks each finding and applies the fixes.
      instructor's statement or marked inferred with the reason. Each concise box (S34, FB-094) matches
      the full text below it: nothing in the box that the text doesn't support, no condition the
      text states dropped from it, and its Example's numbers the text's or the checker's. A
-     Recognize subsection is its box alone, plus its figure in a diagram-taught section (S35): no
+     Recognize subsection is its Depth line, its box and its How it's tested line, plus its figure
+     in a diagram-taught section (S35): no
      full text below it is no finding, and its box is checked against its cited source instead. A
      diagram-taught section (the backbone's `Diagram-taught: yes`) leads with its figure (S11, FB-115).
      A skill rule id in the text, such as (S12) or (FB-123), is a finding.
