@@ -422,6 +422,15 @@ class AssembleTest(unittest.TestCase):
         with open(CHASSIS, encoding="utf-8") as f:
             self.assertRefused(self.hub(chassis=f.read()), "not filled")
 
+    def test_unfilled_search_summary_refused(self):
+        # The head's claude:search meta (06-site step 1 fills it) is a placeholder like any other.
+        chassis = re.sub(r"\{\{(?!SEARCH SUMMARY\}\})[^}]*\}\}", "Filled", read(CHASSIS))
+        self.assertRefused(self.hub(chassis=chassis), "placeholder {{SEARCH SUMMARY}} not filled")
+
+    def test_the_search_meta_follows_the_title(self):
+        self.assertRegex(read(CHASSIS),
+                         r'\n<title>\{\{TITLE\}\}</title>\n<meta name="claude:search" content="\{\{SEARCH SUMMARY\}\}">\n')
+
     def test_marker_missing_refused(self):
         h = self.hub(chassis=filled_chassis().replace("<!-- SECTIONS -->", ""))
         self.assertRefused(h, "<!-- SECTIONS --> appears 0 times")

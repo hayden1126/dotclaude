@@ -181,8 +181,15 @@ Only a step-through may add unstyled hook classes for its handler, each named `f
   inline before their text. It sits right under its `h3` (after the Depth line, when there is
   one), so the box is what a skim reads first, and the Review view shows every box with its `h3`.
   `verify_page.mjs` fails a Review view that hides one.
-- The page is a fragment (title, font links, style, body content, scripts), as past runs
-  published it: the artifact host wraps it in a standards-mode document, and `verify_page.mjs`
+- The page's head carries `<meta name="claude:search" content="...">` right after its `<title>`:
+  two to four plain sentences on the course and the exam (what the notes cover, the exam's day
+  and scope), no markup and no double quotes. The chassis holds it as the placeholder
+  `{{SEARCH SUMMARY}}`, which `06-site` step 1 fills in `_build/chassis.html` with the title, and
+  `assemble.py` refuses a page with it unfilled, as it does any placeholder. `videos.py` fills it
+  on the watch list (its course, exam and topics), and `mockpage.py` on the mock page, from
+  `templates/mock-page.html`'s own copy of the tag (the mock's title, size and topics).
+- The page is a fragment (title, search summary, font links, style, body content, scripts), as
+  past runs published it: the artifact host wraps it in a standards-mode document, and `verify_page.mjs`
   wraps it the same way before checking it, since loaded alone it renders in quirks mode (L19).
 
 ## Changing the look
