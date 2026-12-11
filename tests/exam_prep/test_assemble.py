@@ -1187,6 +1187,22 @@ class AssembleTest(unittest.TestCase):
         self.assertRefused(self.cram_hub(plan="- Review view: 2 minutes of reading\n", sec1=kept, cram=None),
                            "over PLAN.md's 2")
 
+    def test_a_cut_subsection_leaves_whole_with_its_box_before_the_depth_line(self):
+        # The chassis and verify_page.mjs collect the cut h3s first and hide the whole subsection,
+        # so a box or rv block above the Depth line stays out too.
+        cut = ('<h3 id="sec-1-cut">1.0 Cut</h3>\n  ' + self.BOX + RV_PITFALL
+               + '<p class="connects"><strong>Depth:</strong> Not on Exam 1 <a class="slink">D1 p.2</a>.</p>\n  ')
+        sec1 = SEC1.replace('<h3 id="sec-1-basics">1.1 Basics</h3>\n',
+                            cut + '<h3 id="sec-1-basics">1.1 Basics</h3>\n  ' + self.BOX, 1)
+        shown = [e["tag"] + "#" + e["attrs"].get("id", "") + "." + e["attrs"].get("class", "")
+                 for e in assemble.review_parts(assemble.Tree(sec1).root["kids"][0])]
+        self.assertEqual(shown, ["h2#.", "h3#sec-1-basics.", "div#.concise"])
+        # One pattern on both sides: the JS reads `^Depth: Not on \S` on the whitespace-normalised
+        # text, so `Depth:Not on` (no space) cuts nothing there and nothing here.
+        loose = sec1.replace("<strong>Depth:</strong> Not on", "<strong>Depth:</strong>Not on", 1)
+        shown = [e["attrs"].get("id", "") for e in assemble.review_parts(assemble.Tree(loose).root["kids"][0])]
+        self.assertIn("sec-1-cut", shown)
+
     def test_a_concise_box_out_of_form_refused(self):
         li = '<li><strong>{}:</strong> x.</li>'
         bad = [

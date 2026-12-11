@@ -170,7 +170,9 @@ REVIEW_LINE = re.compile(r"^- Review view:(.*)$")
 # A banner label that takes a section out of the Review view when it comes before the first h3.
 OUT_LABEL = re.compile(r"Not on \S.*|Unverified")
 # A subsection's Depth line (p.connects) that takes it out of the Review view, h3 and box.
-NOT_ON_DEPTH = re.compile(r"Depth:\s*Not on\s+\S")
+# Read on the line's textContent (content_of), whitespace-normalised, as the chassis and
+# verify_page.mjs read /^Depth: Not on \S/.
+NOT_ON_DEPTH = re.compile(r"^Depth: Not on \S")
 TOGGLE = re.compile(r"<!-- REVIEW TOGGLE -->(.*?)<!-- /REVIEW TOGGLE -->", re.S)
 CRAM = os.path.join("practice", "cram-order.md")
 # What a writer agent leaves behind in a fragment, by line: its tool-call markup, as a tag or as
@@ -620,6 +622,12 @@ def text_of(node, skip=frozenset()):
     return " ".join(k if isinstance(k, str) else text_of(k, skip) for k in node["kids"])
 
 
+def content_of(node):
+    """node's text as the DOM's textContent gives it: its strings joined with nothing between
+    them, where text_of puts a space between an element and the text after it."""
+    return "".join(k if isinstance(k, str) else content_of(k) for k in node["kids"])
+
+
 def label_of(node):
     lab = next((e for e in elements(node) if "lab" in classes_of(e)), None)
     return " ".join(text_of(lab).split()) if lab else ""
@@ -797,23 +805,29 @@ def review_parts(section):
     one, and each
     Must-know h3 (id ending -must-know) with the first list after it; none of a section a banner
     takes out (out_of_review), and none of a subsection whose Depth line (p.connects) reads
-    `Depth: Not on <exam>` (S33): its h3, its box and its rv blocks stay out."""
+    `Depth: Not on <exam>` (S33): its h3, its box and its rv blocks stay out, wherever the Depth
+    line sits in it. As in the chassis and verify_page.mjs, a first pass collects the cut h3s and
+    the second leaves each one's subsection out whole."""
     if out_of_review(section):
         return []
+    kids = [k for k in section["kids"] if isinstance(k, dict)]
+    cuts, h3 = [], None
+    for k in kids:
+        if k["tag"] == "h3":
+            h3 = k
+        elif h3 is not None and k["tag"] == "p" and "connects" in classes_of(k) \
+                and NOT_ON_DEPTH.match(" ".join(content_of(k).split())):
+            cuts.append(h3)
     shown, h3, must, cut = [], None, False, False
-    for k in section["kids"]:
-        if not isinstance(k, dict):
-            continue
+    for k in kids:
         if k["tag"] == "h2":
             shown.append(k)
         elif k["tag"] == "h3":
-            h3, must, cut = k, k["attrs"].get("id", "").endswith("-must-know"), False
+            h3 = k
+            cut = any(c is k for c in cuts)  # by identity: == on these dicts recurses
+            must = not cut and k["attrs"].get("id", "").endswith("-must-know")
             if must:
                 shown.append(k)
-        elif h3 is not None and k["tag"] == "p" and "connects" in classes_of(k) \
-                and NOT_ON_DEPTH.match(" ".join(text_of(k).split())):
-            cut = True
-            shown = [e for e in shown if e is not h3]  # by identity: == on these dicts recurses
         elif cut:
             continue
         elif {"rv", "concise"} & classes_of(k):
