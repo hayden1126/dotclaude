@@ -209,6 +209,21 @@ class NotesSize(unittest.TestCase):
         self.assertNotIn("over its ceiling", out)
         self.assertIn("  over its cap: sec-4-old, Not on <exam>, ", out)
 
+    def test_a_depth_line_is_read_as_the_other_readers_read_it(self):
+        # Whitespace-normalised, a space after the label's colon: `**Depth:**Not on` reads as
+        # assemble.py, fidelity.py, the chassis and verify_page.mjs read it, as no Not on line.
+        ns = load("notes_size")
+        for line, label in (("**Depth:**  Not on   Exam 1", "Not on <exam>"),
+                            ("  **Depth:**\tUse", "Use"),
+                            ("**Depth:** Know  cold", "Know cold"),
+                            ("**Depth:**Not on Exam 1", None),
+                            ("**Depth:**Use", None),
+                            ("**Depth:** Not on", None),
+                            ("**Depth:** Useful", None)):
+            with self.subTest(line):
+                _, subs = ns.parse(f"# §1 Widgets\n\n## 1.1 Pegs {{#sec-1-pegs}}\n\n{line}\n\n{words(5)}\n")
+                self.assertEqual(subs[0]["label"], label)
+
     def test_each_cap_by_label(self):
         ns = load("notes_size")
         self.assertEqual(ns.CAPS, {"Know cold": 900, "Use": 600, "Recognize": 150, "Not on <exam>": 150})

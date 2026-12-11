@@ -11,7 +11,8 @@ the heading line included). Words are counted as assemble.py counts the Review v
 or digit) once HTML comments, `{#id .class}` attribute blocks and link targets are dropped, and read
 at assemble.py's READING_RATE, imported rather than copied. A subsection runs from its `##` heading
 to the next heading of that level or higher (a `###` inside it counts toward it; a `#` line inside
-a code fence is no heading); its depth label is the first words of its `**Depth:**` line (S33),
+a code fence is no heading); its depth label is the first words of its `**Depth:**` line (S33), read
+whitespace-normalised with a space after the colon, as the other readers read it,
 and its cap is CAPS's for that label, whatever the hours.
 
 Prints, per section, its words and minutes and its ceiling (or `no ceiling`), then each
@@ -54,7 +55,9 @@ CAPS = {"Know cold": 900, "Use": 600, "Recognize": 150, "Not on <exam>": 150}
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
 HEAD_ID = re.compile(r"\{#([^\s}]+)[^}]*\}")
-DEPTH_LINE = re.compile(r"\*\*Depth:\*\*\s*(Know cold|Use|Recognize|Not on)\b")
+# Read on the whitespace-normalised line, a space after the colon, as assemble.py, fidelity.py, the
+# chassis and verify_page.mjs read /^Depth: Not on \S/ on the rendered line's text.
+DEPTH_LINE = re.compile(r"\*\*Depth:\*\* ((?:Know cold|Use|Recognize)\b|Not on \S)")
 ATTR_BLOCK = re.compile(r"\{[#.][^{}\n]*\}")
 LINK_TARGET = re.compile(r"\]\([^)\s]*\)")
 NOTES_LINE = re.compile(r"^- Notes:(.*)$")
@@ -87,9 +90,9 @@ def parse(text):
         if cur is None:
             continue
         cur["lines"].append(line)
-        d = None if fence or cur["label"] else DEPTH_LINE.match(line.strip())
+        d = None if fence or cur["label"] else DEPTH_LINE.match(" ".join(line.split()))
         if d:
-            cur["label"] = "Not on <exam>" if d.group(1) == "Not on" else d.group(1)
+            cur["label"] = "Not on <exam>" if d.group(1).startswith("Not on") else d.group(1)
     for s in subs:
         s["words"] = count_words("\n".join(s.pop("lines")))
     return re.sub(r"^§\d+\s+", "", title), subs
