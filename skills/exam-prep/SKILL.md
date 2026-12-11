@@ -42,7 +42,12 @@ only `12-retro`: a `~/scratch/exam-prep/rounds/<n>/retro.md` not marked done is 
 and its log says where it stopped. In a hub, before anything else, read `<root>`'s `STATUS.md`,
 `PLAN.md` and `MANIFEST.md` (the files in the session's own directory, not a parent hub's), then
 `_build/backbone.md` if it exists. STATUS lists every published artifact's URL and every judgment
-call (FB-008: read these before concluding something doesn't exist). Then route:
+call (FB-008: read these before concluding something doesn't exist). In the exam's last seven
+days, and on the exam morning, the session then opens with the exam-week check (FB-016): on a
+course with Ed, an Ed re-pull (`01-ingest`, "Ed Discussion"); the MANIFEST.md rows still
+`pending`, named as still missing; and one question, whether anything is new or revised on the
+course site. A new or revised file runs `11`'s "A source added to this exam", once no `Build
+running` line stands. Then route:
 
 - the session sits at the root of a hub with its own conventions, and `exam-prep/` holds the
   work: open a session in `exam-prep/` instead (`00-intake`, step 1);
@@ -105,7 +110,7 @@ names (00 runs 01's Ed pull; 02 starts 05's checker).
 | 05 | `workflows/05-verify.md` | checker, reviews applied | self-test covers every official part (or nothing is computable), no `TODO-VERIFY` left |
 | 06 | `workflows/06-site.md` | the notes page, published | `verify_page.mjs` passes, URL in STATUS |
 | 07 | `workflows/07-cheatsheet.md` | sheet HTML and PDF (only if allowed); with no sheet allowed, the notes page's Review view (`.rv` tags in the notes) when PLAN.md gives it minutes | `check_pdf.py` passes; the Review view: `assemble.py` within its minutes, `verify_page.mjs` passes in both views, the notes page republished |
-| 08 | `workflows/08-practice.md` | mocks, quarantined keys, mock pages, the cram order; the watch list when PLAN.md asks for one | the key script asserts every computable value; the leak check passes; the watch list, when asked: `videos.py` exits 0 and its page's checks pass |
+| 08 | `workflows/08-practice.md` | the cram order with its short plan and timed practice; mocks, quarantined keys and mock pages when PLAN.md's `Mocks:` line names them (`none: built on request` by default); the watch list when PLAN.md asks for one | `cram_check.py` passes; with mocks, the key script asserts every computable value and the leak check passes; the watch list, when asked: `videos.py` exits 0 and its page's checks pass |
 | 09 | `workflows/09-tutor.md` | walk-throughs, quizzes, notes patches, `_build/logs/tutor.md` | on demand |
 | 10 | `workflows/10-polish.md` | scan, report, apply on approval | on demand |
 | 11 | `workflows/11-next-exam.md` | the finished exam archived, the templates reconciled, the next exam's MANIFEST and PLAN; a source added to this exam | the next exam's PLAN.md approved and its build launched |
@@ -117,8 +122,9 @@ names (00 runs 01's Ed pull; 02 starts 05's checker).
    PLAN.md, ask nothing and log judgment calls in STATUS (FB-001, FB-020). The build session
    (`00-intake` step 8) adds the STATUS line `Build running: <date>` before its first stage, and its
    last stage removes it (`08-practice` step 7.5 puts `Stage 08 built` in its place); a build stage
-   run alone on request (07, 08, `11`'s source additions) and a `10-polish` pass add and remove
-   their own; `08-practice`'s watch list run alone changes no notes, sheet or mock, and adds none,
+   run alone on request (07, 08, mocks the student asks for after the build, `11`'s source
+   additions) and a `10-polish` pass add and remove their own; `08-practice`'s watch list run
+   alone changes no notes, sheet or mock, and adds none,
    but waits while a `Build running` line stands, since that run commits STATUS and `practice/`
    too (a polish pass adds one while it runs; its `Polish:` line, which stays after the pass,
    blocks nothing). Any end of a build removes it: a last stage that is skipped or cut short, a stop at a
