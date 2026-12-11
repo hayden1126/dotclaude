@@ -60,7 +60,12 @@ _build/verify/compare_notes.py --self-test` must print `SELF-TEST OK`: it plants
 and a swapped visit order into a copy of the notes (a hand-written first version passed both).
 Then `python3 -I _build/verify/compare_notes.py` must print `NOTES MATCH`; each line it prints
 otherwise names the file and line, the subsection, the example and the values. It reads a trace's
-names only in backticks, as CONVERT.md keeps them.
+names only in backticks, as CONVERT.md keeps them. An `ex-` section of `examples.out.md` that
+holds only its id line (a writer-built example, a proof or a sketch, nothing to compute) is not
+compared: the run prints a `<file>:<line> §<subsection> <id>: REVIEWER-CHECKED: ...` line for
+it and counts it on the last line (`NOTES MATCH: N worked examples (M reviewer-checked), ...`)
+(K67). Its values are the section reviewer's to check (step 3), its working redone as for an
+example in a course with no checker.
 
 ## Step 3: Section reviewers
 
@@ -198,6 +203,10 @@ order (`08-practice`) get the same audit when they exist.
   quarantine line (a hub made before it existed) gets it now, before the first entry is written:
   the `_build/held.md` bullet of `<skill>/templates/hub-CLAUDE.md.tmpl`'s Repo rules, copied as it
   stands.
+- A citation stays a MANIFEST.md doc id in brackets, bare (`[D5]`) or with a locator
+  (`[D5 p.23]`), outside any code span: `06-site` step 3's `fidelity.py` reads citations by
+  MANIFEST.md's Doc id column and fails with no MANIFEST.md (K68), so a fix that cites a source by
+  another name is a fidelity failure later.
 - Then rerun `selftest.py` (with a checker) and `linkcheck.py` (plain-text notes: the references
   by hand, `04-write` step 6). Log in STATUS any finding left unapplied, with why, and any claim
   refuted, with the evidence.
