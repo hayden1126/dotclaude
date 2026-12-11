@@ -17,7 +17,9 @@ and its cap is CAPS's for that label, whatever the hours.
 Prints, per section, its words and minutes and its ceiling (or `no ceiling`), then each
 subsection over its cap (id, label, words, cap, how far over), each subsection with no Depth line
 (`cap unknown`, its words; a Must-know list, id ending -must-know, has no cap and isn't listed),
-and the section over its ceiling; last, the total against PLAN.md's minutes. --section N measures
+and the section over its ceiling. The ceiling holds what 03-backbone summed into it: the words of
+the section's capped subsections (every `##` subsection but a -must-know one), not the title, an
+intro or the Must-know list, which still count in the section's words and minutes; last, the total against PLAN.md's minutes. --section N measures
 notes file N alone and prints no total.
 
 It warns, never blocks (FB-015): exit 0 whatever it finds, 2 on bad usage (no notes files, no
@@ -178,8 +180,10 @@ def main(argv=None):
             elif cap is not None and s["words"] > cap:
                 print(f"  over its cap: {s['id']}, {s['label']}, {s['words']:,} words, cap {cap:,} "
                       f"{pct(s['words'], cap)}")
-        if limit and words > limit:
-            print(f"  over its ceiling: {words:,} words, ceiling {limit:,} {pct(words, limit)}")
+        capped = sum(s["words"] for s in subs if not s["id"].endswith("-must-know"))
+        if limit and capped > limit:
+            print(f"  over its ceiling: {capped:,} words in its capped subsections, ceiling {limit:,} "
+                  f"{pct(capped, limit)}")
     if args.section is None:
         minutes, said = plan_minutes(os.path.join(args.root, "PLAN.md"))
         line = f"Total: {total:,} words, {total / READING_RATE:.1f} min at {READING_RATE} words a minute; {said}"

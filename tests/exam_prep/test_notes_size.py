@@ -139,14 +139,52 @@ class NotesSize(unittest.TestCase):
         self.assertNotIn("sec-1-labels", out)  # 104 words, under Recognize's 150: the comment isn't read
         self.assertIn("  cap unknown: sec-1-loose (no Depth line), ", out)
         self.assertNotIn("sec-1-must-know", out)
-        self.assertIn(f"  over its ceiling: {counted['1']:,} words, ceiling 900 "
-                      f"({round(100 * (counted['1'] - 900) / 900)}% over)", out)
+        # The ceiling holds the capped subsections' words: the title, the intro and the Must-know
+        # list are read (the section's minutes) but sit under no cap.
+        capped = sum(ns.count_words(SEC1[SEC1.index(a):SEC1.index(b)])
+                     for a, b in (("## 1.1", "## 1.2"), ("## 1.2", "## 1.3"), ("## 1.3", "## 1.4")))
+        self.assertLess(capped, counted["1"])
+        self.assertIn(f"  over its ceiling: {capped:,} words in its capped subsections, ceiling 900 "
+                      f"({round(100 * (capped - 900) / 900)}% over)", out)
         # §2: 2.1 under Use's 600, 2.2 under Not on <exam>'s 150, the section under 1,200.
         self.assertIn(f"§2 Gadgets (notes/02-gadgets.md): {counted['2']:,} words", out)
         self.assertNotIn("sec-2-", out)
         total = counted["1"] + counted["2"]
         self.assertIn(f"Total: {total:,} words, {total / 150:.1f} min at 150 words a minute; PLAN.md's "
                       f"Notes: 10 minutes of reading: {total / 150 - 10:.1f} min over", out)
+
+    def test_the_ceiling_counts_the_capped_subsections(self):
+        # Two Recognize subsections of 140 words each sit under a 300-word ceiling (03-backbone sums
+        # the caps); the title, a 20-word intro and a 60-word Must-know list don't count toward it.
+        self.write("notes/03-sprockets.md", f"""# §3 Sprockets
+
+{words(20)}
+
+## 3.1 Teeth {{{{#sec-3-teeth}}}}
+
+**Depth:** Recognize
+
+{words(137)}
+
+## 3.2 Pitch {{{{#sec-3-pitch}}}}
+
+**Depth:** Recognize
+
+{words(137)}
+
+## 3.3 Must know {{{{#sec-3-must-know}}}}
+
+- {words(60)}
+""")
+        self.write("_build/backbone.md", BACKBONE + "\n## §3 Sprockets (`sec-3`, file `notes/03-sprockets.md`, full)\n\n- Words: 300\n")
+        rc, out, _ = self.run_it("--section", "3")
+        self.assertEqual(rc, 0)
+        sec = out.split("§3 Sprockets", 1)[1]
+        self.assertNotIn("over its cap", sec)
+        self.assertNotIn("over its ceiling", sec)
+        whole = load("notes_size").count_words(open(os.path.join(self.root, "notes/03-sprockets.md")).read())
+        self.assertGreater(whole, 300)  # the section's whole-file words still print, as its reading time
+        self.assertIn(f"(notes/03-sprockets.md): {whole:,} words, {whole / 150:.1f} min; ceiling 300", out)
 
     def test_each_cap_by_label(self):
         ns = load("notes_size")
