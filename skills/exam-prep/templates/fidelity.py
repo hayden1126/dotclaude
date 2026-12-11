@@ -21,9 +21,9 @@ both the way CONVERT.md maps one onto the other, and compares, in order:
   `-`, a curly quote is straight;
 - the headings: level, id and text (`#` is the `<h2>`, `##` an `<h3>`, `###` an `<h4>`);
 - the citations, `[D5 p.23]` against `<a class="slink">D5 p.23</a>`. A citation is a doc id from
-  MANIFEST.md's Doc id column in brackets, bare (`[D5]`) or with a locator, outside any code
-  span; any other bracket (`xs[k - 1]` in code, `[see below]`) is text. With no MANIFEST.md, or
-  none with a Doc id column, the run fails;
+  MANIFEST.md's Doc id column in brackets, in any case, bare (`[D5]`) or with a locator, outside
+  any code span; any other bracket (`xs[k - 1]` in code, `[see below]`) is text. With no
+  MANIFEST.md, or none with a Doc id column, the run fails;
 - the in-page links' targets, `[text](#id)` against `<a class="xref" href="#id">`;
 - the callouts: each worked example (its id and number), Pitfall, Not on <exam>, Unverified,
   Background, How it's tested, Connects to and Depth, and whether each joins the Review view (the
@@ -100,12 +100,12 @@ TOKEN = re.compile(r"[A-Za-z]+|\d+(?:\.\d+)*|[^\sA-Za-z0-9.,;:!?()\[\]{}*_`'\"|\
 
 
 def cite_pattern(ids):
-    """A citation: one of MANIFEST.md's doc ids in brackets, bare or with a locator, not a link's
-    text."""
+    """A citation: one of MANIFEST.md's doc ids in brackets, in any case as assemble.py matches
+    it, bare or with a locator, not a link's text."""
     if not ids:
         return re.compile(r"(?!)")
     alts = "|".join(re.escape(i) for i in sorted(ids, key=len, reverse=True))
-    return re.compile(r"(?<!\\)\[((?:" + alts + r")(?:\s[^\]]*)?)\](?!\()")
+    return re.compile(r"(?<!\\)\[((?:" + alts + r")(?:\s[^\]]*)?)\](?!\()", re.I)
 
 
 def outside_code(text, fn):

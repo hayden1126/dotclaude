@@ -304,6 +304,16 @@ class Fidelity(Hub):
         self.assertEqual(r.returncode, 1)
         self.assertIn("no MANIFEST.md", r.stdout)
 
+    def test_a_citation_matches_its_doc_id_in_any_case(self):
+        # assemble.py matches a doc id in any case, so `[d1]` against MANIFEST.md's D1 is a
+        # citation here too, its slink no added text.
+        self.edit("notes/01-counting.md", "Step 2: Add the first and the last term.",
+                  "Step 2: Add the first and the last term [d1 p.5].")
+        self.edit("_build/frag/sec1.html", "<li>Add the first and the last term.</li>",
+                  '<li>Add the first and the last term <a class="slink">d1 p.5</a>.</li>')
+        r = self.fidelity()
+        self.assertEqual(r.stdout.strip(), "FIDELITY OK: 2 fragments", r.stdout + r.stderr)
+
     def test_sub_sup_and_br_are_markup(self):
         self.edit("notes/01-counting.md", "Step 3: Multiply the two and halve the product.",
                   "Step 3: Multiply the two, x<sub>1</sub> times 2<sup>k</sup>,<br>and halve "
