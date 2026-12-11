@@ -93,7 +93,8 @@ as text; anything else, a MathJax macro that makes HTML in the math, a TODO-VERI
 Out of time line running on past one line are refused. A cram order written before S33, no row with a
 depth label, renders its rows without one and prints one WARN line naming 10-polish (cram_check.py's
 PRE_S33, FB-015); one with some rows labelled needs them all but a Must-know list's (id ending
--must-know), which has no Depth line and shows with no label. A row's needs list (FB-193), split off by
+-must-know), which has no Depth line and shows with no label (a label on one, from an order written
+before round 3, is dropped, with cram_check.py's MUST_KNOW_LABEL WARN). A row's needs list (FB-193), split off by
 cram_check.py's own parser, shows after the row as `· needs §x.y` links; the Read already line stays
 out of the map. The hand-written map may hold no cram block (an
 .ecram, a `Tier N:` or `Short plan` group, a Skip or Out of time line) and no open attribute. Stdlib only."""

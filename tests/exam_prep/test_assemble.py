@@ -998,6 +998,21 @@ class AssembleTest(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertNotIn("WARN", out)
 
+    def test_a_labelled_must_know_row_builds_and_warns_once(self):
+        # A labelled order written before round 3 labelled its Must-know rows too: a rebuild must
+        # not be refused for it (FB-015). One WARN names the pass that drops the label, and the map
+        # shows the row's one thing alone.
+        old = CRAM.replace("(3 min): The two widget rules.", "(3 min): Know cold: The two widget rules.")
+        self.assertNotEqual(old, CRAM)
+        h = self.cram_hub(old)
+        rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+        warns = [line for line in out.splitlines() if "WARN" in line]
+        self.assertEqual(len(warns), 1, out)
+        self.assertIn("a Must-know list's row carries no depth label: drop it, 10-polish box pass", warns[0])
+        self.assertIn('<li><b>The two widget rules</b> → <a class="xref" href="#sec-1-must-know">'
+                      '§1.2 Must know</a></li>', h.page())
+
     def test_a_half_labelled_cram_order_still_needs_every_label(self):
         h = self.cram_hub(CRAM.replace("(5 min): Know cold: ", "(5 min): "))
         self.assertRefused(h, "practice/cram-order.md:17: no depth label")

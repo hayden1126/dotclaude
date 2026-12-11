@@ -11,8 +11,8 @@ notes link in angle brackets, with a title in single quotes or parentheses, spli
 as a raw <a> or a bare URL is refused by its own name. With --plain (plain-text notes), rows name
 their section as text and the same checks hold, no link allowed. An order with no depth label on
 any row (written before S33) passes with one WARN; one labelled row makes every row need one but
-a Must-know list's (id ending -must-know), which has no Depth line, so a label on it fails, and the
-map shows it unlabelled.
+a Must-know list's (id ending -must-know), which has no Depth line; a label on one (an order written
+before round 3) passes with one WARN naming the 10-polish box pass, and the map shows it unlabelled.
 A row's needs (K52) pass when an earlier row reads each one, in its tier or an earlier one, or the
 Read already line lists it, and fail naming the line, the need and the fix when only a later row
 reads it, no row does, or it is the row itself; a need whose id the notes page lacks fails like any
@@ -286,18 +286,37 @@ class Cram(unittest.TestCase):
         self.fails(self.edited(("on the exam.\n", f"on the exam, but see {link}.\n")),
                    "`](` in", "**Skip:**")
 
-    def test_a_must_know_row_with_a_depth_label_fails(self):
-        # Exempt from needing one, never from carrying one: the map would show the label's words as
-        # the one thing ("Know cold: the range sum"), since a Must-know row is drawn unlabelled.
-        message = "a Must-know list's row carries no depth label"
-        self.fails(self.edited(("#sec-1-must-know) (5 min): the range sum",
-                                "#sec-1-must-know) (5 min): Know cold: the range sum")),
-                   message, "#sec-1-must-know) (5 min): Know cold")
+    def test_a_must_know_row_with_a_depth_label_passes_with_one_warn(self):
+        # Before round 3 a labelled order labelled every row, Must-know rows included: such an
+        # order still passes (FB-015), with one WARN naming the 10-polish box pass that drops the
+        # label, and the map drops it too, showing the one thing alone.
+        message = "a Must-know list's row carries no depth label: drop it, 10-polish box pass"
+        text = self.edited(("#sec-1-must-know) (5 min): the range sum",
+                            "#sec-1-must-know) (5 min): Know cold: the range sum"))
+        old = text.replace("#sec-2-must-know) (5 min): the degree", "#sec-2-must-know) (5 min): Use: the degree", 1)
+        self.assertNotEqual(old, text)  # both Must-know rows labelled, as a pre-round-3 order is
+        for order in (text, old):
+            rc, out, err = self.run_on(order)
+            self.assertEqual(rc, 0, err)
+            warns = [line for line in err.splitlines() if "WARN" in line]
+            self.assertEqual(len(warns), 1, err)
+            self.assertIn(message, warns[0])
+        spec = importlib.util.spec_from_file_location("cram_check", CRAM_CHECK)
+        cram_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cram_check)
+        drawn = []
+        block = cram_check.map_block(list(enumerate(old.splitlines(), 1)), drawn)
+        self.assertEqual(drawn, [])
+        item = next(t for t in block.splitlines() if "#sec-1-must-know" in t)
+        self.assertIn("<li><b>the range sum and the three rules</b>", item)
+        self.assertTrue(item.endswith("§1.3 Must know</a></li>"), item)
+        self.assertNotIn("Know cold: the range sum", block)
         plain = self.plain()
         self.assertRegex(plain, r"Must know \(5 min\): the range sum")
         rc, out, err = self.run_plain(plain.replace("Must know (5 min): the range sum",
                                                     "Must know (5 min): Recognize: the range sum", 1))
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(err.count("WARN"), 1, err)
         self.assertIn(message, err)
 
     def test_a_cram_order_written_before_s33_passes_with_one_warn(self):

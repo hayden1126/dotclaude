@@ -9,7 +9,8 @@ right after it, then tiers `## Tier N: <name> (M min)` numbered from 1, rows
 `K. [§x.y Title](URL#id) (m min): <depth label>: the one thing` numbered from 1 across the tiers, the depth label (S33) the label's words alone (Know cold,
 Use, Recognize or Not on <exam>), without the statement it rests on (a Must-know list's row, its id
 ending -must-know or, with --plain, its title Must know, has no Depth line and so no label: it is
-exempt from the label rules below, and a label on it fails), a `**Skip:**` line and a last `## Tonight` section with at
+exempt from the label rules below; a label on it, as an order written before round 3 has, passes
+with one WARN, MUST_KNOW_LABEL, naming the 10-polish box pass that drops it, FB-015), a `**Skip:**` line and a last `## Tonight` section with at
 least one `- ` item. The short plan's rows take the tiers' row form and rules, are numbered on
 their own from 1 and aren't in the intro's total; its M is at most SHORT_MAX (75) and its rows' sum,
 it comes after the intro and before ## Tier 1, once, and holds at least one row, each section once, and a need in it is
@@ -95,7 +96,8 @@ INTRO = re.compile(r"\b(\d+) minutes in (\d+) tiers?\b")
 # A row's text after its minutes: the depth label's words alone, a colon, the one thing (S33).
 DEPTH = re.compile(r"(Know cold|Use|Recognize|Not on [^:]+): (\S.*)")
 # A Must-know list has no Depth line (S33): its row, its link's id ending -must-know (plain-text
-# notes: its section title Must know or Must-know), carries no label: it needs none, and one fails.
+# notes: its section title Must know or Must-know), carries no label: it needs none. An order written
+# before round 3 labelled it too: that passes with MUST_KNOW_LABEL, and the map drops the label.
 PLAIN_MUST_KNOW = re.compile(r"^\d+\. §[\d.]+ Must[- ]know \(", re.I)
 
 
@@ -118,6 +120,10 @@ NEEDS_FORM = {False: "needs: [§x.y](URL#id), [§p.q](URL#id)", True: "needs: §
 PRE_S33 = ("no row carries an S33 depth label (Know cold, Use, Recognize or Not on <exam>): a cram "
            "order written before S33, so the map shows its rows without labels; a 10-polish pass "
            "adds them")
+# A labelled cram order written before round 3 labelled its Must-know rows too; it builds, with this
+# warning, and the map shows such a row's one thing alone.
+MUST_KNOW_LABEL = ("a Must-know list's row carries no depth label: drop it, 10-polish box pass (line {}); "
+                   "the map shows the row's one thing alone")
 # A cram order written before the short plan carries the **Out of time?** line instead; it builds,
 # with this warning.
 OLD_OUT_OF_TIME = ("an **Out of time?** line and no ## Short plan section: a cram order written before "
@@ -197,12 +203,13 @@ def check(lines, ids, plain=False, warnings=None):
     for plain-text notes, whose rows name their section as text. When no row carries a depth
     label (a cram order written before S33), PRE_S33 is appended to warnings (a list) instead of
     a problem per row; when some rows carry one, each row without one is a problem. A cram order
-    with the old **Out of time?** line and no short plan appends OLD_OUT_OF_TIME to warnings."""
+    with the old **Out of time?** line and no short plan appends OLD_OUT_OF_TIME to warnings, and one
+    whose Must-know rows carry a label (written before round 3) MUST_KNOW_LABEL, once."""
     row_re, row_form = (PLAIN_ROW, "K. §x.y Title (m min): the one thing") if plain else \
         (ROW, "K. [§x.y Title](URL#id) (m min): the one thing")
     bad, links, tiers, short = [], [], [], None
     section, out_of_time, skip, intro, tonight = None, None, False, None, 0
-    labelled, unlabelled = 0, []
+    labelled, unlabelled, must_labelled = 0, [], []
     read, read_line = {}, None
     # The short plan's rows and the tiers' are two reading lists: each numbers its rows from 1,
     # reads each section once, and meets a row's needs from its own earlier rows.
@@ -292,9 +299,8 @@ def check(lines, ids, plain=False, warnings=None):
                 bad.append(f"{n}: a needs list is `{NEEDS_FORM[plain]}`, at the row's end")
             name = m.group(2) if plain else f"#{m.group(2)}"
             if must_know(t, name):
-                if DEPTH.fullmatch(text):  # the map would show the label's words as the one thing
-                    bad.append(f"{n}: a Must-know list's row carries no depth label (it has no Depth "
-                               "line, S33): write the one thing alone")
+                if DEPTH.fullmatch(text):  # an order written before round 3: warned, the map drops it
+                    must_labelled.append(n)
             elif DEPTH.fullmatch(text):
                 labelled += 1
             else:
@@ -327,6 +333,8 @@ def check(lines, ids, plain=False, warnings=None):
                 "a colon) before the one thing (S33), which the order's other rows carry" for n in unlabelled]
     elif unlabelled and warnings is not None:
         warnings.append(PRE_S33)
+    if must_labelled and warnings is not None:
+        warnings.append(MUST_KNOW_LABEL.format(", ".join(map(str, must_labelled))))
     if not tiers:
         bad.append("no ## Tier N: <name> (M min) heading")
     for tier in tiers:
@@ -455,7 +463,9 @@ def map_item(t, where, labels, problems):
         return None
     text, needs, _ = split_needs(m.group(3))
     d = DEPTH.fullmatch(text)
-    if not labels or m.group(2).endswith("-must-know"):  # a Must-know list's row has no label
+    if m.group(2).endswith("-must-know"):  # a Must-know list's row shows no label; an old one drops
+        label, thing = None, d.group(2) if d else text
+    elif not labels:
         label, thing = None, text
     elif d:
         label, thing = d.group(1), d.group(2)
