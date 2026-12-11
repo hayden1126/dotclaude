@@ -249,7 +249,9 @@ The night before, the student gets a reading list into the verified notes, never
   label is its words alone (Know cold, Use, Recognize), without the statement it rests on, as
   `06-site` step 4 says: `(15 min): Use: <the one thing>`. `cram_check.py` refuses anything else.
   An older exam's section on a reopened hub has its label from that build (`11-next-exam` step 5
-  item 2); a row never makes one up.
+  item 2); a row never makes one up. A row that links a `-must-know` id (a short plan's Must-know
+  rows, say) carries no depth label, since the Must-know list has none, and `cram_check.py`
+  exempts it from the label rule; every other row keeps its section's label.
 - Ranking ignores what a row relies on, so each row names its needs (FB-193): the earlier subsections
   it uses, from the backbone's concept order (`03-backbone` step 2), its cross-section links into
   the row's subsection and the Conventions subsections it applies, as ` needs: [§x.y](<notes
@@ -272,8 +274,10 @@ The night before, the student gets a reading list into the verified notes, never
 - The timed practice gets one line after the tier that prepares it (FB-198): `**Then timed
   practice:** <set name and file or link> (<minutes> minutes, the exam's minutes per point times
   its points)`, the set PLAN.md names (the staff practice papers, else the sets the student hasn't
-  attempted). `cram_check.py` reads it as it reads a mock line: text, not a reading row. With
-  `Timed practice: none: <why>`, the cram order has no such line.
+  attempted). The line says to bring back the paper and the misses: on the student's word the
+  session records the set attempted and moves the sections the misses point at (step 8.6).
+  `cram_check.py` reads it as it reads a mock line: text, not a reading row, so its link may carry
+  a fragment. With `Timed practice: none: <why>`, the cram order has no such line.
 - With mocks on PLAN.md's `Mocks:` line, a mock the student hasn't taken yet gets its line after
   the tier that prepares it, the harder set last. The line says to bring the misses back: the
   session moves the sections they point at to just after the line (step 8.4) and, with a sheet,
@@ -426,8 +430,10 @@ diff --stat` only), opens the night (FB-158, FB-159), and then dispatches the pa
 and offers the checks it held (`09-tutor` step 1's Patches and Waiting checks bullets). The opening:
 
 - First, the exam-week check (FB-016), which opens every session in the exam's last seven days, the
-  exam morning's too (SKILL.md, "Where you are"), but for the build session and a stage or pass run
-  alone, which ask nothing and leave it to this night: on a course with Ed, a re-pull, `ed-pull pull`
+  exam morning's too (SKILL.md, "Where you are"), but for the unattended build session (`00-intake`
+  step 8's launch), which asks nothing (hard rule 1) and leaves it to this night; every other run, a
+  `10-polish` pass or a stage run alone included, does the check at session open, before it adds
+  its `Build running` line: on a course with Ed, a re-pull, `ed-pull pull`
   (`01-ingest`, "Ed Discussion"), since staff answer late questions the night before (FB-159); the
   MANIFEST.md rows still `pending`, named as still missing; and one question: is anything new or
   revised on the course site? A new or revised file goes through `11-next-exam`'s "A source added
@@ -635,6 +641,15 @@ merge, as that step says.
 5. Commit and hand off as this stage's opening says, then clear each `held: mock first` mark
    (`09-tutor` step 5.5.9), its fields kept, and dispatch the oldest pending patch (`09-tutor` step
    1's Patches bullet).
+6. **The timed practice** (FB-198), when the student comes back from the set its cram order line
+   names, with or without mocks: they bring the paper and the misses (the part, and why it went
+   wrong), or `no misses`. On their word that they sat it, record the set attempted with today's
+   date, as `09-tutor` records an attempt: its own MANIFEST.md row's Answers cell becomes `no,
+   attempted YYYY-MM-DD` or `yes, attempted YYYY-MM-DD`, and STATUS logs the attempt and each miss,
+   as item 2 does for a mock. From then its official solution may be quoted (S7), and each
+   `_build/held.md` entry that names it is offered back as `09-tutor` says. Then item 4 for its
+   line: delete it and move the sections the misses point at to the first reading rows after it,
+   then step 7's items 1 and 2 and step 7.4; then commit as item 5 says.
 
 ## Changing the notes or a sheet
 
