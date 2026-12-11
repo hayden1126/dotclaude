@@ -344,11 +344,15 @@ evidence ids.
     a section, or a Know cold, Use or Recognize subsection, more than 15% over back to its writer,
     and reports a `Not on <exam>` subsection over its cap as a note (FB-121); the Depth cell,
     `Words:` line and 15% gates hold only for the sections a run writes, an older section on a
-    reopened hub measured and reported until a polish pass rewrites it; a Recognize subsection is
+    reopened hub measured and reported until `10-polish`'s new `length` pass rewrites it (on the
+    student's ask, offered once after a reopen's build: it labels the subsections, sets the
+    ceilings, measures a scratch copy and cuts by S35's rule, never a `Not on <exam>` subsection),
+    an older unlabelled subsection weighing 1 in the reading-minutes share until then; a Recognize subsection is
     its Depth line, its box and its How it's tested line in S34, S35, the Write brief, the section
     reviewer and `04-write`, as S9 and S33 require; the backbone lists at most S35's count of
     worked examples per depth label, a second for Know cold only when the student asks; `11-next-exam`
-    asks a reopen's reading time for its `Notes:` line; and `assemble.py` prints the Review view's
+    asks a reopen's reading time for its `Notes:` line, which the plan template's Decisions lead
+    names beside intake's question; and `assemble.py` prints the Review view's
     minutes (M.O, N.O, M1.C12, M2.C4, M2.C8).
   - FB-196: staff review material ranks the cram order and the Review view's tagging; a
     generated mock never ranks, and a staff review source added later re-ranks both (M.O,
@@ -359,13 +363,18 @@ evidence ids.
     `**Out of time?**` line; `cram_check.py` checks it and warns on an order with only the old
     line, `assemble.py` shows it first in the map's cram block, and `10-polish` converts an old
     order, its audit included; FB-157 keeps the tiers. A cram row that links a `-must-know` id
-    carries no depth label and is exempt from the label rule (M.O, M2.C15).
+    carries no depth label, and `cram_check.py` refuses one that carries one; a link title in
+    double quotes passes only on a line the map leaves out (the intro, `## Tonight`); CHASSIS.md's cram
+    block matches `06-site` step 4, the short plan first (M.O, M2.C15).
   - FB-198: generated mocks only on request, PLAN.md's `Mocks: none: built on request` by default;
     intake names the timed practice, which gets a `**Then timed practice:**` line in the cram
     order (`Timed practice: none: <why>` drops the line), and with no mock the hub runs as when
     every mock is declined (FB-195): PLAN.md's second sheet only with mocks, a reopen's exam gets
     mocks only on request, and space a scope cut frees is refilled with none pending (FB-140).
-    The student brings the timed practice's paper and misses back, and on their word
+    The cram order gives each set PLAN.md's `Timed practice:` line names its own line, after the
+    tier that prepares it, saying to bring the paper and the misses back (`00-intake`, the
+    template and `08-practice` say so alike, and its Done when asks for the line unless PLAN.md's
+    is `none`). The student brings the timed practice's paper and misses back, and on their word
     `08-practice` step 8.6 records the set attempted and moves the sections the misses point at;
     `cram_check.py` skips the notes-link checks on a mock or timed practice line (M.O, N1.C33,
     N1.C37, N2.C14, N2.C30, M2.C25, D.O, E.O, F.O, I.O, J.O).
@@ -385,8 +394,9 @@ evidence ids.
   - K02, K67, K68: the round's hubs had the trials; all three kept (M1.G7). K02's cram block now
     renders `*italics*` and literal brackets, and `cram_check.py` refuses what `assemble.py`
     would, by one shared rule; K67's comparison lists an id-only example as reviewer-checked, and
-    `templates/compare-notes.py`'s docstring gives its values to the section reviewer, as
-    `05-verify` step 3 does;
+    `templates/compare-notes.py`'s docstring gives its values to the section reviewer, and the
+    Review brief's `{{REVIEWER-CHECKED}}` slot, which `05-verify` step 3 fills from those lines,
+    has the reviewer redo each such example from its cited sources;
     K68's checker reads MANIFEST.md doc ids as citations, in any case, and ignores `<sub>`, `<sup>`, `<br>`, the
     box's `**In short:**` heading and a capital after a callout label.
   - FB-180: a subsection whose Depth line reads `Depth: Not on <exam>` leaves the Review view
@@ -397,7 +407,8 @@ evidence ids.
     click, checks only the fonts some shown text uses, and skips a link in a closed `<details>`
     body; `--views` on a page with no view bar is bad usage (N1.G1, N1.G2, N1.G3, M1.G18, M2.G8).
   - FB-126: a republish to a new artifact rewrites every link to the old URL, the watch list's
-    `notes_url` in `practice/videos.json` among them, and lists every republished link; each page's head carries a `claude:search` meta tag (M2.C6, M2.G12, N2.C4).
+    `notes_url` in `practice/videos.json` among them (`grep -rlsF`, so a hub with no watch list
+    passes), and lists every republished link; each page's head carries a `claude:search` meta tag (M2.C6, M2.G12, N2.C4).
   - FB-158, FB-144, FB-164, FB-166, FB-192: the cram night's opening adds a map of the tested
     topics; the tutor checks each answer for where the fact sits on the sheet, coined labels and
     undefined symbols before it goes out, answers from a held passage only on the student's go
@@ -407,6 +418,8 @@ evidence ids.
     with W36 to W39's fixes; W37 and L73 name the four caption languages and retry an HTTP 429,
     W39 and L75 cut storyboard parts by Content-Length, header names in any case, WebP or JPEG
     (N1.G6, N1.G7, M1.G13, M2.G14).
+  - FB-146, FB-140: the room a sheet prune frees goes to the final sheet's items while a mock is
+    pending, else to an addition, as `07-cheatsheet`'s "After shipping" says.
   - FB-043: a new export zip is compared file by file by SHA-256 and deleted after the match
     (N1.C10).
   - FB-040: a `.pptx` with no reader goes to PDF through the student's PowerPoint (M1.C13,

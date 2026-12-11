@@ -148,8 +148,9 @@ rerun from step 1.
   with the new link, first in the message, said to replace the old one. In STATUS the new line
   takes the URL's place, and the old URL stays on a line of its own marked `stale since <date>:
   <why>`, so no session republishes there or sends the student to it (FB-118, L30).
-- A republish to a new artifact rewrites every link to the old URL (FB-126): `grep -rlF '<old
-  URL>' notes/ practice/cram-order.md practice/videos.json _build/frag/ STATUS.md` lists the
+- A republish to a new artifact rewrites every link to the old URL (FB-126): `grep -rlsF '<old
+  URL>' notes/ practice/cram-order.md practice/videos.json _build/frag/ STATUS.md` (`-s`: a hub
+  with no watch list has no `practice/videos.json`) lists the
   files that hold it (the cram order's rows, a cross-link between pages, the watch list's
   `notes_url`, from which `videos.py` renders every notes link); replace it with the new URL in
   each, the old URL's `stale since` line in STATUS kept as it is, then rebuild each page whose

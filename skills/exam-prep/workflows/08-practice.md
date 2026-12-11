@@ -250,8 +250,10 @@ The night before, the student gets a reading list into the verified notes, never
   `06-site` step 4 says: `(15 min): Use: <the one thing>`. `cram_check.py` refuses anything else.
   An older exam's section on a reopened hub has its label from that build (`11-next-exam` step 5
   item 2); a row never makes one up. A row that links a `-must-know` id (a short plan's Must-know
-  rows, say) carries no depth label, since the Must-know list has none, and `cram_check.py`
-  exempts it from the label rule; every other row keeps its section's label.
+  rows, say) carries no depth label, since the Must-know list has none: `cram_check.py` exempts
+  it from the label rule and fails one that carries a label (write the one thing alone); every
+  other row keeps its section's label. A link title in double quotes passes only on a line the
+  map leaves out (the intro, `## Tonight`).
 - Ranking ignores what a row relies on, so each row names its needs (FB-193): the earlier subsections
   it uses, from the backbone's concept order (`03-backbone` step 2), its cross-section links into
   the row's subsection and the Conventions subsections it applies, as ` needs: [§x.y](<notes
@@ -271,10 +273,11 @@ The night before, the student gets a reading list into the verified notes, never
   (the first source of the ranking above, when the hub has one), then the Must-know lists of the
   highest-ranked sections, adding rows while their sum stays within 75; `M` is their sum. A need in
   it is an earlier short-plan row or on the `**Read already:**` line.
-- The timed practice gets one line after the tier that prepares it (FB-198): `**Then timed
-  practice:** <set name and file or link> (<minutes> minutes, the exam's minutes per point times
-  its points)`, the set PLAN.md names (the staff practice papers, else the sets the student hasn't
-  attempted). The line says to bring back the paper and the misses: on the student's word the
+- The timed practice gets one line per set PLAN.md's `Timed practice:` line names (the staff
+  practice papers, else the sets the student hasn't attempted), each after the tier that prepares
+  it (FB-198): `**Then timed practice:** <set name and file or link> (<minutes> minutes, the exam's
+  minutes per point times its points). Bring the paper and your misses back to the session.` The
+  line says to bring back the paper and the misses: on the student's word the
   session records the set attempted and moves the sections the misses point at (step 8.6).
   `cram_check.py` reads it as it reads a mock line: text, not a reading row, so its link may carry
   a fragment. With `Timed practice: none: <why>`, the cram order has no such line.
@@ -641,8 +644,8 @@ merge, as that step says.
 5. Commit and hand off as this stage's opening says, then clear each `held: mock first` mark
    (`09-tutor` step 5.5.9), its fields kept, and dispatch the oldest pending patch (`09-tutor` step
    1's Patches bullet).
-6. **The timed practice** (FB-198), when the student comes back from the set its cram order line
-   names, with or without mocks: they bring the paper and the misses (the part, and why it went
+6. **The timed practice** (FB-198), when the student comes back from the set its line names (a
+   cram order line per set), with or without mocks: they bring the paper and the misses (the part, and why it went
    wrong), or `no misses`. On their word that they sat it, record the set attempted with today's
    date, as `09-tutor` records an attempt: its own MANIFEST.md row's Answers cell becomes `no,
    attempted YYYY-MM-DD` or `yes, attempted YYYY-MM-DD`, and STATUS logs the attempt and each miss,
@@ -748,9 +751,10 @@ Log each change in STATUS by its part and what changed, never a value.
 
 ## Done when
 
-With `Mocks: none`, the mock items below are skipped: the cram order, with its short plan and timed
-practice line, passes `cram_check.py`, the notes page holds it, and it is committed and handed off
-as step 7.5 says. Otherwise, each mock's instances are compared across the mocks and with the notes'
+With `Mocks: none`, the mock items below are skipped: the cram order, with its short plan and its
+timed practice line unless PLAN.md's is `none`, passes `cram_check.py`, the notes page holds it,
+and it is committed and handed off as step 7.5 says; on the cram night, a timed practice attempt is
+recorded as step 8.6 says. Otherwise, each mock's instances are compared across the mocks and with the notes'
 worked examples (step
 3.4); each mock's `mock_key.py` line says KEY OK (with no checker, every key value cited too); the
 cold solver's disagreements are settled and logged, and a changed notes page or mock sheet is

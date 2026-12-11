@@ -29,10 +29,12 @@ the skill's.
   question shape to its section, with a read-first line and a drill-hardest line. `06-site`, step
   4, writes it, with no cram block and no `open` attribute: `assemble.py` refuses either. When
   `practice/cram-order.md` exists, `assemble.py` renders the cram block from it on every build (K02)
-  and opens the map: a `div.ecram` at the start of `.ebody`, one `.eq` per tier (its `.eqh` the
-  tier's name and minutes), one row per reading row (the one thing in `<b>`, the `§N.K Title` as an
-  `a.xref` to `#id`, the depth label in parentheses), then the Skip and Out of time lines in an
-  `.edrill`. Mock lines and `## Tonight` stay out. With no file (before `08-practice` step 7), there is no
+  and opens the map: a `div.ecram` at the start of `.ebody`, the short plan first as its own
+  `.eq` group (`Short plan (<M> min)`), then one `.eq` per tier (its `.eqh` the tier's name and
+  minutes), one row per reading row (the one thing in `<b>`, the `§N.K Title` as an `a.xref` to
+  `#id`, the depth label in parentheses), then the Skip line in an `.edrill` (an older cram
+  order's Out of time line after it). The mock and timed practice lines and `## Tonight` stay
+  out. With no file (before `08-practice` step 7), there is no
   cram block and the map stays closed.
 - **Worked examples** are collapsible and closed by default (FB-116).
 - **The Review view**, when PLAN.md's `- Review view: <N> minutes of reading` line keeps it: a

@@ -101,8 +101,8 @@ student can change it while reviewing:
 - Deliverables: topic notes in markdown as the source, one notes page published as a private
   artifact, a cheat sheet when the rules allow one (two sheets once a mock exists, FB-133; with
   none allowed, the Review view question 5 offers, with its minutes of reading on PLAN.md's
-  `Review view:` line), and a cram order offered the night before (FB-157), which ends its tiers
-  with the timed practice.
+  `Review view:` line), and a cram order offered the night before (FB-157), which gives the timed
+  practice a line after the tier that prepares it.
 - Timed practice: the staff's practice papers, else the question sets the student hasn't
   attempted, named by doc id on PLAN.md's `Timed practice:` line; with neither (no staff papers,
   every set attempted), `none: <why>`, and the cram order has no timed practice line.

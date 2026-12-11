@@ -182,8 +182,8 @@ Apply the findings as
   the student (_build/logs/sheet-prune.md)` to STATUS. When it ran on request with the student
   present, the session asks once the stage has ended and its `Build running` line is out; in the
   build, `08-practice` step 8's opening asks it. A cut is a change to a shipped sheet ("After
-  shipping"), the index corrected with it, and the room it frees goes first to the final sheet's
-  items. Log the answer, the blocks cut or `none cut`, and take the STATUS line out.
+  shipping"), the index corrected with it, and the room it frees goes to the final sheet's
+  items while a mock is pending; else to an addition, as "After shipping" says. Log the answer, the blocks cut or `none cut`, and take the STATUS line out.
 - Publish the mock sheet (or the only sheet) privately with the Artifact tool, as `06-site` step
   6 does, and put its URL in STATUS. A LaTeX sheet isn't published: the student has it.
 - Give the print settings in the report: color or grayscale as the profile says, 100% scale with
