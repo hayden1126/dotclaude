@@ -600,12 +600,19 @@ list (L02), so the main session fetches (in a build, with the video hosts in `al
 only, and a fetch log it starts fresh each run). Part 1, **Search**, writes the candidates; then the main
 session fetches each one's captions, chapters and storyboard frames; part 2, **Judge**, ranks from
 those files, by the same agent resumed (SendMessage to its id) or a fresh one from this brief with
-`{{PART}}` set to `judge` (`search` for part 1). A later wave fills the GAPS slot for the gaps the first one flagged,
+`{{PART}}` set to `judge` (`search` for part 1). For the judge part the main session lists the
+topic's caption files by name, from `ls _build/videos/<topic>/`, in the TRANSCRIPTS slot, or in the
+message that resumes the agent. A later wave fills the GAPS slot for the gaps the first one flagged,
 which also names its files `cand-<topic>-gaps.json` and `rank-<topic>-gaps.json`, so they never
 overwrite the first wave's candidates and picks.
 
 ```text
 # Brief: rank explainer videos for the {{EXAM}} watch list, topic {{TOPIC}} (§{{N}}), {{PART}} part{{GAPS: , gap search}}
+
+## Tools (read this first)
+Web search, and Read, Write and Glob on the files below. No shell: you run no `yt-dlp`, `curl`
+or other fetch, and open no video page. A candidate you need fetched again, or a frame that won't
+open, goes in the summary for the main session.
 
 ## Purpose
 The watch list is a page the student studies from: per idea of the course, the best explainer
@@ -644,13 +651,12 @@ session merges every topic's file into the page.
   {{URLS}}. | drop this line}}
 - Judge part: read your search file, {{ROOT}}/_build/watch/cand-{{TOPIC}}{{GAPS: -gaps}}.json, and judge each
   candidate from its transcript (auto-captions), its chapters and its storyboard frames, which the main session fetched into {{ROOT}}/_build/videos/{{TOPIC}}/, named
-  by video id, and from {{ROOT}}/_build/watch/fetch-log.md for what it couldn't fetch (this run's
+  by video id ({{TRANSCRIPTS: the topic's caption files there, by name, such as
+  `<id>.en.vtt`, listed by the main session; its `<id>.info.json` holds the chapters and its
+  `<id>.sb-NNN.jpg` or `.webp` files the frames}}), and from {{ROOT}}/_build/watch/fetch-log.md for what it couldn't fetch (this run's
   only: the main session starts it fresh each run, so every line in it is current); never from
   a title or a description alone. Judge a full lecture by its chapters and keep a segment of it
   (W11), read back to the lecture's start (W20).
-- Tools: web search, and Read, Write and Glob on the files above. No shell: you run no `yt-dlp`,
-  `curl` or other fetch, and open no video page. A candidate you need fetched again, or a frame
-  that won't open, goes in the summary for the main session.
 - Out of scope: everything under {{ROOT}}/practice/ (the mocks' keys), {{ROOT}}/sources/, a file
   MANIFEST.md marks `reserved`, and under {{ROOT}}/_build/ everything but WATCH.md, the fetch
   log, your output files and the topic's videos folder. A search (Grep, Glob) stays inside
@@ -690,6 +696,11 @@ slot when a gap wave ranked the topic (a `rank-<topic>-gaps.json` exists); other
 ```text
 # Brief: find what the cuts lost in topic {{TOPIC}} (§{{N}}) of the {{EXAM}} watch list
 
+## Tools (read this first)
+Read, Grep and Glob on the files below, read only. No shell, no web search and no fetch: you run
+no `yt-dlp` or `curl` and open no video page. A transcript you need that isn't on disk goes in
+the summary for the main session.
+
 ## Purpose
 Folding keeps the watch list to one video per idea, but a cut video may have been the only one to
 make a point the exam tests. You compare what each cut video covered with what the kept rows and
@@ -714,7 +725,8 @@ the main session checks and applies.
   {{ROOT}}/_build/watch/merge-log.md (this topic's cuts and folds), the topic `{{TOPIC}}` in
   {{ROOT}}/practice/videos.json (open that file by its exact path, nothing else under
   {{ROOT}}/practice/), the notes {{ROOT}}/notes/{{FILES}}, and to check a `covers` line, the
-  transcripts under {{ROOT}}/_build/videos/{{TOPIC}}/.
+  transcripts under {{ROOT}}/_build/videos/{{TOPIC}}/: {{TRANSCRIPTS: the topic's caption files
+  by name, such as `<id>.en.vtt`, listed by the main session}}.
 - You didn't rank or merge this topic: judge from the files, not from a ranker's reasons.
 - Don't flag: the ranking itself, or a point the notes don't test. Only what the cuts lost.
 - Out of scope: everything else under {{ROOT}}/practice/ (the mocks' keys), {{ROOT}}/sources/, a
@@ -730,6 +742,11 @@ One per topic, after the cut-loss review (`08-practice`, "Watch list", step 5).
 
 ```text
 # Brief: annotate topic {{TOPIC}} (§{{N}}) of the {{EXAM}} watch list
+
+## Tools (read this first)
+Read, Write and Glob on the files below, Write only for your output file. No shell, no web search
+and no fetch: you run no `yt-dlp` or `curl` and open no video page. A pick with no transcript on
+disk goes in the summary for the main session to fetch.
 
 ## Purpose
 A row tells the student what to watch; its annotations tell them how it fits: what it picks up
@@ -756,8 +773,9 @@ picks; the main session merges your file into the page's data.
 - Read: the topic `{{TOPIC}}` in {{ROOT}}/practice/videos.json (open that file by its exact path,
   nothing else under {{ROOT}}/practice/); the notes {{ROOT}}/notes/{{FILES}}, and the neighbour
   topic's notes {{ROOT}}/notes/{{NEIGHBOUR FILE}} for the intro's contrast; each video's
-  transcript under {{ROOT}}/_build/videos/{{TOPIC}}/, which the main session fetched (you fetch
-  nothing: a pick with no transcript there goes in the summary for the main session to fetch).
+  transcript under {{ROOT}}/_build/videos/{{TOPIC}}/, which the main session fetched:
+  {{TRANSCRIPTS: the topic's caption files by name, such as `<id>.en.vtt`, listed by the main
+  session}}.
 - `tested` comes from the How it's tested line of the row's notes subsection (STYLE S9): the
   answer shape and what to write. Never a prediction, never more than the notes say (hard rule 8,
   FB-012); with no such line, say so in the summary and leave the row's tested line for the main
