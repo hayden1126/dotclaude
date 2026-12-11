@@ -377,6 +377,25 @@ class ExtractCheck(unittest.TestCase):
         self.assertIn("_build/extract/D9.md:2: (inaudible on re-transcription: a date), counted, "
                       "not a failure", out)
 
+    def test_a_recordings_open_flag_names_a_re_transcribed_clip(self):
+        # A recording has no page to re-read at 300 dpi: its doubtful stretch is re-read by
+        # re-transcribing a clip (01-ingest). A recording is a doc whose file is audio or video, or
+        # a block whose locator is a time, `### [R5 12:30]`; a page's flag keeps the crop.
+        with open(os.path.join(self.root, "MANIFEST.md"), "a", encoding="utf-8") as f:
+            f.write("| R4 | `sources/lectures/r4.m4a` | n/a | in | no | | n/a | lecture recording, 50 min |\n"
+                    "| R5 | `sources/lectures/r5-transcript.md` | n/a | in | no | | n/a | a transcript |\n")
+        self.extract("R4.md", "# R4\n\n### [R4 intro]\nThe cost is UNREADABLE: the second digit\n")
+        self.extract("R5.md", "# R5\n\n### [R5 12:30]\nUNREADABLE: the bound\n")
+        self.extract("D3.md", FULL["D3.md"] + "UNREADABLE: the edge weight under node B\n")
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        clip = ("UNREADABLE flag still open; re-read it by re-transcribing a clip of that stretch "
+                "(01-ingest) and replace the flag with the value")
+        self.assertIn(f"_build/extract/R4.md:4: {clip}", out)
+        self.assertIn(f"_build/extract/R5.md:4: {clip}", out)
+        self.assertIn("_build/extract/D3.md:3: UNREADABLE flag still open; re-read it at 300 dpi on a crop", out)
+        self.assertEqual(out.count("re-transcribing a clip"), 2, out)
+
     def test_the_coverage_line_counts_no_flag(self):
         self.extract("D1.md", FULL["D1.md"]
                      + "Coverage: pages 1-7; 7 blocks; 1 (image only: p.1); UNREADABLE: none.\n")

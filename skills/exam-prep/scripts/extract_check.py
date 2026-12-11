@@ -138,7 +138,9 @@ nothing.
 It prints one line per doc: what is in scope, what has a block, `(image only` entries, and
 `UNREADABLE:` flags in either directory (the brief's closing `Coverage:` line, closing(), doesn't
 count; a block's own line starting `Coverage:` does), each open flag then named by file and line
-with its fix (a re-read at 300 dpi on a crop: stage 02 runs unattended, so it never asks), and
+with its fix (a re-read at 300 dpi on a crop, or for a recording's block, a doc whose file is audio
+or video or a block whose locator is a time such as `[R4 12:30]`, a re-transcribed clip: stage 02
+runs unattended, so it never asks; a flag before a file's first block names the crop), and
 the values marked `(illegible at 300 dpi: <what>)`, still unreadable after that re-read: counted
 on the doc's line and each listed by file and line, never a failure. A value from a lecture
 recording still doubtful after its clip is re-transcribed, marked `(inaudible on
@@ -221,6 +223,12 @@ ILLEGIBLE = re.compile(r"\(illegible at 300 dpi:\s*[^)\s][^)]*\)", re.I)
 # A recording's value still doubtful after its clip is re-transcribed (01-ingest): the same.
 INAUDIBLE = re.compile(r"\(inaudible on re-transcription:\s*[^)\s][^)]*\)", re.I)
 MARKED = re.compile(ILLEGIBLE.pattern + "|" + INAUDIBLE.pattern, re.I)
+# A recording (01-ingest): a doc whose file is audio or video, or a block whose locator is a time,
+# `### [R4 12:30]`. Its open flag is re-read by re-transcribing a clip, not at 300 dpi on a crop.
+MEDIA_FILE = re.compile(r"\.(?:mp3|m4a|wav|flac|ogg|opus|aac|mp4|m4v|mkv|webm|mov|avi)$", re.I)
+TIME_LOC = re.compile(r"\d{1,2}:\d{2}(?::\d{2})?(?:\s*-\s*\d{1,2}:\d{2}(?::\d{2})?)?")
+REREAD = {False: "re-read it at 300 dpi on a crop (02-extract step 3.2)",
+          True: "re-read it by re-transcribing a clip of that stretch (01-ingest)"}
 PAGE_FILE = re.compile(r"p-(\d+)\.png$")
 # The Scope cell of an in-scope row, after its parenthetical notes are dropped: `in` or `concepts
 # only`, then nothing, `PDF pp.A-B[, C-D]` (or `p.A`) or `slides #/A-#/B`. Anything else is
@@ -619,7 +627,8 @@ def answers_cite(doc, loc, rows):
 def blocks(root, rows):
     """{doc: {"pages", "frags", "blocks", "questions", "image_only", "unreadable",
     "unreadable_at", "illegible", "inaudible", "illegible_at"}} across _build/extract/ and
-    _build/solutions/, `unreadable_at` a list of (file, line number) for each open flag,
+    _build/solutions/, `unreadable_at` a list of (file, line number, whether it is a recording's,
+    by MEDIA_FILE or TIME_LOC) for each open flag,
     `illegible_at` one of (file, line number, the marked value) for each value marked illegible
     at 300 dpi (ILLEGIBLE) or inaudible on re-transcription (INAUDIBLE), in file order. A
     question block in a solutions file counts as no block of its doc; its cites cover pages."""
@@ -646,6 +655,8 @@ def blocks(root, rows):
             for start, end, m in sections(lines):
                 own = m.group("doc")
                 current = entry(own)
+                recording = bool(TIME_LOC.fullmatch((m.group("other") or "").strip())
+                                 or MEDIA_FILE.search((rows.get(own) or {}).get("file", "")))
                 question = bool(m.group("q"))
                 if not (question and kind == "solutions"):
                     current["blocks"] += 1
@@ -663,7 +674,7 @@ def blocks(root, rows):
                     flags = len(UNREADABLE.findall(line))
                     current["unreadable"] += flags
                     if flags:
-                        current["unreadable_at"].append((rel, i + 1))
+                        current["unreadable_at"].append((rel, i + 1, recording))
                     for v in MARKED.finditer(line):
                         current["inaudible" if INAUDIBLE.fullmatch(v.group(0))
                                 else "illegible"] += 1
@@ -961,8 +972,8 @@ def solutions_check(root, rows, idle=frozenset()):
     for rel, lines in extracts + sols:
         for i in preamble(lines):
             if UNREADABLE.search(lines[i]):
-                out.append(f"{rel}:{i + 1}: UNREADABLE flag still open; re-read it at 300 dpi on "
-                           "a crop (02-extract step 3.2) and replace the flag with the value")
+                out.append(f"{rel}:{i + 1}: UNREADABLE flag still open; {REREAD[False]} and "
+                           "replace the flag with the value")
                 bad = True
             for v in MARKED.finditer(lines[i]):
                 out.append(f"{rel}:{i + 1}: {v.group(0)}, counted, not a failure")
@@ -1402,9 +1413,9 @@ def main(argv=None):
         b = found.get(doc) or empty
         line, failed = check(args.root, doc, row, b)
         print(line)
-        for rel, at in b["unreadable_at"]:
-            print(f"{rel}:{at}: UNREADABLE flag still open; re-read it at 300 dpi on a crop "
-                  "(02-extract step 3.2) and replace the flag with the value")
+        for rel, at, recording in b["unreadable_at"]:
+            print(f"{rel}:{at}: UNREADABLE flag still open; {REREAD[recording]} and replace the "
+                  "flag with the value")
         for rel, at, value in b["illegible_at"]:
             print(f"{rel}:{at}: {value}, counted, not a failure")
         bad |= failed
