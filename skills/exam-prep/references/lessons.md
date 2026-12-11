@@ -18,7 +18,7 @@ should warn about it.
 | L06 | 02 | A model misreads a small rotated label (an edge weight) and every later trace inherits it. | Re-read suspicious labels on a 300 dpi crop; the checker uses the corrected value. | B1.G9 |
 | L07 | 02, 05 | Delegated researchers can't run Python or `pdfinfo` (policy), so their verify claims are unrun. | The main session runs every check itself. | B1.G10, B3.G14 |
 | L08 | 01 | Word (`.docx`) sources: the reference machine has pandoc 3 but no LibreOffice, so there is no docx-to-PDF render. | `pandoc -t gfm --wrap=none --extract-media=<dir>`: tables stay tables, Word equations become TeX; view the extracted images. | probe (2026-10-20) |
-| L09 | 01 | A local speech-to-text tool can fail decoding a recording's own audio format. | Decode it first with `ffmpeg` to 16 kHz mono WAV (`-vn -ar 16000 -ac 1`), then transcribe the WAV. | M2.G1 |
+| L09 | 01 | A local speech-to-text tool can fail decoding a recording's own audio format. | Decode it first with `ffmpeg` to 16 kHz mono WAV (`-vn -ar 16000 -ac 1`), then transcribe the WAV. | M2.G1, M2.C12 |
 
 ## Math and the page
 

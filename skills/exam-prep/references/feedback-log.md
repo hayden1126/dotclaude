@@ -48,7 +48,7 @@ naming the id that replaces it, if one does.
 | Id | Rule | Home | Evidence |
 |---|---|---|---|
 | FB-020 | Ask every intake question up front, in one round, before the plan. After approval, ask nothing more. | w00 | H1.C4, A1.C1, A1.C2 |
-| FB-021 | Settle the scope authority first: does the graded work (homework, practice exam) mirror the exam? If yes, scope follows it. If no, cover the full scope and write mock questions in shapes beyond the review. Check a narrowed scope against the sources before committing to it. | w00 | A1.C1, A1.C2, H1.C3, A4.C10 |
+| FB-021 | Settle the scope authority first: does the graded work (homework, practice exam) mirror the exam? If yes, scope follows it. If no, cover the full scope and write mock questions in shapes beyond the review. Check a narrowed scope against the sources before committing to it. | w00 | A1.C1, A1.C2, H1.C3, A4.C10, M1.C8 |
 | FB-022 | A question the student always answers with the default is a default, not a question. Don't ask what an exam-details file already says. A pass that changes the Review view's minutes sets and reports them without asking, and the build's report names the figure shortlist with "say so to change it" instead of asking. | w00, w03, w07, w08, w10, w11 | H1.C5, H1 (section 5), M2.C4, M2.C13, N2.C6 |
 | FB-023 | Ask which files belong to which exam. Material for a later exam is copied raw, listed as reserved in MANIFEST, and never opened. | w00, w01, t:manifest | H1.C7, B1.C5, B4.C8 |
 | FB-024 | Ask for the exact last in-scope slide and whether its number is the PDF page or the printed slide number. Keep the scope in one place (the hub's MANIFEST rows; CLAUDE.md and PLAN.md point to them) and propagate every change to it. | w00, t:manifest | B3.C3, B4.C14, B4.G16 |
@@ -63,10 +63,10 @@ naming the id that replaces it, if one does.
 
 | Id | Rule | Home | Evidence |
 |---|---|---|---|
-| FB-040 | Never use WebFetch on slides: it summarizes and drops formulas and slide numbers. Fetch raw HTML with curl and slice it; render PDFs page by page to image and text, and view the image when the text layer is thin. | w01, SKILL | A1.G1, A4.G1, B4.G15, H1.G2 |
+| FB-040 | Never use WebFetch on slides: it summarizes and drops formulas and slide numbers. Fetch raw HTML with curl and slice it; render PDFs page by page to image and text, and view the image when the text layer is thin. | w01, SKILL | A1.G1, A4.G1, B4.G15, H1.G2, M1.C13, M2.C27 |
 | FB-041 | A deck is not a lecture: cut extraction boundaries by content. Never split one slide between two agents. | w01, w02 | A1.C3 |
 | FB-042 | Select source files by name. Never glob a downloads folder, which holds unrelated secrets. | w01 | H1.G8 |
-| FB-043 | Delete originals only after a SHA-256 match against `sources/`. After that, STATUS says `sources/` is the only copy. A new export zip of the course files is unpacked beside `sources/` and compared file by file the same way: an equal file is skipped, a new one goes in, a changed one replaces its copy, the old copy moved to `sources/superseded/`; the zip is deleted after the match. | w01 | B1.C8, B2.C8, B4.C17, D1.C27, M1.C8, M1.C13, M2.C12, M2.C27, N1.C10, N1.C24 |
+| FB-043 | Delete originals only after a SHA-256 match against `sources/`. After that, STATUS says `sources/` is the only copy. A new export zip of the course files is unpacked beside `sources/` and compared file by file the same way: an equal file is skipped, a new one goes in, a changed one replaces its copy, the old copy moved to `sources/superseded/`; the zip is deleted after the match. | w01 | B1.C8, B2.C8, B4.C17, D1.C27, N1.C10 |
 | FB-044 | MANIFEST has one row per document: id, file, pages, in, out or reserved, and a note. Take counts from disk. | w01, t:manifest | B1 (stage 01), B4 (section 5a) |
 
 ## 02-extract
@@ -134,7 +134,7 @@ naming the id that replaces it, if one does.
 | FB-103 | A cold solver works the mock without the key. | w05, t:briefs | B1 (stage 05) |
 | FB-104 | Audit the diagram slides that no verified trace covers against their extracts. | w05 | B1.C7, B1.C8 |
 | FB-105 | Fresh reviewers audit every condensation (checklist, cram order, cheat sheet) against the sources. Reviewers never open `practice/`. | w05 | B3.C8, B4.C29 |
-| FB-106 | When a correction lands, fix every copy: notes, checklist, pitfall box, sheet. | w05, w10 | B3.C22 |
+| FB-106 | When a correction lands, fix every copy: notes, checklist, pitfall box, sheet. | w05, w10 | B3.C22, N1.C24 |
 | FB-107 | When official solutions arrive, diff every answer against the notes and the solved key, and record the verdict. | w05 | A3.C17 |
 | FB-108 | Check a reviewer's claim with the checker before applying it. Fixes are applied single-threaded. | w05 | B1 (stage 05) |
 | FB-109 | A cold reader, who sees only the section, flags every undefined term, compressed sentence and untabled confusable pair before publish. | w05, t:briefs, t:plan | D1.C6, D1.C7, D1.C8, D1.C9, D1.C10, D1.C11, D1.C12, D1.C13, D1.C15, D1.C31, E1.C22, E1.C23, E1.C24, E1.C25, E1.C26, E1.C30, F1.C9, F1.C11, F1.C13 |

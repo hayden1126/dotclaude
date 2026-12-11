@@ -407,16 +407,20 @@ evidence ids.
     with W36 to W39's fixes; W37 and L73 name the four caption languages and retry an HTTP 429,
     W39 and L75 cut storyboard parts by Content-Length, header names in any case, WebP or JPEG
     (N1.G6, N1.G7, M1.G13, M2.G14).
-  - FB-043: a new export zip is compared file by file by SHA-256 and deleted after the match; a
-    lecture recording is transcribed locally, a doubtful value marked `(inaudible on
-    re-transcription: <what>)`, which `extract_check.py` lists; a `.pptx` with no reader goes to
-    PDF through the student's PowerPoint; `11-next-exam` lists the graded work before asking what
-    mirrors the exam and runs the known-errors pass after the reconcile when mocks are untaken
-    (M1.C8, M1.C13, M2.C12, M2.C27, N1.C10, N1.C24).
+  - FB-043: a new export zip is compared file by file by SHA-256 and deleted after the match
+    (N1.C10).
+  - FB-040: a `.pptx` with no reader goes to PDF through the student's PowerPoint (M1.C13,
+    M2.C27).
+  - FB-021: `11-next-exam` lists the graded work on disk before asking what mirrors the exam
+    (M1.C8).
+  - FB-106: `11-next-exam` runs the known-errors pass after the reconcile when the finished
+    exam's mocks are untaken (N1.C24).
   - FB-056: `11-next-exam` row 02 moves an old extract's solution blocks into its solutions file
     first (N1.G9).
-  - L09, new: a local speech-to-text tool can fail decoding a recording's own audio format, so
-    `01-ingest` decodes it to 16 kHz mono WAV with `ffmpeg` first (M2.G1).
+  - L09, new: a lecture recording is transcribed locally, a doubtful value marked `(inaudible on
+    re-transcription: <what>)`, which `extract_check.py` lists; a local speech-to-text tool can
+    fail decoding a recording's own audio format, so `01-ingest` decodes it to 16 kHz mono WAV
+    with `ffmpeg` first (M2.G1, M2.C12).
   - L22, K74: the hub CLAUDE.md's Tools line, with no package directory, leaves
     `EXAM_PREP_PLAYWRIGHT` unset (M2.G7); each parallel agent keeps scratch files in a folder
     named for its section or topic (M1.G9).
