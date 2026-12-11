@@ -24,8 +24,8 @@ NOOP_COMPARE = ("def compare(notes, out_text, filled, checked=None):\n",
                 "def compare(notes, out_text, filled, checked=None):\n    return []\n")
 NOOP_SPLICE = ("def splice(text, line, start, end, new):\n",
                "def splice(text, line, start, end, new):\n    return text\n")
-NOOP_PAIR = ("def compare_pair(md, html, name):\n",
-             "def compare_pair(md, html, name):\n    return []\n")
+NOOP_PAIR = ("def compare_pair(md, html, name, ids):\n",
+             "def compare_pair(md, html, name, ids):\n    return []\n")
 NOOP_FRAG_SPLICE = ("def splice(text, start, end, new):\n",
                     "def splice(text, start, end, new):\n    return text\n")
 
@@ -284,6 +284,62 @@ class Fidelity(Hub):
         r = self.fidelity()
         self.assertEqual(r.returncode, 1)
         self.assertIn("sec1.html sec-1-sums: text:", r.stdout)
+
+    def test_a_citation_is_a_manifest_doc_id_outside_code(self):
+        # Bare `[D1]` is a citation; `[k - 1]` in code and `[see below]` are text (K68).
+        self.edit("notes/01-counting.md", "Step 2: Add the first and the last term.",
+                  "Step 2: Add the first and the last term [D1], `xs[k - 1]` [see below].")
+        self.edit("_build/frag/sec1.html", "<li>Add the first and the last term.</li>",
+                  '<li>Add the first and the last term <a class="slink">D1</a>, '
+                  "<code>xs[k - 1]</code> [see below].</li>")
+        r = self.fidelity()
+        self.assertEqual(r.stdout.strip(), "FIDELITY OK: 2 fragments", r.stdout + r.stderr)
+        # A doc id MANIFEST.md lacks is no citation, so its slink is a difference.
+        self.edit("MANIFEST.md", "| D1 |", "| L1 |")
+        r = self.fidelity()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("sec1.html sec-1-sums: citations: the fragment adds D1 p.4", r.stdout)
+        os.remove(os.path.join(self.hub, "MANIFEST.md"))
+        r = self.fidelity()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no MANIFEST.md", r.stdout)
+
+    def test_sub_sup_and_br_are_markup(self):
+        self.edit("notes/01-counting.md", "Step 3: Multiply the two and halve the product.",
+                  "Step 3: Multiply the two, x<sub>1</sub> times 2<sup>k</sup>,<br>and halve "
+                  "the product.")
+        self.edit("_build/frag/sec1.html", "<li>Multiply the two and halve the product.</li>",
+                  "<li>Multiply the two, x<sub>1</sub> times 2<sup>k</sup>,<br>and halve the "
+                  "product.</li>")
+        r = self.fidelity()
+        self.assertEqual(r.stdout.strip(), "FIDELITY OK: 2 fragments", r.stdout + r.stderr)
+
+    def test_the_in_short_heading_and_a_capital_after_a_label_are_no_change(self):
+        self.edit("notes/01-counting.md", "## 1.2 Three counting rules {#sec-1-rules}\n",
+                  "## 1.2 Three counting rules {#sec-1-rules}\n\n> **In short:**\n"
+                  "> - **Rule:** choices multiply, cases add.\n")
+        self.edit("_build/frag/sec1.html", '<h3 id="sec-1-rules">1.2 Three counting rules</h3>',
+                  '<h3 id="sec-1-rules">1.2 Three counting rules</h3>\n  <div class="concise">'
+                  "<ul><li><strong>Rule:</strong> choices multiply, cases add.</li></ul></div>")
+        self.edit("_build/frag/sec1.html", "<p>Adding cases", "<p>adding cases")
+        r = self.fidelity()
+        self.assertEqual(r.stdout.strip(), "FIDELITY OK: 2 fragments", r.stdout + r.stderr)
+        # A capital anywhere else is still a change.
+        self.edit("_build/frag/sec1.html", "counts their overlap", "counts Their overlap")
+        r = self.fidelity()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("the fragment has 'Their' where the notes have 'their'", r.stdout)
+
+    def test_the_planted_dropped_citation_skips_a_figure_caption(self):
+        self.edit("notes/01-counting.md", "## 1.1 Sums of a range {#sec-1-sums}\n",
+                  "## 1.1 Sums of a range {#sec-1-sums}\n\n<!-- FIG fig-1-pairs: the pairs -->\n")
+        self.edit("_build/frag/sec1.html", '<h3 id="sec-1-sums">1.1 Sums of a range</h3>',
+                  '<h3 id="sec-1-sums">1.1 Sums of a range</h3>\n  <figure id="fig-1-pairs">'
+                  '<svg viewBox="0 0 10 10"></svg><figcaption>Fig 1.1. The pairs. '
+                  '<a class="slink">D1 p.5</a></figcaption></figure>')
+        r = self.fidelity("--self-test")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASS  sec1.html: a dropped citation (D1 p.4): caught", r.stdout)
 
     def test_rv_on_a_not_on_banner_fails(self):
         self.edit("notes/02-paths.md", "> **Not on Exam 1:** bidirectional", "> **Not on Exam 1:** {.rv} bidirectional")

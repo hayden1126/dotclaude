@@ -10,14 +10,20 @@ Copy it to _build/verify/fidelity.py; it needs no filling. Run from the hub root
 
 It pairs each `notes/*.md` whose first line is `# §N <title>` with `_build/frag/secN.html`, reads
 both the way CONVERT.md maps one onto the other, and compares, in order:
-- the text: words, numbers and symbols, markup aside. Dropped on both sides: a `Step N:` label
-  and a Markdown list number (the CSS draws them), a callout's label (`**Pitfall:**` and its
-  `.lab`, and the `Definition` and `Key rule` labels a converter adds), `{#id}` anchors, link
-  targets, citations (compared on their own) and figures (the notes' FIG markers, the fragment's
-  `<figure>`). Math meets on one form: `\le` and `<=` are both ≤ (and the like), `\(n^2\)` and a
-  plain `n^2` give the same tokens, `−` is `-`, a curly quote is straight;
+- the text: words, numbers and symbols, markup aside (`<sub>`, `<sup>` and `<br>` are markup on
+  both sides). Dropped on both sides: a `Step N:` label and a Markdown list number (the CSS draws
+  them), a callout's label (`**Pitfall:**` and its `.lab`, and the `Definition` and `Key rule`
+  labels a converter adds), the concise box's `**In short:**` heading (the fragment's
+  `div.concise` has none), `{#id}` anchors, link targets, citations (compared on their own) and
+  figures (the notes' FIG markers, the fragment's `<figure>`). The first word after a callout's
+  label is compared in lower case, so a capital there is no change. Math meets on one form: `\le`
+  and `<=` are both ≤ (and the like), `\(n^2\)` and a plain `n^2` give the same tokens, `−` is
+  `-`, a curly quote is straight;
 - the headings: level, id and text (`#` is the `<h2>`, `##` an `<h3>`, `###` an `<h4>`);
-- the citations, `[D5 p.23]` against `<a class="slink">D5 p.23</a>`;
+- the citations, `[D5 p.23]` against `<a class="slink">D5 p.23</a>`. A citation is a doc id from
+  MANIFEST.md's Doc id column in brackets, bare (`[D5]`) or with a locator, outside any code
+  span; any other bracket (`xs[k - 1]` in code, `[see below]`) is text. With no MANIFEST.md, or
+  none with a Doc id column, the run fails;
 - the in-page links' targets, `[text](#id)` against `<a class="xref" href="#id">`;
 - the callouts: each worked example (its id and number), Pitfall, Not on <exam>, Unverified,
   Background, How it's tested, Connects to and Depth, and whether each joins the Review view (the
@@ -32,9 +38,10 @@ differs. A notes file with no fragment, or a fragment with no notes file, is a d
 
 --self-test first checks a built-in clean pair, which uses every mapping above, and requires it to
 pass. Then it plants a dropped sentence, a changed number, two swapped steps, a dropped
-citation and a dropped `rv` class into an in-memory copy of that pair's fragment and of each hub fragment that has the
-part to change, and requires each plant to be caught. A plant that leaves its copy unchanged
-fails as PLANT DID NOTHING: a no-op replace once passed vacuously."""
+citation (never one in a figure caption, which the comparison leaves out) and a dropped `rv`
+class into an in-memory copy of that pair's fragment and of each hub fragment that has the part
+to change, and requires each plant to be caught. A plant that leaves its copy unchanged fails as
+PLANT DID NOTHING: a no-op replace once passed vacuously."""
 import difflib
 import glob
 import os
@@ -45,6 +52,7 @@ from html.parser import HTMLParser
 HERE = os.path.dirname(os.path.abspath(__file__))
 HUB = os.path.dirname(os.path.dirname(HERE))
 FRAG_DIR = os.path.join(HUB, "_build", "frag")
+MANIFEST = os.path.join(HUB, "MANIFEST.md")
 
 H1 = re.compile(r"^# §(\d+)(?=\s|$)")
 FRAG = re.compile(r"sec(\d+)\.html$")
@@ -61,7 +69,9 @@ HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _BLOCK = r"(?<!\S)\{((?:\s*[#.][A-Za-z][\w-]*)+)\s*\}"
 END_ATTR = re.compile(r"\s*" + _BLOCK + r"\s*$")
 LEAD_ATTR = re.compile(r"\s*" + _BLOCK)
-CITE = re.compile(r"(?<!\\)\[([A-Za-z][\w.-]*\s[^\]]*)\](?!\()")
+CODE = re.compile(r"`[^`]*`")
+MARKUP = re.compile(r"</?(?:sub|sup)\b[^>]*>|<br\s*/?>", re.I)
+IN_SHORT = re.compile(r"^\s*\*\*In short\s*:\s*\*\*")
 LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]*)\)")
 STEP = re.compile(r"^\s*(?:\*\*)?Step\s+\d+\s*[:.](?:\*\*)?\s*")
 LIST = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
@@ -87,6 +97,47 @@ DIGRAPHS = [("<=>", "⇔"), ("<=", "≤"), (">=", "≥"), ("!=", "≠"), ("=>", 
             ("“", '"'), ("”", '"')]
 LATEX = re.compile(r"\\([A-Za-z]+)")
 TOKEN = re.compile(r"[A-Za-z]+|\d+(?:\.\d+)*|[^\sA-Za-z0-9.,;:!?()\[\]{}*_`'\"|\\]")
+
+
+def cite_pattern(ids):
+    """A citation: one of MANIFEST.md's doc ids in brackets, bare or with a locator, not a link's
+    text."""
+    if not ids:
+        return re.compile(r"(?!)")
+    alts = "|".join(re.escape(i) for i in sorted(ids, key=len, reverse=True))
+    return re.compile(r"(?<!\\)\[((?:" + alts + r")(?:\s[^\]]*)?)\](?!\()")
+
+
+def outside_code(text, fn):
+    """`text` with `fn` applied to each stretch outside a code span."""
+    out, at = [], 0
+    for m in CODE.finditer(text):
+        out += [fn(text[at:m.start()]), m.group(0)]
+        at = m.end()
+    return "".join(out + [fn(text[at:])])
+
+
+def doc_ids(path):
+    """(MANIFEST.md's doc ids, "") or (None, why not)."""
+    if not os.path.isfile(path):
+        return None, "no MANIFEST.md at the hub root: a citation is one of its doc ids"
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    for k, line in enumerate(lines):
+        cells = [c.strip().lower() for c in line.strip().strip("|").split("|")]
+        if not line.lstrip().startswith("|") or "doc id" not in cells:
+            continue
+        col, ids = cells.index("doc id"), set()
+        for row in lines[k + 1:]:
+            if not row.lstrip().startswith("|"):
+                break
+            if TABLE_SEP.match(row):
+                continue
+            cells = row.strip().strip("|").split("|")
+            if col < len(cells) and cells[col].strip().strip("`").strip():
+                ids.add(cells[col].strip().strip("`").strip())
+        return ids, ""
+    return None, "MANIFEST.md has no table with a Doc id column: a citation is one of its doc ids"
 
 
 def tokens(text):
@@ -122,8 +173,9 @@ def end_attrs(text):
     return (text[:e.start()], e.group(1)) if e else (text, "")
 
 
-def read_md(md):
-    doc, label, item, fence = Doc(), "top", False, False
+def read_md(md, ids):
+    doc, label, item, fence, fold = Doc(), "top", False, False, False
+    cite = cite_pattern(ids)
     for raw in md.split("\n"):
         q = QUOTE.match(raw)
         body = raw[q.end():] if q else raw
@@ -133,7 +185,10 @@ def read_md(md):
         if fence:
             doc.text += [(t, label) for t in tokens(body)]
             continue
-        body = COMMENT.sub(" ", body)
+        body = outside_code(COMMENT.sub(" ", body), lambda s: MARKUP.sub(" ", s))
+        short = IN_SHORT.match(body)
+        if short:
+            body = body[short.end():]
         if not body.strip():
             item = False
             continue
@@ -171,6 +226,7 @@ def read_md(md):
                 doc.misplaced.append(label)
             doc.callouts.append(((kind, "", words(m.group(1)), rv), label))
             body = body[m.end():]
+            fold = True
         elif CONNECTS.match(body):
             doc.callouts.append((("connects", "", words(CONNECTS.match(body).group(1)), ""), label))
             if rv:
@@ -185,14 +241,21 @@ def read_md(md):
             item = True
         elif not (item and raw.startswith("  ")):
             item = False
-        for c in CITE.finditer(body):
-            doc.cites.append((" ".join(c.group(1).split()), label))
-        body = CITE.sub(" ", body)
+
+        def take(stretch):
+            for c in cite.finditer(stretch):
+                doc.cites.append((" ".join(c.group(1).split()), label))
+            return cite.sub(" ", stretch)
+
+        body = outside_code(body, take)
         for link in LINK.finditer(body):
             if link.group(2).startswith("#"):
                 doc.links.append((link.group(2), label))
         body = LINK.sub(r"\1", body)
-        doc.text += [(t, label) for t in tokens(body)]
+        toks = tokens(body)
+        if fold and toks:
+            toks[0], fold = toks[0].lower(), False
+        doc.text += [(t, label) for t in toks]
     return doc
 
 
@@ -206,6 +269,7 @@ class FragReader(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.doc, self.stack, self.label = Doc(), [], "top"
+        self.fold = False
 
     def inside(self, key):
         return next((e for e in reversed(self.stack) if key in e), None)
@@ -266,6 +330,8 @@ class FragReader(HTMLParser):
                 owner = self.inside("callout")
                 if owner is not None and owner["callout"][2] is None:
                     owner["callout"][2] = words("".join(e["lab"]))
+                    # The label the notes write too: the word after it folds on both sides.
+                    self.fold = owner["callout"][0] in ("warn", "background")
             if "slink" in e:
                 self.doc.cites.append((" ".join("".join(e["slink"]).split()), self.label))
             if "capture" in e:
@@ -289,7 +355,10 @@ class FragReader(HTMLParser):
         if e is not None:
             e["heading"].append(data)
             return
-        self.doc.text += [(t, self.label) for t in tokens(data)]
+        toks = tokens(data)
+        if self.fold and toks:
+            toks[0], self.fold = toks[0].lower(), False
+        self.doc.text += [(t, self.label) for t in toks]
 
 
 def read_html(html):
@@ -335,9 +404,10 @@ def diff(name, what, xs, ys):
     return out
 
 
-def compare_pair(md, html, name):
-    """Every difference between one notes file and its fragment, a line each."""
-    a, b = read_md(md), read_html(html)
+def compare_pair(md, html, name, ids):
+    """Every difference between one notes file and its fragment, a line each; `ids` are
+    MANIFEST.md's doc ids."""
+    a, b = read_md(md, ids), read_html(html)
     out = []
     for what in ("headings", "text", "cites", "links", "callouts", "items"):
         out += diff(name, "citations" if what == "cites" else what,
@@ -357,7 +427,10 @@ Search order matters. It sets every trace, as [§1.1 Order](#sec-1-order) shows.
 
 **Depth:** Use (inferred: a sample with no format statement).
 
-A frontier is the set of generated, unexpanded nodes [D1 p.2]. A cost of n^2 grows fast, and g(n) <= h(n) is the test `if a < b`.
+> **In short:**
+> - **Rule:** pop the cheapest node first [D1].
+
+A frontier is the set of generated, unexpanded nodes [D1 p.2]. A cost of n^2 grows fast, and g(n) <= h(n) is the test `if xs[k - 1] < b` on x<sub>k</sub>.
 
 Step 1: Pop the cheapest node.
 Step 2: Expand it [D1 p.3].
@@ -389,13 +462,15 @@ Step 2: Expand it [D1 p.3].
 - a) **Push:** add a node. {#set-ops-a}
 - b) **Pop:** remove the cheapest. {#set-ops-b}
 """
+SAMPLE_IDS = {"D1", "HW1"}
 SAMPLE_HTML = r"""<section class="note" id="sec-1">
   <h2><span class="n">§1</span> Sample</h2>
   <p>Search order matters. It sets every trace, as <a class="xref" href="#sec-1-order">§1.1 Order</a> shows.</p>
   <h3 id="sec-1-order">1.1 Order</h3>
   <p class="connects"><strong>Depth:</strong> Use (inferred: a sample with no format statement).</p>
+  <div class="concise"><ul><li><strong>Rule:</strong> pop the cheapest node first <a class="slink">D1</a>.</li></ul></div>
   <div class="callout def"><div class="lab">Definition</div><p>A frontier is the set of generated, unexpanded nodes <a class="slink">D1 p.2</a>.</p></div>
-  <p>A cost of \(n^2\) grows fast, and \(g(n) \le h(n)\) is the test <code>if a &lt; b</code>.</p>
+  <p>A cost of \(n^2\) grows fast, and \(g(n) \le h(n)\) is the test <code>if xs[k - 1] &lt; b</code> on x<sub>k</sub>.</p>
   <ol class="steps"><li>Pop the cheapest node.</li><li>Expand it <a class="slink">D1 p.3</a>.</li></ol>
   <details class="callout example wex rv" id="ex-1-pops">
   <summary><span class="lab">Worked example 1.1</span><span class="wex-t">Two pops</span></summary>
@@ -407,7 +482,7 @@ SAMPLE_HTML = r"""<section class="note" id="sec-1">
   <ol><li><strong>Pop:</strong> the cheapest first (<a class="xref" href="#ex-1-pops">Worked example 1.1</a>).</li><li><strong>Ties:</strong> alphabetical.</li></ol>
   <div class="tbl-wrap"><table><thead><tr><th>Pop</th><th>Cost</th></tr></thead><tbody><tr><td>1</td><td>4</td></tr></tbody></table></div>
   <p class="connects"><strong>How it’s tested:</strong> give the pop order. Practice: <a class="slink">HW1 Q2c</a>.</p>
-  <div class="callout warn rv"><div class="lab">Pitfall</div><p>a stale entry still pops; skip it.</p></div>
+  <div class="callout warn rv"><div class="lab">Pitfall</div><p>A stale entry still pops; skip it.</p></div>
   <div class="callout"><div class="lab">Background</div><p>only <a class="slink">D1 p.9</a> has the proof; no practice question asks for it. The heap keeps the minimum at its root.</p></div>
   <figure id="fig-1-heap"><svg viewBox="0 0 200 80" role="img" aria-label="A heap of 4 and 9"><rect class="bx fill-surf" x="80" y="10" width="40" height="24"/><text x="100" y="27" class="mono">4</text></svg>
   <figcaption>Fig 1.1. A heap of 4 and 9.</figcaption></figure>
@@ -456,6 +531,7 @@ STEPS = re.compile(r"<ol\b[^>]*\bclass=\"[^\"]*\bsteps\b[^\"]*\"[^>]*>(.*?)</ol>
 ITEM = re.compile(r"<li\b[^>]*>.*?</li>", re.S)
 TAG = re.compile(r"<[^>]*>")
 SLINK = re.compile(r"<a\b[^>]*\bclass=\"[^\"]*\bslink\b[^\"]*\"[^>]*>.*?</a>", re.S)
+FIGURE = re.compile(r"<figure\b.*?</figure>", re.S)
 
 
 def plant_sentence(html):
@@ -488,10 +564,12 @@ def plant_swap(html):
 
 
 def plant_cite(html):
-    m = SLINK.search(html)
-    if m:
-        return splice(html, m.start(), m.end(), ""), TAG.sub("", m.group(0))
-    return None, "no citation"
+    """The first citation outside a figure: a caption's is left out of the comparison."""
+    figures = [f.span() for f in FIGURE.finditer(html)]
+    for m in SLINK.finditer(html):
+        if not any(a <= m.start() < b for a, b in figures):
+            return splice(html, m.start(), m.end(), ""), TAG.sub("", m.group(0))
+    return None, "no citation outside a figure"
 
 
 RV_CLASS = re.compile(r"<[a-z]+\b[^>]*\bclass=\"[^\"]*?(\s+rv\b|\brv\s+)[^\"]*\"")
@@ -509,7 +587,7 @@ PLANTS = (("a dropped sentence", plant_sentence), ("a changed number", plant_num
           ("a dropped .rv", plant_rv))
 
 
-def self_test(pairs):
+def self_test(pairs, ids, why):
     fails = []
 
     def report(ok, msg):
@@ -517,14 +595,18 @@ def self_test(pairs):
         if not ok:
             fails.append(msg)
 
-    clean = compare_pair(SAMPLE_MD, SAMPLE_HTML, "sample")
+    clean = compare_pair(SAMPLE_MD, SAMPLE_HTML, "sample", SAMPLE_IDS)
     report(not clean, "the clean sample pair passes"
            + ("" if not clean else ": " + " | ".join(clean[:3])))
-    corpora = [("sample", SAMPLE_MD, SAMPLE_HTML)] + [(n, md, html) for n, md, html in pairs]
+    corpora = [("sample", SAMPLE_MD, SAMPLE_HTML, SAMPLE_IDS)]
     if not pairs:
         print("SKIP  the hub: no fragment with its notes file yet")
-    for name, md, html in corpora:
-        base = set(compare_pair(md, html, name))
+    elif ids is None:
+        report(False, f"the hub: {why}")
+    else:
+        corpora += [(n, md, html, ids) for n, md, html in pairs]
+    for name, md, html, known in corpora:
+        base = set(compare_pair(md, html, name, known))
         for what, planter in PLANTS:
             planted, where = planter(html)
             if planted is None:
@@ -536,7 +618,7 @@ def self_test(pairs):
                 report(False, f"{name}: PLANT DID NOTHING: {what} ({where}) left the copy "
                               "as it was")
             else:
-                new = [p for p in compare_pair(md, planted, name) if p not in base]
+                new = [p for p in compare_pair(md, planted, name, known) if p not in base]
                 report(bool(new), f"{name}: {what} ({where}): "
                        + (f"caught ({new[0]})" if new else "NOT CAUGHT"))
     print("SELF-TEST OK" if not fails else f"SELF-TEST FAILED: {len(fails)} of the checks")
@@ -572,14 +654,18 @@ def load(only):
 
 
 def main(argv):
+    ids, why = doc_ids(MANIFEST)
     if argv == ["--self-test"]:
-        return self_test(load([])[0])
+        return self_test(load([])[0], ids, why)
     if any(a.startswith("-") for a in argv):
         print("usage: fidelity.py [--self-test | secN ...]", file=sys.stderr)
         return 2
+    if ids is None:
+        print(f"fidelity.py: {why}")
+        return 1
     pairs, problems = load(argv)
     for name, md, html in pairs:
-        problems += compare_pair(md, html, name)
+        problems += compare_pair(md, html, name, ids)
     for p in problems:
         print(p)
     if not pairs and not problems:
