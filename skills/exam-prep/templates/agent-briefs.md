@@ -250,7 +250,9 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   `- a) **<member>:** ... {#set-<set>-a}`. A set placed elsewhere is linked, never lettered again.
 - A worked example the backbone lists, as one blockquote: `> **Worked example {{N}}.K: <title>**
   {#<id>}` on one line, then `> Setup: ...`, `> Step 1: ...`, `> **Result:** ...`, and last
-  `> **Conclusion:** ...`, inside the quote (the page folds the whole example). A construction
+  `> **Conclusion:** ...`, inside the quote (the page folds the whole example). An example that
+  runs a numbered procedure reuses its step numbers, or tags each step with the procedure step
+  it applies (`> Step 2 (recipe step 3): ...`). A construction
   outside an example ends with an unquoted `**Conclusion:**` line, after a blank line.
 - Each subsection but the Must-know list ends with `**How it's tested:** <the answer shape>.
   Practice: [HW1 Q2c], ...`,

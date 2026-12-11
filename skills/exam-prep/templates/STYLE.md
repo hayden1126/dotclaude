@@ -33,7 +33,9 @@ from later corrections. A retired rule is struck through and keeps its number. A
 - **S6. No redundancy.** The text states the rule, the figure shows the mechanism, the example
   applies it; none re-explains the others. Back-links and recalls stay: they aren't redundancy.
 - **S7. Worked examples** use fresh numbers, never a homework's or a recitation's, with numbered
-  steps and a bold **Result**. Their data and traces come from the checker (in a course with
+  steps and a bold **Result**. An example that runs a numbered recipe (S3) reuses the recipe's
+  step numbers, or tags each of its steps with the recipe step it applies ("Step 2 (recipe step
+  3): ..."), so the reader maps it back (K05, a trial). Their data and traces come from the checker (in a course with
   none, from the cited sources). On the page they are collapsible and closed by default. The
   notes quote a set's official solution only once that set's own MANIFEST row says `attempted`
   (`no, attempted YYYY-MM-DD` or `yes, attempted YYYY-MM-DD`; an answers file's row stays `yes`),
