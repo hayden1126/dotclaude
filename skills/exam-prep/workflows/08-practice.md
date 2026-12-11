@@ -272,7 +272,8 @@ The night before, the student gets a reading list into the verified notes, never
 - The timed practice gets one line after the tier that prepares it (FB-198): `**Then timed
   practice:** <set name and file or link> (<minutes> minutes, the exam's minutes per point times
   its points)`, the set PLAN.md names (the staff practice papers, else the sets the student hasn't
-  attempted). `cram_check.py` reads it as it reads a mock line: text, not a reading row.
+  attempted). `cram_check.py` reads it as it reads a mock line: text, not a reading row. With
+  `Timed practice: none: <why>`, the cram order has no such line.
 - With mocks on PLAN.md's `Mocks:` line, a mock the student hasn't taken yet gets its line after
   the tier that prepares it, the harder set last. The line says to bring the misses back: the
   session moves the sections they point at to just after the line (step 8.4) and, with a sheet,
@@ -425,7 +426,8 @@ diff --stat` only), opens the night (FB-158, FB-159), and then dispatches the pa
 and offers the checks it held (`09-tutor` step 1's Patches and Waiting checks bullets). The opening:
 
 - First, the exam-week check (FB-016), which opens every session in the exam's last seven days, the
-  exam morning's too (SKILL.md, "Where you are"): on a course with Ed, a re-pull, `ed-pull pull`
+  exam morning's too (SKILL.md, "Where you are"), but for the build session and a stage or pass run
+  alone, which ask nothing and leave it to this night: on a course with Ed, a re-pull, `ed-pull pull`
   (`01-ingest`, "Ed Discussion"), since staff answer late questions the night before (FB-159); the
   MANIFEST.md rows still `pending`, named as still missing; and one question: is anything new or
   revised on the course site? A new or revised file goes through `11-next-exam`'s "A source added
@@ -447,7 +449,8 @@ and offers the checks it held (`09-tutor` step 1's Patches and Waiting checks bu
   own words, with no answer and no new claim.
 - Then the links: the notes page's URL from STATUS, whose top now holds the cram order (step 7.4),
   each mock page's URL, and the cram order's path. One line defines a tier: a block of reading rows
-  with a minute budget, ranked by points per minute, read in order until time runs out.
+  with a minute budget, ranked as step 7 ranks (the staff review material first, FB-196), read in
+  order until time runs out.
 - With a sheet, one line in plain words names the one sheet to print: its file, its link from
   STATUS, and whether it is printed yet (STATUS logs a reprint owed), never "mock sheet" or "final
   sheet" as a label: the student hears two names as two sheets. Then the exam-morning card, the

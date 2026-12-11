@@ -109,12 +109,16 @@ questions, each only when the reading left it open:
 7. The watch list, for this exam (`00-intake` question 6, FB-194), with any video links the
    student already uses, for PLAN.md's `Watch list:` line. A reopen asks it even when the finished
    exam had one.
+8. Reading time, for this exam (`00-intake` question 7): the hours the student will spend reading
+   the notes before this exam, for PLAN.md's `Notes:` line. A reopen asks it even when the
+   finished exam had an answer.
 
 Question 5's sheet preferences are the profile's, never asked again. The plan shows these defaults,
 each marked "(default)", beside `00-intake` step 3's own:
 
 - One notes page, extended: the new exam's sections follow on in the same notes and page, same
-  URL, its version bumped; the new exam gets its own map, sheets, mocks and cram order.
+  URL, its version bumped; the new exam gets its own map, sheets and cram order, and mocks only
+  on request (PLAN.md's `Mocks:` line, FB-198).
 - Old material this exam doesn't cover stays, under a `Not on <exam>` banner (FB-121): a whole
   section's at its top, part of one at that part.
 - Old sections aren't rewritten to rules the skill added since they were written; a `10-polish`
@@ -155,8 +159,9 @@ Draft each of these in `<root>`, as `00-intake` step 4 does, before showing anyt
   question and topic, never a question's text or answer. Its first line labels it a modelling
   choice from one exam, never an exam-format claim (hard rule 8). It feeds three things, each
   logged as that modelling choice: PLAN.md's depth (a topic that lost points for knowledge gets a
-  Decisions line for more depth), the mocks' minute budgets and the cram order's lead ("The build
-  on a reopened hub", row 08). Nothing reads the paper again.
+  Decisions line for more depth), the mocks' minute budgets and the cram order's How it's tested
+  ranking, never above the staff review material ("The build on a reopened hub", row 08). Nothing
+  reads the paper again.
 - **`PLAN.md`**, from `<skill>/templates/PLAN.md.tmpl`, reading `Approved: not yet`, with this
   exam's slug (`exam2`, never the finished exam's) and, first in its Decisions, the line
   `- Reopened from <old exam> (tag exam/<old-slug>): every stage also follows 11-next-exam's "The
@@ -164,7 +169,8 @@ Draft each of these in `<root>`, as `00-intake` step 4 does, before showing anyt
   what differs. Its `Review view:` line is this exam's: `none: a sheet is allowed`, `<N> minutes
   of reading` from question 5, or `none: the student declined it`, and its Deliverables and 07
   rows follow it. Its `Watch list:` line is question 7's answer, in `00-intake` question 6's
-  forms.
+  forms. Its `- Notes:` line is question 8's answer, in `00-intake` question 7's forms: `<N>
+  minutes of reading`, or `none: caps only`.
 
 Then `00-intake` steps 5 and 6: audit the plan, show it with the scope rows and the exam facts,
 and refine it. Show also what step 5 will do: the files it archives and the template copies it
@@ -289,7 +295,7 @@ check the references by hand and rebuild `notes/combined.md` from the section fi
 | 05 | The checker grows: this exam's examples added, the self-test extended to its sets' official parts, every old assertion kept. Reviewers read the new sections and subsections and any old text that changed beyond a banner. |
 | 06 | The exam-day map is rewritten from this exam's How it's tested rows (a shape on cut material stays out, as `06-site` step 4 says). The whole page is rebuilt and checked, then republished to the notes URL STATUS holds (`06-site` step 6, its live read first), its version bumped. When that URL can't be updated (STATUS's owner for it isn't this account, or the session has no write access), a new private artifact as `06-site` step 6 says: the hand-off leads with the new link, and the old page is marked stale in STATUS (FB-118). |
 | 07 | This exam's sheets, `cheatsheet/<exam-slug>-mock.html` and on, from the template, never from the archived ones. With no sheet allowed, the Review view when PLAN.md's `Review view:` line gives minutes, tagged afresh as `07-cheatsheet`'s "Tag the review" says (step 5.1 took the finished exam's tags off). When this exam covers an earlier exam's material, `diff` each archive's mock and final sheets (`cheatsheet/<slug>/`, every earlier exam's): the lines a final sheet added are the student's earlier misses, and each in this exam's scope is a candidate at step 2's picking. |
-| 08 | A fresh cram order, ranked as `08-practice` step 7 ranks (this exam's staff review material first, FB-196), whose skip list names the old material the cut lines name, and whose short plan leaves out the sections cut whole; with mocks on PLAN.md's `Mocks:` line (FB-198), a fresh `_build/mock-plan.md`, `_build/verify/mock_key.py` from the template and mocks under this exam's slug. With `_build/<old-slug>-shape.md` (step 4), the plan's minutes per question follow the minutes its shapes took against their points, and the cram order's first tier leads with the topics that lost points for knowledge, each a modelling choice from one exam logged in STATUS (hard rule 8), never a claim about this exam's questions. When this exam covers an earlier exam's material, step 3.4 also compares each clone with every archived mock (`practice/<slug>/mock-<slug>.md`, listed and read by path, never a key), so a new mock doesn't reuse an instance the student has already seen answered. |
+| 08 | A fresh cram order, ranked as `08-practice` step 7 ranks (this exam's staff review material first, FB-196), whose skip list names the old material the cut lines name, and whose short plan leaves out the sections cut whole; with mocks on PLAN.md's `Mocks:` line (FB-198), a fresh `_build/mock-plan.md`, `_build/verify/mock_key.py` from the template and mocks under this exam's slug. With `_build/<old-slug>-shape.md` (step 4), the plan's minutes per question follow the minutes its shapes took against their points, and the cram order keeps `08-practice` step 7's order, the staff review material first: the shape file only re-weights within the rows the How it's tested rows rank, where a topic that lost points for knowledge moves up, each a modelling choice from one exam logged in STATUS (hard rule 8), never a claim about this exam's questions. When this exam covers an earlier exam's material, step 3.4 also compares each clone with every archived mock (`practice/<slug>/mock-<slug>.md`, listed and read by path, never a key), so a new mock doesn't reuse an instance the student has already seen answered. |
 | 09, 10 | As written. The tutor log goes on, its old sections kept. |
 
 ## A source added to this exam

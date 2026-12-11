@@ -1,7 +1,7 @@
 <!-- exam-prep template cram-order.md.tmpl, baseline as of 2026-12-11; changes only via `12-retro`.
 08-practice step 7 fills it into practice/cram-order.md, dropping this comment, and
-cram_check.py checks it. It is a reading list into the published notes, ranked by points per
-minute (FB-157): it adds no new text. Every notes link is <notes URL>#<id>, the URL STATUS holds
+cram_check.py checks it. It is a reading list into the published notes (FB-157), ranked by the
+staff review material, else points per minute (FB-196, 08-practice step 7): it adds no new text. Every notes link is <notes URL>#<id>, the URL STATUS holds
 for the notes page (plain-text notes name `§N.K <title>` as text instead, and cram_check.py runs
 with --plain). The short plan (FB-197) comes right after the intro: `## Short plan (<M> min)`, M at
 most 75, its rows in the tiers' row form (link, minutes, depth label, needs), numbered on their own
@@ -23,8 +23,10 @@ Exam facts, and the sheet's item names the one sheet to print by its file, never
 or "final sheet". -->
 # Cram order: {{EXAM}}
 
-The night before {{EXAM}}: {{TOTAL}} minutes in {{TIERS}} tiers of reading, ranked by points per
-minute, plus the time of each mock below.
+The night before {{EXAM}}: {{TOTAL}} minutes in {{TIERS}} tiers of reading, ranked by {{THE
+RANKING SOURCE: the staff review session's topics | the staff practice exam's points per minute |
+points per minute}}{{ONLY WITH A TIMED PRACTICE LINE: , plus the timed practice below}}{{ONLY WITH
+MOCKS: and each mock below}}.
 Read in order and stop where time runs out. Each row is one section of the notes and the one
 thing to take from it.
 
