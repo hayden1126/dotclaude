@@ -17,7 +17,9 @@ three times, after 10, 20 and 40 times PAUSE seconds. The storyboard (`-f sb0/sb
 part by part, each part's bytes counted by its Content-Length header, the header names matched in
 any case; each part must be a whole JPEG (FF D8 to FF D9) or WebP (its RIFF size matching), or the
 storyboard fails (W39: a parser that drops a byte corrupts every frame). The MHTML file is
-deleted once its frames are written. The defaults' timings are unmeasured.
+deleted once its frames are written, and when it fails; one already on disk is deleted before the
+call, which passes --force-overwrites (yt-dlp by default skips an output file that exists, so a bad
+storyboard left behind would be parsed again on every rerun). The defaults' timings are unmeasured.
 
 A part already on disk is not fetched again: an id with its info, a caption file and a frame is
 skipped whole, so a rerun fetches only what failed. A video id not of YouTube's form (11 of A-Z
@@ -51,6 +53,7 @@ if sys.platform == "darwin" and sys.version_info < (3, 12):
     sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
 
 import argparse
+import contextlib
 import glob
 import json
 import os
@@ -216,10 +219,16 @@ class Fetcher:
 
     def storyboard(self, folder, vid):
         path = os.path.join(folder, vid + ".sb.mhtml")
-        code, _, err = run([self.exe, "--no-playlist", "-f", STORYBOARD, "-o",
+        drop(path)  # a file left behind would be skipped by yt-dlp and parsed again
+        code, _, err = run([self.exe, "--no-playlist", "--force-overwrites", "-f", STORYBOARD, "-o",
                             os.path.join(folder, vid + ".sb.%(ext)s"), "--", url(vid)])
-        if code:
-            return why(err)
+        err = why(err) if code else self.frames(folder, vid, path)
+        drop(path)
+        return err
+
+    @staticmethod
+    def frames(folder, vid, path):
+        """Cut the storyboard at path into its frames: None, or why it failed."""
         try:
             with open(path, "rb") as f:
                 parts = storyboard_parts(f.read())
@@ -232,8 +241,12 @@ class Fetcher:
         for n, (body, ext) in enumerate(parts, 1):
             with open(os.path.join(folder, f"{vid}.sb-{n:03d}.{ext}"), "wb") as f:
                 f.write(body)
-        os.remove(path)
         return None
+
+
+def drop(path):
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(path)
 
 
 def fetch(fetcher, folder, vid):

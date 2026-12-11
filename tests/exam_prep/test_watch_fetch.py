@@ -24,7 +24,7 @@ GOOD = "vidAAAAAAA1"      # captions 429 once, then fine; storyboard lower-case 
 GONE = "vidBBBBBBB2"      # info fails, until FAKE_FIX is set
 PLAIN = "vidCCCCCCC3"     # all fine, headers as yt-dlp writes them
 LIMITED = "vidDDDDDDD4"   # captions always 429
-SHORT = "vidEEEEEEE5"     # storyboard part cut short
+SHORT = "vidEEEEEEE5"     # storyboard part cut short, until FAKE_FIX is set
 
 PAYLOAD = b"\x00\r\n\r\ncontent-length: 3\r\n\r\nabc\n\x01" * 4
 WEBP = b"RIFF" + (4 + len(PAYLOAD)).to_bytes(4, "little") + b"WEBP" + PAYLOAD
@@ -63,12 +63,16 @@ else:
                  b"content-type: image/webp\r\ncontent-length: %d\r\ncontent-location: x\r\n\r\n" % len(webp) + webp,
                  b"content-type: image/jpeg\r\ncontent-length: %d\r\n\r\n" % len(jpeg) + jpeg]
     else:
-        size = len(jpeg) + (5 if vid == "{short}" else 0)
+        size = len(jpeg) + (5 if vid == "{short}" and not os.environ.get("FAKE_FIX") else 0)
         parts = [b"Content-Type: text/html; charset=utf-8\r\nContent-Length: 13\r\n\r\n<html></html>",
                  b"Content-Type: image/jpeg\r\nContent-Length: %d\r\nX-Yt-Dlp-Duration: 10.0\r\n\r\n" % size + jpeg]
     body = b"MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=\"B\"\r\n\r\n"
     body += b"".join(b"--B\r\n" + p + b"\r\n" for p in parts) + b"--B--\r\n"
-    open(out.replace("%(ext)s", "mhtml"), "wb").write(body)
+    target = out.replace("%(ext)s", "mhtml")
+    if os.path.exists(target) and "--force-overwrites" not in args:  # as yt-dlp does by default
+        print(f"[download] {{target}} has already been downloaded")
+        sys.exit(0)
+    open(target, "wb").write(body)
 '''
 
 
@@ -180,6 +184,27 @@ class WatchFetch(unittest.TestCase):
         r = self.run_fetch()
         modes = [c.rsplit(" ", 1)[0] for c in self.calls()]
         self.assertEqual(modes, [f"captions {LIMITED}"] * 4 + [f"storyboard {SHORT}"])
+
+    def test_a_rerun_recovers_a_storyboard_that_failed_to_parse(self):
+        # yt-dlp skips an output file already on disk, so a bad storyboard left behind would be
+        # parsed again on every rerun: the failed file goes, and the call forces an overwrite.
+        self.cand("cand-graphs.json", SHORT)
+        folder = os.path.join(self.root, "_build", "videos", "graphs")
+        r = self.run_fetch()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("storyboard: part 1 (image/jpeg) is no whole JPEG", self.log())
+        self.assertFalse(os.path.exists(os.path.join(folder, f"{SHORT}.sb.mhtml")))
+        r = self.run_fetch(FAKE_FIX="1")
+        self.assertEqual(r.returncode, 0, r.stdout + self.log())
+        self.assertEqual(self.video(f"{SHORT}.sb-001.jpg"), JPEG)
+        self.assertEqual(self.log(), "")
+        # A storyboard file a killed run left behind is replaced, never parsed.
+        os.remove(os.path.join(folder, f"{SHORT}.sb-001.jpg"))
+        with open(os.path.join(folder, f"{SHORT}.sb.mhtml"), "wb") as f:
+            f.write(b"stale")
+        r = self.run_fetch(FAKE_FIX="1")
+        self.assertEqual(r.returncode, 0, r.stdout + self.log())
+        self.assertEqual(self.video(f"{SHORT}.sb-001.jpg"), JPEG)
 
     def test_an_id_not_of_youtube_s_form_never_reaches_yt_dlp(self):
         self.cand("cand-graphs.json", "--exec=x")
