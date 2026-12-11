@@ -26,9 +26,11 @@ from then on, in the cram night's session (`08-practice` step 8, its one tab), b
 | Figure | mechanisms with no figure, and sections with no `Diagram-taught` line or a `pre-S11` one (S11, FB-115) | the main session, by `03-backbone` step 5's sweep | every section, or the ones the student names |
 
 The box and figure passes bring a hub built before S34 or the widened S11 up to them, a reopened
-hub's old sections among them (`11-next-exam` otherwise leaves those as written). Two build
+hub's old sections among them (`11-next-exam` otherwise leaves those as written). Three build
 warnings name them (FB-015): a cram order with no S33 depth label on any row (`cram_check.py` and
-`assemble.py` warn `PRE_S33`) gets its labels in a box pass, and a backbone section marked
+`assemble.py` warn `PRE_S33`) gets its labels in a box pass; a cram order with the old `**Out of
+time?**` line and no short plan (`cram_check.py` warns `OLD_OUT_OF_TIME`) gets its short plan in a
+box pass (FB-197); and a backbone section marked
 `Diagram-taught: pre-S11` (a reopened hub's older sections, which `11-next-exam` marks, or the
 sections an earlier figure pass didn't cover, which step 5 marks), or a backbone with no
 `Diagram-taught` line at all (`coverage_check.py` warns on either), gets `yes` or `no` in a
@@ -161,10 +163,9 @@ step 1 says.
     as it is.
 
   A widening puts material back in. When the notes keep it under a banner, the banner goes and each
-  product above takes it back by its own stage's rule; while a mock is untaken, the cram order takes
-  it back as a row in its last reading tier, since its ranking reads `_build/mock-plan.md`, which
-  the fence keeps closed, and an untaken mock's line drops the skip an earlier cut gave it for that
-  material. A widening that needs a source the hub never extracted isn't this pass's: log it as
+  product above takes it back by its own stage's rule: the cram order ranks it as `08-practice`
+  step 7 ranks every row, from the staff review material, never a mock (FB-196), and an untaken
+  mock's line drops the skip an earlier cut gave it for that material. A widening that needs a source the hub never extracted isn't this pass's: log it as
   `handed to 11`, leave it out of the pass's list (the report says so), and once step 7.5's closing
   commit is made, run it as `11-next-exam`'s "A source added to this exam" says, from its step 1, in
   place of step 7.5's patches and checks (11 runs them however it ends; its step 1 needs the hub
@@ -173,7 +174,11 @@ step 1 says.
 - **Box.** The main session alone. In each named section's notes file, list every subsection
   but the Must-know list with no `> **In short:**` box under its heading, and every one with no
   Depth line (S33). When `cram_check.py` warns `PRE_S33`, list the cram order's rows too: each
-  takes its label from its subsection's Depth line, once that line exists.
+  takes its label from its subsection's Depth line, once that line exists. When it warns
+  `OLD_OUT_OF_TIME`, list the cram order's `**Out of time?**` line: the fix writes the `## Short
+  plan (<M> min)` section after the intro as `08-practice` step 7 says, from the Must-know lists
+  that line links and the staff review material's topics, and deletes the line (`cram_check.py`
+  fails a cram order with both), then `08-practice` step 7's items 1, 2 and 4.
 - **Figure.** The main session alone, as `03-backbone` step 5 runs: the mechanism sweep over the
   named sections' notes and their slides' diagrams (their extract blocks and page images), each
   candidate kept or cut with its reason; each section marked `Diagram-taught: yes` or `no` (in
@@ -279,7 +284,7 @@ rows from the new Depth lines. Items 4 to 6 run as for any pass.
    page with its Review view and the map's cram block, each sheet, the cram order), the touched
    sections' screenshots seen; its republish waits for step 7.1. A rebuild over the Review view's
    minutes with no `.rv` tag left gets new minutes as `07-cheatsheet`'s "Tag the review" opening
-   says: asked, or while a mock is untaken set and logged `held for the look-back`.
+   says: set from `assemble.py`'s minutes line and reported, never asked (FB-022).
 5. That section's item 4: the questions check when the pass changed the notes or a sheet, `python3 -I
    <skill>/scripts/mock_leak.py --hub .` run by the main session (the script
    builds its file list from MANIFEST.md's attempt marks), and while a mock is untaken the leak compare with the pass's baseline file, never a new
@@ -309,8 +314,7 @@ end the reply with one line, `The pass is checked: type /clear, then "go on with
 as `08-practice` step 7.5 does; the fresh session finds the look-back as "A pass that stops" says,
 and any session that starts fresh there skips the clear. Then the student looks back; show them what
 changed on each sheet (FB-137) and each text reworded after a leak hit (step 5.5), ask each held
-question and apply its answer as above, and ask each confirm STATUS logs `held for the look-back`
-(the Review view's minutes, step 5.4), as `07-cheatsheet`'s "Tag the review" opening says. A change the student rejects there is reworded by them, and
+question and apply its answer as above. A change the student rejects there is reworded by them, and
 applied as step 5 applies a fix, logged `redo <item>`: they look away again, and once its compare
 passes and it is committed, a new `clear asked` round comes before they see it; or put back the same
 way as an overreach: a corrected fact in every copy (FB-106), its item logged as dropped; an
@@ -329,8 +333,8 @@ dropped. Log `look-back done` once every rejection is settled, before step 7's r
    review's outcome, or that it didn't run.
 4. The report to the student: what was applied, anything beyond the list (FB-170; each line
    reworded in another section for a cut figure, step 5, among them), anything a stop
-   put back, a fidelity review that didn't run, the version, and what to print, compile or paste
-   again.
+   put back, a fidelity review that didn't run, the version, new Review view minutes the pass set
+   (step 5.4, with "say so to change it"), and what to print, compile or paste again.
 5. Hand off and commit. In that same commit, the `Build running` line goes (hard rule 1) and
    STATUS's `Polish:` line becomes `Polish: <pass> <date>: <n> applied, <m> dropped (<the log>)`,
    written last, so a stop before it still finds the pass's `started` line. Survey the tree with
