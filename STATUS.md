@@ -1086,20 +1086,21 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **Lead resume point (lead session c4bc6489, 2026-12-08 ~18:10Z, before Hayden's `wsl --shutdown`):**
-    merged and chained since the last point: #216, #215, #217 (lines below); demo-av closed (PR 3
-    dropped). Live lanes: two-machine (Keep open; 3b draft #218 at 3a56040, needs a Mac session for
-    its P7 check, then a fresh full trial on the lead's slot, rerun once if the tab-bar flake hits),
-    practices (Keep open; next PR feat/practices-user-data), disk-watch (created, not opened: `lane
-    open disk-watch` after the restart, and send it the run rules: trial only on the lead's slot,
-    `--wait 3600`, ask before installing, carry STATUS by `git show`). Order: two-machine 3b,
-    disk-watch, practices' next PR; mac-tests PR 2 (Mac, bridge
-    `bridge:session_01WdHsGfEYXBUHZLYSQEZX46`) after the PC lanes. Open with Hayden: the C: reclaim
-    steps (Temp, fstrim, `wsl --update`, `wsl --shutdown`, `wsl --manage Ubuntu --compact`, then
-    Docker); the Mac's pull and `./setup.sh` through #217; PC-Mac message prompts and
-    `isolatePeerMachines`; the PC cooling. After the restart check: `df -h /mnt/c`, the Ubuntu
-    ext4.vhdx size, `vm.compaction_proactiveness` (resets to 0 each boot). Slots: trial only,
-    `--wait 3600`; verify every trial log yourself.
+  - **Lead resume point (lead session c4bc6489, 2026-12-11 ~23:45Z, compact pass at 480k):** since
+    the last point: WSL restarted and compacted (C: 79 GB free; Docker back; prune with the Vulcan
+    lead), the C: runbook artifact, demo-av closed, disk-watch #219 parked (merges after #218), lanes
+    opened: exam-prep-retro-3 (main:15/22, review rounds; asks for the final-head slot: full browser
+    suite sandbox-off, ~80 min measured for a subset, then `lane trial`) and sync-main-forward
+    (main:17/27, fix done, tests/lanes + review 6 running, then slot). Queued: LR8 lane after #218.
+    two-machine #218 final trial at 59a6e43 running on the lead's slot (verify its log; it may fold
+    in the title-hook /rename fix: its answer pending). Order: #218, disk-watch #219, then
+    sync-main-forward, practices or the retro, whichever is ready; LR8 opens after #218. Done today:
+    Vulcan tracker asks on the PC, isolatePeerMachines removed on both machines (Hayden ran the
+    seds), the device name on the denylist (STATUS/PLAN scrubbed; ~10 older tracked lines remain).
+    Open with Hayden: a scrub lane for those lines; karaoke's server starting with WSL; the Mac
+    asking before Vulcan tracker tools; Windows "notify me when a restart is required"; cooling;
+    the second compacts at the next `wsl --shutdown`. Slots: trial only, `--wait 3600`; verify
+    every trial log yourself; carry by `git show` of STATUS.md.
   - **2026-12-08: #214 (thermal log) merged as 2d2a831**, chain done: DA15 clean, `lane sync-main
     214` (0ef346d), reinstalled from main (hold released; `~/.local/bin/thermal-log` now links
     into main), `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane closed. `thermal-log status`
