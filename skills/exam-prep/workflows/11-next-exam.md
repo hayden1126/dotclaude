@@ -218,7 +218,9 @@ In this order, each item logged as it lands:
    with its template. Then the chassis: its diff the same way, then `cat
    <skill>/templates/notes-chassis.html > _build/chassis.html`, its placeholders filled for this
    exam as `06-site` step 1 says: a hub copy older than the skill's takes the new chassis whole
-   (the theme chrome, the scrollbars and the keys among it), never a merge into the old one. When
+   (the theme chrome, the scrollbars and the keys among it), never a merge into the old one. An
+   old chassis lacks the Review view's cut rule (a `Not on <exam>` subsection leaves the view
+   whole), and `assemble.py` warns so, naming this copy, until it is made. When
    the hub has `_build/WATCH.md` (a watch list was built), it is reconciled the same way, its diff
    to the same file, then `cat <skill>/templates/WATCH.md > _build/WATCH.md`. A hub-local source
    key goes: a `source_key.py`, the key fragment

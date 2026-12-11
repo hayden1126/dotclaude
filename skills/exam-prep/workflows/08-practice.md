@@ -251,8 +251,9 @@ The night before, the student gets a reading list into the verified notes, never
   An older exam's section on a reopened hub has its label from that build (`11-next-exam` step 5
   item 2); a row never makes one up. A row that links a `-must-know` id (a short plan's Must-know
   rows, say) carries no depth label, since the Must-know list has none: `cram_check.py` exempts
-  it from the label rule and fails one that carries a label (write the one thing alone); every
-  other row keeps its section's label. A link title in double quotes passes only on a line the
+  it from the label rule and warns once on one that carries a label, naming `10-polish`'s box
+  pass, and the map drops the label (write the one thing alone); every other row keeps its
+  section's label. A link title in double quotes passes only on a line the
   map leaves out (the intro, `## Tonight`).
 - Ranking ignores what a row relies on, so each row names its needs (FB-193): the earlier subsections
   it uses, from the backbone's concept order (`03-backbone` step 2), its cross-section links into
@@ -279,8 +280,9 @@ The night before, the student gets a reading list into the verified notes, never
   minutes per point times its points). Bring the paper and your misses back to the session.` The
   line says to bring back the paper and the misses: on the student's word the
   session records the set attempted and moves the sections the misses point at (step 8.6).
-  `cram_check.py` reads it as it reads a mock line: text, not a reading row, so its link may carry
-  a fragment. With `Timed practice: none: <why>`, the cram order has no such line.
+  `cram_check.py` reads it as it reads a mock line: text, not a reading row, exempt from the
+  notes-link check over its whole paragraph, so its link may wrap to the next line and carry a
+  fragment. With `Timed practice: none: <why>`, the cram order has no such line.
 - With mocks on PLAN.md's `Mocks:` line, a mock the student hasn't taken yet gets its line after
   the tier that prepares it, the harder set last. The line says to bring the misses back: the
   session moves the sections they point at to just after the line (step 8.4) and, with a sheet,
@@ -650,9 +652,11 @@ merge, as that step says.
    date, as `09-tutor` records an attempt: its own MANIFEST.md row's Answers cell becomes `no,
    attempted YYYY-MM-DD` or `yes, attempted YYYY-MM-DD`, and STATUS logs the attempt and each miss,
    as item 2 does for a mock. From then its official solution may be quoted (S7), and each
-   `_build/held.md` entry that names it is offered back as `09-tutor` says. Then item 4 for its
-   line: delete it and move the sections the misses point at to the first reading rows after it,
-   then step 7's items 1 and 2 and step 7.4; then commit as item 5 says.
+   `_build/held.md` entry that names it is offered back as `09-tutor` says. Then, of item 4, only
+   its line's delete and the move: the sections the misses point at go to the first reading rows
+   after it (a new Misses tier when no reading row follows), and the card is left as it is, since
+   a timed practice builds no final sheet. Then step 7's items 1 and 2 and step 7.4; then commit
+   as item 5 says.
 
 ## Changing the notes or a sheet
 

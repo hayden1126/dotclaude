@@ -105,7 +105,10 @@ From the hub root:
    the toggle and refuses any `.rv` block (`07-cheatsheet`, "Tag the review"). With the toggle, it
    prints the view's minutes on every build, `Review view: about <m> minutes of reading (<w> words
    at 150 a minute), of PLAN.md's <N>`. A subsection whose Depth line reads `Not on <exam>` leaves
-   the Review view whole.
+   the Review view whole. An old chassis, copied before that rule, lacks it in its Review view
+   script, and `assemble.py` warns so on every build, naming the recopy: `11-next-exam` step 5.2's
+   chassis copy, or the same `cat` of `<skill>/templates/notes-chassis.html`, its placeholders
+   filled as step 1 says.
 2. `python3 -I <skill>/scripts/linkcheck.py --html _build/notes.html`: every in-page link
    resolves, no id repeats, and every citation links to the source key.
 3. `node <skill>/scripts/verify_page.mjs _build/notes.html _build/shots --steps
