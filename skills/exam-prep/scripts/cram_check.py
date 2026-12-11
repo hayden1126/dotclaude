@@ -8,8 +8,8 @@ line naming the tiers' total (`<total> minutes in <N> tiers`), a `## Short plan 
 right after it, then tiers `## Tier N: <name> (M min)` numbered from 1, rows
 `K. [§x.y Title](URL#id) (m min): <depth label>: the one thing` numbered from 1 across the tiers, the depth label (S33) the label's words alone (Know cold,
 Use, Recognize or Not on <exam>), without the statement it rests on (a Must-know list's row, its id
-ending -must-know or, with --plain, its title Must know, has no Depth line and so no label, and is
-exempt from the label rules below), a `**Skip:**` line and a last `## Tonight` section with at
+ending -must-know or, with --plain, its title Must know, has no Depth line and so no label: it is
+exempt from the label rules below, and a label on it fails), a `**Skip:**` line and a last `## Tonight` section with at
 least one `- ` item. The short plan's rows take the tiers' row form and rules, are numbered on
 their own from 1 and aren't in the intro's total; its M is at most SHORT_MAX (75) and its rows' sum,
 it comes after the intro and before ## Tier 1, once, and holds at least one row, each section once, and a need in it is
@@ -93,7 +93,7 @@ INTRO = re.compile(r"\b(\d+) minutes in (\d+) tiers?\b")
 # A row's text after its minutes: the depth label's words alone, a colon, the one thing (S33).
 DEPTH = re.compile(r"(Know cold|Use|Recognize|Not on [^:]+): (\S.*)")
 # A Must-know list has no Depth line (S33): its row, its link's id ending -must-know (plain-text
-# notes: its section title Must know or Must-know), carries no label and is exempt from the rule.
+# notes: its section title Must know or Must-know), carries no label: it needs none, and one fails.
 PLAIN_MUST_KNOW = re.compile(r"^\d+\. §[\d.]+ Must[- ]know \(", re.I)
 
 
@@ -290,7 +290,9 @@ def check(lines, ids, plain=False, warnings=None):
                 bad.append(f"{n}: a needs list is `{NEEDS_FORM[plain]}`, at the row's end")
             name = m.group(2) if plain else f"#{m.group(2)}"
             if must_know(t, name):
-                pass  # no Depth line, so no label (S33)
+                if DEPTH.fullmatch(text):  # the map would show the label's words as the one thing
+                    bad.append(f"{n}: a Must-know list's row carries no depth label (it has no Depth "
+                               "line, S33): write the one thing alone")
             elif DEPTH.fullmatch(text):
                 labelled += 1
             else:

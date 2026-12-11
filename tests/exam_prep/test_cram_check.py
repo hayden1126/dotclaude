@@ -11,7 +11,8 @@ notes link in angle brackets, with a title in single quotes or parentheses, spli
 as a raw <a> or a bare URL is refused by its own name. With --plain (plain-text notes), rows name
 their section as text and the same checks hold, no link allowed. An order with no depth label on
 any row (written before S33) passes with one WARN; one labelled row makes every row need one but
-a Must-know list's (id ending -must-know), which has no Depth line, and the map shows it unlabelled.
+a Must-know list's (id ending -must-know), which has no Depth line, so a label on it fails, and the
+map shows it unlabelled.
 A row's needs (K52) pass when an earlier row reads each one, in its tier or an earlier one, or the
 Read already line lists it, and fail naming the line, the need and the fix when only a later row
 reads it, no row does, or it is the row itself; a need whose id the notes page lacks fails like any
@@ -277,6 +278,20 @@ class Cram(unittest.TestCase):
         item = next(t for t in block.splitlines() if "#sec-1-must-know" in t)
         self.assertTrue(item.endswith("§1.3 Must know</a></li>"), item)
         self.assertIn("§2.1 Basics</a> (Know cold)</li>", block)
+
+    def test_a_must_know_row_with_a_depth_label_fails(self):
+        # Exempt from needing one, never from carrying one: the map would show the label's words as
+        # the one thing ("Know cold: the range sum"), since a Must-know row is drawn unlabelled.
+        message = "a Must-know list's row carries no depth label"
+        self.fails(self.edited(("#sec-1-must-know) (5 min): the range sum",
+                                "#sec-1-must-know) (5 min): Know cold: the range sum")),
+                   message, "#sec-1-must-know) (5 min): Know cold")
+        plain = self.plain()
+        self.assertRegex(plain, r"Must know \(5 min\): the range sum")
+        rc, out, err = self.run_plain(plain.replace("Must know (5 min): the range sum",
+                                                    "Must know (5 min): Recognize: the range sum", 1))
+        self.assertEqual(rc, 1, out)
+        self.assertIn(message, err)
 
     def test_a_cram_order_written_before_s33_passes_with_one_warn(self):
         # No row carries a label: the order predates S33 and passes, warning once that 10-polish
