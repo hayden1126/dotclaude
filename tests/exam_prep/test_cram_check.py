@@ -23,7 +23,8 @@ intro (named so, not as a missing intro) or after a tier, it appears twice, a ro
 is read only by the tiers (and a tier row's only by the short plan). An order with the old Out of
 time line and no short plan passes with one WARN naming 10-polish, the line still linking a
 Must-know list; one with both fails, and one with neither. A `**Then timed practice:**` line
-passes as the mock line does, and the map leaves both out. The map's own renderer (K02) runs here:
+passes as the mock line does, and the map leaves both out; a link on a later line of either one's
+paragraph is no notes link, and one past its blank line is. The map's own renderer (K02) runs here:
 *italics* and [bracketed] text pass, and Markdown the map can't render, a link with no #id, a
 MathJax macro that makes HTML, a TODO-VERIFY or a Skip line that runs on fail, naming the line (not
 with plain-text notes, which have no map). A missing file, or one that isn't UTF-8, is bad usage."""
@@ -166,7 +167,7 @@ class Cram(unittest.TestCase):
              "**Skip:**"),
             (("read the loop, don't write it.", f"read the loop; see [§2]({BASE}#sec-2-nope)."),
              "#sec-2-nope isn't an id in the notes page", "#sec-2-nope"),
-            (("while you read on.", "while you read on, then\n[§3](https://claude.ai/artifact/00000000-notes#sec-3-must-know)."),
+            (("Read in order and stop", "Read in order, then\n[§3](https://claude.ai/artifact/00000000-notes#sec-3-must-know). Stop"),
              "#sec-3-must-know isn't an id in the notes page", "#sec-3-must-know"),
             (("## Tier 2: Rules (25 min)", "### Aside\n\n## Tier 2: Rules (25 min)"), "a heading that is neither",
              "### Aside"),
@@ -528,6 +529,23 @@ class Cram(unittest.TestCase):
                 rc, out, err = self.run_on(text.replace(mock, line, 1))
                 self.assertEqual((rc, err), (0, ""))
                 self.assertIn("9 links into the notes", out)
+
+    def test_a_wrapped_practice_lines_link_on_a_later_line_is_no_notes_link(self):
+        # The exemption covers the practice line's whole paragraph, to a blank line or the next
+        # row or heading: a link wrapped onto its second line passes like one on its first.
+        text = read(FIXTURE)
+        mock = text[text.index("**Then the mock:**"):text.index("\n\n## Tier 2:")]
+        timed = ("**Then timed practice:** Practice exam 2,\n[PE2](https://x.example/pe2.pdf#page=1) "
+                 "(60 minutes,\n1.2 a point times 50).")
+        for line in (timed, "**Then the mock:** the first mock,\n[Mock 1](https://x.example/m1.html#start), "
+                            "timed (50 minutes)."):
+            with self.subTest(line):
+                rc, out, err = self.run_on(text.replace(mock, line, 1))
+                self.assertEqual((rc, err), (0, ""))
+                self.assertIn("9 links into the notes", out)
+        # Past the paragraph's blank line, a line is read as any line again.
+        after = text.replace(mock, timed + "\n\nSee [PE2](https://x.example/pe2.pdf#page=1).", 1)
+        self.fails(after, "the notes links use 2 bases")
 
     # ---- the short plan and the old Out of time line ----
 

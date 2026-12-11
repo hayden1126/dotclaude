@@ -40,8 +40,9 @@ on a line the map leaves out (the intro, ## Tonight): a line the map renders (a 
 short-plan heading, the Skip or Out of time line) fails on a titled link, as on any `](` the
 map can't render. A practice line (PRACTICE_LINE: `**Then the mock:**` and its mock page, or `**Then timed
 practice:** <set name and file or link> (<minutes> minutes, ...)`) links a paper or the mock page,
-so no link on its first line is one, a fragment such as `#page=1` included; it is text the map
-leaves out, and may wrap (a wrapped line's later lines are read as any line). A link target holding a `#` in
+so no link in its paragraph is one, a fragment such as `#page=1` included: its first line and the
+lines it wraps onto, up to a blank line, a heading, a numbered row or another `**Label:**` line
+(PARAGRAPH_END). It is text the map leaves out. A link target holding a `#` in
 any other form (angle brackets, a title in single quotes or parentheses), a link split across
 lines, a raw <a> tag, a bare URL with a `#`, reference-style links and autolinks are refused, and
 so is a reading row written as a bullet or indented.
@@ -87,6 +88,9 @@ SHORT_MAX = 75
 # A practice line: a mock not taken yet, or the timed practice (staff practice papers, else sets
 # not attempted) after the tier that prepares it. Text, not a reading row: the map leaves it out.
 PRACTICE_LINE = re.compile(r"^\*\*Then (the mock|timed practice):\*\*")
+# What ends a practice line's paragraph, a wrapped line's later lines exempt with its first: a blank
+# line, a heading, a numbered row or another `**Label:**` line.
+PARAGRAPH_END = re.compile(r"^\s*$|#|\d+\. |\*\*[^*]+:\*\*")
 ROW = re.compile(r"^(\d+)\. \[§[\d.]+ [^\]]+\]\([^)\s#]*#([^)\s]+)\) \((\d+) min\): \S.*$")
 PLAIN_ROW = re.compile(r"^(\d+)\. (§[\d.]+) [^\[\]]+? \((\d+) min\): \S.*$")
 TARGET = re.compile(r"\]\(([^)]*)\)")
@@ -210,6 +214,7 @@ def check(lines, ids, plain=False, warnings=None):
     bad, links, tiers, short = [], [], [], None
     section, out_of_time, skip, intro, tonight = None, None, False, None, 0
     labelled, unlabelled, must_labelled = 0, [], []
+    practice = False  # inside a practice line's paragraph
     read, read_line = {}, None
     # The short plan's rows and the tiers' are two reading lists: each numbers its rows from 1,
     # reads each section once, and meets a row's needs from its own earlier rows.
@@ -220,8 +225,12 @@ def check(lines, ids, plain=False, warnings=None):
         if "{{" in t:
             bad.append(f"{n}: a {{{{ placeholder is left")
         # A practice line links a paper or the mock page, not the notes, so a `#` in its link
-        # (`pe2.pdf#page=1`) is no notes link.
-        found, odd = ([], []) if PRACTICE_LINE.match(t) else notes_links(t)
+        # (`pe2.pdf#page=1`) is no notes link, on any line of its paragraph.
+        if PRACTICE_LINE.match(t):
+            practice = True
+        elif PARAGRAPH_END.match(t):
+            practice = False
+        found, odd = ([], []) if practice else notes_links(t)
         links += [(n, base, i) for base, i in found]
         if plain and found:
             bad.append(f"{n}: a notes link, with plain-text notes: name the section as text, §x.y Title")
