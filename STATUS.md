@@ -1192,6 +1192,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     --compact` (he runs them; no backup fits); and lane disk-watch (created from 473069f, not opened
     yet: open it after the WSL restart) for C: free space in the thermal log, a toast under 50 GB
     and a session-start line. Order: two-machine 3b, disk-watch, practices' next PR.
+  - **Backlog: `lane sync-main` can move origin/main backwards** (Sapphire lead, 2026-12-11, seen
+    twice): `publish()` in skills/lanes/scripts/lane points `refs/remotes/<remote>/<base>` (and a
+    local base branch) at the proven PR merge unconditionally; a release commit fetched after the
+    merge is dropped until the next bare fetch, so a lane saw origin/main go 9787a26f to 2a3b3ada.
+    Fix: move a ref only forward (skip when it already contains the proven merge). Same report, two
+    ideas for the lead's step 6 (Sapphire gave its turn to the wrong lane after a merge): a `lane
+    ls` flag for an idle lane whose PR is open and green with nothing ahead (`turn?`), and
+    sync-main ending by naming the lanes with open PRs, oldest first. Not picked.
   - **Backlog: excluded-guard refuses from `.lane-next/tree`** (2nd report 2026-12-09, vulcan lane
     suggest session 78bbebac; first 2026-12-02 two-machine; [[lane-next-tree-excluded-guard]]).
     From a cwd in `<lane>/.lane-next/tree`, any Bash call whose text holds an excluded-looking
