@@ -18,9 +18,11 @@ Prints, per section, its words and minutes and its ceiling (or `no ceiling`), th
 subsection over its cap (id, label, words, cap, how far over), each subsection with no Depth line
 (`cap unknown`, its words; a Must-know list, id ending -must-know, has no cap and isn't listed),
 and the section over its ceiling. The ceiling holds what 03-backbone summed into it: the words of
-the section's capped subsections (every `##` subsection but a -must-know one), not the title, an
-intro or the Must-know list, which still count in the section's words and minutes; last, the total against PLAN.md's minutes. --section N measures
-notes file N alone and prints no total.
+the section's capped subsections (every `##` subsection but a -must-know one and one whose Depth
+line reads `Not on <exam>`, which 04-write keeps uncut, FB-121), not the title, an intro, the
+Must-know list or a Not on <exam> subsection, which still count in the section's words and minutes
+(a Not on <exam> subsection over its own cap is still listed); last, the total against PLAN.md's
+minutes. --section N measures notes file N alone and prints no total.
 
 It warns, never blocks (FB-015): exit 0 whatever it finds, 2 on bad usage (no notes files, no
 file for --section, a file that isn't UTF-8). Stdlib only."""
@@ -180,7 +182,8 @@ def main(argv=None):
             elif cap is not None and s["words"] > cap:
                 print(f"  over its cap: {s['id']}, {s['label']}, {s['words']:,} words, cap {cap:,} "
                       f"{pct(s['words'], cap)}")
-        capped = sum(s["words"] for s in subs if not s["id"].endswith("-must-know"))
+        capped = sum(s["words"] for s in subs
+                     if not s["id"].endswith("-must-know") and s["label"] != "Not on <exam>")
         if limit and capped > limit:
             print(f"  over its ceiling: {capped:,} words in its capped subsections, ceiling {limit:,} "
                   f"{pct(capped, limit)}")

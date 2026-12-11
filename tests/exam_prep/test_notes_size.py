@@ -4,7 +4,7 @@ A synthetic hub's notes are measured against the depth caps and the backbone's s
 each section's words and minutes at assemble.py's READING_RATE (the one constant, imported, not
 copied), each subsection over its cap with its id, label, words and cap, a subsection with no Depth
 line counted with its cap unknown (a Must-know list neither capped nor listed), a section over its
-`Words:` ceiling, and the total against PLAN.md's `- Notes:` minutes, or caps only when the line
+`Words:` ceiling (a Must-know list and a Not on <exam> subsection outside it), and the total against PLAN.md's `- Notes:` minutes, or caps only when the line
 says none or is missing. A subsection runs to the next heading of its level or higher, so a ###
 inside it counts; a # line inside a code fence is no heading; comments, attribute blocks and link
 targets are no words. --section N limits it to one file and prints no total. It never blocks: exit 0
@@ -185,6 +185,29 @@ class NotesSize(unittest.TestCase):
         whole = load("notes_size").count_words(open(os.path.join(self.root, "notes/03-sprockets.md")).read())
         self.assertGreater(whole, 300)  # the section's whole-file words still print, as its reading time
         self.assertIn(f"(notes/03-sprockets.md): {whole:,} words, {whole / 150:.1f} min; ceiling 300", out)
+
+    def test_a_not_on_subsection_is_no_part_of_the_ceiling(self):
+        # 04-write keeps a Not on <exam> subsection uncut (FB-121), so it sits outside the ceiling,
+        # as a Must-know list does; over its own 150 cap it is still reported.
+        self.write("notes/04-cogs.md", f"""# §4 Cogs
+
+## 4.1 Spokes {{#sec-4-spokes}}
+
+**Depth:** Use
+
+{words(590)}
+
+## 4.2 Old spokes {{#sec-4-old}}
+
+**Depth:** Not on Exam 1
+
+{words(500)}
+""")
+        self.write("_build/backbone.md", BACKBONE + "\n## §4 Cogs (`sec-4`, file `notes/04-cogs.md`, full)\n\n- Words: 600\n")
+        rc, out, _ = self.run_it("--section", "4")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("over its ceiling", out)
+        self.assertIn("  over its cap: sec-4-old, Not on <exam>, ", out)
 
     def test_each_cap_by_label(self):
         ns = load("notes_size")
