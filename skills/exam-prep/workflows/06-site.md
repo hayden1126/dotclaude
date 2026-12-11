@@ -85,7 +85,8 @@ page: a `div.ecram` at the start of the `.ebody`, the short plan first as its ow
 `Short plan (<M> min)`, then one `.eq` group per tier, its `.eqh` the tier's name and minutes, one
 `<li>` per row (its one thing in `<b>`, its section as an `xref` to the section's anchor, its
 depth label), then the skip list in an `.edrill` line (an older cram order's Out of time line
-after it). Its mock and timed practice lines and `## Tonight` stay in the file only. The file is the one source, and
+after it). Its mock and timed practice lines and `## Tonight` stay in the file only. The file is the
+one source, and
 nothing edits the rendered block. Before the file exists the map stays closed.
 
 ## Step 5: Assemble and check

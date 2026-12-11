@@ -165,7 +165,8 @@ step 1 says.
   A widening puts material back in. When the notes keep it under a banner, the banner goes and each
   product above takes it back by its own stage's rule: the cram order ranks it as `08-practice`
   step 7 ranks every row, from the staff review material, never a mock (FB-196), and an untaken
-  mock's line drops the skip an earlier cut gave it for that material. A widening that needs a source the hub never extracted isn't this pass's: log it as
+  mock's line drops the skip an earlier cut gave it for that material. A widening that needs a
+  source the hub never extracted isn't this pass's: log it as
   `handed to 11`, leave it out of the pass's list (the report says so), and once step 7.5's closing
   commit is made, run it as `11-next-exam`'s "A source added to this exam" says, from its step 1, in
   place of step 7.5's patches and checks (11 runs them however it ends; its step 1 needs the hub

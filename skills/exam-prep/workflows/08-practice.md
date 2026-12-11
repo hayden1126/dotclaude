@@ -19,7 +19,8 @@ its timed practice line and no mock line. A later ask changes the line to the sl
 runs steps 2 to 6 as a build stage run alone, with its own `Build running` line (SKILL.md hard rule
 1): step 4's opening tells the student to look away, as in the build. Then step 7 adds each new
 mock's line and runs its items 1 and 2 (a mock line needs no rebuild), then item 5's handoff, its
-`Stage 08 built` line already there and kept; from then every mock rule here holds as written. A hub whose PLAN.md has no `Mocks:`
+`Stage 08 built` line already there and kept; from then every mock rule here holds as written. A hub
+whose PLAN.md has no `Mocks:`
 line was planned before it: its Deliverables row says how many mocks.
 
 Until the student has attempted a mock, its answers live only in its key, in
@@ -54,7 +55,8 @@ of `practice/` or `_build/verify/`: a diff of those files prints values.
   items, the sheet at the attempt, step 8.3, the final-sheet items). The Review view is part of the
   notes page, so every check of the notes covers it.
 - PLAN.md's `Mocks:` line (the slugs, or `none: built on request`, which skips steps 2 to 6) and
-  its "08 practice" row: the question shapes the mocks follow, and the timed practice. Its Scope authority line says what the mocks cover (FB-021);
+  its "08 practice" row: the question shapes the mocks follow, and the timed practice. Its Scope
+  authority line says what the mocks cover (FB-021);
   MANIFEST.md's Scope column and its topic cuts hold the cut.
 - `_build/MOCK.md` is the hub's copy of `<skill>/templates/MOCK.md` (`00-intake` step 7, item 2),
   and the hub CLAUDE.md's Repo rules hold the practice keys rule of
@@ -241,8 +243,9 @@ The night before, the student gets a reading list into the verified notes, never
   read; the How it's tested rows, by points per minute in the same way, each practice part its
   points where its source gives them, else one. A generated mock never ranks, and
   `_build/mock-plan.md` isn't read here. The ranking rests on one exam's evidence (hard rule 8):
-  STATUS logs which source ranked it, as a modelling choice. Group them into tiers with minute budgets, each row naming its
-  section's depth label (S33) and the one thing to take from it, in the notes' own words. The
+  STATUS logs which source ranked it, as a modelling choice. Group them into tiers with minute
+  budgets, each row naming its section's depth label (S33) and the one thing to take from it, in
+  the notes' own words. The
   label is its words alone (Know cold, Use, Recognize), without the statement it rests on, as
   `06-site` step 4 says: `(15 min): Use: <the one thing>`. `cram_check.py` refuses anything else.
   An older exam's section on a reopened hub has its label from that build (`11-next-exam` step 5
@@ -271,8 +274,9 @@ The night before, the student gets a reading list into the verified notes, never
   its points)`, the set PLAN.md names (the staff practice papers, else the sets the student hasn't
   attempted). `cram_check.py` reads it as it reads a mock line: text, not a reading row.
 - With mocks on PLAN.md's `Mocks:` line, a mock the student hasn't taken yet gets its line after
-  the tier that prepares it, the harder set last. The line says to bring the misses back: the session moves the sections they point at
-  to just after the line (step 8.4) and, with a sheet, builds the final sheet while the student
+  the tier that prepares it, the harder set last. The line says to bring the misses back: the
+  session moves the sections they point at to just after the line (step 8.4) and, with a sheet,
+  builds the final sheet while the student
   reads on.
 - The skip list names each section the exam doesn't reach and why, the material a MANIFEST.md topic
   cut takes out and `Not on <exam>` material among them (what the cut's backbone Conventions line
@@ -352,7 +356,8 @@ keeps it in STATUS. Any student's links on the
    gap-wave ranking or old cuts as this run's: `git rm -q -f --ignore-unmatch '_build/watch/cand-*'
    '_build/watch/rank-*' '_build/watch/annot-*' _build/watch/merge-log.md`, then `rm -f` any of
    them still there (a run cut short before its commit). Git keeps the committed ones in history.
-   `fetch-log.md` stays: item 2's first fetch (`--fresh`) starts it empty. Draft the topic list in `_build/watch/topics.md`: one topic per notes
+   `fetch-log.md` stays: item 2's first fetch (`--fresh`) starts it empty. Draft the topic list in
+   `_build/watch/topics.md`: one topic per notes
    section (its key, name, section label), its ideas in teaching order (W22), each with the notes
    ids it maps to (the backbone's id registry). Load the delegation skill before the first spawn.
 2. **The rankers**, in three parts, since a delegated agent can't run `yt-dlp`, a Python program
@@ -727,7 +732,8 @@ Log each change in STATUS by its part and what changed, never a value.
 
 With `Mocks: none`, the mock items below are skipped: the cram order, with its short plan and timed
 practice line, passes `cram_check.py`, the notes page holds it, and it is committed and handed off
-as step 7.5 says. Otherwise, each mock's instances are compared across the mocks and with the notes' worked examples (step
+as step 7.5 says. Otherwise, each mock's instances are compared across the mocks and with the notes'
+worked examples (step
 3.4); each mock's `mock_key.py` line says KEY OK (with no checker, every key value cited too); the
 cold solver's disagreements are settled and logged, and a changed notes page or mock sheet is
 republished; `mockpage.py`, `mock_leak.py`,

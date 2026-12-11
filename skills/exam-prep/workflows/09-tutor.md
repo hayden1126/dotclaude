@@ -229,7 +229,8 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
 1. Answer a definition or yes/no question from what you know first, in the course's words; then
    check the notes and say if they differ. Answer first (FB-164). Before each answer goes out,
    check three things in it: with a sheet, where the fact sits on it (below, FB-144); no label the
-   course doesn't use (FB-192); every symbol defined at its first use (FB-164). Short by default: bold-labelled
+   course doesn't use (FB-192); every symbol defined at its first use (FB-164). Short by default:
+   bold-labelled
    bullets, one or two sentences each, only those the question needs, in this order: **Rule**,
    **Why**, **Steps**, **Example** (cut to its numbers: a tiny sanity case, "3 bits give 0 to 7"),
    **Trap**, **Answer form** (what a full-mark answer writes down). The full derivation only when
@@ -250,7 +251,8 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
    A question whose answer sits in a passage `_build/held.md` holds back for a set the student
    hasn't attempted (`05-verify` step 5): find the entry by its section and set, never reading its
    text into the reply, and say which set the answer would spoil. On the student's go, answer from
-   the passage and log the go in `_build/logs/tutor.md` by section and set; without it, answer from what the notes hold, or not at
+   the passage and log the go in `_build/logs/tutor.md` by section and set; without it, answer from
+   what the notes hold, or not at
    all.
 2. Then search `notes/` for the point. When the notes don't say it where the student was reading, or
    say it unclearly there, the gap goes at once into the log's `## Pending patches`, a line marked

@@ -427,7 +427,8 @@ build is this build's end, not a stage's.
    set (with "say so to change it"), the version, and what they must redo, as that item 5 lists it
    (a changed sheet printed again, the cram order's next mock line). After `Stage 08 built`, a
    `Figure shortlist:` line this path's `03-backbone` step 5.4 wrote is named in the same report
-   with "say so to change it", never asked, as `08-practice` step 8's opening names one (FB-022). Last, log `step 5 done`, hand off and commit;
+   with "say so to change it", never asked, as `08-practice` step 8's opening names one (FB-022).
+   Last, log `step 5 done`, hand off and commit;
    the closing commit takes out the `Build running` line and any `Skip asked:` line for it, and
    rewrites the source's line as `Source added: <doc> <date>: done (<the log>)`. This path
    spawns no key recheck: while a mock is untaken, that line is what `08-practice` step 8.1's key
@@ -603,7 +604,8 @@ type /clear, then "why did the addition stop?"`, since the student, looking away
    caught, so hand off and commit, and end the reply with one line, `The change is checked: type
    /clear, then "what was added?"`, as `08-practice` step 7.5 does; the fresh session answers from
    STATUS, then runs `10-polish` step 7.5. The report: what went in and where, any rewording, new
-   Review view minutes item 4 set (with "say so to change it", FB-022), the version, and that the material stays bannered, off every sheet, out of the mocks and the cram
+   Review view minutes item 4 set (with "say so to change it", FB-022), the version, and that the
+   material stays bannered, off every sheet, out of the mocks and the cram
    order's reading rows, and out of `09` until verified.
 
 **A stop.** A session that finds `Build running` beside an `Unverified add: <doc>, started` line
