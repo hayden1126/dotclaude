@@ -188,6 +188,24 @@ class WatchFetch(unittest.TestCase):
         self.assertEqual(self.calls(), [])
         self.assertIn("- --exec=x (graphs): id: not a YouTube id", self.log())
 
+    def test_an_id_with_a_trailing_newline_never_reaches_yt_dlp(self):
+        # The whole id must match: `$` alone lets a newline after the eleventh character through.
+        self.cand("cand-graphs.json", GOOD + "\n")
+        r = self.run_fetch()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertIn("id: not a YouTube id", self.log())
+
+    def test_a_video_id_that_isnt_a_string_is_the_shape_error(self):
+        for bad in (12345678901, ["x"], {"id": GOOD}):
+            with self.subTest(bad=bad):
+                self.cand("cand-graphs.json", bad)
+                r = self.run_fetch()
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn("not the search part's shape", r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual(self.calls(), [])
+
     def test_a_topic_is_fetched_alone_and_bad_usage_exits_2(self):
         self.cand("cand-graphs.json", PLAIN)
         self.cand("cand-trees.json", GOOD)

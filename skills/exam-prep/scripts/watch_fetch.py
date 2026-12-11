@@ -21,8 +21,9 @@ deleted once its frames are written. The defaults' timings are unmeasured.
 
 A part already on disk is not fetched again: an id with its info, a caption file and a frame is
 skipped whole, so a rerun fetches only what failed. A video id not of YouTube's form (11 of A-Z
-a-z 0-9 _ -) is never passed to yt-dlp. A candidate with no video_id is named on stdout and
-skipped.
+a-z 0-9 _ -, the whole id, a trailing newline included) is never passed to yt-dlp. A candidate
+with no video_id (or a null or empty one) is named on stdout and skipped; a video_id that isn't a
+string is the cand file's shape error (exit 2).
 
 The fetch log, `_build/watch/fetch-log.md`, holds one line per candidate it couldn't fetch,
 `- <id> (<topic>): <part>: <why>[; <part>: <why>]`, which the judge reads (a candidate in it is
@@ -61,7 +62,7 @@ WATCH = os.path.join("_build", "watch")
 VIDEOS = os.path.join("_build", "videos")
 LOG = os.path.join(WATCH, "fetch-log.md")
 CAND = re.compile(r"^cand-(.+?)(-gaps)?\.json$")
-VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")  # fullmatch: `$` would pass a trailing newline
 LANGS = "en,en-orig,en-US,en-GB"
 STORYBOARD = "sb0/sb1/sb2/sb3"
 BACKOFF = (10, 20, 40)  # times --pause, before each retry of a caption fetch answered with 429
@@ -97,7 +98,9 @@ def candidates(root, topics):
                     data = json.load(f)
                 for idea in data["ideas"]:
                     for c in idea.get("candidates", []):
-                        vid = c.get("video_id") or ""
+                        vid = c.get("video_id")
+                        if vid is not None and not isinstance(vid, str):
+                            raise TypeError(f"video_id {vid!r} isn't a string")
                         if not vid:
                             unnamed.append(c.get("title") or "(untitled)")
                         elif vid not in ids:
@@ -295,7 +298,7 @@ def main(argv=None):
         for vid in ids:
             key = f"- {vid} ({topic}):"
             log = [l for l in log if not l.startswith(key)]
-            if not VIDEO_ID.match(vid):
+            if not VIDEO_ID.fullmatch(vid):
                 failed, what = [("id", "not a YouTube id (11 of A-Z a-z 0-9 _ -)")], "not fetched"
             elif (os.path.isfile(os.path.join(folder, vid + ".info.json"))
                   and captions_on_disk(folder, vid) and frames_on_disk(folder, vid)):
