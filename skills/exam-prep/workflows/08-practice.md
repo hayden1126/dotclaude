@@ -224,6 +224,8 @@ From the hub root, per mock:
 4. `node <skill>/scripts/verify_page.mjs _build/mock-<slug>.html _build/shots/mock-<slug>
    --views`, with the `allowed_domains` of `06-site` step 5. Each view must show its own parts,
    the same set in each, at both widths and in both themes. Look at the screenshots yourself.
+   `--views` is for the mock page alone: on a page with no view bar it exits 2 before any browser
+   starts.
 5. Publish the page privately as `06-site` step 6 says, and put its URL in STATUS. A key is
    never published.
 
