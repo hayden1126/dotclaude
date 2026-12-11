@@ -863,6 +863,18 @@ class AssembleTest(unittest.TestCase):
         self.assertNotIn("mock", block.lower())
         self.assertNotIn("Bring", block)  # ## Tonight stays out
 
+    def test_the_timed_practice_line_stays_out_of_the_map(self):
+        timed = ("**Then timed practice:** Practice exam 2, [pe2.pdf](https://course.example.com/pe2.pdf) "
+                 "(60 minutes, 1.2 minutes per point times 50 points).")
+        h = self.cram_hub(CRAM.replace("**Then the mock:** [Mock 1](https://mock.example.com/m1), timed (50 minutes).",
+                                       timed))
+        rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+        page = h.page()
+        block = page[page.index('class="ecram"'):page.index('class="efound"')]
+        self.assertNotIn("timed practice", block)
+        self.assertNotIn("pe2", page)
+
     def test_a_cram_order_with_the_old_out_of_time_line_builds_and_warns_once(self):
         # Written before the short plan: the map shows the Out of time line, as it did, and one
         # WARN names the pass that replaces it.

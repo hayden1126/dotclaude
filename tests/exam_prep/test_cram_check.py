@@ -390,6 +390,38 @@ class Cram(unittest.TestCase):
         lines[a], lines[a + 1] = "1." + lines[a + 1][2:], "2." + lines[a][2:]
         self.fails("\n".join(lines) + "\n", "needs §2.1 (#sec-2-basics), which no earlier row reads", "1. [§2.2 Walks]")
 
+    # ---- the timed practice line ----
+
+    TIMED = ("**Then timed practice:** Practice exam 2, [practice/pe2.pdf](https://course.example.com/pe2.pdf) "
+             "(60 minutes, the exam's 1.2 minutes per point times its 50 points).")
+
+    def test_a_timed_practice_line_passes_as_a_mock_line_does(self):
+        # With no mock built (Mocks: none), the timed practice takes the mock line's place, after
+        # the tier that prepares it; beside a mock line, or wrapped, it passes the same.
+        text = read(FIXTURE)
+        mock = text[text.index("**Then the mock:**"):text.index("\n\n## Tier 2:")]
+        for name, order in (("in the mock line's place", text.replace(mock, self.TIMED, 1)),
+                            ("after the mock line", text.replace(mock, mock + "\n\n" + self.TIMED, 1)),
+                            ("wrapped", text.replace(mock, self.TIMED.replace(" (60 minutes", "\n(60 minutes"), 1)),
+                            ("in the last tier", text.replace("\n\n**Skip:**", "\n\n" + self.TIMED + "\n\n**Skip:**", 1))):
+            with self.subTest(name):
+                rc, out, err = self.run_on(order)
+                self.assertEqual((rc, err), (0, ""))
+                self.assertEqual(out.strip(), "CRAM OK: short plan 3 rows, 30 min; 2 tiers, 5 rows, 70 min; "
+                                              "9 links into the notes")
+                self.assertTrue(any(t.startswith("**Then timed practice:**") for t in order.splitlines()))
+        rc, out, err = self.run_plain(self.plain_of(text.replace(mock, self.TIMED, 1)))
+        self.assertEqual((rc, err), (0, ""))
+        # The map leaves it out, as it leaves the mock line out.
+        spec = importlib.util.spec_from_file_location("cram_check", CRAM_CHECK)
+        cram_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cram_check)
+        parts = cram_check.blocks(list(enumerate(text.replace(mock, self.TIMED, 1).splitlines(), 1)))
+        shown = [t for _, t in parts["short"][1]] + [t for _, _, rows in parts["tiers"] for _, t in rows]
+        self.assertFalse([t for t in shown if "timed practice" in t or "Then the mock" in t])
+        self.assertTrue(cram_check.PRACTICE_LINE.match(self.TIMED))
+        self.assertTrue(cram_check.PRACTICE_LINE.match(mock))
+
     # ---- the short plan and the old Out of time line ----
 
     OUT_OF_TIME = (f"**Out of time?** Read only the Must-know lists: [§1]({BASE}#sec-1-must-know), "

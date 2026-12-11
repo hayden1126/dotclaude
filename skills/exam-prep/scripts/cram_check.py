@@ -33,7 +33,9 @@ A cram order in which no row carries a depth label was written before S33: it pa
 WARN line (PRE_S33, FB-015) naming 10-polish as the pass that adds the labels, and assemble.py's map shows
 its rows without them, so a hub built before the rule still builds.
 A notes link is any `](URL#id)` on any line, a title in double quotes after the URL allowed;
-the mock line (`**Then the mock:**`) links the mock page with no `#id`, so it isn't one. A link target holding a `#` in
+a practice line (PRACTICE_LINE: `**Then the mock:**` and its mock page, or `**Then timed
+practice:** <set name and file or link> (<minutes> minutes, ...)`) links with no `#id`, so it isn't
+one; it is text the map leaves out, and may wrap. A link target holding a `#` in
 any other form (angle brackets, a title in single quotes or parentheses), a link split across
 lines, a raw <a> tag, a bare URL with a `#`, reference-style links and autolinks are refused, and
 so is a reading row written as a bullet or indented.
@@ -68,6 +70,9 @@ TIER = re.compile(r"^## Tier (\d+): (.+) \((\d+) min\)$")
 # The short plan: one section right after the intro, its own rows, at most SHORT_MAX minutes.
 SHORT = re.compile(r"^## Short plan \((\d+) min\)$")
 SHORT_MAX = 75
+# A practice line: a mock not taken yet, or the timed practice (staff practice papers, else sets
+# not attempted) after the tier that prepares it. Text, not a reading row: the map leaves it out.
+PRACTICE_LINE = re.compile(r"^\*\*Then (the mock|timed practice):\*\*")
 ROW = re.compile(r"^(\d+)\. \[§[\d.]+ [^\]]+\]\([^)\s#]*#([^)\s]+)\) \((\d+) min\): \S.*$")
 PLAIN_ROW = re.compile(r"^(\d+)\. (§[\d.]+) [^\[\]]+? \((\d+) min\): \S.*$")
 TARGET = re.compile(r"\]\(([^)]*)\)")
@@ -336,6 +341,8 @@ def blocks(lines):
             continue
         if t.startswith("**Skip:**"):
             skip = (n, t)
+            continue
+        if PRACTICE_LINE.match(t):
             continue
         m, s = TIER.match(t), SHORT.match(t)
         if m:
