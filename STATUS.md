@@ -1166,6 +1166,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     pair run showed only thermal-log's known policy.toml failure. git-protected unparked (main:14)
     for #210: merge main now. Order: git-protected #210, demo-av, two-machine #213, thermal-log
     #214; mac-tests PR 2 after the PC lanes.
+  - **2026-12-11: Hayden's picks** in the lead's window: lane sync-main-forward opened (main:17) for
+    the sync-main backwards-ref fix; `isolatePeerMachines` removed on both machines (PC machine file
+    done; it also sits in the live settings.json, which setup keeps as the copy's own key and the
+    Edit tool may not touch: Hayden deletes that line; the Mac half sent to mac-tests). The Windows
+    no-auto-restart policy (NoAutoRebootWithLoggedOnUsers) is not applied: Microsoft documents it
+    as legacy, not a Windows 11 control, and "doesn't work exactly as per description".
   - **2026-12-11: Vulcan tracker tools ask first on the PC** (Sapphire lead's relay, then Hayden's
     own pick in the lead's dialog): triage_request and suggest_resolve, both name forms, added to the
     PC machine file's `ask` beside file_request, reply_to_request and post_request_update; setup
