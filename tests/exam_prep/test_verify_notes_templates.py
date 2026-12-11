@@ -109,6 +109,19 @@ class CompareNotes(Hub):
         self.assertIn("notes/02-paths.md:30 §2.1 ex-2-bfs: the Conclusion prints 5, which the "
                       "checker's section doesn't", r.stdout)
 
+    def test_a_step_tag_naming_its_recipe_step_is_no_value(self):
+        # STYLE's K05 form ties a worked step to its recipe step: `> Step 2 (recipe step 3): ...`.
+        # The recipe step's number is a label, like the Step number, in any case.
+        self.edit("notes/02-paths.md", "> Step 4: expand `G`, the goal.",
+                  "> Step 4 (recipe step 3): expand `G`, the goal.")
+        self.edit("notes/01-counting.md", "> Step 1: 5 terms.", "> Step 1 (Recipe Step 12): 5 terms.")
+        r = self.compare()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.strip(), "NOTES MATCH: 2 worked examples, 1 values")
+        # A number in parentheses that is no recipe step tag is still a value.
+        self.edit("notes/01-counting.md", "> Step 1 (Recipe Step 12): 5 terms.", "> Step 1 (step 12): 5 terms.")
+        self.assertEqual(self.compare().returncode, 1)
+
     def test_names_count_in_backticks_only(self):
         # A bare capital is prose; the trace's names are code (CONVERT.md).
         self.edit("notes/02-paths.md", "> Step 4: expand `G`, the goal.",

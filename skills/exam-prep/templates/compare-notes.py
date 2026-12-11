@@ -12,7 +12,7 @@ A worked example in notes/*.md is the blockquote that opens `> **Worked example 
 has its id. The values compared are numbers, wherever they stand, and names: a word NAME matches
 (`S`, `G2`), in backticks in the notes (CONVERT.md keeps a trace's names as code, so a bare
 capital is prose) and anywhere in the checker's output. Left out on both sides: the heading line,
-`{#id}` anchors, citations, link targets, FIG markers, a `Step N:` label, a list number, a `§N.K`,
+`{#id}` anchors, citations, link targets, FIG markers, a `Step N:` label and its K05 tag `(recipe step N)`, in any case, a list number, a `§N.K`,
 "Worked example N.K" or "Fig N.K" mention, and a table's index column (headed Step, #, i,
 iteration or round). What is left must be the same values in the same order, so a changed number,
 a value the notes add, a value they omit and two swapped entries of an order or a path each fail,
@@ -70,6 +70,7 @@ NOT_VALUES = [
     re.compile(r"§\s?\d+(?:\.\d+)*"),                         # section mentions
     re.compile(r"\b(?:Worked example|Fig\.?|Figure)\s+\d+(?:\.\d+)*"),
     re.compile(r"^\s*(?:\*\*)?Step\s+\d+\s*[:.]?(?:\*\*)?:?"),  # a Step N: label
+    re.compile(r"\(recipe step \d+\)", re.I),                 # K05's tag, Step 2 (recipe step 3):
     re.compile(r"^\s*(?:\d+[.)]|[-*+])\s+"),                  # a list marker
 ]
 
