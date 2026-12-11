@@ -27,7 +27,7 @@ while you read on.
 ## Tier 2: Rules (25 min)
 
 4. [§1.2 Rules](https://claude.ai/artifact/00000000-notes#sec-1-rules) (15 min): Use: which rule fits which count.
-5. [§2.3 Walks in code](https://claude.ai/artifact/00000000-notes#sec-2-walks-code) (10 min): Recognize: read the loop, don't write it.
+5. [§2.2.1 Walks in code](https://claude.ai/artifact/00000000-notes#sec-2-walks-code) (10 min): Recognize: read the loop, don't write it.
 
 **Skip:** nothing; both sections are on the exam.
 
