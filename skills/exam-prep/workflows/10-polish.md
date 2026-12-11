@@ -24,7 +24,7 @@ from then on, in the cram night's session (`08-practice` step 8, its one tab), b
 | Scope | every product a scope change touches (FB-180) | the main session | the whole hub |
 | Box | subsections with no concise box (S34, FB-094) or no Depth line (S33) | the main session | every section, or the ones the student names |
 | Figure | mechanisms with no figure, and sections with no `Diagram-taught` line or a `pre-S11` one (S11, FB-115) | the main session, by `03-backbone` step 5's sweep | every section, or the ones the student names |
-| Length | subsections over their word caps and sections over their ceilings (S35, FB-096) | the main session, by `notes_size.py` | the sections the student names, by default every in-scope section with no `Words:` line or with a subsection over its cap |
+| Length | subsections over their word caps and sections over their ceilings (S35, FB-096) | the main session, by `notes_size.py` | the sections the student names, by default every in-scope section with no `Words:` line, with a subsection over its cap, or over its ceiling |
 
 The box, figure and length passes bring a hub built before S34, the widened S11 or S35's caps up
 to them, a reopened hub's old sections among them (`11-next-exam` otherwise leaves those as
@@ -112,7 +112,8 @@ hub's head (`git rev-parse HEAD`) as `before <sha>`. The log marks each step's e
 (`step 2 done`, `step 5 done`) and each of step 7's items, so a resume knows where the pass stopped.
 The pass's paths, below, are `notes/ _build/frag/ ':(glob)cheatsheet/*.html'
 ':(glob)cheatsheet/*.tex' MANIFEST.md _build/backbone.md _build/chassis.html
-practice/cram-order.md` as git pathspecs, the globs quoted (zsh stops on a glob that matches
+practice/cram-order.md`, and for a length pass also `_build/verify/examples.py
+_build/verify/examples.out.md` (a cut example leaves both), as git pathspecs, the globs quoted (zsh stops on a glob that matches
 nothing) and marked `:(glob)`, without which a pathspec's `*` also matches a `/` and takes in a
 finished exam's archive, `cheatsheet/<exam-slug>/`.
 
@@ -183,8 +184,10 @@ step 1 says.
   `OLD_OUT_OF_TIME`, list the cram order's `**Out of time?**` line: the fix writes the `## Short
   plan (<M> min)` section after the intro as `08-practice` step 7 says, from the Must-know lists
   that line links and the staff review material's topics, and deletes the line (`cram_check.py`
-  fails a cram order with both), then `08-practice` step 7's items 1 to 4, item 3's audit run on
-  the new short-plan rows.
+  fails a cram order with both). Then the main session runs `08-practice` step 7's items 1 to 3,
+  item 3's audit on the new short-plan rows, never item 4 (the pass republishes once, at its step
+  7.1), then step 5.4's rebuild. When it warns on a depth label on a row that links a
+  `-must-know` id, list that row: the fix deletes the label, which the map already drops.
 - **Figure.** The main session alone, as `03-backbone` step 5 runs: the mechanism sweep over the
   named sections' notes and their slides' diagrams (their extract blocks and page images), each
   candidate kept or cut with its reason; each section marked `Diagram-taught: yes` or `no` (in
@@ -202,15 +205,18 @@ step 1 says.
   A `Diagram-taught: yes` section keeps at least one figure: a cut that would leave it none is
   listed with that note, and applies only with an add this pass makes to the same section.
 - **Length.** The main session alone, over the sections the student names (by default every
-  in-scope section with no `Words:` line or with a subsection over its cap). First, as
+  in-scope section with no `Words:` line, with a subsection over its cap, or over its ceiling). First, as
   `03-backbone` step 2 sets them, give each subsection with no Depth cell its label (S33), and
   each section with no `Words:` line its ceiling: the labels are a judgment, so the report lists
   each one the scan gave, for the student to change. Nothing in the hub changes before step 5
-  (FB-170): copy `notes/`, PLAN.md and `_build/backbone.md` into the session scratchpad, write the
+  (FB-170): copy `notes/`, PLAN.md and `_build/backbone.md` into the session scratchpad, keeping
+  their paths under one folder (`notes_size.py` reads `<root>/_build/backbone.md`), write the
   proposed Depth cells, Depth lines and `Words:` lines into the copy, and run `python3 -I
   <skill>/scripts/notes_size.py --root <the copy>`. List each subsection over its cap (id, label,
   words, cap) and each section over its ceiling, with the words to cut from each. A `Not on
-  <exam>` subsection over its cap is listed as a note, never cut (FB-121).
+  <exam>` subsection over its cap is listed as a note, never cut (FB-121). A cut that takes out a
+  worked example (a second example, S35) is listed by its `ex-` id, so the student approves the
+  example's removal by name.
 
 ## Step 4: Report
 
@@ -265,9 +271,13 @@ prose that only re-describes a new figure (S11), and takes out the FIG marker of
 rewording any text that points at that figure; a length pass adds the approved Depth lines and
 cuts each listed subsection to its cap and the section to its ceiling by S35's rule (repeats,
 second examples and background; never a definition, a condition or the tiny instance), keeping
-every id, anchor and citation, and never cutting a `Not on <exam>` subsection (FB-121). After a
-length pass's writers, the main session runs `notes_size.py` again: a section or subsection still
-more than 15% over goes back to its writer, as `04-write` step 4.7 says. A line step 3 listed in another section's file as
+every id but an approved cut example's, every anchor and citation, and never cutting a `Not on
+<exam>` subsection (FB-121). After a length pass's writers, the main session runs `notes_size.py`
+again: a section or subsection still more than 15% over goes back to its writer, as `04-write`
+step 4.7 says. Then, for each approved cut example, the main session takes its `ex-` section out
+of `_build/verify/examples.py`, reruns `python3 -I _build/verify/examples.py` to write
+`examples.out.md` again, and takes its id out of its section's `Worked examples:` line in the
+backbone; else `compare_notes.py` fails on the id the notes no longer hold. A line step 3 listed in another section's file as
 referring to a cut figure is reworded too: by that file's writer, its brief naming the line, when
 this pass spawns one for that file, else by the main session as item 1's forced change; either
 way that section's fragment takes the change, and step 7's report names each line. While a mock
@@ -310,8 +320,12 @@ box or length pass labels the cram order's rows from the new Depth lines. Items 
    page with its Review view and the map's cram block, each sheet, the cram order), the touched
    sections' screenshots seen; its republish waits for step 7.1. A rebuild over the Review view's
    minutes with no `.rv` tag left gets new minutes as `07-cheatsheet`'s "Tag the review" opening
-   says: set from `assemble.py`'s minutes line and reported, never asked (FB-022). A length pass
-   re-measures the Review view's minutes the same way, since its cuts change them.
+   says: set from `assemble.py`'s minutes line and reported, never asked (FB-022). With a Review
+   view, a length pass's cuts lower its minutes: its report gives the new minutes from `assemble.py`'s
+   line, PLAN.md's `Review view:` line stays as it is, and `07-cheatsheet`'s "Tag the review" item
+   2 runs again to fill the freed budget, with its items 3 and 4 (its republish waits for step
+   7.1). A length pass also runs `python3 -I
+   _build/verify/compare_notes.py`, which must print `NOTES MATCH`.
 5. That section's item 4: the questions check when the pass changed the notes or a sheet, `python3 -I
    <skill>/scripts/mock_leak.py --hub .` run by the main session (the script
    builds its file list from MANIFEST.md's attempt marks), and while a mock is untaken the leak compare with the pass's baseline file, never a new
@@ -327,7 +341,8 @@ box or length pass labels the cram order's rows from the new Depth lines. Items 
 One fresh `reviewer` (no model set), from the "Polish reader" brief's fidelity variant, checks each
 applied fix against its approved item and that nothing else in the change alters what the notes say.
 After a length pass it runs on the cut sections, and a cut that drops a definition, a condition,
-the tiny instance (S18), an id, an anchor or a citation is a finding.
+the tiny instance (S18), an id, an anchor or a citation is a finding, except the `ex-` id of an
+example the student approved cutting, which goes with its example.
 Write its input first, into a file in the session scratchpad (written again on a resume): `git diff
 <before> HEAD -- <the pass's paths>`. When it reports, log `fidelity review run` and every finding
 at once, then each one's outcome as it is settled. Check each finding against the file (step 4.1).

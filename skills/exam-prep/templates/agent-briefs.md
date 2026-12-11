@@ -252,7 +252,7 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   {#<id>}` on one line, then `> Setup: ...`, `> Step 1: ...`, `> **Result:** ...`, and last
   `> **Conclusion:** ...`, inside the quote (the page folds the whole example). An example that
   runs a numbered procedure reuses its step numbers, or tags each step with the procedure step
-  it applies (`> Step 2 (recipe step 3): ...`). A construction
+  it applies (`> Step 2 (recipe step 3): ...`) (K05, a trial). A construction
   outside an example ends with an unquoted `**Conclusion:**` line, after a blank line.
 - Each subsection but the Must-know list ends with `**How it's tested:** <the answer shape>.
   Practice: [HW1 Q2c], ...`,
@@ -352,7 +352,8 @@ step 1) replaces the Scope's reading lines.
 §{{N}} was written and reviewed before the {{concise box (S34) | widened diagram-first rule
 (S11) | word caps (S35)}}. The student approved this list: {{ITEMS: each subsection and what it
 gets | LENGTH: each subsection over its cap with its label, words and cap, and the section's
-ceiling, from `notes_size.py`}}. {{Add exactly that | Cut exactly that}}, so the reviewed text
+ceiling, from `notes_size.py`; each worked example approved for a cut, by its `ex-` id; and each
+subsection's approved Depth label, for one with no Depth line}}. {{Add exactly that | Cut exactly that}}, so the reviewed text
 stays as it is otherwise.
 
 - Done means: {{BOX: every listed subsection opens, after its Depth line, with its concise box
@@ -361,8 +362,11 @@ stays as it is otherwise.
   figure right after its first subsection's box, and prose that only re-describes a new figure is
   trimmed; nothing else changes | LENGTH: each listed subsection is at or under its cap, and
   the section at or under its ceiling, cut by S35's rule (repeats, second examples, background;
-  never a definition, a condition or the tiny instance, S18); every id, anchor and citation
-  stays; a `Not on <exam>` subsection is never cut (FB-121); nothing else changes}}. Your
+  never a definition, a condition or the tiny instance, S18); each listed subsection with no
+  Depth line gets the approved one; every id, anchor and citation stays but a listed cut
+  example's, which goes with it (the main session takes it out of the checker and the
+  backbone); a worked example not listed is never cut; a `Not on <exam>` subsection is never cut
+  (FB-121); nothing else changes}}. Your
   summary lists each change by subsection, with its words before and after.
 ```
 
@@ -1216,7 +1220,9 @@ session settles each finding.
   is the approved text now), and the change in {{DIFF FILE}}: the pass's changes to the notes, the
   fragments, the sheets' sources, MANIFEST.md, the backbone, the chassis and the cram order. An item
   whose outcome the log puts in STATUS (a final-sheet item added or struck) or the tutor log (a line
-  dropped) is checked in {{ROOT}}/STATUS.md or {{ROOT}}/_build/logs/tutor.md. For context, read the
+  dropped) is checked in {{ROOT}}/STATUS.md or {{ROOT}}/_build/logs/tutor.md. After a length
+  pass, a worked example the list approves cutting goes with its `ex-` id and its sections in
+  `_build/verify/examples.py` and `examples.out.md`: that is no finding. For context, read the
   changed files under {{ROOT}}/notes/, {{ROOT}}/_build/frag/ and {{ROOT}}/cheatsheet/, and
   {{ROOT}}/MANIFEST.md.
 ```

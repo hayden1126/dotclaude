@@ -299,8 +299,8 @@ check the references by hand and rebuild `notes/combined.md` from the section fi
 | 09, 10 | As written. The tutor log goes on, its old sections kept. |
 
 **The length pass, offered once.** The build's closing report, after its last stage, names the old
-in-scope sections that `notes_size.py` measures with no `Words:` line or with a subsection over
-its cap (`04-write` step 4.7's output), each with its words and reading minutes, and offers
+in-scope sections that `notes_size.py` measures with no `Words:` line, with a subsection over
+its cap, or over its ceiling (`04-write` step 4.7's output), each with its words and reading minutes, and offers
 `10-polish`'s `length` pass for them once: it labels their subsections, sets their ceilings and
 cuts them to S35's caps. It runs only on the student's ask, never unasked, and the offer isn't
 repeated.
