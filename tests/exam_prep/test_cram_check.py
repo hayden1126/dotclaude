@@ -279,6 +279,13 @@ class Cram(unittest.TestCase):
         self.assertTrue(item.endswith("§1.3 Must know</a></li>"), item)
         self.assertIn("§2.1 Basics</a> (Know cold)</li>", block)
 
+    def test_a_link_title_passes_only_on_a_line_the_map_leaves_out(self):
+        link = f'[§1.3]({BASE}#sec-1-must-know "the list")'
+        rc, out, err = self.run_on(self.edited(("printed: not yet).", "printed: not yet). " + link)))
+        self.assertEqual((rc, err), (0, ""))
+        self.fails(self.edited(("on the exam.\n", f"on the exam, but see {link}.\n")),
+                   "`](` in", "**Skip:**")
+
     def test_a_must_know_row_with_a_depth_label_fails(self):
         # Exempt from needing one, never from carrying one: the map would show the label's words as
         # the one thing ("Know cold: the range sum"), since a Must-know row is drawn unlabelled.

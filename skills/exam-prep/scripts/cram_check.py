@@ -34,8 +34,10 @@ notes page lacks fails. A row with no needs list is a self-contained subsection,
 A cram order in which no row carries a depth label was written before S33: it passes, with one
 WARN line (PRE_S33, FB-015) naming 10-polish as the pass that adds the labels, and assemble.py's map shows
 its rows without them, so a hub built before the rule still builds.
-A notes link is any `](URL#id)` on any line, a title in double quotes after the URL allowed;
-a practice line (PRACTICE_LINE: `**Then the mock:**` and its mock page, or `**Then timed
+A notes link is any `](URL#id)` on any line. A title in double quotes after the URL passes only
+on a line the map leaves out (the intro, ## Tonight): a line the map renders (a row, a tier or
+short-plan heading, the Skip or Out of time line) fails on a titled link, as on any `](` the
+map can't render. A practice line (PRACTICE_LINE: `**Then the mock:**` and its mock page, or `**Then timed
 practice:** <set name and file or link> (<minutes> minutes, ...)`) links a paper or the mock page,
 so no link on its first line is one, a fragment such as `#page=1` included; it is text the map
 leaves out, and may wrap (a wrapped line's later lines are read as any line). A link target holding a `#` in
