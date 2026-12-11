@@ -46,6 +46,7 @@ default)."""
 import contextlib
 import importlib.util
 import io
+import math
 import os
 import re
 import shutil
@@ -1087,7 +1088,8 @@ class AssembleTest(unittest.TestCase):
                 self.assertNotIn("Review view:", out)
 
     def test_over_its_minutes_the_remedy_is_untagging_then_new_minutes(self):
-        # 07-cheatsheet's "Tag the review": untag while a tag is left; with none, ask for minutes.
+        # 07-cheatsheet's "Tag the review": untag while a tag is left; with none, the main session
+        # sets the minutes the view takes and reports them, never asks (FB-022).
         plan = "- Review view: 2 minutes of reading\n"
         long = RV_PITFALL.replace("Overlaps count twice.", "word " * 400)
         tagged = SEC1_MK.replace('<div class="callout def">', long + '<div class="callout def">')
@@ -1095,10 +1097,18 @@ class AssembleTest(unittest.TestCase):
                            "over PLAN.md's 2: untag rv blocks from the last ranked subsection up")
         untagged = SEC1_MK.replace("<ul><li>x</li></ul>", "<ul><li>" + "word " * 400 + "</li></ul>")
         self.assertIn("word " * 400, untagged)
-        self.assertRefused(self.cram_hub(plan=plan, sec1=untagged, cram=None),
-                           "over PLAN.md's 2: no rv tag is left to untag, so the main session asks the "
-                           "student for new minutes on PLAN.md's `- Review view:` line and logs them in "
-                           "STATUS, or, when the student can't be asked, sets them and logs it")
+        h = self.cram_hub(plan=plan, sec1=untagged, cram=None)
+        rc, out = h.run()
+        self.assertNotEqual(rc, 0, out)
+        took = re.search(r"the Review view reads in about ([\d.]+) minutes", out)
+        self.assertIsNotNone(took, out)
+        n = math.ceil(float(took.group(1)))
+        self.assertIn("over PLAN.md's 2: no rv tag is left to untag, so the main session sets PLAN.md's "
+                      f"`- Review view:` line to {n} minutes of reading (the minutes the view takes, "
+                      "rounded up), logs `Review view: set to " f"{n} minutes (measured); say so to "
+                      "change it` in STATUS and names it in its report, never asking the student "
+                      "(FB-022, 07-cheatsheet's Tag the review)", out)
+        self.assertNotIn("asks the student", out)
 
     def banner_sec1(self, label, must="x"):
         """SEC1_MK with a label banner before its first h3, and its Must-know list holding must."""

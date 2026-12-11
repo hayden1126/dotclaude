@@ -68,8 +68,9 @@ The Review view (CHASSIS.md): the hub root's PLAN.md line `- Review view: <N> mi
 keeps the page's Review / Full notes toggle (the chassis's `<!-- REVIEW TOGGLE -->` blocks), and
 the build fails when the view's words, read at READING_RATE words a minute, take more than N
 minutes (both numbers printed, and the remedy: untag from the last ranked subsection up, or, with
-no rv tag left, new minutes, asked of the student or set and logged as 07-cheatsheet's Tag the
-review opening says); the map's cram block is left out of that count. Every build with the view
+no rv tag left, new minutes: the minutes the view takes, rounded up, which the main session sets on
+PLAN.md's line, logs in STATUS and reports, never asking the student, as 07-cheatsheet's Tag the
+review opening says, FB-022); the map's cram block is left out of that count. Every build with the view
 prints one line on stdout, `Review view: about <m> minutes of reading (<words> words at
 READING_RATE a minute), of PLAN.md's <N>`, so a pass reads the minutes without asking (S35). `- Review view:
 none: <why>`, or no such line, strips the toggle and refuses any class rv. Class rv goes only on
@@ -1096,10 +1097,12 @@ def build(root, warnings=None, info=None):
                             f"words at {READING_RATE} a minute), over PLAN.md's {budget}: " + (
                                 "untag rv blocks from the last ranked subsection up (07-cheatsheet, "
                                 "Tag the review)" if tagged else
-                                "no rv tag is left to untag, so the main session asks the student for new "
-                                "minutes on PLAN.md's `- Review view:` line and logs them in STATUS, or, "
-                                "when the student can't be asked, sets them and logs it, as "
-                                "07-cheatsheet's Tag the review opening says"))
+                                "no rv tag is left to untag, so the main session sets PLAN.md's "
+                                f"`- Review view:` line to {-(-words // READING_RATE)} minutes of reading "
+                                "(the minutes the view takes, rounded up), logs `Review view: set to "
+                                f"{-(-words // READING_RATE)} minutes (measured); say so to change it` in "
+                                "STATUS and names it in its report, never asking the student (FB-022, "
+                                "07-cheatsheet's Tag the review)"))
     problems += rv
     page = page.replace("/* SECTION ACCENTS */", accents(len(sections)), 1)
     page = page.replace("<!-- EXAM-DAY MAP -->", nav, 1)
