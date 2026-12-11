@@ -4,10 +4,12 @@ Baseline as of 2026-11-12; changes only via `12-retro`.
 
 The sheet the student may bring into the exam: one HTML document printed to PDF, built only when
 the exam rules allow it (FB-130). It condenses the verified notes, organized by task, the way the
-student will reach for it mid-question (FB-141). When PLAN.md includes a mock (`08-practice`),
-this stage builds the mock sheet, `cheatsheet/<exam-slug>-mock.html`: it holds nothing derived
-from the mock and is the one published. The final sheet adds the mock-derived items after the
-attempt ("The final sheet" below, which 08 runs). Without a mock there is one sheet,
+student will reach for it mid-question (FB-141). This stage builds the mock sheet,
+`cheatsheet/<exam-slug>-mock.html`: it holds nothing derived from a mock and is the one
+published. The final sheet adds the mock-derived items after an attempt ("The final sheet" below,
+which 08 runs). With PLAN.md's `Mocks: none: built on request` (FB-198) it keeps that name and is
+the exam sheet, as when every mock is declined (FB-195), so a mock asked for later finds it in
+place. A plan from before the `Mocks:` line with no mock at all has one sheet,
 `cheatsheet/<exam-slug>.html` (FB-133). With no sheet allowed, this stage tags the notes page's
 Review view instead ("Tag the review" below).
 
@@ -93,6 +95,12 @@ sheet, delete side 2's `.page`. Write the blocks in these classes only (FB-139):
 | `.span`, `.foot` | a full-width row at a side's top: a table and its footnote beside it |
 | `figure.sf`, `.nd`, `.ed`, `.nl`, `.v`, `.w` | a figure: an inline SVG and its node, edge, node-label, value and weight classes |
 
+- Every topic block takes one layout (FB-147): the parts that apply, and only those, in this
+  order, each opened by its label as a `.hd` lead-in: **Formulas** (one per line), **Rules**,
+  **Steps** (numbered), **Traps** (red, `.tr`), **Answer forms** (each named by the question it
+  answers). The template's opening comment holds an example block. A block whose Steps copy a
+  notes recipe keeps the recipe's step count and numbering, so step 3 on the sheet is step 3 in the
+  notes and their worked examples (K05, on trial).
 - Values come from `examples.out.md` or the notes, never from your own arithmetic (hard rule 3).
 - End the last side with a symbol legend for every symbol and abbreviation the sheet uses
   (FB-139).
@@ -142,8 +150,11 @@ From the hub root, once per sheet:
 ## Step 5: Audit
 
 A fresh reviewer audits the sheet against the notes, from the Review brief's "Audit" variant
-(`05-verify` step 4), with the sheet as the condensation. Apply the findings as `05-verify` step 5
-says: check each claim first, and fix every copy of a fact. Then step 4 again.
+(`05-verify` step 4), with the sheet as the condensation. Its report lists every symbol and
+abbreviation the sheet and its legend use, each with the line that defines it or `undefined`, as
+that brief's symbol list says (FB-072, S15): each one marked `undefined` gets its legend line.
+Apply the findings as
+`05-verify` step 5 says: check each claim first, and fix every copy of a fact. Then step 4 again.
 
 ## Step 6: Ship
 
@@ -226,35 +237,38 @@ untagged: every one shows), the exam-day map and the blocks the notes tag `.rv`,
 rest. It copies nothing: this stage only tags worked examples and pitfalls
 the verified notes already hold. Its budget is PLAN.md's `- Review view: <N> minutes of reading`
 line, asked at intake, and changed only when nothing is left to untag (below). `assemble.py` counts
-the view's words at 150 a minute (`READING_RATE`, an unmeasured estimate for dense study notes) and
-fails the build when they take more than N minutes, printing both numbers. The map's cram block (`08-practice` step 7) is left out of the
-count: it is a reading list into the notes, not review text. Any later rebuild can still fail on
-the minutes (a patch that lengthens a tagged block, a new Must-know line); the remedy is item 4's:
-untag from the last ranked subsection up, before anything else. Once no `.rv` tag is left (the
-Must-know lists, the concise boxes, the headings and the map count untagged, and no untagging
-removes them), untagging can't help: PLAN.md's `Review view:` line gets new minutes, logged in
-STATUS. That holds too when the untagged content alone, the boxes above all, already takes more
-than the minutes before item 2 tags anything: nothing is tagged, and the minutes are measured
-(`assemble.py` prints them) and set as below. This is the one rule for who sets them, and every
-other site points here. When the student can't be asked, the session sets the minutes the view now
-takes, rounded up, and logs that in STATUS as a judgment call for the student to confirm or change.
-The student can't be asked during an unattended build (hard rule 1: a build stage, either
-`11-next-exam` source path among them), nor in a `10-polish` pass while a mock is untaken. In a pass
-or a source path while a mock is untaken, the student looks away, so the confirm is logged `held for
-the look-back` and asked there (as `10-polish` step 6 holds a question). In the build, the
-STATUS line reads `Review view: set to <N> minutes (measured), for the student to confirm`, and
-`08-practice` step 8's opening asks it, beside its other opening offers (the student is present at
-the cram night, and the minutes give away no answer). Run alone, this stage is a build stage too,
-with its own `Build running` line, so it writes the same STATUS line and asks nothing; when it ran
-on request with the student present, the session asks once the stage has ended and its `Build
-running` line is out (as step 6's prune list). The student keeps the minutes or sets new
-ones (fewer than the measured count can't hold the view's untagged content, which they hear
-first); new ones go on PLAN.md's `Review view:` line and the view is rebuilt from item 2 here
-(more minutes tag more) through item 5. Either way, the STATUS line comes out once they answer. Otherwise (a pass once every mock is taken, a `09-tutor` patch's merge, `08-practice` step 8.4, whose page rebuild is `08-practice` step 7.4 run on its own) the main session asks the student at once.
+the view's words at 150 a minute (`READING_RATE`, an unmeasured estimate for dense study notes),
+prints them on every build that has the view, `Review view: about <m> minutes of reading (<w> words
+at 150 a minute), of PLAN.md's <N>`, and fails the build when they take more than N minutes: read
+the minutes from that line, never from a hand count. The map's cram block (`08-practice` step 7)
+is left out of the count: it is a reading list into the notes, not review text, and so is a
+subsection whose Depth line reads `Not on <exam>`, which the view leaves out whole. Any later
+rebuild can still fail on the minutes (a patch that lengthens a tagged block, a new Must-know
+line); the remedy is item 4's: untag from the last ranked subsection up, before anything else. Once
+no `.rv` tag is left (the Must-know lists, the concise boxes, the headings and the map count
+untagged, and no untagging removes them), untagging can't help: PLAN.md's `Review view:` line gets
+new minutes. That holds too when the untagged content alone, the boxes above all, already takes
+more than the minutes before item 2 tags anything: nothing is tagged, and the minutes are set as
+below. This is the one rule for who sets them, and every other site points here.
 
-1. **Rank the subsections.** Before the cram order exists, by the backbone's How it's tested
-   weights; once it exists (`08-practice` step 7), in its rows' order. A subsection under a `Not on
-   <exam>` banner, or one a MANIFEST.md topic cut takes out, has no rank.
+The pass that needs new minutes sets them and reports them, never asks (FB-022): the minutes the
+view now takes, from `assemble.py`'s line, rounded up, on PLAN.md's `Review view:` line, logged in
+STATUS as `Review view: set to <N> minutes (measured); say so to change it`, and named in the run's
+report the same way. That holds in every run: an unattended build, a stage run alone, a
+`10-polish` pass, a source path, a patch's merge, `08-practice` step 8.4. The minutes give away no
+answer, so the line needs no hold while a mock is untaken. A student who later names other minutes
+(fewer than the measured count can't hold the view's untagged content, which they hear first) gets
+them on PLAN.md's line and the view rebuilt from item 2 here (more minutes tag more) through item
+5. The STATUS line comes out once the student has seen it, the minutes kept or changed.
+
+1. **Rank the subsections** by the first of these the hub has (FB-196): a staff review session
+   or a staff topic list (MANIFEST.md, or the Ed digest's staff posts), its topics in its order and
+   at its depth; a staff practice exam, by the points its questions give each subsection; the
+   backbone's How it's tested rows. A generated mock never ranks. The ranking rests on one exam's
+   evidence (hard rule 8), so STATUS logs which source ranked it, as a modelling choice. Once the
+   cram order exists (`08-practice` step 7, ranked the same way), follow its rows' order. A
+   subsection under a `Not on <exam>` banner, or one a MANIFEST.md topic cut takes out, has no
+   rank.
 2. **Tag**, in that order, in the Markdown: per subsection one worked example, `> **Worked example
    N.K: title** {#ex-N-slug .rv}`, and the pitfall that goes with it, `> **Pitfall:** {.rv} ...`
    (`_build/CONVERT.md`'s `.rv`), until the budget is spent. Only a block directly inside its
@@ -270,8 +284,8 @@ first); new ones go on PLAN.md's `Review view:` line and the view is rebuilt fro
    `06-site` step 3's `fidelity.py`, which compares the marker like an id.
 4. **Assemble and check**, `06-site` step 5, all of it. `assemble.py` enforces the budget: over
    it, untag from the last ranked subsection up and rerun from item 3; once no `.rv` tag is left,
-   new minutes on PLAN.md's `Review view:` line, asked or set and logged as this section's opening
-   says, and rerun. `verify_page.mjs` checks and
+   new minutes on PLAN.md's `Review view:` line, set and reported as this section's opening says,
+   and rerun. `verify_page.mjs` checks and
    shoots both views; look at the `-review` screenshots too. Since no text changes, the questions
    check (FB-191) has nothing new to read, and there is no audit of copied text.
 5. **Republish** the notes page to its same URL, as `06-site` step 6 says, its version bumped on
