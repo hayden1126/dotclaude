@@ -196,6 +196,20 @@ class WatchFetch(unittest.TestCase):
         self.assertEqual(self.calls(), [])
         self.assertIn("id: not a YouTube id", self.log())
 
+    def test_an_invalid_id_is_logged_escaped_and_a_rerun_replaces_its_line(self):
+        # A raw newline would split the log line and the stdout line, and a rerun's key (holding
+        # the newline) would never match the split line, so the lines would pile up.
+        self.cand("cand-graphs.json", GOOD + "\n", "a\x1bb")
+        for _ in range(2):
+            r = self.run_fetch()
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        log = self.log().splitlines()
+        self.assertEqual(log, [f"- {GOOD}\\n (graphs): id: not a YouTube id (11 of A-Z a-z 0-9 _ -)",
+                               "- a\\x1bb (graphs): id: not a YouTube id (11 of A-Z a-z 0-9 _ -)"])
+        self.assertIn(f"graphs {GOOD}\\n: not fetched\n", r.stdout)
+        self.assertIn("graphs a\\x1bb: not fetched\n", r.stdout)
+        self.assertNotIn("\x1b", r.stdout)
+
     def test_a_video_id_that_isnt_a_string_is_the_shape_error(self):
         for bad in (12345678901, ["x"], {"id": GOOD}):
             with self.subTest(bad=bad):

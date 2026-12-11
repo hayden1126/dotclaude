@@ -21,9 +21,11 @@ deleted once its frames are written. The defaults' timings are unmeasured.
 
 A part already on disk is not fetched again: an id with its info, a caption file and a frame is
 skipped whole, so a rerun fetches only what failed. A video id not of YouTube's form (11 of A-Z
-a-z 0-9 _ -, the whole id, a trailing newline included) is never passed to yt-dlp. A candidate
-with no video_id (or a null or empty one) is named on stdout and skipped; a video_id that isn't a
-string is the cand file's shape error (exit 2).
+a-z 0-9 _ -, the whole id, a trailing newline included) is never passed to yt-dlp, and the log
+and stdout write it with its control characters, backslashes and non-ASCII escaped (`\\n`), so
+it stays on one line and a rerun replaces its line. A candidate with no video_id (or a null or
+empty one) is named on stdout and skipped; a video_id that isn't a string is the cand file's
+shape error (exit 2).
 
 The fetch log, `_build/watch/fetch-log.md`, holds one line per candidate it couldn't fetch,
 `- <id> (<topic>): <part>: <why>[; <part>: <why>]`, which the judge reads (a candidate in it is
@@ -296,7 +298,8 @@ def main(argv=None):
         for title in unnamed:
             print(f"{topic}: a candidate with no video_id, skipped: {title}")
         for vid in ids:
-            key = f"- {vid} ({topic}):"
+            shown = vid.encode("unicode_escape").decode("ascii")
+            key = f"- {shown} ({topic}):"
             log = [l for l in log if not l.startswith(key)]
             if not VIDEO_ID.fullmatch(vid):
                 failed, what = [("id", "not a YouTube id (11 of A-Z a-z 0-9 _ -)")], "not fetched"
@@ -305,7 +308,7 @@ def main(argv=None):
                 failed, what = [], "skipped: already fetched"
             else:
                 what, failed = fetch(fetcher, folder, vid)
-            print(f"{topic} {vid}: {what}", flush=True)
+            print(f"{topic} {shown}: {what}", flush=True)
             if failed:
                 missed += 1
                 log.append(key + " " + "; ".join(f"{p}: {w}" for p, w in failed))
