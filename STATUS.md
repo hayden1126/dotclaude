@@ -1198,6 +1198,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     --compact` (he runs them; no backup fits); and lane disk-watch (created from 473069f, not opened
     yet: open it after the WSL restart) for C: free space in the thermal log, a toast under 50 GB
     and a session-start line. Order: two-machine 3b, disk-watch, practices' next PR.
+  - **Queued lane: LR8** (private FINDINGS id; found by sync-main-forward's review round 5,
+    2026-12-11; Hayden picked its own lane). Fix in lanelib.py, which two-machine #218 changes, so
+    open it after #218 merges. sync-main-forward also carries two hardening extras in the lane
+    script (ref-lock timeouts pinned to 0, a carry fix in predict()).
   - **Backlog: `lane sync-main` can move origin/main backwards** (Sapphire lead, 2026-12-11, seen
     twice): `publish()` in skills/lanes/scripts/lane points `refs/remotes/<remote>/<base>` (and a
     local base branch) at the proven PR merge unconditionally; a release commit fetched after the
