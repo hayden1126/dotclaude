@@ -65,9 +65,12 @@ sets are lettered once, here, with their source. Each section ends with a "Must 
 Every convention an answer depends on (a tie-break order, when a check runs, how a board is
 numbered) goes in the Conventions block with the one subsection that states it; every other use
 links there (FB-065). Where the slides and the official solutions disagree, say which one the
-answers follow, in that same place. The block also lists each notation the answers use, each with
-its staff source (the staff sheet, solution or post that writes it so): notation the staff's own
-sheets use wins over the slides' and over a hub's own conventions (FB-089). An erratum (an official
+answers follow, in that same place. The block also holds the Notation table: every symbol,
+letter and abbreviation the notes use, one row per meaning (a letter that means two things gets
+two rows), with what it means, the sections that use it and its staff source (the staff sheet,
+solution or post that writes it so). Notation the staff's own sheets use wins over the slides'
+and over a hub's own conventions (FB-089). Each Write brief carries its section's rows, so a
+letter another section uses for something else is said where it is first used (S15, FB-072). An erratum (an official
 answer that is wrong, settled with the checker or the source: `05-verify` step 1) gets one line
 here naming its doc and part only, never a value (`Erratum: HW1S, HW1 Q2a: the official answer is
 wrong; the corrected value is on the part's Erratum line in its solutions file`): mock writers and

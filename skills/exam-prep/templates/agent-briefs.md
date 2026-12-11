@@ -213,6 +213,10 @@ alone, so it must be correct, cover what the exam tests, and make the ideas easy
 - Read first, in full: {{ROOT}}/_build/STYLE.md (how to write), then {{ROOT}}/_build/backbone.md:
   section §{{N}} (its table, lettered sets, figures and worked examples), the Conventions block,
   the cross-section links and the How it's tested table.
+- Notation for §{{N}}, the backbone's Notation rows that name it: {{NOTATION ROWS: symbol,
+  meaning, the sections using it}}. Use each symbol as its row says. Define each at its first use
+  here; where a row's letter means something else in another section, say so at that first use
+  (STYLE.md S15).
 - Sources: {{EXTRACT BLOCKS: the coverage-matrix rows that map into §{{N}}, as files and block
   ranges}} in {{ROOT}}/_build/extract/, {{SOLUTIONS FILES: the solutions files holding the
   blocks of the question parts and answers docs among them, in {{ROOT}}/_build/solutions/, each
@@ -486,6 +490,10 @@ checks each finding and applies the fixes.
      alone, read before the text below it: a symbol it doesn't define, a rule without its
      condition, a step skipped, an Example with no instance. A line too terse to use alone is a
      finding, as a padded one is (S18, S34).
+- Then list every symbol and abbreviation your sections use, one line each: the symbol, its
+  meaning, and the file and line that defines it, or `undefined` when no line before its first
+  use does (S15). A letter used with two meanings gets a line per meaning. This list sits
+  outside the report's 700 words; each `undefined` line is a finding too.
 - Don't flag: whether a fact is correct, typos, rendering and citations. Other reviews own those.
 - Out of scope: never open anything under {{ROOT}}/practice/, which holds answer keys,
   {{ROOT}}/_build/, {{ROOT}}/sources/, or a file MANIFEST.md marks `reserved`. A search (Grep,

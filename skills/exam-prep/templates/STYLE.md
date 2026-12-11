@@ -83,7 +83,8 @@ from later corrections. A retired rule is struck through and keeps its number. A
 
 - **S14. The reader may have skipped the lectures.** Assume no prior exposure.
 - **S15. Define every symbol and acronym at its first use.** Gloss logic symbols and unusual
-  notation in plain words where they appear.
+  notation in plain words where they appear. A letter that another section uses for something
+  else says so where it is first used.
 - **S16. No exam-writer jargon** in text the student reads. Never write a skill rule id, such as
   (S12) or (FB-123), in the student's text: the build refuses an FB id in parentheses and a C id
   right after `CHASSIS`, and only warns on a bare S, L, K or C id, `rule (C3)` among them, since a

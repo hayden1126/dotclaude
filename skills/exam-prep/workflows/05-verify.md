@@ -109,7 +109,10 @@ student who skipped the lectures, and lists by line:
 - each pair of look-alike notions (symbols, operators, variants of one procedure) with no single
   comparison table (S31);
 - each optional notation without when it is required, when it is allowed, and whether leaving it
-  out costs marks (S28).
+  out costs marks (S28);
+- every symbol and abbreviation its sections use, with the line that defines it, or `undefined`
+  (S15, FB-072): the main session checks the list against the backbone's Notation table, and a
+  letter one section uses for something else is said where it is first used.
 
 Its findings are majors, settled and applied in step 5 like the section reviewers'.
 
