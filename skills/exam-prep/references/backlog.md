@@ -85,6 +85,7 @@ no hub had it, carried on (`trying (round N+2)`). An item nobody picks stays `op
 | K78 | A figure shows its counts and its construction on hover or tap: each part's count, and how the structure is built, beside the drawing. | harvest | I1.C19, I3.C4, J1.C12 | open |
 | K81 | Near a homework deadline, defer the ingest of a new source and answer from the notes, offering the source's pipeline after the deadline. | harvest | I2.C1 | open |
 | K83 | A notes-only correction to a fact an untaken mock's key cites makes the key gate due, as a source added does. **Conflicts:** FB-159 (the key gate's triggers). | retro review | round 1 review, r8-2 | open |
+| ~~K84~~ | ~~No item: the id was never shipped.~~ | retro draft | round 2 draft | skipped (round 3): round 2's draft assigned it and removed it before it shipped, and ids are never reused |
 | K85 | A script that merges the watch list's ranker outputs into one list per topic, so the main session no longer merges them by hand. | harvest | M2 (skill-fixes) | open |
 | K86 | Fewer false hits from `mock_leak.py`: a common small number, or a formula that differs only in spacing, matches an unattempted set's text and is flagged. | harvest | N1.G5 | open |
 
