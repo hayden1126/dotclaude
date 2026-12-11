@@ -451,7 +451,8 @@ def map_block(lines, problems):
     """The map's cram block (assemble.py places it): a div.ecram holding the short plan's .eq, then
     one .eq per tier, and an .edrill with the Skip line (and the Out of time line of an order
     written before the short plan). What it can't render goes to problems by line: Markdown beyond
-    inline()'s, a TODO-VERIFY, and a Skip or Out of time line that runs on past one line."""
+    inline()'s, a TODO-VERIFY (in a row, a tier's heading or the Skip or Out of time line), and a
+    Skip or Out of time line that runs on past one line."""
     parts = blocks(lines)
     following = dict(lines)
     every = [t for _, t in (parts["short"] or (0, [], 0))[1]] + [t for _, _, rows, _ in parts["tiers"] for _, t in rows]
@@ -459,6 +460,8 @@ def map_block(lines, problems):
     labels = any(DEPTH.fullmatch(split_needs(m.group(3))[0]) for m in map(CRAM_ROW.match, every) if m)
 
     def group(head, line, rows):
+        if "TODO-VERIFY" in head:
+            problems.append(f"{line}: a TODO-VERIFY is left (05-verify isn't done)")
         items = []
         for n, t in rows:
             if "TODO-VERIFY" in t:

@@ -410,6 +410,10 @@ class Cram(unittest.TestCase):
                                ("TODO-VERIFY the rule", "a TODO-VERIFY is left")):
             with self.subTest(thing=thing):
                 self.fails(self.edited(("which rule fits which count", thing)), message, row)
+        # A tier's heading reaches the map too, so a TODO-VERIFY there is refused as assemble.py
+        # refuses it.
+        self.fails(self.edited(("## Tier 2: Rules (25 min)", "## Tier 2: Rules TODO-VERIFY (25 min)")),
+                   "a TODO-VERIFY is left", "## Tier 2: Rules TODO-VERIFY")
         self.fails(self.edited(("**Skip:** nothing; both sections are on the exam.",
                                 "**Skip:** nothing;\nboth sections are on the exam.")),
                    "the Skip line runs on: keep it to one line", "both sections are on")
