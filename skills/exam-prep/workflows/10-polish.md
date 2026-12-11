@@ -369,7 +369,7 @@ student's go, put each back as HEAD has it (`git restore -- <path>`), logging wh
 applied: a step 5 item, or a step 6 fix or put-back, its item left as HEAD has it and named in the
 report to the student. Without their go, the pass resumes instead: an unchecked change never reaches
 a commit. With the pass's changes in HEAD: while a mock is untaken, step 6's look-back runs unless
-the log shows it done, the held questions and STATUS's held minutes confirm among it; then step 7 from its first item the log doesn't
+the log shows it done, the held questions among it; then step 7 from its first item the log doesn't
 show done (without `fidelity review run`, the review didn't run, and step 7 says so). Otherwise
 nothing the pass applied is in HEAD; the student may look back and is told, by item number from the
 log, what was put back, the closing commit takes out the `Build running` line and rewrites the
