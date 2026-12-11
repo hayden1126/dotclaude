@@ -1,6 +1,6 @@
 # 01 Ingest
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 Ingest puts every source the plan names on disk under `<root>`, renders each in-scope page to an
 image and its text, counts everything from disk into `MANIFEST.md`, and pulls Ed. The main session

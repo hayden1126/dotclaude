@@ -1,6 +1,6 @@
 # 11 Next exam
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 The next exam of a course whose hub this skill built. The hub is reused, never forked: the
 finished exam's mocks, keys and sheets are archived, the hub's copies of the skill's templates are

@@ -1,6 +1,6 @@
 # 03 Backbone
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 The backbone turns source-ordered extracts into the notes' plan: concept order, every section
 number, title and link id, the conventions, the figures, how each part is tested, and a coverage

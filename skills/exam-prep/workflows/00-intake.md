@@ -1,6 +1,6 @@
 # 00 Intake
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 Intake turns "prepare me for this exam" into an approved `PLAN.md` and a hub that a fresh session
 can execute without asking anything. It is the only stage that talks to the student before the

@@ -1,6 +1,6 @@
 # Agent briefs
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 One brief per role the pipeline spawns. Fill the `{{...}}` slots per agent and keep the rest as
 written. Each brief follows the delegation skill's shape (purpose, end state, scope, hard

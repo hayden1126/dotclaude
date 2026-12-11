@@ -1,6 +1,6 @@
 # CHASSIS: how the notes page looks
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 The look only: layout, palette, components and how the page behaves. What the notes say is
 `STYLE.md`'s, and how Markdown becomes HTML is `CONVERT.md`'s. A hub keeps a copy in

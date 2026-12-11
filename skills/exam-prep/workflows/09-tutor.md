@@ -1,6 +1,6 @@
 # 09 Tutor
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 The student studies with the hub: walks through a set one part at a time, takes a true-or-false
 quiz, or asks about the material. The main session tutors and only answers; every change to the

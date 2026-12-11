@@ -80,7 +80,7 @@ Must-know list and its words included. A subsection whose Depth line (p.connects
 on <exam>` leaves the view whole too, its h3, its box and its words (review_parts).
 
 The cram block (K02): when practice/cram-order.md exists, it must pass cram_check.py against the
-assembled page's ids, and its short plan (first, its own .eq headed `Short plan (M min)`),
+assembled page's ids, and its short plan (FB-197; first, its own .eq headed `Short plan (M min)`),
 tiers, rows and Skip line are rendered into a div.ecram at the start of the map's .ebody on every
 build, the map opened (`open`); its links become `#id`. An order written before the short plan
 shows its Out of time line after the Skip line, and cram_check.py's OLD_OUT_OF_TIME warns once.

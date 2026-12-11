@@ -1,6 +1,6 @@
 # 06 Site
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 The site is one long notes page, `_build/notes.html`, built from the verified notes and published
 as a private artifact (FB-110). Converters turn each notes file into an HTML fragment in parallel;

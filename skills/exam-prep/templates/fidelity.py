@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Fidelity: each HTML fragment says what its Markdown notes file says, checked by script.
 
-exam-prep template fidelity.py, baseline as of 2026-11-10; changes only via `12-retro`.
+exam-prep template fidelity.py, baseline as of 2026-12-11; changes only via `12-retro`.
 Copy it to _build/verify/fidelity.py; it needs no filling. Run from the hub root:
 
   python3 -I _build/verify/fidelity.py --self-test   first: exit 0 only on SELF-TEST OK

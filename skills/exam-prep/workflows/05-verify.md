@@ -1,6 +1,6 @@
 # 05 Verify
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 Nothing reaches the student unverified. Verification has three parts: a checker that computes
 every value the notes print, reviewers who read every section against its sources, and fixes

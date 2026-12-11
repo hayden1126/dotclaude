@@ -5,7 +5,7 @@ description: Use when a student is preparing for a course exam (midterm, final, 
 
 # Exam prep
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 ## Overview
 

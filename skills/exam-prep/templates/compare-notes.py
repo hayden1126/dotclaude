@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""The notes against the checker: every value a worked example prints, compared by script.
 
-exam-prep template compare-notes.py, baseline as of 2026-11-10; changes only via `12-retro`.
+exam-prep template compare-notes.py, baseline as of 2026-12-11; changes only via `12-retro`.
 Copy it to _build/verify/compare_notes.py and fill the marked part. Run from the hub root:
 
   python3 -I _build/verify/compare_notes.py --self-test   first: exit 0 only on SELF-TEST OK
@@ -20,7 +20,7 @@ with a line naming the file and line, the subsection, the example and the values
 The `**Conclusion:**` line restates, so each of its values only has to appear in the section.
 An `ex-` section that holds only its id line (a writer-built example, a proof or a sketch, with
 nothing for examples.py to compute) is not compared: its example prints as REVIEWER-CHECKED, and
-the Cold read checks its values.
+the section reviewer checks its values, redoing its working (05-verify step 3).
 
 A `value-<slug>` section fills a TODO-VERIFY outside any worked example: FILLED names the notes
 file each was copied into. The section's `**Result:**` line (the whole section when it has none)

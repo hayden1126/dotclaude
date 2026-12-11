@@ -1,6 +1,6 @@
 # Changelog
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 One entry per round, oldest first, each written by that round's retro. A hub's copies of the
 templates carry the `Baseline as of` date they were copied at; `11-next-exam` compares it with the
@@ -313,3 +313,93 @@ evidence ids.
   had them this round); K29 and K61 stay `open`, each partly covered (CHASSIS C3, the drawer's
   shadow); K77 to K83 new and `open` (I1.C20, I3.C4, I1.C19, J1.C12, I1.C11, I3.C7, I3.C25,
   I2.C25, I2.C1, I2.C11, round 1 review, r8-2).
+
+## Round 3 (2026-12-11)
+
+- **Files:** `SKILL.md`, `references/CHANGELOG.md`, `references/backlog.md`,
+  `references/feedback-log.md`, `references/lessons.md`, `templates/CHASSIS.md`,
+  `templates/CONVERT.md`, `templates/MANIFEST.md.tmpl`, `templates/MOCK.md`,
+  `templates/PLAN.md.tmpl`, `templates/STYLE.md`, `templates/WATCH.md`,
+  `templates/agent-briefs.md`, `templates/backbone.md.tmpl`, `templates/cheatsheet.html`,
+  `templates/cram-order.md.tmpl`, `templates/hub-CLAUDE.md.tmpl`, `templates/mock-page.html`,
+  `templates/notes-chassis.html`, `workflows/00-intake.md`, `workflows/01-ingest.md`,
+  `workflows/02-extract.md`, `workflows/03-backbone.md`, `workflows/04-write.md`,
+  `workflows/05-verify.md`, `workflows/06-site.md`, `workflows/07-cheatsheet.md`,
+  `workflows/08-practice.md`, `workflows/09-tutor.md`, `workflows/10-polish.md` and
+  `workflows/11-next-exam.md`, each baseline 2026-12-11;
+  `templates/compare-notes.py` and `templates/fidelity.py`, baseline 2026-12-11;
+  `scripts/notes_size.py` and `scripts/watch_fetch.py`, new, and `scripts/assemble.py`,
+  `scripts/cram_check.py`, `scripts/extract_check.py`, `scripts/mock_leak.py`,
+  `scripts/mockpage.py`, `scripts/verify_page.mjs` and `scripts/videos.py`, which carry no date.
+  Outside the skill, the tests `tests/exam_prep/test_notes_size.py` and `test_watch_fetch.py`,
+  new, and `test_assemble.py`, `test_cram_check.py`, `test_extract_check.py`,
+  `test_mock_leak.py`, `test_mockpage.py`, `test_verify_notes_templates.py`,
+  `test_verify_page.py` and `test_videos.py`, with their fixtures, changed with them.
+- **Changes:**
+  - FB-096 and S35: length follows depth, a word cap per depth label whatever the hours (Know
+    cold 900, Use 600, Recognize and Not on <exam> 150) and a section ceiling from the caps and
+    PLAN.md's `Notes:` minutes; `notes_size.py` reports what runs over, `04-write` step 4 sends a
+    section or subsection more than 15% over back to its writer, and `assemble.py` prints the
+    Review view's minutes (M.O, N.O, M1.C12, M2.C4, M2.C8).
+  - FB-196: staff review material ranks the cram order and the Review view's tagging; a
+    generated mock never ranks, and a staff review source added later re-ranks both (M.O,
+    M2.C16, M2.C2).
+  - FB-197: the cram order's short plan, `## Short plan (<M> min)`, M at most 75, replaces the
+    `**Out of time?**` line; `cram_check.py` checks it and warns on an order with only the old
+    line, `assemble.py` shows it first in the map's cram block, and `10-polish` converts an old
+    order; FB-157 keeps the tiers (M.O, M2.C15).
+  - FB-198: generated mocks only on request, PLAN.md's `Mocks: none: built on request` by default;
+    intake names the timed practice, which gets a `**Then timed practice:**` line in the cram
+    order, and with no mock the hub runs as when every mock is declined (FB-195) (M.O, N1.C33,
+    N1.C37, N2.C14, N2.C30, M2.C25, D.O, E.O, F.O, I.O, J.O).
+  - FB-016: the exam-week check opens each session in the exam's last seven days and on the exam
+    morning: an Ed re-pull, the `pending` MANIFEST rows, and a question about new files (M2.C10,
+    M2.C20, N1.C39, N2.C8, N2.C15).
+  - FB-072 and S15: the backbone's Notation table, carried by each Write brief and checked by the
+    Cold read and the sheet audit; a letter another section uses differently says so at first use
+    (N1.C35, N2.C12, N2.C17 to N2.C21, N2.C24 to N2.C28, M2.C17, M2.C19).
+  - FB-147: one layout for every sheet topic block, Formulas, Rules, Steps, Traps, Answer forms,
+    each with a `.hd` label; FB-139 points to it (N2.C10, N2.C27, N1.C31, N1.C32).
+  - FB-022: a pass that changes the Review view's minutes reports them without asking, and the
+    figure shortlist is named in the report, not asked (M2.C4, M2.C13, N2.C6).
+  - K02, K67, K68: the round's hubs had the trials; all three kept (M1.G7). K02's cram block now
+    renders `*italics*` and literal brackets, and `cram_check.py` refuses what `assemble.py`
+    would, by one shared rule; K67's comparison lists an id-only example as reviewer-checked;
+    K68's checker reads MANIFEST.md doc ids as citations and ignores `<sub>`, `<sup>`, `<br>`, the
+    box's `**In short:**` heading and a capital after a callout label.
+  - FB-180: a subsection whose Depth line reads `Depth: Not on <exam>` leaves the Review view
+    whole, the `Not on <exam>` banner is quiet (`.callout.warn.offexam`), and a section whose top
+    is in view wins the scroll-spy over its subsections (M1.C15, M2.C1, M2.C3, M1.G8, M2.G9).
+  - L27, L28, L29: `verify_page.mjs` scrolls a figure link clear of the pinned panel before the
+    click, checks only the fonts some shown text uses, and skips a link in a closed `<details>`
+    body; `--views` on a page with no view bar is bad usage (N1.G1, N1.G2, N1.G3, M1.G18, M2.G8).
+  - FB-126: a republish to a new artifact rewrites every link to the old URL and lists every
+    republished link; each page's head carries a `claude:search` meta tag (M2.C6, M2.G12, N2.C4).
+  - FB-158, FB-144, FB-164, FB-166, FB-192: the cram night's opening adds a map of the tested
+    topics; the tutor checks each answer for where the fact sits on the sheet, coined labels and
+    undefined symbols before it goes out, answers from a held passage only on the student's go,
+    and logs a gap found on the exam morning (M2.C9, M2.C11, M2.C17, N2.C11, N2.C18, N2.C23).
+  - FB-194, W40, L73, L75: `watch_fetch.py` fetches the watch list's captions and storyboard frames
+    with W36 to W39's fixes; W37 and L73 name the four caption languages and retry an HTTP 429,
+    W39 and L75 cut storyboard parts by Content-Length, header names in any case, WebP or JPEG
+    (N1.G6, N1.G7, M1.G13, M2.G14).
+  - FB-043: a new export zip is compared file by file by SHA-256 and deleted after the match; a
+    lecture recording is transcribed locally, a doubtful value marked `(inaudible on
+    re-transcription: <what>)`, which `extract_check.py` lists; a `.pptx` with no reader goes to
+    PDF through the student's PowerPoint; `11-next-exam` lists the graded work before asking what
+    mirrors the exam, runs the known-errors pass after the reconcile when mocks are untaken, and
+    moves an old extract's solution blocks first (M1.C8, M1.C13, M2.C12, M2.C27, M2.G1, N1.C10,
+    N1.C24, N1.G9).
+  - L22, K74: the hub CLAUDE.md's Tools line, with no package directory, leaves
+    `EXAM_PREP_PLAYWRIGHT` unset; each parallel agent keeps scratch files in a folder named for
+    its section or topic; `mock_leak.py --help` shows the `--hub` form (M2.G7, M1.G9, N1.G5,
+    N1.G12).
+  - K05: worked examples reuse a recipe's step numbers and a sheet block keeps them (STYLE S7,
+    `07-cheatsheet` step 3), on trial (N1.C36, N2.C22).
+  - `templates/compare-notes.py`'s docstring gives an id-only example's values to the section
+    reviewer, as `05-verify` step 3 does.
+- **Retired:** none.
+- **Backlog:** K02, K67 and K68 `kept (round 3)` (M1.G7); K23 `kept (round 3)`, applied as
+  FB-147; K74 `kept (round 3)`; K05 `trying (round 4)`; K07's notation half applied (FB-072), its
+  wording half still `open`; K85 to K87 new and `open` (a watch-list merge script, fewer
+  `mock_leak.py` false hits, regrade help after a rubric change).

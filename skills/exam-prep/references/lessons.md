@@ -1,6 +1,6 @@
 # Lessons: tool and environment gotchas
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 Each lesson was hit in a past run. Ids are stable (`L01`), struck through when retired, never
 renumbered. Evidence ids work as in `feedback-log.md`. The stage column says where a workflow
@@ -40,11 +40,14 @@ should warn about it.
 |---|---|---|---|---|
 | L20 | 06 | chrome-devtools MCP on WSL2 times out, needs an explicit page id, gets stuck on resize and can't reach a sandboxed localhost server. | Playwright headless from a script (`verify_page.mjs`), pages opened as `file://`. | A1.G8, A2.G2, B4.G7 |
 | L21 | 06 | Headless Chromium inside the Bash sandbox ignores `HTTPS_PROXY`, so MathJax from the CDN silently never loads (`MathJax.startup` undefined, no error). | Pass the proxy with its credentials to `chromium.launch`, and give the command `allowed_domains` for cdnjs.cloudflare.com, fonts.googleapis.com and fonts.gstatic.com. | B1.G1, B4.G2 |
-| L22 | 00, 06 | An ES module ignores `NODE_PATH`, so `import 'playwright'` fails outside a project with `node_modules`, and each session that hunts for the install loses time. | `verify_page.mjs` imports Playwright from an absolute path (`EXAM_PREP_PLAYWRIGHT`, else a probed install); intake records that path on the hub CLAUDE.md's Tools line, so no later session hunts for it. | B4.G7, I1.G3, I2.G12, I3.G3 |
+| L22 | 00, 06 | An ES module ignores `NODE_PATH`, so `import 'playwright'` fails outside a project with `node_modules`, and each session that hunts for the install loses time. | `verify_page.mjs` imports Playwright from an absolute path (`EXAM_PREP_PLAYWRIGHT`, else a probed install); intake records that path on the hub CLAUDE.md's Tools line, so no later session hunts for it. With no package directory found, the Tools line reads "leave EXAM_PREP_PLAYWRIGHT unset: `_build/node_modules/` holds Playwright", where `06-site` installs it. | B4.G7, I1.G3, I2.G12, I3.G3, M2.G7, M1.G9, N1.G5, N1.G12 |
 | L23 | 06 | A full-page screenshot of a tall `pre` produced an unusable 720 by 20914 image. | Screenshot the element. | B3.G11 |
 | L24 | 06 | The Google Fonts link was missing, so every font silently fell back. | `verify_page.mjs` checks that the declared families loaded. | A1.G4 |
 | L25 | 06 | `scrollIntoView` on a rail link scrolls the page as well and cancels a smooth anchor jump in flight, in WebKit only; headless Chromium passes. | Scroll the rail element itself (CHASSIS C1); `verify_page.mjs` runs the long jump in WebKit. | E1.C12, E1.G13, D1.C19 |
 | L26 | 06 | Chrome inside a light-scheme parent frame (the artifact host) paints white behind a framed page's transparent scrollbar track, whatever the page's `color-scheme`; a page checked standalone hides it. | An opaque page track (CHASSIS C2), and theme chrome tested inside a light-scheme parent iframe; `verify_page.mjs` checks the track in both themes. | I3.C9, I3.G10, I2.C32, J1.C5, J1.C6, J1.C7, J1.C9, J1.C10, J1.G6 |
+| L27 | 06 | A figure link that sits under the pinned figure panel can't be clicked where it is: Playwright scrolls it out from under the panel first, so a click check sees the page move and blames the pin handler. | `verify_page.mjs` scrolls a covered link clear of the panel before the click and says so; a link covered wherever it scrolls fails (CHASSIS C5). | N1.G1, N1.G2, N1.G3, M1.G18, M2.G8 |
+| L28 | 06 | A browser fetches a web font only for text set in it, so a declared font that no shown text uses never loads, and a check that every declared family loaded fails on it. | `verify_page.mjs` checks only the declared families some shown text uses, and names the others as not checked (L24). | N1.G1, N1.G2, N1.G3, M1.G18, M2.G8 |
+| L29 | 06 | Chromium gives the body of a closed `<details>` layout boxes, so a visibility check passes a link inside it, though nothing there can be clicked (its summary can). | `verify_page.mjs` skips a link in a closed details' body, its summary aside, in the figure-panel check, and leaves that body's text out of the fonts check. | N1.G1, N1.G2, N1.G3, M1.G18, M2.G8 |
 
 ## Publishing
 
@@ -98,6 +101,6 @@ should warn about it.
 | Id | Stage | Lesson | Fix | Evidence |
 |---|---|---|---|---|
 | L72 | 08 | A shell loop that reads its list from stdin (`while read`) loses the rest of the list to a `yt-dlp` or `ffmpeg` it runs, which reads the same stdin. | Give the child `< /dev/null` (WATCH W36). | I1.G4, I1.G5, I1.G6, I1.G7, I3.G7 |
-| L73 | 08 | Auto-captions come as `en` or `en-GB`, so asking for `en` alone misses some, and caption fetches are rate-limited. | `--sub-langs "en.*,en"`, and pace the fetches, one at a time with a pause (WATCH W37). | I1.G4, I1.G5, I1.G6, I1.G7, I3.G7 |
+| L73 | 08 | Auto-captions come as `en`, `en-orig` or a regional `en` (`en-US`, `en-GB`), so asking for `en` alone misses some; caption fetches are rate-limited, and one asked for too soon is answered with HTTP 429. | Ask for the four by name, `--sub-langs "en,en-orig,en-US,en-GB"`, not the pattern `en.*`; fetch one at a time with a pause, and retry a 429 after a longer wait (`watch_fetch.py`, WATCH W37, W40). | I1.G4, I1.G5, I1.G6, I1.G7, I3.G7, N1.G6, N1.G7, M1.G13, M2.G14 |
 | L74 | 08 | `yt-dlp` with no JavaScript runtime installed warns, and some formats it offers are AV1, which a local `ffmpeg` may not decode. | Request H.264 (`-S vcodec:h264`) (WATCH W38). | I1.G4, I1.G5, I1.G6, I1.G7, I3.G7 |
-| L75 | 08 | A storyboard-frame parser that drops a byte per image corrupts every frame. | Parse the frames byte-exact, and check that one frame opens before judging any (WATCH W39). | I1.G4, I1.G5, I1.G6, I1.G7, I3.G7 |
+| L75 | 08 | A storyboard-frame parser that drops a byte per image corrupts every frame. The storyboard's parts can carry their header names in lower case, and some frames are WebP, not JPEG. | Cut each part by its `Content-Length` header, header names matched in any case, accept WebP as well as JPEG, and check that one frame opens before judging any (`watch_fetch.py`, WATCH W39, W40). | I1.G4, I1.G5, I1.G6, I1.G7, I3.G7, N1.G6, N1.G7, M1.G13, M2.G14 |

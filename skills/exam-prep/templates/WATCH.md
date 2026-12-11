@@ -1,6 +1,6 @@
 # WATCH: how the watch list is made
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 The watch list is a page of explainer videos per idea of the course, best first, with a notes row
 where no video is good (FB-194): `practice/videos.html`, which `scripts/videos.py` builds from

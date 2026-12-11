@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Check the cram order (08-practice step 7, FB-157), from the hub root.
+"""Check the cram order (08-practice step 7, FB-157, its short plan FB-197), from the hub root.
 
   cram_check.py [practice/cram-order.md] [--notes _build/notes.html] [--plain]
 
@@ -74,7 +74,8 @@ import sys
 
 TITLE = re.compile(r"^# Cram order: \S")
 TIER = re.compile(r"^## Tier (\d+): (.+) \((\d+) min\)$")
-# The short plan: one section right after the intro, its own rows, at most SHORT_MAX minutes.
+# The short plan (FB-197): one section right after the intro, its own rows, at most SHORT_MAX
+# minutes.
 SHORT = re.compile(r"^## Short plan \((\d+) min\)$")
 SHORT_MAX = 75
 # A practice line: a mock not taken yet, or the timed practice (staff practice papers, else sets

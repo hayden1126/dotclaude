@@ -1,6 +1,6 @@
 # 02 Extract
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 Extraction turns every in-scope page into verbatim text and data, organized by source unit (a deck,
 a homework), never by topic: the topic order comes in `03-backbone` (FB-050). Its output,
