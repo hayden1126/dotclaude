@@ -9,6 +9,19 @@ one exam-level mock, `<exam-slug>-<n>` for several, `<exam-slug>-harder` for the
 `_build/MOCK.md`'s format, and its key is `practice/mock-<slug>-key.md` (FB-154). Then, after the
 student's attempt, the final sheet (`07-cheatsheet`).
 
+Generated mocks are built only on request (FB-198). PLAN.md's `- Mocks:` line reads `none: built
+on request` by default, or the slugs the student asked for; the exam's timed practice is the staff
+practice papers, else the sets the student hasn't attempted, which PLAN.md names. With `Mocks:
+none`, steps 2 to 6 and step 8.1's key gate are skipped, and the hub runs as when every mock was
+declined (FB-195): no mock is untaken, so no rule below that holds while a mock is untaken applies,
+the mock sheet is the exam sheet and the card names it. Step 7 still writes the cram order, with
+its timed practice line and no mock line. A later ask changes the line to the slugs asked for and
+runs steps 2 to 6 as a build stage run alone, with its own `Build running` line (SKILL.md hard rule
+1): step 4's opening tells the student to look away, as in the build. Then step 7 adds each new
+mock's line and runs its items 1 and 2 (a mock line needs no rebuild), then item 5's handoff, its
+`Stage 08 built` line already there and kept; from then every mock rule here holds as written. A hub whose PLAN.md has no `Mocks:`
+line was planned before it: its Deliverables row says how many mocks.
+
 Until the student has attempted a mock, its answers live only in its key, in
 `practice/mock-values-key.md` (the key script's output) and in the key script that computes them,
 `_build/verify/mock_key.py`. STATUS, `_build/logs/`, commit messages and replies to the student
@@ -40,8 +53,8 @@ of `practice/` or `_build/verify/`: a diff of those files prints values.
   item below (the cold solver's sheet, the sheet in the key's STOP line, the cram order's sheet
   items, the sheet at the attempt, step 8.3, the final-sheet items). The Review view is part of the
   notes page, so every check of the notes covers it.
-- PLAN.md's Deliverables row for the mock, and its "08 practice" row: how many mocks and the
-  question shapes they follow. Its Scope authority line says what the mocks cover (FB-021);
+- PLAN.md's `Mocks:` line (the slugs, or `none: built on request`, which skips steps 2 to 6) and
+  its "08 practice" row: the question shapes the mocks follow, and the timed practice. Its Scope authority line says what the mocks cover (FB-021);
   MANIFEST.md's Scope column and its topic cuts hold the cut.
 - `_build/MOCK.md` is the hub's copy of `<skill>/templates/MOCK.md` (`00-intake` step 7, item 2),
   and the hub CLAUDE.md's Repo rules hold the practice keys rule of
@@ -219,10 +232,14 @@ From the hub root, per mock:
 The night before, the student gets a reading list into the verified notes, never new text
 (FB-157). Fill `<skill>/templates/cram-order.md.tmpl` into `practice/cram-order.md`:
 
-- Rank the notes' sections by points per minute: the points `_build/mock-plan.md` gives the
-  questions a section prepares (a clone's go to the subsection its source's How it's tested row
-  names; with full coverage, a question's split evenly over its section's subsections), over the
-  minutes it takes to read. Group them into tiers with minute budgets, each row naming its
+- Rank the notes' sections by the first of these the hub has (FB-196): a staff review session or a
+  staff topic list (MANIFEST.md, or the Ed digest's staff posts), its topics in its order and at
+  its depth; a staff practice exam, by points per minute, the points its questions give the
+  subsection that teaches them (its How it's tested row) over the minutes the subsection takes to
+  read; the How it's tested rows, by points per minute in the same way, each practice part its
+  points where its source gives them, else one. A generated mock never ranks, and
+  `_build/mock-plan.md` isn't read here. The ranking rests on one exam's evidence (hard rule 8):
+  STATUS logs which source ranked it, as a modelling choice. Group them into tiers with minute budgets, each row naming its
   section's depth label (S33) and the one thing to take from it, in the notes' own words. The
   label is its words alone (Know cold, Use, Recognize), without the statement it rests on, as
   `06-site` step 4 says: `(15 min): Use: <the one thing>`. `cram_check.py` refuses anything else.
@@ -240,14 +257,24 @@ The night before, the student gets a reading list into the verified notes, never
   need on it is met. `cram_check.py` refuses a need that is neither, naming the row and the fix.
 - Each row links `<notes URL>#<id>`, the published notes page from STATUS (plain-text notes: it
   names `§x.y Title` as text).
-- A mock the student hasn't taken yet gets its line after the tier that prepares it, the harder
-  set last. The line says to bring the misses back: the session moves the sections they point at
+- `## Short plan (<M> min)` comes right after the intro (FB-197): for a night with less time, the
+  rows to read instead of the tiers. `M` is at most 75. Its rows take the tiers' row format (the
+  link, the minutes, the depth label, the needs) and rules, are numbered on their own from 1 and
+  aren't counted in the intro's total or in any tier. Lead with the staff review material's topics
+  (the first source of the ranking above, when the hub has one), then the Must-know lists of the
+  highest-ranked sections, adding rows while their sum stays within 75; `M` is their sum. A need in
+  it is an earlier short-plan row or on the `**Read already:**` line.
+- The timed practice gets one line after the tier that prepares it (FB-198): `**Then timed
+  practice:** <set name and file or link> (<minutes> minutes, the exam's minutes per point times
+  its points)`, the set PLAN.md names (the staff practice papers, else the sets the student hasn't
+  attempted). `cram_check.py` reads it as it reads a mock line: text, not a reading row.
+- With mocks on PLAN.md's `Mocks:` line, a mock the student hasn't taken yet gets its line after
+  the tier that prepares it, the harder set last. The line says to bring the misses back: the session moves the sections they point at
   to just after the line (step 8.4) and, with a sheet, builds the final sheet while the student
   reads on.
 - The skip list names each section the exam doesn't reach and why, the material a MANIFEST.md topic
   cut takes out and `Not on <exam>` material among them (what the cut's backbone Conventions line
-  says stays keeps its row); the Out of time line links the Must-know lists (plain-text notes: names
-  them).
+  says stays keeps its row).
 - `## Tonight` is the exam-morning card (FB-158), the page the student reads again before leaving: one
   item each for when (the exam's date, time and length), where (its room; where the room is split,
   the student's room by last name), what to bring, what is banned, and, with a sheet, the sheet,
@@ -264,11 +291,15 @@ The night before, the student gets a reading list into the verified notes, never
 Then:
 
 1. `python3 -I <skill>/scripts/cram_check.py` (`--plain` with plain-text notes): the intro's
-   total and tier count match the tiers, each tier's minutes equal its rows' sum, and every link's
-   id is in `_build/notes.html`.
+   total and tier count match the tiers, each tier's minutes equal its rows' sum, the short plan's
+   `M` equals its rows' sum and is at most 75, and every link's id is in `_build/notes.html`. A cram
+   order written before the short plan, with the old `**Out of time?**` line and no short plan,
+   passes with one WARN naming `10-polish`, whose pass replaces the line with the section; one with
+   both fails.
 2. `python3 -I <skill>/scripts/mock_leak.py practice/cram-order.md practice/*-key.md` prints LEAK
    OK: the student reads the cram order before the mocks, so a row that states a mock's answer
-   is reworded.
+   is reworded. With no key (`Mocks: none`), there is nothing to compare: skip it, here and in
+   item 5's STATUS check.
 3. A fresh reviewer audits it from the Review brief's "Audit" variant (`05-verify` step 4,
    FB-105), its `{{EXTRACT FILES}}` slot filled as that step says: every row's one thing against
    the section it links. A finding on a row is fixed in the cram order; one on the notes goes
@@ -278,10 +309,8 @@ Then:
    build and opens the map (`06-site` step 4), so the page needs no edit of its own. Run "Changing
    the notes or a sheet" items 1 and 3 to 5 for the notes page (its compare against the keys, the
    rebuild and checks, the republish to the same URL; a rebuild over the Review view's minutes is
-   untagged as item 3 says, or with no `.rv` tag left, new minutes as `07-cheatsheet`'s "Tag the
-   review" opening says: set and logged for the student to confirm, asked in step 8's opening,
-   with the student present, when this runs in the build, which is unattended; after step 8.4 the
-   session asks at once (`07-cheatsheet`'s "Tag the review")). Plain-text notes have no
+   untagged as item 3 says, or with no `.rv` tag left, new minutes set and reported as
+   `07-cheatsheet`'s "Tag the review" opening says, never asked). Plain-text notes have no
    page: the cram order stays a file. This item runs on its own: after items 1 to 3 here, after step 8.4, and
    after items 1 and 2 for any other later change to the cram order's tiers, rows or skip list. A
    change to the cram order inside "Changing the notes or a sheet" (a row that quotes the changed
@@ -388,8 +417,12 @@ what step 7.5 left uncommitted (an early `/clear` can cut its commit short; `git
 diff --stat` only), opens the night (FB-158, FB-159), and then dispatches the patches the build held
 and offers the checks it held (`09-tutor` step 1's Patches and Waiting checks bullets). The opening:
 
-- First, on a course with Ed, offer a re-pull, `ed-pull pull` (`01-ingest`, "Ed Discussion"): staff
-  answer late questions the night before. A new staff answer that bears on the exam goes through
+- First, the exam-week check (FB-016), which opens every session in the exam's last seven days, the
+  exam morning's too (SKILL.md, "Where you are"): on a course with Ed, a re-pull, `ed-pull pull`
+  (`01-ingest`, "Ed Discussion"), since staff answer late questions the night before (FB-159); the
+  MANIFEST.md rows still `pending`, named as still missing; and one question: is anything new or
+  revised on the course site? A new or revised file goes through `11-next-exam`'s "A source added
+  to this exam". A new staff answer that bears on the exam goes through
   `11-next-exam`'s "A source added to this exam", its `Source added:` STATUS line and source log
   included, but for a post that states only the exam's format (its question count, points or
   timing), which is no source added (that section's opening): it updates hub CLAUDE.md's Exam
@@ -402,6 +435,9 @@ and offers the checks it held (`09-tutor` step 1's Patches and Waiting checks bu
   change its `Reference changed:` line (step 4's rerun clause); step 8.1's key gate, before each
   attempt, rechecks the untaken mocks' keys against them. Nothing else starts a key recheck
   writer, so none starts or settles inside a build.
+- Then a map of the tested topics and how they connect, at most five lines: which topics the exam
+  tests, in the cram order's order, and which one each builds on (the rows' needs), in the notes'
+  own words, with no answer and no new claim.
 - Then the links: the notes page's URL from STATUS, whose top now holds the cram order (step 7.4),
   each mock page's URL, and the cram order's path. One line defines a tier: a block of reading rows
   with a minute budget, ranked by points per minute, read in order until time runs out.
@@ -411,13 +447,12 @@ and offers the checks it held (`09-tutor` step 1's Patches and Waiting checks bu
   cram order's `## Tonight` (step 7), shown once, to read again on the exam morning. A `Sheet
   prune:` line in STATUS (`07-cheatsheet` step 6, FB-146) gets its question now, before any attempt: the
   prune list shown, the blocks the student cuts taken off as "Changing the notes or a sheet" says.
-- The build's other judgment calls for the student, one line each. A `Figure shortlist:` line
-  (`03-backbone` step 5.4): the log's path, and a `10-polish` figure pass offered for the
-  student's adds and cuts, run when they choose; a no is logged and the line taken out. Without a
-  sheet, a `Review view: set to` line (`07-cheatsheet`'s "Tag the review"): the minutes the build
-  set, asked now, since they give away no answer: kept, or new ones on PLAN.md's line and the
-  Review view rebuilt as that section's opening says; the line comes out of STATUS once the student
-  answers.
+- The build's other judgment calls, one line each, reported, never asked (FB-022). A `Figure
+  shortlist:` line (`03-backbone` step 5.4): the log's path, with "say so to change it"; a change
+  the student names runs as a `10-polish` figure pass, and the line comes out once shown. Without
+  a sheet, a `Review view: set to` line (`07-cheatsheet`'s "Tag the review"): the minutes the build
+  set, with "say so to change it"; new minutes the student names go on PLAN.md's line and the
+  Review view is rebuilt as that section's opening says, and the line comes out once shown.
 - Ask what the student has already read, and start from there: a row or a tier they say is read is
   skipped tonight, not deleted. A subsection they name that no row reads goes on the cram order's
   `**Read already:**` line, and step 7 item 1 reruns; the map doesn't show that line, so it needs
@@ -567,7 +602,7 @@ merge, as that step says.
    once the student hears which untaken mocks' parts each would spoil (STATUS names each item's
    mock and part, never an answer) and says to add them: then step 8.3 builds the final sheet with
    them, the card names it, and step 7's items 1 and 2 rerun. The Review view's minutes wait on no
-   attempt: this step's opening asked them.
+   attempt: this step's opening reported them.
 2. Record the attempt in STATUS: the mock, then each miss (the part, and why it went wrong), or
    `no misses`, or `misses: from the walk-through` while `09-tutor` walks the student through it
    (its log's misses replace that before step 3). From here the mock counts as taken.
@@ -634,10 +669,8 @@ The products, each one the hub has:
      view). `assemble.py` holds the Review view to PLAN.md's minutes (the cram block left out):
      over them, the main session untags as `07-cheatsheet`'s "Tag the review" says, lowest-ranked
      first, and rebuilds, before anything else, a redispatch included; once no `.rv` tag is left,
-     new minutes on PLAN.md's `Review view:` line, logged in STATUS: asked of the student, or set
-     and logged for them to confirm when they can't be asked (this stage's build, unattended; a
-     pass or source path while a mock is untaken, `held for the look-back`), as that section's
-     opening says. `assemble.py` renders the
+     new minutes on PLAN.md's `Review view:` line, set from `assemble.py`'s minutes line and
+     reported, never asked (FB-022), as that section's opening says. `assemble.py` renders the
      map's cram block from `practice/cram-order.md` as item 2 left it, so this one rebuild carries
      a change to the cram order's tiers, rows or skip list too, with or without a notes change, and
      step 7.4 never runs inside this list. Plain-text notes: the touched references checked by eye (`04-write` step 6),
@@ -690,7 +723,9 @@ Log each change in STATUS by its part and what changed, never a value.
 
 ## Done when
 
-Each mock's instances are compared across the mocks and with the notes' worked examples (step
+With `Mocks: none`, the mock items below are skipped: the cram order, with its short plan and timed
+practice line, passes `cram_check.py`, the notes page holds it, and it is committed and handed off
+as step 7.5 says. Otherwise, each mock's instances are compared across the mocks and with the notes' worked examples (step
 3.4); each mock's `mock_key.py` line says KEY OK (with no checker, every key value cited too); the
 cold solver's disagreements are settled and logged, and a changed notes page or mock sheet is
 republished; `mockpage.py`, `mock_leak.py`,
