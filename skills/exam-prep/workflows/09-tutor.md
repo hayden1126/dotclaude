@@ -14,6 +14,12 @@ picks it up.
 
 - First, a `_build/held-check.md` left behind (Step 7's check of a held passage, cut short) is
   deleted unread, before anything else: it holds held text (hub CLAUDE.md).
+- In the exam's last seven days, and on the exam morning, the exam-week check (FB-016, SKILL.md's
+  "Where you are"), before the first part, quiz item or answer: on a course with Ed, an Ed re-pull
+  (`01-ingest`, "Ed Discussion"); the MANIFEST.md rows still `pending`, named as still missing;
+  and one question, whether anything is new or revised on the course site. A new or revised file
+  goes through `11-next-exam`'s "A source added to this exam", never while a `Build running` line
+  stands (below): tell the student it runs once the build has ended.
 - STATUS: the notes page's URL and every other artifact's (FB-008), its `Tutor:` line, and
   `_build/logs/tutor.md` for where the last walk-through or quiz stopped (the log wins over a
   Tutor line it has moved past). When the student says where they are ("we finished Q1 and Q2,
@@ -221,7 +227,9 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
 ## Step 5: Questions and patches
 
 1. Answer a definition or yes/no question from what you know first, in the course's words; then
-   check the notes and say if they differ. Answer first (FB-164). Short by default: bold-labelled
+   check the notes and say if they differ. Answer first (FB-164). Before each answer goes out,
+   check three things in it: with a sheet, where the fact sits on it (below, FB-144); no label the
+   course doesn't use (FB-192); every symbol defined at its first use (FB-164). Short by default: bold-labelled
    bullets, one or two sentences each, only those the question needs, in this order: **Rule**,
    **Why**, **Steps**, **Example** (cut to its numbers: a tiny sanity case, "3 bits give 0 to 7"),
    **Trap**, **Answer form** (what a full-mark answer writes down). The full derivation only when
@@ -238,11 +246,19 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
    its side and column (`Sums, side 1, column B`), or `not on the sheet`. The sheet's HTML is read
    under `cheatsheet/` (during a build as committed, Step 1); a fact not on it that the student
    would need cold is a gap for item 2's sheet line.
+
+   A question whose answer sits in a passage `_build/held.md` holds back for a set the student
+   hasn't attempted (`05-verify` step 5): find the entry by its section and set, never reading its
+   text into the reply, and say which set the answer would spoil. On the student's go, answer from
+   the passage and log the go in `_build/logs/tutor.md` by section and set; without it, answer from what the notes hold, or not at
+   all.
 2. Then search `notes/` for the point. When the notes don't say it where the student was reading, or
    say it unclearly there, the gap goes at once into the log's `## Pending patches`, a line marked
    `proposed` (Step 7 commits it): the exact sentence (one short sentence at the point of
    confusion; the student's own insight is often the best one, A3.C16), the subsection, the text it
-   follows or replaces, quoted, and for the sheet a one-line form when one fits (FB-166). Don't offer
+   follows or replaces, quoted, and for the sheet a one-line form when one fits (FB-166). A gap
+   found on the exam morning is still logged so, though no patch may land before the exam: the
+   notes and the next exam keep it. Don't offer
    it yet: every five questions, and before the session ends or a mock attempt starts, offer every
    `proposed` line together as one notes patch, in one message, so the student weighs one patch,
    not one per question. Each place in that offer, and every pointer to the notes in an answer, is
