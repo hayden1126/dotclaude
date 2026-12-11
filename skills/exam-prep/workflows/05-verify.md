@@ -20,8 +20,8 @@ derivations.
   answers are the part blocks of the solutions files, `_build/solutions/<name>.md` (`02-extract`,
   "The solutions file"), which the checker reads beside the extracts. Add one `check` per
   official answer part, cited to its page, and a `skip` with its shape for a part the reference
-  can't compute (a proof). A part whose official value is marked `(illegible at 300 dpi: ...)` is
-  a `skip` naming that mark until the student supplies the value (`02-extract` step 3.2), then a
+  can't compute (a proof). A part whose official value is marked `(illegible at 300 dpi: ...)`,
+  or `(inaudible on re-transcription: ...)` from a recording, is a `skip` naming that mark until the student supplies the value (`02-extract` step 3.2), then a
   `check`. Set `PARTS` to the number
   `python3 -I <skill>/scripts/extract_check.py --parts` prints from the hub root: one per question
   part whose solutions block holds a `Solution [` line, never a lecture's worked example
