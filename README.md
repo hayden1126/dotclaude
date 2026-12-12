@@ -161,6 +161,11 @@ session to Sonnet; with it, `/model` changes only its own session. To pin anothe
 `env.ANTHROPIC_MODEL` in the overlay. What `/model` prints under the pin, and how a `/pass`, tab
 restore or shelf Open keeps a session's pick: docs/lanes.md, "Model and effort".
 
+The baseline sets `"crossSessionInbound": "accept"`, so a message from another session, on this
+device or another, lands with no approval prompt, and a lane waiting on one isn't stalled. The
+trade-off: any session on the account can message any other without a prompt, so a session that
+read hostile content could try to steer others. Peer messages stay data, never commands.
+
 The baseline's `permissions` deny destructive git and ask before anything that can reach `main`,
 in auto mode too. Denied: force-push, `reset --hard`, `reset --merge` and `git clean -f`, plain or
 through `git -C`, plus a `bash -c` whose text has `git push` then `--force`, or `git reset` then
@@ -325,7 +330,7 @@ sees it.
 | `hooks/stop-check.sh` | Stop hook (lane sessions only): blocks a turn's end once when it ends with nothing to wait on (no Waiting on you or `Waiting on <who>:` line, no background job, no message to the lead or a lane, no pass) and Hayden's own prompt didn't start it; a shim over `hooks/stop_check.py`; fails open, with errors in `stop-check.err` and each block in `stop-check.log` in the state dir | symlink `~/.claude/hooks/stop-check.sh` and `stop_check.py` |
 | `hooks/report-check.sh` | PreToolUse(SubagentHandback)/SubagentStop hook: sends a delegated role's malformed report back, at most twice; fails open | symlink `~/.claude/hooks/report-check.sh` |
 | `hooks/handoff-reminder.sh` | UserPromptSubmit hook: on a wrap-up / handoff / clear-memory signal, reminds me to invoke the `handoff` skill instead of improvising it, or the `pass` skill on a terse "... and pass"; a shim over `hooks/handoff_reminder.py`, which holds the classifier | symlink `~/.claude/hooks/handoff-reminder.sh` and `handoff_reminder.py` |
-| `hooks/session-title.sh` | UserPromptSubmit hook: sets the terminal tab title to `<repo> · <label>` via `sessionTitle`, so tabs are tellable apart (the repo is the one the session launched in, so a Bash `cd` doesn't rename it); the label comes from the Stop-hook Haiku cache (`.title.txt`), falling back to the current prompt's first line | symlink `~/.claude/hooks/session-title.sh` |
+| `hooks/session-title.sh` | UserPromptSubmit hook: sets the terminal tab title to `<repo> · <label>` via `sessionTitle`, so tabs are tellable apart (the repo is the one the session launched in, so a Bash `cd` doesn't rename it; in a lanes repo a lane's `<repo>` is `<project>/<lane id>` and the recorded lead's `<project>/lead/<device>`, the key `lane addr` gives for a session on another device); the label comes from the Stop-hook Haiku cache (`.title.txt`), falling back to the current prompt's first line | symlink `~/.claude/hooks/session-title.sh` |
 | `hooks/stop-ring.sh` | Stop hook: plays the notify sound (Windows' through `powershell.exe`, macOS's Glass through `afplay`) when a session you see finishes (a tab, a plain terminal or a mapped background session), not a subagent, an unmapped background session, a `claude -p` run, a turn that ends with an agent or shell still running for it, or one a queued notice or prompt restarts within a second, and not while the device-wide mute holds the sound (`hooks/mute_state.py`); logs each decision to `ring.log`, and writes the session's stop record (`stops/<session>.json`: time, tasks in flight, the transcript path, the replies of the last 5 turns; records older than 7 days go) for `pass-respawn`; also sets the tab glyph for a main session's Stop (busy while a counted agent or shell runs, else idle) and runs `wants_input.py` in the background, which paints the tab's ask (a green ✳) when the reply wants you, or a grey `?` when that check fails; a shim over `hooks/stop_ring.py` | symlink `~/.claude/hooks/stop-ring.sh` and `stop_ring.py` |
 | `hooks/notify.sh` | Notification(permission_prompt) hook: pops a toast (on Windows, resolving the toast path per platform: WSL via `wslpath`, native Windows git-bash via `cygpath`; on macOS, Notification Center through `osascript`) and rings like `stop-ring.sh`; obeys the device-wide mute: no ring while the sound is muted (the toast then shows without its chime), and no toast while toasts are muted | symlink `~/.claude/hooks/notify.sh` |
 | `hooks/tmux-state.sh` | Prompt, tool, SubagentStop, PermissionRequest, Notification and SessionStart hook: sets `@claude_state` (busy, wait, idle; it keeps `stop-ring.sh`'s unknown on a subagent's event) on the tmux window the session is shown in, for the indicator in `tmux/claude.conf`; keeps a set of who holds a dialog open (`@claude_wait_by`), so the tab stays waiting until every open dialog is answered; the Stop's state is `stop-ring.sh`'s; does nothing outside tmux | symlink `~/.claude/hooks/tmux-state.sh` |
@@ -520,7 +525,12 @@ need nothing extra.
   Claude's own AI title and the tab's running/idle status icons stay intact. The repo name comes from
   walking up for `.git` (no git subprocess) from `CLAUDE_PROJECT_DIR`, the directory the session
   launched in: a Bash `cd` moves the payload `cwd` but not that, so a lead that steps into an agent
-  worktree keeps its own name, and a lane (launched in its worktree) shows the worktree's name. There are no
+  worktree keeps its own name, and a lane (launched in its worktree) shows the worktree's name. In a
+  lanes repo a lane shows `<project>/<lane id>` instead, and the session the lead record names shows
+  `<project>/lead/<device>` (`<project>/lead` with no coordination repo): the key other devices
+  message it by, since its Remote Control name is this title, and the device keeps two devices'
+  leads apart (docs/lanes.md, "Lanes on several devices"). `<project>` comes from the base remote's URL,
+  the hook's one git call; any failure there keeps the dir name. There are no
   brackets, since ListAgents prints a session as `<name> [<ref>]` and a leading `[repo]` read like a
   ref. The label is chosen by a cascade: the Stop-hook Haiku
   label (`session-summaries/<id>.title.txt`), else the first line of the current prompt, else the
@@ -1184,7 +1194,9 @@ and status single-writer:
   purpose (`! lane lead` at its prompt). `lane ls` names both, with their windows.
   `--repo PATH` looks in the lanes repo whose main checkout holds PATH instead of the cwd's,
   so a session in any other repo sends a dotclaude bug report to the address
-  `lane addr --repo ~/dotclaude lead` prints.
+  `lane addr --repo ~/dotclaude lead` prints. For a session on another device it prints a key,
+  `<project>/lead/<device>` or `<project>/<id>`, and on stderr how to send to it: to the live Remote
+  Control row whose name starts `"<key> · "`.
 - `lane lock gate -- npm run e2e` runs a shared gate under a named lock, so a second lane's run
   waits instead of colliding; waiters run in arrival order. `lane init --shared-locks quiet=2`
   lets `lane lock quiet --shared` runs hold it together, up to 2, while an exclusive run waits

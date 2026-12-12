@@ -56,6 +56,13 @@ class Baseline(unittest.TestCase):
         # the subagent policy would never see them.
         self.assertEqual(S["teammateMode"], "in-process")
 
+    def test_peer_messages_arrive_without_approval(self):
+        # Lanes on another device message by Remote Control name (docs/lanes.md, "Lanes on
+        # several devices"); an approval prompt on each one would stall an unattended lane.
+        # isolatePeerMachines would ask before each cross-machine send, so it stays out.
+        self.assertEqual(S["crossSessionInbound"], "accept")
+        self.assertNotIn("isolatePeerMachines", S)
+
     def test_sandbox_posture(self):
         sb = S["sandbox"]
         # Booleans, per the 2.1.285 binary schema (the settings reference shows a string enum
