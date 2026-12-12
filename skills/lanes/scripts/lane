@@ -1143,6 +1143,44 @@ def base_parts(repo: Repo, cfg: dict,
     return remote, branch
 
 
+LOCK_LINE = re.compile(r"Unable to create '(.+\.lock)': File exists")
+
+
+def lock_held(stderr: str, git_dir: str) -> str | None:
+    """The lock file under git_dir (the common dir) git failed on because it was there, or None:
+    lane commands never wait on one (harden_git_env, sync_env), so a moment's overlap with a
+    fetch or gc fails at once. Only a path inside git_dir counts, so a remote's text (an ssh
+    server's stderr reaches git's unprefixed) can never name a file elsewhere for the lead to
+    remove; its sideband (remote:) and ERR (fatal: remote error:) lines never count at all."""
+    top = os.path.realpath(git_dir) + os.sep
+    for x in stderr.splitlines():
+        if x.startswith(("remote:", "fatal: remote error:")):
+            continue
+        if not (m := LOCK_LINE.search(x)):
+            continue
+        # The dir resolved, the name kept: a link in the dir path when this runs can't point
+        # the advice outside the git dir, and a lock that is itself a link (to the config, say)
+        # is named, never its target, so removing it removes only the link. Known limit: a
+        # link a lane swaps in for a dir after this, before the lead's rm, still redirects it
+        # (to a file named *.lock).
+        if "\0" in m.group(1):  # no file of ours
+            continue
+        path = os.path.join(os.path.realpath(os.path.dirname(m.group(1))),
+                            os.path.basename(m.group(1)))
+        if path.startswith(top):
+            return path
+    return None
+
+
+LOCK_HELD = "another git held a ref lock (lane commands never wait on one)"
+
+
+def lock_advice(path: str, then: str = "rerun") -> str:
+    """LOCK_HELD and the way out (then, once the lock is gone), the lock's path masked."""
+    return shown(f"{LOCK_HELD}: {path}. Once that git is done, {then}; if no git is running, "
+                 f"one was killed and left the lock: remove it, then {then}")
+
+
 def fetched_base(repo: Repo, cfg: dict) -> str:
     """The commit the remote's base branch is at now, fetched. `new` branches only from this:
     sandboxed Bash can write every local ref, so neither a failed fetch's fallback to the local
@@ -1152,9 +1190,13 @@ def fetched_base(repo: Repo, cfg: dict) -> str:
 
     def failed(what, p):
         line = (p.stderr.strip().splitlines() or ["unknown error"])[-1]
-        return LaneError(f"{what} failed ({line}): a lane branches only from a freshly fetched "
-                         f"{remote}/{branch}. Run a bare `lane new` (outside the sandbox) with "
-                         "the network up")
+        # Only the fetch takes a lock: ls-remote's stderr holds no lock of ours.
+        if what == "fetch" and (lock := lock_held(p.stderr, repo.common_dir)):
+            return LaneError(f"{what} failed, so the bare `lane new` stopped: "
+                             f"{lock_advice(lock)}")
+        return LaneError(shown(f"{what} failed ({line}): a lane branches only from a freshly "
+                               f"fetched {remote}/{branch}. Run a bare `lane new` (outside the "
+                               "sandbox) with the network up"))
 
     # Asked first, fetched second: the fetch then brings that commit (or a descendant of it, if
     # someone pushes in between), so only a force-push in between fails the check below.
@@ -6758,10 +6800,13 @@ def harden_git_env(repo: Repo) -> None:
     # commit's parents from objects/info/commit-graph, which sandboxed Bash can write too and
     # which exists legitimately, so the tripwire can't flag it: a planted parent could make an
     # unpushed HEAD read as an ancestor of the remote's. Nor runs `gc --auto` (LR3): its
-    # `worktree prune` deletes through a link a lane plants under <common>/worktrees/.
+    # `worktree prune` deletes through a link a lane plants under <common>/worktrees/. Nor
+    # waits on a lock (LR4): a lane holding one under a long timeout of its own could link the
+    # ref's reflog after the tripwire passed, then let git write through it.
     os.environ["GIT_CONFIG_PARAMETERS"] = " ".join(filter(None, [
         os.environ.get("GIT_CONFIG_PARAMETERS", "").strip(), "'core.fsmonitor'='false'",
         "'core.commitGraph'='false'", "'gc.auto'='0'", "'maintenance.auto'='false'",
+        "'core.filesRefLockTimeout'='0'", "'core.packedRefsTimeout'='0'",
         f"'core.hooksPath'='{os.devnull}'"]))
     # Nor reads an object through refs/replace or <common>/info/grafts, which sandboxed Bash can
     # write: a replaced commit, or a grafted parent, could make an unpushed HEAD read as an
@@ -6998,7 +7043,7 @@ def delete_branches(repo: Repo, branches: list[str]) -> None:
         if branch == base_branch:
             continue
         if branch in elsewhere:
-            warn(f"branch {branch} kept: another worktree has it checked out")
+            warn(shown(f"branch {branch} kept: another worktree has it checked out"))
             continue
         # With no upstream, -d judges against the main checkout's HEAD, which may not have
         # pulled the merge yet; the base as upstream makes it judge against what was merged.
@@ -7012,8 +7057,13 @@ def delete_branches(repo: Repo, branches: list[str]) -> None:
             git(["config", "--remove-section", f"branch.{branch}"], repo.toplevel)
             for key, value in before:
                 git(["config", "--add", key, value], repo.toplevel)
-            warn(f"branch {branch} kept: {p.stderr.strip()} (a squash merge leaves it "
-                 "unmerged to git; check, then delete it yourself)")
+            # A lane can name its branch (with --abandon, any name git takes): masked.
+            if lock := lock_held(p.stderr, repo.common_dir):
+                warn(shown(f"branch {branch} kept: ")
+                     + lock_advice(lock, "delete the branch yourself"))
+            else:
+                warn(shown(f"branch {branch} kept: {p.stderr.strip()} (a squash merge leaves "
+                           "it unmerged to git; check, then delete it yourself)"))
 
 
 def branch_config(repo: Repo, branch: str) -> list[tuple[str, str]]:
@@ -7045,7 +7095,7 @@ def pushed_check(repo: Repo, lane: dict, heads: dict[str, tuple[str, str]]) -> t
                         f"its branch, then rerun `lane park {lane_id}`")
     head = rev(repo, ref)
     if head is None:
-        raise LaneError(f"lane {lane_id}'s branch {branch} has no commit")
+        raise LaneError(shown(f"lane {lane_id}'s branch {branch} has no commit"))
     remote, base = base_parts(repo, repo.config())
     # The lane's branch on the remote, then the base: a Keep-open lane whose PR merged (its head
     # branch deleted) with nothing new since is all in the base.
@@ -7056,8 +7106,8 @@ def pushed_check(repo: Repo, lane: dict, heads: dict[str, tuple[str, str]]) -> t
             return branch, ref
     rows, why = branch_prs(repo, branch, "open")
     if rows is None:
-        raise LaneError(f"lane {lane_id}'s HEAD {head[:12]} is not on {remote}/{branch}, and gh "
-                        f"can't say whether an open PR holds it ({why})")
+        raise LaneError(shown(f"lane {lane_id}'s HEAD {head[:12]} is not on {remote}/{branch}, "
+                              f"and gh can't say whether an open PR holds it ({why})"))
     if any(holds_head(repo, r.get("headRefOid"), head) for r in rows):
         return branch, ref
     if rows:
@@ -7066,9 +7116,9 @@ def pushed_check(repo: Repo, lane: dict, heads: dict[str, tuple[str, str]]) -> t
                               f"{str(r.get('headRefOid'))[:12]}, which differs from its HEAD "
                               f"{head[:12]}: push the lane's commits from its own session, then "
                               f"rerun `lane park {lane_id}`"))
-    raise LaneError(f"lane {lane_id}'s HEAD {head[:12]} is not on {remote}/{branch}, nor any open "
-                    f"PR's head: push it from the lane's own session, then rerun "
-                    f"`lane park {lane_id}`")
+    raise LaneError(shown(f"lane {lane_id}'s HEAD {head[:12]} is not on {remote}/{branch}, nor "
+                          f"any open PR's head: push it from the lane's own session, then rerun "
+                          f"`lane park {lane_id}`"))
 
 
 def holds_head(repo: Repo, oid, head: str) -> bool:
@@ -7098,19 +7148,22 @@ def remote_tip(repo: Repo, remote: str, branch: str, lane_id: str) -> str | None
     if not shas:
         return None
     if len(shas) != 1 or not lanelib.SHA_RE.fullmatch(shas[0]):
-        raise LaneError(f"{remote}'s answer for {head} is no single commit, so lane {lane_id}'s "
-                        "push can't be checked")
+        raise LaneError(shown(f"{remote}'s answer for {head} is no single commit, so lane "
+                              f"{lane_id}'s push can't be checked"))
     if rev(repo, shas[0]) != shas[0]:
         p = git([*NO_AUTO_GC, "fetch", *FETCH_FLAGS, remote], repo.toplevel)
         if p.returncode != 0:
+            if lock := lock_held(p.stderr, repo.common_dir):
+                raise LaneError(f"can't fetch {remote}, so lane {lane_id}'s push can't be "
+                                f"checked: {lock_advice(lock, f'rerun `lane park {lane_id}`')}")
             line = (p.stderr.strip().splitlines() or ["unknown error"])[-1]
             raise LaneError(shown(f"can't fetch {remote} ({line}), so lane {lane_id}'s push "
                                   f"can't be checked: rerun `lane park {lane_id}` once it "
                                   "fetches"))
         if rev(repo, shas[0]) != shas[0]:
-            raise LaneError(f"the fetch didn't bring {remote}/{branch}'s commit {shas[0][:12]} "
-                            f"(force-pushed meanwhile?), so lane {lane_id}'s push can't be "
-                            f"checked: rerun `lane park {lane_id}`")
+            raise LaneError(shown(f"the fetch didn't bring {remote}/{branch}'s commit "
+                                  f"{shas[0][:12]} (force-pushed meanwhile?), so lane {lane_id}'s "
+                                  f"push can't be checked: rerun `lane park {lane_id}`"))
     return shas[0]
 
 
@@ -7392,7 +7445,7 @@ def sync_env(git_dir: str | None = None, config: list[tuple[str, str]] = (),
     """The environment of every git sync-main runs, in place of every inherited GIT_* (sgit): no
     global or system config, no hooks (a fetch or update-ref runs reference-transaction from the
     common dir's hooks/; no lane's sandbox can write that dir today, but they stay off
-    regardless), no fsmonitor, no replace objects or grafts,
+    regardless), no fsmonitor, no replace objects or grafts, no wait on a lock,
     no attributes but the tree's own (the global file is read even with GIT_CONFIG_GLOBAL off,
     so core.attributesFile names /dev/null), and only the https, ssh and file transports. No
     filter driver either but the one config left, the git dir's own: with no global or system
@@ -7403,7 +7456,7 @@ def sync_env(git_dir: str | None = None, config: list[tuple[str, str]] = (),
            "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull,
            "GIT_ALLOW_PROTOCOL": "https:ssh:file", "GIT_OPTIONAL_LOCKS": "0",
            "GIT_ATTR_NOSYSTEM": "1",
-           "GIT_CONFIG_COUNT": "7",
+           "GIT_CONFIG_COUNT": "9",
            "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": os.devnull,
            "GIT_CONFIG_KEY_1": "core.fsmonitor", "GIT_CONFIG_VALUE_1": "false",
            "GIT_CONFIG_KEY_2": "core.useReplaceRefs", "GIT_CONFIG_VALUE_2": "false",
@@ -7412,7 +7465,11 @@ def sync_env(git_dir: str | None = None, config: list[tuple[str, str]] = (),
            "GIT_CONFIG_KEY_4": "core.commitGraph", "GIT_CONFIG_VALUE_4": "false",
            # no `gc --auto` (LR3): its `worktree prune` deletes through a planted link
            "GIT_CONFIG_KEY_5": "gc.auto", "GIT_CONFIG_VALUE_5": "0",
-           "GIT_CONFIG_KEY_6": "maintenance.auto", "GIT_CONFIG_VALUE_6": "false"}
+           "GIT_CONFIG_KEY_6": "maintenance.auto", "GIT_CONFIG_VALUE_6": "false",
+           # never wait on a lock (LR4): a lane holding one under a long timeout of its own
+           # could link the ref's reflog after the tripwire passed, then let git write through it
+           "GIT_CONFIG_KEY_7": "core.filesRefLockTimeout", "GIT_CONFIG_VALUE_7": "0",
+           "GIT_CONFIG_KEY_8": "core.packedRefsTimeout", "GIT_CONFIG_VALUE_8": "0"}
     n = int(env["GIT_CONFIG_COUNT"])
     for key, value in config:
         if not key.startswith("credential."):
@@ -8668,8 +8725,9 @@ def predict(repo: Repo, store: str, branch: str, pinned: str, proven: str, label
             sgit(["update-index", "--add", "--cacheinfo", f"{mode},{sha},{name}"], store,
                  ienv, f"carrying the lead's {name}")
         else:
-            sgit(["update-index", "--force-remove", "--", name], store, ienv,
-                 f"carrying the lead's missing {name}")
+            # Mode 0 removes the entry: --force-remove needs a work tree, and the store is bare.
+            sgit(["update-index", "--index-info"], store, ienv,
+                 f"carrying the lead's missing {name}", input=f"0 {'0' * 40}\t{name}\n")
     tree = sgit(["write-tree"], store, ienv, "writing the merge").stdout.strip()
     os.unlink(index)
     drift_refusal(store, tree, proven, branch, label)
@@ -9060,7 +9118,8 @@ def compare(repo: Repo, store: str, treeish: str, top: str | None = None,
 
 def publish(repo: Repo, store: str, remote: str, base: str, branch: str, proven: str) -> None:
     """Fetch the merge from the store into the shared repo, so later git commands find its
-    objects, and point the base's refs at proven, for display only: nothing trusts them."""
+    objects, and move the base's refs to proven, only forward, for display only: nothing
+    trusts them (forward_from)."""
     env = sync_env(repo.common_dir)
     sgit(["fetch", *FETCH_FLAGS, "--no-tags", "--end-of-options",
           f"file://{store}", "refs/heads/merged"], repo.common_dir, env,
@@ -9068,11 +9127,80 @@ def publish(repo: Repo, store: str, remote: str, base: str, branch: str, proven:
     refs = [f"refs/remotes/{remote}/{base}"]
     if branch != base:
         refs.append(f"refs/heads/{base}")
-    tamper_gate(repo, "No ref moved and the checkout was not touched: find out who made each, "
-                "remove it, then rerun")
+    # Display only, so nothing here stops the run: not a git that fails, nor one that never
+    # answers (sgit's timeout raises).
+    moves = []
     for ref in refs:
-        sgit(["update-ref", "-m", "lane sync-main", ref, proven], repo.common_dir, env,
-             f"pointing {ref} at {proven[:12]}")
+        try:
+            moves.append((ref, forward_from(repo, store, ref, proven)))
+        except LaneError as e:
+            warn(shown(f"{ref} was left where it is, display only ({e}): a fetch sets it"))
+    for ref, old in moves:
+        if old is None:
+            continue
+        # Before each write: the one before may have waited out its lock (LR4).
+        tamper_gate(repo, f"{ref} was not moved and the checkout was not touched: find out who "
+                    "made each, remove it, then rerun")
+        # Compare-and-swap: a fetch that moved the ref since the read keeps its answer.
+        # --no-deref: a symbolic ref planted after the read is replaced, never followed (it
+        # would move the ref it names, the lead's branch among them).
+        try:
+            p = sgit(["update-ref", "--no-deref", "-m", "lane sync-main", ref, proven, old],
+                     repo.common_dir, env, f"pointing {ref} at {proven[:12]}", ok=None)
+            why = git_reason(p) if p.returncode else ""
+        except LaneError as e:
+            why = str(e)
+        if why:
+            warn(shown(f"{ref} was left where it is, display only ({why}): a fetch sets it"))
+
+
+def git_reason(p: subprocess.CompletedProcess) -> str:
+    """git's own reason for a failure: its first fatal: or error: line (the lines after it are
+    hints), else its last line."""
+    lines = p.stderr.strip().splitlines() or [f"git exited {p.returncode}"]
+    return next((x for x in lines if x.startswith(("fatal:", "error:"))), lines[-1])
+
+
+def forward_from(repo: Repo, store: str, ref: str, proven: str) -> str | None:
+    """The sha ref holds in the shared repo when it should move to proven (40 zeros when it is
+    missing), or None to leave it. It stays only when it is proven, or past proven on the base
+    as the remote served it to this run's store (refs/remotes/base): judged by the store's
+    hash-checked objects, never the shared repo's, so a commit a lane makes on top of proven
+    and points the ref at goes back to proven. Known limit: a release pushed after the store's
+    fetch and fetched into the shared repo before this read isn't in the store, so the ref
+    drops to proven until the next fetch."""
+    env = sync_env(repo.common_dir)
+    # A symbolic ref (a file holding `ref: <other>`): writing through it would move the ref it
+    # names, the lead's branch among them, so it is never written, only named.
+    p = sgit(["symbolic-ref", "-q", ref], repo.common_dir, env, f"reading {ref}", ok=None)
+    if p.returncode == 0:
+        warn(shown(f"{ref} is a symbolic ref to {p.stdout.strip()}, which git never makes "
+                   f"there: left as it is; delete it (`git update-ref -d --no-deref {ref}`)"))
+        return None
+    # The exact ref, never rev-parse's lookup, which tries other refs (refs/tags/<ref>) when
+    # it is missing.
+    p = sgit(["for-each-ref", "--format=%(refname) %(objectname)", ref], repo.common_dir, env,
+             f"reading {ref}", ok=None)
+    if p.returncode != 0:  # display only: never a reason to stop the run
+        warn(shown(f"{ref} couldn't be read ({git_reason(p)}): left as it is"))
+        return None
+    cur = next((x.split(" ", 1)[1] for x in p.stdout.splitlines()
+                if x.split(" ", 1)[0] == ref), "0" * 40)
+    if cur == "0" * 40:
+        return cur
+    if cur == proven:
+        return None
+
+    def ancestor(a: str, b: str) -> bool:
+        return sgit(["merge-base", "--is-ancestor", a, b], store, sync_env(store),
+                    "the ancestry check", ok=None).returncode == 0
+    if ancestor(proven, cur) and ancestor(cur, "refs/remotes/base"):
+        say(f"{ref} already at {cur[:12]}, past {proven[:12]} on the base: left there")
+        return None
+    if not ancestor(cur, proven):
+        warn(f"{ref} was at {cur[:12]}, neither behind {proven[:12]} nor past it on the base "
+             f"as the remote serves it: pointing it at {proven[:12]}")
+    return cur
 
 
 def sync_checkout(repo: Repo, store: str, pinned: str, merge: str, have: dict,
@@ -9161,9 +9289,11 @@ def move_branch(repo: Repo, store: str, branch: str, pinned: str, merge: str) ->
     p = sgit(["update-ref", "-m", "lane sync-main", f"refs/heads/{branch}", merge, pinned],
              repo.toplevel, env, f"moving {branch}", ok=None)
     if p.returncode != 0:
-        raise LaneError(f"{branch} moved from {pinned[:12]} while lane sync-main ran, so it was "
-                        f"left there: the checkout's files and index are now {merge[:12]}'s. "
-                        f"Look at what moved it, then `git reset --soft` to the commit you want")
+        # A held lock fails here too (sync_env never waits on one): git's reason says which.
+        raise LaneError(shown(f"{branch} couldn't move from {pinned[:12]} ({git_reason(p)}), so "
+                              f"it was left where it is: the checkout's files and index are now "
+                              f"{merge[:12]}'s. Look at what moved or locked it, then `git reset "
+                              "--soft` to the commit you want"))
 
 
 def tamper_gate(repo: Repo, then: str) -> None:
