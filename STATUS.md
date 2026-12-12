@@ -1222,6 +1222,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     new pids on each try; the third try closed. Likely the lane session's own short wait loops.
     Fix shape: re-scan briefly before refusing on short-lived processes, or name them as
     transient. Not picked.
+  - **Backlog: a lead's /pass successor isn't healed** (lead, 2026-12-12): after the plain pass,
+    the lead record kept c4bc6489 and the fresh session e37cb013 got no `dotclaude/lead/pc` title
+    key until a bare `lane lead`. `lanelib.continuations`/`lead_of` (main since cde213a) mean to
+    count a same-pane successor once the old process is gone, so this is a bug with an unknown
+    cause. Candidates: the old claude still alive when the hook ran, `proc_tmux` mismatching after
+    `respawn-pane -k`, or the PASS_TTL/marker check in `lead_relink`. Repro against
+    `hooks/lane_identity.py` first. Until fixed: a passed lead runs bare `lane lead`. Not picked.
   - **Queued lane: LR8** (private FINDINGS id; found by sync-main-forward's review round 5,
     2026-12-11; Hayden picked its own lane). Fix in lanelib.py, which two-machine #218 changes, so
     open it after #218 merges. sync-main-forward also carries two hardening extras in the lane
