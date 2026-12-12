@@ -6785,7 +6785,17 @@ def close_record(repo: Repo,
                     with lanes_lock(repo, f"lane {lane_id}'s worktree was not removed: {rerun}"):
                         lanelib.update_lane(repo, lane_id,
                                             lambda x: x.update(handoverBranch=keep_branch))
-                remove_worktree(repo, lane_id, path, wt_fd)
+                try:
+                    remove_worktree(repo, lane_id, path, wt_fd)
+                except BaseException:
+                    # Refused with the tree still at its path (renamed aside only once nothing
+                    # refuses): the lane stays, so its judged branch goes again.
+                    if keep_branch and os.path.lexists(path):
+                        with lanes_lock(repo, f"lane {lane_id}'s worktree was not removed: "
+                                              f"{rerun}"):
+                            lanelib.update_lane(repo, lane_id,
+                                                lambda x: x.pop("handoverBranch", None))
+                    raise
             else:
                 if present:
                     # cmd_done refused this before any signal; here it went meanwhile (a

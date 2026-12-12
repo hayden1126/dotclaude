@@ -156,6 +156,28 @@ class Handover(HandoverBase):
         self.assertIn("branch chart-fix kept", out)
         self.assertEqual(self.git("rev-parse", "chart-fix").strip(), head)
 
+    def test_a_removal_refused_before_deleting_leaves_no_judged_branch(self):
+        # Review round 4: remove_worktree can refuse with the tree still at its path (a second
+        # admin dir, a parent it can't walk). The judged branch, written just before it, must
+        # go again, or a later loss of the worktree would name a branch the lane may leave.
+        self.git("switch", "-q", "-c", "feat", cwd=self.path)
+        self.commit("chart.txt", "axis\n", cwd=self.path)
+        self.git("push", "-q", "origin", "feat", cwd=self.path)
+        self.hand_off()
+        lane_mod = test_cli.load_lane_script()
+        cwd = os.getcwd()
+        os.chdir(self.main)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    mock.patch.object(lane_mod, "remove_worktree",
+                                      side_effect=lane_mod.LaneError("two admin dirs")):
+                with self.assertRaisesRegex(lane_mod.LaneError, "two admin dirs"):
+                    lane_mod.cmd_handover(mock.Mock(id="chart-fix"))
+        finally:
+            os.chdir(cwd)
+        self.assertTrue(os.path.isdir(self.path))
+        self.assertNotIn("handoverBranch", self.lane_json("chart-fix"))
+
     def test_a_stale_lane_with_its_branch_pushed_hands_over(self):
         self.ready()
         head = self.git("rev-parse", "HEAD", cwd=self.path).strip()
