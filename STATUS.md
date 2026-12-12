@@ -1091,22 +1091,37 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **Lead resume point (lead session c4bc6489, 2026-12-11 ~23:45Z, compact pass at 480k):** since
-    the last point: WSL restarted and compacted (C: 79 GB free; Docker back; prune with the Vulcan
-    lead), the C: runbook artifact, demo-av closed, disk-watch #219 parked (merges after #218), lanes
-    opened: exam-prep-retro-3 (main:15/22, review rounds; asks for the final-head slot: full browser
-    suite sandbox-off, ~80 min measured for a subset, then `lane trial`) and sync-main-forward
-    (main:17/27, fix done, tests/lanes + review 6 running, then slot). Queued: LR8 lane after #218.
-    two-machine #218 final trial at 59a6e43 accepted (lanes 1416, setup 3247 OK; delegation's one
-    failure is the baseline `--allow-account-switch` gap; exit 1 only practices vs disk-watch in
-    README.md); it brings Hayden the push, then ready. Order: #218, disk-watch #219, then
-    sync-main-forward, practices or the retro, whichever is ready; LR8 opens after #218. Done today:
-    Vulcan tracker asks on the PC, isolatePeerMachines removed on both machines (Hayden ran the
-    seds), the device name on the denylist (STATUS/PLAN scrubbed; ~10 older tracked lines remain).
-    Open with Hayden: a scrub lane for those lines; karaoke's server starting with WSL; the Mac
-    asking before Vulcan tracker tools; Windows "notify me when a restart is required"; cooling;
-    the second compacts at the next `wsl --shutdown`. Slots: trial only, `--wait 3600`; verify
-    every trial log yourself; carry by `git show` of STATUS.md.
+  - **Lead resume point (lead session c4bc6489, 2026-12-12 ~02:30Z, plain pass Hayden picked so
+    the fresh session's title carries the lead key for #218's Mac smoke):** first act after the
+    restart: once Hayden's first prompt lands, read this pane's title (`tmux display-message -p -t
+    "$TMUX_PANE" '#{pane_title}'`, sandbox off; it should start "dotclaude/lead/pc · ") and send it to
+    two-machine (bare `lane addr two-machine` first); the Mac then retries its send to the lead.
+    `lane lead` already published the PC's lead claim (coord: fetched 0 devices then; the Mac has
+    since synced). State: two-machine #218 pushed at 59a6e43, draft, installed from its lane
+    (install hold held by two-machine), trial accepted; PC smoke passed, Mac steps 1-4 pass, step 5
+    (Mac ListAgents finds "dotclaude/lead/pc") waits on this restart; then it marks ready and asks
+    the merge. sync-main-forward draft #220 at ee05b36, trial at 481e504 accepted (tests/lanes 1436
+    OK), parked: at its turn merge main, rerun tests/lanes, ready. disk-watch #219 parked. Order:
+    #218, #219, #220, then practices (main-touched; README conflict with disk-watch, keep both rows)
+    or the retro. exam-prep-retro-3 holds the lead's slot since ~02:25Z: (1) full exam_prep browser
+    suite sandbox-off at 2185e95, log /tmp/claude/r3-final/browser-2185e95.log (unmeasured whole;
+    subset 4811 s), then (2) chassis shots, (3) `lane trial` tests/exam_prep: read each log before
+    accepting. LR8 lane opens after #218 merges. Open with Hayden: classify claude's new
+    `--allow-account-switch` (backlog); the scrub lane for ~10 tracked lines naming the PC;
+    karaoke's server starting with WSL; the Mac asking before Vulcan tracker tools; Windows "notify
+    me when a restart is required"; Docker prune; second compacts at the next `wsl --shutdown`;
+    cooling. Slots: trial only, `--wait 3600`; heavy sandbox-off runs (the retro's browser suite)
+    get a go only when `lane ls` shows no `machine: quiet` holder or queue; verify every trial log
+    yourself; carry by `git show` of STATUS.md.
+  - **2026-12-12: #219 (disk-watch: C: free space in the thermal log, toast, session-start line)
+    merged as 237ed51.** Chain: `lane sync-main 219` (b831051), reinstalled from main (settings
+    diff only adds the `disk-free.sh` SessionStart hook), `./setup-tmux.sh` rc 0. Hayden runs the
+    elevated `./setup-thermal-log.sh` from main; then disk-watch checks `thermal-log status`.
+  - **2026-12-12: #218 (two-machine 3b, cross-device lane messaging) merged as 35a74f7** on
+    Hayden's ok in the lead's window; Mac smoke 5/5. Chain: `lane sync-main 218` (a01d875),
+    reinstalled from main (two-machine's hold released; settings/tmux diffs only drop the lane's
+    paths), `./setup-tmux.sh` rc 0. two-machine stays open (Keep open: 3c). Hayden drops
+    `crossSessionInbound` from both machines' own settings files.
   - **2026-12-08: #214 (thermal log) merged as 2d2a831**, chain done: DA15 clean, `lane sync-main
     214` (0ef346d), reinstalled from main (hold released; `~/.local/bin/thermal-log` now links
     into main), `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane closed. `thermal-log status`
@@ -1216,10 +1231,23 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     new pids on each try; the third try closed. Likely the lane session's own short wait loops.
     Fix shape: re-scan briefly before refusing on short-lived processes, or name them as
     transient. Not picked.
+  - **Backlog: a lead's /pass successor isn't healed** (lead, 2026-12-12): after the plain pass,
+    the lead record kept c4bc6489 and the fresh session e37cb013 got no `dotclaude/lead/pc` title
+    key until a bare `lane lead`. `lanelib.continuations`/`lead_of` (main since cde213a) mean to
+    count a same-pane successor once the old process is gone, so this is a bug with an unknown
+    cause. Candidates: the old claude still alive when the hook ran, `proc_tmux` mismatching after
+    `respawn-pane -k`, or the PASS_TTL/marker check in `lead_relink`. Repro against
+    `hooks/lane_identity.py` first. Until fixed: a passed lead runs bare `lane lead`. Not picked.
   - **Queued lane: LR8** (private FINDINGS id; found by sync-main-forward's review round 5,
     2026-12-11; Hayden picked its own lane). Fix in lanelib.py, which two-machine #218 changes, so
     open it after #218 merges. sync-main-forward also carries two hardening extras in the lane
-    script (ref-lock timeouts pinned to 0, a carry fix in predict()).
+    script (ref-lock timeouts pinned to 0, a carry fix in predict()). #218 merged 2026-12-12; it
+    waits on a free cap slot (4 of 4 held).
+  - **Overlap to tell sync-main-forward at its unpark:** two-machine 3c-1 (branch
+    `lane-lifecycle` from 35a74f7: `lane park --self`, `lane handover`) edits
+    `skills/lanes/scripts/lane`, `docs/lanes.md` and `tests/lanes/test_cli.py`, which #220
+    changes too. #220 merges first; 3c-1 resolves by keeping both. 3c-2 (lead take-over with
+    notes via the private coord repo) follows.
   - **Backlog: `lane sync-main` can move origin/main backwards** (Sapphire lead, 2026-12-11, seen
     twice): `publish()` in skills/lanes/scripts/lane points `refs/remotes/<remote>/<base>` (and a
     local base branch) at the proven PR merge unconditionally; a release commit fetched after the

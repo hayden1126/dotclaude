@@ -22,6 +22,7 @@
     "baseRef": "head"
   },
   "teammateMode": "in-process",
+  "crossSessionInbound": "accept",
   "permissions": {
     "allow": [
       "Bash(delegation-ledger wait *)",
@@ -810,6 +811,16 @@
           {
             "type": "command",
             "command": "bash \"$HOME/.claude/hooks/sandbox-caches.sh\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "startup|resume|fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.claude/hooks/disk-free.sh\"",
             "timeout": 5
           }
         ]
