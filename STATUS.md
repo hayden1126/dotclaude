@@ -1116,7 +1116,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - **2026-12-12: #220 (sync-main-forward: LR8's sibling hardening, ref-lock timeouts, carry fix)
     merged as b14164e.** Chain: `lane sync-main 220` (931b5dc), reinstalled from main (no settings
     or tmux diff). Merge order now: retro #221, two-machine 3c-1 (merge main, resolve the lane
-    script by hand, fresh review, trial), then practices. LR8 opens once a slot frees.
+    script by hand, fresh review, trial), then practices, then lr8. Lane sync-main-forward closed.
+    Lane lr8 opened 2026-12-12 with `--private-fix` (Hayden's pick): every push from dotclaude
+    asks until it closes, the lead branch's too.
   - **2026-12-12: #219 (disk-watch: C: free space in the thermal log, toast, session-start line)
     merged as 237ed51.** Chain: `lane sync-main 219` (b831051), reinstalled from main (settings
     diff only adds the `disk-free.sh` SessionStart hook), `./setup-tmux.sh` rc 0. Hayden runs the
