@@ -1266,6 +1266,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     Fix shape from ui-bank: gate on the primary pointer, `@media (pointer: coarse)` for the touch
     fallback and `@media not (pointer: coarse)` for desktop hover; JS `matchMedia('(pointer:
     coarse)')`. Repro: headless Chromium `--blink-settings=primaryHoverType=1,...`.
+    Hayden routed it to practices' next PR (beside the SEC-07 client-IP fix), 2026-12-12.
   - **Queued lane: LR9** (private FINDINGS id; found by lane lr8, 2026-12-12; Hayden picked its own
     lane after lr8). Open with `--private-fix` once lr8 merges; brief from FINDINGS.
   - **Overlap to tell sync-main-forward at its unpark:** two-machine 3c-1 (branch
