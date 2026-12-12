@@ -1,11 +1,13 @@
 """skills/handoff/scripts/handoff-check: each check passing and failing, in a plain repo and in a
 lane."""
 import datetime
+import importlib.machinery
 import json
 import os
 import subprocess
 import sys
 import time
+import types
 import unittest
 
 from _fixture import HANDOFF_CHECK, REPO, LanesRepo
@@ -347,6 +349,34 @@ class PlainRepo(Check):
         self.git("rm", "-q", "STATUS.md")
         self.git("commit", "-q", "-m", "drop")
         self.assertGap(self.check(), "no status file")
+
+    def test_a_fifo_status_file_fails_at_once(self):
+        # LR8: one that is no regular file reads as none.
+        path = os.path.join(self.main, "STATUS.md")
+        os.unlink(path)
+        os.mkfifo(path)
+        self.assertGap(self.check(), "no status file")
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a mode-000 file")
+    def test_an_unreadable_status_file_says_so(self):
+        path = os.path.join(self.main, "STATUS.md")
+        os.chmod(path, 0)
+        try:
+            self.assertGap(self.check(), "can't be read")
+        finally:
+            os.chmod(path, 0o644)
+
+    def test_a_status_file_past_the_limit_fails(self):
+        loader = importlib.machinery.SourceFileLoader("handoff_check", HANDOFF_CHECK)
+        mod = types.ModuleType(loader.name)
+        mod.__file__ = HANDOFF_CHECK
+        loader.exec_module(mod)
+        self.commit("STATUS.md", GOOD + "x" * mod.STATUS_MAX)
+        self.assertGap(self.check(), "runs past")
+
+    def test_a_crlf_status_file_reads_as_lf(self):
+        self.commit("STATUS.md", GOOD.replace("\n", "\r\n"))
+        self.assertPasses(self.check())
 
     def test_a_dated_approval_marker_passes(self):
         self.commit("STATUS.md", marked(f"(approved by Hayden {self.day})"))
