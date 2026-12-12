@@ -1117,7 +1117,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     (303956d), reinstalled from main (the retro's hold released; settings differ only by the lane's
     paths once compared as JSON: a lane install orders keys differently, so a plain `diff` looks
     bigger), `./setup-tmux.sh` rc 0. Full browser suite at 2185e95: 823 tests, 4837 s, OK.
-    Merge order now: two-machine 3c-1, practices, lr8.
+    Merge order now: two-machine 3c-1 (#222: ready, install live from its branch; smoke part A
+    park --self passed, part B PC-to-Mac handover waits on Hayden at both machines), practices
+    (trial next, install at its turn), lr8 (#223 draft at b849447, parked; trial accepted; at its
+    turn install and smoke from the branch, then ready). lr8's local `lr8-presquash-backup` holds
+    private text: never push, delete after #223 merges.
   - **2026-12-12: #220 (sync-main-forward: LR8's sibling hardening, ref-lock timeouts, carry fix)
     merged as b14164e.** Chain: `lane sync-main 220` (931b5dc), reinstalled from main (no settings
     or tmux diff). Merge order now: retro #221, two-machine 3c-1 (merge main, resolve the lane
