@@ -1,6 +1,6 @@
 # 04 Write
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 Writing turns the extracts into the topic notes, `notes/NN-<slug>.md`, one file per backbone
 section. The notes are the source of truth: the page, the cheat sheet and the mock all derive from
@@ -9,7 +9,11 @@ link id (FB-054); a wiring pass then joins the files single-threaded (FB-091).
 
 ## Step 1: Check the inputs
 
-- `_build/backbone.md` is committed and `coverage_check.py` reports 0 unmapped.
+- `_build/backbone.md` is committed, gives every subsection of a section this run writes its
+  Depth cell and every such section its `Words:` ceiling (`03-backbone` step 2), and
+  `coverage_check.py` reports 0 unmapped. An older section on a reopened hub, written before
+  depth labels, has neither: it is measured and reported (step 4.7), never sent back, until a
+  `10-polish` `length` pass (on the student's ask) rewrites it.
 - `_build/verify/examples.out.md` holds the data and traces of every worked example the backbone
   lists (`03-backbone`, step 7). When PLAN.md's Checker line says nothing in the course is
   computable there is no such file: writers build the examples from their cited sources, and
@@ -20,7 +24,7 @@ link id (FB-054); a wiring pass then joins the files single-threaded (FB-091).
   subsection carries before its text.
 - The backbone holds its figure shortlist (`03-backbone` step 5.4: logged in STATUS while the
   build's `Build running` line or `11-next-exam`'s source path's stands; run alone without one,
-  or in a `10-polish` figure pass, shown to the student), and each section carries its
+  or in a `10-polish` figure pass, named in the report with "say so to change it"), and each section carries its
   `Diagram-taught` line: `yes`, `no`, or `pre-S11` for a section written before the widened S11
   (FB-015).
 
@@ -65,16 +69,23 @@ lines). What every writer is held to, beyond STYLE:
   it as a banner.
 - **Each section ends with its Must-know checklist** (FB-078), `sec-N-must-know`, every point a
   link into the section (in plain-text notes, step 6, a pointer naming the subsection).
-- **Depth labels** (S33). Each subsection opens with its depth, from CLAUDE.md's exam-format
-  statement (the brief quotes its lines on what is memorized and what is provided), or marked
-  inferred with the reason; where the statement sorts them, the Must-know list's last two items
+- **Depth labels** (S33). Each subsection opens with its depth, the label in its backbone row's
+  Depth cell (`03-backbone` step 2), resting on CLAUDE.md's exam-format statement (the brief
+  quotes its lines on what is memorized and what is provided), or marked inferred with the reason; where the statement sorts them, the Must-know list's last two items
   are its `Written from memory:` and `Provided on the exam:` lines, list items like the rest (as
   paragraphs after the list, the Review view would hide them).
 - **The concise box** (S34, FB-094). Each subsection but the Must-know list opens, after its Depth line,
   with a `> **In short:**` box of labelled bullets (Rule, Why, Steps, Example, Trap, Answer form:
   only those that apply, in that order). Concise cuts words, never a step, a condition or the tiny
   example (S18); every symbol in the box is defined there; the full explanation follows and says
-  everything the box does.
+  everything the box does, but a Recognize subsection is its Depth line, its box and its How it's
+  tested line, plus its figure when the section is `Diagram-taught: yes` (S35).
+- **Length follows depth** (S35). Each subsection stays within its depth's word cap (Know cold
+  900, Use 600, Recognize 150, Not on <exam> 150; the Must-know list has none), and the section's
+  capped subsections (all but the Must-know list and any `Not on <exam>` one) within its backbone
+  `Words:` ceiling; the brief carries both. Its worked examples are the ones the backbone lists,
+  at most S35's count for the label. A cap is met by cutting repeats,
+  second examples and background, never a definition, a condition or the tiny instance (S18).
 - **Diagram first** (S11, FB-115). A section the backbone marks `Diagram-taught: yes` leads with its
   figure, right after the first subsection's box, and its words annotate the figure. Each figure
   on the section's Figures line gets a marker on its own line where it belongs, with no `<` or `>`
@@ -113,7 +124,26 @@ The main session runs these, since delegated agents can't run scripts (L07):
    its Figures line, the first right after the first subsection's concise box; each subsection but
    the Must-know list opens with its box (`grep -c '^> \*\*In short:\*\*' notes/*.md` against the
    subsection count).
-7. A missing or thin section goes back to its writer (SendMessage to its id) with what is missing.
+7. `python3 -I <skill>/scripts/notes_size.py` from `<root>` (`--section N` for one file). It
+   prints each section's words and minutes against its ceiling, each subsection over its cap
+   (`over its cap: <id>, <label>, <words> words, cap <cap> (N% over)`), each subsection with no
+   Depth line (`cap unknown`; it reads a Depth line only as `**Depth:** ` with a space, as the
+   other readers do, so `**Depth:**Use` counts as none), each section over its ceiling (`over its ceiling: <W> words in its
+   capped subsections, ceiling <C> (<p>% over)`), and the total against PLAN.md's `Notes:`
+   minutes. W, set against the ceiling, is the section's capped subsections' words summed (every
+   `##` subsection but the `-must-know` one and each one whose Depth line reads `Not on <exam>`),
+   never the whole file; the section's own line still
+   prints the whole file's words and minutes. It warns and never blocks (FB-015): it exits 0
+   whatever it finds. In a section this run writes, a section more than 15% over its ceiling, or a
+   Know cold, Use or Recognize subsection more than 15% over its cap, goes back to its writer
+   (SendMessage to its id) with those numbers and S35's cuts; one at 15% or less stays. A `Not on
+   <exam>` subsection over its cap stays as it is, reported as a note: its material is kept, never
+   cut (FB-121). A `cap unknown` subsection in a section this run writes gets its Depth line (S33).
+   An older section on a reopened hub (no `Words:` line, no Depth lines, old lengths) is measured
+   and reported, never sent back, until a `10-polish` `length` pass (on the student's ask)
+   rewrites it. Save the output to
+   `_build/logs/notes_size.txt`.
+8. A missing or thin section goes back to its writer (SendMessage to its id) with what is missing.
 
 ## Step 5: The wiring pass
 
@@ -146,5 +176,7 @@ section file in order (FB-093).
 
 ## Done when
 
-Every backbone section has its file; `linkcheck.py` exits 0 (or, for a plain-text tool, every
+Every backbone section has its file; of the sections this run writes, none is more than 15% over
+its ceiling and no Know cold, Use or Recognize subsection more than 15% over its cap (step 4.7),
+an older section on a reopened hub measured and reported only; `linkcheck.py` exits 0 (or, for a plain-text tool, every
 reference was checked); the `TODO-VERIFY` list is in STATUS; the notes are committed.

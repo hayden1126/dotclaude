@@ -1,6 +1,6 @@
 # 03 Backbone
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 The backbone turns source-ordered extracts into the notes' plan: concept order, every section
 number, title and link id, the conventions, the figures, how each part is tested, and a coverage
@@ -32,6 +32,41 @@ into sections of a size one writer can own, one file each (`notes/NN-<slug>.md`)
 Weight depth by how the exam tests (FB-064): a procedure the practice traces gets full depth and a
 worked example; definitional material stays brief. Mark each section `concise` or `full`.
 
+**Depth labels and word ceilings** (STYLE S33, S35). Give each subsection its depth label in its
+row's Depth cell: Know cold, Use, Recognize or Not on <exam>, from CLAUDE.md's exam-format
+statement, or `inferred` with the reason; its writer opens the subsection with that label. Each
+label has a fixed word cap, whatever the hours: Know cold 900, Use 600, Recognize 150 (its Depth
+line, its concise box and its How it's tested line, plus its figure when the section is
+`Diagram-taught: yes`), Not on <exam> 150; the Must-know list has none. The caps are unmeasured starting values, about half of round 3's
+medians, which a later retro tunes. Then write each section's word ceiling on its own line under
+its table, `- Words: <W>`, W the smaller of:
+
+- its subsections' caps added up, leaving out the Must-know list and every `Not on <exam>`
+  subsection, as `notes_size.py` leaves them out;
+- its share of the reading time: 90% of PLAN.md's `Notes: <N> minutes of reading` times 150
+  words a minute, times the section's weight over the weight of every section, a subsection
+  weighing 3 for Know cold, 2 for Use, 1 for Recognize and nothing for Not on <exam> (nor the
+  Must-know list). The other 10% is left for what is read on top of the ceilings: the section
+  intros, the Must-know lists and the `Not on <exam>` subsections. The 90% is an unmeasured
+  starting value, like the caps, which a later retro tunes. On a reopened hub, an older in-scope subsection with no Depth cell weighs 1 until a `10-polish`
+  `length` pass labels it, so the old sections still take their share of the minutes. With
+  `Notes: none: caps only` there is no share, and W is the caps' sum.
+
+Round W down to a whole word. `notes_size.py` (`04-write` step 4) reads the first `Words:` in the
+section's block, from its `## §N` heading to the next `## ` (`Words: 2,400` reads too), and counts
+each subsection from its `##` heading to the next heading of that level or higher. It sets W
+against the section's capped subsections' words summed, every `##` subsection but the
+`-must-know` one and each one whose Depth line reads `Not on <exam>`, never the whole file: the
+Must-know list, which has no cap, counts toward no ceiling, and a `Not on <exam>` subsection, kept
+and never cut (FB-121), counts toward none either; its words over its 150 cap are reported as a
+note.
+
+**Worked examples per depth** (S35). The section's `Worked examples:` line lists at most S35's
+count for each subsection's label: one for Know cold, at most one for Use, none for Recognize or
+`Not on <exam>`. A second example for a Know cold subsection is listed only when the student asked
+for it, with the ask logged in STATUS. `compare-notes.py` fails NOT IN THE NOTES on any listed
+example the notes leave out, so an example past the count would force its writer past S35.
+
 ## Step 3: Fix the ids
 
 Every section, subsection, lettered set member, figure and worked example gets its id now:
@@ -46,9 +81,12 @@ sets are lettered once, here, with their source. Each section ends with a "Must 
 Every convention an answer depends on (a tie-break order, when a check runs, how a board is
 numbered) goes in the Conventions block with the one subsection that states it; every other use
 links there (FB-065). Where the slides and the official solutions disagree, say which one the
-answers follow, in that same place. The block also lists each notation the answers use, each with
-its staff source (the staff sheet, solution or post that writes it so): notation the staff's own
-sheets use wins over the slides' and over a hub's own conventions (FB-089). An erratum (an official
+answers follow, in that same place. The block also holds the Notation table: every symbol,
+letter and abbreviation the notes use, one row per meaning (a letter that means two things gets
+two rows), with what it means, the sections that use it and its staff source (the staff sheet,
+solution or post that writes it so). Notation the staff's own sheets use wins over the slides'
+and over a hub's own conventions (FB-089). Each Write brief carries its section's rows, so a
+letter another section uses for something else is said where it is first used (S15, FB-072). An erratum (an official
 answer that is wrong, settled with the checker or the source: `05-verify` step 1) gets one line
 here naming its doc and part only, never a value (`Erratum: HW1S, HW1 Q2a: the official answer is
 wrong; the corrected value is on the part's Erratum line in its solutions file`): mock writers and
@@ -101,9 +139,10 @@ sweep, then a cut (STYLE S11).
    and cuts go in by a `10-polish` figure pass, a cut of a figure the build already drew among
    them. Run alone, which
    means with no `Build running` line, on request with the student present, or as a `10-polish`
-   figure pass (which runs this step under its own `Build running` line), show the shortlist and
-   the cut rows, one line each, before any figure is built (FB-062), and apply what they add or
-   cut.
+   figure pass (which runs this step under its own `Build running` line), name the shortlist and
+   the cut rows, one line each, in the run's report before any figure is built (FB-062), ending
+   with "say so to change it", and build from the shortlist as it stands without waiting: the
+   answer is known, so it isn't asked (FB-022). Apply any add or cut the student then sends.
 
 `coverage_check.py` (step 8) fails a `Diagram-taught: yes` section whose Figures line names no
 figure.
@@ -120,6 +159,7 @@ answer), never a student signal or a guess (FB-012).
 
 ## Step 7: Generate the worked examples
 
+Generate only the examples the backbone lists, within step 2's count per depth label (S35).
 Worked examples use fresh numbers, not the homework's (FB-071). Their data and every trace come
 from the checker (`python3 -I _build/verify/examples.py` writes
 `_build/verify/examples.out.md`): a hand-picked input has been unsolvable or degenerate, and hand
@@ -142,9 +182,13 @@ but isn't one.
 ## Done when
 
 `coverage_check.py` exits 0 (every block mapped, every diagram-taught section with its figure);
-every id is in the registry; every section this run writes has its Diagram-taught line, and every
+every id is in the registry; every subsection of a section this run writes has its Depth cell,
+and every such section its `Words:` line (step 2); an older section on a reopened hub without
+them is reported, never sent back, until a `10-polish` `length` pass (on the student's ask)
+rewrites it; every section this run
+writes has its Diagram-taught line, and every
 older section without one is marked `pre-S11` (step 5.2, FB-015); the backbone holds the figure
 shortlist (logged in STATUS as one `Figure shortlist:` line while the build's or the source
-path's `Build running` line stands, shown to the student when run alone or in a `10-polish`
-figure pass); every practice question part has its How it's tested row; `examples.py` exits 0, or PLAN.md's Checker line says nothing in the course
+path's `Build running` line stands, named in the report with "say so to change it" when run
+alone or in a `10-polish` figure pass); every practice question part has its How it's tested row; `examples.py` exits 0, or PLAN.md's Checker line says nothing in the course
 is computable; and the backbone is committed.

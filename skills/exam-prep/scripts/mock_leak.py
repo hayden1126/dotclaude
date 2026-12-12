@@ -28,7 +28,8 @@ Its result goes to stdout: one line per leak, naming the key and the part and wh
 holds it (a view and a part id, or none), never the answer (the student may read it before the
 attempt), then the LEAK or LEAK OK line. Usage errors go to stderr. Exit 0 clean, 1 on a leak, 2
 on bad usage (a missing file, a key with no answers, an Answer: line outside a bare ## Question N
-block, or a file that isn't UTF-8).
+block, or a file that isn't UTF-8). A bare run, or too few arguments, prints every form below
+(this one, --questions and --hub) to stderr; --help prints them to stdout and exits 0.
 
 The questions mode (05-verify step 5, FB-191): the notes reproduce no question of a set the
 student hasn't attempted, its answer or not.
@@ -526,6 +527,9 @@ def runs(marks):
 
 QUESTIONS_USAGE = ("usage: mock_leak.py --questions <file or dir>... [--allow <file or dir>...] --pages <page>...\n"
                    "       mock_leak.py --hub <root> [--pages <page>...]")
+# Every form, for a bare run and --help: the key check first, then the questions mode's two.
+USAGE = ("usage: mock_leak.py [--no-markers] <page> <key.md>...\n"
+         "       " + QUESTIONS_USAGE.split("usage: ", 1)[1])
 # The hub's pages when --hub has no --pages: the notes and the cheat sheets.
 HUB_PAGES = ("notes", "cheatsheet")
 
@@ -632,6 +636,9 @@ def compare(questions, allowed, pages):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv in (["--help"], ["-h"]):
+        print(USAGE)
+        return 0
     if "--questions" in argv or "--hub" in argv:
         try:
             return questions_main(argv)
@@ -641,7 +648,7 @@ def main(argv=None):
     markers = not (argv and argv[0] == "--no-markers")
     argv = argv if markers else argv[1:]
     if len(argv) < 2:
-        print("usage: mock_leak.py [--no-markers] <page> <key.md>...", file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return 2
     page_path, key_paths = argv[0], argv[1:]
     reading = page_path

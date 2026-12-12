@@ -1,6 +1,6 @@
 # 05 Verify
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 Nothing reaches the student unverified. Verification has three parts: a checker that computes
 every value the notes print, reviewers who read every section against its sources, and fixes
@@ -20,8 +20,8 @@ derivations.
   answers are the part blocks of the solutions files, `_build/solutions/<name>.md` (`02-extract`,
   "The solutions file"), which the checker reads beside the extracts. Add one `check` per
   official answer part, cited to its page, and a `skip` with its shape for a part the reference
-  can't compute (a proof). A part whose official value is marked `(illegible at 300 dpi: ...)` is
-  a `skip` naming that mark until the student supplies the value (`02-extract` step 3.2), then a
+  can't compute (a proof). A part whose official value is marked `(illegible at 300 dpi: ...)`,
+  or `(inaudible on re-transcription: ...)` from a recording, is a `skip` naming that mark until the student supplies the value (`02-extract` step 3.2), then a
   `check`. Set `PARTS` to the number
   `python3 -I <skill>/scripts/extract_check.py --parts` prints from the hub root: one per question
   part whose solutions block holds a `Solution [` line, never a lecture's worked example
@@ -60,7 +60,13 @@ _build/verify/compare_notes.py --self-test` must print `SELF-TEST OK`: it plants
 and a swapped visit order into a copy of the notes (a hand-written first version passed both).
 Then `python3 -I _build/verify/compare_notes.py` must print `NOTES MATCH`; each line it prints
 otherwise names the file and line, the subsection, the example and the values. It reads a trace's
-names only in backticks, as CONVERT.md keeps them.
+names only in backticks, as CONVERT.md keeps them, and skips a step's `(recipe step N)` tag (K05),
+which is no value. An `ex-` section of `examples.out.md` that
+holds only its id line (a writer-built example, a proof or a sketch, nothing to compute) is not
+compared: the run prints a `<file>:<line> §<subsection> <id>: REVIEWER-CHECKED: ...` line for
+it and counts it on the last line (`NOTES MATCH: N worked examples (M reviewer-checked), ...`)
+(K67). Its values are the section reviewer's to check (step 3), its working redone as for an
+example in a course with no checker.
 
 ## Step 3: Section reviewers
 
@@ -77,6 +83,9 @@ Spawn one `reviewer` per section file, all at once (FB-102), each from
 
 Each brief names the sets the student hasn't attempted (each one whose own MANIFEST.md row lacks
 `attempted`): the notes quote none of their official solutions, and a quote is a blocker. Its
+`{{REVIEWER-CHECKED}}` slot names the ids of the section's examples on `compare_notes.py`'s
+`REVIEWER-CHECKED` lines (step 2), or is dropped when there are none: the reviewer redoes every
+step of each from its cited sources, since no checker computed its values. Its
 `{{SOLUTIONS FILES}}` slot names the solutions files that hold the
 blocks of the question parts and answers docs the section's extract blocks cite, each block
 found in its home file (`02-extract`, "The solutions file"), never by a search across
@@ -109,7 +118,10 @@ student who skipped the lectures, and lists by line:
 - each pair of look-alike notions (symbols, operators, variants of one procedure) with no single
   comparison table (S31);
 - each optional notation without when it is required, when it is allowed, and whether leaving it
-  out costs marks (S28).
+  out costs marks (S28);
+- every symbol and abbreviation its sections use, with the line that defines it, or `undefined`
+  (S15, FB-072): the main session checks the list against the backbone's Notation table, and a
+  letter one section uses for something else is said where it is first used.
 
 Its findings are majors, settled and applied in step 5 like the section reviewers'.
 
@@ -195,6 +207,10 @@ order (`08-practice`) get the same audit when they exist.
   quarantine line (a hub made before it existed) gets it now, before the first entry is written:
   the `_build/held.md` bullet of `<skill>/templates/hub-CLAUDE.md.tmpl`'s Repo rules, copied as it
   stands.
+- A citation stays a MANIFEST.md doc id in brackets, bare (`[D5]`) or with a locator
+  (`[D5 p.23]`), outside any code span: `06-site` step 3's `fidelity.py` reads citations by
+  MANIFEST.md's Doc id column and fails with no MANIFEST.md (K68), so a fix that cites a source by
+  another name is a fidelity failure later.
 - Then rerun `selftest.py` (with a checker) and `linkcheck.py` (plain-text notes: the references
   by hand, `04-write` step 6). Log in STATUS any finding left unapplied, with why, and any claim
   refuted, with the evidence.

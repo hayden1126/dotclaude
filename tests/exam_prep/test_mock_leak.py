@@ -367,6 +367,21 @@ class Leak(unittest.TestCase):
                 self.assertIn(message, err)
                 self.assertEqual(out, "")
 
+    def test_usage_names_every_form(self):
+        # The --hub form went unlisted, so a hub read the docstring to find it (round 3).
+        forms = ("mock_leak.py [--no-markers] <page> <key.md>...",
+                 "mock_leak.py --questions <file or dir>... [--allow <file or dir>...] --pages <page>...",
+                 "mock_leak.py --hub <root> [--pages <page>...]")
+        script = os.path.join(SCRIPTS, "mock_leak.py")
+        bare = subprocess.run([sys.executable, script], capture_output=True, text=True)
+        self.assertEqual(bare.returncode, 2)
+        self.assertEqual(bare.stdout, "")
+        helped = subprocess.run([sys.executable, script, "--help"], capture_output=True, text=True)
+        self.assertEqual(helped.returncode, 0, helped.stderr)
+        for form in forms:
+            self.assertIn(form, bare.stderr)
+            self.assertIn(form, helped.stdout)
+
 
 # A synthetic set's extract, as 02-extract writes one: a part block with its notes lines.
 SET = """# HW9 extract

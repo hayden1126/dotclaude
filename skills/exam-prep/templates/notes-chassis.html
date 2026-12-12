@@ -1,10 +1,11 @@
-<!-- exam-prep template notes-chassis.html. Baseline as of 2026-11-12; changes only via `12-retro`.
+<!-- exam-prep template notes-chassis.html. Baseline as of 2026-12-11; changes only via `12-retro`.
      The hub copy is _build/chassis.html: fill its placeholders there and drop this comment.
      Layout: a fixed left rail (section and subsection contents with scroll-spy) beside one reading
      column of sections. Math renders with MathJax SVG. Callouts: definition, worked example,
      pitfall, key rule. A calm light theme with a true dark counterpart. A fragment, as the
      artifact host wraps it in a document (CHASSIS.md); verify_page.mjs wraps it the same way. -->
 <title>{{TITLE}}</title>
+<meta name="claude:search" content="{{SEARCH SUMMARY}}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;0,7..72,600;1,7..72,400&display=swap">
@@ -135,6 +136,12 @@
   .callout.example{border-left-color:var(--ex);background:var(--ex-wash)} .callout.example .lab{color:var(--ex-ink)}
   .callout.warn{border-left-color:var(--warn);background:var(--warn-wash)} .callout.warn .lab{color:var(--warn-ink)}
   .callout.key{border-left-color:var(--key);background:var(--key-wash)} .callout.key .lab{color:var(--key-ink)}
+  /* a Not on <exam> banner is quiet: a small dashed line, no fill, muted text */
+  .callout.warn.offexam{border:1px dashed var(--hair-strong);border-left:2px solid var(--warn);border-radius:6px;
+    background:transparent;padding:.35rem .75rem;margin:1rem 0;font-size:.86rem;color:var(--ink-soft)}
+  .callout.warn.offexam .lab{color:var(--ink-faint);font-size:.62rem;margin-bottom:.1rem}
+  .callout.warn.offexam .lab::before{width:.45rem;height:.45rem;background:var(--warn)}
+  .callout.warn.offexam>p{margin:.1rem 0 0}
   .callout>:first-child:not(.lab){margin-top:0} .callout>:last-child{margin-bottom:0}
   .callout.example ol,.callout.example ul{margin:.3rem 0}
 
@@ -510,6 +517,10 @@
       var top=spyList[i].getBoundingClientRect().top;
       if(top<=line) best=spyList[i].id; else break;
     }
+    // a section whose own top is in view wins over its subsections: a jump to a section whose first
+    // subsection sits within the line (the Review view's) still marks the section
+    var b=best&&document.getElementById(best), bs=b&&b.tagName.toLowerCase()==='h3'&&b.closest('section.note');
+    if(bs&&bs.getBoundingClientRect().top>=0) best=bs.id;
     /* a short last section (the source key) never reaches the line: at the page's bottom,
        within 2px, it is the one in view */
     var se=document.scrollingElement||document.documentElement;
@@ -538,15 +549,26 @@
     }
     return false;
   }
+  // the h3s of the subsections whose Depth line (p.connects) reads "Depth: Not on <exam>": each
+  // leaves the view whole, its h3 and its box included
+  function cutSubs(sec){
+    var cut=[], h3=null;
+    [].slice.call(sec.children).forEach(function(k){
+      if(k.tagName.toLowerCase()==='h3') h3=k;
+      else if(h3&&k.matches('p.connects')&&/^Depth: Not on \S/.test(k.textContent.replace(/\s+/g,' ').trim())) cut.push(h3);
+    });
+    return cut;
+  }
   if(picks.length){
     main.querySelectorAll('section.note').forEach(function(sec){
       if(sec.querySelector('tr[id^="src-"]')) return;  // the source key shows whole
       if(outOfReview(sec)){ sec.classList.add('rvhide'); return; }
-      var h3=null, must=false;
+      var h3=null, must=false, cut=false, cuts=cutSubs(sec);
       [].slice.call(sec.children).forEach(function(k){
         var tag=k.tagName.toLowerCase();
         if(tag==='h2') return;
-        if(tag==='h3'){ h3=k; must=/-must-know$/.test(k.id||''); if(!must) k.classList.add('rvhide'); return; }
+        if(tag==='h3'){ h3=k; cut=cuts.indexOf(k)>=0; must=!cut&&/-must-know$/.test(k.id||''); if(!must) k.classList.add('rvhide'); return; }
+        if(cut){ k.classList.add('rvhide'); return; }
         if(k.classList.contains('rv')||k.classList.contains('concise')){ if(h3) h3.classList.remove('rvhide'); return; }
         if(must&&(tag==='ul'||tag==='ol')){ must=false; return; }
         k.classList.add('rvhide');
