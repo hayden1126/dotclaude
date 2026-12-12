@@ -358,9 +358,11 @@ evidence ids.
     asks a reopen's reading time for its `Notes:` line, which the plan template's Decisions lead
     names beside intake's question; and `assemble.py` prints the Review view's
     minutes (M.O, N.O, M1.C12, M2.C4, M2.C8, I.O). The length pass lists each worked example it
-    would cut by its `ex-` id; for an approved cut the main session takes the example out of
-    `_build/verify/examples.py`, `examples.out.md` and the backbone's `Worked examples:` line, both
-    checker files join the pass's paths, step 5.4 runs `compare_notes.py`, and the fidelity
+    would cut by its `ex-` id; for an approved cut the main session takes the id out of the
+    backbone's `Worked examples:` line first, then, in a course with a checker, the example out of
+    `_build/verify/examples.py`, and reruns it to rewrite `examples.out.md` (it refuses while the
+    backbone lists the id); both checker files join the pass's paths, step 5.4 runs
+    `compare_notes.py` in a course with a checker, and the fidelity
     reviewer takes the cut id as no finding. The Polish brief's LENGTH variant carries the
     approved Depth labels and adds them. The pass reports the Review view's new minutes from
     `assemble.py`, keeps PLAN.md's `Review view:` line and retags to fill the freed budget; its
