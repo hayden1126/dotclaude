@@ -6,8 +6,9 @@ editor). A Claude pane is one whose #{pane_current_command} is `claude` or a bar
 These run a real tmux server with claude.conf sourced and a client attached through a pty, and
 press keys with `send-keys -K` on that client, so the key goes through the key tables as a typed
 key does (a plain send-keys skips them). tmux names a Linux pane by its foreground process's
-argv[0], so each pane runs a raw-mode reader exec'd under the name the case needs. tmux can't
-start inside the Bash sandbox, where these skip: run them sandbox-off once per change
+argv[0] and a macOS pane by the executable's own name, so each pane runs a copy of cat saved
+under the name the case needs, which reads the same on both. tmux can't start inside the Bash
+sandbox, where these skip: run them sandbox-off once per change, on Linux and on the Mac
 (`python3 -m unittest tests.setup.test_ctrlz_off`)."""
 import fcntl
 import os
@@ -16,7 +17,6 @@ import shlex
 import shutil
 import struct
 import subprocess
-import sys
 import tempfile
 import termios
 import threading
@@ -29,24 +29,10 @@ CHEATSHEET = os.path.join(REPO, "tmux", "cheatsheet.txt")
 SECTION = "# --- Ctrl+Z: off in Claude panes"
 MESSAGE = "Ctrl+Z is off in Claude panes"
 
-# Raw mode, as Claude Code reads keys: C-z arrives as the byte 0x1a, not as SIGTSTP. Records
-# what it reads up to the first `x` (the end marker every case presses last).
-READER = r"""
-import os, select, sys, time, tty
-out, ready = sys.argv[1], sys.argv[2]
-tty.setraw(0)
-open(ready, "w").close()
-got, end = b"", time.monotonic() + 30
-while b"x" not in got and time.monotonic() < end:
-    if select.select([0], [], [], 0.1)[0]:
-        got += os.read(0, 4096)
-with open(out + ".part", "wb") as f:
-    f.write(got)
-os.rename(out + ".part", out)
-"""
-
-# Runs the reader under argv[0] NAME (python -c's own argv[0] is "-c").
-LAUNCH = "import os, sys; os.execv(sys.executable, [sys.argv[1], '-I'] + sys.argv[2:])"
+# Raw mode, as Claude Code reads keys, so C-z arrives as the byte 0x1a, not as SIGTSTP; cat
+# copies what it reads to OUT. Every case presses `x` last, as the end marker. An absolute
+# path, since tmux 3.7c names a Linux pane `claude` for /a/b/claude but `./claude` for ./claude.
+READER = "stty raw -echo && exec {path} > {out}"
 
 
 def without_section(text):
@@ -105,14 +91,10 @@ class Server:
         return self.run("list-keys").stdout.replace(self.tmp, "<tmp>").splitlines()
 
 
-@unittest.skipIf(sys.platform == "darwin", "tmux names a macOS pane by its executable, not argv[0]")
 class CtrlZ(unittest.TestCase):
 
     def setUp(self):
         self.tmux = Server(self)
-        self.reader = os.path.join(self.tmux.tmp, "reader.py")
-        with open(self.reader, "w") as f:
-            f.write(READER)
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 100, 0, 0))
         client = subprocess.Popen(self.tmux.server + ["attach", "-t", "t"], stdin=slave,
@@ -146,13 +128,16 @@ class CtrlZ(unittest.TestCase):
         return p.stdout.strip()
 
     def reader_pane(self, name):
-        """A pane whose foreground process is the reader under argv[0] name; (pane, out)."""
+        """A pane whose foreground process is cat, copied (not linked: macOS names a pane by
+        the file that runs) to a file called name, reading in raw mode; (pane, out)."""
+        folder = os.path.join(self.tmux.tmp, "bin-" + name)
+        os.mkdir(folder)
+        shutil.copy(shutil.which("cat"), os.path.join(folder, name))
         out = os.path.join(self.tmux.tmp, "out-" + name)
-        ready = os.path.join(self.tmux.tmp, "ready-" + name)
-        pane = self.window("exec " + shlex.join(
-            [sys.executable, "-I", "-c", LAUNCH, name, self.reader, out, ready]))
-        self.wait(lambda: os.path.exists(ready), "the reader never started")
-        self.assertEqual(self.tmux.ask("#{pane_current_command}", pane), name)
+        pane = self.window(READER.format(path=shlex.quote(os.path.join(folder, name)),
+                                         out=shlex.quote(out)))
+        self.wait(lambda: self.tmux.ask("#{pane_current_command}", pane) == name,
+                  "the reader never started")
         return pane, out
 
     def wait(self, check, why, timeout=10):
@@ -169,9 +154,22 @@ class CtrlZ(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr)
 
     def received(self, out):
-        self.wait(lambda: os.path.exists(out), "the reader never got its end marker")
+        """What the reader got, up to and including the end marker."""
+        def done():
+            try:
+                with open(out, "rb") as f:
+                    return b"x" in f.read()
+            except OSError:
+                return False
+        self.wait(done, "the reader never got its end marker")
         with open(out, "rb") as f:
             return f.read()
+
+    @staticmethod
+    def ps(field, pid):
+        """One ps field of pid (ps, not /proc, so the case runs on macOS too)."""
+        return subprocess.run(["ps", "-o", field + "=", "-p", str(pid)], capture_output=True,
+                              text=True).stdout.strip()
 
     def messages(self):
         """How many times the message showed: show-messages logs each as `<time> <client>
@@ -205,13 +203,11 @@ class CtrlZ(unittest.TestCase):
         self.tmux.run("send-keys", "-t", pane, "sleep 60", "Enter")
         self.wait(lambda: self.tmux.ask("#{pane_current_command}", pane) == "sleep",
                   "sleep never ran")
-        with open("/proc/%s/stat" % self.tmux.ask("#{pane_pid}", pane)) as f:
-            job = int(f.read().rpartition(")")[2].split()[5])   # the tty's foreground group
+        job = self.ps("tpgid", self.tmux.ask("#{pane_pid}", pane))   # the tty's foreground group
         self.press("C-z")
 
         def stopped():
-            with open("/proc/%d/stat" % job) as f:
-                return f.read().rpartition(")")[2].split()[0] in ("T", "t")
+            return self.ps("stat", job).startswith("T")
         self.wait(stopped, "C-z didn't stop the shell's job")
         self.wait(lambda: self.tmux.ask("#{pane_current_command}", pane) == "bash",
                   "the shell never took the terminal back")
