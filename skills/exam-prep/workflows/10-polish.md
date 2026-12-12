@@ -1,6 +1,6 @@
 # 10 Polish
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 A pass over the verified notes for one kind of failure, or for a scope change that came after the
 build: scan, report, then apply exactly what the student approves (FB-170). It runs only when the
@@ -24,11 +24,18 @@ from then on, in the cram night's session (`08-practice` step 8, its one tab), b
 | Scope | every product a scope change touches (FB-180) | the main session | the whole hub |
 | Box | subsections with no concise box (S34, FB-094) or no Depth line (S33) | the main session | every section, or the ones the student names |
 | Figure | mechanisms with no figure, and sections with no `Diagram-taught` line or a `pre-S11` one (S11, FB-115) | the main session, by `03-backbone` step 5's sweep | every section, or the ones the student names |
+| Length | subsections over their word caps and sections over their ceilings (S35, FB-096) | the main session, by `notes_size.py` | the sections the student names, by default every in-scope section with no `Words:` line, with a subsection over its cap, or over its ceiling |
 
-The box and figure passes bring a hub built before S34 or the widened S11 up to them, a reopened
-hub's old sections among them (`11-next-exam` otherwise leaves those as written). Two build
+The box, figure and length passes bring a hub built before S34, the widened S11 or S35's caps up
+to them, a reopened hub's old sections among them (`11-next-exam` otherwise leaves those as
+written; `03-backbone` and `04-write` measure and report their lengths, never sending them back,
+until a length pass rewrites them). Four build
 warnings name them (FB-015): a cram order with no S33 depth label on any row (`cram_check.py` and
-`assemble.py` warn `PRE_S33`) gets its labels in a box pass, and a backbone section marked
+`assemble.py` warn `PRE_S33`) gets its labels in a box pass; a cram order with the old `**Out of
+time?**` line and no short plan (`cram_check.py` warns `OLD_OUT_OF_TIME`) gets its short plan in a
+box pass (FB-197); a cram order whose Must-know list rows carry a depth label, as one written
+before round 3 does (`cram_check.py` warns `MUST_KNOW_LABEL`), has the labels dropped in a box
+pass; and a backbone section marked
 `Diagram-taught: pre-S11` (a reopened hub's older sections, which `11-next-exam` marks, or the
 sections an earlier figure pass didn't cover, which step 5 marks), or a backbone with no
 `Diagram-taught` line at all (`coverage_check.py` warns on either), gets `yes` or `no` in a
@@ -55,7 +62,8 @@ show a sheet line it changes, exactly, before making it (FB-137; while a mock is
   mock is taken, this pass runs within the limits below, with the untaken mocks' keys (before any
   attempt, `practice/*-key.md`). The set holds for the pass: `08-practice` step 8.1 starts no
   attempt while the `Build running` line stands, and a mock the student takes anyway is recorded
-  once the pass ends.
+  once the pass ends. Run as `11-next-exam` step 5.3, no mock is untaken, whatever STATUS still
+  says: that exam is over and its mocks archived, and that item says what the pass skips.
 - MANIFEST.md's Answers cells: a fix quotes a set's official solution only once that set's own row
   says `attempted` (an answers file's row stays `yes`).
 - PLAN.md's Checker line: a new number or trace in a fix comes from the checker, or with none from
@@ -97,16 +105,18 @@ From the student's ask: the pass, the sections, and the pattern.
 - **Scope** starts from the source for the change, quoted: staff-authored text or an endorsed
   answer (hard rule 7), never a student's post alone.
 - **Box** and **figure** take no pattern: their rules, S34 and S11, are the pattern.
+- **Length** runs only on an ask, and takes no pattern: S35 is the pattern.
 
 Name the pass's log, `_build/logs/polish-<pass>-<date>.md` (`<pass>` one of `clarity`, `causation`,
-`numbering`, `redundancy`, `scope`, `box`, `figure`, `edit`; a second pass of the same kind that day adds `-2`, then
+`numbering`, `redundancy`, `scope`, `box`, `figure`, `length`, `edit`; a second pass of the same kind that day adds `-2`, then
 `-3`, before `.md`, and that name is the pass's everywhere, its STATUS line and its baseline file
 included). Start it: the ask in the student's words, the pass, the sections, the pattern, and the
 hub's head (`git rev-parse HEAD`) as `before <sha>`. The log marks each step's end as it finishes
 (`step 2 done`, `step 5 done`) and each of step 7's items, so a resume knows where the pass stopped.
 The pass's paths, below, are `notes/ _build/frag/ ':(glob)cheatsheet/*.html'
 ':(glob)cheatsheet/*.tex' MANIFEST.md _build/backbone.md _build/chassis.html
-practice/cram-order.md` as git pathspecs, the globs quoted (zsh stops on a glob that matches
+practice/cram-order.md`, and for a length pass also `_build/verify/examples.py
+_build/verify/examples.out.md` (a cut example leaves both), as git pathspecs, the globs quoted (zsh stops on a glob that matches
 nothing) and marked `:(glob)`, without which a pathspec's `*` also matches a `/` and takes in a
 finished exam's archive, `cheatsheet/<exam-slug>/`.
 
@@ -147,8 +157,8 @@ step 1 says.
     `.edrill` line, when it names cut material, to the kept part or to the next shape to drill;
   - the chassis's exam line, refilled from MANIFEST.md (`06-site` step 1), and its `.lede` reworded
     when it names cut material;
-  - each sheet item on cut material goes, the space left blank for the final sheet
-    (`07-cheatsheet`'s "After shipping", FB-140); so does a queued addition on it, a STATUS
+  - each sheet item on cut material goes, the space left blank for the final sheet while a mock
+    is pending, else refilled (`07-cheatsheet`'s "After shipping", FB-140); so does a queued addition on it, a STATUS
     final-sheet item struck with why, or a tutor log `sheet line` dropped on the student's word
     (`09-tutor` step 5, "One open patch");
   - the Review view, when PLAN.md gives it minutes: a `.rv` tag on cut material comes off, in the
@@ -161,10 +171,10 @@ step 1 says.
     as it is.
 
   A widening puts material back in. When the notes keep it under a banner, the banner goes and each
-  product above takes it back by its own stage's rule; while a mock is untaken, the cram order takes
-  it back as a row in its last reading tier, since its ranking reads `_build/mock-plan.md`, which
-  the fence keeps closed, and an untaken mock's line drops the skip an earlier cut gave it for that
-  material. A widening that needs a source the hub never extracted isn't this pass's: log it as
+  product above takes it back by its own stage's rule: the cram order ranks it as `08-practice`
+  step 7 ranks every row, from the staff review material, never a mock (FB-196), and an untaken
+  mock's line drops the skip an earlier cut gave it for that material. A widening that needs a
+  source the hub never extracted isn't this pass's: log it as
   `handed to 11`, leave it out of the pass's list (the report says so), and once step 7.5's closing
   commit is made, run it as `11-next-exam`'s "A source added to this exam" says, from its step 1, in
   place of step 7.5's patches and checks (11 runs them however it ends; its step 1 needs the hub
@@ -173,7 +183,14 @@ step 1 says.
 - **Box.** The main session alone. In each named section's notes file, list every subsection
   but the Must-know list with no `> **In short:**` box under its heading, and every one with no
   Depth line (S33). When `cram_check.py` warns `PRE_S33`, list the cram order's rows too: each
-  takes its label from its subsection's Depth line, once that line exists.
+  takes its label from its subsection's Depth line, once that line exists. When it warns
+  `OLD_OUT_OF_TIME`, list the cram order's `**Out of time?**` line: the fix writes the `## Short
+  plan (<M> min)` section after the intro as `08-practice` step 7 says, from the Must-know lists
+  that line links and the staff review material's topics, and deletes the line (`cram_check.py`
+  fails a cram order with both). Then the main session runs `08-practice` step 7's items 1 to 3,
+  item 3's audit on the new short-plan rows, never item 4 (the pass republishes once, at its step
+  7.1), then step 5.4's rebuild. When it warns on a depth label on a row that links a
+  `-must-know` id, list that row: the fix deletes the label, which the map already drops.
 - **Figure.** The main session alone, as `03-backbone` step 5 runs: the mechanism sweep over the
   named sections' notes and their slides' diagrams (their extract blocks and page images), each
   candidate kept or cut with its reason; each section marked `Diagram-taught: yes` or `no` (in
@@ -190,6 +207,22 @@ step 1 says.
   a cut leaves those links dangling and `linkcheck.py` fails until step 5 rewords them.
   A `Diagram-taught: yes` section keeps at least one figure: a cut that would leave it none is
   listed with that note, and applies only with an add this pass makes to the same section.
+- **Length.** The main session alone, over the sections the student names (by default every
+  in-scope section with no `Words:` line, with a subsection over its cap, or over its ceiling). First, as
+  `03-backbone` step 2 sets them, give each subsection with no Depth cell its label (S33), and
+  each section with no `Words:` line its ceiling: the labels are a judgment, so the report lists
+  each one the scan gave, for the student to change. Nothing in the hub changes before step 5
+  (FB-170): copy `notes/`, PLAN.md and `_build/backbone.md` into the session scratchpad, keeping
+  their paths under one folder (`notes_size.py` reads `<root>/_build/backbone.md`), write the
+  proposed Depth cells, Depth lines and `Words:` lines into the copy, and run `python3 -I
+  <skill>/scripts/notes_size.py --root <the copy>`. List each subsection over its cap (id, label,
+  words, cap) and each section over its ceiling, with the words to cut from each. A `Not on
+  <exam>` subsection over its cap is listed as a note, never cut (FB-121). A cut that takes out a
+  worked example (a second example, S35) is listed by its `ex-` id, so the student approves the
+  example's removal by name. For each example proposed for a cut, the scan greps the notes for
+  links to it (`grep -n '#<ex-id>' notes/*.md`) and lists, with the cut, every line outside the
+  example's own section file that links to it: a cut leaves those links dangling and
+  `linkcheck.py` fails at step 5.4's rebuild until step 5 rewords them.
 
 ## Step 4: Report
 
@@ -213,14 +246,17 @@ step 1 says.
    two changes for step 5.6 (outside the pass's paths, so a stop before that commit leaves the
    rows still waiting): `_build/logs/figures.md` rewritten without the rows of the sections this
    pass covered, and STATUS's `Figure shortlist:` line (it keeps one) replaced by the recount of
-   the rows left, or taken out when none is left (with no line, none is added).
+   the rows left, or taken out when none is left (with no line, none is added). A length pass's
+   report is each Depth label and `Words:` line the scan gave (say so to change one), then each
+   section's and subsection's words against its cap or ceiling with the words to cut, one line
+   each, and the sections' reading minutes before the cut.
 4. The student answers with a rank, numbers, "your recommendation" or a scope; text they add to an
    item is shown again before it goes in (while a mock is untaken, from the log once it passes).
    Log the answer and commit.
 
 ## Step 5: Apply
 
-**A box or figure pass applies through writers**, in place of item 3's one-fix edits: the new
+**A box, figure or length pass applies through writers**, in place of item 3's one-fix edits: the new
 text is the notes' own, so it is written the way the build writes it. Item 2's baseline comes
 first, as for any pass. For a figure pass the main session then adds to the backbone the Mechanism
 sweep table, each covered section's `Diagram-taught` line (`yes` or `no`, in place of any
@@ -231,13 +267,25 @@ shortlist rows; for each approved cut of a drawn figure it takes out its shortli
 entry on the section's Figures line together (`03-backbone` step 5.3) and marks its sweep row cut
 with the student's reason. After that `coverage_check.py` exits 0, its only figure warnings the
 `pre-S11` sections this pass didn't cover. It crops each approved slide image into
-`_build/img/` (`04-write` step 4.5, its `.gitignore` line added first when the hub lacks it). Then one writer per section file, spawned at once from the
+`_build/img/` (`04-write` step 4.5, its `.gitignore` line added first when the hub lacks it).
+For a length pass the main session first writes the approved Depth cells and `Words:` lines into
+the backbone. Then one writer per section file, spawned at once from the
 "Write" brief's "Polish variant", each changing only its own file: a box pass adds the
 approved boxes (S34) and missing Depth lines and changes nothing else; a figure pass adds the
 approved FIG markers, a diagram-taught section's first figure right after its first box, trims
 prose that only re-describes a new figure (S11), and takes out the FIG marker of each approved cut,
-rewording any text that points at that figure. A line step 3 listed in another section's file as
-referring to a cut figure is reworded too: by that file's writer, its brief naming the line, when
+rewording any text that points at that figure; a length pass adds the approved Depth lines and
+cuts each listed subsection to its cap and the section to its ceiling by S35's rule (repeats,
+second examples and background; never a definition, a condition or the tiny instance), keeping
+every id but an approved cut example's, every anchor and citation, and never cutting a `Not on
+<exam>` subsection (FB-121). After a length pass's writers, the main session runs `notes_size.py`
+again: a section or subsection still more than 15% over goes back to its writer, as `04-write`
+step 4.7 says. Then, for each approved cut example, the main session takes its id out of its
+section's `Worked examples:` line in the backbone, and, in a course with a checker, takes its `ex-`
+section out of `_build/verify/examples.py` and reruns `python3 -I _build/verify/examples.py`, which
+must exit 0 and write `examples.out.md` again (it refuses while the backbone still lists the id),
+since otherwise `compare_notes.py` fails on the id the notes no longer hold. A line step 3 listed in another section's file as
+referring to a cut figure or linking to an approved cut example is reworded too: by that file's writer, its brief naming the line, when
 this pass spawns one for that file, else by the main session as item 1's forced change; either
 way that section's fragment takes the change, and step 7's report names each line. While a mock
 is untaken, each brief carries this pass's fence (step 1) as its reading limits. The main session
@@ -245,8 +293,8 @@ checks that `git diff` names only those files and only those changes (these rewo
 them), and runs one fresh section reviewer per changed file from the
 "Review" brief (`05-verify`'s), settling its findings as `05-verify` does. Then each changed
 section's fragment takes the change in `CONVERT.md`'s forms (its boxes, its new figures drawn as
-`06-site` draws them, a cut figure's drawing taken out), and a box pass labels the cram order's
-rows from the new Depth lines. Items 4 to 6 run as for any pass.
+`06-site` draws them, a cut figure's drawing taken out, a length pass's cut text taken out), and a
+box or length pass labels the cram order's rows from the new Depth lines. Items 4 to 6 run as for any pass.
 
 1. Apply the approved items and nothing else (FB-170). An item the student adds is applied and
    logged with the others. A scope list starts with its MANIFEST.md change (after item 2's
@@ -279,7 +327,12 @@ rows from the new Depth lines. Items 4 to 6 run as for any pass.
    page with its Review view and the map's cram block, each sheet, the cram order), the touched
    sections' screenshots seen; its republish waits for step 7.1. A rebuild over the Review view's
    minutes with no `.rv` tag left gets new minutes as `07-cheatsheet`'s "Tag the review" opening
-   says: asked, or while a mock is untaken set and logged `held for the look-back`.
+   says: set from `assemble.py`'s minutes line and reported, never asked (FB-022). With a Review
+   view, a length pass's cuts lower its minutes: its report gives the new minutes from `assemble.py`'s
+   line, PLAN.md's `Review view:` line stays as it is, and `07-cheatsheet`'s "Tag the review" item
+   2 runs again to fill the freed budget, with its items 3 and 4 (its republish waits for step
+   7.1). In a course with a checker, a length pass also
+   runs `python3 -I _build/verify/compare_notes.py`, which must print `NOTES MATCH`.
 5. That section's item 4: the questions check when the pass changed the notes or a sheet, `python3 -I
    <skill>/scripts/mock_leak.py --hub .` run by the main session (the script
    builds its file list from MANIFEST.md's attempt marks), and while a mock is untaken the leak compare with the pass's baseline file, never a new
@@ -294,6 +347,9 @@ rows from the new Depth lines. Items 4 to 6 run as for any pass.
 
 One fresh `reviewer` (no model set), from the "Polish reader" brief's fidelity variant, checks each
 applied fix against its approved item and that nothing else in the change alters what the notes say.
+After a length pass it runs on the cut sections, and a cut that drops a definition, a condition,
+the tiny instance (S18), an id, an anchor or a citation is a finding, except the `ex-` id of an
+example the student approved cutting, which goes with its example.
 Write its input first, into a file in the session scratchpad (written again on a resume): `git diff
 <before> HEAD -- <the pass's paths>`. When it reports, log `fidelity review run` and every finding
 at once, then each one's outcome as it is settled. Check each finding against the file (step 4.1).
@@ -309,8 +365,7 @@ end the reply with one line, `The pass is checked: type /clear, then "go on with
 as `08-practice` step 7.5 does; the fresh session finds the look-back as "A pass that stops" says,
 and any session that starts fresh there skips the clear. Then the student looks back; show them what
 changed on each sheet (FB-137) and each text reworded after a leak hit (step 5.5), ask each held
-question and apply its answer as above, and ask each confirm STATUS logs `held for the look-back`
-(the Review view's minutes, step 5.4), as `07-cheatsheet`'s "Tag the review" opening says. A change the student rejects there is reworded by them, and
+question and apply its answer as above. A change the student rejects there is reworded by them, and
 applied as step 5 applies a fix, logged `redo <item>`: they look away again, and once its compare
 passes and it is committed, a new `clear asked` round comes before they see it; or put back the same
 way as an overreach: a corrected fact in every copy (FB-106), its item logged as dropped; an
@@ -328,9 +383,9 @@ dropped. Log `look-back done` once every rejection is settled, before step 7's r
 3. The log: each item applied, changed (how), dropped (why) or beyond the list, and the fidelity
    review's outcome, or that it didn't run.
 4. The report to the student: what was applied, anything beyond the list (FB-170; each line
-   reworded in another section for a cut figure, step 5, among them), anything a stop
-   put back, a fidelity review that didn't run, the version, and what to print, compile or paste
-   again.
+   reworded in another section for a cut figure or a cut example, step 5, among them), anything a stop
+   put back, a fidelity review that didn't run, the version, new Review view minutes the pass set
+   (step 5.4, with "say so to change it"), and what to print, compile or paste again.
 5. Hand off and commit. In that same commit, the `Build running` line goes (hard rule 1) and
    STATUS's `Polish:` line becomes `Polish: <pass> <date>: <n> applied, <m> dropped (<the log>)`,
    written last, so a stop before it still finds the pass's `started` line. Survey the tree with
@@ -363,7 +418,7 @@ student's go, put each back as HEAD has it (`git restore -- <path>`), logging wh
 applied: a step 5 item, or a step 6 fix or put-back, its item left as HEAD has it and named in the
 report to the student. Without their go, the pass resumes instead: an unchecked change never reaches
 a commit. With the pass's changes in HEAD: while a mock is untaken, step 6's look-back runs unless
-the log shows it done, the held questions and STATUS's held minutes confirm among it; then step 7 from its first item the log doesn't
+the log shows it done, the held questions among it; then step 7 from its first item the log doesn't
 show done (without `fidelity review run`, the review didn't run, and step 7 says so). Otherwise
 nothing the pass applied is in HEAD; the student may look back and is told, by item number from the
 log, what was put back, the closing commit takes out the `Build running` line and rewrites the

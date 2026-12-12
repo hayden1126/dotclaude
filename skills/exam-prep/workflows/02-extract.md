@@ -1,6 +1,6 @@
 # 02 Extract
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 Extraction turns every in-scope page into verbatim text and data, organized by source unit (a deck,
 a homework), never by topic: the topic order comes in `03-backbone` (FB-050). Its output,
@@ -155,8 +155,9 @@ STATUS).
    source (the Ed digest is read as it is). It prints the missing pages or slides and the
    image-only and `UNREADABLE:` counts per document, then each open `UNREADABLE:` flag in either
    folder by file and line, with the re-read it needs (step 2). It fails while any such flag is
-   open; each value marked `(illegible at 300 dpi: <what>)` (step 2) is listed by file and line,
-   `<file>:<line>: (illegible at 300 dpi: ...), counted, not a failure`. A missing
+   open; each value marked `(illegible at 300 dpi: <what>)` (step 2), or, in a lecture
+   recording's extract, `(inaudible on re-transcription: <what>)` (`01-ingest` step 2), is listed
+   by file and line, `<file>:<line>: <the mark>, counted, not a failure`. A missing
    page goes back to its agent (SendMessage to its id), or the main session extracts it. Blocks
    for a `reserved` doc fail the check: delete them, and find which brief let the agent open it
    (FB-023). Blocks for a `pending` row fail too: its file has arrived, so give the row a real
@@ -275,6 +276,11 @@ STATUS).
    page, is never guessed: replace its flag with `(illegible at 300 dpi: <what, and where on the
    page>)`, note it in STATUS as a judgment call, and ask the student for it once no `Build
    running` line stands (hard rule 1). Only the main session writes that form, after the re-read.
+   A recording's doubtful stretch is re-read the same way on a clip, re-transcribed
+   (`01-ingest` step 2), and a value still doubtful is marked `(inaudible on re-transcription:
+   <what, and at what time>)`, handled from here on exactly as an illegible one.
+   `extract_check.py` tells a recording's flag (its doc's MANIFEST file is audio or video, or its
+   block's locator is a time, `[R5 12:30]`) and says to re-read it by re-transcribing a clip.
    Once the student gives the value, the main session replaces the mark with it, noting
    `(given by the student)`; if the checker exists, it turns the self-test's `skip` for that part
    (`05-verify` step 1, which names the mark) back into a `check` of the value. It then reruns
@@ -293,7 +299,8 @@ audits the second group against their images (FB-052, FB-104).
 ## Done when
 
 `extract_check.py` exits 0 (it fails while any `UNREADABLE:` flag is open in either folder,
-though not on a value marked `(illegible at 300 dpi: ...)`, while a question part of a solved doc
+though not on a value marked `(illegible at 300 dpi: ...)` or `(inaudible on re-transcription:
+...)`, while a question part of a solved doc
 has no solutions block or a part has two, while any solutions block sits outside its home file
 (`WRONG SOLUTIONS FILE`) or has none (`NO HOME FILE`), while a stem or part block carries an
 answers file's id (`ANSWERS FILE ID ON A QUESTION`), while a solutions block names no extract's
@@ -303,8 +310,8 @@ page, and while an in-scope MANIFEST row fails:
 `NO KEY`, `UNREAD KEY`, `KEY NAMES NO DOC`, `KEY NAMES ITS OWN DOC`,
 `KEY NAMES A SET NOT IN SCOPE`, `KEY WITHOUT ANSWERS`,
 `SECTIONS KEY ON A PAGED DOC`, `PAGES KEY ON AN UNPAGED DOC`, `KEY SECTION NOT FOUND` or
-`ANSWERS WITH NO PAIRING`), and STATUS has the coverage and each value marked illegible as a
-judgment call. Its warnings (a solutions block for a stem, a
+`ANSWERS WITH NO PAIRING`), and STATUS has the coverage and each value marked illegible or
+inaudible as a judgment call. Its warnings (a solutions block for a stem, a
 loose `Solution:` line or an `Answer:` line in a solved doc's extract) are each read and either
 fixed or noted in STATUS. It
 skips a doc on a STATUS `Unverified:` line (`11-next-exam`, "A source added unverified") until

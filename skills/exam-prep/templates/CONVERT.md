@@ -1,6 +1,6 @@
 # CONVERT: Markdown notes to an HTML fragment
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 A hub keeps a copy in `_build/CONVERT.md`. Every converter follows it exactly, and reads
 `_build/STYLE.md` too: S11 (figures), S12 (links) and S13 (keep the chassis look) bind every
@@ -104,7 +104,11 @@ one list, an item that opens with no label or another word, and a label repeated
   `<div class="callout key"><div class="lab">Key rule</div> ... </div>`.
 - `> **Pitfall:** ...`: `<div class="callout warn"><div class="lab">Pitfall</div> ... </div>`.
 - `> **Not on <exam>:** ...` (material kept but out of this exam's scope, FB-121):
-  `<div class="callout warn"><div class="lab">Not on <exam></div> ... </div>`.
+  `<div class="callout warn offexam"><div class="lab">Not on <exam></div> ... </div>`. The
+  `offexam` class makes the banner quiet (a small dashed line, CHASSIS.md); `assemble.py` and
+  `fidelity.py` still find it as a `.callout.warn` banner. An older hub whose
+  `_build/CHASSIS.md` lacks `offexam` writes the banner as plain `callout warn`, or first recopies
+  the chassis (`11-next-exam` step 5's template reconcile).
 - `> **Unverified:** ...` (material added at the student's request without extract or review,
   FB-013): `<div class="callout warn"><div class="lab">Unverified</div> ... </div>`.
 - `> **Background:** ...` (a derivation no practice question asks for, with that evidence, S20):
@@ -117,7 +121,8 @@ one list, an item that opens with no label or another word, and a label repeated
   a list or another callout. Nothing else takes it: not a `Not on <exam>` or `Unverified` callout,
   a heading, a paragraph or a list (Must-know lists are in the view, untagged, unless a banner
   takes their section out), nor a block in a section whose `Not on <exam>` or `Unverified` banner
-  comes before its first `##` subsection heading, which becomes its first `h3` (CHASSIS.md). `assemble.py` refuses class `rv` anywhere else, and on any block when PLAN.md gives the Review
+  comes before its first `##` subsection heading, which becomes its first `h3` (CHASSIS.md), nor a
+  block in a subsection whose Depth line reads `Not on <exam>`. `assemble.py` refuses class `rv` anywhere else, and on any block when PLAN.md gives the Review
   view no minutes; `fidelity.py` compares the marker like an id.
 - `**How it's tested:** ...`: `<p class="connects"><strong>How it's tested:</strong> ...</p>`.
 - `**Connects to:** ...`: `<p class="connects"><strong>Connects to:</strong> ...</p>`.

@@ -1,6 +1,6 @@
 # 06 Site
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 The site is one long notes page, `_build/notes.html`, built from the verified notes and published
 as a private artifact (FB-110). Converters turn each notes file into an HTML fragment in parallel;
@@ -16,8 +16,11 @@ checks it in a browser and publishes it.
 - `_build/CHASSIS.md` and `_build/CONVERT.md` are the hub's copies of the skill's templates.
 - `_build/chassis.html` is a copy of `<skill>/templates/notes-chassis.html` with its placeholders
   filled from CLAUDE.md's exam facts (course, exam, the date, time, allowed materials) and
-  MANIFEST.md's rows (the scope), and its opening comment dropped. `assemble.py` refuses a
-  placeholder left in it.
+  MANIFEST.md's rows (the scope), and its opening comment dropped. With the title, fill the
+  head's `{{SEARCH SUMMARY}}`, the content of its `<meta name="claude:search">` tag (FB-126): two
+  to four plain sentences on the course and the exam (what the course is, which exam, its date and
+  the scope), with no markup and no double quotes. `assemble.py` refuses a placeholder left in it,
+  that one included.
 - Plain-text notes (`04-write`, step 6) skip this stage: the student reads the Markdown.
 
 ## Step 2: Generate the step-throughs
@@ -51,7 +54,9 @@ place. Converters use only the chassis's classes (FB-120).
 When they return, `git status` names nothing but the fragments and steps 1 and 2's files (a
 converter that ran `assemble.py` left a page: delete it; step 5 builds it). Compare each fragment
 with its notes file by script, never by eye: copy `<skill>/templates/fidelity.py` to
-`_build/verify/fidelity.py`. First `python3 -I _build/verify/fidelity.py --self-test` must print
+`_build/verify/fidelity.py`. It reads a citation as one of MANIFEST.md's doc ids in brackets, bare
+or with a locator, so it needs the hub root's MANIFEST.md with its Doc id column, and fails without
+it. First `python3 -I _build/verify/fidelity.py --self-test` must print
 `SELF-TEST OK`: a clean pair passes, and a dropped sentence, a changed number, two swapped steps
 and a dropped citation planted into each fragment are caught. `python3 -I
 _build/verify/fidelity.py` then compares headings, text, citations, links, callouts and steps as
@@ -76,10 +81,12 @@ text, without the statement it rests on: `<a class="xref" href="#sec-2-walks">§
 The fragment holds no cram block and no `open` attribute: `assemble.py` refuses both. Once
 `08-practice` step 7 has written `practice/cram-order.md`, `assemble.py` renders the map's cram
 block from it on every build (K02) and opens the map, so the cram order shows at the top of the
-page: a `div.ecram` at the start of the `.ebody`, one `.eq` group per tier, its `.eqh` the tier's
-name and minutes, one `<li>` per row (its one thing in `<b>`, its section as an `xref` to the
-section's anchor, its depth label), then the skip list and the Out of time line in an `.edrill`
-line. Its mock lines and `## Tonight` stay in the file only. The file is the one source, and
+page: a `div.ecram` at the start of the `.ebody`, the short plan first as its own `.eq` group,
+`Short plan (<M> min)`, then one `.eq` group per tier, its `.eqh` the tier's name and minutes, one
+`<li>` per row (its one thing in `<b>`, its section as an `xref` to the section's anchor, its
+depth label), then the skip list in an `.edrill` line (an older cram order's Out of time line
+after it). Its mock and timed practice lines and `## Tonight` stay in the file only. The file is the
+one source, and
 nothing edits the rendered block. Before the file exists the map stays closed.
 
 ## Step 5: Assemble and check
@@ -95,7 +102,13 @@ From the hub root:
    then rebuild. It renders the map's cram block (step 4), and reads PLAN.md's `Review view:` line
    (`_build/CHASSIS.md`): with minutes, it keeps the Review / Full notes toggle and fails when the
    Review view takes longer to read (both numbers printed); with `none: <why>` or no line, it strips
-   the toggle and refuses any `.rv` block (`07-cheatsheet`, "Tag the review").
+   the toggle and refuses any `.rv` block (`07-cheatsheet`, "Tag the review"). With the toggle, it
+   prints the view's minutes on every build, `Review view: about <m> minutes of reading (<w> words
+   at 150 a minute), of PLAN.md's <N>`. A subsection whose Depth line reads `Not on <exam>` leaves
+   the Review view whole. An old chassis, copied before that rule, lacks it in its Review view
+   script, and `assemble.py` warns so on every build, naming the recopy: `11-next-exam` step 5.2's
+   chassis copy, or the same `cat` of `<skill>/templates/notes-chassis.html`, its placeholders
+   filled as step 1 says.
 2. `python3 -I <skill>/scripts/linkcheck.py --html _build/notes.html`: every in-page link
    resolves, no id repeats, and every citation links to the source key.
 3. `node <skill>/scripts/verify_page.mjs _build/notes.html _build/shots --steps
@@ -138,6 +151,15 @@ rerun from step 1.
   with the new link, first in the message, said to replace the old one. In STATUS the new line
   takes the URL's place, and the old URL stays on a line of its own marked `stale since <date>:
   <why>`, so no session republishes there or sends the student to it (FB-118, L30).
+- A republish to a new artifact rewrites every link to the old URL (FB-126): `grep -rlsF '<old
+  URL>' notes/ practice/cram-order.md practice/videos.json _build/frag/ STATUS.md` (`-s`: a hub
+  with no watch list has no `practice/videos.json`) lists the
+  files that hold it (the cram order's rows, a cross-link between pages, the watch list's
+  `notes_url`, from which `videos.py` renders every notes link); replace it with the new URL in
+  each, the old URL's `stale since` line in STATUS kept as it is, then rebuild each page whose
+  files changed (step 5 for the notes page; `python3 -I <skill>/scripts/videos.py` for the watch
+  list, `08-practice`'s "Watch list" item 6) and republish it. The report lists every republished artifact's
+  link, the new one first.
 - To open a file or folder for the student (a screenshot, a PDF), on WSL run `explorer.exe
   "$(wslpath -w <path>)"` with the sandbox off, since it starts a Windows program; its exit status
   1 is normal, not a failure (L76).

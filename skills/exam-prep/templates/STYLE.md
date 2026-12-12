@@ -1,6 +1,6 @@
 # STYLE: how the notes are written
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 Content only: pedagogy, wording and structure. The look (layout, palette, components, how figures
 are drawn) is `CHASSIS.md`'s, since the two change at different speeds. A hub keeps a copy in
@@ -33,7 +33,9 @@ from later corrections. A retired rule is struck through and keeps its number. A
 - **S6. No redundancy.** The text states the rule, the figure shows the mechanism, the example
   applies it; none re-explains the others. Back-links and recalls stay: they aren't redundancy.
 - **S7. Worked examples** use fresh numbers, never a homework's or a recitation's, with numbered
-  steps and a bold **Result**. Their data and traces come from the checker (in a course with
+  steps and a bold **Result**. An example that runs a numbered recipe (S3) reuses the recipe's
+  step numbers, or tags each of its steps with the recipe step it applies ("Step 2 (recipe step
+  3): ..."), so the reader maps it back (K05, a trial). Their data and traces come from the checker (in a course with
   none, from the cited sources). On the page they are collapsible and closed by default. The
   notes quote a set's official solution only once that set's own MANIFEST row says `attempted`
   (`no, attempted YYYY-MM-DD` or `yes, attempted YYYY-MM-DD`; an answers file's row stays `yes`),
@@ -83,7 +85,8 @@ from later corrections. A retired rule is struck through and keeps its number. A
 
 - **S14. The reader may have skipped the lectures.** Assume no prior exposure.
 - **S15. Define every symbol and acronym at its first use.** Gloss logic symbols and unusual
-  notation in plain words where they appear.
+  notation in plain words where they appear. A letter that another section uses for something
+  else says so where it is first used.
 - **S16. No exam-writer jargon** in text the student reads. Never write a skill rule id, such as
   (S12) or (FB-123), in the student's text: the build refuses an FB id in parentheses and a C id
   right after `CHASSIS`, and only warns on a bare S, L, K or C id, `rule (C3)` among them, since a
@@ -137,4 +140,11 @@ from later corrections. A retired rule is struck through and keeps its number. A
   every symbol in the box is defined in the box, since it is read alone; each line keeps its
   condition and its instance (S18, S23). The full explanation follows the box, and the box never
   replaces it: each point in the box is taught below it, and the box says nothing the text below
-  doesn't support.
+  doesn't support, but a Recognize subsection holds no text past its box: its Depth line, its box
+  and its How it's tested line, plus its figure when diagram-taught (S35).
+- **S35. Length follows depth.** A Know cold subsection holds its box, its full explanation and
+  its one worked example when the backbone lists one; a Use subsection holds its box, then only what the box can't carry, and at
+  most one worked example; a Recognize subsection is its Depth line, its box and its How it's
+  tested line, plus its figure when the section is taught through diagrams. Each depth has a word cap (`03-backbone`), which holds however much
+  time the student has. Meet a cap by cutting repeats, second examples and background, never a
+  definition, a condition or the tiny instance (S18).

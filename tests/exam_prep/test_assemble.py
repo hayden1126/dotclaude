@@ -4,7 +4,7 @@ A synthetic hub: the skill's own chassis template with its placeholders filled, 
 notes files, their section fragments, an exam-day map and one step-through figure. The page gets
 every piece in its place and one accent rule per section; anything malformed (a placeholder left,
 a missing or misnamed fragment, a forbidden tag, attribute or link, a class outside CHASSIS.md's
-component table, a TODO-VERIFY, a MathJax macro that makes HTML even split by any tag or
+component table (offexam, from a chassis copied before the quiet banner, naming the recopy), a TODO-VERIFY, a MathJax macro that makes HTML even split by any tag or
 comment, or across a step-through and the text at its marker, a FIG marker inside a tag or code
 or with no step-through or outside a section, a name= attribute or an id with no hyphen, a
 step-through that isn't one <figure> with its id or is placed other than once, no map) writes nothing and leaves the last good page alone, while escaped markup in a
@@ -13,10 +13,13 @@ cites (from MANIFEST.md, an uncited row left out; a Made by column only when a c
 cell; what a source is from Notes, with its file name under it, the file line alone without
 them; three columns at most), each citation linked to its row; a code with no
 row, an empty citation or one with its own href, a MANIFEST it can't read, or none when the page
-cites, is refused. With a practice/cram-order.md, the map gets its cram block (an .ecram of tiers,
-rows with #id links and depth labels, the Skip and Out of time lines; no mock line, no Tonight)
-and opens; with none, the map stays closed; a cram order failing cram_check (an unknown id among
-them), a row with no depth label while others have one or Markdown the map can't render, a
+cites, is refused. With a practice/cram-order.md, the map gets its cram block (an .ecram of the
+short plan first, then the tiers, rows with #id links and depth labels, the Skip line; no mock
+line, no Tonight) and opens; an order with the old Out of time line instead of a short plan builds,
+the line in the map, with one WARN, and one with both is refused; with none, the map stays closed; a cram order failing cram_check (an unknown id among
+them), a row with no depth label while others have one or Markdown the map can't render (by
+cram_check.py's own renderer, which passes *italics* and [bracketed] text, so cram_check refuses
+exactly what the build does), a
 hand-written cram block or an open attribute in examnav.html is refused; a cram order with no label
 on any row (written before S33) builds bare, with one WARN naming 10-polish. A citation finds its
 row in any case (`Ed` the row ED) and links with the row's spelling. A writer's leftovers in a
@@ -25,8 +28,10 @@ fragment and line, a bare (S33), (L07), (K02) or (C1), after "rule" too, warns o
 builds; code and math pass. PLAN.md's `- Review view: <N> minutes of reading` keeps
 the toggle, `none` or no line strips it and refuses class rv; rv anywhere but a worked example or
 a Pitfall directly in its section, rv in a section whose Not on or Unverified banner comes before
-its first h3, an unreadable line, and a view over its minutes are refused; the map's cram block
-and a section such a banner takes out are left out of the minutes.
+its first h3, an unreadable line, and a view over its minutes are refused; the map's cram block,
+a section such a banner takes out and a subsection whose Depth line reads Not on <exam> (its h3
+and box) are left out of the view and its minutes, and every build with the view
+prints its minutes in one line.
 A concise box builds and joins the Review view; one before the first h3, after other text, twice
 in a subsection, nested, not one list of labelled items, or with a label unknown, repeated or out
 of order is refused, as is class rv on it. A slide-image figure has its img/ file embedded as a
@@ -41,6 +46,7 @@ default)."""
 import contextlib
 import importlib.util
 import io
+import math
 import os
 import re
 import shutil
@@ -90,11 +96,14 @@ SEC1_MK = SEC1.replace("</section>", '  <h3 id="sec-1-must-know">1.2 Must know</
 RV_PITFALL = '<div class="callout warn rv"><div class="lab">Pitfall</div><p>Overlaps count twice.</p></div>\n'
 RV_WEX = ('<details class="callout example wex rv" id="ex-1-w"><summary><span class="lab">Worked example 1.1'
           '</span><span class="wex-t">W</span></summary><p>Setup.</p></details>\n')
+OUT_OF_TIME = "**Out of time?** Read only the Must-know lists: [§1](https://notes.example.com/w#sec-1-must-know)."
 CRAM = """# Cram order: Exam 1
 
 The night before Exam 1: 15 minutes in 2 tiers of reading.
 
-**Out of time?** Read only the Must-know lists: [§1](https://notes.example.com/w#sec-1-must-know).
+## Short plan (3 min)
+
+1. [§1.2 Must know](https://notes.example.com/w#sec-1-must-know) (3 min): The two widget rules.
 
 ## Tier 1: Gadgets first (10 min)
 
@@ -413,6 +422,15 @@ class AssembleTest(unittest.TestCase):
     def test_unfilled_placeholder_refused(self):
         with open(CHASSIS, encoding="utf-8") as f:
             self.assertRefused(self.hub(chassis=f.read()), "not filled")
+
+    def test_unfilled_search_summary_refused(self):
+        # The head's claude:search meta (06-site step 1 fills it) is a placeholder like any other.
+        chassis = re.sub(r"\{\{(?!SEARCH SUMMARY\}\})[^}]*\}\}", "Filled", read(CHASSIS))
+        self.assertRefused(self.hub(chassis=chassis), "placeholder {{SEARCH SUMMARY}} not filled")
+
+    def test_the_search_meta_follows_the_title(self):
+        self.assertRegex(read(CHASSIS),
+                         r'\n<title>\{\{TITLE\}\}</title>\n<meta name="claude:search" content="\{\{SEARCH SUMMARY\}\}">\n')
 
     def test_marker_missing_refused(self):
         h = self.hub(chassis=filled_chassis().replace("<!-- SECTIONS -->", ""))
@@ -777,6 +795,39 @@ class AssembleTest(unittest.TestCase):
         self.assertNotIn("{{", sample)
         self.assertEqual(read(os.path.join(SAMPLE, "_build", "CHASSIS.md")), read(CHASSIS_MD))
 
+    def test_an_old_chassis_refuses_the_quiet_banner_naming_the_remedy(self):
+        # A hub whose chassis and CHASSIS.md were copied before the quiet banner has no offexam
+        # rule or row: its Not on banner is refused, and the message says how to fix it.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, "site")
+            shutil.copytree(SAMPLE, root)
+            md = os.path.join(root, "_build", "CHASSIS.md")
+            os.unlink(md)  # a link into the skill: replace it, never write through it
+            rows = [r for r in read(CHASSIS_MD).splitlines(True) if not r.startswith("| `.callout.warn.offexam`")]
+            with open(md, "w", encoding="utf-8") as f:
+                f.write("".join(rows))
+            page = os.path.join(root, "_build", "chassis.html")
+            css = [r for r in read(page).splitlines(True) if ".offexam" not in r]
+            self.assertEqual(len(read(page).splitlines()) - len(css), 4)
+            with open(page, "w", encoding="utf-8") as f:
+                f.write("".join(css))
+            self.assertNotIn("offexam", read(md))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(assemble.main(["--root", root]), 1, out.getvalue())
+            self.assertIn("frag/sec2.html: classes outside CHASSIS.md's component table: offexam; a chassis "
+                          "and CHASSIS.md copied before the quiet Not on banner: recopy both (11-next-exam "
+                          "step 5's reconcile, or cat <skill>/templates/notes-chassis.html > "
+                          "_build/chassis.html, its placeholders filled as 06-site step 1 says, and "
+                          "cat <skill>/templates/CHASSIS.md > _build/CHASSIS.md), or write the banner "
+                          "as plain callout warn", out.getvalue())
+            self.assertFalse(os.path.exists(os.path.join(root, "_build", "notes.html")))
+        # Any other unknown class gets no remedy.
+        h = self.hub(sections={1: SEC1.replace('class="callout def"', 'class="callout fancy"'), 2: SEC2})
+        rc, out = h.run()
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("recopy", out)
+
     def test_the_sample_hub_assembles_with_every_link_resolved(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = os.path.join(tmp, "site")
@@ -846,12 +897,49 @@ class AssembleTest(unittest.TestCase):
         self.assertIn('<li><b>A walk is <strong>two</strong> steps, \\(a &lt; b\\) &amp; <code>x&lt;y</code></b> → '
                       '<a class="xref" href="#sec-2-more">§2.1 More</a> (Use)</li>', page)
         self.assertIn('<a class="xref" href="#sec-1-basics">§1.1 Basics</a> (Know cold)</li>', page)
-        self.assertIn('<p class="edrill"><strong>Skip:</strong> nothing. <strong>Out of time?</strong> Read only '
-                      'the Must-know lists: <a class="xref" href="#sec-1-must-know">§1</a>.</p>', page)
+        self.assertIn('<p class="edrill"><strong>Skip:</strong> nothing.</p>', page)
+        # The short plan comes first, its own group, its rows as a tier's are.
+        short = page.index('<div class="eqh">Short plan (3 min)</div>')
+        self.assertLess(short, page.index('<div class="eqh">Tier 1:'))
+        # A Must-know list's row has no depth label (it has no Depth line, S33).
+        self.assertIn('<li><b>The two widget rules</b> → <a class="xref" href="#sec-1-must-know">§1.2 Must know</a>'
+                      '</li>', page[short:page.index('<div class="eqh">Tier 1:')])
+        self.assertNotIn("Only 3 minutes", page)
         block = page[page.index('class="ecram"'):page.index('class="efound"')]
         self.assertNotIn("notes.example.com", block)
         self.assertNotIn("mock", block.lower())
         self.assertNotIn("Bring", block)  # ## Tonight stays out
+
+    def test_the_timed_practice_line_stays_out_of_the_map(self):
+        timed = ("**Then timed practice:** Practice exam 2, [pe2.pdf](https://course.example.com/pe2.pdf) "
+                 "(60 minutes, 1.2 minutes per point times 50 points).")
+        h = self.cram_hub(CRAM.replace("**Then the mock:** [Mock 1](https://mock.example.com/m1), timed (50 minutes).",
+                                       timed))
+        rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+        page = h.page()
+        block = page[page.index('class="ecram"'):page.index('class="efound"')]
+        self.assertNotIn("timed practice", block)
+        self.assertNotIn("pe2", page)
+
+    def test_a_cram_order_with_the_old_out_of_time_line_builds_and_warns_once(self):
+        # Written before the short plan: the map shows the Out of time line, as it did, and one
+        # WARN names the pass that replaces it.
+        old = CRAM[:CRAM.index("## Short plan")] + OUT_OF_TIME + "\n\n" + CRAM[CRAM.index("## Tier 1:"):]
+        h = self.cram_hub(old)
+        rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+        warns = [line for line in out.splitlines() if "WARN" in line]
+        self.assertEqual(len(warns), 1, out)
+        self.assertIn("WARN: practice/cram-order.md: an **Out of time?** line and no ## Short plan section", warns[0])
+        self.assertIn("a 10-polish box pass replaces the line", warns[0])
+        page = h.page()
+        self.assertIn('<p class="edrill"><strong>Skip:</strong> nothing. <strong>Out of time?</strong> Read only '
+                      'the Must-know lists: <a class="xref" href="#sec-1-must-know">§1</a>.</p>', page)
+        self.assertNotIn("Short plan", page)
+        # Both forms at once fail.
+        both = CRAM.replace("## Short plan", OUT_OF_TIME + "\n\n## Short plan", 1)
+        self.assertRefused(self.cram_hub(both), "an **Out of time?** line beside the ## Short plan section")
 
     def test_no_cram_order_means_no_cram_block_and_a_closed_map(self):
         h = self.cram_hub(cram=None)
@@ -862,22 +950,48 @@ class AssembleTest(unittest.TestCase):
 
     def test_a_cram_row_with_an_unknown_id_fails(self):
         self.assertRefused(self.cram_hub(CRAM.replace("#sec-1-basics", "#sec-9-gone")),
-                           "practice/cram-order.md:15: #sec-9-gone isn't an id in the notes page")
+                           "practice/cram-order.md:17: #sec-9-gone isn't an id in the notes page")
 
     def test_a_cram_order_that_fails_its_check_fails_the_build(self):
         self.assertRefused(self.cram_hub(CRAM.replace("(10 min)", "(12 min)", 1)),
                            "the tier says 12 min, its rows sum to 10")
 
+    def test_cram_italics_and_bracketed_text_render(self):
+        h = self.cram_hub(CRAM.replace("Know cold: Widgets nest", "Know cold: Widgets *nest* [D1 p.2]"))
+        rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+        self.assertIn('<li><b>Widgets <em>nest</em> [D1 p.2]</b> → <a class="xref" href="#sec-1-basics">', h.page())
+
+    def test_cram_check_refuses_exactly_what_the_build_refuses(self):
+        # K02: one renderer, cram_check's, so step 7.1 never passes an order the build refuses.
+        spec = importlib.util.spec_from_file_location("cram_check", os.path.join(SKILL, "scripts", "cram_check.py"))
+        cram_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cram_check)
+        h = self.cram_hub()
+        self.assertEqual(h.run()[0], 0)
+        ids = cram_check.Ids()
+        ids.feed(h.page())
+        for thing in ("an *italic* word", "a [D1 p.2] cite", "a **bold** `x<y` \\(a < b\\)", "a <b>raw</b> tag",
+                      "a _stressed_ word", "two * three", "see [it](https://e.example.com/a)", "see [it](a b)",
+                      "\\(\\href{x}{y}\\)", "TODO-VERIFY it", "a [see [§2.1](https://notes.example.com/w#sec-2-more)] note"):
+            with self.subTest(thing=thing):
+                cram = CRAM.replace("Know cold: Widgets nest", f"Know cold: {thing}")
+                rc, out = self.cram_hub(cram).run()
+                bad, _ = cram_check.check(list(enumerate(cram.splitlines(), 1)), ids.ids)
+                self.assertEqual(rc != 0, bool(bad), out + "\n".join(bad))
+                for b in bad:
+                    self.assertIn(f"practice/cram-order.md:{b}", out)
+
     def test_cram_markdown_the_map_cant_render_refused(self):
-        for thing, needle in (("an *italic* word", "`*` in"), ("a <b>raw</b> tag", "`<b` in"),
-                              ("a _stressed_ word", "`_` in"), ("a [D1 p.2] cite", "`[` in")):
+        for thing, needle in (("two * three", "`*` in"), ("a <b>raw</b> tag", "`<b` in"),
+                              ("a _stressed_ word", "`_` in"), ("see [it](a b)", "`](` in")):
             with self.subTest(thing=thing):
                 self.assertRefused(self.cram_hub(CRAM.replace("Know cold: Widgets nest", f"Know cold: {thing}")),
                                    needle)
 
     def test_a_cram_row_with_no_depth_label_refused(self):
         self.assertRefused(self.cram_hub(CRAM.replace("Know cold: Widgets nest", "Widgets nest")),
-                           "practice/cram-order.md:15: no depth label")
+                           "practice/cram-order.md:17: no depth label")
 
     def test_a_cram_rows_needs_show_after_it_as_links(self):
         # K52: row 2 needs row 1's section; the map shows it after the row, linked, and the
@@ -895,12 +1009,13 @@ class AssembleTest(unittest.TestCase):
     def test_a_cram_row_whose_need_comes_later_fails_the_build(self):
         self.assertRefused(self.cram_hub(CRAM.replace(
             "`x<y`.", "`x<y`. needs: [§1.1](https://notes.example.com/w#sec-1-basics)")),
-            "practice/cram-order.md:9: needs §1.1 (#sec-1-basics), which no earlier row reads")
+            "practice/cram-order.md:11: needs §1.1 (#sec-1-basics), which no earlier row reads")
 
     def test_a_cram_order_written_before_s33_builds_without_labels_and_warns_once(self):
         # No row carries a depth label: the hub predates S33, and a rebuild mid-exam must not be
         # refused for it. The map shows the rows bare and one WARN names the pass that adds them.
-        pre = CRAM.replace("(10 min): Use: ", "(10 min): ").replace("(5 min): Know cold: ", "(5 min): ")
+        pre = CRAM.replace("(10 min): Use: ", "(10 min): ").replace("(5 min): Know cold: ", "(5 min): ") \
+            .replace("(3 min): Know cold: ", "(3 min): ")
         h = self.cram_hub(pre)
         rc, out = h.run()
         self.assertEqual(rc, 0, out)
@@ -916,9 +1031,24 @@ class AssembleTest(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertNotIn("WARN", out)
 
+    def test_a_labelled_must_know_row_builds_and_warns_once(self):
+        # A labelled order written before round 3 labelled its Must-know rows too: a rebuild must
+        # not be refused for it (FB-015). One WARN names the pass that drops the label, and the map
+        # shows the row's one thing alone.
+        old = CRAM.replace("(3 min): The two widget rules.", "(3 min): Know cold: The two widget rules.")
+        self.assertNotEqual(old, CRAM)
+        h = self.cram_hub(old)
+        rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+        warns = [line for line in out.splitlines() if "WARN" in line]
+        self.assertEqual(len(warns), 1, out)
+        self.assertIn("a Must-know list's row carries no depth label: drop it, 10-polish box pass", warns[0])
+        self.assertIn('<li><b>The two widget rules</b> → <a class="xref" href="#sec-1-must-know">'
+                      '§1.2 Must know</a></li>', h.page())
+
     def test_a_half_labelled_cram_order_still_needs_every_label(self):
         h = self.cram_hub(CRAM.replace("(5 min): Know cold: ", "(5 min): "))
-        self.assertRefused(h, "practice/cram-order.md:15: no depth label")
+        self.assertRefused(h, "practice/cram-order.md:17: no depth label")
         self.assertNotIn("WARN", h.run()[1])
 
     def test_a_hand_written_cram_block_in_the_map_refused(self):
@@ -926,6 +1056,9 @@ class AssembleTest(unittest.TestCase):
                 (NAV.replace("</div></details>", '<div class="egrid"><div class="eq"><div class="eqh">Tier 1: '
                              'Rules (5 min)</div><ul><li>x</li></ul></div></div></div></details>'),
                  "a hand-written cram tier (Tier 1: Rules (5 min))"),
+                (NAV.replace("</div></details>", '<div class="eq"><div class="eqh">Short plan (5 min)</div><ul><li>x'
+                             '</li></ul></div></div></details>'),
+                 "a hand-written cram tier (Short plan (5 min))"),
                 (NAV.replace('<p class="efound">', '<div class="ecram"></div><p class="efound">'),
                  "a hand-written cram block (.ecram)"),
                 (NAV.replace("</p></div>", " <strong>Out of time?</strong> Read §1.</p></div>"),
@@ -950,6 +1083,29 @@ class AssembleTest(unittest.TestCase):
                 self.assertEqual('class="viewtog"' in h.page(), kept)
                 self.assertEqual("Review view: only each subsection's concise box" in h.page(), kept)
                 self.assertNotIn("REVIEW TOGGLE", h.page())
+
+    def test_an_old_chassis_with_no_cut_rule_warns_once_and_builds(self):
+        # A reopened hub's chassis from before the cut rule (no cutSubs) shows a Depth: Not on
+        # subsection in the Review view, which verify_page.mjs expects hidden: one WARN names the
+        # recopy; never a refusal (FB-015). With no Review view minutes there is nothing to warn of.
+        old = filled_chassis().replace("cutSubs", "oldSubs")
+        self.assertNotIn("cutSubs", old)
+        for plan, warned in (("- Review view: 5 minutes of reading\n", True),
+                             ("- Review view: none: a sheet is allowed\n", False)):
+            with self.subTest(plan=plan):
+                h = self.hub(sections={1: SEC1_MK, 2: SEC2}, chassis=old)
+                h.write("PLAN.md", plan)
+                rc, out = h.run()
+                self.assertEqual(rc, 0, out)
+                warns = [line for line in out.splitlines() if "WARN" in line]
+                self.assertEqual(len(warns), int(warned), out)
+                if warned:
+                    self.assertIn("chassis.html has no Depth: Not on cut rule (cutSubs)", warns[0])
+                    self.assertIn("11-next-exam step 5", warns[0])
+                    self.assertIn("cat <skill>/templates/notes-chassis.html > _build/chassis.html", warns[0])
+        rc, out = self.cram_hub(plan="- Review view: 5 minutes of reading\n", cram=None).run()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("WARN", out)
 
     def test_rv_with_no_review_view_refused(self):
         sec1 = SEC1_MK.replace('<div class="callout def">', RV_PITFALL + '<div class="callout def">')
@@ -986,8 +1142,26 @@ class AssembleTest(unittest.TestCase):
         rc, out = h.run()
         self.assertEqual(rc, 0, out)
 
+    def test_every_build_with_the_view_prints_its_minutes_once(self):
+        # S35: the main session reads the view's minutes off every build, without asking.
+        long = RV_PITFALL.replace("Overlaps count twice.", "word " * 300)
+        sec1 = SEC1_MK.replace('<div class="callout def">', long + '<div class="callout def">')
+        h = self.cram_hub(plan="- Review view: 4 minutes of reading\n", sec1=sec1)
+        rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+        lines = [line for line in out.splitlines() if line.startswith("Review view:")]
+        self.assertEqual(len(lines), 1, out)
+        self.assertRegex(lines[0], r"^Review view: about \d+\.\d minutes of reading \(\d+ words at "
+                                   rf"{assemble.READING_RATE} a minute\), of PLAN\.md's 4$")
+        for plan in ("- Review view: none: a sheet is allowed\n", None):
+            with self.subTest(plan=plan):
+                rc, out = self.cram_hub(plan=plan).run()
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("Review view:", out)
+
     def test_over_its_minutes_the_remedy_is_untagging_then_new_minutes(self):
-        # 07-cheatsheet's "Tag the review": untag while a tag is left; with none, ask for minutes.
+        # 07-cheatsheet's "Tag the review": untag while a tag is left; with none, the main session
+        # sets the minutes the view takes and reports them, never asks (FB-022).
         plan = "- Review view: 2 minutes of reading\n"
         long = RV_PITFALL.replace("Overlaps count twice.", "word " * 400)
         tagged = SEC1_MK.replace('<div class="callout def">', long + '<div class="callout def">')
@@ -995,10 +1169,20 @@ class AssembleTest(unittest.TestCase):
                            "over PLAN.md's 2: untag rv blocks from the last ranked subsection up")
         untagged = SEC1_MK.replace("<ul><li>x</li></ul>", "<ul><li>" + "word " * 400 + "</li></ul>")
         self.assertIn("word " * 400, untagged)
-        self.assertRefused(self.cram_hub(plan=plan, sec1=untagged, cram=None),
-                           "over PLAN.md's 2: no rv tag is left to untag, so the main session asks the "
-                           "student for new minutes on PLAN.md's `- Review view:` line and logs them in "
-                           "STATUS, or, when the student can't be asked, sets them and logs it")
+        h = self.cram_hub(plan=plan, sec1=untagged, cram=None)
+        rc, out = h.run()
+        self.assertNotEqual(rc, 0, out)
+        # The minutes from the word count, not the rounded `about 3.0`: 451 words print 3.0 and
+        # take 4 minutes.
+        took = re.search(r"the Review view reads in about [\d.]+ minutes \((\d+) words", out)
+        self.assertIsNotNone(took, out)
+        n = math.ceil(int(took.group(1)) / assemble.READING_RATE)
+        self.assertIn("over PLAN.md's 2: no rv tag is left to untag, so the main session sets PLAN.md's "
+                      f"`- Review view:` line to {n} minutes of reading (the minutes the view takes, "
+                      "rounded up), logs `Review view: set to " f"{n} minutes (measured); say so to "
+                      "change it` in STATUS and names it in its report, never asking the student "
+                      "(FB-022, 07-cheatsheet's Tag the review)", out)
+        self.assertNotIn("asks the student", out)
 
     def banner_sec1(self, label, must="x"):
         """SEC1_MK with a label banner before its first h3, and its Must-know list holding must."""
@@ -1019,6 +1203,27 @@ class AssembleTest(unittest.TestCase):
                                'Unverified</div><p>y</p></div><div class="callout def">')
         h = self.cram_hub(plan=plan, sec1=late, cram=None)
         rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+
+    def test_rv_in_a_cut_subsection_refused(self):
+        # A subsection whose Depth line reads Not on <exam> leaves the Review view whole, so an rv
+        # block in it would never show; it is refused as the banner case is, wherever the Depth
+        # line sits in the subsection. The subsection after it is no part of the cut.
+        plan = "- Review view: 5 minutes of reading\n"
+        depth = '<p class="connects"><strong>Depth:</strong> Not on Exam 1 <a class="slink">D1 p.2</a>.</p>\n  '
+        for name, cut in (("after the Depth line", depth + RV_PITFALL), ("before it", RV_PITFALL + depth),
+                          ("a worked example", depth + RV_WEX)):
+            with self.subTest(name):
+                sec1 = SEC1.replace('<h3 id="sec-1-basics">1.1 Basics</h3>\n',
+                                    '<h3 id="sec-1-cut">1.0 Cut</h3>\n  ' + cut
+                                    + '<h3 id="sec-1-basics">1.1 Basics</h3>\n', 1)
+                self.assertRefused(self.cram_hub(plan=plan, sec1=sec1, cram=None),
+                                   "frag/sec1.html: an rv block in sec-1-cut, whose Depth line (Not on <exam>) "
+                                   "takes it out of the Review view")
+        kept = SEC1.replace('<h3 id="sec-1-basics">1.1 Basics</h3>\n',
+                            '<h3 id="sec-1-cut">1.0 Cut</h3>\n  ' + depth
+                            + '<h3 id="sec-1-basics">1.1 Basics</h3>\n  ' + RV_PITFALL, 1)
+        rc, out = self.cram_hub(plan=plan, sec1=kept, cram=None).run()
         self.assertEqual(rc, 0, out)
 
     def test_a_section_a_banner_takes_out_is_left_out_of_the_minutes(self):
@@ -1064,6 +1269,45 @@ class AssembleTest(unittest.TestCase):
         section = assemble.Tree(self.boxed()).root["kids"][0]
         shown = [e["tag"] + "." + e["attrs"].get("class", "") for e in assemble.review_parts(section)]
         self.assertEqual(shown, ["h2.", "h3.", "div.concise"])
+
+    def test_a_subsection_not_on_the_exam_leaves_the_review_view_whole(self):
+        # Its Depth line reads Not on <exam>: its h3, its box and any rv block in it stay out; the
+        # subsection after it, and the section, stay in.
+        cut = ('<h3 id="sec-1-cut">1.0 Cut</h3>\n  <p class="connects"><strong>Depth:</strong> Not on Exam 1 '
+               '<a class="slink">D1 p.2</a>.</p>\n  ' + self.BOX.replace("widgets nest", "word " * 400) + RV_PITFALL)
+        sec1 = SEC1.replace('<h3 id="sec-1-basics">1.1 Basics</h3>\n',
+                            cut + '<h3 id="sec-1-basics">1.1 Basics</h3>\n  ' + self.BOX, 1)
+        section = assemble.Tree(sec1).root["kids"][0]
+        shown = [e["tag"] + "#" + e["attrs"].get("id", "") + "." + e["attrs"].get("class", "")
+                 for e in assemble.review_parts(section)]
+        self.assertEqual(shown, ["h2#.", "h3#sec-1-basics.", "div#.concise"])
+        # Use, or a Depth line naming the exam another way, keeps it.
+        kept = sec1.replace("</strong> Not on Exam 1", "</strong> Use")
+        shown = [e["attrs"].get("id", "") for e in assemble.review_parts(assemble.Tree(kept).root["kids"][0])]
+        self.assertIn("sec-1-cut", shown)
+        # Its 400 words are out of the minutes: a 2-minute view builds (with no rv block in it,
+        # which the build refuses, test_rv_in_a_cut_subsection_refused).
+        h = self.cram_hub(plan="- Review view: 2 minutes of reading\n", sec1=sec1.replace(RV_PITFALL, ""), cram=None)
+        rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+        self.assertRefused(self.cram_hub(plan="- Review view: 2 minutes of reading\n", sec1=kept, cram=None),
+                           "over PLAN.md's 2")
+
+    def test_a_cut_subsection_leaves_whole_with_its_box_before_the_depth_line(self):
+        # The chassis and verify_page.mjs collect the cut h3s first and hide the whole subsection,
+        # so a box or rv block above the Depth line stays out too.
+        cut = ('<h3 id="sec-1-cut">1.0 Cut</h3>\n  ' + self.BOX + RV_PITFALL
+               + '<p class="connects"><strong>Depth:</strong> Not on Exam 1 <a class="slink">D1 p.2</a>.</p>\n  ')
+        sec1 = SEC1.replace('<h3 id="sec-1-basics">1.1 Basics</h3>\n',
+                            cut + '<h3 id="sec-1-basics">1.1 Basics</h3>\n  ' + self.BOX, 1)
+        shown = [e["tag"] + "#" + e["attrs"].get("id", "") + "." + e["attrs"].get("class", "")
+                 for e in assemble.review_parts(assemble.Tree(sec1).root["kids"][0])]
+        self.assertEqual(shown, ["h2#.", "h3#sec-1-basics.", "div#.concise"])
+        # One pattern on both sides: the JS reads `^Depth: Not on \S` on the whitespace-normalised
+        # text, so `Depth:Not on` (no space) cuts nothing there and nothing here.
+        loose = sec1.replace("<strong>Depth:</strong> Not on", "<strong>Depth:</strong>Not on", 1)
+        shown = [e["attrs"].get("id", "") for e in assemble.review_parts(assemble.Tree(loose).root["kids"][0])]
+        self.assertIn("sec-1-cut", shown)
 
     def test_a_concise_box_out_of_form_refused(self):
         li = '<li><strong>{}:</strong> x.</li>'
