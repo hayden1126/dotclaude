@@ -17,7 +17,7 @@ it comes after the intro and before ## Tier 1, once, and holds at least one row,
 an earlier short-plan row or on the Read already line (a tier's need, likewise, an earlier tier
 row). It replaces the old `**Out of time?**` line, which must link a Must-know list
 (`#sec-N-must-know`): an order with that line and no short plan was written before it and passes,
-with one WARN (OLD_OUT_OF_TIME, FB-015) naming 10-polish as the pass that replaces it; one with
+with one WARN (OLD_OUT_OF_TIME, FB-015) naming the 10-polish box pass that replaces it; one with
 both fails, and one with neither. It fails, naming the line, when a tier's minutes aren't its rows' sum or the
 intro's total and tier count aren't the tiers' (run B's two copies drifted apart on exactly
 this), a tier has no rows, Tonight has no item, a row or tier is out of order or off the format
@@ -85,8 +85,9 @@ TIER = re.compile(r"^## Tier (\d+): (.+) \((\d+) min\)$")
 # minutes.
 SHORT = re.compile(r"^## Short plan \((\d+) min\)$")
 SHORT_MAX = 75
-# A practice line: a mock not taken yet, or the timed practice (staff practice papers, else sets
-# not attempted) after the tier that prepares it. Text, not a reading row: the map leaves it out.
+# A practice line: a mock not taken yet, after the tier that prepares it, or the timed practice (the
+# first set PLAN.md's Timed practice line names) after the last tier. Text, not a reading row: the
+# map leaves it out. Any number passes, wherever it sits: an order with one per set still builds.
 PRACTICE_LINE = re.compile(r"^\*\*Then (the mock|timed practice):\*\*")
 # What ends a practice line's paragraph, a wrapped line's later lines exempt with its first: a blank
 # line, a heading, a numbered row or another `**Label:**` line.
@@ -131,7 +132,7 @@ MUST_KNOW_LABEL = ("a Must-know list's row carries no depth label: drop it, 10-p
 # A cram order written before the short plan carries the **Out of time?** line instead; it builds,
 # with this warning.
 OLD_OUT_OF_TIME = ("an **Out of time?** line and no ## Short plan section: a cram order written before "
-                   "the short plan, which still builds; a 10-polish pass replaces the line with "
+                   "the short plan, which still builds; a 10-polish box pass replaces the line with "
                    "the section")
 
 # The map's cram block, which assemble.py builds with map_block below (K02); check() runs the same

@@ -899,7 +899,7 @@ class AssembleTest(unittest.TestCase):
         warns = [line for line in out.splitlines() if "WARN" in line]
         self.assertEqual(len(warns), 1, out)
         self.assertIn("WARN: practice/cram-order.md: an **Out of time?** line and no ## Short plan section", warns[0])
-        self.assertIn("10-polish", warns[0])
+        self.assertIn("a 10-polish box pass replaces the line", warns[0])
         page = h.page()
         self.assertIn('<p class="edrill"><strong>Skip:</strong> nothing. <strong>Out of time?</strong> Read only '
                       'the Must-know lists: <a class="xref" href="#sec-1-must-know">§1</a>.</p>', page)

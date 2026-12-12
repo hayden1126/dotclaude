@@ -2,7 +2,9 @@
 
 The fixture cram order (tests/exam_prep/fixtures/mock/cram-order.md) passes against the sample
 hub's assembled notes page, and so does the template with its placeholders filled in order; the
-raw template fails on them. Broken one way at a time, the fixture fails naming the line: a
+raw template fails on them. The template's intro adds the timed practice and the mocks after the
+ranking with "plus" in each combination (a mock never ranks, FB-196), and it gives one timed
+practice line, the first set's, after the last tier. Broken one way at a time, the fixture fails naming the line: a
 tier's minutes that aren't its rows' sum, a tier with no rows or out of order, a row out of
 order, off the format, outside a tier or repeating a section, an id the notes page lacks, two
 link bases or one that isn't https://, no Skip line, a tier after Tonight, no Tonight or one with no item, another heading, no title, no
@@ -128,6 +130,46 @@ class Cram(unittest.TestCase):
 
     def test_the_raw_template_fails_on_its_placeholders(self):
         self.fails(read(TEMPLATE), "a {{ placeholder is left")
+
+    def test_the_templates_intro_never_says_a_mock_ranks_the_order(self):
+        # FB-196: a generated mock never ranks the order. The intro's practice slot adds the timed
+        # practice and the mocks after the ranking with "plus", in each combination, and with
+        # neither adds nothing.
+        text = read(TEMPLATE)
+        text = text[text.index("-->\n") + 4:]
+        intro = text[text.index("The night before"):text.index("\nRead in order")]
+        slot = re.search(r"\{\{ONE OF, BY WHAT FOLLOWS THE TIERS: ([^{}]+)\}\}", intro, re.S)
+        self.assertTrue(slot, intro)
+        cases = dict(c.split(": ", 1) for c in re.sub(r"\s+", " ", slot.group(1)).split(" | "))
+        self.assertEqual(cases, {"A TIMED PRACTICE LINE": ", plus the timed practice below",
+                                 "MOCKS": ", plus each mock below",
+                                 "BOTH": ", plus the timed practice and each mock below",
+                                 "NEITHER": "nothing"})
+        ranking = re.search(r"\{\{THE\s+RANKING SOURCE: [^{}]+\}\}", intro).group(0)
+        for case, words in cases.items():
+            with self.subTest(case):
+                line = re.sub(r"\s+", " ", intro.replace(ranking, "points per minute")
+                              .replace(slot.group(0), "" if words == "nothing" else words))
+                line = line.replace("{{TOTAL}}", "45").replace("{{TIERS}}", "2").replace("{{EXAM}}", "Exam 1")
+                self.assertNotIn("{{", line)
+                self.assertNotRegex(line, r"ranked by [^,.]*(each mock|timed practice)")
+                self.assertTrue(line.endswith("ranked by points per minute" + ("" if words == "nothing" else words) + "."),
+                                line)
+
+    def test_the_template_gives_one_timed_practice_line_after_the_last_tier(self):
+        # The approved item: ONE of the sets the Timed practice line names (the first: intake lists
+        # them best match first) gets a line, after the last reading tier, its own paragraph.
+        text = read(TEMPLATE)
+        text = text[text.index("-->\n") + 4:]
+        slots = re.findall(r"\{\{ONLY WITH A TIMED PRACTICE LINE IN PLAN\.md[^{}]*\}\}", text)
+        self.assertEqual(len(slots), 1, slots)
+        slot = re.sub(r"\s+", " ", slots[0])
+        self.assertIn("ONE LINE, FOR THE FIRST SET IT NAMES", slot)
+        self.assertNotIn("PER SET", slot)
+        self.assertIn("**Then timed practice:**", slot)
+        last_tier = max(m.start() for m in re.finditer(r"^## Tier \d", text, re.M))
+        self.assertLess(last_tier, text.index(slots[0]))
+        self.assertLess(text.index(slots[0]), text.index("**Skip:**"))
 
     def test_each_rule(self):
         row4 = f"4. [§1.2 Rules]({BASE}#sec-1-rules) (15 min)"
@@ -566,7 +608,7 @@ class Cram(unittest.TestCase):
         self.assertEqual(len(warns), 1, err)
         self.assertIn("WARN", warns[0])
         self.assertIn("an **Out of time?** line and no ## Short plan section", warns[0])
-        self.assertIn("10-polish", warns[0])
+        self.assertIn("a 10-polish box pass replaces the line with the section", warns[0])
         # It still links a Must-know list, and plain-text notes still name one.
         self.fails(self.old_form().replace("#sec-1-must-know), [§2]", "#sec-1-sums), [§2]")
                    .replace("#sec-2-must-know)", "#sec-2-walks)"),
