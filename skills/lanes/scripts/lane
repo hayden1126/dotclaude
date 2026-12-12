@@ -6674,6 +6674,7 @@ def close_record(repo: Repo,
     present: bool,
     judged: tuple[str, str] | None = None,
     verb: str = "done",
+    keep_branch: str | None = None,
 ) -> str:
     """Archive the lane's record and remove its worktree, all under install.lock: (a) under the
     lanes lock, re-read lane.json (a SessionEnd hook may have stamped endedAt, which the archive
@@ -6776,6 +6777,14 @@ def close_record(repo: Repo,
                 if wt_fd is None:
                     raise LaneError(f"git's worktrees dir is gone, so lane {lane_id}'s worktree "
                                     f"was not removed: {rerun}")
+                if keep_branch:
+                    # handover's judged branch, recorded once nothing is left to refuse before
+                    # the removal: a rerun after a failed close, the worktree gone, judges it
+                    # (handover_head), not lane.json's. Written any earlier, a close refused
+                    # above would leave it behind for a branch the lane may leave.
+                    with lanes_lock(repo, f"lane {lane_id}'s worktree was not removed: {rerun}"):
+                        lanelib.update_lane(repo, lane_id,
+                                            lambda x: x.update(handoverBranch=keep_branch))
                 remove_worktree(repo, lane_id, path, wt_fd)
             else:
                 if present:
@@ -7781,10 +7790,6 @@ def hand_over(args) -> None:
         end_lane(repo, lane, path, hits, "handover")
         sweep_open_sessions(path)
     outside_serves(repo, args.id, path)  # again: one may have left the lane meanwhile
-    # Recorded before close_record removes the worktree: a rerun after a failed close finds the
-    # branch the work is on there (handover_head), not lane.json's.
-    with lanes_lock(repo, f"lane {args.id} is not handed over yet: rerun `{rerun}`"):
-        lanelib.update_lane(repo, args.id, lambda x: x.update(handoverBranch=branch))
     hand_over_close(repo, lane, path, heads, branch, True, finishing_fd is not None)
 
 
@@ -7795,7 +7800,7 @@ def hand_over_close(repo: Repo, lane: dict, path: str, heads: dict[str, tuple[st
     take the branch, which is kept."""
     lane_id = lane["id"]
     archive = close_record(repo, lane, path, "handed-over", "handover", present, heads.get(path),
-                           "handover")
+                           "handover", branch)
     closed_cleanup(repo, lane_id, path, marked)
     say(f"lane {lane_id} handed over; archived to {archive}; branch {branch} kept")
     take = (f"lane new {lane_id} --reuse-branch" if branch == f"lane/{lane_id}" else

@@ -126,6 +126,36 @@ class Handover(HandoverBase):
         self.assertEqual(self.archived()["state"], "handed-over")
         self.assertEqual(self.git("rev-parse", "feat").strip(), head)
 
+    def test_a_close_refused_before_the_removal_leaves_no_judged_branch(self):
+        # Review round 3: a close refused in step (b), the worktree kept, must not leave the
+        # judged branch behind. The lane later moves back to chart-fix and loses its worktree
+        # by hand: the handover then names chart-fix, not the feat it left.
+        self.git("switch", "-q", "-c", "feat", cwd=self.path)
+        self.commit("chart.txt", "axis\n", cwd=self.path)
+        self.git("push", "-q", "origin", "feat", cwd=self.path)
+        self.hand_off()
+        lane_mod = test_cli.load_lane_script()
+        cwd = os.getcwd()
+        os.chdir(self.main)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    mock.patch.object(lane_mod, "install_hold",
+                                      side_effect=lane_mod.LaneError("an install holds it")):
+                with self.assertRaisesRegex(lane_mod.LaneError, "an install holds it"):
+                    lane_mod.cmd_handover(mock.Mock(id="chart-fix"))
+        finally:
+            os.chdir(cwd)
+        self.assertTrue(os.path.isdir(self.path))
+        self.assertNotIn("handoverBranch", self.lane_json("chart-fix"))
+        self.git("switch", "-q", "chart-fix", cwd=self.path)
+        self.commit("axis.txt", "ticks\n", cwd=self.path)
+        self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
+        head = self.git("rev-parse", "HEAD", cwd=self.path).strip()
+        self.git("worktree", "remove", "--force", self.path)
+        out = self.lane("handover", "chart-fix")
+        self.assertIn("branch chart-fix kept", out)
+        self.assertEqual(self.git("rev-parse", "chart-fix").strip(), head)
+
     def test_a_stale_lane_with_its_branch_pushed_hands_over(self):
         self.ready()
         head = self.git("rev-parse", "HEAD", cwd=self.path).strip()
