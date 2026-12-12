@@ -1,0 +1,165 @@
+"""skills/lanes/scripts/lane handover: the lead hands a pushed, handed-off lane to another device
+or person. park's gates run first, then the lane's sessions end, its record is archived as
+handed-over and its worktree removed; the branch is kept for the receiver's `lane new <id>
+--reuse-branch` (tests/lanes/test_coord.py covers the ledger and the receiver)."""
+import datetime
+import glob
+import json
+import os
+from unittest import mock
+
+import test_cli  # by module: a class imported by name would have its tests collected here too
+import test_park
+
+
+class HandoverBase(test_park.ParkBase):
+    def archived(self, lane_id="chart-fix"):
+        """The archived lane.json of lane_id's close, or None."""
+        found = glob.glob(os.path.join(self.common, "lanes", "_closed", f"{lane_id}-*",
+                                       "lane.json"))
+        return json.loads(self.read(found[0])) if found else None
+
+    def assertUntouched(self, p, *pids):
+        """A refusal before any signal (assertRefusedUntouched), and the lane still open."""
+        self.assertRefusedUntouched(p, *pids)
+        self.assertIsNone(self.archived())
+        self.assertEqual(self.lane_json("chart-fix")["state"], "active")
+
+
+class Handover(HandoverBase):
+    def test_it_ends_the_session_archives_the_record_and_keeps_the_branch(self):
+        self.ready()
+        self.flag()  # a parked lane hands over too, and its flag goes
+        (claude,) = self.claude()
+        head = self.git("rev-parse", "HEAD", cwd=self.path).strip()
+        out = self.lane("handover", "chart-fix")
+        self.assertIn(f"ended {claude} {self.comms[claude]} (lane session {self.SID})", out)
+        self.assertEqual(self.signals(), [(claude, "SIGTERM")])
+        self.assertFalse(os.path.exists(self.path))
+        self.assertEqual(self.git("rev-parse", "chart-fix").strip(), head)
+        rec = self.archived()
+        self.assertEqual((rec["id"], rec["state"], rec["outcome"]),
+                         ("chart-fix", "handed-over", "handover"))
+        self.assertIsNotNone(rec["closed"])
+        today = datetime.date.today().isoformat()
+        self.assertTrue(glob.glob(os.path.join(self.common, "lanes", "_closed",
+                                               f"chart-fix-{today}", ".lane", "STATUS.md")))
+        self.assertFalse(os.path.exists(os.path.join(self.common, "lanes", "chart-fix")))
+        self.assertEqual(glob.glob(self.flag_glob()), [])
+        self.assertEqual(glob.glob(self.proof()), [])
+        self.assertIn("lane chart-fix handed over; archived to", out)
+        self.assertIn("branch chart-fix kept", out)
+        # Not opted in: the branch is the id, so the receiver names it.
+        self.assertIn("then `lane new chart-fix --branch chart-fix --reuse-branch`", out)
+        self.assertEqual(json.loads(self.lane("ls", "--json")), [])
+
+    def test_a_lane_with_nothing_running_hands_over(self):
+        self.ready()
+        self.lane("handover", "chart-fix")
+        self.assertEqual(self.archived()["state"], "handed-over")
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_cmd_handover_releases_the_finishing_lock(self):
+        self.ready()
+        lane_mod = test_cli.load_lane_script()
+        with mock.patch.object(lane_mod, "hand_over", side_effect=lane_mod.LaneError("x")):
+            lane_mod.DONE_HELD.append(os.open(os.devnull, os.O_RDONLY))
+            with self.assertRaises(lane_mod.LaneError):
+                lane_mod.cmd_handover(None)
+        self.assertEqual(lane_mod.DONE_HELD, [])
+
+
+class HandoverRefusals(HandoverBase):
+    """Each refusal comes before any signal: nothing is signalled, archived or removed."""
+
+    def test_unpushed(self):
+        self.ready(push=False)
+        (claude,) = self.claude()
+        p = self.run_lane("handover", "chart-fix")
+        self.assertIn("is not on origin/chart-fix", p.stderr)
+        self.assertIn("rerun `lane handover chart-fix`", p.stderr)
+        self.assertUntouched(p, claude)
+
+    def test_dirty(self):
+        self.ready()
+        (claude,) = self.claude()
+        self.write(os.path.join(self.path, "notes.txt"), "draft\n")
+        p = self.run_lane("handover", "chart-fix")
+        self.assertIn("uncommitted or untracked files (notes.txt), which the handover would "
+                      "remove with the worktree", p.stderr)
+        self.assertIn("rerun `lane handover chart-fix`", p.stderr)
+        self.assertUntouched(p, claude)
+
+    def test_busy(self):
+        self.ready()
+        (claude,) = self.start(self.fake(self.path))
+        self.session_file(claude, status="busy")
+        p = self.run_lane("handover", "chart-fix")
+        self.assertIn("is busy (mid-turn), and handing over would cut its turn off", p.stderr)
+        self.assertIn("rerun `lane handover chart-fix`", p.stderr)
+        self.assertUntouched(p, claude)
+
+    def test_a_session_that_goes_busy_during_the_gates(self):
+        # mid_turn: the status read again with the survey, after the slow gates.
+        self.ready()
+        lane_mod = test_cli.load_lane_script()
+        (claude,) = self.claude()
+        with mock.patch.object(lane_mod, "HANDOFF_CHECK", self.flips_to(claude, "busy")):
+            cwd = os.getcwd()
+            os.chdir(self.main)
+            try:
+                with mock.patch.dict(os.environ, self.env, clear=True):
+                    with self.assertRaisesRegex(lane_mod.LaneError, "is busy"):
+                        lane_mod.cmd_handover(mock.Mock(id="chart-fix"))
+            finally:
+                os.chdir(cwd)
+        self.assertTrue(self.alive(claude))
+        self.assertEqual(self.signals(), [])
+        self.assertIsNone(self.archived())
+        self.assertTrue(os.path.isdir(self.path))
+
+    def flips_to(self, pid, status):
+        return test_park.Round1.flips_to(self, pid, status)
+
+    def test_a_lock_held_by_the_lane(self):
+        self.ready()
+        (claude,) = self.claude()
+        test_park.ParkRefusals.hold(self, "suite")
+        p = self.run_lane("handover", "chart-fix")
+        self.assertIn("holds the suite lock", p.stderr)
+        self.assertIn("rerun `lane handover chart-fix`", p.stderr)
+        self.assertUntouched(p, claude)
+
+    def test_run_from_a_lane(self):
+        self.ready()
+        (claude,) = self.claude()
+        p = self.run_lane("handover", "chart-fix", cwd=self.path)
+        self.assertIn("only the lead (the main checkout) hands lanes over", p.stderr)
+        self.assertUntouched(p, claude)
+
+    def test_a_failing_handoff_check(self):
+        self.commit("chart.txt", "axis\n", cwd=self.path)
+        self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
+        (claude,) = self.claude()
+        p = self.run_lane("handover", "chart-fix")
+        self.assertIn("handoff is incomplete", p.stderr)
+        self.assertIn("rerun `lane handover chart-fix`", p.stderr)
+        self.assertUntouched(p, claude)
+
+    def test_a_next_checkout(self):
+        # removable's check, before any signal: the remove would take .lane-next with it.
+        self.ready()
+        (claude,) = self.claude()
+        os.makedirs(os.path.join(self.path, ".lane-next", "tree"))
+        p = self.run_lane("handover", "chart-fix")
+        self.assertIn("which `handover` would delete with the worktree", p.stderr)
+        self.assertIn("rerun `lane handover chart-fix`", p.stderr)
+        self.assertUntouched(p, claude)
+
+    def test_a_stale_lane(self):
+        self.ready()
+        self.git("worktree", "remove", "--force", self.path)
+        p = self.run_lane("handover", "chart-fix")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("nothing to hand over (`lane done chart-fix` closes it)", p.stderr)
+        self.assertIsNone(self.archived())

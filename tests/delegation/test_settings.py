@@ -619,7 +619,8 @@ class Baseline(unittest.TestCase):
         excluded = S["sandbox"]["excludedCommands"]
         bare = ["lane init", "lane init *", "lane new *", "lane adopt *", "lane ls", "lane ls *",
                 "lane port ls", "lane port ls *", "lane port who *",
-                "lane open *", "lane done *", "lane park *", "lane go *", "lane sync",
+                "lane open *", "lane done *", "lane park *", "lane handover *", "lane go *",
+                "lane sync",
                 "lane sync-main *", "lane addr *", "lane lead"]
         self.assertEqual([p for p in excluded if p.split()[0] == "lane"], bare)
         self.assertNotIn("lane *", excluded)
@@ -628,7 +629,8 @@ class Baseline(unittest.TestCase):
             self.assertEqual([p for p in excluded if glob_match(p, cmd)], [], cmd)
         for cmd in ("lane ls", "lane ls --json", "lane port ls", "lane port ls web",
                     "lane port who 5191", "lane open chart-fix", "lane done chart-fix",
-                    "lane park chart-fix", "lane go chart-fix quiet", "lane sync-main 42",
+                    "lane park chart-fix", "lane park --self", "lane handover chart-fix",
+                    "lane go chart-fix quiet", "lane sync-main 42",
                     "lane sync", "lane addr lead", "lane lead"):
             self.assertTrue(any(glob_match(p, cmd) for p in excluded), cmd)
 
