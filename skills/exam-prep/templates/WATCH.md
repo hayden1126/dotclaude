@@ -138,8 +138,9 @@ lesson that records it (`references/lessons.md`).
   W37, one caption fetch at a time `--pause` seconds apart (default 3) with a 429 retried after 10,
   20 and 40 times the pause, the storyboard cut by Content-Length. An id already on disk (its info,
   a caption and a frame) is skipped, so a rerun fetches only what failed. Each candidate it can't
-  fetch gets one line in `_build/watch/fetch-log.md`, `- <id> (<topic>): <part>: <why>`, which the
-  judge reads; a rerun replaces the lines of the ids it fetches, and `--fresh` empties the log
-  first. It prints one line per id and `FETCHED: N ids, M not fetched`, and exits 0 when every
+  fetch gets one line in `_build/watch/fetch-log.md`, `- <id> (<topic>): <part>: <why>` (one with
+  no video_id, `- (no id) (<topic>): id: no video_id: <title>`), which the judge reads; a rerun
+  replaces the lines of the ids it fetches, and `--fresh` empties the log first. It prints one
+  line per candidate and `FETCHED: N ids, M not fetched`, and exits 0 when every
   candidate is on disk, 1 when any isn't (each logged; the build goes on), 2 on bad usage (no
   candidate file, a file off the search part's shape, no `yt-dlp` on PATH).

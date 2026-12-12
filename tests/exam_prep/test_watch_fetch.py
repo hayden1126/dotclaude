@@ -235,6 +235,26 @@ class WatchFetch(unittest.TestCase):
         self.assertIn("graphs a\\x1bb: not fetched\n", r.stdout)
         self.assertNotIn("\x1b", r.stdout)
 
+    def test_a_candidate_with_no_video_id_is_logged_counted_and_exits_1(self):
+        # The judge rejects a candidate as `not fetched` only when the log marks it, so one with
+        # no id must be in the log and counted, never just named on stdout with exit 0.
+        self.cand("cand-graphs.json", PLAIN)
+        path = os.path.join(self.root, "_build", "watch", "cand-graphs.json")
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        data["ideas"][0]["candidates"] += [{"title": "x", "video_id": None},
+                                           {"title": "y\nz", "video_id": ""}]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        for _ in range(2):  # a rerun replaces the lines, never piles them up
+            r = self.run_fetch()
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertEqual(self.log().splitlines(),
+                             ["- (no id) (graphs): id: no video_id: x",
+                              "- (no id) (graphs): id: no video_id: y\\nz"])
+            self.assertIn("FETCHED: 1 ids, 2 not fetched", r.stdout)
+        self.assertEqual({c.split()[1] for c in self.calls()}, {PLAIN})
+
     def test_a_video_id_that_isnt_a_string_is_the_shape_error(self):
         for bad in (12345678901, ["x"], {"id": GOOD}):
             with self.subTest(bad=bad):

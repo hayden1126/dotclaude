@@ -26,17 +26,19 @@ skipped whole, so a rerun fetches only what failed. A video id not of YouTube's 
 a-z 0-9 _ -, the whole id, a trailing newline included) is never passed to yt-dlp, and the log
 and stdout write it with its control characters, backslashes and non-ASCII escaped (`\\n`), so
 it stays on one line and a rerun replaces its line. A candidate with no video_id (or a null or
-empty one) is named on stdout and skipped; a video_id that isn't a string is the cand file's
-shape error (exit 2).
+empty one) is never fetched: it is logged and counted as not fetched, `- (no id) (<topic>): id:
+no video_id: <title>`, its title escaped the same way; a video_id that isn't a string is the
+cand file's shape error (exit 2).
 
 The fetch log, `_build/watch/fetch-log.md`, holds one line per candidate it couldn't fetch,
 `- <id> (<topic>): <part>: <why>[; <part>: <why>]`, which the judge reads (a candidate in it is
-rejected as `not fetched`). Each run replaces the lines of the ids it fetches: a re-fetch that
-succeeds takes its line out, and the lines of ids it didn't touch stay. `--fresh` empties the log
+rejected as `not fetched`). Each run replaces the lines of the ids it fetches, and the `(no id)`
+lines of each topic it reads: a re-fetch that succeeds takes its line out, and the lines of ids
+and topics it didn't touch stay. `--fresh` empties the log
 first (08-practice passes it on a build's first wave), so no earlier run's line reaches the judge;
 without it the log is kept.
 
-Output (stdout): one line per id, `<topic> <id>: <what was fetched or skipped>`, then
+Output (stdout): one line per candidate, `<topic> <id>: <what was fetched or skipped>`, then
 `FETCHED: N ids, M not fetched` (and the log's path when M > 0). Exit 0 when every candidate is
 on disk, 1 when any isn't (each in the log, and the build goes on), 2 on bad usage (no candidate
 file, a file that isn't UTF-8 JSON of the search part's shape, no `yt-dlp` on PATH). Stdlib only,
@@ -108,7 +110,9 @@ def candidates(root, topics):
                         if vid is not None and not isinstance(vid, str):
                             raise TypeError(f"video_id {vid!r} isn't a string")
                         if not vid:
-                            unnamed.append(c.get("title") or "(untitled)")
+                            title = c.get("title") or "(untitled)"
+                            if title not in unnamed:
+                                unnamed.append(title)
                         elif vid not in ids:
                             ids.append(vid)
             except (OSError, UnicodeDecodeError, ValueError) as e:
@@ -309,8 +313,12 @@ def main(argv=None):
     for topic, ids, unnamed in todo:
         folder = os.path.join(args.root, VIDEOS, topic)
         os.makedirs(folder, exist_ok=True)
+        log = [l for l in log if not l.startswith(f"- (no id) ({topic}):")]
         for title in unnamed:
-            print(f"{topic}: a candidate with no video_id, skipped: {title}")
+            shown = str(title).encode("unicode_escape").decode("ascii")
+            print(f"{topic} (no id): not fetched: no video_id: {shown}", flush=True)
+            missed += 1
+            log.append(f"- (no id) ({topic}): id: no video_id: {shown}")
         for vid in ids:
             shown = vid.encode("unicode_escape").decode("ascii")
             key = f"- {shown} ({topic}):"
