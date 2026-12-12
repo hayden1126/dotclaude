@@ -17,6 +17,8 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import unittest
 import zlib
 from unittest import mock
@@ -158,6 +160,288 @@ class SyncMain(LanesRepo):
         self.assertEqual(self.git("rev-parse", "refs/heads/main").strip(), proven)
         self.assertEqual(self.git("rev-parse", "refs/remotes/origin/main").strip(), proven)
         self.assertTrue(os.path.isdir(os.path.join(self.verified, "main.git")))
+        self.assertNotIn("lane:", p.stderr)
+
+    def release(self, local=True):
+        """A commit pushed on origin's main past the last merge (a release), fetched into the
+        shared repo: refs/remotes/origin/main points at it, and refs/heads/main when local."""
+        self.git("fetch", "-q", "origin", cwd=self.gh_clone)
+        self.git("reset", "-q", "--hard", "origin/main", cwd=self.gh_clone)
+        self.write(os.path.join(self.gh_clone, "VERSION"), "1.0\n")
+        self.git("add", "VERSION", cwd=self.gh_clone)
+        self.git("commit", "-q", "-m", "release", cwd=self.gh_clone)
+        self.git("push", "-q", "origin", "main", cwd=self.gh_clone)
+        self.git("fetch", "-q", "origin")
+        sha = self.git("rev-parse", "refs/remotes/origin/main").strip()
+        if local:
+            self.git("update-ref", "refs/heads/main", sha)
+        return sha
+
+    def test_a_base_ref_already_past_the_merge_stays(self):
+        # A release commit fetched before sync-main runs: the refs never go back to the merge.
+        proven = self.land({"hooks/x.sh": REAL})
+        released = self.release()
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.parents()[1], proven)
+        self.assertEqual(self.git("rev-parse", "refs/remotes/origin/main").strip(), released)
+        self.assertEqual(self.git("rev-parse", "refs/heads/main").strip(), released)
+        self.assertIn(f"already at {released[:12]}", p.stdout)
+        self.assertNotIn("lane:", p.stderr)
+
+    def test_on_the_base_itself_the_remote_ref_stays_past_the_merge(self):
+        # The lead's branch is main: only refs/remotes/origin/main is published, and kept.
+        self.git("checkout", "-q", "main")
+        pinned = self.git("rev-parse", "HEAD").strip()
+        proven = self.land({"hooks/x.sh": REAL})
+        released = self.release(local=False)
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.git("rev-parse", "refs/remotes/origin/main").strip(), released)
+        self.assertEqual(self.parents("main"), [pinned, proven])
+
+    def test_a_planted_commit_past_the_merge_is_reset(self):
+        # A lane commits on top of the merge in the shared repo and points both refs there: it
+        # is not on the base as the remote serves it, so sync-main puts them back at the merge.
+        proven = self.land({"hooks/x.sh": REAL})
+        self.git("fetch", "-q", "origin")
+        planted = self.git("commit-tree", "-m", "planted", f"{proven}^{{tree}}", "-p",
+                           proven).strip()
+        self.git("update-ref", "refs/remotes/origin/main", planted)
+        self.git("update-ref", "refs/heads/main", planted)
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.git("rev-parse", "refs/remotes/origin/main").strip(), proven)
+        self.assertEqual(self.git("rev-parse", "refs/heads/main").strip(), proven)
+        self.assertIn(planted[:12], p.stderr)
+
+    def test_a_base_ref_moved_during_the_publish_is_left_with_a_warning(self):
+        proven = self.land({"hooks/x.sh": REAL})
+        self.git("fetch", "-q", "origin")
+        other = self.git("commit-tree", "-m", "other", f"{proven}^{{tree}}").strip()
+        self.git("update-ref", "refs/remotes/origin/main", f"{proven}^1")  # behind: it moves
+
+        def patches(mod):
+            real = mod.tamper_gate
+
+            def racing(repo, then):
+                out = real(repo, then)
+                if "was not moved and the checkout" in then:  # publish's gate, after its reads
+                    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", other],
+                                   cwd=self.main, env=self.env, check=True)
+                return out
+            return [mock.patch.object(mod, "tamper_gate", racing)]
+        rc, out, err = self.sync_in("7", patches=patches)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.git("rev-parse", "refs/remotes/origin/main").strip(), other)
+        self.assertEqual(self.git("rev-parse", "refs/heads/main").strip(), proven)
+        self.assertIn("refs/remotes/origin/main was left where it is", err)
+
+    def test_a_commit_past_the_merge_but_not_on_the_base_is_reset(self):
+        # The merge commit sync-main makes descends from the PR's merge and sits in the store,
+        # but the remote never served it: on the base, not just past proven, keeps a ref.
+        proven = self.land({"hooks/x.sh": REAL})
+        seen = {}
+
+        def patches(mod):
+            real = mod.forward_from
+
+            def planting(repo, store, ref, proven_):
+                if ref == "refs/remotes/origin/main":
+                    seen["merge"] = self.git("--git-dir", store, "rev-parse",
+                                             "refs/heads/merged").strip()
+                    self.git("update-ref", ref, seen["merge"])
+                return real(repo, store, ref, proven_)
+            return [mock.patch.object(mod, "forward_from", planting)]
+        rc, out, err = self.sync_in("7", patches=patches)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.parents(seen["merge"])[1], proven)
+        self.assertEqual(self.git("rev-parse", "refs/remotes/origin/main").strip(), proven)
+        self.assertIn(seen["merge"][:12], err)
+
+    def test_a_symbolic_ref_swapped_in_after_the_read_is_never_followed(self):
+        proven = self.land({"hooks/x.sh": REAL})
+        pinned = self.git("rev-parse", "HEAD").strip()
+        self.git("fetch", "-q", "origin")
+        # At the lead's own commit: through a symbolic ref to lead, the compare-and-swap's old
+        # value would match, and the write would move lead.
+        self.git("update-ref", "refs/heads/main", pinned)
+        path = os.path.join(self.main, ".git", "refs", "heads", "main")
+        swapped = []
+
+        def patches(mod):
+            real = mod.tamper_gate
+
+            def swapping(repo, then):
+                out = real(repo, then)
+                if "was not moved and the checkout" in then and not swapped:
+                    swapped.append(1)  # at publish's first gate, after its reads
+                    self.git("update-ref", "-d", "refs/heads/main")
+                    self.write(path, "ref: refs/heads/lead\n")
+                return out
+            return [mock.patch.object(mod, "tamper_gate", swapping)]
+        rc, out, err = self.sync_in("7", patches=patches)
+        # Followed, the write would have moved lead to proven and the branch move refused.
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.parents(), [pinned, proven])
+
+    def test_a_base_ref_git_never_answers_for_only_warns(self):
+        proven = self.land({"hooks/x.sh": REAL})
+        self.git("fetch", "-q", "origin")
+        behind = self.git("rev-parse", f"{proven}^1").strip()
+        self.git("update-ref", "refs/remotes/origin/main", behind)
+
+        def patches(mod):
+            real = mod.sgit
+
+            def hanging(args, *a, **k):
+                if args[:2] == ["update-ref", "--no-deref"]:
+                    raise mod.LaneError("pointing it: git update-ref gave no answer within 1 s")
+                return real(args, *a, **k)
+            return [mock.patch.object(mod, "sgit", hanging)]
+        rc, out, err = self.sync_in("7", patches=patches)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.parents()[1], proven)
+        self.assertEqual(self.git("rev-parse", "refs/remotes/origin/main").strip(), behind)
+        self.assertIn("gave no answer", err)
+
+    def test_a_base_ref_read_git_never_answers_for_only_warns(self):
+        proven = self.land({"hooks/x.sh": REAL})
+        self.git("fetch", "-q", "origin")
+        behind = self.git("rev-parse", f"{proven}^1").strip()
+        self.git("update-ref", "refs/remotes/origin/main", behind)
+
+        def patches(mod):
+            real = mod.sgit
+
+            def hanging(args, *a, **k):
+                if args[:1] == ["for-each-ref"] and args[-1] == "refs/remotes/origin/main":
+                    raise mod.LaneError("reading it: git for-each-ref gave no answer within 1 s")
+                return real(args, *a, **k)
+            return [mock.patch.object(mod, "sgit", hanging)]
+        rc, out, err = self.sync_in("7", patches=patches)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.parents()[1], proven)
+        self.assertEqual(self.git("rev-parse", "refs/remotes/origin/main").strip(), behind)
+        self.assertIn("refs/remotes/origin/main was left where it is", err)
+
+    def test_a_reflog_link_planted_while_a_write_waits_refuses_the_next(self):
+        # LR4: a lane holds the first ref's lock until git gives up, and links the second
+        # ref's reflog meanwhile: the tripwire runs again before the second write.
+        proven = self.land({"hooks/x.sh": REAL})
+        pinned = self.git("rev-parse", "HEAD").strip()
+        self.git("fetch", "-q", "origin")
+        self.git("update-ref", "refs/remotes/origin/main", f"{proven}^1")
+        self.git("update-ref", "refs/heads/main", f"{proven}^1")
+        victims = []
+
+        def patches(mod):
+            real = mod.sgit
+
+            def waiting(args, *a, **k):
+                if args[:2] == ["update-ref", "--no-deref"] and not victims:
+                    victims.append(self.link_reflog("refs/heads/main"))
+                    raise mod.LaneError("pointing it: git update-ref gave no answer within 1 s")
+                return real(args, *a, **k)
+            return [mock.patch.object(mod, "sgit", waiting)]
+        rc, out, err = self.sync_in("7", patches=patches)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("logs/refs/heads/main", err)
+        self.assertEqual(self.read(victims[0]), "mine\n")
+        self.assertEqual(self.git("rev-parse", "refs/heads/lead").strip(), pinned)
+        os.unlink(os.path.join(self.common, "logs", "refs", "heads", "main"))
+
+    def test_a_ref_lock_a_lane_holds_is_never_waited_for(self):
+        # LR4: a lane makes git wait on a ref lock it holds (core.filesRefLockTimeout in the
+        # shared repo's config), links that ref's reflog once the tripwire has passed, then lets
+        # go: git's wait would end in a write through the link. sync-main never waits.
+        proven = self.land({"hooks/x.sh": REAL})
+        self.git("fetch", "-q", "origin")
+        self.git("update-ref", "refs/remotes/origin/main", f"{proven}^1")
+        self.git("config", "core.filesRefLockTimeout", "60000")
+        lock = os.path.join(self.common, "refs", "remotes", "origin", "main.lock")
+        self.write(lock, "")
+        victims, threads = [], []
+
+        def lane():
+            # Long enough that git has tried the lock on a loaded machine; without the pin it
+            # would wait out its 60 s.
+            time.sleep(3)
+            victims.append(self.link_reflog("refs/remotes/origin/main"))
+            os.unlink(lock)
+
+        def patches(mod):
+            real = mod.tamper_gate
+
+            def gate(repo, then):
+                out = real(repo, then)
+                if then.startswith("refs/remotes/origin/main was not moved") and not threads:
+                    threads.append(threading.Thread(target=lane))
+                    threads[0].start()
+                return out
+            return [mock.patch.object(mod, "tamper_gate", gate)]
+        try:
+            rc, out, err = self.sync_in("7", patches=patches)
+        finally:
+            for t in threads:
+                t.join()
+        self.assertEqual(self.read(victims[0]), "mine\n")
+        self.assertIn("refs/remotes/origin/main was left where it is", err)
+        os.unlink(os.path.join(self.common, "logs", "refs", "remotes", "origin", "main"))
+
+    def test_a_status_md_the_lead_deleted_stays_deleted(self):
+        # The carry removes from the merge a STATUS.md the lead's branch lacks, in the bare
+        # store (update-index --force-remove refuses there).
+        self.git("rm", "-q", "STATUS.md")
+        self.git("commit", "-q", "-m", "drop status")
+        pinned = self.git("rev-parse", "HEAD").strip()
+        proven = self.land({"hooks/x.sh": REAL, "STATUS.md": "# Status\n- main line\n"})
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.parents(), [pinned, proven])
+        self.assertNotIn("STATUS.md", self.git("ls-tree", "--name-only", "HEAD").split())
+        self.assertFalse(os.path.lexists(os.path.join(self.main, "STATUS.md")))
+
+    def test_a_symbolic_base_ref_is_never_written_through(self):
+        # A lane makes refs/heads/main a symbolic ref to the lead's branch: an update-ref that
+        # followed it would move the lead's branch to the merge, out from under the checkout.
+        proven = self.land({"hooks/x.sh": REAL})
+        pinned = self.git("rev-parse", "HEAD").strip()
+        self.git("update-ref", "-d", "refs/heads/main")
+        self.write(os.path.join(self.main, ".git", "refs", "heads", "main"),
+                   "ref: refs/heads/lead\n")
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.parents(), [pinned, proven])
+        self.assertEqual(self.git("symbolic-ref", "refs/heads/main").strip(), "refs/heads/lead")
+        self.assertIn("refs/heads/main is a symbolic ref", p.stderr)
+
+    def test_a_missing_base_ref_is_made_at_the_merge_whatever_else_shares_its_name(self):
+        # rev-parse would read refs/tags/refs/heads/main for a missing refs/heads/main.
+        proven = self.land({"hooks/x.sh": REAL})
+        self.git("fetch", "-q", "origin")
+        self.git("update-ref", "-d", "refs/heads/main")
+        self.git("update-ref", "refs/tags/refs/heads/main", f"{proven}^1")
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.git("show-ref", "--verify", "--hash", "refs/heads/main").strip(),
+                         proven)
+        self.assertNotIn("lane:", p.stderr)
+
+    def test_a_base_ref_that_cant_be_written_only_warns_with_gits_reason(self):
+        proven = self.land({"hooks/x.sh": REAL})
+        self.git("fetch", "-q", "origin")
+        behind = self.git("rev-parse", f"{proven}^1").strip()
+        self.git("update-ref", "refs/remotes/origin/main", behind)
+        lock = os.path.join(self.main, ".git", "refs", "remotes", "origin", "main.lock")
+        os.makedirs(os.path.dirname(lock), exist_ok=True)
+        self.write(lock, "")
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.parents()[1], proven)
+        self.assertEqual(self.git("rev-parse", "refs/remotes/origin/main").strip(), behind)
+        self.assertIn("refs/remotes/origin/main was left where it is", p.stderr)
+        self.assertIn(".lock", p.stderr)
 
     def test_every_fetch_skips_auto_maintenance(self):
         # LR3: a fetch's own `gc --auto` would run `worktree prune` sandbox-off; sync_env turns
@@ -1113,8 +1397,90 @@ class SyncMain(LanesRepo):
             return [mock.patch.object(mod, "sync_checkout", racing)]
         rc, out, err = self.sync_in("7", patches=patches)
         self.assertEqual(rc, 1, out + err)
-        self.assertIn("moved", err)
+        self.assertIn(f"is at {moved}", err)  # git's compare-and-swap, not a lock
+        self.assertIn("left where it is", err)
         self.assertEqual(self.git("rev-parse", "refs/heads/lead").strip(), moved)
+
+    def test_a_lead_ref_locked_before_the_update_says_so(self):
+        self.land({"hooks/x.sh": REAL})
+        pinned = self.git("rev-parse", "HEAD").strip()
+        lock = os.path.join(self.main, ".git", "refs", "heads", "lead.lock")
+
+        def patches(mod):
+            real = mod.sync_checkout
+
+            def locking(*a, **k):
+                out = real(*a, **k)
+                self.write(lock, "")
+                return out
+            return [mock.patch.object(mod, "sync_checkout", locking)]
+        rc, out, err = self.sync_in("7", patches=patches)
+        os.unlink(lock)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("lead.lock", err)
+        self.assertIn(f"lead couldn't move from {pinned[:12]}", err)
+        self.assertEqual(self.git("rev-parse", "refs/heads/lead").strip(), pinned)
+
+    def test_a_held_ref_lock_reads_as_one_not_as_the_network(self):
+        # Lane commands never wait on a lock, so a moment's overlap with another git's fetch
+        # fails at once: new and park say so, rather than blaming the network.
+        self.land({"hooks/x.sh": REAL})  # origin's main moves: the fetch updates the ref
+        lock = os.path.join(self.common, "refs", "remotes", "origin", "main.lock")
+        self.write(lock, "")
+        self.addCleanup(os.unlink, lock)
+        mod = load_lane_script()
+        here = os.getcwd()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            os.chdir(self.main)
+            try:
+                repo = mod.lanes_repo()
+                mod.harden_git_env(repo)
+                # park's remote_tip first: it fetches only for a commit the repo lacks, and a
+                # fetch that fails on the lock still brings the objects.
+                with self.assertRaises(mod.LaneError) as e2:
+                    mod.remote_tip(repo, "origin", "main", "x")
+                with self.assertRaises(mod.LaneError) as e:
+                    mod.fetched_base(repo, repo.config())
+            finally:
+                os.chdir(here)
+        self.assertIn("rerun `lane park x`", str(e2.exception))
+        for err in (str(e.exception), str(e2.exception)):
+            self.assertIn(mod.LOCK_HELD, err)
+            self.assertIn(lock, err)  # a stale one is named, with the way out
+            self.assertIn("remove it", err)
+            self.assertNotIn("network", err)
+
+    def test_lock_held_knows_gits_own_lock_failures(self):
+        # A packed branch's delete (done's branch -d) and a fetch's ref update, against a lock.
+        mod = load_lane_script()
+        self.git("branch", "gone")
+        self.git("pack-refs", "--all")
+        lock = os.path.join(self.common, "packed-refs.lock")
+        self.write(lock, "")
+        try:
+            p = subprocess.run(["git", "-c", "core.packedRefsTimeout=0", "branch", "-D", "gone"],
+                               cwd=self.main, env=self.env, capture_output=True, text=True)
+        finally:
+            os.unlink(lock)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(mod.lock_held(p.stderr, self.common), lock, p.stderr)
+        self.assertIsNone(mod.lock_held("fatal: unable to access 'https://x/': Could not resolve "
+                                        "host: x", self.common))
+        # The remote's own text never reads as a local lock: not its sideband or ERR lines, and
+        # not an ssh server's own stderr naming a file outside the repo's git dir.
+        inside = os.path.join(self.common, "refs", "y.lock")
+        for text in (f"remote: Unable to create '{inside}': File exists.",
+                     f"fatal: remote error: Unable to create '{inside}': File exists.",
+                     "Unable to create '/home/someone/x.lock': File exists.",
+                     f"Unable to create '{self.common}/../x.lock': File exists.",
+                     f"Unable to create '{self.common}/a\x00b.lock': File exists."):
+            with self.subTest(text):
+                self.assertIsNone(mod.lock_held(text, self.common))
+        # A lock that is itself a link is named, never its target (the repo's config here).
+        link = os.path.join(self.common, "refs", "heads", "x.lock")
+        os.symlink("../../config", link)
+        self.assertEqual(mod.lock_held(f"Unable to create '{link}': File exists.", self.common),
+                         link)
 
     def test_a_lead_ref_moved_before_the_pin_refuses_on_the_disk(self):
         # A lane points the lead's branch at a commit of its own before sync-main pins HEAD, and
@@ -1603,6 +1969,13 @@ class NoAutoMaintenance(CommitGraphOff):
         self.assertEqual(self.read("gc.auto", env), "0")
         self.assertEqual(self.read("maintenance.auto", env), "false")
 
+    def test_sync_env_never_waits_on_a_lock(self):
+        self.git("config", "core.filesRefLockTimeout", "-1")
+        self.git("config", "core.packedRefsTimeout", "-1")
+        env = load_lane_script().sync_env(self.common)
+        self.assertEqual(self.read("core.filesRefLockTimeout", env), "0")
+        self.assertEqual(self.read("core.packedRefsTimeout", env), "0")
+
     def test_harden_git_env_turns_auto_maintenance_off(self):
         self.git("config", "gc.auto", "1")
         mod = load_lane_script()
@@ -1611,6 +1984,16 @@ class NoAutoMaintenance(CommitGraphOff):
             env = dict(os.environ)
         self.assertEqual(self.read("gc.auto", env), "0")
         self.assertEqual(self.read("maintenance.auto", env), "false")
+
+    def test_harden_git_env_never_waits_on_a_lock(self):
+        self.git("config", "core.filesRefLockTimeout", "-1")
+        self.git("config", "core.packedRefsTimeout", "-1")
+        mod = load_lane_script()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            mod.harden_git_env(mock.Mock(common_dir=self.common))
+            env = dict(os.environ)
+        self.assertEqual(self.read("core.filesRefLockTimeout", env), "0")
+        self.assertEqual(self.read("core.packedRefsTimeout", env), "0")
 
 
 if __name__ == "__main__":

@@ -3998,6 +3998,25 @@ class SwitchedBranch(LanesRepo):
         self.lane("done", "chart-fix")
         self.assertEqual(self.git("branch", "--list", "chart-fix", "chart-next"), "")
 
+    def test_a_branch_a_held_lock_keeps_says_so_and_names_the_lock(self):
+        # done's git never waits on a lock: a packed branch's delete fails at once on a
+        # packed-refs.lock another git (or a killed one) holds, and the warning says so.
+        self.git("push", "-q", "origin", "chart-more:main", cwd=self.path)
+        self.git("pack-refs", "--all")
+        lock = os.path.join(self.main, ".git", "packed-refs.lock")
+        self.write(lock, "")
+        try:
+            p = self.run_lane("done", "chart-fix")
+        finally:
+            os.unlink(lock)
+        self.assertIn("branch chart-fix kept", p.stderr)
+        self.assertIn("another git held a ref lock", p.stderr)
+        self.assertIn(lock, p.stderr)
+        self.assertNotIn("squash merge", p.stderr)
+        self.assertNotIn("git branch -d", p.stderr)  # no command to paste: a branch name can
+        # hold shell syntax ($(...)), and the lead would paste it outside the sandbox
+        self.assertIn("chart-fix", self.git("branch", "--list", "chart-fix"))
+
     def test_a_branch_checked_out_elsewhere_keeps_its_upstream(self):
         # The lane switched away from chart-fix; the lead checks chart-fix out to test it.
         self.git("push", "-q", "origin", "chart-more:main", cwd=self.path)

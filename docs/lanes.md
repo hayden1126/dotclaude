@@ -1432,7 +1432,7 @@ writes that dir. settings.json denies it to the file tools
 settings hold both rules and the state dir is the default one (and while an install's window
 flag is there: the window bullet under Residuals). Its git calls read no global or system config
 but the `credential.*` keys the remote's fetch takes (LR7's Limits), run no hooks, fsmonitor or
-automatic gc, ignore replace objects and grafts, and speak only https, ssh and file. Three calls
+automatic gc, never wait on a lock (LR4: a lane could link a reflog during the wait), ignore replace objects and grafts, and speak only https, ssh and file. Three calls
 run outside that isolation: `git var` for the merge commit's author and committer, which reads
 the user's config (the identity is theirs, and only a name, email and date leave it), a `git
 config --file` that reads the per-worktree config switch from the shared repo's config file and
@@ -1497,7 +1497,17 @@ PLAN.md. sync-main keeps the lead's STATUS.md whole, takes PLAN.md's clean merge
 on a conflict), and refuses when the merge differs from the proven commit on any other path. When
 the lead's branch isn't the base, it points the base branch (`main`) and its remote-tracking ref
 at the proven commit, for display only. When the lead's branch is the base itself, that branch
-moves to the merge commit and only the remote-tracking ref goes to the proven commit. Then it prints
+moves to the merge commit and only the remote-tracking ref goes to the proven commit. Those refs
+only move forward: one already past the proven commit (a release commit fetched before the run)
+stays where it is, as long as the store's own fetch of the base holds it. A commit the store's
+fetch doesn't hold goes back to the proven commit with a warning, since a lane could make one on
+top of the merge in the shared repo. Each write is a compare-and-swap that never follows a symbolic
+ref, so a fetch that moved the ref during the run keeps its answer, and a ref that can't be written
+only warns. A symbolic ref at either name (git never makes one there) is left as it is with a
+warning: writing through it would move the ref it names, the lead's branch among them. Limit: a
+release pushed after the store's fetch and fetched into the shared repo before sync-main reads the
+refs still drops to the proven commit until the next fetch.
+Then it prints
 main's side of STATUS.md, and the lead adds back by hand any line that isn't an older carry (the
 keep-whole rule under "Where each type lives"). Rerun for a PR the branch already holds, it
 still compares the checkout, writes nothing and exits 0. When the branch holds a newer main than
