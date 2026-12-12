@@ -1259,6 +1259,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     open it after #218 merges. sync-main-forward also carries two hardening extras in the lane
     script (ref-lock timeouts pinned to 0, a carry fix in predict()). #218 merged 2026-12-12; it
     waits on a free cap slot (4 of 4 held).
+  - **Backlog: frontend-ui-discipline's hover gate misfires** (ui-bank, session 9e1b5320,
+    2026-12-12): SKILL.md lines 29 and 41 gate hover styles on `@media (hover:hover)`, but
+    Hayden's Windows Chrome laptop (mouse, no touch) reports `(hover: none)` true, `(pointer:
+    coarse)` false, maxTouchPoints 0, so every such style is dead for him (15 effects in ui-bank).
+    Fix shape from ui-bank: gate on the primary pointer, `@media (pointer: coarse)` for the touch
+    fallback and `@media not (pointer: coarse)` for desktop hover; JS `matchMedia('(pointer:
+    coarse)')`. Repro: headless Chromium `--blink-settings=primaryHoverType=1,...`.
   - **Queued lane: LR9** (private FINDINGS id; found by lane lr8, 2026-12-12; Hayden picked its own
     lane after lr8). Open with `--private-fix` once lr8 merges; brief from FINDINGS.
   - **Overlap to tell sync-main-forward at its unpark:** two-machine 3c-1 (branch
