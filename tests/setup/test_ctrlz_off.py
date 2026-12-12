@@ -1,0 +1,259 @@
+"""Ctrl+Z in tmux/claude.conf: a Claude pane gets a message instead of the key, so a stray press
+can't suspend the session; every other pane gets C-z as before (a shell's job control, an
+editor). A Claude pane is one whose #{pane_current_command} is `claude` or a bare version like
+2.1.303 (a versioned path's basename on Linux, the executable's name on macOS).
+
+These run a real tmux server with claude.conf sourced and a client attached through a pty, and
+press keys with `send-keys -K` on that client, so the key goes through the key tables as a typed
+key does (a plain send-keys skips them). tmux names a Linux pane by its foreground process's
+argv[0], so each pane runs a raw-mode reader exec'd under the name the case needs. tmux can't
+start inside the Bash sandbox, where these skip: run them sandbox-off once per change
+(`python3 -m unittest tests.setup.test_ctrlz_off`)."""
+import fcntl
+import os
+import pty
+import shlex
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import threading
+import time
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+CONF = os.path.join(REPO, "tmux", "claude.conf")
+SECTION = "# --- Ctrl+Z: off in Claude panes"
+MESSAGE = "Ctrl+Z is off in Claude panes"
+
+# Raw mode, as Claude Code reads keys: C-z arrives as the byte 0x1a, not as SIGTSTP. Records
+# what it reads up to the first `x` (the end marker every case presses last).
+READER = r"""
+import os, select, sys, time, tty
+out, ready = sys.argv[1], sys.argv[2]
+tty.setraw(0)
+open(ready, "w").close()
+got, end = b"", time.monotonic() + 30
+while b"x" not in got and time.monotonic() < end:
+    if select.select([0], [], [], 0.1)[0]:
+        got += os.read(0, 4096)
+with open(out + ".part", "wb") as f:
+    f.write(got)
+os.rename(out + ".part", out)
+"""
+
+# Runs the reader under argv[0] NAME (python -c's own argv[0] is "-c").
+LAUNCH = "import os, sys; os.execv(sys.executable, [sys.argv[1], '-I'] + sys.argv[2:])"
+
+
+def without_section(text):
+    """claude.conf with the Ctrl+Z section (its header up to the next blank line) cut out."""
+    start = text.index(SECTION)
+    end = text.find("\n\n", start)
+    return text[:start] + (text[end + 2:] if end != -1 else "")
+
+
+class Server:
+    """A tmux server on a temp socket, claude.conf (or the text given) sourced, holding one
+    session whose first window idles. Skips the test where tmux can't start."""
+
+    def __init__(self, test, conf_text=None):
+        self.test = test
+        self.tmp = tempfile.mkdtemp()
+        test.addCleanup(shutil.rmtree, self.tmp)
+        tmux = shutil.which("tmux")
+        if not tmux:
+            test.skipTest("tmux not installed")
+        self.server = [tmux, "-S", os.path.join(self.tmp, "sock"), "-f", "/dev/null"]
+        home = os.path.join(self.tmp, "home")
+        os.makedirs(home)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("TMUX")}
+        self.env = {**env, "HOME": home, "PATH": os.path.dirname(tmux) + os.pathsep + "/usr/bin:/bin",
+                    "XDG_STATE_HOME": os.path.join(self.tmp, "state"),
+                    "TERM": "xterm-256color", "SHELL": "/bin/sh"}
+        try:
+            start = self.run("new-session", "-d", "-s", "t", "-x", "100", "-y", "20",
+                             "sleep 600", timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            test.skipTest("tmux can't start here: %s" % e)
+        if start.returncode:
+            test.skipTest("tmux can't start here: %s" % start.stderr.strip()[:80])
+        test.addCleanup(subprocess.run, self.server + ["kill-server"], capture_output=True)
+        conf = CONF
+        if conf_text is not None:
+            conf = os.path.join(self.tmp, "claude.conf")
+            with open(conf, "w") as f:
+                f.write(conf_text)
+        p = self.run("source-file", conf)
+        test.assertEqual(p.returncode, 0, p.stderr)
+        self.run("set", "-g", "remain-on-exit", "on")
+
+    def run(self, *args, timeout=10):
+        return subprocess.run(self.server + list(args), capture_output=True, text=True,
+                              env=self.env, timeout=timeout)
+
+    def ask(self, fmt, target=None):
+        args = ["display-message", "-p"] + (["-t", target] if target else []) + [fmt]
+        return self.run(*args).stdout.strip()
+
+    def keys(self):
+        """list-keys, every table, with this server's temp dir (in the expanded $HOME paths)
+        named the same for every server."""
+        return self.run("list-keys").stdout.replace(self.tmp, "<tmp>").splitlines()
+
+
+class CtrlZ(unittest.TestCase):
+
+    def setUp(self):
+        self.tmux = Server(self)
+        self.reader = os.path.join(self.tmux.tmp, "reader.py")
+        with open(self.reader, "w") as f:
+            f.write(READER)
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 100, 0, 0))
+        client = subprocess.Popen(self.tmux.server + ["attach", "-t", "t"], stdin=slave,
+                                  stdout=slave, stderr=slave, env=self.tmux.env,
+                                  start_new_session=True)
+        os.close(slave)
+        self.addCleanup(os.close, master)
+        self.addCleanup(client.wait, 10)
+        self.addCleanup(client.terminate)
+        threading.Thread(target=self.drain, args=(master,), daemon=True).start()
+        end = time.monotonic() + 10
+        self.client = ""
+        while not self.client and time.monotonic() < end:
+            self.client = self.tmux.run("list-clients", "-F", "#{client_name}").stdout.strip()
+            time.sleep(0.05)
+        self.assertTrue(self.client, "the client never attached")
+
+    @staticmethod
+    def drain(fd):
+        """Read the client's screen so its pty never fills."""
+        try:
+            while os.read(fd, 65536):
+                pass
+        except OSError:
+            pass
+
+    def window(self, command):
+        """A new current window running command; its pane id."""
+        p = self.tmux.run("new-window", "-P", "-F", "#{pane_id}", command)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout.strip()
+
+    def reader_pane(self, name):
+        """A pane whose foreground process is the reader under argv[0] name; (pane, out)."""
+        out = os.path.join(self.tmux.tmp, "out-" + name)
+        ready = os.path.join(self.tmux.tmp, "ready-" + name)
+        pane = self.window("exec " + shlex.join(
+            [sys.executable, "-I", "-c", LAUNCH, name, self.reader, out, ready]))
+        self.wait(lambda: os.path.exists(ready), "the reader never started")
+        self.assertEqual(self.tmux.ask("#{pane_current_command}", pane), name)
+        return pane, out
+
+    def wait(self, check, why, timeout=10):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if check():
+                return
+            time.sleep(0.05)
+        self.fail(why)
+
+    def press(self, *keys):
+        for key in keys:
+            p = self.tmux.run("send-keys", "-K", "-c", self.client, key)
+            self.assertEqual(p.returncode, 0, p.stderr)
+
+    def received(self, out):
+        self.wait(lambda: os.path.exists(out), "the reader never got its end marker")
+        with open(out, "rb") as f:
+            return f.read()
+
+    def messages(self):
+        """How many times the message showed: show-messages logs each as `<time> <client>
+        message: <text>`, beside the keys and commands that ran (the bind's own text among
+        them)."""
+        return sum(line.endswith(" message: " + MESSAGE)
+                   for line in self.tmux.run("show-messages").stdout.splitlines())
+
+    def test_a_claude_pane_gets_a_message_not_the_key(self):
+        for name in ("claude", "2.1.303"):
+            with self.subTest(name=name):
+                pane, out = self.reader_pane(name)
+                shown = self.messages()
+                self.press("C-z", "x")
+                self.assertEqual(self.received(out), b"x")
+                self.assertEqual(self.messages(), shown + 1)
+
+    def test_every_other_pane_gets_the_key(self):
+        # `reader` stands in for vim; the rest are near misses of the two Claude names.
+        for name in ("reader", "claudex", "2.1", "2.1.303a"):
+            with self.subTest(name=name):
+                pane, out = self.reader_pane(name)
+                self.press("C-z", "x")
+                self.assertEqual(self.received(out), b"\x1ax")
+        self.assertEqual(self.messages(), 0)
+
+    def test_a_shells_job_control_still_suspends_its_job(self):
+        pane = self.window("bash --norc --noprofile -i")
+        self.wait(lambda: self.tmux.ask("#{pane_current_command}", pane) == "bash",
+                  "bash never started")
+        self.tmux.run("send-keys", "-t", pane, "sleep 60", "Enter")
+        self.wait(lambda: self.tmux.ask("#{pane_current_command}", pane) == "sleep",
+                  "sleep never ran")
+        with open("/proc/%s/stat" % self.tmux.ask("#{pane_pid}", pane)) as f:
+            job = int(f.read().rpartition(")")[2].split()[5])   # the tty's foreground group
+        self.press("C-z")
+
+        def stopped():
+            with open("/proc/%d/stat" % job) as f:
+                return f.read().rpartition(")")[2].split()[0] in ("T", "t")
+        self.wait(stopped, "C-z didn't stop the shell's job")
+        self.wait(lambda: self.tmux.ask("#{pane_current_command}", pane) == "bash",
+                  "the shell never took the terminal back")
+
+    def test_copy_mode_is_as_without_the_binding(self):
+        """In copy mode the mode's table goes first; C-z isn't in it, so tmux falls through to
+        the root table (show-messages logs the binding running). A Claude pane gets the
+        message and nothing else, staying in copy mode; any other pane ends as it would with no
+        C-z binding at all (tmux 3.7c: still in copy mode, the pane's program gets nothing)."""
+        def press_in_copy_mode(name):
+            pane, out = self.reader_pane(name)
+            self.tmux.run("copy-mode", "-t", pane)
+            shown = self.messages()
+            self.press("C-z")
+            time.sleep(0.3)
+            in_mode = self.tmux.ask("#{pane_in_mode}", pane)
+            self.tmux.run("send-keys", "-t", pane, "-X", "cancel")
+            self.wait(lambda: self.tmux.ask("#{pane_in_mode}", pane) == "0", "copy mode stuck")
+            self.press("x")
+            return in_mode, self.received(out), self.messages() - shown
+
+        self.assertEqual(press_in_copy_mode("claude"), ("1", b"x", 1))
+        bound = press_in_copy_mode("reader")
+        self.tmux.run("unbind", "-n", "C-z")
+        self.assertEqual(press_in_copy_mode("reader2"), bound)
+
+
+class Bindings(unittest.TestCase):
+
+    def test_the_section_adds_one_root_binding_and_changes_no_other(self):
+        """list-keys over every table, claude.conf against claude.conf without the section: the
+        root and copy-mode bindings claude.conf already had are all still there, unchanged."""
+        with open(CONF) as f:
+            text = f.read()
+        cut = without_section(text)
+        self.assertNotIn("C-z", cut)
+        self.assertNotIn("bind -n C-z", cut)
+        full = Server(self).keys()
+        before = Server(self, cut).keys()
+        added = sorted(set(full) - set(before))
+        self.assertEqual(sorted(set(before) - set(full)), [])
+        self.assertEqual(len(added), 1, added)
+        self.assertEqual(added[0].split()[1:4], ["-T", "root", "C-z"])
+
+
+if __name__ == "__main__":
+    unittest.main()
