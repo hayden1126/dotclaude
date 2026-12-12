@@ -1,12 +1,14 @@
 #!/usr/bin/python3 -I
 """thermal-log: an always-on machine log for diagnosing hard resets on a WSL2 PC (stdlib only).
 
-  thermal-log status                          newest row age of each half, the last boot; exit 1
-                                              when a half's newest row is over 30 s old
+  thermal-log status                          newest row age of each half, C: free, the last
+                                              boot; exit 1 when a half's newest row is over 30 s
+                                              old or the low-disk alert is failing
   thermal-log tail [-n N]                     the newest N rows of both halves, merged by time
   thermal-log around <UTC time> [--before MIN] [--after MIN]
   thermal-log around --last-41                the rows before the newest Kernel-Power 41
-  thermal-log sample [--once]                 the WSL half's sampler (a systemd user unit)
+  thermal-log sample [--once]                 the WSL half's sampler (a systemd user unit),
+                                              which also toasts when C: runs low
   thermal-log stage --lhm-zip ZIP             setup-thermal-log.sh's: check and stage the
                                               Windows half, print the elevated command
   thermal-log verify-install [--wait SECS]    setup's: the installed code, ACLs, task and a
@@ -18,7 +20,9 @@ boot and writes win-YYYYMMDD.jsonl in C:\\ProgramData\\dotclaude-thermal-log eve
 and GPU temperatures, clocks, power and throttle reasons, board rails and fans. This file's
 `sample` writes wsl/wsl-YYYYMMDD.jsonl there every 15 s: load, free memory, swap, and every
 lane lock holder (`lane locks --json`). Neither half needs the other, so a WSL hang stops only
-the WSL rows. Each row is one JSON object with v (format), t (UTC), src (win or wsl) and kind
+the WSL rows. The Windows rows record C:'s free space; `sample` toasts when it falls under a
+warning line (the SYSTEM task can't show a toast), and hooks/disk-free.sh says so at session
+start. Each row is one JSON object with v (format), t (UTC), src (win or wsl) and kind
 (sample, start, error); readers skip what they can't parse and show `-` for a missing key, so a
 newer format never breaks an older reader. Days are UTC; files older than KEEP_DAYS go.
 
@@ -35,6 +39,7 @@ import io
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -49,7 +54,16 @@ LANE = os.path.expanduser("~/.local/bin/lane")
 STATE = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
 PROC = "/proc"
 SELF = os.path.realpath(__file__)
-WIN_SRC = os.path.join(os.path.dirname(os.path.dirname(SELF)), "thermal-log-win")
+CHECKOUT = os.path.dirname(os.path.dirname(SELF))
+WIN_SRC = os.path.join(CHECKOUT, "thermal-log-win")
+TOAST_PS1 = os.path.join(CHECKOUT, "notify-toast.ps1")
+MUTE_STATE = os.path.join(CHECKOUT, "hooks", "mute_state.py")
+WSLPATH = "/usr/bin/wslpath"
+DISK = "/mnt/c"  # C:, as drvfs mounts it
+# The warning line in GB: one number, in a file sandboxed commands can't write. hooks/disk-free.sh
+# reads the same file by the same rule.
+DISK_MIN_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                             "dotclaude", "disk-free-min-gb")
 ROOT = "/mnt/c/Program Files/dotclaude-thermal-log"
 SYS32 = "/mnt/c/Windows/System32"
 POWERSHELL = SYS32 + "/WindowsPowerShell/v1.0/powershell.exe"
@@ -63,6 +77,11 @@ PERIOD = 15.0  # seconds between rows, both halves
 FRESH = 30.0  # status: a newest row older than this is stale
 KEEP_DAYS = 60
 LANE_WAIT = 10.0  # seconds `lane locks` may take before a row records locks_error
+GB = 1 << 30  # what Windows shows as a GB
+DISK_MIN_DEFAULT = 50  # GB: the warning line when DISK_MIN_FILE gives none
+DISK_STEP = 10  # GB: one more toast each time free space falls this much further
+DISK_REARM = 5  # GB over the line before the next fall under it toasts again
+TOAST_RETRY = 60.0  # seconds after a failed toast before the next try: rows keep their 15 s
 FORMAT = 1
 FILE_RE = re.compile(r"(win|wsl)-(\d{8})\.jsonl")
 
@@ -198,6 +217,16 @@ def holders(st) -> list[str]:
     return [str(line).split(" since ")[0] for line in lines]
 
 
+def alert_note(r: dict) -> str:
+    """A WSL row's disk alert: the toast it sent, or why it couldn't check or send one."""
+    out = ""
+    if get(r, "disk_alert", "free_gb") is not None:
+        out += f" | C: toast at {num(get(r, 'disk_alert', 'free_gb'), '{:.1f}')}G free"
+    if r.get("disk_alert_error"):
+        out += f" disk? {r['disk_alert_error']}"
+    return out
+
+
 def fmt_row(r: dict) -> str:
     t = stamp(r["_t"])[:19] + "Z"
     src, kind = r.get("src", "?"), r.get("kind", "sample")
@@ -209,7 +238,7 @@ def fmt_row(r: dict) -> str:
         return f"{t} win START os booted {r.get('os_start') or '?'}; {what}{lhm}"
     if kind == "start":
         return (f"{t} {src} START boot {r.get('boot_id') or '?'}, up "
-                f"{num(r.get('uptime_s'))} s")
+                f"{num(r.get('uptime_s'))} s" + alert_note(r))
     if kind == "error":
         return f"{t} {src} ERROR {r.get('error', '')}"
     if src == "win":
@@ -218,6 +247,8 @@ def fmt_row(r: dict) -> str:
         fans = get(r, "board", "fans_rpm")
         fan = (" fans " + "/".join(num(v) for v in fans.values())) \
             if isinstance(fans, dict) and fans else ""
+        free = get(r, "disk", "c_free_gb")
+        disk = f" | C: {num(free, '{:.1f}')}G free" if free is not None else ""
         return (f"{t} win cpu {num(get(r, 'cpu', 'pkg_c'), unit='C')} max "
                 f"{num(get(r, 'cpu', 'core_max_c'), unit='C')} "
                 f"{num(get(r, 'cpu', 'clock_max_mhz'), unit='MHz')} "
@@ -225,13 +256,13 @@ def fmt_row(r: dict) -> str:
                 f"{num(get(r, 'gpu', 'temp_c'), unit='C')} {num(get(r, 'gpu', 'power_w'), unit='W')} "
                 f"{num(get(r, 'gpu', 'sm_mhz'), unit='MHz')} "
                 f"thr {get(r, 'gpu', 'throttle') or '-'}"
-                + (f" | {rails}" if rails else "") + fan)
+                + (f" | {rails}" if rails else "") + fan + disk)
     if src == "wsl":
         locks = lock_summary(r.get("locks"))
         err = f" locks? {r['locks_error']}" if r.get("locks_error") else ""
         return (f"{t} wsl load {num(r.get('load1'), '{:.2f}')} mem "
                 f"{num(r.get('mem_avail_mb'), unit='M')} swap {num(r.get('swap_used_mb'), unit='M')}"
-                + (f" | {locks}" if locks else "") + err)
+                + (f" | {locks}" if locks else "") + err + alert_note(r))
     return f"{t} {src} {kind}"
 
 
@@ -298,6 +329,13 @@ def cmd_status(args) -> int:
                      if v is None]
             if nulls:
                 print(f"  sensors with no reading: {', '.join(nulls)}")
+            free, total = get(r, "disk", "c_free_gb"), get(r, "disk", "c_total_gb")
+            if free is not None:
+                print(f"  C: {num(free, '{:.1f}')} GB free of {num(total)} GB "
+                      f"(warns under {disk_min_gb()} GB)")
+        if src == "wsl" and r.get("disk_alert_error"):
+            print(f"  C: low-disk alert failing: {r['disk_alert_error']}")
+            rc = 1
     start = newest("win", "start")
     if start:
         print(fmt_row(start))
@@ -439,6 +477,163 @@ def boot_id() -> str | None:
         return None
 
 
+# ---- C: free space: the WSL half warns, since the SYSTEM task can't show a toast ------------
+
+def read_small(path: str, limit: int) -> bytes:
+    """Up to `limit` bytes of a regular file. Opened non-blocking, so a FIFO planted at the path
+    can't hang the sampler; anything but a regular file is an OSError."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"{path}: not a regular file")
+        return os.read(fd, limit)
+    finally:
+        os.close(fd)
+
+
+def disk_min_gb() -> int:
+    """The warning line in GB: DISK_MIN_FILE's first line, with spaces, tabs and CRs trimmed from
+    its ends, when that is 1 to 6 ASCII digits above 0. A file that is missing, unreadable or says
+    anything else gives the default: never no line. hooks/disk-free.sh reads it the same way (NUL
+    bytes dropped, as bash's read drops them)."""
+    try:
+        raw = read_small(DISK_MIN_FILE, 4096).replace(b"\0", b"")[:64]  # read -n 64 skips NULs
+        text = raw.split(b"\n")[0].strip(b" \t\r")
+    except OSError:
+        return DISK_MIN_DEFAULT
+    if re.fullmatch(rb"[0-9]{1,6}", text) and int(text) > 0:
+        return int(text)
+    return DISK_MIN_DEFAULT
+
+
+def disk_free_gb() -> float:  # a seam: tests patch it
+    st = os.statvfs(DISK)
+    return st.f_bavail * st.f_frsize / GB
+
+
+def alert_level(free: float, line: int) -> int | None:
+    """None over the line; under it 0, then one more per DISK_STEP GB further down."""
+    return None if free >= line else int((line - free) // DISK_STEP)
+
+
+def alert_state_path() -> str:
+    return os.path.join(STATE, "dotclaude", "disk-alert.json")
+
+
+def read_alert_state() -> tuple[int | None, int | None]:
+    """(level last toasted, the line it counts from), kept across restarts: with C: full,
+    `append` fails and systemd restarts the unit every 15 s. A part that can't be read is None:
+    one toast too many beats a silent miss."""
+    try:
+        state = json.loads(read_small(alert_state_path(), 4096))
+        level, line = state.get("level"), state.get("line")
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return None, None
+
+    def count(v):
+        return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+    return count(level), count(line)
+
+
+def write_alert_level(level: int | None, line: int) -> None:
+    path = alert_state_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump({"level": level, "line": line}, f)
+    os.replace(tmp, path)
+
+
+def wsl_to_win(path: str) -> str:
+    try:
+        p = subprocess.run([WSLPATH, "-w", path], capture_output=True, text=True, timeout=5,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Refusal(f"wslpath: {e}") from None
+    if p.returncode != 0 or not p.stdout.strip():
+        raise Refusal(f"wslpath exit {p.returncode}: {p.stderr.strip()[:200]}")
+    return p.stdout.strip()
+
+
+def sound_muted() -> bool:
+    """The device-wide sound mute (hooks/mute_state.py), read as notify.sh reads it: only when
+    something is at the flag's path. A flag that can't be read mutes nothing."""
+    flag = os.path.join(STATE, "dotclaude", "mute.json")  # mute_state.state_dir()'s rule
+    if not os.path.lexists(flag):
+        return False
+    try:
+        p = subprocess.run([sys.executable, "-I", MUTE_STATE, "check"], capture_output=True,
+                           text=True, timeout=5, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return p.stdout.split()[:1] == ["1"]
+
+
+def toast(message: str) -> None:
+    """A Windows toast through the checkout's notify-toast.ps1, the one the permission hook
+    shows. Silent under the device's sound mute; the toast mute doesn't skip it, as a warning
+    this rare is the point."""
+    argv = [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+            wsl_to_win(TOAST_PS1), "-Message", message]
+    if sound_muted():
+        argv.append("-Silent")
+    p = run_win(argv, 20, hint="")
+    if p.returncode != 0:
+        raise Refusal(f"toast: powershell exit {p.returncode}: {p.stderr.strip()[:200]}")
+
+
+# A failed toast's retry time (monotonic) and error, per process: the toast runs on the row
+# path and can block for half a minute when interop hangs, so it is tried once a TOAST_RETRY.
+RETRY = {"at": None, "error": None}
+
+
+def disk_alert() -> dict:
+    """Toast when C: is under the warning line: once at the crossing, once more per DISK_STEP GB
+    further down, again only after it climbs DISK_REARM GB over the line. A level saved under
+    another line counts as none and is cleared, since its steps were counted from that line (a
+    line lowered from 100 to 50 would otherwise hide every toast down to 0, and one changed and
+    changed back would bring an old level back). The fields it returns go in the row: the toast
+    sent, or why it couldn't check or send one (retried after TOAST_RETRY s, the error repeated
+    in each row till then). Known limit: a state write that fails leaves the next tick to toast
+    again; the row names it."""
+    try:
+        free = disk_free_gb()
+    except OSError as e:
+        return {"disk_alert_error": f"statvfs {DISK}: {e.strerror}"}
+    line = disk_min_gb()
+    saved_level, saved_line = read_alert_state()
+    level = alert_level(free, line)
+    last = saved_level if saved_line == line else None
+    stale = saved_line is not None and saved_line != line
+    if stale or (level is None and last is not None and free >= line + DISK_REARM):
+        # Cleared before any toast try, so a failed or pending one can't leave the old line's
+        # level to come back.
+        try:
+            write_alert_level(None, line)
+        except OSError as e:
+            return {"disk_alert_error": f"state: {e.strerror}"}
+    if level is None:
+        RETRY.update(at=None, error=None)  # a fresh crossing tries at once
+        return {}
+    if last is not None and level <= last:
+        return {}
+    if RETRY["at"] is not None and monotonic() < RETRY["at"]:
+        return {"disk_alert_error": RETRY["error"]}
+    try:
+        toast(f"C: has {free:.1f} GB free, under the {line} GB warning line. Free space before "
+              f"Docker or WSL fills it.")
+    except Refusal as e:
+        RETRY.update(at=monotonic() + TOAST_RETRY, error=str(e)[:300])
+        return {"disk_alert_error": RETRY["error"]}
+    RETRY.update(at=None, error=None)
+    out = {"disk_alert": {"free_gb": round(free, 2), "min_gb": line, "level": level}}
+    try:
+        write_alert_level(level, line)
+    except OSError as e:
+        out["disk_alert_error"] = f"state: {e.strerror}"
+    return out
+
+
 def cmd_sample(args) -> int:
     wsl_dir()
     t = now()
@@ -446,13 +641,15 @@ def cmd_sample(args) -> int:
         uptime = float(read_proc("uptime").split()[0])
     except (OSError, ValueError, IndexError):
         uptime = None
-    append(row_of("start", t, boot_id=boot_id(), uptime_s=uptime), t)
+    alert = disk_alert()  # before the first write: with C: full, that write fails
+    append(row_of("start", t, boot_id=boot_id(), uptime_s=uptime, **alert), t)
     prune(t)
     day = t.date()
     due = monotonic()
     while True:
         t = now()
-        append(row_of("sample", t, **system_row(), **lock_row()), t)
+        alert = disk_alert()
+        append(row_of("sample", t, **system_row(), **lock_row(), **alert), t)
         if t.date() != day:
             day = t.date()
             prune(t)
@@ -482,13 +679,16 @@ def sha256(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
 
-def run_win(argv: list[str], timeout: float = 30) -> subprocess.CompletedProcess:
+SETUP_HINT = " (run setup outside the Claude sandbox)"
+
+
+def run_win(argv: list[str], timeout: float = 30,
+            hint: str = SETUP_HINT) -> subprocess.CompletedProcess:
     """A Windows program by its System32 path (never PATH), its output decoded."""
     try:
         p = subprocess.run(argv, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise Refusal(f"{os.path.basename(argv[0])}: {e} (run setup outside the Claude sandbox)") \
-            from None
+        raise Refusal(f"{os.path.basename(argv[0])}: {e}{hint}") from None
     out = p.stdout.decode("utf-8", "replace").replace("\r", "")
     err = p.stderr.decode("utf-8", "replace").replace("\r", "")
     return subprocess.CompletedProcess(argv, p.returncode, out, err)

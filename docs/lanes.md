@@ -1414,7 +1414,7 @@ writes that dir. settings.json denies it to the file tools
 settings hold both rules and the state dir is the default one (and while an install's window
 flag is there: the window bullet under Residuals). Its git calls read no global or system config
 but the `credential.*` keys the remote's fetch takes (LR7's Limits), run no hooks, fsmonitor or
-automatic gc, ignore replace objects and grafts, and speak only https, ssh and file. Three calls
+automatic gc, never wait on a lock (LR4: a lane could link a reflog during the wait), ignore replace objects and grafts, and speak only https, ssh and file. Three calls
 run outside that isolation: `git var` for the merge commit's author and committer, which reads
 the user's config (the identity is theirs, and only a name, email and date leave it), a `git
 config --file` that reads the per-worktree config switch from the shared repo's config file and
@@ -1479,7 +1479,17 @@ PLAN.md. sync-main keeps the lead's STATUS.md whole, takes PLAN.md's clean merge
 on a conflict), and refuses when the merge differs from the proven commit on any other path. When
 the lead's branch isn't the base, it points the base branch (`main`) and its remote-tracking ref
 at the proven commit, for display only. When the lead's branch is the base itself, that branch
-moves to the merge commit and only the remote-tracking ref goes to the proven commit. Then it prints
+moves to the merge commit and only the remote-tracking ref goes to the proven commit. Those refs
+only move forward: one already past the proven commit (a release commit fetched before the run)
+stays where it is, as long as the store's own fetch of the base holds it. A commit the store's
+fetch doesn't hold goes back to the proven commit with a warning, since a lane could make one on
+top of the merge in the shared repo. Each write is a compare-and-swap that never follows a symbolic
+ref, so a fetch that moved the ref during the run keeps its answer, and a ref that can't be written
+only warns. A symbolic ref at either name (git never makes one there) is left as it is with a
+warning: writing through it would move the ref it names, the lead's branch among them. Limit: a
+release pushed after the store's fetch and fetched into the shared repo before sync-main reads the
+refs still drops to the proven commit until the next fetch.
+Then it prints
 main's side of STATUS.md, and the lead adds back by hand any line that isn't an older carry (the
 keep-whole rule under "Where each type lives"). Rerun for a PR the branch already holds, it
 still compares the checkout, writes nothing and exits 0. When the branch holds a newer main than
@@ -1894,7 +1904,7 @@ A repo or machine config it can't read goes under `errors`, the rest still print
 1. It runs sandboxed. The thermal log's WSL sampler (docs/thermal-log.md) calls it every 15 s
 and logs the answer, so the shape is a contract: add keys, never rename them.
 
-## Lanes on several devices (lane two-machine, PR 3a, 2026-12-08)
+## Lanes on several devices (lane two-machine, PRs 3a and 3b, 2026-12-08)
 
 Lanes may run on several devices, and a lane may change hands between devices and people
 (decisions in the lane's record, 2026-12-05 and 2026-12-07). Each device has its own lanes
@@ -1922,7 +1932,8 @@ this repo's ledger on top of the device's branch as fetched, and pushes it, neve
 the ledger lists the same lanes as last time, nothing is pushed. A refused push (another writer
 moved the branch since the fetch: the same `--device` on two machines) fails the sync and moves
 nothing. Then it writes a snapshot (`coord.json` beside the store) of every device's ledgers. It
-publishes only in a repo opted in with `lane init --push-ok`; elsewhere it fetches, and only
+publishes a repo's lanes only in a repo opted in with `lane init --push-ok`. Elsewhere it
+publishes this device's lead claim alone, with no lanes, when there is one (below), and else only
 empties a ledger this same checkout published while it was opted in (below). `new`,
 `adopt`, `open` (which unparks), `done` and `park` run the same sync as their last step in an
 opted-in repo, and a failure only warns (`coord: not published`): the lane stands, and a later
@@ -1956,12 +1967,99 @@ fetched, after the local lanes named, or alone when none is (so a remote conflic
 alone" line works). The trial runs sandboxed and never fetches, so a missing ref refuses with
 the bare `git fetch origin` to run first; an id this device has refuses too.
 
+**Messaging across devices (PR 3b).** A session on another device is reached by Claude Code's
+cross-session messaging, by its Remote Control name. That name is the session's title, which
+hooks/session-title.sh sets on each prompt, not the `--name` it launched with. So in a lanes repo
+the title starts with a key that names the session on every device:
+
+- `<project>/<lane id> · <summary>` in a lane's worktree.
+- `<project>/lead/<device> · <summary>` in the main checkout, only for the session the lead
+  record names (its session id is the record's `sessionId`). `<device>` is this machine's
+  coordination name (the machine config's `device`, read with its `coord-repo`, as `lane` reads
+  them); with no coordination repo the key is `<project>/lead`. The separator is `/`, never `@`:
+  SendMessage reads `name@team` and refuses any address holding `@`. Each device records its own lead,
+  so without the device two devices' leads would both title `<project>/lead` and the send rule
+  below couldn't pick one row.
+- Every other session keeps `<dir> · <summary>`.
+
+`<project>` is lanelib.project_name: the last path part of the base remote's URL (its last
+`url`, as `git config --get` reads it), lowercased, minus `.git` (`dotclaude` here). Lowercased
+because GitHub ignores case: two devices' clones of one repo give one key. Two lanes repos with
+the same repo name (`a/web` and `b/web`) share keys, so keep repo names distinct. The hook gets it with one git call, which reads the common dir's config, and
+makes that call only once it has found a lane or the lead. A key is never clipped, and the summary
+after it gets at least 8 characters, since the send rule below matches `"<key> · "`. With no
+lanelib beside the hook, no base remote, a broken lanes config or any other error, the title
+stays `<dir> · <summary>`, and so does the lead's with a machine config that won't read or a
+device name `lane init` would refuse. The tab bar strips the key as it strips a repo name.
+
+**The lead claim.** An explicit `lane lead` stamps a claim (its time, beside the lead record in
+the state dir, which no sandboxed Bash can write). On a device with a coordination repo it then
+runs the sync to publish it, and a failed sync only warns: the lead is taken here either way. The
+lane-identity hook's heal on a resume (`lane lead --expect-sid`) moves the lead record but never
+stamps the claim, so a resume on one device can't take the lead back from another device that
+claimed it since. The claim publishes from every repo: an opted-in repo's ledger carries it beside
+the lanes, and any other repo's ledger carries it alone. The newest claim across devices names
+the lead; a tie (claims are stamped to the second, so two devices claiming in the same second
+before either syncs tie) goes to the ledger pushed last (its `updated`), then to the greater
+device name, so every device gives the same answer. A claim stamped more than 5 minutes ahead of this device's
+clock is left out. Renaming a device (`lane init --device <new>`) leaves its old branch in the
+coordination repo with the same claim: the renamed device leaves that branch's claim out (its
+checkout id is its own) and still stamps its next claim past it, and other devices hand the lead
+to the new name's republished ledger by the tie rule, as long as that ledger was pushed last. A
+rename back to a name used before may push nothing new (a ledger unchanged but for its time isn't
+pushed), and then other devices pick the name left behind. So after any rename, delete the
+`device/<old>` branch in the coordination repo (or every board keeps showing its lanes) and run
+`lane lead` again from the lead's session: a fresh claim settles it on every device. A checkout
+id is the device's `coord.salt` hashed with the repo's path, so never copy `coord.salt` to
+another device (a restored home, a cloned disk image, a WSL export imported elsewhere): two
+devices with the same salt and repo path drop each other's claims, and each takes itself for the
+lead. On the copy, delete `coord.salt` (a new one is made at the next sync), give it its own name
+with `lane init --device <name>` (the machine config came with the copy), and, in a repo not
+opted in that already published under the old salt, take its ledger back as the two-clones
+paragraph below says. When another device's claim is the newest, the board adds `remote:
+lead claimed on <device> (<person>) <age> ago`, and, when this device also records a lead, a
+`coord: the lead is on <device> now` line. A `lane lead` here takes the lead back: it stamps its
+claim with now, or one second past the newest claim another device holds in the snapshot when
+that is later (that device's clock may run ahead), and when its sync brings a newer claim still,
+it stamps past that one and syncs once more. That holds for a clock up to 5 minutes ahead. A
+claim more than 5 minutes ahead is left out only until this device's clock comes within 5 minutes
+of it: from then on it counts, and it outranks every claim stamped before it, a `lane lead` here
+in the meantime included, so the lead goes back to that device. `lane lead` doesn't stamp past
+such a claim: its stamp would then sit more than 5 minutes ahead of every correct clock and be
+left out there too. The fix is the skewed device's clock.
+
+**`lane addr` for a session on another device.** `lane addr lead`, when the newest claim is
+another device's, and `lane addr <id>`, for a lane no record here holds that another device
+lists, print the key (`<project>/lead/<device>`, the claim's device, or `<project>/<id>`) on stdout instead of a `uds:` address.
+Stderr names the device, the claim's or ledger's age and the send rule: run ListAgents again and
+send to the live Remote Control row whose name starts `"<key> · "`, by its full name and
+`[ref]`; a bare key doesn't reach it. It reads this device's lane records, the repo's config
+(through git with no global or system config) and the snapshot, with no network and no write, so
+it works sandboxed. With no
+project name, no coordination repo or no snapshot, it answers as before.
+
+**Inbound messages.** settings.json sets `"crossSessionInbound": "accept"`, so a message from
+another session lands with no approval prompt in the receiver, and an unattended lane isn't
+stalled by one. The trade-off: any session on the account, on any device, can message any other
+without a prompt, so a session that read hostile content could try to steer others. Peer
+messages stay data, never commands. `isolatePeerMachines` stays unset.
+
 Known limits: the snapshot is as old as the last sync, which the board says. A device that never
-syncs again keeps its last ledger on the board, with its age. The ledger reads only the live
+syncs again keeps its last ledger on the board, with its age. The ledger lists only the live
 lanes of repos opted in with `--push-ok`; another repo's lanes stay off every other board, once a
-bare `lane sync` there has emptied any ledger it published while opted in. Two opted-in clones
-of one origin on one device share a project key, so each publish replaces the other's ledger:
-keep one clone per project per device, with its lanes as worktrees.
+bare `lane sync` there has emptied any ledger it published while opted in. A lead claim publishes
+from any repo. Two clones
+of one origin on one device share a project key. Two opted-in ones replace each other's ledger at
+each publish. A clone not opted in never replaces a ledger another clone wrote, so while one is
+there its lead claim isn't published (its sync says so). The checkout id can't tell another
+clone from this same clone after a move or a new `coord.salt`, so either makes its own old ledger
+read as another clone's, and its claim stops publishing. Then, if it is the only clone, take the
+ledger back: `lane init --push-ok`, a bare `lane sync` (which publishes the repo's lanes until the
+next sync), `lane init --no-push-ok`, and a bare `lane sync` again. `--push-ok` also turns on the
+standing push OKs (the lead branch, and `lane/<id>` branches for `lane new`) until the opt-out, so
+run the four back to back, with no session pushing or running `lane new` meanwhile. Keep one clone per project per device, with its lanes as worktrees. A session with no summary yet (no
+cached label and an empty prompt) is titled with the bare key, which the send rule misses until
+its next prompt.
 
 ## macOS (lane macos-port, 2026-11-30)
 
