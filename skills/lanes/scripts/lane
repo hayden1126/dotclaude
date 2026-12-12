@@ -1204,6 +1204,18 @@ def lane_head(lane: dict, heads: dict[str, tuple[str, str]]) -> tuple[str, str]:
     return lane["branch"], f"refs/heads/{lane['branch']}"
 
 
+def handover_head(lane: dict, heads: dict[str, tuple[str, str]]) -> tuple[str, str]:
+    """lane_head for `handover`: once the worktree is gone, the branch an earlier run judged
+    (handoverBranch, written just before its removal), not lane.json's branch, which a `git
+    switch` in the lane leaves behind. A rerun after a failed close then judges, and names to the
+    receiver, the branch the work is on."""
+    judged = lane.get("handoverBranch")
+    if (os.path.realpath(lane["path"]) not in heads and isinstance(judged, str)
+            and lanelib.valid_branch(judged)):
+        return judged, f"refs/heads/{judged}"
+    return lane_head(lane, heads)
+
+
 def branch_label(branch: str, ref: str) -> str:
     """lane_head's branch as `ls` and `whoami` show it."""
     return branch or f"(detached {ref[:12]})"
@@ -7198,7 +7210,7 @@ def on_origin(repo: Repo, lane: dict, heads: dict[str, tuple[str, str]],
     maybe a fork's; HEAD already in the base; a base on another remote) leave that branch
     without HEAD. (branch, ref) as lane_head gives them."""
     lane_id = lane["id"]
-    branch, ref = lane_head(lane, heads)
+    branch, ref = handover_head(lane, heads)
     if not branch:
         raise LaneError(f"lane {lane_id}'s worktree is on a detached HEAD at {ref[:12]}: check out "
                         f"its branch, then rerun `{rerun}`")
@@ -7739,7 +7751,7 @@ def hand_over(args) -> None:
     if present:
         removable(args.id, path, "handover")  # before any signal: the remove must not fail after
     park_gates(repo, lane, path, here, "handover", rerun, present)
-    branch = lane_head(lane, heads)[0]
+    branch = handover_head(lane, heads)[0]
     if not present:  # nothing runs in a path that is gone, so nothing to end (as `done`)
         sweep_open_sessions(path)
         outside_serves(repo, args.id, path)
@@ -7769,6 +7781,10 @@ def hand_over(args) -> None:
         end_lane(repo, lane, path, hits, "handover")
         sweep_open_sessions(path)
     outside_serves(repo, args.id, path)  # again: one may have left the lane meanwhile
+    # Recorded before close_record removes the worktree: a rerun after a failed close finds the
+    # branch the work is on there (handover_head), not lane.json's.
+    with lanes_lock(repo, f"lane {args.id} is not handed over yet: rerun `{rerun}`"):
+        lanelib.update_lane(repo, args.id, lambda x: x.update(handoverBranch=branch))
     hand_over_close(repo, lane, path, heads, branch, True, finishing_fd is not None)
 
 

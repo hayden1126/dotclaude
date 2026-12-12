@@ -91,6 +91,41 @@ class Handover(HandoverBase):
         self.assertEqual(self.git("rev-parse", "chart-fix").strip(), head)
         self.assertFalse(os.path.exists(os.path.join(self.common, "lanes", "chart-fix")))
 
+    def test_a_rerun_after_a_switch_names_the_branch_the_work_is_on(self):
+        # Review round 2: the lane switched to feat and pushed it, so run 1 judges feat; once
+        # the worktree is gone, lane_head falls back to lane.json's chart-fix. The rerun must
+        # still judge and name feat, which run 1 recorded before the removal.
+        self.git("switch", "-q", "-c", "feat", cwd=self.path)
+        self.commit("chart.txt", "axis\n", cwd=self.path)
+        self.git("push", "-q", "origin", "feat", cwd=self.path)
+        self.hand_off()
+        head = self.git("rev-parse", "HEAD", cwd=self.path).strip()
+        lane_mod = test_cli.load_lane_script()
+        real, calls = lane_mod.reread, []
+
+        def reread(*a, **k):
+            calls.append(1)
+            if len(calls) == 2:  # (c)'s, after the worktree's removal
+                raise lane_mod.LaneError("lane chart-fix's record moved")
+            return real(*a, **k)
+
+        cwd = os.getcwd()
+        os.chdir(self.main)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    mock.patch.object(lane_mod, "reread", reread):
+                with self.assertRaisesRegex(lane_mod.LaneError, "record moved"):
+                    lane_mod.cmd_handover(mock.Mock(id="chart-fix"))
+        finally:
+            os.chdir(cwd)
+        self.assertFalse(os.path.exists(self.path))
+        out = self.lane("handover", "chart-fix")
+        self.assertIn("branch feat kept", out)
+        self.assertIn("--branch feat --reuse-branch", out)
+        self.assertIn("origin/feat", out)
+        self.assertEqual(self.archived()["state"], "handed-over")
+        self.assertEqual(self.git("rev-parse", "feat").strip(), head)
+
     def test_a_stale_lane_with_its_branch_pushed_hands_over(self):
         self.ready()
         head = self.git("rev-parse", "HEAD", cwd=self.path).strip()
