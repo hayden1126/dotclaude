@@ -363,7 +363,10 @@ evidence ids.
     `_build/verify/examples.py`, and reruns it to rewrite `examples.out.md` (it refuses while the
     backbone lists the id); both checker files join the pass's paths, step 5.4 runs
     `compare_notes.py` in a course with a checker, and the fidelity
-    reviewer takes the cut id as no finding. The Polish brief's LENGTH variant carries the
+    reviewer takes the cut id as no finding. The scan greps the notes for `#<ex-id>` and lists
+    each line outside the cut example's own section file that links to it; step 5 rewords each
+    such line as it does one pointing at a cut figure (by that file's writer, else by the main
+    session), and step 7's report names each, so `linkcheck.py` passes at step 5.4's rebuild. The Polish brief's LENGTH variant carries the
     approved Depth labels and adds them. The pass reports the Review view's new minutes from
     `assemble.py`, keeps PLAN.md's `Review view:` line and retags to fill the freed budget; its
     default scope takes a section over its ceiling too (`11-next-exam`'s offer the same); its
@@ -388,11 +391,14 @@ evidence ids.
     order (`Timed practice: none: <why>` drops the line), and with no mock the hub runs as when
     every mock is declined (FB-195): PLAN.md's second sheet only with mocks, a reopen's exam gets
     mocks only on request, and space a scope cut frees is refilled with none pending (FB-140).
-    PLAN.md's `Timed practice:` line lists the sets best match first (the staff practice papers
-    before the unattempted sets, the most exam-like first), and the cram order gives the first one
-    line, after the last reading tier, saying to bring the paper and the misses back (`00-intake`,
-    the template and `08-practice` say so alike, and its Done when asks for the line unless PLAN.md's
-    is `none`). The student brings the timed practice's paper and misses back, and on their word
+    PLAN.md's `Timed practice:` line lists the staff practice papers, else the sets the student
+    hasn't attempted (one list or the other), the most exam-like first, and the cram order gives
+    one line, after the last reading tier, to the first set it names whose MANIFEST.md row isn't
+    `attempted` (none left, no line), saying to bring the paper and the misses back (`00-intake`,
+    the plan and cram order templates and `08-practice` say so alike). Its Done when asks for the
+    line unless PLAN.md's is `none` or every set it names is attempted; the main session checks
+    the line's set and place itself, since `cram_check.py` accepts practice lines anywhere
+    (FB-015). The student brings the timed practice's paper and misses back, and on their word
     `08-practice` step 8.6 records the set attempted and moves the sections the misses point at;
     `cram_check.py` skips the notes-link checks over a mock or timed practice line's whole
     paragraph (it ends at a blank line, a heading, a numbered row or another `**Label:**` line,
@@ -412,8 +418,8 @@ evidence ids.
     each with a `.hd` label; FB-139 points to it (N2.C10, N2.C27, N1.C31, N1.C32, I.O).
   - FB-022, FB-143: a pass that changes the Review view's minutes reports them without asking (the
     tutor's patch path, `assemble.py`'s over-budget message and a resumed polish pass too), and the
-    figure shortlist is named in the report, not asked, FB-062's row saying so too (M2.C4,
-    M2.C13, N2.C6).
+    figure shortlist is named in the report, not asked, FB-062's row saying so too; the row's
+    Home names `09-tutor` and `assemble.py`, which cite it (M2.C4, M2.C13, N2.C6).
   - K02, K67, K68: the round's hubs had the trials; all three kept (M1.G7, M2 (skill-fixes)). K02's cram block now
     renders `*italics*` and literal brackets, and `cram_check.py` refuses what `assemble.py`
     would, by one shared rule; K67's comparison lists an id-only example as reviewer-checked, and
@@ -441,7 +447,8 @@ evidence ids.
     topics; the tutor checks each answer for where the fact sits on the sheet, coined labels and
     undefined symbols before it goes out, answers from a held passage only on the student's go
     (the hub CLAUDE.md's held-passage rule says the same; FB-191's row names it),
-    and logs a gap found on the exam morning (M2.C9, M2.C11, M2.C17, N2.C11, N2.C18, N2.C23).
+    and logs a gap found on the exam morning, whose patch may not land in time (the notes and
+    the next exam keep it) (M2.C9, M2.C11, M2.C17, N2.C11, N2.C18, N2.C23).
   - FB-194, W40, L73, L75: `watch_fetch.py` fetches the watch list's captions and storyboard frames
     with W36 to W39's fixes; W37 and L73 name the four caption languages and retry an HTTP 429,
     W39 and L75 cut storyboard parts by Content-Length, header names in any case, WebP or JPEG

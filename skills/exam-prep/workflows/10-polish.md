@@ -216,7 +216,10 @@ step 1 says.
   words, cap) and each section over its ceiling, with the words to cut from each. A `Not on
   <exam>` subsection over its cap is listed as a note, never cut (FB-121). A cut that takes out a
   worked example (a second example, S35) is listed by its `ex-` id, so the student approves the
-  example's removal by name.
+  example's removal by name. For each example proposed for a cut, the scan greps the notes for
+  links to it (`grep -n '#<ex-id>' notes/*.md`) and lists, with the cut, every line outside the
+  example's own section file that links to it: a cut leaves those links dangling and
+  `linkcheck.py` fails at step 5.4's rebuild until step 5 rewords them.
 
 ## Step 4: Report
 
@@ -279,7 +282,7 @@ section's `Worked examples:` line in the backbone, and, in a course with a check
 section out of `_build/verify/examples.py` and reruns `python3 -I _build/verify/examples.py`, which
 must exit 0 and write `examples.out.md` again (it refuses while the backbone still lists the id);
 else `compare_notes.py` fails on the id the notes no longer hold. A line step 3 listed in another section's file as
-referring to a cut figure is reworded too: by that file's writer, its brief naming the line, when
+referring to a cut figure or linking to an approved cut example is reworded too: by that file's writer, its brief naming the line, when
 this pass spawns one for that file, else by the main session as item 1's forced change; either
 way that section's fragment takes the change, and step 7's report names each line. While a mock
 is untaken, each brief carries this pass's fence (step 1) as its reading limits. The main session
@@ -377,7 +380,7 @@ dropped. Log `look-back done` once every rejection is settled, before step 7's r
 3. The log: each item applied, changed (how), dropped (why) or beyond the list, and the fidelity
    review's outcome, or that it didn't run.
 4. The report to the student: what was applied, anything beyond the list (FB-170; each line
-   reworded in another section for a cut figure, step 5, among them), anything a stop
+   reworded in another section for a cut figure or a cut example, step 5, among them), anything a stop
    put back, a fidelity review that didn't run, the version, new Review view minutes the pass set
    (step 5.4, with "say so to change it"), and what to print, compile or paste again.
 5. Hand off and commit. In that same commit, the `Build running` line goes (hard rule 1) and

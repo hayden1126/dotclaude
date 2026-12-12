@@ -261,7 +261,7 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
    `proposed` (Step 7 commits it): the exact sentence (one short sentence at the point of
    confusion; the student's own insight is often the best one, A3.C16), the subsection, the text it
    follows or replaces, quoted, and for the sheet a one-line form when one fits (FB-166). A gap
-   found on the exam morning is still logged so, though no patch may land before the exam: the
+   found on the exam morning is still logged so, though its patch may not land in time: the
    notes and the next exam keep it. Don't offer
    it yet: every five questions, and before the session ends or a mock attempt starts, offer every
    `proposed` line together as one notes patch, in one message, so the student weighs one patch,
