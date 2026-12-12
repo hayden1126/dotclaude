@@ -85,9 +85,11 @@ TIER = re.compile(r"^## Tier (\d+): (.+) \((\d+) min\)$")
 # minutes.
 SHORT = re.compile(r"^## Short plan \((\d+) min\)$")
 SHORT_MAX = 75
-# A practice line: a mock not taken yet, after the tier that prepares it, or the timed practice (the
-# first set PLAN.md's Timed practice line names) after the last tier. Text, not a reading row: the
-# map leaves it out. Any number passes, wherever it sits: an order with one per set still builds.
+# A practice line: a mock not taken yet, after the tier that prepares it, or the timed practice
+# after the last tier: one line, for the first set PLAN.md's Timed practice line names (the staff practice
+# papers first, then the sets not attempted, each group the most exam-like first) whose MANIFEST.md
+# row isn't `attempted`, and none when none is left. Text, not a reading row: the map leaves it out.
+# Any number passes, wherever it sits: an order with one per set still builds.
 PRACTICE_LINE = re.compile(r"^\*\*Then (the mock|timed practice):\*\*")
 # What ends a practice line's paragraph, a wrapped line's later lines exempt with its first: a blank
 # line, a heading, a numbered row or another `**Label:**` line.

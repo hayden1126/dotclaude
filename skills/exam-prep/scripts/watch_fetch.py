@@ -33,7 +33,8 @@ The fetch log, `_build/watch/fetch-log.md`, holds one line per candidate it coul
 `- <id> (<topic>): <part>: <why>[; <part>: <why>]`, which the judge reads (a candidate in it is
 rejected as `not fetched`). Each run replaces the lines of the ids it fetches: a re-fetch that
 succeeds takes its line out, and the lines of ids it didn't touch stay. `--fresh` empties the log
-first, as a run's first fetch does, so no earlier run's line reaches the judge.
+first (08-practice passes it on a build's first wave), so no earlier run's line reaches the judge;
+without it the log is kept.
 
 Output (stdout): one line per id, `<topic> <id>: <what was fetched or skipped>`, then
 `FETCHED: N ids, M not fetched` (and the log's path when M > 0). Exit 0 when every candidate is
