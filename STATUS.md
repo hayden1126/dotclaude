@@ -1237,7 +1237,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - **Queued lane: LR8** (private FINDINGS id; found by sync-main-forward's review round 5,
     2026-12-11; Hayden picked its own lane). Fix in lanelib.py, which two-machine #218 changes, so
     open it after #218 merges. sync-main-forward also carries two hardening extras in the lane
-    script (ref-lock timeouts pinned to 0, a carry fix in predict()).
+    script (ref-lock timeouts pinned to 0, a carry fix in predict()). #218 merged 2026-12-12; it
+    waits on a free cap slot (4 of 4 held).
+  - **Overlap to tell sync-main-forward at its unpark:** two-machine 3c-1 (branch
+    `lane-lifecycle` from 35a74f7: `lane park --self`, `lane handover`) edits
+    `skills/lanes/scripts/lane`, `docs/lanes.md` and `tests/lanes/test_cli.py`, which #220
+    changes too. #220 merges first; 3c-1 resolves by keeping both. 3c-2 (lead take-over with
+    notes via the private coord repo) follows.
   - **Backlog: `lane sync-main` can move origin/main backwards** (Sapphire lead, 2026-12-11, seen
     twice): `publish()` in skills/lanes/scripts/lane points `refs/remotes/<remote>/<base>` (and a
     local base branch) at the proven PR merge unconditionally; a release commit fetched after the
