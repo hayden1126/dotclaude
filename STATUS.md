@@ -1122,6 +1122,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     (trial next, install at its turn), lr8 (#223 draft at b849447, parked; trial accepted; at its
     turn install and smoke from the branch, then ready). lr8's local `lr8-presquash-backup` holds
     private text: never push, delete after #223 merges.
+    Then ctrlz-off (#224 draft at 7737cdc, parked; trial accepted; at its turn merge main
+    keeping both README rows, fresh review of that, rerun test_ctrlz_off sandbox-off, install
+    and live smoke, ready).
   - **2026-12-12: #220 (sync-main-forward: LR8's sibling hardening, ref-lock timeouts, carry fix)
     merged as b14164e.** Chain: `lane sync-main 220` (931b5dc), reinstalled from main (no settings
     or tmux diff). Merge order now: retro #221, two-machine 3c-1 (merge main, resolve the lane
