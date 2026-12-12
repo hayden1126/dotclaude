@@ -1270,6 +1270,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     Correction (ui-bank, same day): the laptop ran Brave after its GPU-process crash limit (11
     D3D11 device-hung crashes) had disabled GPU; after a restart `(hover:hover)` works. The fix
     stays as low-priority robustness, its PR stating that trigger.
+  - **Backlog: Ctrl+Z off in Claude panes** (Vulcan lead, 2026-12-12): an accidental Ctrl+Z in a
+    lane window stopped the session, and `lane open` then started a second one. Ask: a root
+    binding in tmux/claude.conf that swallows C-z when `#{pane_current_command}` is `claude`
+    (with a message) and sends it elsewhere; a tmux test; check the Mac's process name.
+    Claude Code's keybindings.json can't (suspend isn't an action). docs/lanes.md and the lanes
+    skill describe Ctrl+Z-stopped sessions; they stay valid for other terminals.
   - **Queued lane: LR9** (private FINDINGS id; found by lane lr8, 2026-12-12; Hayden picked its own
     lane after lr8). Open with `--private-fix` once lr8 merges; brief from FINDINGS.
   - **Overlap to tell sync-main-forward at its unpark:** two-machine 3c-1 (branch
