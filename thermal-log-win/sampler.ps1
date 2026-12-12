@@ -13,6 +13,8 @@
 #          fan (nvidia-smi, 5 s cap: a hung driver shows as gpu_error, not a stalled log)
 #   board  every voltage, fan and temperature of the board's monitoring chips, plus v12, v5, v33
 #          and vcore picked out by name when the chip names them
+#   disk   C: free and total, in GB of 2^30 bytes (what Windows shows). The warning toast is the
+#          WSL half's (bin/thermal-log sample): a SYSTEM task can't show one to the user
 # A sensor it can't read is null, never a dropped row. A tick that throws writes an error row and
 # the loop goes on. At start it writes a start row with the OS boot time and the newest earlier
 # Kernel-Power 41 (its EventData), so `thermal-log around --last-41` needs no access to the event
@@ -176,6 +178,11 @@ function Board-Row {
     $row
 }
 
+function Disk-Row {
+    $d = New-Object IO.DriveInfo 'C'
+    [ordered]@{ c_free_gb = Round2 ($d.AvailableFreeSpace / 1GB); c_total_gb = Round2 ($d.TotalSize / 1GB) }
+}
+
 # ---- nvidia-smi ------------------------------------------------------------------------------
 
 $GpuFields = 'temperature.gpu,power.draw,clocks.sm,clocks.mem,clocks_event_reasons.active,utilization.gpu,pstate,fan.speed'
@@ -279,6 +286,7 @@ while ($true) {
         $row.cpu = Cpu-Row
         try { $row.gpu = Gpu-Row } catch { $row.gpu = $null; $row.gpu_error = $_.Exception.Message }
         $row.board = Board-Row
+        try { $row.disk = Disk-Row } catch { $row.disk = $null; $row.disk_error = $_.Exception.Message }
         Write-Row $row
     } catch {
         try { Write-Row ([ordered]@{ kind = 'error'; error = "$($_.Exception.Message)" }) } catch { }
