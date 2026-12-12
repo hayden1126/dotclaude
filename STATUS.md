@@ -1113,6 +1113,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     cooling. Slots: trial only, `--wait 3600`; heavy sandbox-off runs (the retro's browser suite)
     get a go only when `lane ls` shows no `machine: quiet` holder or queue; verify every trial log
     yourself; carry by `git show` of STATUS.md.
+  - **2026-12-12: #219 (disk-watch: C: free space in the thermal log, toast, session-start line)
+    merged as 237ed51.** Chain: `lane sync-main 219` (b831051), reinstalled from main (settings
+    diff only adds the `disk-free.sh` SessionStart hook), `./setup-tmux.sh` rc 0. Hayden runs the
+    elevated `./setup-thermal-log.sh` from main; then disk-watch checks `thermal-log status`.
   - **2026-12-12: #218 (two-machine 3b, cross-device lane messaging) merged as 35a74f7** on
     Hayden's ok in the lead's window; Mac smoke 5/5. Chain: `lane sync-main 218` (a01d875),
     reinstalled from main (two-machine's hold released; settings/tmux diffs only drop the lane's
