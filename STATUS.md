@@ -1116,7 +1116,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - **2026-12-12: #219 (disk-watch: C: free space in the thermal log, toast, session-start line)
     merged as 237ed51.** Chain: `lane sync-main 219` (b831051), reinstalled from main (settings
     diff only adds the `disk-free.sh` SessionStart hook), `./setup-tmux.sh` rc 0. Hayden runs the
-    elevated `./setup-thermal-log.sh` from main; then disk-watch checks `thermal-log status`.
+    elevated `./setup-thermal-log.sh` from main (done; status rc 0, one toast at C: 22.2 GB free);
+    lane disk-watch closed. C: fell from 79 GB to 22 GB free in about a day: Hayden's to look into.
   - **2026-12-12: #218 (two-machine 3b, cross-device lane messaging) merged as 35a74f7** on
     Hayden's ok in the lead's window; Mac smoke 5/5. Chain: `lane sync-main 218` (a01d875),
     reinstalled from main (two-machine's hold released; settings/tmux diffs only drop the lane's
