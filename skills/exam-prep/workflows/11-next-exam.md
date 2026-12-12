@@ -150,7 +150,9 @@ Draft each of these in `<root>`, as `00-intake` step 4 does, before showing anyt
   `<skill>/templates/hub-CLAUDE.md.tmpl`, with a line `Earlier exams:` naming each earlier exam,
   its date and its tag (the finished one added to any list already there); its Repo rules become
   the template's current ones, word for word, and its Tools line is kept, or found and written as
-  `00-intake` step 4 says when the hub lacks it. Of the course's schedule,
+  `00-intake` step 4 says when the hub lacks it; a kept line that names no package directory
+  (an older hub's `EXAM_PREP_PLAYWRIGHT=none` form) is rewritten in the template's NONE form,
+  which leaves the variable unset. Of the course's schedule,
   only this exam's date, time and length are copied: homework due dates and the lecture calendar
   are pointed to at their home, never copied (FB-181).
 - **The graded exam** (FB-182), when question 6 brought it: copied into `sources/` by name with a MANIFEST.md

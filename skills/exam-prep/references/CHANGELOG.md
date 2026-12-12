@@ -505,7 +505,8 @@ evidence ids.
     as done with its transcript and its length in Notes, or its STATUS line when no local tool
     transcribes it, since its Pages cell is `n/a`.
   - L22, K74: the hub CLAUDE.md's Tools line, with no package directory, leaves
-    `EXAM_PREP_PLAYWRIGHT` unset (M2.G7); each parallel agent keeps scratch files in a folder
+    `EXAM_PREP_PLAYWRIGHT` unset (M2.G7), and a reopen rewrites an older hub's `none` line in
+    that form (`11-next-exam` step 5); each parallel agent keeps scratch files in a folder
     named for its section or topic (M1.G9).
   - FB-191: `mock_leak.py --help` and its bare-run usage show the `--hub` form (N1.G5).
   - L77, new: zsh doesn't word-split an unquoted variable, so a command built in one runs as one
