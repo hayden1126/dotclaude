@@ -1,0 +1,599 @@
+"""The lead across devices (PR 3b part 1): lanelib.project_name names a repo by its base remote's
+URL; an explicit `lane lead` writes a claim beside the lead record and publishes it in this
+device's ledger (in a repo opted in with --push-ok or not); the board names a newer claim on
+another device; and `lane addr` answers a lead or lane on another device with the key its
+session's title starts with, never a uds: address."""
+import contextlib
+import datetime
+import json
+import os
+import time
+from unittest import mock
+
+import test_cli
+from _fixture import LanesRepo
+from test_cli import load_lane_script
+import test_coord  # by module: a class imported by name would have its tests collected here
+import lanelib  # noqa: E402  (on sys.path once _fixture is imported)
+
+
+class ProjectName(LanesRepo):
+    def repo(self):
+        return lanelib.Repo(self.main, self.common)
+
+    def set_url(self, url, remote="origin"):
+        self.git("config", "--file", os.path.join(self.common, "config"),
+                 f"remote.{remote}.url", url)
+
+    def test_the_base_remote_url_names_the_project(self):
+        for url, want in (("https://github.com/o/dotclaude.git", "dotclaude"),
+                          ("https://github.com/o/dotclaude", "dotclaude"),
+                          ("https://github.com/o/dotclaude.git/", "dotclaude"),
+                          ("ssh://git@github.com/o/my.proj.git", "my.proj"),
+                          ("git@github.com:o/dotclaude.git", "dotclaude"),
+                          ("git@host.example:dotclaude.git", "dotclaude"),
+                          ("file:///srv/repos/proj.git", "proj")):
+            with self.subTest(url):
+                self.set_url(url)
+                self.assertEqual(lanelib.project_name(self.repo()), want)
+
+    def test_the_name_is_lowercased(self):
+        # GitHub ignores case, and project_key lowercases: a clone of DotClaude on one device and
+        # of dotclaude on another must title alike, or the send rule's prefix misses.
+        self.set_url("https://github.com/O/DotClaude.git")
+        self.assertEqual(lanelib.project_name(self.repo()), "dotclaude")
+
+    def test_the_last_url_names_it_as_git_config_get_reads_it(self):
+        # remote_url (the ledger's project) reads `git config --get`, which takes the last.
+        self.set_url("https://github.com/o/first.git")
+        self.git("config", "--file", os.path.join(self.common, "config"), "--add",
+                 "remote.origin.url", "https://github.com/o/last.git")
+        self.assertEqual(lanelib.project_name(self.repo()), "last")
+
+    def test_the_local_origin_names_it_too(self):
+        self.assertEqual(lanelib.project_name(self.repo()), "origin")  # origin.git
+
+    def test_the_longest_remote_prefixing_the_base_wins(self):
+        self.set_url("https://github.com/o/plain.git")
+        self.set_url("https://github.com/fork/forked.git", remote="my/fork")
+        self.set_url("https://github.com/my/shorter.git", remote="my")  # prefixes it too
+        (cfg,) = self.config_files()
+        self.write(cfg, self.read(cfg).replace('base = "origin/main"', 'base = "my/fork/main"'))
+        self.assertEqual(lanelib.project_name(self.repo()), "forked")
+
+    def test_none_without_config_remote_or_usable_url(self):
+        plain = os.path.join(self.tmp, "plain")
+        self.git("init", "-q", plain, cwd=self.tmp)
+        self.assertIsNone(lanelib.project_name(lanelib.resolve(plain)))
+        for url in ("https://github.com/o/" + "x" * 101, "https://github.com/o/a\tb",
+                    "https://github.com/o/.git", "https://github.com/o/a b.git"):
+            with self.subTest(url):
+                self.set_url(url)
+                self.assertIsNone(lanelib.project_name(self.repo()))
+        self.git("remote", "remove", "origin")
+        self.assertIsNone(lanelib.project_name(self.repo()))
+
+    def test_one_git_call_with_no_inherited_git_env(self):
+        calls = []
+        real = lanelib.git
+
+        def spy(args, cwd, **kw):
+            calls.append((args, kw.get("env")))
+            return real(args, cwd, **kw)
+        with mock.patch.object(lanelib, "git", spy), \
+                mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL="/nonexistent"):
+            self.assertEqual(lanelib.project_name(self.repo()), "origin")
+        self.assertEqual(len(calls), 1, calls)
+        args, env = calls[0]
+        self.assertIn("--file", args)
+        self.assertIsNotNone(env)  # lanelib.git drops every inherited GIT_* given an env
+
+
+class ClaimBase(test_cli.LeadChain):
+    """A fake session in the main checkout runs `lane lead` (LeadChain); coord.git, a local bare
+    repo, is this device's (pc's) coordination repo once coord() runs."""
+
+    def setUp(self):
+        super().setUp()
+        self.coord_dir = os.path.join(self.tmp, "coord.git")
+        self.git("init", "-q", "--bare", "-b", "main", self.coord_dir, cwd=self.tmp)
+        self.coord_url = "file://" + self.coord_dir
+
+    def coord(self, *flags):
+        self.lane("init", "--device", "pc", "--person", "Hayden", "--coord-repo", self.coord_url,
+                  *flags)
+
+    def repo(self):
+        return lanelib.Repo(self.main, self.common)
+
+    @property
+    def claim_path(self):
+        return self.repo().claim_path
+
+    def ledger(self, device="pc"):
+        names = self.git("--git-dir", self.coord_dir, "ls-tree", "-r", "--name-only",
+                         f"refs/heads/device/{device}").split()
+        self.assertEqual(len(names), 1, names)
+        return json.loads(self.git("--git-dir", self.coord_dir, "show",
+                                   f"refs/heads/device/{device}:{names[0]}"))
+
+
+class LeadClaim(ClaimBase):
+    def test_lane_lead_writes_a_claim_beside_the_lead_record(self):
+        pid, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
+        self.assertEqual(os.path.dirname(self.claim_path), os.path.dirname(self.lead_path))
+        rec = json.loads(self.read(self.claim_path))
+        self.assertEqual(list(rec), ["at"])
+        self.assertIsNotNone(lanelib.parse_iso(rec["at"]))
+        self.assertEqual(lanelib.read_claim(self.repo()), rec["at"])
+        self.assertNotIn("coord", res["out"] + res["err"])  # no coordination repo here
+
+    def test_the_heal_on_resume_never_stamps_a_claim(self):
+        # `--expect-sid` is the lane-identity hook's heal: the same lead, carried on.
+        pid, res = self.act(["lead", "--expect-sid", self.MAIN_SID])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
+        self.assertFalse(os.path.exists(self.claim_path))
+        self.assertIsNone(lanelib.read_claim(self.repo()))
+
+    def test_a_lead_act_never_stamps_a_claim(self):
+        pid, res = self.act(["new", "api-docs"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
+        self.assertFalse(os.path.exists(self.claim_path))
+
+    def test_lane_lead_publishes_the_claim_in_a_repo_not_opted_in(self):
+        self.coord()
+        pid, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertIn("coord: published device/pc's lead claim", res["out"])
+        self.assertIn("its lanes aren't published", res["out"])
+        rec = self.ledger()
+        self.assertEqual((rec["device"], rec["person"], rec["lanes"]), ("pc", "Hayden", []))
+        self.assertEqual(rec["lead"], lanelib.read_claim(self.repo()))
+
+    def test_lane_lead_publishes_lanes_and_claim_in_an_opted_repo(self):
+        self.coord("--push-ok")
+        self.lane("sync")
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        rec = self.ledger()
+        self.assertEqual([x["id"] for x in rec["lanes"]], ["chart-fix"])
+        self.assertEqual(rec["lead"], lanelib.read_claim(self.repo()))
+
+    def test_a_failed_publish_only_warns(self):
+        self.coord()
+        os.rename(self.coord_dir, self.coord_dir + "-moved")
+        pid, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
+        self.assertIn("coord:", res["err"])
+        self.assertIn("lane sync", res["err"])
+        self.assertIsNotNone(lanelib.read_claim(self.repo()))
+
+
+class ReadClaim(LanesRepo):
+    def test_anything_odd_is_no_claim(self):
+        repo = lanelib.Repo(self.main, self.common)
+        self.assertIsNone(lanelib.read_claim(repo))
+        good = "2026-12-08T10:00:00+00:00"
+        lanelib.write_claim(repo, good)
+        self.assertEqual(lanelib.read_claim(repo), good)
+        for bad in ('{"at": "yesterday"}', '{"at": 5}', '["2026-12-08T10:00:00+00:00"]',
+                    "not json", '{"at": "' + good + " " * 300 + '"}', "[" * 5000 + "]" * 5000):
+            with self.subTest(bad[:40]):
+                self.write(repo.claim_path, bad)
+                self.assertIsNone(lanelib.read_claim(repo))
+        os.unlink(repo.claim_path)
+        self.write(os.path.join(self.tmp, "elsewhere.json"), json.dumps({"at": good}))
+        os.symlink(os.path.join(self.tmp, "elsewhere.json"), repo.claim_path)
+        self.assertIsNone(lanelib.read_claim(repo))  # read_head never follows a link
+
+
+def ago(secs):
+    """A UTC stamp secs ago (negative: ahead)."""
+    then = time.time() - secs  # wall clock
+    return datetime.datetime.fromtimestamp(then, datetime.timezone.utc).isoformat(
+        timespec="seconds")
+
+
+class Remote(test_coord.CoordBase):
+    """This checkout is device pc; Device mac another, both opted in. A claim is written as
+    `lane lead` writes it (lanelib.write_claim), in that device's state dir."""
+
+    def setUp(self):
+        super().setUp()
+        self.join()
+        self.mac = test_coord.Device(self, "mac", "Hayden")
+
+    def repo(self):
+        return lanelib.Repo(self.main, self.common)
+
+    def claim(self, at, device=None):
+        """Write a claim on this device, or on device (a Device), as `lane lead` would."""
+        env = device.env if device else self.env
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=env["XDG_STATE_HOME"]):
+            main = device.main if device else self.main
+            lanelib.write_claim(lanelib.Repo(main, os.path.join(main, ".git")), at)
+
+    def record_lead(self, at):
+        lanelib.write_lead(self.repo(), {"pid": 1, "procStart": 1, "sessionId": "s-1",
+                                         "tmux": None, "at": at})
+
+    def mac_claims(self, secs_ago=60):
+        self.claim(ago(secs_ago), self.mac)
+        self.mac.lane("sync")
+        self.lane("sync")
+
+    def addr(self, lane_id):
+        return self.run_lane("addr", lane_id)
+
+    def assertRemote(self, p, key, *needles):
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(p.stdout, key + "\n")
+        self.assertEqual(len(p.stderr.splitlines()), 1, p.stderr)
+        for needle in ("(on mac, ", "coordination copy synced", "no uds: address",
+                       "Run ListAgents again", f'whose name starts "{key} · "',
+                       f'a bare "{key}" doesn\'t reach it', *needles):
+            self.assertIn(needle, p.stderr)
+
+    def assertLocal(self, p, needle):
+        """Today's answer: no session runs here in these tests, so the local path refuses."""
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(p.stdout, "")
+        self.assertIn(needle, p.stderr)
+
+
+class Board(Remote):
+    def test_a_newer_claim_on_another_device_shows(self):
+        self.mac_claims()
+        board = self.lane("ls")
+        self.assertRegex(board, r"remote: lead claimed on mac \(Hayden\) 1m ago")
+        self.assertNotIn("lead is on", board)  # no lead recorded here
+
+    def test_a_lead_recorded_here_is_told_the_lead_is_elsewhere(self):
+        self.record_lead(ago(3600))
+        self.claim(ago(3600))
+        self.mac_claims()
+        board = self.lane("ls")
+        self.assertIn("remote: lead claimed on mac", board)
+        self.assertIn("the lead is on mac", board)
+
+    def test_no_line_when_this_device_holds_the_newest_claim_or_none_exists(self):
+        self.record_lead(ago(10))
+        self.lane("sync")
+        self.mac.lane("sync")
+        self.assertNotIn("lead", self.lane("ls"))
+        self.claim(ago(10))
+        self.mac_claims(secs_ago=600)
+        board = self.lane("ls")
+        self.assertNotIn("lead claimed", board)
+        self.assertNotIn("lead is on", board)
+
+    def test_a_claim_alone_from_a_repo_not_opted_in_is_read(self):
+        self.mac.lane("init", "--no-push-ok")
+        self.mac_claims()
+        names = self.git("--git-dir", self.coord, "ls-tree", "-r", "--name-only",
+                         "refs/heads/device/mac").split()
+        rec = json.loads(self.git("--git-dir", self.coord, "show",
+                                  f"refs/heads/device/mac:{names[0]}"))
+        self.assertEqual(rec["lanes"], [])
+        self.assertIn("remote: lead claimed on mac", self.lane("ls"))
+
+
+class SyncUnderTheLock(Remote):
+    def test_a_claim_stamped_while_the_sync_waits_for_the_lock_is_the_one_pushed(self):
+        # A sync waiting on the store's lock while a `lane lead` stamps a newer claim (and its
+        # own sync pushes it) must push the claim current when it holds the lock, never the
+        # older one it would have read before waiting.
+        self.claim(ago(60))
+        newer = ago(1)
+        mod = load_lane_script()
+        real = mod.store_guard
+
+        @contextlib.contextmanager
+        def guard(*a, **k):
+            self.claim(newer)
+            with real(*a, **k) as held:
+                yield held
+        with mock.patch.dict(os.environ, self.env), \
+                mock.patch.object(mod, "store_guard", guard):
+            mod.coord_sync(self.repo(), mod.coord_config(), publish=True)
+        self.assertEqual(self.ledger("pc")["lead"], newer)
+
+
+class RemoteLeads(Remote):
+    """remote_leads checks each field of other devices' ledgers, as remote_lanes does."""
+
+    def test_each_field_is_checked(self):
+        mod = load_lane_script()
+        _, key = mod.own_project(self.repo())
+        good = ago(60)
+        snap = {"devices": {
+            "mac": {key: {"lead": good, "person": "Hayden", "lanes": []}},
+            "lin": {key: {"lead": good, "person": "a\nb"}},  # no lanes, a bad person
+            "BAD!": {key: {"lead": good}},
+            "long": {key: {"lead": good + " " * 40}},
+            "word": {key: {"lead": "yesterday"}},
+            "num": {key: {"lead": 5}},
+            "ahead": {key: {"lead": ago(-3600)}},  # a claim from the future never wins
+            "other": {"another__project": {"lead": good}},
+            "list": {key: ["not", "a", "ledger"]},
+            "pc": {key: {"lead": good}},  # this device's own
+        }}
+        coord = mod.Coord(self.coord_url, "pc", "Hayden")
+        got = mod.remote_leads(self.repo(), coord, snap)
+        self.assertEqual(got, [{"device": "lin", "person": "", "at": good},
+                               {"device": "mac", "person": "Hayden", "at": good}])
+
+    def test_a_claim_far_ahead_counts_once_the_clock_comes_within_the_skew(self):
+        # As docs/lanes.md says: left out only until this clock is within CLAIM_SKEW of it, and
+        # claim_after never stamps past it meanwhile.
+        mod = load_lane_script()
+        _, key = mod.own_project(self.repo())
+        far = ago(-(mod.CLAIM_SKEW + 100))
+        snap = {"devices": {"mac": {key: {"lead": far, "lanes": []}}}}
+        coord = mod.Coord(self.coord_url, "pc", "Hayden")
+        self.assertEqual(mod.remote_leads(self.repo(), coord, snap), [])
+        now = ago(0)
+        with mock.patch.object(mod, "coord_config", lambda: coord), \
+                mock.patch.object(mod, "coord_snapshot", lambda c: snap):
+            self.assertEqual(mod.claim_after(self.repo(), now), now)
+        later = time.time() + 200  # wall clock
+        with mock.patch.object(mod.time, "time", lambda: later):
+            got = mod.remote_leads(self.repo(), coord, snap)
+        self.assertEqual([x["at"] for x in got], [far])
+
+
+class AddrRemote(Remote):
+    def test_lead_on_another_device_answers_its_key(self):
+        self.mac_claims()
+        self.assertRemote(self.addr("lead"), "origin/lead/mac", "claimed 1m ago")
+
+    def test_sandboxed_the_remote_answer_still_comes(self):
+        self.mac_claims()
+        self.env["_LANE_TEST_SANDBOXED"] = "1"
+        self.assertRemote(self.addr("lead"), "origin/lead/mac")
+        self.claim(ago(1))  # this device's claim is newer now: today's sandboxed refusal
+        self.assertLocal(self.addr("lead"), "sandboxed")
+
+    def test_a_newer_claim_here_keeps_todays_answer(self):
+        self.claim(ago(1))
+        self.mac_claims(secs_ago=600)
+        self.assertLocal(self.addr("lead"), "no live session in the main checkout")
+
+    def test_a_lane_only_another_device_lists_answers_its_key(self):
+        self.mac.lane("new", "beta")
+        self.lane("sync")
+        self.assertRemote(self.addr("beta"), "origin/beta", "published")
+        self.assertLocal(self.addr("nope"), "no lane nope")
+
+    def test_a_local_lane_wins_over_a_remote_listing_of_its_id(self):
+        self.mac.lane("new", "beta")
+        self.lane("new", "beta")  # this device never synced before: nothing refuses the id
+        self.lane("sync")
+        self.assertIn("remote: lane beta", self.lane("ls"))
+        self.assertLocal(self.addr("beta"), "no live session in lane beta")
+
+    def test_no_snapshot_or_an_unreadable_one_keeps_todays_answer(self):
+        self.claim(ago(60), self.mac)
+        self.mac.lane("sync")
+        self.assertLocal(self.addr("lead"), "no live session in the main checkout")  # no sync
+        self.lane("sync")
+        snap = os.path.join(os.path.dirname(self.store()), "coord.json")
+        self.write(snap, "{not json")
+        self.assertLocal(self.addr("lead"), "no live session in the main checkout")
+
+    def test_no_project_name_or_coord_config_keeps_todays_answer(self):
+        self.mac_claims()
+        mod = load_lane_script()
+        with mock.patch.dict(os.environ, HOME=self.home):
+            self.assertEqual(mod.remote_addr(self.repo(), "lead")[0], "origin/lead/mac")
+            with mock.patch.object(lanelib, "project_name", lambda repo: None):
+                self.assertIsNone(mod.remote_addr(self.repo(), "lead"))
+        self.assertRemote(self.addr("lead"), "origin/lead/mac")
+        self.lane("init", "--device", "", "--coord-repo", "")
+        self.assertLocal(self.addr("lead"), "no live session in the main checkout")
+
+    def test_repo_flag_answers_for_that_repo(self):
+        self.mac_claims()
+        p = self.run_lane("addr", "--repo", self.main, "lead", cwd=self.tmp)
+        self.assertRemote(p, "origin/lead/mac")
+
+    def test_repo_flag_runs_git_in_the_handed_repo_without_global_config(self):
+        # A repo `addr --repo` is only handed runs git under lanelib.HANDED_ENV: no global or
+        # system config. A global config git can't parse fails any git that reads it.
+        self.mac_claims()
+        bad = os.path.join(self.tmp, "bad-global")
+        self.write(bad, "[unclosed\n")
+        self.env["GIT_CONFIG_GLOBAL"] = bad
+        p = self.run_lane("addr", "--repo", self.main, "lead", cwd=self.tmp)
+        self.assertRemote(p, "origin/lead/mac")
+
+
+class TwoClones(test_coord.CoordBase):
+    """Two clones of one origin on one device share a project key: the one opted in publishes
+    its lanes there, and the other's claim must not replace that ledger."""
+
+    def test_a_claim_from_a_clone_not_opted_in_never_replaces_the_others_ledger(self):
+        self.join()
+        self.lane("new", "alpha")
+        other = os.path.join(self.tmp, "proj-b")
+        self.git("clone", "-q", self.origin, other, cwd=self.tmp)
+        self.lane("init", "--root", os.path.join(self.tmp, "proj-b-lanes"), "--no-push-ok",
+                  cwd=other)
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"]):
+            lanelib.write_claim(lanelib.Repo(other, os.path.join(other, ".git")), ago(5))
+        out = self.lane("sync", cwd=other)
+        self.assertEqual(self.ids("pc"), ["alpha"])
+        self.assertNotIn("lead", self.ledger("pc"))
+        self.assertIn("names another checkout: another clone of this project", out)
+        self.assertNotIn("published device/pc's lead claim", out)
+
+    def test_this_clone_with_a_new_checkout_id_is_told_how_to_take_its_ledger_back(self):
+        # A moved clone or a remade coord.salt gives this clone a new checkout id: its own old
+        # ledger then reads as another clone's. The refusal says so and names the recovery,
+        # which must work: opt in, sync, opt out, sync.
+        self.lane("init", "--device", "pc", "--person", "Hayden", "--coord-repo", self.coord_url)
+        self.lane("new", "alpha")
+        repo = lanelib.Repo(self.main, self.common)
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"]):
+            lanelib.write_claim(repo, ago(60))
+        self.assertIn("published device/pc's lead claim", self.lane("sync"))
+        old = self.ledger("pc")["checkout"]
+        self.write(os.path.join(os.path.dirname(self.store()), "coord.salt"), "ab" * 16 + "\n")
+        newer = ago(5)
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"]):
+            lanelib.write_claim(repo, newer)
+        out = self.lane("sync")
+        for needle in ("the lead claim isn't published", "this clone from before a move",
+                       "a new coord.salt", "lane init --push-ok", "a bare `lane sync`",
+                       "lane init --no-push-ok", "turns on the standing push OKs",
+                       "back to back"):
+            self.assertIn(needle, out)
+        self.assertEqual(self.ledger("pc")["checkout"], old)
+        self.lane("init", "--push-ok")
+        self.lane("sync")
+        self.lane("init", "--no-push-ok")
+        self.assertIn("published device/pc's lead claim", self.lane("sync"))
+        rec = self.ledger("pc")
+        self.assertNotEqual(rec["checkout"], old)
+        self.assertEqual((rec["lead"], rec["lanes"]), (newer, []))
+
+
+class Skew(ClaimBase):
+    """Device mac's clock runs 200 s ahead (inside CLAIM_SKEW): its claim must not outlast a
+    later explicit `lane lead` here."""
+
+    def setUp(self):
+        super().setUp()
+        self.coord()
+        self.mac = test_coord.Device(self, "mac", "Hayden")
+        self.ahead = ago(-200)
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.mac.env["XDG_STATE_HOME"]):
+            lanelib.write_claim(lanelib.Repo(self.mac.main, os.path.join(self.mac.main, ".git")),
+                                self.ahead)
+        self.mac.lane("sync")
+
+    def lead_here_wins(self):
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        mine = lanelib.read_claim(self.repo())
+        self.assertGreater(lanelib.parse_iso(mine), lanelib.parse_iso(self.ahead))
+        self.assertEqual(self.ledger()["lead"], mine)
+        p = self.run_lane("addr", "lead")
+        self.assertNotIn("lead/mac", p.stdout + p.stderr)
+        self.assertNotIn("lead claimed on mac", self.lane("ls"))
+        return res
+
+    def test_a_synced_claim_ahead_is_outstamped(self):
+        self.lane("sync")  # the snapshot holds mac's claim before `lane lead` stamps
+        res = self.lead_here_wins()
+        # cmd_lead's own stamp is past mac's: one sync publishes it, with no re-stamp after.
+        self.assertEqual(res["out"].count("coord: fetched"), 1, res["out"])
+        self.assertEqual(res["out"].count("published device/pc's lead claim"), 1, res["out"])
+
+    def test_a_claim_ahead_the_publish_brings_is_outstamped_once_more(self):
+        self.lead_here_wins()  # the snapshot is older than mac's claim: the sync brings it
+
+
+class Tie(Remote):
+    def test_a_full_tie_goes_to_one_device_name_everywhere(self):
+        # Same claim second and same publish second (both ran `lane lead` together): the device
+        # name decides, which every device reads the same, never "this device".
+        mod = load_lane_script()
+        at, pushed = ago(60), ago(10)
+        self.claim(at)
+        _, key = mod.own_project(self.repo())
+        for a, b in (("pc", "mac"), ("mac", "pc")):
+            with self.subTest(here=a), mock.patch.dict(
+                    os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"], HOME=self.home):
+                snap = {"devices": {d: {key: {"lead": at, "lanes": [], "updated": pushed}}
+                                    for d in (a, b)}}
+                here = mod.newest_claim(self.repo(), mod.Coord(self.coord_url, a, "Hayden"),
+                                        snap)
+                there = mod.newest_claim(self.repo(), mod.Coord(self.coord_url, b, "Hayden"),
+                                         snap)
+                self.assertEqual(here["device"], there["device"])
+
+    def test_claim_after_stamps_past_this_clones_old_name(self):
+        # A rename leaves device/old with this clone's own claim: remote_leads drops it from the
+        # lead pick, but a new `lane lead` must still stamp past it, or a clock stepped back
+        # would leave other devices naming lead/old.
+        mod = load_lane_script()
+        salt = "cd" * 16
+        self.write(os.path.join(os.path.dirname(self.store()), "coord.salt"), salt + "\n")
+        _, key = mod.own_project(self.repo())
+        ahead = ago(-30)
+        snap = {"devices": {"old": {key: {"lead": ahead, "lanes": [], "updated": ago(60),
+                                          "checkout": mod.checkout_id(self.repo(), salt)}}}}
+        now = ago(0)
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"],
+                             HOME=self.home), \
+                mock.patch.object(mod, "coord_config",
+                                  return_value=mod.Coord(self.coord_url, "new", "Hayden")), \
+                mock.patch.object(mod, "coord_snapshot", return_value=snap):
+            stamp = mod.claim_after(self.repo(), now)
+        self.assertGreater(mod.lanelib.parse_iso(stamp), mod.lanelib.parse_iso(ahead))
+
+    def test_a_tie_goes_to_the_ledger_pushed_last(self):
+        # A renamed device leaves its old branch behind with the same claim: the ledger its new
+        # name republished is newer, whichever name sorts first.
+        mod = load_lane_script()
+        at = ago(600)
+        _, key = mod.own_project(self.repo())
+        coord = mod.Coord(self.coord_url, "pc", "Hayden")
+        for old, new in (("laptop", "mac"), ("mac", "laptop")):
+            with self.subTest(old=old, new=new), \
+                    mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"]):
+                snap = {"devices": {
+                    old: {key: {"lead": at, "lanes": [], "updated": ago(3600)}},
+                    new: {key: {"lead": at, "lanes": [], "updated": ago(60)}}}}
+                self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], new)
+                snap["devices"][new][key]["updated"] = "yesterday"  # unreadable: no stamp
+                self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], old)
+                self.claim(at)  # this device's own claim ties too: the ledger's age decides
+                snap["devices"]["pc"] = {key: {"lead": at, "lanes": [], "updated": ago(7200)}}
+                self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], old)
+                snap["devices"]["pc"][key]["updated"] = ago(1)
+                self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], "pc")
+                os.unlink(self.repo().claim_path)
+
+    def test_a_same_second_tie_gets_one_answer_on_both_devices(self):
+        # Two devices claim in the same second before either syncs: each must name the same
+        # lead (the ledger pushed last), or both would answer `addr lead` locally, unseen.
+        mod = load_lane_script()
+        at = ago(60)
+        self.claim(at)
+        _, key = mod.own_project(self.repo())
+        snap = {"devices": {"pc": {key: {"lead": at, "lanes": [], "updated": ago(30)}},
+                            "mac": {key: {"lead": at, "lanes": [], "updated": ago(10)}}}}
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"],
+                             HOME=self.home):
+            here = mod.newest_claim(self.repo(), mod.Coord(self.coord_url, "pc", "Hayden"), snap)
+            there = mod.newest_claim(self.repo(), mod.Coord(self.coord_url, "mac", "Hayden"),
+                                     snap)
+        self.assertEqual((here["device"], there["device"]), ("mac", "mac"))
+
+    def test_a_renamed_device_keeps_the_lead_before_its_first_sync(self):
+        # `lane init --device new` doesn't sync: the snapshot still holds device/old, written by
+        # this same checkout (its checkout id), with this device's claim and no ledger under the
+        # new name. That ledger is this clone's own, so its claim is left out: the lead stays.
+        mod = load_lane_script()
+        at = ago(600)
+        self.claim(at)
+        salt = "cd" * 16
+        self.write(os.path.join(os.path.dirname(self.store()), "coord.salt"), salt + "\n")
+        _, key = mod.own_project(self.repo())
+        mine = mod.checkout_id(self.repo(), salt)
+        snap = {"devices": {"old": {key: {"lead": at, "lanes": [], "updated": ago(60),
+                                          "checkout": mine}}}}
+        coord = mod.Coord(self.coord_url, "new", "Hayden")
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"],
+                             HOME=self.home):
+            top = mod.newest_claim(self.repo(), coord, snap)
+            self.assertEqual((top["device"], top["own"]), ("new", True))
+            snap["devices"]["old"][key]["checkout"] = "0" * 16  # another clone's: it counts
+            self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], "old")
