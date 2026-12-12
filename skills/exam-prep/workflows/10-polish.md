@@ -274,10 +274,11 @@ second examples and background; never a definition, a condition or the tiny inst
 every id but an approved cut example's, every anchor and citation, and never cutting a `Not on
 <exam>` subsection (FB-121). After a length pass's writers, the main session runs `notes_size.py`
 again: a section or subsection still more than 15% over goes back to its writer, as `04-write`
-step 4.7 says. Then, for each approved cut example, the main session takes its `ex-` section out
-of `_build/verify/examples.py`, reruns `python3 -I _build/verify/examples.py` to write
-`examples.out.md` again, and takes its id out of its section's `Worked examples:` line in the
-backbone; else `compare_notes.py` fails on the id the notes no longer hold. A line step 3 listed in another section's file as
+step 4.7 says. Then, for each approved cut example, the main session takes its id out of its
+section's `Worked examples:` line in the backbone, and, in a course with a checker, takes its `ex-`
+section out of `_build/verify/examples.py` and reruns `python3 -I _build/verify/examples.py`, which
+must exit 0 and write `examples.out.md` again (it refuses while the backbone still lists the id);
+else `compare_notes.py` fails on the id the notes no longer hold. A line step 3 listed in another section's file as
 referring to a cut figure is reworded too: by that file's writer, its brief naming the line, when
 this pass spawns one for that file, else by the main session as item 1's forced change; either
 way that section's fragment takes the change, and step 7's report names each line. While a mock
@@ -324,8 +325,8 @@ box or length pass labels the cram order's rows from the new Depth lines. Items 
    view, a length pass's cuts lower its minutes: its report gives the new minutes from `assemble.py`'s
    line, PLAN.md's `Review view:` line stays as it is, and `07-cheatsheet`'s "Tag the review" item
    2 runs again to fill the freed budget, with its items 3 and 4 (its republish waits for step
-   7.1). A length pass also runs `python3 -I
-   _build/verify/compare_notes.py`, which must print `NOTES MATCH`.
+   7.1). In a course with a checker, a length pass also
+   runs `python3 -I _build/verify/compare_notes.py`, which must print `NOTES MATCH`.
 5. That section's item 4: the questions check when the pass changed the notes or a sheet, `python3 -I
    <skill>/scripts/mock_leak.py --hub .` run by the main session (the script
    builds its file list from MANIFEST.md's attempt marks), and while a mock is untaken the leak compare with the pass's baseline file, never a new
