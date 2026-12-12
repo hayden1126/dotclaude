@@ -96,6 +96,9 @@ def sampler_rules(text):
     if not check or not write or check.start() > write.start():
         out.append("writes or deletes before checking that only administrators can change its "
                    "data dir")
+    if not re.search(r"try \{ \$row\.disk = Disk-Row \} catch", c) \
+            or "New-Object IO.DriveInfo 'C'" not in c:
+        out.append("sample rows carry no C: free space, or a failure reading it loses the row")
     if ".'#text'" in c:
         out.append("reads '#text', which StrictMode throws on for an empty element")
     if "[datetime]::UtcNow" not in c:
@@ -204,7 +207,9 @@ class CatchesRegressions(unittest.TestCase):
                          ("$now = [datetime]::UtcNow", "$now = Get-Date"),
                          ("Join-Path $Data (", "Join-Path $env:TEMP ("),
                          ("\nAssert-AdminOnly $Data\n", "\n"),
-                         ("$d.InnerText", "$d.'#text'")):
+                         ("$d.InnerText", "$d.'#text'"),
+                         ("try { $row.disk = Disk-Row } catch", "$row.disk = Disk-Row; try { } catch"),
+                         ("New-Object IO.DriveInfo 'C'", "New-Object IO.DriveInfo 'D'")):
             self.broken(sampler_rules, "sampler.ps1", old, new)
         # The check moved after the first write still fails the rule.
         text = read("sampler.ps1")
