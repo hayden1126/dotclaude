@@ -918,6 +918,24 @@ was ended, or once the final look passed with nothing to end: a refused park tha
 keeps every restore entry. On success, under the lanes lock, the flag is written and the proof
 removed.
 
+**`lane park --self`** (PR 3c-1, 2026-12-11). A lane parks itself when the lead's message asks,
+so the lead needs no turn for it. It runs bare from the lane's worktree. `lead_only` would
+refuse it there, so it has its own checks: the cwd is in the lane's worktree by git's own link,
+an id (if given) is the lane's own, and the nearest Claude session above it is that lane's
+session (its session file's cwd in the lane, proven a lane session by the same survey). Main,
+another lane and a run with no session above refuse, and so does a run whose session sits
+under anything the park would end (another session of the lane whose Bash started it, say):
+that SIGTERM would end the run before its flag, so it refuses before any signal rather than
+leave that session running in a parked lane. The gates are park's, with that session
+left out of the busy and waiting checks (it is mid-turn, running the park). The order differs
+from the lead's park, because the calling session's end also ends the command: every other
+process of the lane ends first (`end_lane`, sparing the calling session's tree and its pane
+shell, if any), then the flag is written under the lanes lock, the ledger is published (main()'s
+publish would never run), the parked line is printed, and last the calling session gets its
+SIGTERM. A refusal before the flag leaves the lane unparked, as the lead's park does. A pane
+shell above the session stays open, and its proof stays in the `.closing` record (`end_lane`'s
+second round, which rewrites that record, keeps it), so a later `lane done` ends it.
+
 **The board.** A parked lane shows `parked` and never `orphan`; `--json` rows carry `parked`
 (the stamp, or null), `base_overlaps` (every file the lane changes that main has changed since
 the lane last merged it, which lights `main-touched`; the `main:` line names up to five) and
@@ -1904,7 +1922,7 @@ A repo or machine config it can't read goes under `errors`, the rest still print
 1. It runs sandboxed. The thermal log's WSL sampler (docs/thermal-log.md) calls it every 15 s
 and logs the answer, so the shape is a contract: add keys, never rename them.
 
-## Lanes on several devices (lane two-machine, PRs 3a and 3b, 2026-12-08)
+## Lanes on several devices (lane two-machine, PRs 3a, 3b and 3c-1, 2026-12-08)
 
 Lanes may run on several devices, and a lane may change hands between devices and people
 (decisions in the lane's record, 2026-12-05 and 2026-12-07). Each device has its own lanes
@@ -1935,7 +1953,7 @@ nothing. Then it writes a snapshot (`coord.json` beside the store) of every devi
 publishes a repo's lanes only in a repo opted in with `lane init --push-ok`. Elsewhere it
 publishes this device's lead claim alone, with no lanes, when there is one (below), and else only
 empties a ledger this same checkout published while it was opted in (below). `new`,
-`adopt`, `open` (which unparks), `done` and `park` run the same sync as their last step in an
+`adopt`, `open` (which unparks), `done`, `park` and `handover` run the same sync as their last step in an
 opted-in repo, and a failure only warns (`coord: not published`): the lane stands, and a later
 `lane sync` catches up. Only checked fields leave the device (an id, a valid branch name, an ISO
 time), since lane.json is sandbox-writable; origin's URL goes without any user or token in it.
@@ -1956,11 +1974,34 @@ matches its rows by branch, and a lane handed over keeps the branch the giver's 
 **`lane new` in an opted-in repo** names the branch `lane/<id>` (the shared-lane branch the push
 guard lets a lane push without asking). It refuses an id another device lists in the snapshot,
 and a branch origin already has (`ls-remote`), unless `--reuse-branch`: the receiver's side of a
-handover (PR 3c adds the giver's `lane handover`). A reused branch still starts at the base,
+handover (the giver's `lane handover`, below). A reused branch still starts at the base,
 which is what `new` verifies the checkout against (LR7); `new` then prints the `git merge
 origin/lane/<id>` that brings the giver's commits, run in the lane (a plain merge: main may have
 moved since the giver branched, and the merge still pushes as a fast-forward of origin's branch). A snapshot that
 can't be read only warns: the ledger is display only.
+
+**Handing a lane over (PR 3c-1, 2026-12-11).** The lead runs a bare `lane handover <id>` from
+the main checkout to move a lane to another device or person. It has `park`'s gates (a clean
+tree, HEAD pushed, a passing handoff-check, no `handoff?`, no lock the lane holds, no install
+hold, no busy or waiting session), where pushed means stricter than `park`'s: HEAD is an
+ancestor of origin's own `refs/heads/<branch>` (asked with `ls-remote`, then fetched), since the
+receiver merges `origin/<branch>`; an open PR's head or a HEAD already in the base doesn't
+count, and the refusal names the plain `git push origin <branch>`. Plus `done`'s tamper and worktreeConfig
+checks and its worktree checks (no `.lane-next`, not locked, no submodules), all before any
+signal. It holds the lane's finishing lock, as `done` does. Then it ends the lane's sessions as
+`park` does, archives the record to `_closed/` with `state` handed-over and `outcome` handover,
+removes the worktree, and drops the lane's flags, marker and serve records. It never deletes the
+branch. As `park`, it sets no `closing` state: a refusal after the signals leaves the lane open,
+and a rerun finishes it. A lane whose worktree is gone (a handover that failed after the
+removal, or a worktree deleted by hand) hands over as `done` closes one: the gates that judge
+the tree or its record (the clean tree, handoff-check, `handoff?` and the worktree checks) are
+skipped, no git runs in the missing path, nothing is signalled, and HEAD must still be on
+origin's branch. Its last step publishes the ledger, which drops the lane (its worktree
+is gone). On the receiving device: a bare `lane sync`, then `lane new <id> --reuse-branch` (with
+`--branch <b>` when the branch isn't `lane/<id>`), then the `git merge origin/<branch>` that
+`new` prints. Before the giver's ledger drops the lane, the receiver's `new` refuses the id
+(another device lists it). A lane the lead only wants out of its cap slot parks instead, and a
+lane whose lead messages it to park runs `lane park --self` ("Parked lanes").
 
 **`lane trial --remote <id>`** merges another device's lane: origin's `lane/<id>` as last
 fetched, after the local lanes named, or alone when none is (so a remote conflict's "try it
@@ -2132,7 +2173,8 @@ $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.closing/<id>.json
                                 its own there the same way)
 $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.parked/<id>.json
                                 lane <id>'s parked flag ("Parked lanes"), written only by a
-                                bare `lane park`, removed by `lane open` and `lane done`
+                                bare `lane park`, removed by `lane open`, `lane done` and
+                                `lane handover`
 $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.tickets/<ticket id>.json
                                 a one-use lock ticket ("Heavy-run guard and lock tickets"),
                                 written only by a bare `lane go`
@@ -2150,7 +2192,8 @@ $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.served/<id>/<port>.json
   <id>/spent/<ticket id>        a ticket's spent mark, made by the `lane lock` that spent it
   <id>/mirror/                  copy of <lane>/.lane/, refreshed by a Stop and SessionEnd hook, so a raw
                                 `git worktree remove` (which deletes ignored files) loses nothing
-  _closed/<id>-<date>/          lane.json + .lane/ archived on `lane done`
+  _closed/<id>-<date>/          lane.json + .lane/ archived on `lane done` (state merged or
+                                abandoned) or `lane handover` (state handed-over)
 ```
 
 JSON for the fields the CLI owns (models alter JSON less than Markdown), Markdown for the prose.
@@ -2177,15 +2220,15 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
 - **S3, `excludedCommands`:** `lane new` fetches and `lane ls` asks gh for PR state, and both
   need the credential the sandbox hides; `ls`, `open`, `done`, `addr` and `lead` also need to
   see other processes. PR 1 excluded `lane *`. PR 2 narrowed it to `lane init`, `new`, `adopt`, `ls`,
-  `open` and `done` (lane-addr added `addr`, two-sessions `lead`, park `park`, lock-guard `go`, DA15/DA16 `sync-main` with a PR number, and ports' PR 2 `port ls` and `port who`, which read other processes' sockets), each by name, because `lane lock -- <cmd>` must stay sandboxed: under
+  `open` and `done` (lane-addr added `addr`, two-sessions `lead`, park `park`, two-machine `handover`, lock-guard `go`, DA15/DA16 `sync-main` with a PR number, and ports' PR 2 `port ls` and `port who`, which read other processes' sockets), each by name, because `lane lock -- <cmd>` must stay sandboxed: under
   `lane *`, any command wrapped in it ran sandbox-off without the `dangerouslyDisableSandbox`
   flag the delete guard checks. `whoami`, `claim`, `release`, `who`, `note`, `asks` and `lock`
   touch only `<common-dir>/lanes/` and the lane's `.lane/`, which a lane-rooted sandbox can
-  write (S1). A sandboxed (piped) `ls` says what it skipped; `new`, `port`, `open`, `done`, `park`, `go`, `sync-main`, `addr` and `lead` refuse.
+  write (S1). A sandboxed (piped) `ls` says what it skipped; `new`, `port`, `open`, `done`, `park`, `handover`, `go`, `sync-main`, `addr` and `lead` refuse.
   `serve` has no entry: it refuses in the sandbox and runs only when its caller turns the
   sandbox off, so each start meets the usual approval ("Ports and `lane serve`").
   `park` fetches, asks gh, sees and signals the lane's sessions and writes its flag in the
-  state dir, so it needs all three.
+  state dir, so it needs all three; `handover` does the same and removes the worktree.
   `trial` must stay sandboxed too, and refuses to run anywhere else (the `lane trial` section).
   `new` and `adopt` also run the config's `setup` command through a shell, sandbox-off, and
   `new` makes its worktree under the config's `root`. So the config lives in the state dir, not
@@ -2236,7 +2279,7 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   `lane init --coord-repo`, which names where `lane sync` pushes this device's ledger. The rest
   of `lane` asks nothing.
   The excluded-command guard (docs/delegation.md) then let `ls`, `port`, `new`, `adopt`, `open`, `done`,
-  `park`, `go`, `sync`, `sync-main`, `addr` and `lead` take allow rules, so the classifier never refuses them: an allow rule skips the
+  `park`, `handover`, `go`, `sync`, `sync-main`, `addr` and `lead` take allow rules, so the classifier never refuses them: an allow rule skips the
   classifier, and the guard checks each call's git config, PATH and cwd first. The asks
   still win.
   A lane that installs from its worktree (`lane lock install -- ./setup.sh`) points the installed
