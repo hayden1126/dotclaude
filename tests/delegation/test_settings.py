@@ -481,6 +481,7 @@ class Baseline(unittest.TestCase):
             "pass-banner.sh": set(SOURCES) - {"startup"},  # a /pass respawn starts as startup
             "context-watch.sh": set(SOURCES) - {"compact"},  # only a compact has a stale count
             "delegation-due.sh": {"clear", "compact"},  # one nudge per session
+            "disk-free.sh": {"clear", "compact"},  # one C: warning per session
             "excluded-check.sh": {"compact"},  # nothing it reads changes there
             "tmux-state.sh": {"compact"},  # an auto-compact fires mid-turn
         }
