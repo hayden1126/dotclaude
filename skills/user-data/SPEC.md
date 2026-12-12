@@ -52,8 +52,8 @@ Each rule reads `when` on the new text at an edit and on each added line at a co
 - Cloudflare's `new EmailMessage(` and `env.<mail binding>.send(`, the binding's name holding mail or email.
 
 The file is excused when any of these holds:
-- it has no bulk-mail word: newsletter, marketing, broadcast, campaign, announcement, promo, mailing list, subscribers, opt in or opted in, also inside a name such as `send_promo_blast` or `sendEmailCampaign`. So a transactional send never fires, and `promoCode`, `promo_code` or `utm_campaign` isn't a bulk word;
-- it holds both an unsubscribe term (unsubscribe in any case but not `unsubscribed`, which covers `pm:unsubscribe`, `amazonSESUnsubscribeUrl`, `unsubscribe_url` and `List-Unsubscribe`; Mailchimp's `*|UNSUB|*`; SES's `ListManagementOptions`; Postmark's `MessageStream: "broadcast"`, which adds the link but not the address) and a postal-address term (postal, physical address, mailing address, street, `.address`, an `address:` string holding a digit and no `@` anywhere, an `address:` key naming an upper-case constant, or `{{ address }}`);
+- it has no bulk-mail word: newsletter, marketing, broadcast, campaign, announcement, mailing list, subscribers, opt in or opted in, also inside a name such as `sendEmailCampaign`; and promo, promos or promotional as a word or a name part such as `send_promo_blast` or `sendPromoEmail`. So a transactional send never fires, and promoted, `promotion_code`, `promoCode`, `promo_code` or `utm_campaign` isn't a bulk word;
+- it holds both an unsubscribe term (unsubscribe in any case but not `unsubscribed`, which covers `pm:unsubscribe`, `amazonSESUnsubscribeUrl`, `unsubscribe_url` and `List-Unsubscribe`; Mailchimp's `*|UNSUB|*`; SES's `ListManagementOptions`; Postmark's `MessageStream: "broadcast"`, which adds the link but not the address) and a postal-address term (postal, physical address, mailing address, street, `.address`, an `address:` string holding a digit and no `@` anywhere, or `{{ address }}`; an `address:` key naming a constant isn't read, since it may hold a sender's email);
 - it uses an email service whose campaigns add their own footer: Mailchimp's `mailchimp_marketing` package (JS or Python), or Brevo's `EmailCampaignsApi` or `sendEmailCampaignNow(`. An app's own campaign-named helper or table doesn't count.
 
 Kit broadcasts are not excused: Kit adds no footer, and its template must carry `{{ unsubscribe_url }}` and `{{ address }}`.
@@ -72,6 +72,7 @@ The file is excused by a cancel path: a `cancel<...>subscription` reference, a b
 - a send helper under a name not listed (Django's `EmailMultiAlternatives(...).send()` among them), or a mail binding named otherwise;
 - a `.js` pricing page for LEG-30: reading `.js` would bring in server checkout routes;
 - an email input with no type or name attribute, such as a form library's `register("email")` spread;
+- a TypeScript type alias naming `"password"` in the form's file, which excuses it like a password input;
 - "privacy", "unsubscribe" or "postal" in a comment, which excuses the file;
 - a Kit or Sender broadcast sent through their API with no send form listed above (their SDK call names are unconfirmed);
 - a server-only checkout file (the page that calls it is checked);
@@ -85,6 +86,7 @@ Each costs one resend or `practices-allow: <id> <reason>`:
 - a start button in a child component whose page holds the terms and the cancel link (the eval's Opus and Sonnet rows answered it with an accurate `practices-allow` line);
 - a form whose privacy link sits in a parent component;
 - a `.js` end-to-end test or DOM script that selects an email input (LEG-10 reads `.js` for plain-JavaScript pages);
+- a mail footer whose `address:` key names a constant (LEG-20).
 - a transactional email in a file that also holds a bulk-mail word.
 
 ## Per-repo layer

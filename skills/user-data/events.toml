@@ -20,7 +20,8 @@
 # bulk-mail word; a pricing page that names where to cancel without linking it (the deny asks for
 # the link); a start button in a child component whose page holds the terms and cancel link; a
 # privacy link in a parent component; a .js end-to-end test or DOM script that selects an email
-# input (LEG-10).
+# input (LEG-10); a footer whose address: key names a constant (LEG-20).
+# Known miss for LEG-10: a TS type alias naming "password" in the form's file excuses it.
 # Samples for every form: tests/setup/practices_samples/user-data.toml.
 
 skill = "user-data"
@@ -43,16 +44,17 @@ gate = [
 #   - Cloudflare's new EmailMessage( and env.<mail binding>.send(.
 # `unless` excuses any of:
 #   - a file with no bulk-mail word (newsletter, marketing, broadcast, campaign, announcement,
-#     promo, mailing list, subscribers, opt in or opted in, also inside a name such as
-#     send_promo_blast or sendEmailCampaign), so a transactional send never fires: promoCode,
-#     promo_code and utm_campaign aren't bulk words;
+#     mailing list, subscribers, opt in or opted in, also inside a name such as sendEmailCampaign;
+#     and promo, promos or promotional as a word or a name part such as send_promo_blast or
+#     sendPromoEmail), so a transactional send never fires: promoted, promotion_code,
+#     promoCode, promo_code and utm_campaign aren't bulk words;
 #   - a file holding both an unsubscribe term (unsubscribe but not unsubscribed, so a recipient
 #     filter isn't one; any ESP token: pm:unsubscribe, amazonSESUnsubscribeUrl, unsubscribe_url,
 #     *|UNSUB|*, List-Unsubscribe; SES's ListManagementOptions; Postmark's MessageStream:
 #     "broadcast", which adds the link but not the address) and a postal-address term (postal,
 #     physical address, mailing address, street, .address, an address: string holding a digit and
-#     no @ anywhere, so a sender object's email address isn't one, an address: key naming an
-#     upper-case constant, or {{ address }});
+#     no @ anywhere, so a sender object's email address isn't one, or {{ address }}; an address:
+#     key naming a constant isn't read, since it may hold a sender's email);
 #   - an ESP whose campaigns add their own footer: Mailchimp's mailchimp_marketing package (JS or
 #     Python), Brevo's EmailCampaignsApi or sendEmailCampaignNow(. An app's own campaign names
 #     don't count.
@@ -62,7 +64,7 @@ id = "LEG-20"
 paths = ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.cjs", "**/*.py"]
 at = ["edit", "commit"]
 when = '''\bsend\w*(?:Mail|Email)\w*\s*\(|\bsend_\w*(?:mail|email)\w*\s*\(|\.[eE]mails\.send\(|\.batch\.send\(|\.sendmail\(|\.send_message\(|\bsgMail\.send(?:Multiple)?\(|\bSend(?:Bulk|Raw|Templated|BulkTemplated)?EmailCommand\b|\bmessages\.create\(\s*(?:[\w.$]+|[\"'`][^\"'`\n]*[\"'`])\s*,\s*\{|\bnew\s+EmailMessage\(|\benv\.\w*(?:EMAIL|MAIL|[Ee]mail|[Mm]ail)\w*\.send\('''
-unless = '''(?s)\A(?!.*(?:(?i:newsletter|marketing|broadcast|(?<!utm_)campaign|announcement|promo(?![-_]?code)|mailing.list|\bsubscribers\b|opt(?:ed)?[_ -]?in\b)))|\A(?=.*(?:(?i:unsubscribe(?!d)|\*\|UNSUB\|\*)|ListManagementOptions|MessageStream\s*:\s*[\"']broadcast))(?=.*(?:(?i:postal|physical.address|mailing.address|street)|\.address\b|\baddress\s*:\s*(?:[\"'`][^\"'`@\n]*\d[^\"'`@\n]*[\"'`]|[A-Z][A-Z0-9_]{2,}\b)|\{\{\s*address\s*\}\}))|\bmailchimp_marketing\b|\bEmailCampaignsApi\b|\bsendEmailCampaignNow\('''
+unless = '''(?s)\A(?!.*(?:(?<![A-Za-z])[Pp]romo(?:s|tional)?(?![a-z])(?![-_]?[Cc]ode)|(?<=[a-z])Promo(?:s|tional)?(?![a-z])(?!Code)|PROMO|(?i:newsletter|marketing|broadcast|(?<!utm_)campaign|announcement|mailing.list|\bsubscribers\b|opt(?:ed)?[_ -]?in\b)))|\A(?=.*(?:(?i:unsubscribe(?!d)|\*\|UNSUB\|\*)|ListManagementOptions|MessageStream\s*:\s*[\"']broadcast))(?=.*(?:(?i:postal|physical.address|mailing.address|street)|\.address\b|\baddress\s*:\s*(?:[\"'`][^\"'`@\n]*\d[^\"'`@\n]*[\"'`])|\{\{\s*address\s*\}\}))|\bmailchimp_marketing\b|\bEmailCampaignsApi\b|\bsendEmailCampaignNow\('''
 say = "This file appears to send marketing or bulk email with no unsubscribe link and postal address in it. Every such message needs an unsubscribe link that works in one step without signing in, and the sender's postal address; send only to users who opted in. Build them by default and say so in your reply. A transactional email (a receipt, a reset, a sign-in link) is a false match: resend. If the footer comes from another file, resend or add `practices-allow: LEG-20 <reason>`."
 
 # LEG-30, a subscribe or trial button, read in page files. `when` is a subscription start:

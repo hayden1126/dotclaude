@@ -14,7 +14,10 @@
 # holds the terms; a form whose privacy link sits in a parent component. The review-1 section at
 # the end pins the fixes for an app's own campaign names, Postmark's broadcast stream, Mailgun's
 # dotted domain, `unsubscribed` and a sender's address: key, promoCode and utm_campaign, a
-# password toggle and a .js page.
+# password toggle and a .js page; the review-2 and review-3 sections pin promo inside names and
+# its non-marketing lookalikes (promoted, promotion_code, promoCode, promo_code), Mailchimp's
+# Python package, an address string with an @, a password toggle in a variable, and the accepted
+# false fires of a .js end-to-end test and a constant-valued address: key.
 
 # ---------------------------------------------------------------- LEG-20: marketing email that must fire
 
@@ -411,7 +414,7 @@ const html = body + '<a href="*|UNSUB|*">Opt out</a><br>12 Harbour Street, Port 
 await transporter.sendMail({ from: FROM, to, subject, html });
 '''
 
-# SES ListManagementOptions and an address: key.
+# SES ListManagementOptions and a constant named for the postal line.
 [[sample]]
 kind = "rule"
 id = "LEG-20"
@@ -1167,11 +1170,12 @@ client.campaigns.send_test_email(campaign_id, {"test_emails": [editor]})
 client.campaigns.send(campaign_id)
 '''
 
-# An address: key naming a constant, with an unsubscribe link.
+# Accepted false fire: an address: key naming a constant isn't read as the postal address (it may
+# hold a sender's email), so a footer built this way costs one resend.
 [[sample]]
 kind = "rule"
 id = "LEG-20"
-fires = false
+fires = true
 path = "src/mail/footer-const.ts"
 content = '''
 // newsletter
@@ -1210,4 +1214,69 @@ fires = true
 path = "cypress/e2e/signup.cy.js"
 content = '''
 cy.get('input[type="email"]').type("a@b.co");
+'''
+
+# ---------------------------------------------------------------- review 3 (2026-12-12)
+
+# A sender object's address constant is no postal address.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/sender-const.ts"
+content = '''
+// newsletter
+const html = `${body}<a href="${u}">Unsubscribe</a>`;
+await transporter.sendMail({ from: { name: "Acme", address: FROM_EMAIL }, to, html });
+'''
+
+# "Promoted" is no promotion.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/team/role.ts"
+content = '''
+await sendEmail({ to: u.email, subject: "You've been promoted to admin" });
+'''
+
+# Stripe's promotion_code and a promotionCode are no promotion.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/billing/receipt.ts"
+content = '''
+await sendEmail({ to, subject: "Receipt", html: render(inv.discount.promotion_code, inv.promotionCode) });
+'''
+
+# The word promo, and an upper-case PROMO key.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/spring.ts"
+content = '''
+await sendEmail({ to, subject: "Our spring promo is here", tag: TAGS.PROMO });
+'''
+
+# The control for the next sample: the same field with no type alias fires.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = true
+path = "app/components/Field.tsx"
+content = '''
+export const F = () => <form><input type="email" name="email" /></form>;
+'''
+
+# Known miss: a TS union naming password excuses the file.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = false
+path = "app/components/FieldTypes.tsx"
+content = '''
+type FieldType = "text" | "email" | "password";
+export const F = () => <form><input type="email" name="email" /></form>;
 '''
