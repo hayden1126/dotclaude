@@ -328,6 +328,7 @@ evidence ids.
   `workflows/08-practice.md`, `workflows/09-tutor.md`, `workflows/10-polish.md` and
   `workflows/11-next-exam.md`, each baseline 2026-12-11;
   `templates/compare-notes.py` and `templates/fidelity.py`, baseline 2026-12-11;
+  `templates/chassis-shots/`, its 38 shots regenerated;
   `scripts/notes_size.py` and `scripts/watch_fetch.py`, new, and `scripts/assemble.py`,
   `scripts/cram_check.py`, `scripts/extract_check.py`, `scripts/mock_leak.py`,
   `scripts/mockpage.py`, `scripts/verify_page.mjs` and `scripts/videos.py`, which carry no date.
