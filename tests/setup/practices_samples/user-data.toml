@@ -1119,3 +1119,95 @@ export default function Home() {
   return (<form action={join}><input type="email" name="email" /><button>Join</button></form>);
 }
 '''
+
+# ---------------------------------------------------------------- review 2 (2026-12-12)
+
+# Bulk-mail words inside snake_case names count.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "app/mail/promo.py"
+content = '''
+def send_promo_blast(users):
+    for u in users:
+        send_mail("Spring sale", body, FROM, [u.email])
+'''
+
+# Bulk-mail words inside camelCase names count.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/promo.ts"
+content = '''
+for (const u of users) await sendPromoEmail(u.email, html);
+'''
+
+# A snake_case promo_code is no bulk word.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/receipt-code.ts"
+content = '''
+await sendEmail({ to: o.email, subject: "Receipt", html: render(o.promo_code) });
+'''
+
+# Mailchimp's Python SDK adds its own footer.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "jobs/news.py"
+content = '''
+import mailchimp_marketing as MailchimpMarketing
+# newsletter
+client.campaigns.send_test_email(campaign_id, {"test_emails": [editor]})
+client.campaigns.send(campaign_id)
+'''
+
+# An address: key naming a constant, with an unsubscribe link.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/footer-const.ts"
+content = '''
+// newsletter
+const footer = { unsubscribeUrl, address: SENDER_LINE };
+await sendMail({ to, html: render(body, footer) });
+'''
+
+# An email address with a digit is no postal address.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/sender-digit.ts"
+content = '''
+// newsletter
+const html = `<a href="${u}">Unsubscribe</a>`;
+await transporter.sendMail({ from: { name: "Acme", address: "news2@acme.com" }, to, html });
+'''
+
+# A password toggle held in a variable.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = false
+path = "app/login/Form.tsx"
+content = '''
+const inputType = show ? "text" : "password";
+export const F = () => <form><input type="email" /><input type={inputType} /></form>;
+'''
+
+# Accepted false fire: a .js end-to-end test selecting an email input.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = true
+path = "cypress/e2e/signup.cy.js"
+content = '''
+cy.get('input[type="email"]').type("a@b.co");
+'''

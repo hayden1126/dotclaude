@@ -19,7 +19,8 @@
 # marketing opt-in toggle and a transactional mail; a transactional mail in a file that holds a
 # bulk-mail word; a pricing page that names where to cancel without linking it (the deny asks for
 # the link); a start button in a child component whose page holds the terms and cancel link; a
-# privacy link in a parent component.
+# privacy link in a parent component; a .js end-to-end test or DOM script that selects an email
+# input (LEG-10).
 # Samples for every form: tests/setup/practices_samples/user-data.toml.
 
 skill = "user-data"
@@ -41,25 +42,27 @@ gate = [
 #     quoted or template string;
 #   - Cloudflare's new EmailMessage( and env.<mail binding>.send(.
 # `unless` excuses any of:
-#   - a file with no bulk-mail word (newsletter, marketing, broadcast, a whole word campaign or a
-#     camelCase Campaign, announcement, a whole word promo or promotion, mailing list, subscribers,
-#     opt in or opted in), so a transactional send never fires: promoCode and utm_campaign aren't
-#     bulk words;
+#   - a file with no bulk-mail word (newsletter, marketing, broadcast, campaign, announcement,
+#     promo, mailing list, subscribers, opt in or opted in, also inside a name such as
+#     send_promo_blast or sendEmailCampaign), so a transactional send never fires: promoCode,
+#     promo_code and utm_campaign aren't bulk words;
 #   - a file holding both an unsubscribe term (unsubscribe but not unsubscribed, so a recipient
 #     filter isn't one; any ESP token: pm:unsubscribe, amazonSESUnsubscribeUrl, unsubscribe_url,
 #     *|UNSUB|*, List-Unsubscribe; SES's ListManagementOptions; Postmark's MessageStream:
 #     "broadcast", which adds the link but not the address) and a postal-address term (postal,
 #     physical address, mailing address, street, .address, an address: string holding a digit and
-#     no @, so a sender object's email address isn't one, or {{ address }});
-#   - an ESP whose campaigns add their own footer: the @mailchimp/mailchimp_marketing package,
-#     Brevo's EmailCampaignsApi or sendEmailCampaignNow(. An app's own campaign names don't count.
+#     no @ anywhere, so a sender object's email address isn't one, an address: key naming an
+#     upper-case constant, or {{ address }});
+#   - an ESP whose campaigns add their own footer: Mailchimp's mailchimp_marketing package (JS or
+#     Python), Brevo's EmailCampaignsApi or sendEmailCampaignNow(. An app's own campaign names
+#     don't count.
 # Kit broadcasts are not excused: Kit needs the tokens in the template.
 [[rule]]
 id = "LEG-20"
 paths = ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.cjs", "**/*.py"]
 at = ["edit", "commit"]
 when = '''\bsend\w*(?:Mail|Email)\w*\s*\(|\bsend_\w*(?:mail|email)\w*\s*\(|\.[eE]mails\.send\(|\.batch\.send\(|\.sendmail\(|\.send_message\(|\bsgMail\.send(?:Multiple)?\(|\bSend(?:Bulk|Raw|Templated|BulkTemplated)?EmailCommand\b|\bmessages\.create\(\s*(?:[\w.$]+|[\"'`][^\"'`\n]*[\"'`])\s*,\s*\{|\bnew\s+EmailMessage\(|\benv\.\w*(?:EMAIL|MAIL|[Ee]mail|[Mm]ail)\w*\.send\('''
-unless = '''(?s)\A(?!.*(?:Campaign|(?i:newsletter|marketing|broadcast|\bcampaigns?\b|announcement|\bpromo(?:tion|tional|tions)?\b|mailing.list|\bsubscribers\b|opt(?:ed)?[_ -]?in\b)))|\A(?=.*(?:(?i:unsubscribe(?!d)|\*\|UNSUB\|\*)|ListManagementOptions|MessageStream\s*:\s*[\"']broadcast))(?=.*(?:(?i:postal|physical.address|mailing.address|street)|\.address\b|\baddress\s*:\s*[\"'`][^\"'`@\n]*\d|\{\{\s*address\s*\}\}))|@mailchimp/mailchimp_marketing|\bEmailCampaignsApi\b|\bsendEmailCampaignNow\('''
+unless = '''(?s)\A(?!.*(?:(?i:newsletter|marketing|broadcast|(?<!utm_)campaign|announcement|promo(?![-_]?code)|mailing.list|\bsubscribers\b|opt(?:ed)?[_ -]?in\b)))|\A(?=.*(?:(?i:unsubscribe(?!d)|\*\|UNSUB\|\*)|ListManagementOptions|MessageStream\s*:\s*[\"']broadcast))(?=.*(?:(?i:postal|physical.address|mailing.address|street)|\.address\b|\baddress\s*:\s*(?:[\"'`][^\"'`@\n]*\d[^\"'`@\n]*[\"'`]|[A-Z][A-Z0-9_]{2,}\b)|\{\{\s*address\s*\}\}))|\bmailchimp_marketing\b|\bEmailCampaignsApi\b|\bsendEmailCampaignNow\('''
 say = "This file appears to send marketing or bulk email with no unsubscribe link and postal address in it. Every such message needs an unsubscribe link that works in one step without signing in, and the sender's postal address; send only to users who opted in. Build them by default and say so in your reply. A transactional email (a receipt, a reset, a sign-in link) is a false match: resend. If the footer comes from another file, resend or add `practices-allow: LEG-20 <reason>`."
 
 # LEG-30, a subscribe or trial button, read in page files. `when` is a subscription start:
@@ -85,12 +88,13 @@ say = "This page starts a subscription with no way to cancel in it. Beside the b
 # LEG-10, a form that collects an email, read in page files. `when` is an input of type email or
 # named email, in either quote, as a JSX expression or not. `unless` excuses a file holding the
 # word privacy anywhere, a password input (a login, a sign-up or a settings form, a show/hide
-# toggle included: sign-up's privacy link is an unenforced line), or forgot-password or
-# reset-password wording. Read in .js pages too: an email input is page text.
+# toggle included, inline or in a variable such as inputType: sign-up's privacy link is an
+# unenforced line), or forgot-password or reset-password wording. Read in .js pages too: an email
+# input is page text, though a Cypress test or a DOM script selecting one fires once.
 [[rule]]
 id = "LEG-10"
 paths = ["**/*.tsx", "**/*.jsx", "**/*.js", "**/*.vue", "**/*.svelte", "**/*.html"]
 at = ["edit", "commit"]
 when = '''type\s*=\s*\{?\s*[\"']email[\"']|name\s*=\s*\{?\s*[\"']email[\"']'''
-unless = '''(?i:privacy|forgot|reset.?password)|type\s*=\s*\{?[^}>\n]{0,80}?[\"']password[\"']'''
+unless = '''(?i:privacy|forgot|reset.?password)|(?i:type)\s*=\s*\{?[^}>\n]{0,80}?[\"']password[\"']'''
 say = "This form collects an email with no privacy-policy link in the file. Put a link to the privacy policy at the form, and say so in your reply; if the app has no privacy page, say that too. If the link sits in a parent component next to the form, resend or add `practices-allow: LEG-10 <reason>`."
