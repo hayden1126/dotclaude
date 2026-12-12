@@ -143,7 +143,7 @@ from later corrections. A retired rule is struck through and keeps its number. A
   doesn't support, but a Recognize subsection holds no text past its box: its Depth line, its box
   and its How it's tested line, plus its figure when diagram-taught (S35).
 - **S35. Length follows depth.** A Know cold subsection holds its box, its full explanation and
-  one worked example; a Use subsection holds its box, then only what the box can't carry, and at
+  its one worked example when the backbone lists one; a Use subsection holds its box, then only what the box can't carry, and at
   most one worked example; a Recognize subsection is its Depth line, its box and its How it's
   tested line, plus its figure when the section is taught through diagrams. Each depth has a word cap (`03-backbone`), which holds however much
   time the student has. Meet a cap by cutting repeats, second examples and background, never a

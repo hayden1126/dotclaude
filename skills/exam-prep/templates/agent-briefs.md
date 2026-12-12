@@ -297,7 +297,7 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   statement's lines on what is memorized and what is provided, quoted from CLAUDE.md with their
   source | NONE: no statement says; mark each label inferred}}.
 - Length (STYLE.md S35): each subsection stays within its depth's word cap, whatever the time
-  the student has: Know cold 900 words (its box, its full explanation and one worked example),
+  the student has: Know cold 900 words (its box, its full explanation and its one worked example when the backbone lists one),
   Use 600 (its box, then only what the box can't carry, at most one worked example), Recognize
   150 (its Depth line, its box and its How it's tested line{{DIAGRAM-TAUGHT: , plus its
   figure}}, no worked example), Not on {{EXAM}} 150; the Must-know list has none. The section's

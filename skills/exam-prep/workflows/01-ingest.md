@@ -152,5 +152,7 @@ course's Ed into `sources/ed/ed-digest.md`, a cited digest that intake and the b
 
 ## Done when
 
-Every `in` row has its pages on disk and a count from disk; the Ed digest exists when the course
-uses Ed; STATUS names the thin pages per deck; MANIFEST is committed.
+Every `in` row has its pages on disk and a count from disk, except a recording, which has its
+transcript in `_build/text/<doc>.md` and its length in Notes, or, when no local tool transcribes
+it, its STATUS line; the Ed digest exists when the course uses Ed; STATUS names the thin pages
+per deck; MANIFEST is committed.

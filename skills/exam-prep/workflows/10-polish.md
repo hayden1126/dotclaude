@@ -29,11 +29,13 @@ from then on, in the cram night's session (`08-practice` step 8, its one tab), b
 The box, figure and length passes bring a hub built before S34, the widened S11 or S35's caps up
 to them, a reopened hub's old sections among them (`11-next-exam` otherwise leaves those as
 written; `03-backbone` and `04-write` measure and report their lengths, never sending them back,
-until a length pass rewrites them). Three build
+until a length pass rewrites them). Four build
 warnings name them (FB-015): a cram order with no S33 depth label on any row (`cram_check.py` and
 `assemble.py` warn `PRE_S33`) gets its labels in a box pass; a cram order with the old `**Out of
 time?**` line and no short plan (`cram_check.py` warns `OLD_OUT_OF_TIME`) gets its short plan in a
-box pass (FB-197); and a backbone section marked
+box pass (FB-197); a cram order whose Must-know list rows carry a depth label, as one written
+before round 3 does (`cram_check.py` warns `MUST_KNOW_LABEL`), has the labels dropped in a box
+pass; and a backbone section marked
 `Diagram-taught: pre-S11` (a reopened hub's older sections, which `11-next-exam` marks, or the
 sections an earlier figure pass didn't cover, which step 5 marks), or a backbone with no
 `Diagram-taught` line at all (`coverage_check.py` warns on either), gets `yes` or `no` in a
@@ -280,8 +282,8 @@ again: a section or subsection still more than 15% over goes back to its writer,
 step 4.7 says. Then, for each approved cut example, the main session takes its id out of its
 section's `Worked examples:` line in the backbone, and, in a course with a checker, takes its `ex-`
 section out of `_build/verify/examples.py` and reruns `python3 -I _build/verify/examples.py`, which
-must exit 0 and write `examples.out.md` again (it refuses while the backbone still lists the id);
-else `compare_notes.py` fails on the id the notes no longer hold. A line step 3 listed in another section's file as
+must exit 0 and write `examples.out.md` again (it refuses while the backbone still lists the id),
+since otherwise `compare_notes.py` fails on the id the notes no longer hold. A line step 3 listed in another section's file as
 referring to a cut figure or linking to an approved cut example is reworded too: by that file's writer, its brief naming the line, when
 this pass spawns one for that file, else by the main session as item 1's forced change; either
 way that section's fragment takes the change, and step 7's report names each line. While a mock

@@ -8,8 +8,8 @@ the mock line by line and refuses anything outside this format, naming the line,
 
 Mocks are built only when the student asks for them (FB-198): PLAN.md's `- Mocks:` line names
 their slugs, and while it reads `none: built on request` the hub has no mock and no key, and the
-exam's timed practice is the staff practice papers or the sets the student hasn't attempted
-(`08-practice`'s opening). This format applies from the first mock asked for.
+exam's timed practice is the staff practice papers and the sets the student hasn't attempted,
+the staff papers first (PLAN.md's `Timed practice:` line, `08-practice`'s opening). This format applies from the first mock asked for.
 
 ## The mock: `practice/mock-<slug>.md`
 

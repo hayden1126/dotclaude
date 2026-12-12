@@ -370,7 +370,11 @@ evidence ids.
     approved Depth labels and adds them. The pass reports the Review view's new minutes from
     `assemble.py`, keeps PLAN.md's `Review view:` line and retags to fill the freed budget; its
     default scope takes a section over its ceiling too (`11-next-exam`'s offer the same); its
-    scratch copy keeps the hub's paths, which `notes_size.py` reads.
+    scratch copy keeps the hub's paths, which `notes_size.py` reads. S35, FB-096's row and the
+    Write brief's Length line say a Know cold subsection holds its one worked example when the
+    backbone lists one, since the backbone lists at most S35's count and a definition may list
+    none; and `10-polish` says the checker's rerun is needed since otherwise `compare_notes.py`
+    fails on the cut id (it read as the no-checker branch before).
   - FB-196: staff review material ranks the cram order and the Review view's tagging; a
     generated mock never ranks, and a staff review source added later re-ranks both (M.O,
     M2.C16, M2.C2, M2 (skill-fixes)). The cram order's intro and the cram night's tier line name that ranking, and
@@ -380,8 +384,9 @@ evidence ids.
     `**Out of time?**` line; `cram_check.py` checks it and warns on an order with only the old
     line, `assemble.py` shows it first in the map's cram block, and `10-polish` converts an old
     order, its audit included; FB-157 keeps the tiers. A cram row that links a `-must-know` id
-    carries no depth label, and `cram_check.py` warns once on one that carries one, naming
-    `10-polish`'s box pass, and the map drops it; a link title in
+    carries no depth label, and `cram_check.py` warns once on one that carries one
+    (`MUST_KNOW_LABEL`), naming `10-polish`'s box pass, and the map drops it; `10-polish`'s
+    opening lists it with the other build warnings that name a pass, four of them now; a link title in
     double quotes passes only on a line the map leaves out (the intro, `## Tonight`); CHASSIS.md's cram
     block matches `06-site` step 4, the short plan first (M.O, M2.C15). `10-polish` converts an
     old order by `08-practice` step 7's items 1 to 3 and step 5.4's rebuild, its republish left to
@@ -395,7 +400,7 @@ evidence ids.
     hasn't attempted, the staff papers first, each group the most exam-like first (`none: <why>`
     only when neither exists), and the cram order gives one line, after the last reading tier, to
     the first set the line lists whose MANIFEST.md row isn't `attempted` (none left, no line), saying to bring the paper and the misses back (`00-intake`,
-    the plan and cram order templates and `08-practice` say so alike). Its Done when asks for the
+    the plan and cram order templates, MOCK.md's opening and `08-practice` say so alike). Its Done when asks for the
     line unless PLAN.md's is `none` or every set it lists is attempted; the main session checks
     the line's set and place itself, since `cram_check.py` accepts practice lines anywhere
     (FB-015). The student brings the timed practice's paper and misses back, and on their word
@@ -415,7 +420,8 @@ evidence ids.
     run alone runs it at session open, before its `Build running` line. A tutor session while a
     `Build running` line stands names the `pending` rows and asks its question, but defers the
     `ed-pull` re-pull until the build has ended, as it defers a source added, since the build may
-    be reading the digest (SKILL.md "Where you are", `09-tutor` step 1) (M2.C10,
+    be reading the digest (SKILL.md "Where you are", `09-tutor` step 1). The row's Home names
+    SKILL, `w08` and `w09`, never `w11`, which holds no exam-week text (M2.C10,
     M2.C20, N1.C39, N2.C8, N2.C15).
   - FB-072 and S15: the backbone's Notation table, carried by each Write brief and checked by the
     Cold read and the sheet audit; a letter another section uses differently says so at first use
@@ -469,8 +475,12 @@ evidence ids.
     `w00` (M1.C13, M2.C27).
   - FB-021: `11-next-exam` lists the graded work on disk before asking what mirrors the exam;
     the row's Home gains `w11` (M1.C8).
-  - FB-106: `11-next-exam` runs the known-errors pass after the reconcile when the finished
-    exam's mocks are untaken; the row's Home gains `w11` (N1.C24).
+  - FB-106: `11-next-exam` runs the known-errors pass as step 5's item 3 when a finished
+    exam's mock is untaken, after committing items 1 and 2 (the archive's moves and the
+    reconcile, staged by name), so the pass's diff, commits and any put-back hold only its own
+    fixes; step 1 points there, STATUS's reset becomes item 4 and the approval line item 5, which
+    commits only what follows item 3, and the citations of them follow; the row's Home gains
+    `w11` (N1.C24).
   - FB-056: `11-next-exam` row 02 moves an old extract's solution blocks into its solutions file
     first (N1.G9).
   - L09, new: a lecture recording is transcribed locally, a doubtful value marked `(inaudible on
@@ -479,7 +489,9 @@ evidence ids.
     with `ffmpeg` first, into a `_build/media/<doc>/` folder made beforehand (M2.G1, M2.C12).
     `extract_check.py` tells a recording's flag and says to re-transcribe a clip (`02-extract`
     step 3.2 says so); `notes_size.py` reads a Depth line only as `**Depth:** ` with a space, as
-    the other readers do (`04-write` step 4.7).
+    the other readers do (`04-write` step 4.7). `01-ingest`'s Done when takes a recording's row
+    as done with its transcript and its length in Notes, or its STATUS line when no local tool
+    transcribes it, since its Pages cell is `n/a`.
   - L22, K74: the hub CLAUDE.md's Tools line, with no package directory, leaves
     `EXAM_PREP_PLAYWRIGHT` unset (M2.G7); each parallel agent keeps scratch files in a folder
     named for its section or topic (M1.G9).

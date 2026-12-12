@@ -43,16 +43,16 @@ A reopen already under way (step 2, "A resume") goes straight to its log.
   are fixed first, as a `10-polish` `edit` pass: the new sections would copy them (FB-106). Then
   come back here. When a finished exam's mock is still untaken (STATUS records no attempt of it),
   that pass would run inside the untaken mocks' fence for an exam that is over: it runs instead
-  right after step 5.2, once the archive and the reconcile are done, before step 5.3.
+  as step 5.3, once the archive and the reconcile are committed, before STATUS resets.
 
 ## Step 2: Tag the hub and open the log
 
 **A resume.** A reopen is under way when STATUS's next-step line starts `11 step` (set below, and
-again at step 5.3, each naming the log), or when PLAN.md reads `Approved: not yet` and its Decisions
+again at step 5.4, each naming the log), or when PLAN.md reads `Approved: not yet` and its Decisions
 open with a `Reopened from ... (tag exam/<old-slug>)` line, whose tag gives the log's name. An
 approved PLAN.md with that line, while the next-step line doesn't start `11 step`, is a finished
 reopen (the exam before it), never one under way. Read the log, and go on at the first step it
-doesn't show done. Never work the old slug out again: step 4 rewrites PLAN.md and step 5.3 takes out
+doesn't show done. Never work the old slug out again: step 4 rewrites PLAN.md and step 5.4 takes out
 STATUS's lines, so the rule below would then give the new exam's.
 
 **A first run.** The finished exam's slug is the one in STATUS's `Stage 08 built: <exam-slug>`
@@ -236,7 +236,13 @@ In this order, each item logged as it lands:
    `**Depth:**` line one in S33's inferred form, since `06-site` step 4's map and `08-practice`
    step 7's cram rows need it. The diff is for `12-retro`, which tells the
    skill's own changes from a hub-local edit; hubs never keep their own copy.
-3. **Reset STATUS.** Take out every line about the finished exam's build, mocks, sheets and cram
+3. **Fix the known errors, when a mock went untaken.** Only when step 1 left the finished exam's
+   known errors for here (a mock of it untaken, and known errors listed): first commit items 1
+   and 2, staging the archive's moves and the files changed by name as item 5 does, and log the
+   commit, so the pass starts from a clean tree. Then run the `10-polish` `edit` pass on them
+   (FB-106): its diff then holds only its own fixes, and a stop in it puts back only those. Log it
+   done, then go on with item 4. With no such errors, or none left for here, log the item skipped.
+4. **Reset STATUS.** Take out every line about the finished exam's build, mocks, sheets and cram
    night: `Stage 08 built`, `Reopened build:`, `Tutor:`, `Polish:`, `Source added:`, `Skip asked:`,
    the final-sheet items, a mock sheet logged as changed or to print again, each `Key checked:`
    and `Reference changed:` line, the `Watch list:` line, the key rechecks' part ids, and any of
@@ -251,8 +257,8 @@ In this order, each item logged as it lands:
    list URLs to the `Earlier exams:` line (start it
    when there is none), as `<old exam>: <name> <URL>, ... (tag exam/<old-slug>)`. Set the
    next-step line to `11 step 6, launch the build for <exam> (_build/logs/reopen-<old-slug>.md)`.
-4. **The approval line, last**, as `00-intake` step 7 item 3 says. Commit, staging the archive's
-   moves and the files changed by name.
+5. **The approval line, last**, as `00-intake` step 7 item 3 says. Commit, staging the archive's
+   moves and the files changed by name (after item 3's commit, only what follows it).
 
 ## Step 6: Launch the build
 
@@ -522,7 +528,7 @@ after `08-practice` step 4's STATUS check with the untaken mocks' keys, as every
 they take it, is "A source added" from its step 1. The line goes when the source is in: in "A
 source added"'s closing commit (step 5), or in the addition's commit, which puts the `Unverified:`
 line in its place. It goes too on the student's word that the source won't be added (logged), and
-at the next exam's STATUS reset (step 5.3). A stop that puts the hub back to `before <sha>` keeps
+at the next exam's STATUS reset (step 5.4). A stop that puts the hub back to `before <sha>` keeps
 it, since the line was committed before the fence.
 
 **The addition**, in the session the table names. However it ends (done, a failed check, a failed
