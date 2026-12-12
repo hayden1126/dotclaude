@@ -268,7 +268,7 @@ them on PLAN.md's line and the view rebuilt from item 2 here (more minutes tag m
    at its depth; a staff practice exam, by the points its questions give each subsection; the
    backbone's How it's tested rows. A generated mock never ranks. The ranking rests on one exam's
    evidence (hard rule 8), so STATUS logs which source ranked it, as a modelling choice. Once the
-   cram order exists (`08-practice` step 7, ranked the same way), follow its rows' order. A
+   cram order exists (`08-practice` step 7), follow its rows' order. A
    subsection under a `Not on <exam>` banner or whose Depth line reads `Not on <exam>`, or one a
    MANIFEST.md topic cut takes out, has no rank.
 2. **Tag**, in that order, in the Markdown: per subsection one worked example, `> **Worked example

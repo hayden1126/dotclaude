@@ -379,7 +379,9 @@ evidence ids.
     M2.C16, M2.C2, M2 (skill-fixes)). The cram order's intro and the cram night's tier line name that ranking, and
     a graded exam's shape file only re-weights the How it's tested ranking, never above the staff
     review material (`11-next-exam` row 08); the row's Home gains `t:cram-order`, the template
-    whose intro names it.
+    whose intro names it (a staff review session's or a staff topic list's topics, a staff practice
+    exam's points per minute, else points per minute); the Review view's tags follow the cram
+    order's rows once it exists.
   - FB-197: the cram order's short plan, `## Short plan (<M> min)`, M at most 75, replaces the
     `**Out of time?**` line; `cram_check.py` checks it and warns on an order with only the old
     line, `assemble.py` shows it first in the map's cram block, and `10-polish` converts an old
@@ -394,7 +396,9 @@ evidence ids.
   - FB-198: generated mocks only on request, PLAN.md's `Mocks: none: built on request` by default;
     intake names the timed practice, which gets a `**Then timed practice:**` line in the cram
     order (`Timed practice: none: <why>` drops the line), and with no mock the hub runs as when
-    every mock is declined (FB-195): PLAN.md's second sheet only with mocks, a reopen's exam gets
+    every mock is declined (FB-195); a later ask for mocks runs `08-practice` step 1's open-patch
+    check, which adds the stage's `Build running` line, then steps 2 to 6, then step 7's handoff with
+    no watch list rerun: PLAN.md's second sheet only with mocks, a reopen's exam gets
     mocks only on request, and space a scope cut frees is refilled with none pending (FB-140).
     PLAN.md's `Timed practice:` line lists both the staff practice papers and the sets the student
     hasn't attempted, the staff papers first, each group the most exam-like first (`none: <why>`

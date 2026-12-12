@@ -16,10 +16,11 @@ none`, steps 2 to 6 and step 8.1's key gate are skipped, and the hub runs as whe
 declined (FB-195): no mock is untaken, so no rule below that holds while a mock is untaken applies,
 the mock sheet is the exam sheet and the card names it. Step 7 still writes the cram order, with
 its timed practice line and no mock line. A later ask changes the line to the slugs asked for and
-runs steps 2 to 6 as a build stage run alone, with its own `Build running` line (SKILL.md hard rule
-1): step 4's opening tells the student to look away, as in the build. Then step 7 adds each new
-mock's line and runs its items 1 and 2 (a mock line needs no rebuild), then item 5's handoff, its
-`Stage 08 built` line already there and kept; from then every mock rule here holds as written. A hub
+runs step 1's first bullet (the open-patch check, which adds the stage's own `Build running` line,
+SKILL.md hard rule 1), then steps 2 to 6 as a build stage run alone: step 4's opening tells the student to look away, as in the build. Then step 7 adds each new
+mock's line and runs its items 1 and 2 (a mock line needs no rebuild), then item 5 from "Then hand off and
+commit" (no watch list rerun), its `Build running` line taken out and the `Stage 08 built` line
+already there kept; from then every mock rule here holds as written. A hub
 whose PLAN.md has no `Mocks:`
 line was planned before it: its Deliverables row says how many mocks.
 
