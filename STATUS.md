@@ -1113,6 +1113,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     cooling. Slots: trial only, `--wait 3600`; heavy sandbox-off runs (the retro's browser suite)
     get a go only when `lane ls` shows no `machine: quiet` holder or queue; verify every trial log
     yourself; carry by `git show` of STATUS.md.
+  - **2026-12-12: #218 (two-machine 3b, cross-device lane messaging) merged as 35a74f7** on
+    Hayden's ok in the lead's window; Mac smoke 5/5. Chain: `lane sync-main 218` (a01d875),
+    reinstalled from main (two-machine's hold released; settings/tmux diffs only drop the lane's
+    paths), `./setup-tmux.sh` rc 0. two-machine stays open (Keep open: 3c). Hayden drops
+    `crossSessionInbound` from both machines' own settings files.
   - **2026-12-08: #214 (thermal log) merged as 2d2a831**, chain done: DA15 clean, `lane sync-main
     214` (0ef346d), reinstalled from main (hold released; `~/.local/bin/thermal-log` now links
     into main), `./setup-tmux.sh` rc 0, CLAUDE.md link checked, lane closed. `thermal-log status`
