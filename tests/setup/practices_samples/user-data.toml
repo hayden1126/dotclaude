@@ -9,8 +9,12 @@
 # Known misses (documented below as samples that don't fire): a send helper under another name;
 # "unsubscribe", "postal" or "privacy" in a comment; a server-only checkout file. Accepted false
 # fires (documented as samples that fire): a settings file holding a marketing opt-in toggle and a
-# transactional mail; a pricing page that names where to cancel without linking it; a form whose
-# privacy link sits in a parent component.
+# transactional mail; a transactional mail in a file that holds a bulk-mail word; a pricing page
+# that names where to cancel without linking it; a start button in a child component whose page
+# holds the terms; a form whose privacy link sits in a parent component. The review-1 section at
+# the end pins the fixes for an app's own campaign names, Postmark's broadcast stream, Mailgun's
+# dotted domain, `unsubscribed` and a sender's address: key, promoCode and utm_campaign, a
+# password toggle and a .js page.
 
 # ---------------------------------------------------------------- LEG-20: marketing email that must fire
 
@@ -354,6 +358,7 @@ id = "LEG-20"
 fires = false
 path = "src/mailchimp/create.ts"
 content = '''
+import mailchimp from "@mailchimp/mailchimp_marketing";
 // newsletter draft
 const campaign = await mailchimp.campaigns.create({ type: "regular", recipients: { list_id: LIST } });
 await mailchimp.campaigns.sendTestEmail(campaign.id, { test_emails: [editor], send_type: "html" });
@@ -371,11 +376,11 @@ const api = new brevo.EmailCampaignsApi();
 await api.sendTestEmail(campaignId, { emailTo: [editor] });
 '''
 
-# Postmark's broadcast stream adds its own unsubscribe link.
+# Postmark's broadcast stream adds its own unsubscribe link, not the postal address.
 [[sample]]
 kind = "rule"
 id = "LEG-20"
-fires = false
+fires = true
 path = "src/mail/postmark-broadcast.ts"
 content = '''
 // newsletter
@@ -986,4 +991,131 @@ path = "src/components/Later.tsx"
 content = '''
 // TODO: privacy link
 export const Later = () => <input type="email" />;
+'''
+
+# ---------------------------------------------------------------- review 1 (2026-12-12)
+
+# A broadcast stream plus the postal address: the stream stands in for the unsubscribe link.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/postmark-broadcast-address.ts"
+content = '''
+// newsletter
+await client.sendEmail({ From: FROM, To: to, Subject: subject, HtmlBody: html + COMPANY.postalAddress, MessageStream: "broadcast" });
+'''
+
+# An app's own campaign-named helper is no ESP: it still needs the footer.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/campaign.ts"
+content = '''
+export async function sendEmailCampaign(users, html) {
+  for (const u of users) await resend.emails.send({ from: FROM, to: u.email, subject: "News", html });
+}
+'''
+
+# An app's own campaigns table is no ESP either.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/campaign-table.ts"
+content = '''
+// newsletter
+await db.campaigns.create({ subject, html });
+for (const u of users) await sendMail({ to: u.email, subject, html });
+'''
+
+# Mailgun with the domain from the environment.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/mailgun-env.ts"
+content = '''
+// newsletter
+await mg.messages.create(process.env.MAILGUN_DOMAIN, { from: FROM, to: emails, subject: "Newsletter", html });
+'''
+
+# Mailgun with a template-literal domain.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/mailgun-template.ts"
+content = '''
+// newsletter
+await mg.messages.create(`${DOMAIN}`, { from: FROM, to: emails, subject: "Newsletter", html });
+'''
+
+# An `unsubscribed` filter and a sender object's email address are not the footer.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/nodemailer-news.ts"
+content = '''
+// newsletter
+const users = await db.user.findMany({ where: { unsubscribed: false } });
+for (const u of users) await transporter.sendMail({ from: { name: "Acme", address: "news@acme.com" }, to: u.email, subject, html });
+'''
+
+# A street address given as an address field, with an unsubscribe link.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/address-field.ts"
+content = '''
+// newsletter
+const SENDER = { name: "Acme", address: "100 Main St, Springfield" };
+await sendMail({ to, html: body + `<a href="${link}">Unsubscribe</a> ${SENDER.address}` });
+'''
+
+# A receipt that renders a promo code is not marketing.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/receipt.ts"
+content = '''
+await client.sendEmail({ To: o.email, Subject: "Receipt", HtmlBody: render(o.promoCode) });
+'''
+
+# A tracking parameter is not a campaign.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/receipt-link.ts"
+content = '''
+await sendEmail({ to, html: `<a href="https://example.com/orders/1?utm_campaign=receipt">Your order</a>` });
+'''
+
+# A login form with a show/hide password toggle collects nothing new.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = false
+path = "app/login/LoginForm.tsx"
+content = '''
+export function LoginForm() {
+  return (<form><input type="email" name="email" /><input type={show ? "text" : "password"} name="password" /></form>);
+}
+'''
+
+# A plain-JavaScript waitlist form.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = true
+path = "app/page.js"
+content = '''
+export default function Home() {
+  return (<form action={join}><input type="email" name="email" /><button>Join</button></form>);
+}
 '''

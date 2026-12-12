@@ -10,13 +10,16 @@
 # and a guard in another file (a shared footer, a parent page) costs one resend. `paths` can't
 # exclude, so a test file is in scope.
 #
-# Known misses: a send helper under another name; a mail binding named otherwise; a terms block or
-# cancel link in a child component; "privacy" or "unsubscribe" in a comment; Kit or Sender
-# campaign calls (their names are unconfirmed); a server-only checkout file (the page that calls
-# it is checked).
+# Known misses: a send helper under another name (Django's EmailMultiAlternatives(...).send()
+# among them); a mail binding named otherwise; "privacy" or "unsubscribe" in a comment; Kit or
+# Sender campaign calls (their names are unconfirmed); a server-only checkout file (the page that
+# calls it is checked); a .js page for LEG-30 (adding .js would read server checkout routes); an
+# email input with no type or name attribute (a form library's register("email") spread).
 # Accepted false fires, each costing one resend or practices-allow: a settings file holding a
-# marketing opt-in toggle and a transactional mail; a pricing page that names where to cancel
-# without linking it (the deny asks for the link); a privacy link in a parent component.
+# marketing opt-in toggle and a transactional mail; a transactional mail in a file that holds a
+# bulk-mail word; a pricing page that names where to cancel without linking it (the deny asks for
+# the link); a start button in a child component whose page holds the terms and cancel link; a
+# privacy link in a parent component.
 # Samples for every form: tests/setup/practices_samples/user-data.toml.
 
 skill = "user-data"
@@ -34,24 +37,29 @@ gate = [
 #   - SendGrid's sgMail.send( and sgMail.sendMultiple(;
 #   - SES SendEmailCommand, SendBulkEmailCommand, SendRawEmailCommand, SendTemplatedEmailCommand
 #     and SendBulkTemplatedEmailCommand;
-#   - Mailgun's messages.create(domain, {, with the domain a name or a quoted string;
+#   - Mailgun's messages.create(domain, {, with the domain a dotted name (process.env.X) or a
+#     quoted or template string;
 #   - Cloudflare's new EmailMessage( and env.<mail binding>.send(.
 # `unless` excuses any of:
-#   - a file with no bulk-mail word (newsletter, marketing, broadcast, campaign, announcement,
-#     promo, mailing list, subscribers, opt in or opted in), so a transactional send never fires;
-#   - a file holding both an unsubscribe term (any ESP token: pm:unsubscribe,
-#     amazonSESUnsubscribeUrl, unsubscribe_url, *|UNSUB|*, List-Unsubscribe, or SES's
-#     ListManagementOptions) and a postal-address term (postal, physical address, mailing address,
-#     street, .address, an address: key, or {{ address }});
-#   - an ESP campaign call that adds its own footer: Mailchimp's campaigns.create( or
-#     campaigns.send(, Brevo's EmailCampaign, Postmark's MessageStream: "broadcast".
+#   - a file with no bulk-mail word (newsletter, marketing, broadcast, a whole word campaign or a
+#     camelCase Campaign, announcement, a whole word promo or promotion, mailing list, subscribers,
+#     opt in or opted in), so a transactional send never fires: promoCode and utm_campaign aren't
+#     bulk words;
+#   - a file holding both an unsubscribe term (unsubscribe but not unsubscribed, so a recipient
+#     filter isn't one; any ESP token: pm:unsubscribe, amazonSESUnsubscribeUrl, unsubscribe_url,
+#     *|UNSUB|*, List-Unsubscribe; SES's ListManagementOptions; Postmark's MessageStream:
+#     "broadcast", which adds the link but not the address) and a postal-address term (postal,
+#     physical address, mailing address, street, .address, an address: string holding a digit and
+#     no @, so a sender object's email address isn't one, or {{ address }});
+#   - an ESP whose campaigns add their own footer: the @mailchimp/mailchimp_marketing package,
+#     Brevo's EmailCampaignsApi or sendEmailCampaignNow(. An app's own campaign names don't count.
 # Kit broadcasts are not excused: Kit needs the tokens in the template.
 [[rule]]
 id = "LEG-20"
 paths = ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.cjs", "**/*.py"]
 at = ["edit", "commit"]
-when = '''\bsend\w*(?:Mail|Email)\w*\s*\(|\bsend_\w*(?:mail|email)\w*\s*\(|\.[eE]mails\.send\(|\.batch\.send\(|\.sendmail\(|\.send_message\(|\bsgMail\.send(?:Multiple)?\(|\bSend(?:Bulk|Raw|Templated|BulkTemplated)?EmailCommand\b|\bmessages\.create\(\s*(?:\w+|[\"'][^\"'\n]*[\"'])\s*,\s*\{|\bnew\s+EmailMessage\(|\benv\.\w*(?:EMAIL|MAIL|[Ee]mail|[Mm]ail)\w*\.send\('''
-unless = '''(?s)\A(?!.*(?:(?i:newsletter|marketing|broadcast|campaign|announcement|promo|mailing.list|\bsubscribers\b|opt(?:ed)?[_ -]?in\b)))|\A(?=.*(?:(?i:unsubscribe|\*\|UNSUB\|\*)|ListManagementOptions))(?=.*(?:(?i:postal|physical.address|mailing.address|street)|\.address\b|\baddress\s*:|\{\{\s*address\s*\}\}))|\bcampaigns\.(?:create|send)\(|EmailCampaign|MessageStream\s*:\s*[\"']broadcast'''
+when = '''\bsend\w*(?:Mail|Email)\w*\s*\(|\bsend_\w*(?:mail|email)\w*\s*\(|\.[eE]mails\.send\(|\.batch\.send\(|\.sendmail\(|\.send_message\(|\bsgMail\.send(?:Multiple)?\(|\bSend(?:Bulk|Raw|Templated|BulkTemplated)?EmailCommand\b|\bmessages\.create\(\s*(?:[\w.$]+|[\"'`][^\"'`\n]*[\"'`])\s*,\s*\{|\bnew\s+EmailMessage\(|\benv\.\w*(?:EMAIL|MAIL|[Ee]mail|[Mm]ail)\w*\.send\('''
+unless = '''(?s)\A(?!.*(?:Campaign|(?i:newsletter|marketing|broadcast|\bcampaigns?\b|announcement|\bpromo(?:tion|tional|tions)?\b|mailing.list|\bsubscribers\b|opt(?:ed)?[_ -]?in\b)))|\A(?=.*(?:(?i:unsubscribe(?!d)|\*\|UNSUB\|\*)|ListManagementOptions|MessageStream\s*:\s*[\"']broadcast))(?=.*(?:(?i:postal|physical.address|mailing.address|street)|\.address\b|\baddress\s*:\s*[\"'`][^\"'`@\n]*\d|\{\{\s*address\s*\}\}))|@mailchimp/mailchimp_marketing|\bEmailCampaignsApi\b|\bsendEmailCampaignNow\('''
 say = "This file appears to send marketing or bulk email with no unsubscribe link and postal address in it. Every such message needs an unsubscribe link that works in one step without signing in, and the sender's postal address; send only to users who opted in. Build them by default and say so in your reply. A transactional email (a receipt, a reset, a sign-in link) is a false match: resend. If the footer comes from another file, resend or add `practices-allow: LEG-20 <reason>`."
 
 # LEG-30, a subscribe or trial button, read in page files. `when` is a subscription start:
@@ -76,12 +84,13 @@ say = "This page starts a subscription with no way to cancel in it. Beside the b
 
 # LEG-10, a form that collects an email, read in page files. `when` is an input of type email or
 # named email, in either quote, as a JSX expression or not. `unless` excuses a file holding the
-# word privacy anywhere, a password input (a login, a sign-up or a settings form: sign-up's
-# privacy link is an unenforced line), or forgot-password or reset-password wording.
+# word privacy anywhere, a password input (a login, a sign-up or a settings form, a show/hide
+# toggle included: sign-up's privacy link is an unenforced line), or forgot-password or
+# reset-password wording. Read in .js pages too: an email input is page text.
 [[rule]]
 id = "LEG-10"
-paths = ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.svelte", "**/*.html"]
+paths = ["**/*.tsx", "**/*.jsx", "**/*.js", "**/*.vue", "**/*.svelte", "**/*.html"]
 at = ["edit", "commit"]
 when = '''type\s*=\s*\{?\s*[\"']email[\"']|name\s*=\s*\{?\s*[\"']email[\"']'''
-unless = '''(?i:privacy|forgot|reset.?password)|type\s*=\s*\{?\s*[\"']password[\"']'''
+unless = '''(?i:privacy|forgot|reset.?password)|type\s*=\s*\{?[^}>\n]{0,80}?[\"']password[\"']'''
 say = "This form collects an email with no privacy-policy link in the file. Put a link to the privacy policy at the form, and say so in your reply; if the app has no privacy page, say that too. If the link sits in a parent component next to the form, resend or add `practices-allow: LEG-10 <reason>`."

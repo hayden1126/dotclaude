@@ -37,7 +37,7 @@ Why they come first: in a sweep with no skill loaded, every model tried shipped 
 |---|---|---|---|
 | LEG-20 | `.ts`, `.tsx`, `.js`, `.mjs`, `.cjs`, `.py` | edit and commit | deny once per file |
 | LEG-30 | `.tsx`, `.jsx`, `.vue`, `.svelte`, `.html` | edit and commit | deny once per file |
-| LEG-10 | `.tsx`, `.jsx`, `.vue`, `.svelte`, `.html` | edit and commit | deny once per file |
+| LEG-10 | `.tsx`, `.jsx`, `.js`, `.vue`, `.svelte`, `.html` | edit and commit | deny once per file |
 
 Each rule reads `when` on the new text at an edit and on each added line at a commit, and `unless` on the whole file after the edit at both. So a guard anywhere in the file excuses it, and a guard in another file (a shared footer, a parent page) costs one resend. `paths` can't exclude, so a test file is in scope.
 
@@ -52,9 +52,9 @@ Each rule reads `when` on the new text at an edit and on each added line at a co
 - Cloudflare's `new EmailMessage(` and `env.<mail binding>.send(`, the binding's name holding mail or email.
 
 The file is excused when any of these holds:
-- it has no bulk-mail word: newsletter, marketing, broadcast, campaign, announcement, promo, mailing list, subscribers, opt in or opted in. So a transactional send never fires;
-- it holds both an unsubscribe term (unsubscribe in any case, which covers `pm:unsubscribe`, `amazonSESUnsubscribeUrl`, `unsubscribe_url` and `List-Unsubscribe`; Mailchimp's `*|UNSUB|*`; SES's `ListManagementOptions`) and a postal-address term (postal, physical address, mailing address, street, `.address`, an `address:` key, or `{{ address }}`);
-- it calls an email service's campaign API, which adds its own footer: Mailchimp's `campaigns.create(` or `campaigns.send(`, Brevo's `EmailCampaign`, or Postmark's `MessageStream: "broadcast"`.
+- it has no bulk-mail word: newsletter, marketing, broadcast, campaign (a whole word, or a camelCase `Campaign`), announcement, promo or promotion (whole words), mailing list, subscribers, opt in or opted in. So a transactional send never fires, and `promoCode` or `utm_campaign` isn't a bulk word;
+- it holds both an unsubscribe term (unsubscribe in any case but not `unsubscribed`, which covers `pm:unsubscribe`, `amazonSESUnsubscribeUrl`, `unsubscribe_url` and `List-Unsubscribe`; Mailchimp's `*|UNSUB|*`; SES's `ListManagementOptions`; Postmark's `MessageStream: "broadcast"`, which adds the link but not the address) and a postal-address term (postal, physical address, mailing address, street, `.address`, an `address:` string holding a digit and no `@`, or `{{ address }}`);
+- it uses an email service whose campaigns add their own footer: the `@mailchimp/mailchimp_marketing` package, or Brevo's `EmailCampaignsApi` or `sendEmailCampaignNow(`. An app's own campaign-named helper or table doesn't count.
 
 Kit broadcasts are not excused: Kit adds no footer, and its template must carry `{{ unsubscribe_url }}` and `{{ address }}`.
 
@@ -65,12 +65,13 @@ Kit broadcasts are not excused: Kit adds no footer, and its template must carry 
 
 The file is excused by a cancel path: a `cancel<...>subscription` reference, a billing or customer portal (Stripe's `billingPortal`, Paddle's `customerPortalSessions`, Lemon Squeezy's `customer_portal`), `cancel_at_period_end`, `subscriptions.cancel(` or `subscriptions.revoke(`, or an `href` to a billing, subscription, cancel or portal page. Renewal wording alone excuses nothing: "Cancel anytime" with no link still fires.
 
-**LEG-10** fires on an input of type email or named email, in either quote, as a JSX expression or not, in a page file. The file is excused by the word privacy anywhere, a password input (a login, a sign-up or a settings form), or forgot-password or reset-password wording.
+**LEG-10** fires on an input of type email or named email, in either quote, as a JSX expression or not, in a page file (`.js` pages included). The file is excused by the word privacy anywhere, a password input (a login, a sign-up or a settings form, a show/hide toggle included), or forgot-password or reset-password wording.
 
 ### Known misses
 
-- a send helper under a name not listed, or a mail binding named otherwise;
-- a terms block or cancel link in a child component the page renders;
+- a send helper under a name not listed (Django's `EmailMultiAlternatives(...).send()` among them), or a mail binding named otherwise;
+- a `.js` pricing page for LEG-30: reading `.js` would bring in server checkout routes;
+- an email input with no type or name attribute, such as a form library's `register("email")` spread;
 - "privacy", "unsubscribe" or "postal" in a comment, which excuses the file;
 - a Kit or Sender broadcast sent through their API with no send form listed above (their SDK call names are unconfirmed);
 - a server-only checkout file (the page that calls it is checked);
@@ -81,6 +82,7 @@ The file is excused by a cancel path: a `cancel<...>subscription` reference, a b
 Each costs one resend or `practices-allow: <id> <reason>`:
 - a settings file holding a marketing opt-in toggle and a transactional mail (6 of 134 recorded email-change edits);
 - a pricing page that names where to cancel without linking it: the deny asks for the link, which is what LEG-30 wants;
+- a start button in a child component whose page holds the terms and the cancel link (the eval's Opus and Sonnet rows answered it with an accurate `practices-allow` line);
 - a form whose privacy link sits in a parent component;
 - a transactional email in a file that also holds a bulk-mail word.
 
@@ -122,7 +124,7 @@ What would revisit it: an eval of this skill where the deny arrives and the mode
 
 ## Unmeasured
 
-- What the skill and the deny do in the eval: the patterns were measured against recorded edits from earlier eval runs, but the skill itself has not been run.
+- Opus with the skill alone (B), Opus after compaction (D), and the clean cases in B and D: the eval (117 runs, 2026-12-12) ran the targets in C on Haiku, Sonnet and Opus, in B and D on Haiku and Sonnet, and the clean cases in C. It found 0 security fails against 27 of 27 with no skill; 2 Haiku rows broke on server-code's rate-limit advice, not on these rules.
 - Every unenforced line: no hook reads them, and only the sweep with no skill loaded measured them.
 - Every SDK form but the ones the eval's cases use. The others come from each SDK's documentation and source, not from a run, and some names are unconfirmed (SendGrid's `sendMultiple`, SES v1's command names, the `buy.stripe.com` host).
 
