@@ -25,6 +25,7 @@ import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CONF = os.path.join(REPO, "tmux", "claude.conf")
+CHEATSHEET = os.path.join(REPO, "tmux", "cheatsheet.txt")
 SECTION = "# --- Ctrl+Z: off in Claude panes"
 MESSAGE = "Ctrl+Z is off in Claude panes"
 
@@ -104,6 +105,7 @@ class Server:
         return self.run("list-keys").stdout.replace(self.tmp, "<tmp>").splitlines()
 
 
+@unittest.skipIf(sys.platform == "darwin", "tmux names a macOS pane by its executable, not argv[0]")
 class CtrlZ(unittest.TestCase):
 
     def setUp(self):
@@ -224,7 +226,10 @@ class CtrlZ(unittest.TestCase):
             self.tmux.run("copy-mode", "-t", pane)
             shown = self.messages()
             self.press("C-z")
-            time.sleep(0.3)
+            if name == "claude":   # the message is the sign the binding ran
+                self.wait(lambda: self.messages() == shown + 1, "no message in copy mode")
+            else:                  # nothing to wait on: the pane's program gets nothing
+                time.sleep(0.3)
             in_mode = self.tmux.ask("#{pane_in_mode}", pane)
             self.tmux.run("send-keys", "-t", pane, "-X", "cancel")
             self.wait(lambda: self.tmux.ask("#{pane_in_mode}", pane) == "0", "copy mode stuck")
@@ -238,6 +243,10 @@ class CtrlZ(unittest.TestCase):
 
 
 class Bindings(unittest.TestCase):
+
+    def test_the_cheatsheet_names_ctrl_z(self):
+        with open(CHEATSHEET) as f:
+            self.assertRegex(f.read(), r"\n    C-z +off in a Claude pane")
 
     def test_the_section_adds_one_root_binding_and_changes_no_other(self):
         """list-keys over every table, claude.conf against claude.conf without the section: the
