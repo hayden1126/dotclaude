@@ -21,7 +21,9 @@ picks it up.
   (`01-ingest`, "Ed Discussion"); the MANIFEST.md rows still `pending`, named as still missing;
   and one question, whether anything is new or revised on the course site. A new or revised file
   goes through `11-next-exam`'s "A source added to this exam", never while a `Build running` line
-  stands (below): tell the student it runs once the build has ended.
+  stands (below): tell the student it runs once the build has ended. While that line stands, the
+  `ed-pull` re-pull waits too, since the build may be reading the digest: name the `pending` rows
+  and ask the question now, and re-pull once the build has ended.
 - STATUS: the notes page's URL and every other artifact's (FB-008), its `Tutor:` line, and
   `_build/logs/tutor.md` for where the last walk-through or quiz stopped (the log wins over a
   Tutor line it has moved past). When the student says where they are ("we finished Q1 and Q2,

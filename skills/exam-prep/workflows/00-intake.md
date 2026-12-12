@@ -105,11 +105,12 @@ student can change it while reviewing:
   none allowed, the Review view question 5 offers, with its minutes of reading on PLAN.md's
   `Review view:` line), and a cram order offered the night before (FB-157), which gives the timed
   practice one line after the last reading tier.
-- Timed practice: the staff's practice papers, else the question sets the student hasn't
-  attempted (one list or the other, never both), named by doc id on PLAN.md's `Timed practice:`
-  line, the most exam-like first; the cram order's one line takes the first set it names whose
-  MANIFEST.md row isn't `attempted` (none left, no line). With neither (no staff papers, every set attempted), `none: <why>`, and the
-  cram order has no timed practice line.
+- Timed practice: the staff's practice papers and the question sets the student hasn't
+  attempted, named by doc id on PLAN.md's `Timed practice:` line, the staff papers first, then the
+  unattempted sets, each group the most exam-like first. The cram order's one line takes the first
+  set the line lists whose MANIFEST.md row isn't `attempted` (none left, no line). With neither (no
+  staff papers, every set attempted), `none: <why>`, and the cram order has no timed practice
+  line.
 - Mocks: none. A generated mock exam is built only when the student asks for one (FB-198):
   PLAN.md's `Mocks:` line reads `none: built on request`, or the slugs the student asks for (each
   mock then has its key in a separate file and a three-view mock page, FB-153).

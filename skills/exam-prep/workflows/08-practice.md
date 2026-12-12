@@ -11,7 +11,7 @@ student's attempt, the final sheet (`07-cheatsheet`).
 
 Generated mocks are built only on request (FB-198). PLAN.md's `- Mocks:` line reads `none: built
 on request` by default, or the slugs the student asked for; the exam's timed practice is the staff
-practice papers, else the sets the student hasn't attempted, which PLAN.md names. With `Mocks:
+practice papers and the sets the student hasn't attempted, which PLAN.md names. With `Mocks:
 none`, steps 2 to 6 and step 8.1's key gate are skipped, and the hub runs as when every mock was
 declined (FB-195): no mock is untaken, so no rule below that holds while a mock is untaken applies,
 the mock sheet is the exam sheet and the card names it. Step 7 still writes the cram order, with
@@ -275,13 +275,14 @@ The night before, the student gets a reading list into the verified notes, never
   highest-ranked sections, adding rows while their sum stays within 75; `M` is their sum. A need in
   it is an earlier short-plan row or on the `**Read already:**` line.
 - The timed practice gets one line, after the last reading tier (FB-198), for the first set
-  PLAN.md's `Timed practice:` line names whose MANIFEST.md row isn't `attempted` (the line lists
-  the staff practice papers, else the sets the student hasn't attempted, the most exam-like
-  first); with none left, no line:
+  PLAN.md's `Timed practice:` line lists whose MANIFEST.md row isn't `attempted` (the line lists
+  the staff practice papers first, then the sets the student hasn't attempted, each group the most
+  exam-like first); with none left, no line:
   `**Then timed practice:** <set name and file or link> (<minutes> minutes, the exam's
   minutes per point times its points). Bring the paper and your misses back to the session.` The
   line says to bring back the paper and the misses: on the student's word the
-  session records the set attempted and moves the sections the misses point at (step 8.6).
+  session records the set attempted, moves the sections the misses point at, and moves the line on
+  to the next set not `attempted`, or deletes it when none is left (step 8.6).
   `cram_check.py` reads it as it reads a mock line: text, not a reading row, exempt from the
   notes-link check over its whole paragraph, so its link may carry a fragment. The paragraph ends
   at a blank line, a heading, a numbered row or another `**Label:**` line; each link stays on one
@@ -657,9 +658,11 @@ merge, as that step says.
    attempted YYYY-MM-DD` or `yes, attempted YYYY-MM-DD`, and STATUS logs the attempt and each miss,
    as item 2 does for a mock. From then its official solution may be quoted (S7), and each
    `_build/held.md` entry that names it is offered back as `09-tutor` says. Then, of item 4, only
-   its line's delete and the move: the sections the misses point at go to the first reading rows
-   after it (a new Misses tier when no reading row follows), and the card is left as it is, since
-   a timed practice builds no final sheet. Then step 7's items 1 and 2 and step 7.4; then commit
+   the move: the sections the misses point at go to the first reading rows after the line (a new
+   Misses tier when no reading row follows), and the card is left as it is, since a timed practice
+   builds no final sheet. The line then moves on to the next set the `Timed practice:` line lists
+   whose MANIFEST.md row isn't `attempted`, in the old line's place after the last reading tier, or
+   after the new Misses tier when that tier is the last; with none left, the line is deleted. Then step 7's items 1 and 2 and step 7.4; then commit
    as item 5 says.
 
 ## Changing the notes or a sheet
@@ -760,8 +763,9 @@ Log each change in STATUS by its part and what changed, never a value.
 ## Done when
 
 With `Mocks: none`, the mock items below are skipped: the cram order holds its short plan and,
-unless PLAN.md's `Timed practice:` line is `none` or every set it names is attempted, one timed
-practice line (the first set the line names whose MANIFEST.md row isn't `attempted`, after the
+unless PLAN.md's `Timed practice:` line is `none` or every set it lists is attempted, one timed
+practice line (the first set the line lists whose MANIFEST.md row isn't `attempted`: the staff
+practice papers first, then the sets the student hasn't attempted; after the
 last reading tier), whose set and place the main session checks itself; the order passes
 `cram_check.py`, the notes page holds it, and it is committed and handed off as step 7.5 says; on the cram night, a timed practice attempt is
 recorded as step 8.6 says. Otherwise, each mock's instances are compared across the mocks and with the notes'

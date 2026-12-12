@@ -391,25 +391,31 @@ evidence ids.
     order (`Timed practice: none: <why>` drops the line), and with no mock the hub runs as when
     every mock is declined (FB-195): PLAN.md's second sheet only with mocks, a reopen's exam gets
     mocks only on request, and space a scope cut frees is refilled with none pending (FB-140).
-    PLAN.md's `Timed practice:` line lists the staff practice papers, else the sets the student
-    hasn't attempted (one list or the other), the most exam-like first, and the cram order gives
-    one line, after the last reading tier, to the first set it names whose MANIFEST.md row isn't
-    `attempted` (none left, no line), saying to bring the paper and the misses back (`00-intake`,
+    PLAN.md's `Timed practice:` line lists both the staff practice papers and the sets the student
+    hasn't attempted, the staff papers first, each group the most exam-like first (`none: <why>`
+    only when neither exists), and the cram order gives one line, after the last reading tier, to
+    the first set the line lists whose MANIFEST.md row isn't `attempted` (none left, no line), saying to bring the paper and the misses back (`00-intake`,
     the plan and cram order templates and `08-practice` say so alike). Its Done when asks for the
-    line unless PLAN.md's is `none` or every set it names is attempted; the main session checks
+    line unless PLAN.md's is `none` or every set it lists is attempted; the main session checks
     the line's set and place itself, since `cram_check.py` accepts practice lines anywhere
     (FB-015). The student brings the timed practice's paper and misses back, and on their word
-    `08-practice` step 8.6 records the set attempted and moves the sections the misses point at;
+    `08-practice` step 8.6 records the set attempted, moves the sections the misses point at, and
+    moves the line on to the next set not `attempted`, in the old line's place after the last
+    reading tier or after the new Misses tier when that tier is the last (none left, the line is
+    deleted);
     `cram_check.py` skips the notes-link checks over a mock or timed practice line's whole
     paragraph (it ends at a blank line, a heading, a numbered row or another `**Label:**` line,
-    and each link stays on one line); step 8.6 runs only item 4's delete and move, the card left
+    and each link stays on one line); step 8.6 runs only item 4's move, the card left
     as it is, since a timed practice builds no final sheet (M.O, N1.C33,
     N1.C37, N2.C14, N2.C30, M2.C25, D.O, E.O, F.O, I.O, J.O).
   - FB-016: the exam-week check opens each session in the exam's last seven days and on the exam
     morning: an Ed re-pull, the `pending` MANIFEST rows, and a question about new files; only
     the unattended build session skips it (`00-intake` step 8's launch, or a reopen's,
     `11-next-exam` step 6's), since it asks nothing, and a polish pass or a stage
-    run alone runs it at session open, before its `Build running` line (M2.C10,
+    run alone runs it at session open, before its `Build running` line. A tutor session while a
+    `Build running` line stands names the `pending` rows and asks its question, but defers the
+    `ed-pull` re-pull until the build has ended, as it defers a source added, since the build may
+    be reading the digest (SKILL.md "Where you are", `09-tutor` step 1) (M2.C10,
     M2.C20, N1.C39, N2.C8, N2.C15).
   - FB-072 and S15: the backbone's Notation table, carried by each Write brief and checked by the
     Cold read and the sheet audit; a letter another section uses differently says so at first use
@@ -448,7 +454,7 @@ evidence ids.
     undefined symbols before it goes out, answers from a held passage only on the student's go
     (the hub CLAUDE.md's held-passage rule says the same; FB-191's row names it),
     and logs a gap found on the exam morning, whose patch may not land in time (the notes and
-    the next exam keep it) (M2.C9, M2.C11, M2.C17, N2.C11, N2.C18, N2.C23).
+    the next exam keep it; FB-166's row says the same) (M2.C9, M2.C11, M2.C17, N2.C11, N2.C18, N2.C23).
   - FB-194, W40, L73, L75: `watch_fetch.py` fetches the watch list's captions and storyboard frames
     with W36 to W39's fixes; W37 and L73 name the four caption languages and retry an HTTP 429,
     W39 and L75 cut storyboard parts by Content-Length, header names in any case, WebP or JPEG
@@ -459,11 +465,12 @@ evidence ids.
   - FB-043: a new export zip is unpacked into `sources/incoming/<date>/`, as `01-ingest` says,
     compared file by file by SHA-256 and deleted after the match (N1.C10).
   - FB-040: a `.pptx` with no reader goes to PDF through the student's PowerPoint, asked at
-    intake with its missing-sources question when step 2 lists the file (M1.C13, M2.C27).
-  - FB-021: `11-next-exam` lists the graded work on disk before asking what mirrors the exam
-    (M1.C8).
+    intake with its missing-sources question when step 2 lists the file; the row's Home gains
+    `w00` (M1.C13, M2.C27).
+  - FB-021: `11-next-exam` lists the graded work on disk before asking what mirrors the exam;
+    the row's Home gains `w11` (M1.C8).
   - FB-106: `11-next-exam` runs the known-errors pass after the reconcile when the finished
-    exam's mocks are untaken (N1.C24).
+    exam's mocks are untaken; the row's Home gains `w11` (N1.C24).
   - FB-056: `11-next-exam` row 02 moves an old extract's solution blocks into its solutions file
     first (N1.G9).
   - L09, new: a lecture recording is transcribed locally, a doubtful value marked `(inaudible on

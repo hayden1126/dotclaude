@@ -47,7 +47,9 @@ days, and on the exam morning, the session then opens with the exam-week check (
 course with Ed, an Ed re-pull (`01-ingest`, "Ed Discussion"); the MANIFEST.md rows still
 `pending`, named as still missing; and one question, whether anything is new or revised on the
 course site. A new or revised file runs `11`'s "A source added to this exam", once no `Build
-running` line stands. Only the unattended build session (`00-intake` step 8's launch, or a reopen's, `11-next-exam`
+running` line stands. While one stands (a tutor session during a build), the check names the
+`pending` rows and asks its question, but the `ed-pull` re-pull waits too, until the build has
+ended, since the build may be reading the digest. Only the unattended build session (`00-intake` step 8's launch, or a reopen's, `11-next-exam`
 step 6's) skips the
 check, since it asks nothing (hard rule 1): it names the MANIFEST.md rows still `pending` in
 STATUS, and the re-pull and the question wait for the next session the student is at
