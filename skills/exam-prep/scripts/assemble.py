@@ -34,7 +34,8 @@ fragment is missing or isn't one section with its id, a fragment holds a tag tha
 or embeds a document or restyles the page (script, style, link, base, iframe and the like), an
 on...=, style= or name= attribute, an id with no hyphen (a bare word can stand for a global the
 page's scripts read), a link that isn't #id, http(s) or mailto, a class outside the
-component table in the hub's _build/CHASSIS.md (a step-through may add fs-* hook classes), markup
+component table in the hub's _build/CHASSIS.md (a step-through may add fs-* hook classes; an
+offexam from a chassis copied before the quiet banner names the recopy, OLD_OFFEXAM), markup
 a browser and Python's parser read differently (a comment other than a FIG marker, <![CDATA[,
 <?...>, a doctype, a tag, quote or comment left open at its end, a raw-text tag such as
 <textarea> or <noscript>, anything but phrasing tags nested strictly inside <pre> or <code>, a
@@ -68,24 +69,38 @@ The Review view (CHASSIS.md): the hub root's PLAN.md line `- Review view: <N> mi
 keeps the page's Review / Full notes toggle (the chassis's `<!-- REVIEW TOGGLE -->` blocks), and
 the build fails when the view's words, read at READING_RATE words a minute, take more than N
 minutes (both numbers printed, and the remedy: untag from the last ranked subsection up, or, with
-no rv tag left, new minutes, asked of the student or set and logged as 07-cheatsheet's Tag the
-review opening says); the map's cram block is left out of that count. `- Review view:
+no rv tag left, new minutes: the minutes the view takes, rounded up, which the main session sets on
+PLAN.md's line, logs in STATUS and reports, never asking the student, as 07-cheatsheet's Tag the
+review opening says, FB-022); the map's cram block is left out of that count. Every build with the view
+prints one line on stdout, `Review view: about <m> minutes of reading (<words> words at
+READING_RATE a minute), of PLAN.md's <N>`, so a pass reads the minutes without asking (S35). A
+chassis with the toggle but no Depth: Not on cut rule (a reopened hub's older copy, no CUT_RULE)
+builds with one WARN naming the recopy (FB-015), since verify_page.mjs would fail on it. `- Review view:
 none: <why>`, or no such line, strips the toggle and refuses any class rv. Class rv goes only on
 a worked example (details.callout.example.wex) or a Pitfall (div.callout.warn whose label is
 Pitfall), each directly inside its section, and never in a section whose Not on <exam> or
 Unverified banner comes before its first h3: the view leaves such a section out whole, its
-Must-know list and its words included.
+Must-know list and its words included. A subsection whose Depth line (p.connects) reads `Depth: Not
+on <exam>` leaves the view whole too, its h3, its box and its words (review_parts), and class rv
+in it is refused the same way.
 
 The cram block (K02): when practice/cram-order.md exists, it must pass cram_check.py against the
-assembled page's ids, and its tiers, rows, Skip line and Out of time line are rendered into a
-div.ecram at the start of the map's .ebody on every build, the map opened (`open`); its links
-become `#id`. Inline Markdown in those lines is escaped, with **bold**, `code`, \\( math \\) and
-[text](URL#id) rendered; anything else is refused. A cram order written before S33, no row with a
+assembled page's ids, and its short plan (FB-197; first, its own .eq headed `Short plan (M min)`),
+tiers, rows and Skip line are rendered into a div.ecram at the start of the map's .ebody on every
+build, the map opened (`open`); its links become `#id`. An order written before the short plan
+shows its Out of time line after the Skip line, and cram_check.py's OLD_OUT_OF_TIME warns once.
+cram_check.py renders the block (map_block, inline) and its check() runs that same renderer, so
+the build refuses nothing cram_check.py passed: Markdown in those lines is escaped, with **bold**,
+*italics*, `code`, \\( math \\) and [text](URL#id) rendered and a bracket that opens no link kept
+as text; anything else, a MathJax macro that makes HTML in the math, a TODO-VERIFY and a Skip or
+Out of time line running on past one line are refused. A cram order written before S33, no row with a
 depth label, renders its rows without one and prints one WARN line naming 10-polish (cram_check.py's
-PRE_S33, FB-015); one with some rows labelled needs them all. A row's needs list (FB-193), split off by
+PRE_S33, FB-015); one with some rows labelled needs them all but a Must-know list's (id ending
+-must-know), which has no Depth line and shows with no label (a label on one, from an order written
+before round 3, is dropped, with cram_check.py's MUST_KNOW_LABEL WARN). A row's needs list (FB-193), split off by
 cram_check.py's own parser, shows after the row as `· needs §x.y` links; the Read already line stays
 out of the map. The hand-written map may hold no cram block (an
-.ecram, a `Tier N:` group, a Skip or Out of time line) and no open attribute. Stdlib only."""
+.ecram, a `Tier N:` or `Short plan` group, a Skip or Out of time line) and no open attribute. Stdlib only."""
 
 # macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
 # python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
@@ -153,7 +168,7 @@ BOX_LABELS = ("Rule", "Why", "Steps", "Example", "Trap", "Answer form")
 FIG_COMMENT = re.compile(r"\s*FIG\s+fig-[\w-]+\b[^<>]*")
 # MathJax's html extension, autoloaded, turns these into links, styles, classes and ids that the
 # tag walk never sees; MathJax leaves code and pre alone.
-TEX_HTML = re.compile(r"\\(?:href|style|class|cssId|data|mmlToken|require|bbox)(?![A-Za-z])")
+TEX_HTML = cram_check.TEX_HTML
 KEY_TITLE = "Source key"
 # Words a minute for the Review view's budget: an unmeasured estimate for dense study notes
 # (CHASSIS.md says how math and code count).
@@ -161,13 +176,28 @@ READING_RATE = 150
 REVIEW_LINE = re.compile(r"^- Review view:(.*)$")
 # A banner label that takes a section out of the Review view when it comes before the first h3.
 OUT_LABEL = re.compile(r"Not on \S.*|Unverified")
+# A subsection's Depth line (p.connects) that takes it out of the Review view, h3 and box.
+# Read on the line's textContent (content_of), whitespace-normalised, as the chassis and
+# verify_page.mjs read /^Depth: Not on \S/.
+NOT_ON_DEPTH = re.compile(r"^Depth: Not on \S")
 TOGGLE = re.compile(r"<!-- REVIEW TOGGLE -->(.*?)<!-- /REVIEW TOGGLE -->", re.S)
+# The chassis's Review view script cuts a Depth: Not on subsection by this function; a reopened
+# hub's older copy lacks it, shows such a subsection, and fails verify_page.mjs: it builds, with
+# this warning (FB-015).
+CUT_RULE = "cutSubs"
+OLD_CHASSIS = ("chassis.html has no Depth: Not on cut rule (cutSubs), so its Review view shows a "
+               "subsection this build leaves out of the minutes, and verify_page.mjs fails on it: "
+               "recopy the chassis (11-next-exam step 5's reconcile, or "
+               "cat <skill>/templates/notes-chassis.html > _build/chassis.html, its placeholders "
+               "filled as 06-site step 1 says)")
+# A hub whose chassis and CHASSIS.md were copied before the quiet Not on banner has no offexam
+# class; its banner is refused with this remedy appended.
+OLD_OFFEXAM = ("; a chassis and CHASSIS.md copied before the quiet Not on banner: recopy both "
+               "(11-next-exam step 5's reconcile, or cat <skill>/templates/notes-chassis.html > "
+               "_build/chassis.html, its placeholders filled as 06-site step 1 says, and "
+               "cat <skill>/templates/CHASSIS.md > _build/CHASSIS.md), or write the banner as plain "
+               "callout warn")
 CRAM = os.path.join("practice", "cram-order.md")
-DEPTH = cram_check.DEPTH  # one pattern, so cram_check.py at step 7.1 refuses what this refuses
-CRAM_ROW = re.compile(r"^\d+\. \[(§[\d.]+ [^\]]+)\]\([^)\s#]*#([^)\s]+)\) \(\d+ min\): (.*)$")
-# What one cram-order line may hold besides text: math, code, bold and notes links.
-INLINE = re.compile(r"\\\((.*?)\\\)|`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\(([^)\s]*)\)")
-UNRENDERED = re.compile(r"[*`\[\]\\]|(?<!\w)_|_(?!\w)|<[A-Za-z/!?]")
 # What a writer agent leaves behind in a fragment, by line: its tool-call markup, as a tag or as
 # text, and a skill rule id in parentheses (STYLE's S, the feedback log's FB, the lessons' L, the
 # backlog's K, CHASSIS's C). Markup, FB and a C id right after CHASSIS are refused. A bare S, L,
@@ -558,7 +588,8 @@ def check_fragment(name, text, allowed, problems, hooks=False, markers=True, ima
         problems.append(f"{name}: a FIG marker, which only a section's text holds (it is never placed here)")
     unknown = sorted(c for c in f.classes - allowed if not (hooks and HOOK.fullmatch(c)))
     if unknown:
-        problems.append(f"{name}: classes outside CHASSIS.md's component table: {', '.join(unknown)}")
+        problems.append(f"{name}: classes outside CHASSIS.md's component table: {', '.join(unknown)}"
+                        + (OLD_OFFEXAM if "offexam" in unknown else ""))
     if "TODO-VERIFY" in text:
         problems.append(f"{name}: a TODO-VERIFY is left (05-verify isn't done)")
     if f.images and not images:
@@ -615,6 +646,12 @@ def text_of(node, skip=frozenset()):
     return " ".join(k if isinstance(k, str) else text_of(k, skip) for k in node["kids"])
 
 
+def content_of(node):
+    """node's text as the DOM's textContent gives it: its strings joined with nothing between
+    them, where text_of puts a space between an element and the text after it."""
+    return "".join(k if isinstance(k, str) else content_of(k) for k in node["kids"])
+
+
 def label_of(node):
     lab = next((e for e in elements(node) if "lab" in classes_of(e)), None)
     return " ".join(text_of(lab).split()) if lab else ""
@@ -633,9 +670,36 @@ def out_of_review(section):
     return False
 
 
+def cut_h3s(kids):
+    """The h3s among one section's element kids whose subsection holds a Depth line (p.connects)
+    reading `Depth: Not on <exam>` (S33), wherever in it the line sits: review_parts leaves each
+    such subsection out of the Review view whole, as the chassis and verify_page.mjs do."""
+    cuts, h3 = [], None
+    for k in kids:
+        if k["tag"] == "h3":
+            h3 = k
+        elif h3 is not None and k["tag"] == "p" and "connects" in classes_of(k) \
+                and NOT_ON_DEPTH.match(" ".join(content_of(k).split())):
+            cuts.append(h3)
+    return cuts
+
+
+def cut_subsection_of(e, section):
+    """The id of the cut subsection (cut_h3s) e sits in directly, or None."""
+    kids = [k for k in section["kids"] if isinstance(k, dict)]
+    cuts, h3 = cut_h3s(kids), None
+    for k in kids:
+        if k is e:  # by identity: == on these dicts recurses
+            return h3["attrs"].get("id", "?") if h3 is not None and any(c is h3 for c in cuts) else None
+        if k["tag"] == "h3":
+            h3 = k
+    return None
+
+
 def rv_problems(name, tree):
     """Where class rv sits on anything but a worked example or a Pitfall directly in its section, or
-    in a section a banner takes out of the Review view."""
+    in a section a banner takes out of the Review view, or in a subsection whose Depth line reads
+    `Not on <exam>` (cut_h3s), which the view never shows."""
     out = []
     for e in elements(tree.root):
         c = classes_of(e)
@@ -659,6 +723,9 @@ def rv_problems(name, tree):
             out.append(f"{name}: an rv block in §{parent['attrs'].get('id', '?').removeprefix('sec-')}, "
                        "which a Not on <exam> or Unverified banner before its first h3 takes out of the "
                        "Review view")
+        elif cut_subsection_of(e, parent):
+            out.append(f"{name}: an rv block in {cut_subsection_of(e, parent)}, whose Depth line (Not on "
+                       "<exam>) takes it out of the Review view")
     return out
 
 
@@ -791,19 +858,26 @@ def review_parts(section):
     applies the same rule): its h2, each rv block and concise box, each h3 whose subsection holds
     one, and each
     Must-know h3 (id ending -must-know) with the first list after it; none of a section a banner
-    takes out (out_of_review)."""
+    takes out (out_of_review), and none of a subsection whose Depth line (p.connects) reads
+    `Depth: Not on <exam>` (S33): its h3, its box and its rv blocks stay out, wherever the Depth
+    line sits in it. As in the chassis and verify_page.mjs, a first pass collects the cut h3s and
+    the second leaves each one's subsection out whole."""
     if out_of_review(section):
         return []
-    shown, h3, must = [], None, False
-    for k in section["kids"]:
-        if not isinstance(k, dict):
-            continue
+    kids = [k for k in section["kids"] if isinstance(k, dict)]
+    cuts = cut_h3s(kids)
+    shown, h3, must, cut = [], None, False, False
+    for k in kids:
         if k["tag"] == "h2":
             shown.append(k)
         elif k["tag"] == "h3":
-            h3, must = k, k["attrs"].get("id", "").endswith("-must-know")
+            h3 = k
+            cut = any(c is k for c in cuts)  # by identity: == on these dicts recurses
+            must = not cut and k["attrs"].get("id", "").endswith("-must-know")
             if must:
                 shown.append(k)
+        elif cut:
+            continue
         elif {"rv", "concise"} & classes_of(k):
             if h3 is not None and h3 not in shown:
                 shown.append(h3)
@@ -853,84 +927,6 @@ def review_budget(root, problems):
     return None
 
 
-def inline(text, where, problems):
-    """One cram-order line's Markdown as HTML: text escaped, **bold**, `code`, \\( math \\) and
-    [text](URL#id) (as <a class="xref" href="#id">) rendered; anything else refused."""
-    out, last = [], 0
-
-    def plain(s):
-        bad = UNRENDERED.search(s)
-        if bad:
-            problems.append(f"{where}: `{bad.group(0)}` in {s.strip()[:40]!r}: the map renders only "
-                            "text, **bold**, `code`, \\( math \\) and [text](URL#id) links")
-        return html.escape(s, quote=False)
-    for m in INLINE.finditer(text):
-        out.append(plain(text[last:m.start()]))
-        math, code, bold, label, target = m.groups()
-        if math is not None:
-            out.append("\\(" + html.escape(math, quote=False) + "\\)")
-        elif code is not None:
-            out.append("<code>" + html.escape(code, quote=False) + "</code>")
-        elif bold is not None:
-            out.append("<strong>" + inline(bold, where, problems) + "</strong>")
-        elif "#" in target:
-            ref = target.split("#", 1)[1]
-            out.append(f'<a class="xref" href="#{html.escape(ref, quote=True)}">'
-                       + inline(label, where, problems) + "</a>")
-        else:
-            problems.append(f"{where}: a link with no #id ({target}): the map links only into the notes")
-        last = m.end()
-    out.append(plain(text[last:]))
-    return "".join(out)
-
-
-def cram_block(lines, problems):
-    """The map's cram block from a checked cram order: a div.ecram holding one .eq per tier and an
-    .edrill with the Skip and Out of time lines."""
-    parts = cram_check.blocks(lines)
-    following = dict(lines)
-    groups = []
-    # Written before S33: no row has a label, and the map shows none (cram_check.check warned).
-    labels = any(DEPTH.fullmatch(cram_check.split_needs(m.group(3))[0]) for m in
-                 (CRAM_ROW.match(t) for _, _, rows in parts["tiers"] for _, t in rows) if m)
-    for k, (name, minutes, rows) in enumerate(parts["tiers"], 1):
-        items = []
-        for n, t in rows:
-            where = f"{CRAM}:{n}"
-            m = CRAM_ROW.match(t)
-            # The row's needs list (FB-193), split off by cram_check's own parser, which has passed it.
-            text, needs, _ = cram_check.split_needs(m.group(3)) if m else (None, None, True)
-            d = DEPTH.fullmatch(text) if m else None
-            if m and not labels:
-                label, thing = None, text
-            elif d:
-                label, thing = d.group(1), d.group(2)
-            else:
-                problems.append(f"{where}: no depth label (Know cold, Use, Recognize or Not on <exam>, "
-                                "then a colon) before the one thing (S33)")
-                continue
-            thing = thing[:-1] if thing.endswith(".") else thing
-            items.append(f'        <li><b>{inline(thing, where, problems)}</b> → <a class="xref" '
-                         f'href="#{html.escape(m.group(2), quote=True)}">{inline(m.group(1), where, problems)}'
-                         "</a>" + (f" ({html.escape(label, quote=False)})" if label else "")
-                         + (" · needs " + ", ".join(f'<a class="xref" href="#{html.escape(k[1:], quote=True)}">'
-                                                    f"{html.escape(num, quote=False)}</a>" for num, k in needs)
-                            if needs else "") + "</li>")
-        groups.append(f'      <div class="eq"><div class="eqh">Tier {k}: '
-                      f'{inline(name, f"{CRAM} tier {k}", problems)} ({minutes} min)</div><ul>\n'
-                      + "\n".join(items) + "</ul></div>")
-    drill = []
-    for key in ("skip", "out_of_time"):
-        if parts[key]:
-            n, t = parts[key]
-            if following.get(n + 1, "").strip():
-                problems.append(f"{CRAM}:{n + 1}: the {'Skip' if key == 'skip' else 'Out of time'} line "
-                                "runs on: keep it to one line, so the map shows all of it")
-            drill.append(inline(t, f"{CRAM}:{n}", problems))
-    return ('<div class="ecram">\n    <div class="egrid">\n' + "\n".join(groups) + "\n    </div>\n"
-            f'    <p class="edrill">{" ".join(drill)}</p>\n  </div>\n  ')
-
-
 def hand_cram(nav_tree):
     """What in the hand-written map is a cram block or an open attribute (assemble.py's own)."""
     out = []
@@ -941,7 +937,7 @@ def hand_cram(nav_tree):
         c = classes_of(e)
         if "ecram" in c:
             out.append("a hand-written cram block (.ecram)")
-        elif "eqh" in c and re.match(r"\s*Tier \d+:", text_of(e)):
+        elif "eqh" in c and re.match(r"\s*(Tier \d+:|Short plan\b)", text_of(e)):
             out.append(f"a hand-written cram tier ({' '.join(text_of(e).split())[:40]})")
         elif e["tag"] in ("strong", "b") and re.match(r"\s*(Skip:|Out of time\?)", text_of(e)):
             out.append(f"a hand-written {' '.join(text_of(e).split())} line")
@@ -949,9 +945,9 @@ def hand_cram(nav_tree):
             if "hand-written" in p else f"frag/examnav.html: {p}" for p in dict.fromkeys(out)]
 
 
-def build(root, warnings=None):
+def build(root, warnings=None, info=None):
     """(page, problems); what builds but wants a later pass (a cram order written before S33) is
-    appended to warnings, a list, when one is given."""
+    appended to warnings, a list, when one is given, and the Review view's minutes to info."""
     b = os.path.join(root, "_build")
     frag = os.path.join(b, "frag")
     problems = []
@@ -1106,7 +1102,10 @@ def build(root, warnings=None):
                 warnings += [f"{CRAM}: {w}" for w in warned]
             problems += [f"{CRAM}:{b}" if b[0].isdigit() else f"{CRAM}: {b}" for b in bad]
             if not bad:
-                block = cram_block(lines, problems)
+                # cram_check.check has run this same renderer over the order and passed it (K02).
+                drawn = []
+                block = cram_check.map_block(lines, drawn)
+                problems += [f"{CRAM}:{b}" if b[0].isdigit() else f"{CRAM}: {b}" for b in drawn]
                 check_fragment(f"the map's cram block (from {CRAM})", block, classes, problems, markers=False)
                 ebody = re.findall(r"""<div\s+class=["']ebody["']\s*>""", nav)
                 details = re.findall(r"""<details\s+class=["']examnav["']""", nav)
@@ -1127,6 +1126,8 @@ def build(root, warnings=None):
         if not TOGGLE.search(page):
             problems.append("chassis.html has no <!-- REVIEW TOGGLE --> block, and PLAN.md gives the "
                             "Review view minutes (copy the skill's current templates/notes-chassis.html)")
+        elif CUT_RULE not in page and warnings is not None:
+            warnings.append(OLD_CHASSIS)
         page = TOGGLE.sub(lambda m: m.group(1), page)
         shown = [e for s in Tree(body).root["kids"] if isinstance(s, dict)
                  and s["tag"] == "section" and "note" in classes_of(s)
@@ -1136,16 +1137,21 @@ def build(root, warnings=None):
         # minutes must not fail at the first build with a cram order (08 step 7.4).
         words = sum(reading_words(text_of(e)) for e in shown) \
             + reading_words(text_of(Tree(nav).root, skip={"ecram"}))
+        if info is not None:
+            info.append(f"Review view: about {words / READING_RATE:.1f} minutes of reading ({words} words at "
+                        f"{READING_RATE} a minute), of PLAN.md's {budget}")
         if words > budget * READING_RATE:
             tagged = any("rv" in classes_of(e) for s in sections for e in elements(Tree(s).root))
             problems.append(f"the Review view reads in about {words / READING_RATE:.1f} minutes ({words} "
                             f"words at {READING_RATE} a minute), over PLAN.md's {budget}: " + (
                                 "untag rv blocks from the last ranked subsection up (07-cheatsheet, "
                                 "Tag the review)" if tagged else
-                                "no rv tag is left to untag, so the main session asks the student for new "
-                                "minutes on PLAN.md's `- Review view:` line and logs them in STATUS, or, "
-                                "when the student can't be asked, sets them and logs it, as "
-                                "07-cheatsheet's Tag the review opening says"))
+                                "no rv tag is left to untag, so the main session sets PLAN.md's "
+                                f"`- Review view:` line to {-(-words // READING_RATE)} minutes of reading "
+                                "(the minutes the view takes, rounded up), logs `Review view: set to "
+                                f"{-(-words // READING_RATE)} minutes (measured); say so to change it` in "
+                                "STATUS and names it in its report, never asking the student (FB-022, "
+                                "07-cheatsheet's Tag the review)"))
     problems += rv
     page = page.replace("/* SECTION ACCENTS */", accents(len(sections)), 1)
     page = page.replace("<!-- EXAM-DAY MAP -->", nav, 1)
@@ -1162,10 +1168,12 @@ def main(argv=None):
         print("assemble: no _build/chassis.html here (copy the skill's templates/notes-chassis.html)",
               file=sys.stderr)
         return 2
-    warnings = []
-    page, problems = build(args.root, warnings)
+    warnings, info = [], []
+    page, problems = build(args.root, warnings, info)
     for w in warnings:
         print(f"WARN: {w}")
+    for line in info:
+        print(line)
     if problems:
         for m in problems:
             print(f"  {m}")

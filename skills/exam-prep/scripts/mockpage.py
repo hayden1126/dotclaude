@@ -19,8 +19,9 @@ inside <text>, no raw `<` in its text, no comment, CDATA or declaration a browse
 differently, no tag, quote or comment left open at its end) or with an id another figure, a copy
 of one or the page itself uses.
 
-It writes the page from the skill's templates/mock-page.html: the header, then the same parts in
-three views (FB-153): by paper, in question order; by question type; by topic, a part in several
+It writes the page from the skill's templates/mock-page.html: the head's claude:search summary
+(the mock's title, size and topics, plain text), the header, then the same parts in three views
+(FB-153): by paper, in question order; by question type; by topic, a part in several
 topics shown in each. Every part carries `data-part="Q2(a)"`; only the paper view's copies carry
 ids. Each figure is written back from what the check read, never copied raw, so a browser reads
 what the check did; its ids and url(#...) references get a suffix per copy (`-ty1`, `-to2s`), so
@@ -562,6 +563,16 @@ def render(mock, names):
     return head, views
 
 
+def summary(mock, names):
+    """The head's claude:search summary (CHASSIS.md): the mock's title, size and topics, plain text
+    on one line, double quotes made single, escaped."""
+    topics = sorted({t for q in mock["questions"] for p in q["parts"] for t in p["topics"]},
+                    key=lambda t: int(t[1:]))
+    text = (f'{mock["title"]}: a practice exam of {len(mock["questions"])} questions, {mock["total"]} '
+            f'points in {mock["minutes"]} minutes. Topics: {", ".join(names.get(t, t) for t in topics)}.')
+    return html.escape(re.sub(r"\s+", " ", text.replace('"', "'")).strip(), quote=False)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Build the mock page (08-practice).")
     ap.add_argument("mock")
@@ -608,6 +619,7 @@ def main(argv=None):
         page = f.read()
     page = re.sub(r"\A<!--.*?-->\n", "", page, count=1, flags=re.S)
     page = page.replace("{{TITLE}}", html.escape(mock["title"]), 1)
+    page = page.replace("{{SEARCH SUMMARY}}", summary(mock, names), 1)
     page = page.replace("<!-- MOCK HEADER -->", head, 1).replace("<!-- MOCK VIEWS -->", views, 1)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:

@@ -1,11 +1,13 @@
 # Agent briefs
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 One brief per role the pipeline spawns. Fill the `{{...}}` slots per agent and keep the rest as
 written. Each brief follows the delegation skill's shape (purpose, end state, scope, hard
 boundaries, when blocked, budget): load that skill before the first spawn, spawn every agent
-unnamed, and give each one its own output file.
+unnamed, and give each one its own output file and its own scratch folder, named for its section
+or topic (K74): agents of one wave run side by side, and two that keep scratch files in one folder
+overwrite each other's.
 
 The standing blocks every brief ends with:
 
@@ -21,6 +23,11 @@ If a tool call is denied, or the brief is ambiguous about something that changes
 stop that line of work. Add it to `blocked_actions` as `<intent>: <action> (<why>)`, with the
 intent one of hard_stop, use_alternative, scope_down, manual_only, stop_and_explain. Never work
 around a denial. Finish the rest of the task if you can, and report `blocked` or `partial`.
+
+## Scratch files
+- Keep any scratch file in a folder named `{{UNIT: your section or topic, such as sec-3 or
+  topic-search}}` inside your session's scratchpad: never loose there or in `$TMPDIR`, which
+  sessions share, and never in the hub.
 
 ## Budget
 - {{TOOL CALLS}} tool calls; finish within {{MINUTES}} minutes.
@@ -115,8 +122,8 @@ that must not see answers read the extract, so it holds none.}}
   - `UNREADABLE: <what, and where on the page>` for anything you can't read with certainty. Never
     guess a value. Flag a small, rotated or crowded label (an edge weight, a subscript) the same
     way, so the main session re-reads it at a higher resolution. The main session alone replaces
-    a flag with `(illegible at 300 dpi: ...)` when the re-read fails too; never write that form
-    yourself.
+    a flag with `(illegible at 300 dpi: ...)`, or `(inaudible on re-transcription: ...)` for a
+    recording, when the re-read fails too; never write either form yourself.
 - If your first or last page continues a topic from outside your range, say so in one line under
   its block.
 - A question document (homework, recitation, practice exam) gets one block per question part
@@ -213,6 +220,10 @@ alone, so it must be correct, cover what the exam tests, and make the ideas easy
 - Read first, in full: {{ROOT}}/_build/STYLE.md (how to write), then {{ROOT}}/_build/backbone.md:
   section §{{N}} (its table, lettered sets, figures and worked examples), the Conventions block,
   the cross-section links and the How it's tested table.
+- Notation for §{{N}}, the backbone's Notation rows that name it: {{NOTATION ROWS: symbol,
+  meaning, the sections using it}}. Use each symbol as its row says. Define each at its first use
+  here; where a row's letter means something else in another section, say so at that first use
+  (STYLE.md S15).
 - Sources: {{EXTRACT BLOCKS: the coverage-matrix rows that map into §{{N}}, as files and block
   ranges}} in {{ROOT}}/_build/extract/, {{SOLUTIONS FILES: the solutions files holding the
   blocks of the question parts and answers docs among them, in {{ROOT}}/_build/solutions/, each
@@ -239,7 +250,9 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   `- a) **<member>:** ... {#set-<set>-a}`. A set placed elsewhere is linked, never lettered again.
 - A worked example the backbone lists, as one blockquote: `> **Worked example {{N}}.K: <title>**
   {#<id>}` on one line, then `> Setup: ...`, `> Step 1: ...`, `> **Result:** ...`, and last
-  `> **Conclusion:** ...`, inside the quote (the page folds the whole example). A construction
+  `> **Conclusion:** ...`, inside the quote (the page folds the whole example). An example that
+  runs a numbered procedure reuses its step numbers, or tags each step with the procedure step
+  it applies (`> Step 2 (recipe step 3): ...`) (K05, a trial). A construction
   outside an example ends with an unquoted `**Conclusion:**` line, after a blank line.
 - Each subsection but the Must-know list ends with `**How it's tested:** <the answer shape>.
   Practice: [HW1 Q2c], ...`,
@@ -279,12 +292,27 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
 - Depth: {{concise | full}}, as the backbone marks it. A slide-only derivation that no practice
   question asks for goes in a Background quote (Format).
 - Depth label (STYLE.md S33): each subsection opens, under its heading, with `**Depth:** <Know
-  cold | Use | Recognize | Not on {{EXAM}}>`, then the instructor's memorization or format
-  statement it rests on, cited, or `(inferred: <why>)`. {{FORMAT STATEMENT: the exam-format
+  cold | Use | Recognize | Not on {{EXAM}}>`, the label in its backbone row's Depth cell, then the
+  instructor's memorization or format statement it rests on, cited, or `(inferred: <why>)`. {{FORMAT STATEMENT: the exam-format
   statement's lines on what is memorized and what is provided, quoted from CLAUDE.md with their
   source | NONE: no statement says; mark each label inferred}}.
+- Length (STYLE.md S35): each subsection stays within its depth's word cap, whatever the time
+  the student has: Know cold 900 words (its box, its full explanation and its one worked example when the backbone lists one),
+  Use 600 (its box, then only what the box can't carry, at most one worked example), Recognize
+  150 (its Depth line, its box and its How it's tested line{{DIAGRAM-TAUGHT: , plus its
+  figure}}, no worked example), Not on {{EXAM}} 150; the Must-know list has none. The section's
+  capped subsections (every `##` subsection but the Must-know list and each Not on {{EXAM}} one)
+  stay within its ceiling together, {{WORDS: the backbone's `Words:` line for §{{N}}}} words; the
+  Must-know list and a Not on {{EXAM}} subsection count toward no ceiling. A subsection's words run from its `##` heading to the
+  next heading of that level or higher. Meet a cap by cutting repeats, second examples and background, never a
+  definition, a condition or the tiny instance (S18). The main session measures the file after
+  you report and sends back a section more than 15% over its ceiling or a Know cold, Use or
+  Recognize subsection more than 15% over its cap; a Not on {{EXAM}} subsection over its cap is a
+  note, its material kept (FB-121).
 - Concise box (STYLE.md S34): each subsection but the Must-know list opens, after its Depth line,
-  with its box, then the full explanation, which the box never replaces:
+  with its box, then the full explanation, which the box never replaces, but a Recognize
+  subsection is its Depth line, its box and its How it's tested line{{DIAGRAM-TAUGHT: , plus its
+  figure}} (S35):
 
   > **In short:**
   > - **Rule:** <the rule, with its condition>
@@ -312,24 +340,34 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   section ("§{{M}}.K <its title>").}}
 ```
 
-**Polish variant** (`10-polish`'s box and figure passes, on a reviewed file that already
-exists). Same role, one per section file. Replace the title, Purpose and the End state's "Done
+**Polish variant** (`10-polish`'s box, figure and length passes, on a reviewed file that
+already exists). Same role, one per section file. Replace the title, Purpose and the End state's "Done
 means" with the lines below, and keep the rest; while a mock is untaken, the pass's fence (its
 step 1) replaces the Scope's reading lines.
 
 ```text
-# Brief: add {{the concise boxes | the approved figures}} to §{{N}} {{TITLE}} in notes/{{OUT}}
+# Brief: {{add the concise boxes to | add the approved figures to | cut to the word caps}} §{{N}} {{TITLE}} in notes/{{OUT}}
 
 ## Purpose
 §{{N}} was written and reviewed before the {{concise box (S34) | widened diagram-first rule
-(S11)}}. The student approved this list: {{ITEMS: each subsection and what it gets}}. Add exactly
-that, so the reviewed text stays as it is.
+(S11) | word caps (S35)}}. The student approved this list: {{ITEMS: each subsection and what it
+gets | LENGTH: each subsection over its cap with its label, words and cap, and the section's
+ceiling, from `notes_size.py`; each worked example approved for a cut, by its `ex-` id; and each
+subsection's approved Depth label, for one with no Depth line}}. {{Add exactly that | Cut exactly that}}, so the reviewed text
+stays as it is otherwise.
 
 - Done means: {{BOX: every listed subsection opens, after its Depth line, with its concise box
   (Format), and a listed subsection with no Depth line gets one; nothing else changes |
   FIGURE: each approved figure's marker is in place (Format), a diagram-taught section's first
   figure right after its first subsection's box, and prose that only re-describes a new figure is
-  trimmed; nothing else changes}}. Your summary lists each change by subsection.
+  trimmed; nothing else changes | LENGTH: each listed subsection is at or under its cap, and
+  the section at or under its ceiling, cut by S35's rule (repeats, second examples, background;
+  never a definition, a condition or the tiny instance, S18); each listed subsection with no
+  Depth line gets the approved one; every id, anchor and citation stays but a listed cut
+  example's, which goes with it (the main session takes it out of the checker and the
+  backbone); a worked example not listed is never cut; a `Not on <exam>` subsection is never cut
+  (FB-121); nothing else changes}}. Your
+  summary lists each change by subsection, with its words before and after.
 ```
 
 ## Review (stage 05)
@@ -367,7 +405,10 @@ main session checks each finding and applies the fixes.
   {{ROOT}}/_build/STYLE.md. {{CHECKER: Every worked example's numbers come from
   {{ROOT}}/_build/verify/examples.out.md. | NO CHECKER: Nothing in this course is computable, so
   there is no checker output: redo every step of each worked example from its cited sources, and
-  report each step that doesn't follow.}}{{DIAGRAMS: Also compare these diagram pages, which no
+  report each step that doesn't follow.}}{{REVIEWER-CHECKED: the ids from compare_notes'
+  REVIEWER-CHECKED lines, or drop this sentence: These worked examples' values come from no
+  checker: {{IDS}}. Redo every step of these examples from their cited sources, and report each
+  step that doesn't follow.}}{{DIAGRAMS: Also compare these diagram pages, which no
   checker trace covers, with their extract blocks and page images
   ({{ROOT}}/_build/pages/<doc>/p-NNN.png): {{PAGES}}.}}
 - Check in this order, and spend most of your effort on the first:
@@ -381,6 +422,9 @@ main session checks each finding and applies the fixes.
      instructor's statement or marked inferred with the reason. Each concise box (S34, FB-094) matches
      the full text below it: nothing in the box that the text doesn't support, no condition the
      text states dropped from it, and its Example's numbers the text's or the checker's. A
+     Recognize subsection is its Depth line, its box and its How it's tested line, plus its figure
+     in a diagram-taught section (S35): no
+     full text below it is no finding, and its box is checked against its cited source instead. A
      diagram-taught section (the backbone's `Diagram-taught: yes`) leads with its figure (S11, FB-115).
      A skill rule id in the text, such as (S12) or (FB-123), is a finding.
   5. Wording against the official solutions: compare the section's wording with the official
@@ -425,6 +469,11 @@ often than any other. Every line must be true, carry its conditions, and point w
   or links somewhere that doesn't say it, and each point the section teaches as must-know that
   the condensation leaves out (not for the cram order, whose rows each name one thing on
   purpose).
+- {{SHEET: For the cheat sheet, then list every symbol and abbreviation on the sheet and its
+  legend, one line each: the symbol, its meaning, and the sheet line that defines it (or the
+  legend's), or `undefined` when none does (STYLE S15). A letter used with two meanings gets a
+  line per meaning. This list sits outside the report's word limit; each `undefined` line is a
+  finding too. | OTHER CONDENSATION: drop this item}}
 - Answers: read no official answer. Read a source in its extract,
   {{ROOT}}/_build/extract/<name>.md ({{EXTRACT FILES: the extracts above}}), which holds its
   questions without their answers; the official solutions live in {{ROOT}}/_build/solutions/,
@@ -476,6 +525,10 @@ checks each finding and applies the fixes.
      alone, read before the text below it: a symbol it doesn't define, a rule without its
      condition, a step skipped, an Example with no instance. A line too terse to use alone is a
      finding, as a padded one is (S18, S34).
+- Then list every symbol and abbreviation your sections use, one line each: the symbol, its
+  meaning, and the file and line that defines it, or `undefined` when no line before its first
+  use does (S15). A letter used with two meanings gets a line per meaning. This list sits
+  outside the report's 700 words; each `undefined` line is a finding too.
 - Don't flag: whether a fact is correct, typos, rendering and citations. Other reviews own those.
 - Out of scope: never open anything under {{ROOT}}/practice/, which holds answer keys,
   {{ROOT}}/_build/, {{ROOT}}/sources/, or a file MANIFEST.md marks `reserved`. A search (Grep,
@@ -582,12 +635,19 @@ list (L02), so the main session fetches (in a build, with the video hosts in `al
 only, and a fetch log it starts fresh each run). Part 1, **Search**, writes the candidates; then the main
 session fetches each one's captions, chapters and storyboard frames; part 2, **Judge**, ranks from
 those files, by the same agent resumed (SendMessage to its id) or a fresh one from this brief with
-`{{PART}}` set to `judge` (`search` for part 1). A later wave fills the GAPS slot for the gaps the first one flagged,
+`{{PART}}` set to `judge` (`search` for part 1). For the judge part the main session lists the
+topic's caption files by name, from `ls _build/videos/<topic>/`, in the TRANSCRIPTS slot, or in the
+message that resumes the agent. A later wave fills the GAPS slot for the gaps the first one flagged,
 which also names its files `cand-<topic>-gaps.json` and `rank-<topic>-gaps.json`, so they never
 overwrite the first wave's candidates and picks.
 
 ```text
 # Brief: rank explainer videos for the {{EXAM}} watch list, topic {{TOPIC}} (§{{N}}), {{PART}} part{{GAPS: , gap search}}
+
+## Tools (read this first)
+Web search, and Read, Write and Glob on the files below. No shell: you run no `yt-dlp`, `curl`
+or other fetch, and open no video page. A candidate you need fetched again, or a frame that won't
+open, goes in the summary for the main session.
 
 ## Purpose
 The watch list is a page the student studies from: per idea of the course, the best explainer
@@ -626,13 +686,12 @@ session merges every topic's file into the page.
   {{URLS}}. | drop this line}}
 - Judge part: read your search file, {{ROOT}}/_build/watch/cand-{{TOPIC}}{{GAPS: -gaps}}.json, and judge each
   candidate from its transcript (auto-captions), its chapters and its storyboard frames, which the main session fetched into {{ROOT}}/_build/videos/{{TOPIC}}/, named
-  by video id, and from {{ROOT}}/_build/watch/fetch-log.md for what it couldn't fetch (this run's
+  by video id ({{TRANSCRIPTS: the topic's caption files there, by name, such as
+  `<id>.en.vtt`, listed by the main session; its `<id>.info.json` holds the chapters and its
+  `<id>.sb-NNN.jpg` or `.webp` files the frames}}), and from {{ROOT}}/_build/watch/fetch-log.md for what it couldn't fetch (this run's
   only: the main session starts it fresh each run, so every line in it is current); never from
   a title or a description alone. Judge a full lecture by its chapters and keep a segment of it
   (W11), read back to the lecture's start (W20).
-- Tools: web search, and Read, Write and Glob on the files above. No shell: you run no `yt-dlp`,
-  `curl` or other fetch, and open no video page. A candidate you need fetched again, or a frame
-  that won't open, goes in the summary for the main session.
 - Out of scope: everything under {{ROOT}}/practice/ (the mocks' keys), {{ROOT}}/sources/, a file
   MANIFEST.md marks `reserved`, and under {{ROOT}}/_build/ everything but WATCH.md, the fetch
   log, your output files and the topic's videos folder. A search (Grep, Glob) stays inside
@@ -672,6 +731,11 @@ slot when a gap wave ranked the topic (a `rank-<topic>-gaps.json` exists); other
 ```text
 # Brief: find what the cuts lost in topic {{TOPIC}} (§{{N}}) of the {{EXAM}} watch list
 
+## Tools (read this first)
+Read, Grep and Glob on the files below, read only. No shell, no web search and no fetch: you run
+no `yt-dlp` or `curl` and open no video page. A transcript you need that isn't on disk goes in
+the summary for the main session.
+
 ## Purpose
 Folding keeps the watch list to one video per idea, but a cut video may have been the only one to
 make a point the exam tests. You compare what each cut video covered with what the kept rows and
@@ -696,7 +760,8 @@ the main session checks and applies.
   {{ROOT}}/_build/watch/merge-log.md (this topic's cuts and folds), the topic `{{TOPIC}}` in
   {{ROOT}}/practice/videos.json (open that file by its exact path, nothing else under
   {{ROOT}}/practice/), the notes {{ROOT}}/notes/{{FILES}}, and to check a `covers` line, the
-  transcripts under {{ROOT}}/_build/videos/{{TOPIC}}/.
+  transcripts under {{ROOT}}/_build/videos/{{TOPIC}}/: {{TRANSCRIPTS: the topic's caption files
+  by name, such as `<id>.en.vtt`, listed by the main session}}.
 - You didn't rank or merge this topic: judge from the files, not from a ranker's reasons.
 - Don't flag: the ranking itself, or a point the notes don't test. Only what the cuts lost.
 - Out of scope: everything else under {{ROOT}}/practice/ (the mocks' keys), {{ROOT}}/sources/, a
@@ -712,6 +777,11 @@ One per topic, after the cut-loss review (`08-practice`, "Watch list", step 5).
 
 ```text
 # Brief: annotate topic {{TOPIC}} (§{{N}}) of the {{EXAM}} watch list
+
+## Tools (read this first)
+Read, Write and Glob on the files below, Write only for your output file. No shell, no web search
+and no fetch: you run no `yt-dlp` or `curl` and open no video page. A pick with no transcript on
+disk goes in the summary for the main session to fetch.
 
 ## Purpose
 A row tells the student what to watch; its annotations tell them how it fits: what it picks up
@@ -738,8 +808,9 @@ picks; the main session merges your file into the page's data.
 - Read: the topic `{{TOPIC}}` in {{ROOT}}/practice/videos.json (open that file by its exact path,
   nothing else under {{ROOT}}/practice/); the notes {{ROOT}}/notes/{{FILES}}, and the neighbour
   topic's notes {{ROOT}}/notes/{{NEIGHBOUR FILE}} for the intro's contrast; each video's
-  transcript under {{ROOT}}/_build/videos/{{TOPIC}}/, which the main session fetched (you fetch
-  nothing: a pick with no transcript there goes in the summary for the main session to fetch).
+  transcript under {{ROOT}}/_build/videos/{{TOPIC}}/, which the main session fetched:
+  {{TRANSCRIPTS: the topic's caption files by name, such as `<id>.en.vtt`, listed by the main
+  session}}.
 - `tested` comes from the How it's tested line of the row's notes subsection (STYLE S9): the
   answer shape and what to write. Never a prediction, never more than the notes say (hard rule 8,
   FB-012); with no such line, say so in the summary and leave the row's tested line for the main
@@ -1149,7 +1220,9 @@ session settles each finding.
   is the approved text now), and the change in {{DIFF FILE}}: the pass's changes to the notes, the
   fragments, the sheets' sources, MANIFEST.md, the backbone, the chassis and the cram order. An item
   whose outcome the log puts in STATUS (a final-sheet item added or struck) or the tutor log (a line
-  dropped) is checked in {{ROOT}}/STATUS.md or {{ROOT}}/_build/logs/tutor.md. For context, read the
+  dropped) is checked in {{ROOT}}/STATUS.md or {{ROOT}}/_build/logs/tutor.md. After a length
+  pass, a worked example the list approves cutting goes with its `ex-` id and its sections in
+  `_build/verify/examples.py` and `examples.out.md`: that is no finding. For context, read the
   changed files under {{ROOT}}/notes/, {{ROOT}}/_build/frag/ and {{ROOT}}/cheatsheet/, and
   {{ROOT}}/MANIFEST.md.
 ```

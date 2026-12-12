@@ -1,11 +1,29 @@
 <!doctype html>
-<!-- Baseline as of 2026-10-20; changes only via `12-retro`.
+<!-- Baseline as of 2026-12-11; changes only via `12-retro`.
 The cheat-sheet template (07-cheatsheet). Copy it to cheatsheet/<name>.html, fill every {{...}}
 slot, drop this comment, and write blocks only in the classes 07-cheatsheet's vocabulary table
 lists. Landscape Letter, 0.2 in margins, five columns, one hue per topic (FB-139). Every size
 follows --fs, the body size, and nothing prints below --floor, the student's floor (FB-131).
 For A4, change @page to `A4 landscape` and --page-w and --page-h to 11.29in and 7.86in.
-No name or id is ever printed: side 1 keeps a write-in box (FB-132). -->
+No name or id is ever printed: side 1 keeps a write-in box (FB-132).
+Every topic block takes one layout (FB-147): only the parts that apply, always in this order,
+each opened by its label as a .hd lead-in: Formulas (one per line), Rules, Steps (numbered, the
+notes recipe's count and numbers), Traps (red, .tr), Answer forms (each named by the question it
+answers). An example block:
+<div class="hue1">
+<h2>Widget costs <i>L3</i></h2>
+<div class="blk">
+<p><span class="hd">Formulas</span></p>
+<p>Total: C = n &times; c</p>
+<p>Mean: m = C / n</p>
+<p><span class="hd">Rules</span> A bundle price replaces n &times; c for the widgets it holds.</p>
+<p><span class="hd">Steps</span></p>
+<ol><li>Count the widgets, n.</li><li>Find the unit cost, c.</li><li>Multiply: C = n &times; c.</li></ol>
+<p><span class="hd">Traps</span> <span class="tr">c is per widget, never per bundle.</span></p>
+<p><span class="hd">Answer forms</span> "What does the order cost?": C = n &times; c = the value, with its unit.</p>
+</div>
+</div>
+-->
 <html lang="en">
 <head>
 <meta charset="utf-8">

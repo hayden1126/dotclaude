@@ -1,6 +1,6 @@
 # CHASSIS: how the notes page looks
 
-Baseline as of 2026-11-12; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 The look only: layout, palette, components and how the page behaves. What the notes say is
 `STYLE.md`'s, and how Markdown becomes HTML is `CONVERT.md`'s. A hub keeps a copy in
@@ -29,10 +29,12 @@ the skill's.
   question shape to its section, with a read-first line and a drill-hardest line. `06-site`, step
   4, writes it, with no cram block and no `open` attribute: `assemble.py` refuses either. When
   `practice/cram-order.md` exists, `assemble.py` renders the cram block from it on every build (K02)
-  and opens the map: a `div.ecram` at the start of `.ebody`, one `.eq` per tier (its `.eqh` the
-  tier's name and minutes), one row per reading row (the one thing in `<b>`, the `§N.K Title` as an
-  `a.xref` to `#id`, the depth label in parentheses), then the Skip and Out of time lines in an
-  `.edrill`. Mock lines and `## Tonight` stay out. With no file (before `08-practice` step 7), there is no
+  and opens the map: a `div.ecram` at the start of `.ebody`, the short plan first as its own
+  `.eq` group (`Short plan (<M> min)`), then one `.eq` per tier (its `.eqh` the tier's name and
+  minutes), one row per reading row (the one thing in `<b>`, the `§N.K Title` as an `a.xref` to
+  `#id`, the depth label in parentheses), then the Skip line in an `.edrill` (an older cram
+  order's Out of time line after it). The mock and timed practice lines and `## Tonight` stay
+  out. With no file (before `08-practice` step 7), there is no
   cram block and the map stays closed.
 - **Worked examples** are collapsible and closed by default (FB-116).
 - **The Review view**, when PLAN.md's `- Review view: <N> minutes of reading` line keeps it: a
@@ -45,7 +47,10 @@ the skill's.
   what the view is. A section whose `Not on <exam>` or `Unverified` banner (`.callout.warn`) comes
   before its first `h3` (a section cut whole, or an unverified section, which ends with its own
   Must-know list) is left out whole, its Must-know list and rail entries included, and
-  `assemble.py` refuses an `rv` block in it; a banner further down hides only itself. Once the map has a cram block, sections and their rail entries take the order
+  `assemble.py` refuses an `rv` block in it; a banner further down hides only itself. A subsection
+  whose Depth line (`p.connects`) reads `Depth: Not on <exam>` leaves the view whole: its `h3`, its
+  concise box and the rest, and its rail entry; `assemble.py` refuses an `rv` block in it, as in a
+  banner's section. Once the map has a cram block, sections and their rail entries take the order
   of each section's first row in it (CSS `order`; subsections keep theirs, and sections it names
   no row for follow in page order). A link to anything the view hides switches to Full notes, then
   jumps (a link to a figure pins the figure instead and stays in the view: C5), and so does a load of the page at such a target's hash, or a hash change to one, with the
@@ -70,7 +75,8 @@ the classes written `.class` in its first column are the only ones a fragment ma
 | `section.note`, `h2 .n` | a section and its § number |
 | `ol.steps` | a procedure; the CSS draws each "Step N" badge |
 | `.callout`, `.lab` | a callout and its label; a plain one holds background material (S20) |
-| `.callout.def`, `.callout.key`, `.callout.warn` | a definition, a key rule, and a pitfall or a "Not on <exam>" banner |
+| `.callout.def`, `.callout.key`, `.callout.warn` | a definition, a key rule, and a pitfall or an "Unverified" banner |
+| `.callout.warn.offexam` | a "Not on <exam>" banner, quiet: a small dashed line (a dashed hairline border, a thin warn-coloured left edge, no fill, smaller muted text and label); still a `.callout.warn` to the build's checks |
 | `details.callout.example.wex`, `.wex-t` | a worked example, closed, and its title |
 | `p.connects` | a "How it's tested", "Connects to" or "Depth" line |
 | `a.slink`, `a.xref` | a source citation, linked by assemble.py to its row in the source key, and a cross-reference |
@@ -108,7 +114,10 @@ Only a step-through may add unstyled hook classes for its handler, each named `f
   on a phone (L13).
 - No math inside SVG text or headings (L14); a label the rail or a cross-reference shows is typed
   text, never a CSS counter (L16); figures stay inside their section (L17).
-- Scroll-spy is a scroll handler, and a check waits for scrolling to settle (L18). At the page's
+- Scroll-spy is a scroll handler, and a check waits for scrolling to settle (L18). It marks the
+  last heading above a line 130 px from the top, but a section whose own top is in view wins over
+  its subsections: a jump to a section marks the section, even where its first subsection sits
+  within the line (the Review view hides what comes between them). At the page's
   bottom it marks the last section active: a short one (the source key) never reaches its line.
   So that rule never overrides a subsection sitting at the line, the script gives the column room
   at its foot (`--tail`, refitted as the column or viewport resizes) until the last shown
@@ -175,8 +184,15 @@ Only a step-through may add unstyled hook classes for its handler, each named `f
   inline before their text. It sits right under its `h3` (after the Depth line, when there is
   one), so the box is what a skim reads first, and the Review view shows every box with its `h3`.
   `verify_page.mjs` fails a Review view that hides one.
-- The page is a fragment (title, font links, style, body content, scripts), as past runs
-  published it: the artifact host wraps it in a standards-mode document, and `verify_page.mjs`
+- The page's head carries `<meta name="claude:search" content="...">` right after its `<title>`:
+  two to four plain sentences on the course and the exam (what the notes cover, the exam's day
+  and scope), no markup and no double quotes. The chassis holds it as the placeholder
+  `{{SEARCH SUMMARY}}`, which `06-site` step 1 fills in `_build/chassis.html` with the title, and
+  `assemble.py` refuses a page with it unfilled, as it does any placeholder. `videos.py` fills it
+  on the watch list (its course, exam and topics), and `mockpage.py` on the mock page, from
+  `templates/mock-page.html`'s own copy of the tag (the mock's title, size and topics).
+- The page is a fragment (title, search summary, font links, style, body content, scripts), as
+  past runs published it: the artifact host wraps it in a standards-mode document, and `verify_page.mjs`
   wraps it the same way before checking it, since loaded alone it renders in quirks mode (L19).
 
 ## Changing the look
