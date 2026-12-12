@@ -106,7 +106,9 @@ one list, an item that opens with no label or another word, and a label repeated
 - `> **Not on <exam>:** ...` (material kept but out of this exam's scope, FB-121):
   `<div class="callout warn offexam"><div class="lab">Not on <exam></div> ... </div>`. The
   `offexam` class makes the banner quiet (a small dashed line, CHASSIS.md); `assemble.py` and
-  `fidelity.py` still find it as a `.callout.warn` banner.
+  `fidelity.py` still find it as a `.callout.warn` banner. An older hub whose
+  `_build/CHASSIS.md` lacks `offexam` writes the banner as plain `callout warn`, or first recopies
+  the chassis (`11-next-exam` step 5's template reconcile).
 - `> **Unverified:** ...` (material added at the student's request without extract or review,
   FB-013): `<div class="callout warn"><div class="lab">Unverified</div> ... </div>`.
 - `> **Background:** ...` (a derivation no practice question asks for, with that evidence, S20):

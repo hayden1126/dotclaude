@@ -15,7 +15,8 @@ picks it up.
 - First, a `_build/held-check.md` left behind (Step 7's check of a held passage, cut short) is
   deleted unread, before anything else: it holds held text (hub CLAUDE.md).
 - In the exam's last seven days, and on the exam morning, the exam-week check (FB-016, SKILL.md's
-  "Where you are", which only the unattended build session skips, since it asks nothing; a tutor
+  "Where you are", which only the unattended build session skips, `00-intake` step 8's launch or a
+  reopen's, `11-next-exam` step 6's, since it asks nothing; a tutor
   session always runs it), before the first part, quiz item or answer: on a course with Ed, an Ed re-pull
   (`01-ingest`, "Ed Discussion"); the MANIFEST.md rows still `pending`, named as still missing;
   and one question, whether anything is new or revised on the course site. A new or revised file

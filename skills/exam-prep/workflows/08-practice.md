@@ -274,9 +274,10 @@ The night before, the student gets a reading list into the verified notes, never
   (the first source of the ranking above, when the hub has one), then the Must-know lists of the
   highest-ranked sections, adding rows while their sum stays within 75; `M` is their sum. A need in
   it is an earlier short-plan row or on the `**Read already:**` line.
-- The timed practice gets one line per set PLAN.md's `Timed practice:` line names (the staff
-  practice papers, else the sets the student hasn't attempted), each after the tier that prepares
-  it (FB-198): `**Then timed practice:** <set name and file or link> (<minutes> minutes, the exam's
+- The timed practice gets one line, after the last reading tier (FB-198), for the first set
+  PLAN.md's `Timed practice:` line names (the line lists them best match first: the staff practice
+  papers before the sets the student hasn't attempted, the most exam-like first):
+  `**Then timed practice:** <set name and file or link> (<minutes> minutes, the exam's
   minutes per point times its points). Bring the paper and your misses back to the session.` The
   line says to bring back the paper and the misses: on the student's word the
   session records the set attempted and moves the sections the misses point at (step 8.6).
@@ -437,7 +438,7 @@ and offers the checks it held (`09-tutor` step 1's Patches and Waiting checks bu
 
 - First, the exam-week check (FB-016), which opens every session in the exam's last seven days, the
   exam morning's too (SKILL.md, "Where you are"), but for the unattended build session (`00-intake`
-  step 8's launch), which asks nothing (hard rule 1) and leaves it to this night; every other run, a
+  step 8's launch, or a reopen's, `11-next-exam` step 6's), which asks nothing (hard rule 1) and leaves it to this night; every other run, a
   `10-polish` pass or a stage run alone included, does the check at session open, before it adds
   its `Build running` line: on a course with Ed, a re-pull, `ed-pull pull`
   (`01-ingest`, "Ed Discussion"), since staff answer late questions the night before (FB-159); the
@@ -647,8 +648,8 @@ merge, as that step says.
 5. Commit and hand off as this stage's opening says, then clear each `held: mock first` mark
    (`09-tutor` step 5.5.9), its fields kept, and dispatch the oldest pending patch (`09-tutor` step
    1's Patches bullet).
-6. **The timed practice** (FB-198), when the student comes back from the set its line names (a
-   cram order line per set), with or without mocks: they bring the paper and the misses (the part, and why it went
+6. **The timed practice** (FB-198), when the student comes back from the set its one line names
+   (the first set PLAN.md's `Timed practice:` line lists), with or without mocks: they bring the paper and the misses (the part, and why it went
    wrong), or `no misses`. On their word that they sat it, record the set attempted with today's
    date, as `09-tutor` records an attempt: its own MANIFEST.md row's Answers cell becomes `no,
    attempted YYYY-MM-DD` or `yes, attempted YYYY-MM-DD`, and STATUS logs the attempt and each miss,
@@ -757,7 +758,8 @@ Log each change in STATUS by its part and what changed, never a value.
 ## Done when
 
 With `Mocks: none`, the mock items below are skipped: the cram order, with its short plan and its
-timed practice line unless PLAN.md's is `none`, passes `cram_check.py`, the notes page holds it,
+one timed practice line (the first set PLAN.md's `Timed practice:` line names, after the last
+reading tier) unless PLAN.md's is `none`, passes `cram_check.py`, the notes page holds it,
 and it is committed and handed off as step 7.5 says; on the cram night, a timed practice attempt is
 recorded as step 8.6 says. Otherwise, each mock's instances are compared across the mocks and with the notes'
 worked examples (step

@@ -104,10 +104,12 @@ student can change it while reviewing:
   artifact, a cheat sheet when the rules allow one (two sheets once a mock exists, FB-133; with
   none allowed, the Review view question 5 offers, with its minutes of reading on PLAN.md's
   `Review view:` line), and a cram order offered the night before (FB-157), which gives the timed
-  practice a line after the tier that prepares it.
+  practice one line after the last reading tier.
 - Timed practice: the staff's practice papers, else the question sets the student hasn't
-  attempted, named by doc id on PLAN.md's `Timed practice:` line; with neither (no staff papers,
-  every set attempted), `none: <why>`, and the cram order has no timed practice line.
+  attempted, named by doc id on PLAN.md's `Timed practice:` line, best match first (the staff
+  practice papers before the unattempted sets, the most exam-like first); the cram order's one line
+  takes the first. With neither (no staff papers, every set attempted), `none: <why>`, and the
+  cram order has no timed practice line.
 - Mocks: none. A generated mock exam is built only when the student asks for one (FB-198):
   PLAN.md's `Mocks:` line reads `none: built on request`, or the slugs the student asks for (each
   mock then has its key in a separate file and a three-view mock page, FB-153).

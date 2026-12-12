@@ -347,7 +347,11 @@ evidence ids.
     reopened hub measured and reported until `10-polish`'s new `length` pass rewrites it (on the
     student's ask, offered once after a reopen's build: it labels the subsections, sets the
     ceilings, measures a scratch copy and cuts by S35's rule, never a `Not on <exam>` subsection),
-    an older unlabelled subsection weighing 1 in the reading-minutes share until then; a Recognize subsection is
+    an older unlabelled subsection weighing 1 in the reading-minutes share until then; the
+    ceilings share 90% of the `Notes:` minutes' words (Know cold 3, Use 2, Recognize 1, Not on
+    <exam> 0), the other 10%, an unmeasured starting value, left for the intros, Must-know lists
+    and `Not on <exam>` subsections read on top (`03-backbone` step 2, the backbone template);
+    FB-094's row says a Recognize subsection is its box alone (S35); a Recognize subsection is
     its Depth line, its box and its How it's tested line in S34, S35, the Write brief, the section
     reviewer and `04-write`, as S9 and S33 require; the backbone lists at most S35's count of
     worked examples per depth label, a second for Know cold only when the student asks; `11-next-exam`
@@ -376,15 +380,16 @@ evidence ids.
     double quotes passes only on a line the map leaves out (the intro, `## Tonight`); CHASSIS.md's cram
     block matches `06-site` step 4, the short plan first (M.O, M2.C15). `10-polish` converts an
     old order by `08-practice` step 7's items 1 to 3 and step 5.4's rebuild, its republish left to
-    the pass's step 7.1.
+    the pass's step 7.1. The row's Home names `06-site` and the chassis too.
   - FB-198: generated mocks only on request, PLAN.md's `Mocks: none: built on request` by default;
     intake names the timed practice, which gets a `**Then timed practice:**` line in the cram
     order (`Timed practice: none: <why>` drops the line), and with no mock the hub runs as when
     every mock is declined (FB-195): PLAN.md's second sheet only with mocks, a reopen's exam gets
     mocks only on request, and space a scope cut frees is refilled with none pending (FB-140).
-    The cram order gives each set PLAN.md's `Timed practice:` line names its own line, after the
-    tier that prepares it, saying to bring the paper and the misses back (`00-intake`, the
-    template and `08-practice` say so alike, and its Done when asks for the line unless PLAN.md's
+    PLAN.md's `Timed practice:` line lists the sets best match first (the staff practice papers
+    before the unattempted sets, the most exam-like first), and the cram order gives the first one
+    line, after the last reading tier, saying to bring the paper and the misses back (`00-intake`,
+    the template and `08-practice` say so alike, and its Done when asks for the line unless PLAN.md's
     is `none`). The student brings the timed practice's paper and misses back, and on their word
     `08-practice` step 8.6 records the set attempted and moves the sections the misses point at;
     `cram_check.py` skips the notes-link checks over a mock or timed practice line's whole
@@ -394,7 +399,8 @@ evidence ids.
     N1.C37, N2.C14, N2.C30, M2.C25, D.O, E.O, F.O, I.O, J.O).
   - FB-016: the exam-week check opens each session in the exam's last seven days and on the exam
     morning: an Ed re-pull, the `pending` MANIFEST rows, and a question about new files; only
-    the unattended build session skips it, since it asks nothing, and a polish pass or a stage
+    the unattended build session skips it (`00-intake` step 8's launch, or a reopen's,
+    `11-next-exam` step 6's), since it asks nothing, and a polish pass or a stage
     run alone runs it at session open, before its `Build running` line (M2.C10,
     M2.C20, N1.C39, N2.C8, N2.C15).
   - FB-072 and S15: the backbone's Notation table, carried by each Write brief and checked by the
@@ -420,13 +426,15 @@ evidence ids.
     inside one as it does in a banner's section, the `Not on <exam>` banner is quiet (`.callout.warn.offexam`), and a section whose top
     is in view wins the scroll-spy over its subsections (M1.C15, M2.C1, M2.C3, M1.G8, M2.G9).
     `assemble.py` warns when the chassis lacks the view's cut rule, naming the recopy, which
-    `06-site` step 5 and `11-next-exam`'s template reconcile say.
+    `06-site` step 5 and `11-next-exam`'s template reconcile say; CONVERT.md says an older hub
+    whose `_build/CHASSIS.md` lacks `offexam` writes the banner as plain `callout warn`, or
+    recopies the chassis (`11-next-exam` step 5).
   - L27, L28, L29: `verify_page.mjs` scrolls a figure link clear of the pinned panel before the
     click, checks only the fonts some shown text uses, and skips a link in a closed `<details>`
     body; `--views` on a page with no view bar is bad usage (N1.G1, N1.G2, N1.G3, M1.G18, M2.G8).
   - FB-126: a republish to a new artifact rewrites every link to the old URL, the watch list's
     `notes_url` in `practice/videos.json` among them (`grep -rlsF`, so a hub with no watch list
-    passes), and lists every republished link; each page's head carries a `claude:search` meta tag (M2.C6, M2.G12, N2.C4, N2).
+    passes), and lists every republished link; each page's head carries a `claude:search` meta tag (M2.C6, M2.G12, N2.C4, N2 (section 2)).
   - FB-158, FB-144, FB-164, FB-166, FB-192: the cram night's opening adds a map of the tested
     topics; the tutor checks each answer for where the fact sits on the sheet, coined labels and
     undefined symbols before it goes out, answers from a held passage only on the student's go
@@ -439,8 +447,8 @@ evidence ids.
   - FB-146, FB-140: the room a sheet prune frees goes to the final sheet's items while a mock is
     pending, else to an addition, as `07-cheatsheet`'s "After shipping" says (M.O, N1.C33,
     N1.C37, N2.C14, N2.C30, M2.C25).
-  - FB-043: a new export zip is compared file by file by SHA-256 and deleted after the match
-    (N1.C10).
+  - FB-043: a new export zip is unpacked into `sources/incoming/<date>/`, as `01-ingest` says,
+    compared file by file by SHA-256 and deleted after the match (N1.C10).
   - FB-040: a `.pptx` with no reader goes to PDF through the student's PowerPoint, asked at
     intake with its missing-sources question when step 2 lists the file (M1.C13, M2.C27).
   - FB-021: `11-next-exam` lists the graded work on disk before asking what mirrors the exam

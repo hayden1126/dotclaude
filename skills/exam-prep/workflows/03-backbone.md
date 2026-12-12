@@ -43,10 +43,12 @@ its table, `- Words: <W>`, W the smaller of:
 
 - its subsections' caps added up, leaving out the Must-know list and every `Not on <exam>`
   subsection, as `notes_size.py` leaves them out;
-- its share of the reading time: PLAN.md's `Notes: <N> minutes of reading` times 150 words a
-  minute, times the section's weight over the weight of every section, a subsection weighing 3
-  for Know cold, 2 for Use, 1 for Recognize and Not on <exam> (the Must-know list nothing). On a
-  reopened hub, an older in-scope subsection with no Depth cell weighs 1 until a `10-polish`
+- its share of the reading time: 90% of PLAN.md's `Notes: <N> minutes of reading` times 150
+  words a minute, times the section's weight over the weight of every section, a subsection
+  weighing 3 for Know cold, 2 for Use, 1 for Recognize and nothing for Not on <exam> (nor the
+  Must-know list). The other 10% is left for what is read on top of the ceilings: the section
+  intros, the Must-know lists and the `Not on <exam>` subsections. The 90% is an unmeasured
+  starting value, like the caps, which a later retro tunes. On a reopened hub, an older in-scope subsection with no Depth cell weighs 1 until a `10-polish`
   `length` pass labels it, so the old sections still take their share of the minutes. With
   `Notes: none: caps only` there is no share, and W is the caps' sum.
 
