@@ -4,7 +4,7 @@ A synthetic hub: the skill's own chassis template with its placeholders filled, 
 notes files, their section fragments, an exam-day map and one step-through figure. The page gets
 every piece in its place and one accent rule per section; anything malformed (a placeholder left,
 a missing or misnamed fragment, a forbidden tag, attribute or link, a class outside CHASSIS.md's
-component table, a TODO-VERIFY, a MathJax macro that makes HTML even split by any tag or
+component table (offexam, from a chassis copied before the quiet banner, naming the recopy), a TODO-VERIFY, a MathJax macro that makes HTML even split by any tag or
 comment, or across a step-through and the text at its marker, a FIG marker inside a tag or code
 or with no step-through or outside a section, a name= attribute or an id with no hyphen, a
 step-through that isn't one <figure> with its id or is placed other than once, no map) writes nothing and leaves the last good page alone, while escaped markup in a
@@ -794,6 +794,39 @@ class AssembleTest(unittest.TestCase):
         self.assertTrue(m, "the sample hub's chassis.html drifted from templates/notes-chassis.html")
         self.assertNotIn("{{", sample)
         self.assertEqual(read(os.path.join(SAMPLE, "_build", "CHASSIS.md")), read(CHASSIS_MD))
+
+    def test_an_old_chassis_refuses_the_quiet_banner_naming_the_remedy(self):
+        # A hub whose chassis and CHASSIS.md were copied before the quiet banner has no offexam
+        # rule or row: its Not on banner is refused, and the message says how to fix it.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, "site")
+            shutil.copytree(SAMPLE, root)
+            md = os.path.join(root, "_build", "CHASSIS.md")
+            os.unlink(md)  # a link into the skill: replace it, never write through it
+            rows = [r for r in read(CHASSIS_MD).splitlines(True) if not r.startswith("| `.callout.warn.offexam`")]
+            with open(md, "w", encoding="utf-8") as f:
+                f.write("".join(rows))
+            page = os.path.join(root, "_build", "chassis.html")
+            css = [r for r in read(page).splitlines(True) if ".offexam" not in r]
+            self.assertEqual(len(read(page).splitlines()) - len(css), 4)
+            with open(page, "w", encoding="utf-8") as f:
+                f.write("".join(css))
+            self.assertNotIn("offexam", read(md))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(assemble.main(["--root", root]), 1, out.getvalue())
+            self.assertIn("frag/sec2.html: classes outside CHASSIS.md's component table: offexam; a chassis "
+                          "and CHASSIS.md copied before the quiet Not on banner: recopy both (11-next-exam "
+                          "step 5's reconcile, or cat <skill>/templates/notes-chassis.html > "
+                          "_build/chassis.html, its placeholders filled as 06-site step 1 says, and "
+                          "cat <skill>/templates/CHASSIS.md > _build/CHASSIS.md), or write the banner "
+                          "as plain callout warn", out.getvalue())
+            self.assertFalse(os.path.exists(os.path.join(root, "_build", "notes.html")))
+        # Any other unknown class gets no remedy.
+        h = self.hub(sections={1: SEC1.replace('class="callout def"', 'class="callout fancy"'), 2: SEC2})
+        rc, out = h.run()
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("recopy", out)
 
     def test_the_sample_hub_assembles_with_every_link_resolved(self):
         with tempfile.TemporaryDirectory() as tmp:

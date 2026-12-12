@@ -34,7 +34,8 @@ fragment is missing or isn't one section with its id, a fragment holds a tag tha
 or embeds a document or restyles the page (script, style, link, base, iframe and the like), an
 on...=, style= or name= attribute, an id with no hyphen (a bare word can stand for a global the
 page's scripts read), a link that isn't #id, http(s) or mailto, a class outside the
-component table in the hub's _build/CHASSIS.md (a step-through may add fs-* hook classes), markup
+component table in the hub's _build/CHASSIS.md (a step-through may add fs-* hook classes; an
+offexam from a chassis copied before the quiet banner names the recopy, OLD_OFFEXAM), markup
 a browser and Python's parser read differently (a comment other than a FIG marker, <![CDATA[,
 <?...>, a doctype, a tag, quote or comment left open at its end, a raw-text tag such as
 <textarea> or <noscript>, anything but phrasing tags nested strictly inside <pre> or <code>, a
@@ -189,6 +190,13 @@ OLD_CHASSIS = ("chassis.html has no Depth: Not on cut rule (cutSubs), so its Rev
                "recopy the chassis (11-next-exam step 5's reconcile, or "
                "cat <skill>/templates/notes-chassis.html > _build/chassis.html, its placeholders "
                "filled as 06-site step 1 says)")
+# A hub whose chassis and CHASSIS.md were copied before the quiet Not on banner has no offexam
+# class; its banner is refused with this remedy appended.
+OLD_OFFEXAM = ("; a chassis and CHASSIS.md copied before the quiet Not on banner: recopy both "
+               "(11-next-exam step 5's reconcile, or cat <skill>/templates/notes-chassis.html > "
+               "_build/chassis.html, its placeholders filled as 06-site step 1 says, and "
+               "cat <skill>/templates/CHASSIS.md > _build/CHASSIS.md), or write the banner as plain "
+               "callout warn")
 CRAM = os.path.join("practice", "cram-order.md")
 # What a writer agent leaves behind in a fragment, by line: its tool-call markup, as a tag or as
 # text, and a skill rule id in parentheses (STYLE's S, the feedback log's FB, the lessons' L, the
@@ -580,7 +588,8 @@ def check_fragment(name, text, allowed, problems, hooks=False, markers=True, ima
         problems.append(f"{name}: a FIG marker, which only a section's text holds (it is never placed here)")
     unknown = sorted(c for c in f.classes - allowed if not (hooks and HOOK.fullmatch(c)))
     if unknown:
-        problems.append(f"{name}: classes outside CHASSIS.md's component table: {', '.join(unknown)}")
+        problems.append(f"{name}: classes outside CHASSIS.md's component table: {', '.join(unknown)}"
+                        + (OLD_OFFEXAM if "offexam" in unknown else ""))
     if "TODO-VERIFY" in text:
         problems.append(f"{name}: a TODO-VERIFY is left (05-verify isn't done)")
     if f.images and not images:
