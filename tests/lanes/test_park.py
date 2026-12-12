@@ -809,6 +809,46 @@ class SelfPark(ParkBase):
         self.assertTrue(self.gone(shell))
         self.assertTrue(self.alive(server))
 
+    def test_its_pane_shell_stays_in_the_proof_round_2_rewrites(self):
+        # Another session makes end_lane run round 2, whose proof must keep the spared shell.
+        self.ready()
+        (other,) = self.claude(sid="sess-lane-0002")
+        claude_cfg = self.fake(self.path)
+        claude_cfg["then"], go = self.then()
+        server, shell, claude = self.start(self.fake(self.tmp, comm="tmux: server", children=[
+            self.fake(self.path, ignore=["SIGTERM"], children=[claude_cfg])]))
+        self.session_file(claude, status="busy")
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 0, out + err)
+        self.assertTrue(self.gone(claude))
+        self.assertFalse(self.alive(other))
+        self.assertTrue(self.alive(shell))
+        (proof,) = glob.glob(self.proof())
+        self.assertEqual([x["pid"] for x in json.loads(self.read(proof))["shells"]], [shell])
+        self.lane("done", "chart-fix", "--abandon")
+        self.assertTrue(self.gone(shell))
+        self.assertTrue(self.alive(server))
+
+    def test_refused_under_another_session_of_the_lane(self):
+        # Started from an idle lane session's Bash: round 1's SIGTERM to that session would end
+        # the caller before the flag, so nothing is signalled.
+        self.ready()
+        inner = self.fake(self.path)
+        inner["then"], go = self.then()
+        outer, own = self.start(self.fake(self.path, children=[inner]))
+        self.session_file(outer, "sess-lane-0002", status="idle")
+        self.session_file(own, status="busy")
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn(f"the session that runs this ({self.SID}) runs under these processes of "
+                      "lane chart-fix", err)
+        self.assertIn(f"{outer} ", err)
+        self.assertIn("Run `lane park --self` from the outermost session of the lane", err)
+        self.assertTrue(self.alive(outer) and self.alive(own))
+        self.assertEqual(self.signals(), [])
+        self.assertEqual(glob.glob(self.flag_glob()), [])
+        self.assertEqual(glob.glob(self.proof()), [])
+
     def test_the_own_id_is_accepted_and_another_refused(self):
         self.ready()
         own, go = self.under(argv=("park", "--self", "other-lane"))

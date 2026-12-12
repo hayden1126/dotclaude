@@ -59,6 +59,47 @@ class Handover(HandoverBase):
         self.assertEqual(self.archived()["state"], "handed-over")
         self.assertFalse(os.path.exists(self.path))
 
+    def test_a_rerun_finishes_a_close_that_failed_after_the_removal(self):
+        # close_record's step (c) refused after remove_worktree: its message says to rerun
+        # `lane handover`, which then finishes the close from the record, the worktree gone.
+        self.ready()
+        head = self.git("rev-parse", "HEAD", cwd=self.path).strip()
+        lane_mod = test_cli.load_lane_script()
+        real, calls = lane_mod.reread, []
+
+        def reread(*a, **k):
+            calls.append(1)
+            if len(calls) == 2:  # (c)'s, after the worktree's removal
+                raise lane_mod.LaneError("lane chart-fix's record moved")
+            return real(*a, **k)
+
+        cwd = os.getcwd()
+        os.chdir(self.main)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    mock.patch.object(lane_mod, "reread", reread):
+                with self.assertRaisesRegex(lane_mod.LaneError, "record moved"):
+                    lane_mod.cmd_handover(mock.Mock(id="chart-fix"))
+        finally:
+            os.chdir(cwd)
+        self.assertFalse(os.path.exists(self.path))
+        self.assertIsNone(self.archived())
+        out = self.lane("handover", "chart-fix")
+        self.assertIn("lane chart-fix handed over; archived to", out)
+        self.assertIn("branch chart-fix kept", out)
+        self.assertEqual(self.archived()["state"], "handed-over")
+        self.assertEqual(self.git("rev-parse", "chart-fix").strip(), head)
+        self.assertFalse(os.path.exists(os.path.join(self.common, "lanes", "chart-fix")))
+
+    def test_a_stale_lane_with_its_branch_pushed_hands_over(self):
+        self.ready()
+        head = self.git("rev-parse", "HEAD", cwd=self.path).strip()
+        self.git("worktree", "remove", "--force", self.path)
+        out = self.lane("handover", "chart-fix")
+        self.assertIn("branch chart-fix kept", out)
+        self.assertEqual(self.archived()["state"], "handed-over")
+        self.assertEqual(self.git("rev-parse", "chart-fix").strip(), head)
+
     def test_cmd_handover_releases_the_finishing_lock(self):
         self.ready()
         lane_mod = test_cli.load_lane_script()
@@ -77,6 +118,18 @@ class HandoverRefusals(HandoverBase):
         (claude,) = self.claude()
         p = self.run_lane("handover", "chart-fix")
         self.assertIn("is not on origin/chart-fix", p.stderr)
+        self.assertIn("rerun `lane handover chart-fix`", p.stderr)
+        self.assertUntouched(p, claude)
+
+    def test_head_in_the_base_but_not_on_origins_branch(self):
+        # park's pushed_check passes a HEAD the base holds; the receiver merges origin/<branch>,
+        # so handover needs HEAD on that branch itself.
+        self.ready(push=False)
+        self.git("push", "-q", "origin", "chart-fix:main", cwd=self.path)
+        (claude,) = self.claude()
+        p = self.run_lane("handover", "chart-fix")
+        self.assertIn("is not on origin/chart-fix, which the receiver merges", p.stderr)
+        self.assertIn("`git push origin chart-fix`", p.stderr)
         self.assertIn("rerun `lane handover chart-fix`", p.stderr)
         self.assertUntouched(p, claude)
 
@@ -156,10 +209,21 @@ class HandoverRefusals(HandoverBase):
         self.assertIn("rerun `lane handover chart-fix`", p.stderr)
         self.assertUntouched(p, claude)
 
-    def test_a_stale_lane(self):
-        self.ready()
+    def test_a_stale_lane_with_its_branch_unpushed(self):
+        # A worktree gone hands over as `done` closes it, but its branch must be on origin.
+        self.ready(push=False)
         self.git("worktree", "remove", "--force", self.path)
         p = self.run_lane("handover", "chart-fix")
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-        self.assertIn("nothing to hand over (`lane done chart-fix` closes it)", p.stderr)
+        self.assertIn("is not on origin/chart-fix", p.stderr)
+        self.assertIsNone(self.archived())
+        self.assertEqual(self.lane_json("chart-fix")["state"], "active")
+
+    def test_a_non_dir_at_the_path(self):
+        self.ready()
+        self.git("worktree", "remove", "--force", self.path)
+        self.write(self.path, "x\n")
+        p = self.run_lane("handover", "chart-fix")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("is no directory", p.stderr)
         self.assertIsNone(self.archived())

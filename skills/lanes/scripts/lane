@@ -5646,9 +5646,15 @@ HANDOFF_CHECK = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 
 class Spare(NamedTuple):
     """What a `park --self` leaves to its own end (spared): root, the calling session's (pid,
-    start), with everything under it, and above, the (pid, start) of each pane shell above it."""
+    start), with everything under it, and shells, the PANE hit of each pane shell above it,
+    which end_lane's round 2 records in its proof again (save_proof) for a later `done`."""
     root: tuple[int, int]
-    above: frozenset
+    shells: tuple
+
+    @property
+    def above(self) -> frozenset:
+        """The (pid, start) of each pane shell above the calling session."""
+        return frozenset((h.proc.pid, h.proc.start) for h in self.shells)
 
 
 class Hit(NamedTuple):
@@ -6113,8 +6119,8 @@ def end_lane(repo: Repo, lane: dict, path: str, hits: dict[int, Hit], verb: str 
     open-sessions entry goes before its SIGTERM, in either round (forget_sessions). Every signal
     but round 1's SIGTERM to a session, and the SIGCONTs that land it on a stopped one and its
     stopped tree, goes through guarded. With spare (`park --self`), the calling session's tree
-    and its pane shell are left out of every round and of the final look: the caller ends its
-    own session after this returns."""
+    and its pane shell are left out of every round and of the final look, and that shell stays
+    in the proof round 2 records: the caller ends its own session after this returns."""
     lane_id, wait = lane["id"], grace()
     ing, act = ACTING[verb]
     known = {(h.proc.pid, h.proc.start): h for h in hits.values()}
@@ -6208,8 +6214,12 @@ def end_lane(repo: Repo, lane: dict, path: str, hits: dict[int, Hit], verb: str 
                           refused, f"End or move them, then rerun `lane {verb} {lane_id}`")
         for h in now.values():
             known.setdefault((h.proc.pid, h.proc.start), h)
+        # A spared pane shell still running stays in the proof: park_self keeps it for a later
+        # `done`, whose survey can't prove the shell once the calling session has ended.
+        kept = [h for h in (spare.shells if spare else ())
+                if (q := procs.get(h.proc.pid)) and q.start == h.proc.start]
         try:  # the pane shells still running, round 2's own included, for a rerun
-            save_proof(repo, lane, path, now.values())
+            save_proof(repo, lane, path, [*now.values(), *kept])
         except OSError as e:
             warn(f"can't record round 2's proof of lane {lane_id} ({e.strerror or e}): a rerun "
                  "keeps only round 1's")
@@ -7180,6 +7190,30 @@ def pushed_check(repo: Repo, lane: dict, heads: dict[str, tuple[str, str]],
                     f"`{rerun}`")
 
 
+def on_origin(repo: Repo, lane: dict, heads: dict[str, tuple[str, str]],
+              rerun: str) -> tuple[str, str]:
+    """`handover`'s pushed_check: refuse unless the lane's HEAD is an ancestor of the commit
+    origin's own refs/heads/<branch> is at (remote_tip: asked with ls-remote, then fetched),
+    since the receiver merges origin/<branch>. pushed_check's other passes (an open PR's head,
+    maybe a fork's; HEAD already in the base; a base on another remote) leave that branch
+    without HEAD. (branch, ref) as lane_head gives them."""
+    lane_id = lane["id"]
+    branch, ref = lane_head(lane, heads)
+    if not branch:
+        raise LaneError(f"lane {lane_id}'s worktree is on a detached HEAD at {ref[:12]}: check out "
+                        f"its branch, then rerun `{rerun}`")
+    head = rev(repo, ref)
+    if head is None:
+        raise LaneError(f"lane {lane_id}'s branch {branch} has no commit")
+    tip = remote_tip(repo, "origin", branch, lane_id, rerun)
+    if tip and git(["merge-base", "--is-ancestor", "--end-of-options", head, tip],
+                   repo.toplevel).returncode == 0:
+        return branch, ref
+    raise LaneError(shown(f"lane {lane_id}'s HEAD {head[:12]} is not on origin/{branch}, which the "
+                          f"receiver merges: push it from the lane's own session (`git push origin "
+                          f"{branch}`), then rerun `{rerun}`"))
+
+
 def holds_head(repo: Repo, oid, head: str) -> bool:
     """Whether a PR's head commit oid holds head: it is head, or a local commit head is an
     ancestor of."""
@@ -7241,25 +7275,34 @@ def handoff_gate(lane_id: str, path: str, rerun: str | None = None) -> None:
 
 
 def park_gates(repo: Repo, lane: dict, path: str, here: list[dict], verb: str = "park",
-               rerun: str | None = None) -> None:
+               rerun: str | None = None, present: bool = True) -> None:
     """`park`'s gates past lead_only and the git hardening, in order, all before any signal: a
     clean tree, HEAD pushed, the plain handoff-check, no handoff?, no lock the lane holds, no
     install hold, no busy or waiting session (here: the live sessions in the lane). `handover`
-    runs the same ones (verb), and rerun is the command each refusal names (`lane <verb>
-    <id>` by default; `lane park --self` from the lane)."""
+    runs the same ones (verb), with on_origin for pushed_check, and rerun is the command each
+    refusal names (`lane <verb> <id>` by default; `lane park --self` from the lane). present
+    False (a handover whose worktree is gone) skips the three that judge the tree and its
+    record: the clean tree and handoff-check (no git or check runs in a path that is gone),
+    and handoff?, which could read only the mirror, which no session can refresh any more, so
+    it would only send the lead to `done --abandon`. `done` reads no record of a gone worktree
+    either."""
     lane_id = lane["id"]
     rerun = rerun or f"lane {verb} {lane_id}"
-    clean_tree(lane_id, path, verb, rerun)
-    branch, ref = pushed_check(repo, lane, worktree_heads(repo), rerun)
-    handoff_gate(lane_id, path, rerun)
-    prs = pr_states(repo)
-    if prs is None:
-        raise LaneError(f"gh can't answer (no network or credential), so lane {lane_id}'s handoff? "
-                        f"can't clear: rerun `{rerun}` once it can")
-    if handoff_why(repo, lane, ref, merges_of(repo, prs, lane, branch)):
-        raise LaneError(f"lane {lane_id}'s record may be behind its work (the board's handoff?): "
-                        "a commit, a merge or a session ended after its last write. Hand it off "
-                        f"from the lane's own session, then rerun `{rerun}`")
+    if present:
+        clean_tree(lane_id, path, verb, rerun)
+    pushed = on_origin if verb == "handover" else pushed_check
+    branch, ref = pushed(repo, lane, worktree_heads(repo), rerun)
+    if present:
+        handoff_gate(lane_id, path, rerun)
+        prs = pr_states(repo)
+        if prs is None:
+            raise LaneError(f"gh can't answer (no network or credential), so lane {lane_id}'s "
+                            f"handoff? can't clear: rerun `{rerun}` once it can")
+        if handoff_why(repo, lane, ref, merges_of(repo, prs, lane, branch)):
+            raise LaneError(f"lane {lane_id}'s record may be behind its work (the board's "
+                            "handoff?): a commit, a merge or a session ended after its last "
+                            f"write. Hand it off from the lane's own session, then rerun "
+                            f"`{rerun}`")
     names = parse_locks(repo.config().get("locks", ""))
     for name in dict.fromkeys([*names, TRIAL_LOCK]):
         st = lock_state(repo_space(repo), name)
@@ -7472,10 +7515,21 @@ def park_self(args) -> None:
         raise refusal(f"nothing proves these processes in {path} are lane {lane_id}'s, so "
                       "nothing was signalled", refused,
                       f"End or move them, then rerun `{SELF_PARK}`")
+    chain = lanelib.ancestors(own_p.pid, procs)
     spare = Spare((own_p.pid, own_p.start),
-                  frozenset((a, procs[a].start) for a in lanelib.ancestors(own_p.pid, procs)
-                            if a in hits and hits[a].kind == PANE))
+                  tuple(hits[a] for a in chain if a in hits and hits[a].kind == PANE))
     rest = {pid: h for pid, h in hits.items() if not spared(pid, procs, spare)}
+    # Anything above the calling session that end_lane would signal (another session of the
+    # lane whose Bash started this one, say) would end it, and this command, before the flag is
+    # written: refused before any signal, rather than spared, so no session the park was asked
+    # to end is left running in a parked lane.
+    if upper := [a for a in chain if a in rest]:
+        raise refusal(f"refusing: the session that runs this ({own_sid}) runs under these "
+                      f"processes of lane {lane_id}, which the park would end first, and this "
+                      "command with them, so nothing was signalled",
+                      {a: described(rest[a].proc, rest[a].why) for a in upper},
+                      f"Run `{SELF_PARK}` from the outermost session of the lane, or the lead "
+                      f"parks it with `lane park {lane_id}`")
     mid_turn(lane_id, rest, files, "park", SELF_PARK)
     try:
         save_proof(repo, lane, path, hits.values())
@@ -7630,7 +7684,13 @@ def hand_over(args) -> None:
     --reuse-branch` after a `lane sync`. Like `park`, no `closing` state: a refusal after the
     signals leaves the lane open for a rerun, and close_record's own last look refuses a
     session started meanwhile. It holds the lane's finishing lock as `done` does, and main()
-    publishes the ledger after it, which drops the lane (its worktree is gone)."""
+    publishes the ledger after it, which drops the lane (its worktree is gone).
+
+    A lane whose worktree is gone (a handover whose close_record failed after the removal, or
+    a worktree deleted by hand) hands over too, as `done` closes one: the gates that judge the
+    tree or its record (the clean tree, handoff-check, handoff?, removable, usable_path) are
+    skipped, no git runs in the missing path, nothing is signalled, and the rest hold, HEAD on
+    origin's branch first. The branch is kept as ever."""
     repo = lanes_repo()
     lane = load_lane(repo, args.id)
     check_data_dir(repo, args.id)
@@ -7640,9 +7700,10 @@ def hand_over(args) -> None:
         raise LaneError(f"refusing: lane {args.id}'s path is the main checkout")
     if lane.get("state") == "closing":
         raise LaneError(f"lane {args.id} is closing: rerun `lane done {args.id}`")
-    if not lanelib.is_live(lane):
-        raise LaneError(f"lane {args.id} is stale: its worktree {path} is gone, so there is "
-                        f"nothing to hand over (`lane done {args.id}` closes it)")
+    present = lanelib.is_live(lane)
+    if not present and os.path.lexists(path):
+        raise LaneError(f"lane {args.id}'s path {path} is no directory, so nothing was signalled "
+                        f"or removed: move it aside, then rerun `{rerun}`")
     if lane.get("state") == "setup-failed":
         raise LaneError(f"lane {args.id} is setup-failed: {setup_failed_hint(repo, lane)}")
     lead_only(repo, args.id, path, "handover")
@@ -7668,14 +7729,22 @@ def hand_over(args) -> None:
             DONE_HELD.append(finishing_fd)
         finally:
             os.close(top)
-    worktree_config_refusal(repo, args.id, True, "handover")
-    usable_path(repo, lane)
+    worktree_config_refusal(repo, args.id, present, "handover")
+    if present:
+        usable_path(repo, lane)
     heads = worktree_heads(repo)  # judged once: close_record refuses if it moves meanwhile
-    if path not in heads:
+    if present and path not in heads:
         raise LaneError(f"git lists no worktree at lane {args.id}'s path, so nothing was "
                         "signalled: `git worktree list` shows what git has")
-    removable(args.id, path, "handover")  # before any signal: the remove must not fail after
-    park_gates(repo, lane, path, here, "handover", rerun)
+    if present:
+        removable(args.id, path, "handover")  # before any signal: the remove must not fail after
+    park_gates(repo, lane, path, here, "handover", rerun, present)
+    branch = lane_head(lane, heads)[0]
+    if not present:  # nothing runs in a path that is gone, so nothing to end (as `done`)
+        sweep_open_sessions(path)
+        outside_serves(repo, args.id, path)
+        hand_over_close(repo, lane, path, heads, branch, False, finishing_fd is not None)
+        return
     procs, files = lanelib.scan(), lanelib.session_files()
     hits, refused = survey(args.id, path, procs, load_proof(repo, lane, path, procs), files,
                            serve_proofs(repo, args.id))
@@ -7700,17 +7769,25 @@ def hand_over(args) -> None:
         end_lane(repo, lane, path, hits, "handover")
         sweep_open_sessions(path)
     outside_serves(repo, args.id, path)  # again: one may have left the lane meanwhile
-    archive = close_record(repo, lane, path, "handed-over", "handover", True, heads.get(path),
+    hand_over_close(repo, lane, path, heads, branch, True, finishing_fd is not None)
+
+
+def hand_over_close(repo: Repo, lane: dict, path: str, heads: dict[str, tuple[str, str]],
+                    branch: str, present: bool, marked: bool) -> None:
+    """hand_over's end, past its gates and signals: archive the record as handed-over and remove
+    the worktree (close_record), drop what closed_cleanup drops, and tell the receiver how to
+    take the branch, which is kept."""
+    lane_id = lane["id"]
+    archive = close_record(repo, lane, path, "handed-over", "handover", present, heads.get(path),
                            "handover")
-    closed_cleanup(repo, args.id, path, finishing_fd is not None)
-    branch = heads[path][0] or lane["branch"]
-    say(f"lane {args.id} handed over; archived to {archive}; branch {branch} kept")
-    take = (f"lane new {args.id} --reuse-branch" if branch == f"lane/{args.id}" else
-            f"lane new {args.id} --branch {branch} --reuse-branch")
+    closed_cleanup(repo, lane_id, path, marked)
+    say(f"lane {lane_id} handed over; archived to {archive}; branch {branch} kept")
+    take = (f"lane new {lane_id} --reuse-branch" if branch == f"lane/{lane_id}" else
+            f"lane new {lane_id} --branch {branch} --reuse-branch")
     say(shown(f"On the receiving device: a bare `lane sync` (once this device's ledger is "
               f"published), then `{take}` in its main checkout, and merge origin/{branch} in the "
               "new lane as `new` says"))
-    orphaned_rules(args.id, path)
+    orphaned_rules(lane_id, path)
 
 
 # --- sync-main: the verified post-merge merge (DA15/DA16) -----------------------------------------
@@ -11235,10 +11312,12 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("handover", help="hand a finished lane to another device or person, "
                                         "keeping its branch",
                        description="Hand a lane over, from the main checkout only: the same "
-                       "gates as `park` (a clean tree, HEAD pushed, a passing handoff-check, no "
-                       "handoff?, no lock or install hold, no busy session), then its sessions "
-                       "end as `park` ends them, its record is archived as handed-over and its "
-                       "worktree removed. The branch is kept. The receiver runs a bare `lane "
+                       "gates as `park` (a clean tree, HEAD on origin's own branch, a passing "
+                       "handoff-check, no handoff?, no lock or install hold, no busy session), "
+                       "then its sessions end as `park` ends them, its record is archived as "
+                       "handed-over and its worktree removed. The branch is kept. A lane whose "
+                       "worktree is gone hands over as `done` closes one, its branch still on "
+                       "origin. The receiver runs a bare `lane "
                        "sync`, then `lane new <id> --reuse-branch`.")
     p.add_argument("id")
     sub.add_parser("sync", help="fetch every device's lane ledger from the coordination repo and "

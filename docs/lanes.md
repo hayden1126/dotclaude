@@ -923,15 +923,18 @@ so the lead needs no turn for it. It runs bare from the lane's worktree. `lead_o
 refuse it there, so it has its own checks: the cwd is in the lane's worktree by git's own link,
 an id (if given) is the lane's own, and the nearest Claude session above it is that lane's
 session (its session file's cwd in the lane, proven a lane session by the same survey). Main,
-another lane and a run with no session above refuse. The gates are park's, with that session
+another lane and a run with no session above refuse, and so does a run whose session sits
+under anything the park would end (another session of the lane whose Bash started it, say):
+that SIGTERM would end the run before its flag, so it refuses before any signal rather than
+leave that session running in a parked lane. The gates are park's, with that session
 left out of the busy and waiting checks (it is mid-turn, running the park). The order differs
 from the lead's park, because the calling session's end also ends the command: every other
 process of the lane ends first (`end_lane`, sparing the calling session's tree and its pane
 shell, if any), then the flag is written under the lanes lock, the ledger is published (main()'s
 publish would never run), the parked line is printed, and last the calling session gets its
 SIGTERM. A refusal before the flag leaves the lane unparked, as the lead's park does. A pane
-shell above the session stays open, and its proof stays in the `.closing` record, so a later
-`lane done` ends it.
+shell above the session stays open, and its proof stays in the `.closing` record (`end_lane`'s
+second round, which rewrites that record, keeps it), so a later `lane done` ends it.
 
 **The board.** A parked lane shows `parked` and never `orphan`; `--json` rows carry `parked`
 (the stamp, or null), `base_overlaps` (every file the lane changes that main has changed since
@@ -1969,14 +1972,21 @@ can't be read only warns: the ledger is display only.
 
 **Handing a lane over (PR 3c-1, 2026-12-11).** The lead runs a bare `lane handover <id>` from
 the main checkout to move a lane to another device or person. It has `park`'s gates (a clean
-tree, HEAD pushed or an open PR's head, a passing handoff-check, no `handoff?`, no lock the lane
-holds, no install hold, no busy or waiting session), plus `done`'s tamper and worktreeConfig
+tree, HEAD pushed, a passing handoff-check, no `handoff?`, no lock the lane holds, no install
+hold, no busy or waiting session), where pushed means stricter than `park`'s: HEAD is an
+ancestor of origin's own `refs/heads/<branch>` (asked with `ls-remote`, then fetched), since the
+receiver merges `origin/<branch>`; an open PR's head or a HEAD already in the base doesn't
+count, and the refusal names the plain `git push origin <branch>`. Plus `done`'s tamper and worktreeConfig
 checks and its worktree checks (no `.lane-next`, not locked, no submodules), all before any
 signal. It holds the lane's finishing lock, as `done` does. Then it ends the lane's sessions as
 `park` does, archives the record to `_closed/` with `state` handed-over and `outcome` handover,
 removes the worktree, and drops the lane's flags, marker and serve records. It never deletes the
 branch. As `park`, it sets no `closing` state: a refusal after the signals leaves the lane open,
-and a rerun finishes it. Its last step publishes the ledger, which drops the lane (its worktree
+and a rerun finishes it. A lane whose worktree is gone (a handover that failed after the
+removal, or a worktree deleted by hand) hands over as `done` closes one: the gates that judge
+the tree or its record (the clean tree, handoff-check, `handoff?` and the worktree checks) are
+skipped, no git runs in the missing path, nothing is signalled, and HEAD must still be on
+origin's branch. Its last step publishes the ledger, which drops the lane (its worktree
 is gone). On the receiving device: a bare `lane sync`, then `lane new <id> --reuse-branch` (with
 `--branch <b>` when the branch isn't `lane/<id>`), then the `git merge origin/<branch>` that
 `new` prints. Before the giver's ledger drops the lane, the receiver's `new` refuses the id
