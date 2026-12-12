@@ -351,9 +351,8 @@ evidence ids.
     ceilings share 90% of the `Notes:` minutes' words (Know cold 3, Use 2, Recognize 1, Not on
     <exam> 0), the other 10%, an unmeasured starting value, left for the intros, Must-know lists
     and `Not on <exam>` subsections read on top (`03-backbone` step 2, the backbone template);
-    FB-094's row says a Recognize subsection is its box alone (S35); a Recognize subsection is
-    its Depth line, its box and its How it's tested line in S34, S35, the Write brief, the section
-    reviewer and `04-write`, as S9 and S33 require; the backbone lists at most S35's count of
+    a Recognize subsection is its Depth line, its box and its How it's tested line in FB-094's
+    row, S34, S35, the Write brief, the section reviewer and `04-write`, as S9 and S33 require; the backbone lists at most S35's count of
     worked examples per depth label, a second for Know cold only when the student asks; `11-next-exam`
     asks a reopen's reading time for its `Notes:` line, which the plan template's Decisions lead
     names beside intake's question; and `assemble.py` prints the Review view's
@@ -379,7 +378,8 @@ evidence ids.
     generated mock never ranks, and a staff review source added later re-ranks both (M.O,
     M2.C16, M2.C2, M2 (skill-fixes)). The cram order's intro and the cram night's tier line name that ranking, and
     a graded exam's shape file only re-weights the How it's tested ranking, never above the staff
-    review material (`11-next-exam` row 08).
+    review material (`11-next-exam` row 08); the row's Home gains `t:cram-order`, the template
+    whose intro names it.
   - FB-197: the cram order's short plan, `## Short plan (<M> min)`, M at most 75, replaces the
     `**Out of time?**` line; `cram_check.py` checks it and warns on an order with only the old
     line, `assemble.py` shows it first in the map's cram block, and `10-polish` converts an old
@@ -399,7 +399,9 @@ evidence ids.
     PLAN.md's `Timed practice:` line lists both the staff practice papers and the sets the student
     hasn't attempted, the staff papers first, each group the most exam-like first (`none: <why>`
     only when neither exists), and the cram order gives one line, after the last reading tier, to
-    the first set the line lists whose MANIFEST.md row isn't `attempted` (none left, no line), saying to bring the paper and the misses back (`00-intake`,
+    the first set the line lists whose MANIFEST.md row isn't `attempted` (none left, no line); the
+    plan template gives that rule in its Decisions lead, so a filled line holds only its list or
+    `none: <why>`; the cram order's line says to bring the paper and the misses back (`00-intake`,
     the plan and cram order templates, MOCK.md's opening and `08-practice` say so alike). Its Done when asks for the
     line unless PLAN.md's is `none` or every set it lists is attempted; the main session checks
     the line's set and place itself, since `cram_check.py` accepts practice lines anywhere
@@ -469,7 +471,9 @@ evidence ids.
     pending, else to an addition, as `07-cheatsheet`'s "After shipping" says (M.O, N1.C33,
     N1.C37, N2.C14, N2.C30, M2.C25).
   - FB-043: a new export zip is unpacked into `sources/incoming/<date>/`, as `01-ingest` says,
-    compared file by file by SHA-256 and deleted after the match (N1.C10).
+    compared file by file by SHA-256, and the zip and its unpacked folder follow `01-ingest`
+    step 4: deleted after the match only when the student wants the originals gone, else kept,
+    STATUS logging which (N1.C10).
   - FB-040: a `.pptx` with no reader goes to PDF through the student's PowerPoint, asked at
     intake with its missing-sources question when step 2 lists the file; the row's Home gains
     `w00` (M1.C13, M2.C27).
@@ -480,7 +484,11 @@ evidence ids.
     reconcile, staged by name), so the pass's diff, commits and any put-back hold only its own
     fixes; step 1 points there, STATUS's reset becomes item 4 and the approval line item 5, which
     commits only what follows item 3, and the citations of them follow; the row's Home gains
-    `w11` (N1.C24).
+    `w11` (N1.C24). For that pass no mock is untaken, whatever STATUS says until item 4 (`10-polish`
+    step 1 says so too): no fence, look-away, baseline, leak compare or look-back, its questions
+    check `mock_leak.py --hub .` alone, and no page rebuild or republish (`10-polish` steps 5.4
+    and 7.1), which the reopened build's "Before 01" row and row 06 do; its fragment edits,
+    `fidelity.py`, `linkcheck.py` on the Markdown notes and `compare_notes.py` still run.
   - FB-056: `11-next-exam` row 02 moves an old extract's solution blocks into its solutions file
     first (N1.G9).
   - L09, new: a lecture recording is transcribed locally, a doubtful value marked `(inaudible on

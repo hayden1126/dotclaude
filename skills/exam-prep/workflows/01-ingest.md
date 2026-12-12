@@ -29,9 +29,10 @@ needs a Python module that isn't installed (`markdown`, say), run it with
   plan is approved). A changed file replaces its copy: move the old copy to
   `sources/superseded/<date>-<name>` first, never overwrite it, copy the new one in under the
   same MANIFEST row, log the change in STATUS, and run steps 2 and 3 for it again (once the plan
-  is approved, through "A source added"). Once every file in the zip is skipped or copied in,
-  delete the unpacked folder and the zip, as step 4 deletes an original after its match
-  (FB-043): a zip outside `<root>` gets the exact command for the student.
+  is approved, through "A source added"). Once every file in the zip is skipped or copied in, the
+  zip and the unpacked folder follow step 4, as originals do: deleted only when the student wants
+  the originals gone, else kept, and STATUS logs which (FB-043). Deleting a zip outside `<root>`
+  takes the exact command for the student.
 
 ## Step 2: Adapters, by source type
 

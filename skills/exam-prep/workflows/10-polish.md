@@ -62,7 +62,8 @@ show a sheet line it changes, exactly, before making it (FB-137; while a mock is
   mock is taken, this pass runs within the limits below, with the untaken mocks' keys (before any
   attempt, `practice/*-key.md`). The set holds for the pass: `08-practice` step 8.1 starts no
   attempt while the `Build running` line stands, and a mock the student takes anyway is recorded
-  once the pass ends.
+  once the pass ends. Run as `11-next-exam` step 5.3, no mock is untaken, whatever STATUS still
+  says: that exam is over and its mocks archived, and that item says what the pass skips.
 - MANIFEST.md's Answers cells: a fix quotes a set's official solution only once that set's own row
   says `attempted` (an answers file's row stays `yes`).
 - PLAN.md's Checker line: a new number or trace in a fix comes from the checker, or with none from

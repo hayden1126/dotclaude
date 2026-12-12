@@ -43,7 +43,8 @@ A reopen already under way (step 2, "A resume") goes straight to its log.
   are fixed first, as a `10-polish` `edit` pass: the new sections would copy them (FB-106). Then
   come back here. When a finished exam's mock is still untaken (STATUS records no attempt of it),
   that pass would run inside the untaken mocks' fence for an exam that is over: it runs instead
-  as step 5.3, once the archive and the reconcile are committed, before STATUS resets.
+  as step 5.3, once the archive and the reconcile are committed, before STATUS resets, with no
+  fence and no page rebuild, as that item says.
 
 ## Step 2: Tag the hub and open the log
 
@@ -240,8 +241,23 @@ In this order, each item logged as it lands:
    known errors for here (a mock of it untaken, and known errors listed): first commit items 1
    and 2, staging the archive's moves and the files changed by name as item 5 does, and log the
    commit, so the pass starts from a clean tree. Then run the `10-polish` `edit` pass on them
-   (FB-106): its diff then holds only its own fixes, and a stop in it puts back only those. Log it
-   done, then go on with item 4. With no such errors, or none left for here, log the item skipped.
+   (FB-106): its diff then holds only its own fixes, and a stop in it puts back only those. The
+   finished exam is over and item 1 archived its mocks, so for this pass no mock is untaken,
+   whatever STATUS says until item 4: no fence, no look-away, no baseline, leak compare or
+   look-back, and no `mock_leak.py` run with a key (the keys are under `practice/<old-slug>/`,
+   which nothing opens). Its questions check is `10-polish` step 5.5's `mock_leak.py --hub .`
+   alone: it reads MANIFEST.md and the extracts, never a key, and its pages leave out
+   `cheatsheet/<old-slug>/`. The pass also skips its page rebuild and its republish (`10-polish`
+   step 5.4's rebuild of the notes page, with its Review view minutes, and step 7.1): the chassis
+   is already this exam's and the `.rv` tags are gone, so the reopened build rebuilds and checks
+   the page in its "Before 01" row and republishes it in row 06 ("The build on a reopened hub").
+   The archive took the sheets, the cram order and the watch list, so nothing else is rebuilt.
+   Its checks that need no page still run: each changed section's fragment, changed in its own
+   markup, and its `_build/verify/fidelity.py` compare with its notes file (`08-practice`'s
+   "Changing the notes or a sheet" item 3), `python3 -I <skill>/scripts/linkcheck.py` on the
+   Markdown notes (not `--html`), and in a course with a checker `python3 -I
+   _build/verify/compare_notes.py`, which must print `NOTES MATCH`. Log it done, then go on with
+   item 4. With no such errors, or none left for here, log the item skipped.
 4. **Reset STATUS.** Take out every line about the finished exam's build, mocks, sheets and cram
    night: `Stage 08 built`, `Reopened build:`, `Tutor:`, `Polish:`, `Source added:`, `Skip asked:`,
    the final-sheet items, a mock sheet logged as changed or to print again, each `Key checked:`
