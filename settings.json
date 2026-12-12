@@ -22,6 +22,7 @@
     "baseRef": "head"
   },
   "teammateMode": "in-process",
+  "crossSessionInbound": "accept",
   "permissions": {
     "allow": [
       "Bash(delegation-ledger wait *)",
@@ -37,6 +38,7 @@
       "Bash(lane done *)",
       "Bash(lane park *)",
       "Bash(lane go *)",
+      "Bash(lane sync)",
       "Bash(lane sync-main *)",
       "Bash(lane addr *)",
       "Bash(lane lead)",
@@ -220,6 +222,7 @@
       "Bash(lane init *--setup*)",
       "Bash(lane init *--root*)",
       "Bash(lane init *--push-ok*)",
+      "Bash(lane init *--coord-repo*)",
       "Bash(lane done *--abandon*)",
       "Bash(codex-delegate *--network*)",
       "Bash(codex-delegate *--no-scope*)",
@@ -422,6 +425,7 @@
       "lane done *",
       "lane park *",
       "lane go *",
+      "lane sync",
       "lane sync-main *",
       "lane addr *",
       "lane lead",

@@ -482,7 +482,7 @@ class Rule1PathArguments(Guard):
         # a git call naming no repository, origin must name a remote the config surely defines.
         self.write_settings({"excludedCommands": EXCLUDED + self.PATH_HEADS + [
             "lane new *", "lane done", "lane done *", "lane park *", "lane sync-main",
-            "lane sync-main *"]})
+            "lane sync-main *", "lane sync"]})
         calls = ("lane new x", "lane done", "lane done x", "lane park x", "lane sync-main",
                  "lane sync-main 42")
         for call in calls:
@@ -493,6 +493,9 @@ class Rule1PathArguments(Guard):
             with self.subTest(call=call):
                 self.assertIn("lane", self.refused(call, "origin"))
         self.allowed("lane ls")
+        # `lane sync` fetches and pushes the coordination repo, from its own store, never
+        # origin: it reads origin's URL from the config file alone (remote_url).
+        self.allowed("lane sync")
         self.git("config", "remote.origin.url", "https://github.com/x/y", cwd=self.proj)
         self.allowed("lane done x")
 

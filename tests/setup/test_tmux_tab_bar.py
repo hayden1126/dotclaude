@@ -629,6 +629,22 @@ class Render(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(py.sub(r"\3", title), label)
 
+    def test_a_cross_device_key_strips_like_a_repo(self):
+        # hooks/session-title.sh titles a lane "<project>/<lane id> · ..." and the recorded lead
+        # "<project>/lead/<device> · ...": a '/' is neither a space nor a '[', so the key
+        # strips whole. The pattern is tb's own, taken from tb.BODY and put in Python's dialect
+        # (a '[' escaped in a set), so a change to the bar's strip is tested here too.
+        m = re.search(r"#\{s/\[#\]/♯/;s/(.+?)/\\3/:", tb.BODY)
+        self.assertIsNotNone(m, tb.BODY)
+        self.assertEqual(m.group(1).count("[^ []"), 4)
+        py = re.compile(m.group(1).replace("[^ []", r"[^ \[]"))
+        for title, label in (("dotclaude/two-machine · fix the thing", "fix the thing"),
+                             ("dotclaude/lead · x", "x"), ("dotclaude/lead/pc · x", "x"),
+                             ("✳ dotclaude/two-machine · fix the thing", "fix the thing"),
+                             ("⠂ dotclaude/lead · x", "x"), ("✳ dotclaude/lead/mac-2 · x", "x")):
+            with self.subTest(title=title):
+                self.assertEqual(py.sub(r"\3", title), label)
+
     def test_row_0_keeps_status_left_and_right(self):
         rows = tb.render(tb.lay_out([DOTCLAUDE], SHARED5, 188, "@4", 28, 16))
         self.assertTrue(rows[0].startswith(tb.FILL + tb.NORM + "#{p28:#{T;=/28:status-left}}"))
@@ -3004,6 +3020,15 @@ class RealTmux(unittest.TestCase):
                 for gone in ("✳", "⠂", "[dotclaude]", "[tab-bar]", "[hq]", "dotclaude ·",
                              "tab-bar ·", "hq ·"):
                     self.assertNotIn(gone, bar)
+
+    def test_a_cross_device_key_strips_in_tmux_itself(self):
+        for title, label in (("dotclaude/two-machine · fix the thing", "fix the thing"),
+                             ("✳ dotclaude/lead · x", "x"), ("✳ dotclaude/lead/pc · x", "x")):
+            with self.subTest(title=title):
+                self.ti("select-pane", "-t", "t:0", "-T", title)
+                got = self.ti("display", "-p", "-t", "t:0", tb.BODY).stdout.rstrip("\n")
+                self.assertTrue(got.endswith(label), got)
+                self.assertNotIn("dotclaude/", got)
 
     def test_a_hash_or_a_style_in_a_title_draws_as_text_and_keeps_the_width(self):
         self.run_layout()

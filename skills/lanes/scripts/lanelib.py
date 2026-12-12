@@ -340,6 +340,48 @@ def state_dir() -> str:
                         "dotclaude")
 
 
+MACHINE_CONFIG = "lanes-machine.toml"  # in the state dir, beside lanes/: no sandbox writes it
+MACHINE_READ = 1 << 16  # bytes of the machine config read
+# A coordination device's name: it names the branch device/<name> in the coordination repo and
+# ends the recorded lead's title key (`<project>/lead/<name>`).
+DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+
+
+def machine_config_path() -> str:
+    return os.path.join(state_dir(), MACHINE_CONFIG)
+
+
+def read_machine_config() -> dict:
+    """The machine config (written only by a bare `lane init`), parsed; {} when it is missing.
+    OSError when it won't read or is no regular file (read_head: a FIFO never blocks), ValueError
+    when it is too big or won't parse. `lane` and hooks/session-title.sh both read it here."""
+    path = machine_config_path()
+    raw = read_head(path, MACHINE_READ + 1)
+    if raw is None:
+        if not os.path.lexists(path):
+            return {}
+        raise OSError(f"{path}: unreadable, or no regular file")
+    if len(raw) > MACHINE_READ:
+        raise ValueError("too big")
+    try:
+        return tomllib.loads(raw.decode())
+    except UnicodeDecodeError as e:
+        raise ValueError(str(e))
+
+
+def coord_device() -> str:
+    """This device's coordination name: the machine config's device when it and coord-repo are
+    both set (when `lane`'s coord_config finds a coordination repo), else ''. Raises as
+    read_machine_config does, and ValueError on a device DEVICE_RE refuses."""
+    cfg = read_machine_config()
+    url, device = str(cfg.get("coord-repo", "")), str(cfg.get("device", ""))
+    if not url or not device:
+        return ""
+    if not DEVICE_RE.fullmatch(device):
+        raise ValueError(f"device {device!r}")
+    return device
+
+
 class Repo:
     """Where a directory sits: its checkout, the shared common dir and the main checkout."""
 
@@ -373,6 +415,14 @@ class Repo:
         """The lead record (read_lead), beside the config: only a bare command can write it, so
         no lane's sandboxed Bash can make itself the lead. tmux/tmux-tab-bar reads this path."""
         return self.config_path.removesuffix(".toml") + ".lead.json"
+
+    @property
+    def claim_path(self) -> str:
+        """The lead claim (read_claim): when an explicit `lane lead` last ran on this device,
+        which `lane sync` publishes so the other devices' `addr lead` can tell where the lead
+        is. Beside the config, for the lead record's reason: no lane's sandboxed Bash may
+        claim the lead."""
+        return self.config_path.removesuffix(".toml") + ".claim.json"
 
     def closing_path(self, lane_id: str) -> str:
         """Where `lane done` records the pane shells it proved lane lane_id's for a rerun (the
@@ -518,6 +568,64 @@ def resolve(cwd: str, env: dict[str, str] | None = None, timeout: float = 60) ->
     if p.returncode != 0 or len(lines) != 2:
         return None
     return Repo(lines[1], lines[0])
+
+
+PROJECT_NAME_MAX = 100  # characters of a project name; a longer one is none
+PROJECT_NAME_BAD = re.compile(r"[/\s\x00-\x1f\x7f-\x9f]")
+PROJECT_GIT_WAIT = 5  # seconds for project_name's one git call
+
+
+def project_name(repo: Repo) -> str | None:
+    """The project's short name, as a session's title starts with it (`<name>/lead`,
+    `<name>/<lane id>`): the last path component of the base remote's URL (its last url, as
+    `git config --get` reads it), lowercased, minus a trailing .git. The base remote is the one `lane`'s base_parts picks, the longest remote name that
+    prefixes the config's base. https, ssh:// and scp-like user@host:owner/name.git all work,
+    and a local path. None with no lanes config, no such remote, no usable URL, or a name that
+    is empty, holds a '/', whitespace or a control character, or runs past PROJECT_NAME_MAX.
+
+    Cheap, since a UserPromptSubmit hook calls it on every prompt: the config file and one git
+    call, which reads the common dir's config alone (no lane's sandbox can write it) with no
+    inherited GIT_* and no global or system config (HANDED_ENV). Never raises."""
+    try:
+        base = repo.config().get("base", "origin/main")
+    except (OSError, ValueError):  # tomllib.TOMLDecodeError is a ValueError
+        return None
+    if not isinstance(base, str):
+        return None
+    ref = base if base.startswith("refs/") else f"refs/remotes/{base}"
+    if not ref.startswith("refs/remotes/"):
+        return None
+    rest = ref.removeprefix("refs/remotes/")
+    try:
+        p = git(["config", "-z", "--file", os.path.join(repo.common_dir, "config"),
+                 "--get-regexp", r"^remote\."], repo.common_dir, timeout=PROJECT_GIT_WAIT,
+                env=HANDED_ENV)
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        return None
+    if p.returncode != 0:
+        return None
+    remotes, urls = set(), {}
+    for entry in p.stdout.split("\0"):
+        key, _, value = entry.partition("\n")
+        name, dot, var = key.removeprefix("remote.").rpartition(".")
+        if key.startswith("remote.") and dot and name:
+            remotes.add(name)  # as `git remote` lists them: any key of the section
+            if var == "url":
+                urls[name] = value  # the last, as `git config --get` (lane's remote_url) takes it
+    remote = max((r for r in remotes if rest.startswith(r + "/") and len(rest) > len(r) + 1),
+                 key=len, default=None)
+    url = urls.get(remote or "", "").rstrip("/")
+    if "://" in url:
+        url = url.partition("://")[2].partition("/")[2]  # the path after the host
+    elif re.match(r"[^/]*:", url):  # scp-like: the path after the colon
+        url = url.partition(":")[2]
+    # Lowercase: GitHub ignores case and lane's project_key lowercases, so a clone of DotClaude on
+    # one device and of dotclaude on another give one key.
+    name = url.rpartition("/")[2].lower().removesuffix(".git")
+    if not name or len(name) > PROJECT_NAME_MAX or name in (".", "..") \
+            or PROJECT_NAME_BAD.search(name):
+        return None
+    return name
 
 
 def resolve_path(path: str) -> Repo | None:
@@ -2948,6 +3056,35 @@ def lead_record(session: dict, tmux: tuple[str, int, int, str] | None) -> dict:
 def write_lead(repo: Repo, record: dict) -> None:
     """Atomic. The state dir is out of the sandbox's reach, so only a bare command gets here."""
     write_json(repo.lead_path, record)
+
+
+CLAIM_MAX = 256  # bytes of a lead claim; a longer one is no claim
+STAMP_MAX = 40  # characters of a time stamp read from a claim or a ledger
+
+
+def claim_stamp(stamp) -> str | None:
+    """stamp when it is a time stamp of a sane length (parse_iso reads it), else None."""
+    if isinstance(stamp, str) and len(stamp) <= STAMP_MAX and parse_iso(stamp) is not None:
+        return stamp
+    return None
+
+
+def write_claim(repo: Repo, at: str) -> None:
+    """Atomic, as write_lead: the state dir is out of the sandbox's reach."""
+    write_json(repo.claim_path, {"at": at})
+
+
+def read_claim(repo: Repo) -> str | None:
+    """When this device's last explicit `lane lead` ran (the claim's at), or None when the claim
+    is missing, a link, too long, not JSON, nested past json's reach or of another shape."""
+    data = read_head(repo.claim_path, CLAIM_MAX + 1)
+    if data is None or len(data) > CLAIM_MAX:
+        return None
+    try:
+        rec = json.loads(data)
+    except (ValueError, RecursionError):
+        return None
+    return claim_stamp(rec.get("at")) if isinstance(rec, dict) else None
 
 
 def read_lead(repo: Repo) -> dict | None:

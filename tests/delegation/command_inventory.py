@@ -78,6 +78,8 @@ EXCLUDED = [
              "writes its flag in the state dir", ["lane park chart-fix"]),
     Excluded("lane go *", "writes a lock ticket in the state dir and sees the session above it",
              ["lane go chart-fix quiet", "lane go chart-fix quiet --ttl 30m"]),
+    Excluded("lane sync", "fetches and pushes the coordination repo with the credential and "
+             "writes its copy in the stores' dir", ["lane sync"]),
     Excluded("lane sync-main *", "proves the merge with gh, fetches, builds the merge in a "
              "store under the state dir and checks it out (DA15/DA16)", ["lane sync-main 42"]),
     Excluded("lane addr *", "sees other sessions' processes to tell a live one from a stale file",
@@ -396,6 +398,9 @@ OTHER_RULES = [
     Rule("Bash(lane init *--root*)", "moves where lanes live", ["lane init --root ~/x-lanes"]),
     Rule("Bash(lane init *--push-ok*)", "turns on the standing push OKs (hooks/push_guard.py)",
          ["lane init --push-ok", "lane init --cap 3 --push-ok"]),
+    Rule("Bash(lane init *--coord-repo*)", "names the repo `lane sync` pushes this device's "
+         "lane ledger to", ["lane init --coord-repo https://github.com/o/r",
+                            "lane init --device pc --coord-repo git@github.com:o/r"]),
     Rule("Bash(lane done *--abandon*)", "closes a lane with unmerged work",
          ["lane done chart-fix --abandon"]),
     Rule("Bash(codex-delegate *--network*)", "opens the network to the delegated codex",
@@ -426,8 +431,8 @@ DENIES = CLAUDE_DENY + PRACTICES_DENY
 # no ask or deny.
 NO_ASK = ["lane ls", "lane ls --json", "lane open chart-fix", "lane open chart-fix --print",
           "lane new chart-fix --claim 42 --goal x", "lane done chart-fix", "lane park chart-fix",
-          "lane go chart-fix quiet", "lane sync-main 42",
-          "lane init --cap 4",
+          "lane go chart-fix quiet", "lane sync-main 42", "lane sync",
+          "lane init --cap 4", "lane init --device pc --person Hayden",
           "lane adopt ../x", "lane lead", "lane addr lead", "lane addr --repo ~/dotclaude lead",
           "pass-respawn -C /x --compact", "pass-respawn -C /x --print",
           "ed-pull list", "ed-pull pull", "ed-pull pull --full", "ed-pull rebuild",
@@ -456,6 +461,8 @@ NO_ASK = ["lane ls", "lane ls --json", "lane open chart-fix", "lane open chart-f
 SKILL_ASKS = {"lane init --root": "moves where lanes live; the lead runs it once per repo",
               "lane init --push-ok": "turns on the standing push OKs; Hayden okays it once per "
                                      "repo and machine (CLAUDE.md Boundaries)",
+              "lane init --coord-repo": "names where this device's lane ledger is pushed; "
+                                        "Hayden okays it once per device",
               "claude stop": "ends a background session that lane done refuses to close",
               "gh pr merge": "a merge waits on Hayden's click (CLAUDE.md Boundaries)",
               "lane done --abandon": "closes unmerged or kept-open work, never in the lead's "

@@ -1089,7 +1089,7 @@ Lead's pick: B, for redundancy over silence: a forgotten mute is a silent miss.
 | Outside tmux | `! claude-mute on` at any prompt | `/mute` |
 | Cost | one CLI, one menu block | plus a mod (`skills/autopass` is the pattern) and its tests |
 
-Lead's pick: A. Every session on HAYPC runs in tmux, and the CLI covers the rest.
+Lead's pick: A. Every session on the PC runs in tmux, and the CLI covers the rest.
 As built (lane mute): a `!` line at a Claude prompt may run inside Claude's sandbox, which can't
 write the flag, so outside tmux the CLI runs from a shell outside Claude; `claude-mute` says so
 when the write is refused.
