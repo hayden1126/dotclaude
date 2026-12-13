@@ -1131,6 +1131,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     Then ctrlz-off (#224 draft at 7737cdc, parked; trial accepted; at its turn merge main
     keeping both README rows, fresh review of that, rerun test_ctrlz_off sandbox-off, install
     and live smoke, ready).
+    For its turn (Mac lead, 2026-12-13): live Mac panes read `2.1.340`/`2.1.334`/`2.1.337`, so the
+    version regex is right; but test_ctrlz_off fails on the Mac at 7737cdc (7 failures, "the reader
+    never started" in reader_pane): it copies /bin/cat, and an Apple platform binary copied out of
+    the system paths likely won't exec (unverified). Build the reader from a non-Apple binary
+    (python, or Homebrew's cat) and get the Mac run green before ready.
     Then pass-gate (opened 2026-12-12, Hayden's pick: the merge/ready gate stops refusing after a
     lane's /pass when the previous session wrote the record after the PR head; overlaps #223 in
     handoff-check). Second report (Vulcan lane docs, session 72e1672e): a Keep-open lane's fresh
