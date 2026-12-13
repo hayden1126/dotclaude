@@ -2784,8 +2784,15 @@ def cmd_ls(args) -> int | None:
         say(line)
     if line := main_footer(repo):
         say(line)
+    # Only in a repo that installs from its checkout (install_mode, as install_wait): holders
+    # counts a dotclaude lane for every repo, so Sapphire's board named dotclaude's hold.
+    strict, why = install_mode(repo)
+    foreign = ""
     try:
-        held = install_state().holders(repo.main)
+        state = install_state()
+        held = state.holders(repo.main) if strict else []
+        if not state.dotclaude(repo.main):  # say why this repo counts as installing
+            foreign = f"; this repo counts as installing: {why}"
     except Exception as e:  # the board still shows; only the hold line is lost
         warn(f"install hold unknown ({type(e).__name__}: {e})")
         held = []
@@ -2797,7 +2804,8 @@ def cmd_ls(args) -> int | None:
         late = ("; overdue: a PR of that lane merged after this install"
                 if reinstall_overdue(h, merges.get(ids.get(h["root"]))) else "")
         say(f"install: held by {who} (branch {h['branch']}, {n} link{'' if n == 1 else 's'}): "
-            f"the lead's ./setup.sh in {h['main']} releases it{late}")
+            f"the lead's ./setup.sh in {h['main']} releases it{late}"
+            f"{foreign if h['root'] not in ids else ''}")
     # The DA15/DA16 tripwire: a warning like the lines above, so the exit stays 0.
     for reason in lanelib.repo_tamper(repo):
         say(f"git: {reason}")
@@ -10788,9 +10796,10 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
         if h["root"] == os.path.realpath(repo.toplevel):
             return f"lane {lane['id']} still holds the install"
         held = f"{'lane ' if h['root'] in lanes else ''}{who} holds the install"
-        # A dotclaude lane holding for a repo judged to install too: say why it was judged so (a
-        # hand-made link into it, a left-out record), or the wait reads as the old bug.
-        return held if state.dotclaude(repo.main) else f"{held} ({why})"
+        # Another clone's dotclaude lane holding for a repo judged to install too: say why it
+        # was judged so (a hand-made link into it, a left-out record), or the wait reads as the
+        # old bug.
+        return held if state.dotclaude(repo.main) or h["root"] in lanes else f"{held} ({why})"
     running = ("install.lock is held: a setup.sh run is installing, or a `lane done` is checking "
                "the install")
     if install_running():

@@ -1771,6 +1771,29 @@ class WaitRelease(NextBase):
         self.assertIn("dotclaude2-wt holds the install (installed from: ~/.local/bin/tool",
                       p.stderr)
 
+    def test_the_board_names_that_hold_only_where_the_repo_installs(self):
+        # The same root cause on `lane ls`: Sapphire's board named dotclaude lane two-machine's
+        # hold and "the lead's ./setup.sh in ~/dotclaude releases it".
+        wt = self.dotclaude_lane_holds()
+
+        def install_lines():
+            return [x for x in self.lane("ls").splitlines() if x.startswith("install: ")]
+        self.assertEqual(install_lines(), [])
+        # A link made by hand into this main: it counts as installing, and the line says why.
+        tool = os.path.join(self.home, ".local", "bin", "tool")
+        os.makedirs(os.path.dirname(tool), exist_ok=True)
+        os.symlink(os.path.join(self.main, "tool"), tool)
+        (line,) = install_lines()
+        self.assertIn(f"install: held by {wt} (branch wt, 1 link)", line)
+        self.assertIn("; this repo counts as installing: installed from: ~/.local/bin/tool", line)
+        # A dotclaude main: the hold shows, as before, with no reason.
+        os.remove(tool)
+        for f in ("install-state.py", "setup.sh"):  # untracked at the root
+            self.write(os.path.join(self.main, f), "#\n")
+        (line,) = install_lines()
+        self.assertIn(f"install: held by {wt} (branch wt, 1 link)", line)
+        self.assertNotIn("counts as installing", line)
+
     def test_a_dotclaude_main_still_waits_on_that_hold(self):
         # setup.sh from this main refuses while the clone's lane holds, so the lead's reinstall
         # can't run: the pass waits.
