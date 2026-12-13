@@ -12,6 +12,8 @@ import signal
 import subprocess
 import sys
 import time
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 from unittest import mock
 
 import test_cli  # by module: a class imported by name would have its tests collected here too
@@ -19,6 +21,36 @@ import _fixture
 from _fixture import LANE
 
 import lanelib  # on sys.path through _fixture
+
+
+def stamp(at):
+    """A transcript timestamp at seconds from now. Each row also keeps its `_at`, so after_pass
+    stamps it again once the record is written: a row is built before ready() runs, which can
+    take seconds on a loaded machine (review round 5)."""
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + at))  # wall clock
+
+
+def turn(text, kind="human", at=5):
+    """A transcript's input record (lanelib.turn_kind), after the record's write by default."""
+    when = stamp(at)
+    return {"type": "user", "origin": {"kind": kind}, "timestamp": when, "_at": at,
+            "message": {"role": "user", "content": text}}
+
+
+def approved(plan="# Plan: merge main, then trial", at=5):
+    """Hayden's approval of a plan (ExitPlanMode's result), after the record's write."""
+    when = stamp(at)
+    return {"type": "user", "timestamp": when, "_at": at,
+            "toolUseResult": {"plan": plan, "filePath": "/p"},
+            "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_1", "content": "approved"}]}}
+
+
+def said(text, at=5):
+    """A transcript's reply record (lanelib.reply_text), after the record's write by default."""
+    when = stamp(at)
+    return {"type": "assistant", "timestamp": when, "_at": at,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
 
 
 class ParkBase(test_cli.Fakes):
@@ -35,6 +67,20 @@ class ParkBase(test_cli.Fakes):
         if push:
             self.git("push", "-q", "origin", "chart-fix", cwd=self.path)
         self.hand_off()
+
+    def after_pass(self, *rows, sid="sess-after-pass", **extra):
+        """The record handed off, then a live session started after it (a /pass's respawn), its
+        transcript holding rows. Its session file's start is now: after the record's write."""
+        self.ready()
+        (claude,) = self.claude(sid)
+        if extra:
+            self.session_file(claude, sid, **extra)
+        path = os.path.join(self.home, ".claude", "projects", "-proj-lanes-chart-fix",
+                            f"{sid}.jsonl")
+        rows = [dict({k: v for k, v in r.items() if k != "_at"}, timestamp=stamp(r["_at"]))
+                for r in rows]  # stamped from now: the record was just written
+        self.write(path, "".join(json.dumps(r) + "\n" for r in rows))
+        return claude
 
     def flag_glob(self, lane_id="chart-fix"):
         """The glob of a lane's parked flag (Repo.parked_path) in the temp state dir."""
@@ -226,8 +272,129 @@ class ParkRefusals(ParkBase):
         self.assertIn("## Next", p.stderr)
         self.assertRefusedUntouched(p, claude)
 
+    def test_a_lane_parks_right_after_a_pass(self):
+        # A /pass carried the handoff: the new session's only input is its launch prompt.
+        launch = lanelib.resume_text(".lane/STATUS.md", True, False)
+        self.after_pass(turn(launch), said("Plan: merge main, then run the trial."))
+        self.assertParked(self.lane("park", "chart-fix"))
+
+    def test_a_lane_just_opened_parks(self):
+        self.after_pass(turn(lanelib.open_prompt(self.lane_json("chart-fix"))))
+        self.assertParked(self.lane("park", "chart-fix"))
+
+    def test_launch_prompts_are_what_open_and_pass_send(self):
+        # park matches them exactly, so each sender's own output must be in the set.
+        prompts = lanelib.launch_prompts(self.lane_json("chart-fix"))
+        self.assertIn(shlex.split(self.lane("open", "chart-fix", "--print").strip())[-1], prompts)
+        loader = SourceFileLoader("pass_respawn", os.path.join(
+            _fixture.REPO, "skills", "pass", "scripts", "pass-respawn"))
+        respawn = module_from_spec(spec_from_loader("pass_respawn", loader))
+        loader.exec_module(respawn)
+        for approved in (False, True):
+            self.assertIn(respawn.resume_prompt(".lane/STATUS.md", True, approved, False), prompts)
+
+    def test_a_new_session_with_no_input_yet_parks(self):
+        self.after_pass()  # Claude Code writes no transcript before the first input
+        self.assertParked(self.lane("park", "chart-fix"))
+
+    def more_input_refuses(self, extra):
+        # Review round 2, finding 1: Hayden or the lead spoke to it, and the record is older.
+        launch = lanelib.resume_text(".lane/STATUS.md", True, True)
+        claude = self.after_pass(turn(launch), said("Merging main."), extra)
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("session sess-after-pass began at", p.stderr)
+        self.assertIn("took 2 inputs since: it may hold work the record lacks", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_a_new_session_hayden_spoke_to_refuses(self):
+        self.more_input_refuses(turn("drop the second chart too"))
+
+    def test_a_new_session_the_lead_messaged_refuses(self):
+        self.more_input_refuses(turn("lead: rebase first", "peer"))
+
+    def test_a_new_session_from_another_prompt_refuses(self):
+        claude = self.after_pass(turn("look at the flaky chart test"))
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("started from a prompt that isn't its lane's launch prompt", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_a_new_session_waiting_on_hayden_refuses(self):
+        launch = lanelib.resume_text(".lane/STATUS.md", True, False)
+        claude = self.after_pass(turn(launch), said("**Waiting on you:**\n- pick the axis"))
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("replied with a Waiting on you line", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_a_new_session_whose_plan_hayden_approved_refuses(self):
+        # Review round 3, finding 1: both launches start in plan mode; the approval is input.
+        launch = lanelib.resume_text(".lane/STATUS.md", True, False)
+        claude = self.after_pass(turn(launch), said("Plan ready."), approved(), said("Done."))
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("took 2 inputs since: it may hold work the record lacks", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_a_cleared_session_counts_as_new(self):
+        # Review round 3, finding 4: /clear keeps the process, so the session file's start, but
+        # begins a new transcript under a new id: its inputs all come after the record.
+        past = int((time.time() - 3600) * 1000)  # wall clock
+        claude = self.after_pass(turn("redo the axis"), sid="sess-cleared", startedAt=past)
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("session sess-cleared began at", p.stderr)
+        self.assertIn("started from a prompt that isn't its lane's launch prompt", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_a_session_file_with_no_readable_id_refuses(self):
+        # Review round 3, finding 3: its transcript can't be found, so it can't read as empty.
+        claude = self.after_pass(sessionId="not a sid!")
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("names no readable session id", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_an_input_during_the_gates_refuses(self):
+        # Review round 3, finding 2: gh answers after the first look at the sessions; an input
+        # arriving meanwhile is caught by the second look, just before the signals.
+        launch = lanelib.resume_text(".lane/STATUS.md", True, False)
+        claude = self.after_pass(turn(launch))
+        log = os.path.join(self.home, ".claude", "projects", "-proj-lanes-chart-fix",
+                           "sess-after-pass.jsonl")
+        wrap = os.path.join(self.tmp, "gh-wrap")
+        os.makedirs(wrap)
+        with open(os.path.join(wrap, "gh"), "w") as f:
+            f.write("#!/bin/sh\n"
+                    f"printf '%s\\n' {shlex.quote(json.dumps(turn('one more thing', at=60)))} >> "
+                    f"{shlex.quote(log)}\n"
+                    f'exec "{self.fake_bin}/gh" "$@"\n')
+        os.chmod(os.path.join(wrap, "gh"), 0o755)
+        self.env["PATH"] = wrap + os.pathsep + self.env["PATH"]
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("took 2 inputs since", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_the_writers_session_parks_whatever_its_inputs(self):
+        # Started before the record's write: the session that wrote it, judged as before, its
+        # inputs after the write included (Hayden's pick: only later sessions are checked).
+        past = int((time.time() - 3600) * 1000)  # wall clock
+        self.after_pass(turn("build the axis", at=-60), said("Built.", at=-50),
+                        turn("now hand off", at=-40), turn("thanks"),
+                        sid="sess-writer", startedAt=past)
+        self.assertParked(self.lane("park", "chart-fix"))
+
+    def test_a_resumed_session_with_no_input_since_parks(self):
+        # Review round 4, finding 1: claude --resume (claude-restore after a reboot) starts a
+        # new process after the record but keeps the transcript, whose inputs all came before.
+        self.after_pass(turn("build the axis", at=-60), said("Built.", at=-50),
+                        turn("now hand off", at=-40), sid="sess-resumed")
+        self.assertParked(self.lane("park", "chart-fix"))
+
+    def test_a_resumed_session_with_input_since_refuses(self):
+        claude = self.after_pass(turn("build the axis", at=-60), said("Built.", at=-50),
+                                 turn("one more axis"), sid="sess-resumed")
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("took 1 input since: it may hold work the record lacks", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
     def test_a_keep_open_lane_parks(self):
-        # Plain handoff-check, not --closing: a lane with more PRs to come may still park.
+        # handoff-check --gate, not --closing: a lane with more PRs to come may still park.
         self.ready()
         self.write(self.record("chart-fix"), self.read(self.record("chart-fix")).replace(
             "## Next\n", "## Next\nKeep open: PR 2 follows.\n"))
@@ -787,6 +954,59 @@ class SelfPark(ParkBase):
         self.assertEqual(self.signals(), [(other, "SIGTERM"), (own, "SIGTERM")])
         self.assertIn('"lane": "chart-fix"', self.read(seen))
         self.assertIn("parked", self.row()["flags"])
+
+    def own_input(self, text="lead: park yourself", kind="peer"):
+        """The calling session's transcript: an input after the record (it runs the park)."""
+        self.write(os.path.join(self.home, ".claude", "projects", "-proj-lanes-chart-fix",
+                                f"{self.SID}.jsonl"), json.dumps(turn(text, kind)) + "\n")
+
+    def test_another_session_with_only_its_launch_prompt_parks_and_its_own_is_left_out(self):
+        # launch_gate weighs the lane's other sessions; the calling session came after the
+        # record and took input, and is left out (it is the lane, running the park).
+        other = self.after_pass(turn(lanelib.resume_text(".lane/STATUS.md", True, False)))
+        self.own_input()
+        own, go = self.under()
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 0, out + err)
+        self.assertParked(out)
+        self.assertEqual(self.signals(), [(other, "SIGTERM"), (own, "SIGTERM")])
+
+    def test_another_session_hayden_spoke_to_refuses_naming_the_self_rerun(self):
+        other = self.after_pass(turn(lanelib.resume_text(".lane/STATUS.md", True, False)),
+                                turn("drop the second chart too"))
+        own, go = self.under()
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("session sess-after-pass began at", err)
+        self.assertIn("took 2 inputs since: it may hold work the record lacks", err)
+        self.assertIn("Have that session hand its work off into the record, then rerun "
+                      "`lane park --self`", err)
+        self.assertEqual(self.signals(), [])
+        self.assertTrue(self.alive(other))
+        self.assertTrue(self.alive(own))
+        self.assertEqual(glob.glob(self.flag_glob()), [])
+
+    def test_another_sessions_input_during_the_gates_refuses(self):
+        # The second look, on the survey's sessions less the calling one, after gh answered.
+        other = self.after_pass(turn(lanelib.resume_text(".lane/STATUS.md", True, False)))
+        log = os.path.join(self.home, ".claude", "projects", "-proj-lanes-chart-fix",
+                           "sess-after-pass.jsonl")
+        wrap = os.path.join(self.tmp, "gh-wrap")
+        os.makedirs(wrap)
+        with open(os.path.join(wrap, "gh"), "w") as f:
+            f.write("#!/bin/sh\n"
+                    f"printf '%s\\n' {shlex.quote(json.dumps(turn('one more thing', at=60)))} >> "
+                    f"{shlex.quote(log)}\n"
+                    f'exec "{self.fake_bin}/gh" "$@"\n')
+        os.chmod(os.path.join(wrap, "gh"), 0o755)
+        self.env["PATH"] = wrap + os.pathsep + self.env["PATH"]  # the fake's, so the run's
+        own, go = self.under()
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("took 2 inputs since", err)
+        self.assertIn("rerun `lane park --self`", err)
+        self.assertEqual(self.signals(), [])
+        self.assertTrue(self.alive(other))
 
     def test_its_pane_shell_stays_with_its_proof_for_a_later_done(self):
         self.ready()

@@ -163,8 +163,9 @@ an unregistered worktree: `lane whoami` tells you which.
    practices hook, rule SKIPPED-LINE).
 
    The handoff-gate hook refuses `gh pr ready`, `gh pr merge` and a non-draft `gh pr create` on
-   a lane's PR, from the lane or the main checkout, while `handoff-check` fails on its record or
-   `lane ls` shows `handoff?`: hand off (a delta handoff after a carry or a merge of main) right
+   a lane's PR, from the lane or the main checkout, while `handoff-check --gate` fails on its
+   record (a record any session of the lane wrote after the last commit counts) or `lane ls`
+   shows `handoff?`: hand off (a delta handoff after a carry or a merge of main) right
    before each.
 
    Before marking it ready, run `lane trial --run "<suite>" ...` from the lane, one `--run` per
@@ -248,14 +249,18 @@ an unregistered worktree: `lane whoami` tells you which.
    lead runs `lane park <id>` on that without asking Hayden, since `lane open <id>` undoes it:
    the park ends the lane's sessions and frees its cap slot, and keeps its worktree, branch,
    record and claims. It refuses a dirty tree, a HEAD that is neither pushed nor an open PR's
-   head, a failing `handoff-check`, the `handoff?` flag, a lock the lane holds, the install hold,
-   a tripwire finding in the shared git dir (the `git:` lines on `lane ls`) and a session that
-   is busy or waiting on Hayden, checked again just before the signals.
+   head, a failing `handoff-check --gate`, the `handoff?` flag, a lock the lane holds, the install
+   hold, a tripwire finding in the shared git dir (the `git:` lines on `lane ls`), a session that
+   is busy or waiting on Hayden, and a session that came after the record's last write (a /pass's
+   or `lane open`'s) and took any input since besides its launch prompt (its first and only
+   input), or replied with a
+   Waiting on you line; the last two are checked again just before the signals.
    So send `park me` as the turn's last act, with no question open. When its turn comes, the
    lead's `lane open <id>` unparks it to merge main and merge its PR, even at the cap: one lane
    may go over by one. When the lead's message asks a lane to park itself, the lane runs a bare
-   `lane park --self` from its worktree as the turn's last act: the same gates, its own busy
-   session left out, then the flag, the ledger published and the parked line, and its own
+   `lane park --self` from its worktree as the turn's last act: the same gates, its own
+   session left out of the busy and launch-prompt checks (the lead's message is input after the
+   record), then the flag, the ledger published and the parked line, and its own
    session ends last.
 
    **Using the merge wait** (Hayden's design, 2026-12-01; the reasons: docs/lanes.md). A lane
@@ -364,7 +369,7 @@ an unregistered worktree: `lane whoami` tells you which.
      read again just before the signals (one stopped with Ctrl+Z keeps that status until `fg`);
      `--abandon` never overrides it;
    - a live lane session whose transcript holds a turn newer than the record's last write
-     (any input: Hayden's prompt or dialog answer, a message, a task notice, a `!` or slash
+     (any input: Hayden's prompt, dialog answer or plan approval, a message, a task notice, a `!` or slash
      command), or a reply holding a Waiting on you line, newer than the record's last write
      (one within 3 s before it reads as after), read again just before the signals: it may
      still be working with Hayden. Also a record, or a transcript, that can't say when those
