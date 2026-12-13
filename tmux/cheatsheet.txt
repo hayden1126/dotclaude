@@ -51,6 +51,10 @@
                  the laptop's Ctrl+V upload, or a Taildropped image; Claude
                  attaches an image and reads a file's path with Read
 
+  CTRL+Z
+    C-z          off in a Claude pane (a message instead of suspending it);
+                 other panes get it as before (shell job control, vim)
+
   AFTER /pass
     C-b Up       the replies before the pass (popup; also in the menus)
 

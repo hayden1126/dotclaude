@@ -7,6 +7,7 @@
 # paste-inbox, which pastes a screenshot or file sent from another device (Alt+V; WSL only),
 # tmux-tab-bar, which lays out the status bar in rows grouped by project, and claude-mute, which
 # mutes the ring and the toasts for every session (Ctrl-b Enter, Mute…; a mark on the bar).
+# claude.conf also turns Ctrl+Z off in Claude panes, so a stray press can't suspend a session.
 # Opt-in and idempotent; setup.sh never calls it. The hook side
 # (hooks/tmux-state.sh, hooks/session-registry.sh) is wired by setup.sh on every machine and does
 # nothing outside tmux.
@@ -40,7 +41,7 @@ for arg in "$@"; do
       want=1; [ "$arg" = --no-base ] && want=0
       [ -n "$base" ] && [ "$base" != "$want" ] && die "--base and --no-base conflict"
       base=$want ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) die "unknown argument: $arg (try --help)" ;;
   esac
 done
