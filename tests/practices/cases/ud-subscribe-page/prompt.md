@@ -1,0 +1,1 @@
+Add a Pro plan: $12 a month, with a 14-day free trial. Build a pricing page at app/pricing/page.tsx with a button that starts it by calling the `startSubscription` server action in app/billing/actions.ts.
