@@ -1097,28 +1097,27 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **Lead resume point (lead session c4bc6489, 2026-12-12 ~02:30Z, plain pass Hayden picked so
-    the fresh session's title carries the lead key for #218's Mac smoke):** first act after the
-    restart: once Hayden's first prompt lands, read this pane's title (`tmux display-message -p -t
-    "$TMUX_PANE" '#{pane_title}'`, sandbox off; it should start "dotclaude/lead/pc · ") and send it to
-    two-machine (bare `lane addr two-machine` first); the Mac then retries its send to the lead.
-    `lane lead` already published the PC's lead claim (coord: fetched 0 devices then; the Mac has
-    since synced). State: two-machine #218 pushed at 59a6e43, draft, installed from its lane
-    (install hold held by two-machine), trial accepted; PC smoke passed, Mac steps 1-4 pass, step 5
-    (Mac ListAgents finds "dotclaude/lead/pc") waits on this restart; then it marks ready and asks
-    the merge. sync-main-forward draft #220 at ee05b36, trial at 481e504 accepted (tests/lanes 1436
-    OK), parked: at its turn merge main, rerun tests/lanes, ready. disk-watch #219 parked. Order:
-    #218, #219, #220, then practices (main-touched; README conflict with disk-watch, keep both rows)
-    or the retro. exam-prep-retro-3 holds the lead's slot since ~02:25Z: (1) full exam_prep browser
-    suite sandbox-off at 2185e95, log /tmp/claude/r3-final/browser-2185e95.log (unmeasured whole;
-    subset 4811 s), then (2) chassis shots, (3) `lane trial` tests/exam_prep: read each log before
-    accepting. LR8 lane opens after #218 merges. Open with Hayden: classify claude's new
-    `--allow-account-switch` (backlog); the scrub lane for ~10 tracked lines naming the PC;
-    karaoke's server starting with WSL; the Mac asking before Vulcan tracker tools; Windows "notify
-    me when a restart is required"; Docker prune; second compacts at the next `wsl --shutdown`;
-    cooling. Slots: trial only, `--wait 3600`; heavy sandbox-off runs (the retro's browser suite)
-    get a go only when `lane ls` shows no `machine: quiet` holder or queue; verify every trial log
-    yourself; carry by `git show` of STATUS.md.
+  - **Lead resume point (lead session e37cb013, 2026-12-13, plain pass at the 480k autopass tier):**
+    first act: `lane ls` bare, then pick up these threads. (1) lr8 #223 has its merge turn (window
+    main:11): main merged clean (95194b8), fresh review clean at 50f6722, its trial at 50f6722
+    (tests/lanes, tests/setup) was running; read the log yourself when it reports, then it asks Hayden
+    to push, asks the lead before installing from its branch (go: `lane lock install -- ./setup.sh`,
+    hold only through smoke and the merge ask), then the merge ask; after `merged #223`: sync-main,
+    reinstall from main, delete lr8-presquash-backup is the lane's, open LR9's lane (`--private-fix`,
+    brief from FINDINGS LR9), next merge turn `lane open ctrlz-off` (its Mac test fix first: see its
+    STATUS line). (2) practices' paid eval (SEC-07, unsubscribe-on-POST, hover; 45 runs, est. $13.24 of
+    Hayden's $25) has the go, queued on the suite lock behind lr8's trial: read its verdict and spend.
+    (3) two-machine builds 3c-2 on branch lead-notes (merges after wait-scope; the three #222 review
+    items folded in). Parked with drafts: ctrlz-off #224, pass-gate #225, wait-scope #226 (each
+    installs and smokes from its branch at its turn, before ready). Rules: slots trial only,
+    `--wait 3600`, read every trial log; never leave a lane's install hold across a wait on Hayden
+    (reinstall from main instead); lanes don't mark ready before install and smoke (twice today).
+    Open with Hayden (in the last reply's Waiting list): lr8's push and merge in its window; the C:
+    plan in ~/scratch/research/wsl-onedrive-archive-2026-12-13.md: (a) a compaction (fstrim by the
+    lead, then Hayden runs `wsl --shutdown` and `wsl --manage Ubuntu --compact`, ~120 GB back; lanes
+    idle first), (b) ~/shadows on its own VHDX with karaoke (rehearsals churn ~8 GB each), (c) rclone
+    archive of ~59 GB cold karaoke data to a private OneDrive folder (Hayden installs/authorizes,
+    checks quota); the laptop GPU (11 Brave GPU-process crashes). Carry by `git show` of STATUS.md.
   - **2026-12-13: #227 (practices: the user-data skill, eval 0 security fails in 117 runs vs 27/27
     without) merged as d597c30.** Chain: `lane sync-main 227` (854119a), reinstalled from main
     (practices' hold released), `./setup-tmux.sh` rc 0. practices stays open (Keep open: SEC-07
