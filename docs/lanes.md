@@ -2199,7 +2199,10 @@ which lives in `lane.json`, so a lane's sandbox can write it. It is read only th
 trust as `lane.json`'s `branch`, which every handover names. Whatever branch the receiver is
 told, its `lane new --reuse-branch` verifies the checkout against origin's tip of it, fetched into
 a fresh store no lane can write (LR7), so a wrong name gets origin's branch of that name, never
-unverified bytes.
+unverified bytes. The notes' check compares the main checkout's working-tree bytes with the
+blobs at the lead branch's tip, with no checkout filter applied: in a repo whose `core.autocrlf`
+or `.gitattributes` (a `text`, `eol` or smudge filter) changes STATUS.md or PLAN.md on checkout,
+the two never match, so no new notes are published and each sync warns why.
 
 ## macOS (lane macos-port, 2026-11-30)
 
