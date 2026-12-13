@@ -367,6 +367,70 @@ class ParkPublishes(test_park.ParkBase):
         self.assertEqual([(x["id"], x["parked"]) for x in rec["lanes"]], [("chart-fix", True)])
 
 
+class SelfParkPublishes(test_park.ParkBase):
+    def test_self_park_publishes_before_its_own_session_ends(self):
+        # main()'s publish never runs once the calling session ends: park --self publishes
+        # first, so the ledger says parked by the time the session gets its SIGTERM.
+        coord = os.path.join(self.tmp, "coord.git")
+        self.git("init", "-q", "--bare", "-b", "main", coord, cwd=self.tmp)
+        self.lane("init", "--device", "pc", "--coord-repo", "file://" + coord, "--push-ok")
+        self.ready()
+        seen = os.path.join(self.tmp, "seen.json")
+        ref = "refs/heads/device/pc"
+        dump = (f"f=$(git --git-dir {coord} ls-tree -r --name-only {ref}) && "
+                f"git --git-dir {coord} show {ref}:$f > {seen}")
+        cfg = self.fake(self.path, on_term=[["sh", "-c", dump], ""])
+        cfg["then"], go = test_park.SelfPark.then(self)
+        pid, *_ = self.start(cfg)
+        self.session_file(pid, status="busy")
+        rc, out, err = test_park.SelfPark.go(self, go)
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("coord: published", out)
+        self.assertLess(out.index("coord: published"), out.index("ending this session"))
+        rec = json.loads(self.read(seen))
+        self.assertEqual([(x["id"], x["parked"]) for x in rec["lanes"]], [("chart-fix", True)])
+        self.assertEqual(self.signals(), [(pid, "SIGTERM")])
+
+
+class HandoverMoves(CoordBase):
+    """A lane handed over from device mac to this one (pc): the receiver's `new
+    --reuse-branch` is refused while mac's ledger lists the lane, and taken once mac's handover
+    published it gone."""
+
+    def test_the_receiver_takes_the_lane_once_the_giver_published(self):
+        self.env["FAKE_GH_OUT"] = "[]"  # gh answers for the handover's gates: no PR
+        self.join()
+        mac = Device(self, "mac", "Hayden")
+        mac.lane("new", "beta")
+        beta = os.path.join(mac.root, "beta")
+        self.commit_files(beta, ["b.txt"])
+        self.git("push", "-q", "origin", "lane/beta", cwd=beta)
+        given = self.git("rev-parse", "HEAD", cwd=beta).strip()
+        record = os.path.join(beta, ".lane", "STATUS.md")
+        self.write(record, self.read(record).replace(
+            "## Next\n", "## Next\n- Nothing left here: it moves to pc.\n"))
+        self.lane("sync")
+        p = self.run_lane("new", "beta", "--reuse-branch")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("device mac lists lane beta", p.stderr)
+        self.assertFalse(os.path.exists(self.lane_path("beta")))
+        out = mac.lane("handover", "beta")
+        self.assertIn("then `lane new beta --reuse-branch`", out)
+        self.assertIn("coord: published", out)
+        self.assertEqual(self.ids("mac"), [])  # the ledger drops it: its worktree is gone
+        self.assertFalse(os.path.exists(beta))
+        self.assertEqual(self.git("rev-parse", "lane/beta", cwd=mac.main).strip(), given)
+        # Still refused here until this device syncs: the snapshot is offline.
+        p = self.run_lane("new", "beta", "--reuse-branch")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.lane("sync")
+        out = self.lane("new", "beta", "--reuse-branch")
+        self.assertEqual(self.lane_json("beta")["branch"], "lane/beta")
+        self.assertIn("`git merge origin/lane/beta`", out)
+        self.git("merge", "-q", "-m", "take over", "origin/lane/beta", cwd=self.lane_path("beta"))
+        self.git("merge-base", "--is-ancestor", given, "HEAD", cwd=self.lane_path("beta"))
+
+
 class Units(CoordBase):
     """In-process checks of what the CLI publishes and how it pushes."""
 

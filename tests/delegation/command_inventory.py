@@ -76,6 +76,8 @@ EXCLUDED = [
              ["lane done chart-fix"]),
     Excluded("lane park *", "checks the push with gh, sees and signals the lane's sessions, "
              "writes its flag in the state dir", ["lane park chart-fix"]),
+    Excluded("lane handover *", "checks the push with gh, sees and signals the lane's sessions, "
+             "archives its record and removes its worktree", ["lane handover chart-fix"]),
     Excluded("lane go *", "writes a lock ticket in the state dir and sees the session above it",
              ["lane go chart-fix quiet", "lane go chart-fix quiet --ttl 30m"]),
     Excluded("lane sync", "fetches and pushes the coordination repo with the credential and "
@@ -431,6 +433,7 @@ DENIES = CLAUDE_DENY + PRACTICES_DENY
 # no ask or deny.
 NO_ASK = ["lane ls", "lane ls --json", "lane open chart-fix", "lane open chart-fix --print",
           "lane new chart-fix --claim 42 --goal x", "lane done chart-fix", "lane park chart-fix",
+          "lane park --self", "lane handover chart-fix",
           "lane go chart-fix quiet", "lane sync-main 42", "lane sync",
           "lane init --cap 4", "lane init --device pc --person Hayden",
           "lane adopt ../x", "lane lead", "lane addr lead", "lane addr --repo ~/dotclaude lead",

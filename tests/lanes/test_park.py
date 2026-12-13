@@ -733,3 +733,209 @@ class Round3(ParkBase):
         # no grafts either.
         self.assertRegex(p.stderr, r"is not on origin/chart-fix|info/grafts exists")
         self.assertRefusedUntouched(p, claude)
+
+
+class SelfPark(ParkBase):
+    """`lane park --self`: the lane's own session parks the lane it runs in, ending every other
+    process of the lane first and its own session last, after the flag (and the ledger publish,
+    tests/lanes/test_coord.py)."""
+
+    def then(self, argv=("park", "--self"), cwd=None):
+        """A fake's `then` that runs `lane <argv>` from cwd (the lane by default) through sh,
+        writing its rc, stdout and stderr to files: the fake's own SIGTERM ends it before its
+        `then` could write them. The `then` and its go file."""
+        self.rc, self.out, self.err = (os.path.join(self.tmp, f"self.{x}")
+                                       for x in ("rc", "out", "err"))
+        script = (f"{shlex.quote(sys.executable)} {shlex.quote(LANE)} \"$@\" > "
+                  f"{shlex.quote(self.out)} 2> {shlex.quote(self.err)}; echo $? > "
+                  f"{shlex.quote(self.rc)}")
+        go = os.path.join(self.tmp, "go-self")
+        return {"argv": ["sh", "-c", script, "sh", *argv], "cwd": cwd or self.path, "go": go,
+                "out": os.path.join(self.tmp, "then.json")}, go
+
+    def under(self, argv=("park", "--self"), cwd=None, session_cwd=None, status="busy",
+              where=None, **cfg):
+        """A fake lane session (in where, the lane by default; its session file's status busy:
+        it runs this) whose `then` runs `lane <argv>` (self.then). Its pid and the go file."""
+        conf = self.fake(where or self.path, **cfg)
+        conf["then"], go = self.then(argv, cwd)
+        pid, *_ = self.start(conf)
+        self.session_file(pid, cwd=session_cwd, status=status)
+        return pid, go
+
+    def go(self, go):
+        """Let the run start; (rc, stdout, stderr) once it wrote its rc."""
+        self.write(go, "")
+        deadline = time.monotonic() + 60
+        while not os.path.exists(self.rc) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.05)  # the rc line, written whole
+        return int(self.read(self.rc).strip()), self.read(self.out), self.read(self.err)
+
+    def test_it_parks_ending_the_other_session_first_and_its_own_last(self):
+        self.ready()
+        (other,) = self.claude(sid="sess-lane-0002")
+        seen = os.path.join(self.tmp, "seen")
+        # At its SIGTERM, the calling session finds the flag written.
+        own, go = self.under(on_term=[["sh", "-c", f"cat {self.flag_glob()} > {seen}"], ""])
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 0, out + err)
+        self.assertParked(out)
+        self.assertIn(f"ending this session ({self.SID}) now", out)
+        self.assertTrue(self.gone(own))
+        self.assertFalse(self.alive(other))
+        self.assertEqual(self.signals(), [(other, "SIGTERM"), (own, "SIGTERM")])
+        self.assertIn('"lane": "chart-fix"', self.read(seen))
+        self.assertIn("parked", self.row()["flags"])
+
+    def test_its_pane_shell_stays_with_its_proof_for_a_later_done(self):
+        self.ready()
+        claude_cfg = self.fake(self.path)
+        claude_cfg["then"], go = self.then()
+        server, shell, claude = self.start(self.fake(self.tmp, comm="tmux: server", children=[
+            self.fake(self.path, ignore=["SIGTERM"], children=[claude_cfg])]))
+        self.session_file(claude, status="busy")
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("lane chart-fix parked", out)
+        self.assertIn("its pane shell stays open", out)
+        self.assertTrue(self.gone(claude))
+        self.assertEqual(self.signals(), [(claude, "SIGTERM")])
+        self.assertTrue(self.alive(shell))
+        # Unlike a plain park, the proof is kept: a later `done` proves the shell by it.
+        (proof,) = glob.glob(self.proof())
+        self.assertEqual([x["pid"] for x in json.loads(self.read(proof))["shells"]], [shell])
+        self.lane("done", "chart-fix", "--abandon")
+        self.assertTrue(self.gone(shell))
+        self.assertTrue(self.alive(server))
+
+    def test_its_pane_shell_stays_in_the_proof_round_2_rewrites(self):
+        # Another session makes end_lane run round 2, whose proof must keep the spared shell.
+        self.ready()
+        (other,) = self.claude(sid="sess-lane-0002")
+        claude_cfg = self.fake(self.path)
+        claude_cfg["then"], go = self.then()
+        server, shell, claude = self.start(self.fake(self.tmp, comm="tmux: server", children=[
+            self.fake(self.path, ignore=["SIGTERM"], children=[claude_cfg])]))
+        self.session_file(claude, status="busy")
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 0, out + err)
+        self.assertTrue(self.gone(claude))
+        self.assertFalse(self.alive(other))
+        self.assertTrue(self.alive(shell))
+        (proof,) = glob.glob(self.proof())
+        self.assertEqual([x["pid"] for x in json.loads(self.read(proof))["shells"]], [shell])
+        self.lane("done", "chart-fix", "--abandon")
+        self.assertTrue(self.gone(shell))
+        self.assertTrue(self.alive(server))
+
+    def test_refused_under_another_session_of_the_lane(self):
+        # Started from an idle lane session's Bash: round 1's SIGTERM to that session would end
+        # the caller before the flag, so nothing is signalled.
+        self.ready()
+        inner = self.fake(self.path)
+        inner["then"], go = self.then()
+        outer, own = self.start(self.fake(self.path, children=[inner]))
+        self.session_file(outer, "sess-lane-0002", status="idle")
+        self.session_file(own, status="busy")
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn(f"the session that runs this ({self.SID}) runs under these processes of "
+                      "lane chart-fix", err)
+        self.assertIn(f"{outer} ", err)
+        self.assertIn("Run `lane park --self` from the outermost session of the lane", err)
+        self.assertTrue(self.alive(outer) and self.alive(own))
+        self.assertEqual(self.signals(), [])
+        self.assertEqual(glob.glob(self.flag_glob()), [])
+        self.assertEqual(glob.glob(self.proof()), [])
+
+    def test_the_own_id_is_accepted_and_another_refused(self):
+        self.ready()
+        own, go = self.under(argv=("park", "--self", "other-lane"))
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("this is lane chart-fix, and `lane park --self` parks only the lane it "
+                      "runs in, never lane other-lane", err)
+        self.assertTrue(self.alive(own))
+        self.assertEqual(self.signals(), [])
+        self.assertEqual(glob.glob(self.flag_glob()), [])
+        os.remove(self.rc)
+        os.remove(go)
+        self.session_file(own, status="idle")  # its turn ended: the second park ends it first
+        own2, go = self.under(argv=("park", "--self", "chart-fix"))
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 0, out + err)
+        self.assertParked(out)
+        self.assertEqual(self.signals(), [(own, "SIGTERM"), (own2, "SIGTERM")])
+
+    def test_refused_from_main(self):
+        self.ready()
+        p = self.run_lane("park", "--self")
+        self.assertIn("`lane park --self` parks the lane it runs in, and this is the main "
+                      "checkout", p.stderr)
+        self.assertRefusedUntouched(p)
+
+    def test_refused_from_another_lane(self):
+        self.ready()
+        self.lane("new", "other")
+        p = self.run_lane("park", "--self", "chart-fix", cwd=self.lane_path("other"))
+        self.assertIn("this is lane other, and `lane park --self` parks only the lane it runs "
+                      "in, never lane chart-fix", p.stderr)
+        self.assertRefusedUntouched(p)
+
+    def test_refused_with_no_session_above(self):
+        self.ready()
+        (claude,) = self.claude()
+        p = self.run_lane("park", "--self", cwd=self.path)
+        self.assertIn("no Claude session runs this command", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_refused_under_another_lanes_session(self):
+        # Another lane's session that cds into this lane can't park it.
+        self.ready()
+        self.lane("new", "other")
+        other = self.lane_path("other")
+        pid, go = self.under(where=other, session_cwd=other)
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn(f"launched in {other}, not in lane chart-fix", err)
+        self.assertTrue(self.alive(pid))
+        self.assertEqual(self.signals(), [])
+        self.assertEqual(glob.glob(self.flag_glob()), [])
+
+    def test_refused_when_nothing_proves_its_session_the_lanes(self):
+        # A background session (the daemon's) is no lane session survey can prove.
+        self.ready()
+        pid, go = self.under()
+        self.session_file(pid, status="busy", kind="bg")
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn(f"nothing proves the session that runs this ({self.SID}) lane chart-fix's "
+                      "own", err)
+        self.assertTrue(self.alive(pid))
+        self.assertEqual(self.signals(), [])
+        self.assertEqual(glob.glob(self.flag_glob()), [])
+
+    def test_another_busy_session_still_refuses(self):
+        # Only the caller's own session is left out of the busy gate.
+        self.ready()
+        (other,) = self.claude(sid="sess-lane-0002")
+        self.session_file(other, "sess-lane-0002", status="busy")
+        own, go = self.under()
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("session sess-lane-0002 is busy", err)
+        self.assertIn("rerun `lane park --self`", err)
+        self.assertTrue(self.alive(own) and self.alive(other))
+        self.assertEqual(self.signals(), [])
+        self.assertEqual(glob.glob(self.flag_glob()), [])
+
+    def test_a_dirty_tree_refuses_naming_the_self_rerun(self):
+        self.ready()
+        self.write(os.path.join(self.path, "notes.txt"), "draft\n")
+        own, go = self.under()
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("rerun `lane park --self`", err)
+        self.assertTrue(self.alive(own))
+        self.assertEqual(self.signals(), [])
