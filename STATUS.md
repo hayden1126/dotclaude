@@ -1135,7 +1135,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     session starts in plan mode in its merge wait and can't write the record at all.
     Hayden grew it (2026-12-12): handoff-check --gate outside lanes, and `lane park`'s launch gate;
     it fixes the demo-av backlog line "`lane park` refuses a lane just reopened in plan mode"
-    (strike it at merge). Then wait-scope (opened 2026-12-13, Hayden's pick: wait-release skips
+    (strike it at merge). #225 draft at 2cc3b8e, trial accepted, parked; at its turn it resolves
+    #222's handover against its gates (handover runs launch_gate), fresh review, reruns. Then wait-scope (opened 2026-12-13, Hayden's pick: wait-release skips
     install holds in repos that don't install from their checkout; the lead folded in `lane ls`'s
     `install: held by` line, which showed dotclaude's hold on Sapphire's board for the same reason).
   - **2026-12-12: #220 (sync-main-forward: LR8's sibling hardening, ref-lock timeouts, carry fix)
