@@ -27,7 +27,12 @@ there too; its page broken to show an untagged paragraph, hide an rv block or dr
 list fails, and so does a link to a hidden target that doesn't switch to Full notes; a section
 with an Unverified banner before its first h3 is hidden whole, and shown it fails; and a load at
 a hidden target's hash, or a hash change to one, with the Review view remembered, that doesn't
-switch to Full notes fails. The sample's theme chrome (CHASSIS.md, C2 to C4) passes, and its page
+switch to Full notes fails. A subsection whose Depth line reads "Depth: Not on <exam>" leaves the Review
+view whole, and shown it fails; a jump to a section marks the section in every view, and the old
+spy, which marked its first subsection in the Review view, fails. A figure link in a closed worked
+example is no link to pin, a link the pinned panel covers is scrolled clear before its click (it
+used to read as a jump of the page), and a declared font no shown text uses is named, not failed,
+while one some text uses still must load. --views on a page with no view bar is bad usage. The sample's theme chrome (CHASSIS.md, C2 to C4) passes, and its page
 broken to give the root a transparent or unset scrollbar track, put a worded theme button in the
 rail, unfix the theme icon, let T flip the theme with Ctrl held or typed in an input, drop the T
 key, or show or hide the full-screen buttons against what the frame grants, fails."""
@@ -195,6 +200,20 @@ class StepsFileTest(unittest.TestCase):
                                        "EXAM_PREP_PLAYWRIGHT": tmp},
                                   capture_output=True, text=True, timeout=60)
 
+    def test_views_on_a_page_with_no_view_bar_is_bad_usage(self):
+        # --views checks the mock page: on a notes page it would check nothing, so it says so at once.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "p.html")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('<main><p>Notes.</p><pre><code>&lt;nav class="views"&gt;</code></pre></main>')
+            r = subprocess.run([NODE, VERIFY_PAGE, path, os.path.join(tmp, "out"), "--views", "--no-long-jump"],
+                               env={"PATH": os.path.dirname(NODE), "HOME": tmp, "EXAM_PREP_PLAYWRIGHT": tmp},
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("--views checks the mock page", r.stderr)
+        self.assertIn("no view bar (nav.views)", r.stderr)
+        self.assertNotIn("has no index.mjs", r.stderr)
+
     def test_step_throughs_with_no_steps_file_are_bad_usage(self):
         # It would check less without saying so: exit 2 before any browser starts.
         r = self.run_without_steps('<figure id="fig-1-a"><svg></svg><div class="fig-controls">'
@@ -233,13 +252,13 @@ class BrowserCatchesTest(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp)
 
-    def fails(self, name, want, page=None, steps="same", long_jump=False):
-        r = self.verify(name, page, steps, long_jump)
+    def fails(self, name, want, page=None, steps="same", long_jump=False, spy="sec-1-sums"):
+        r = self.verify(name, page, steps, long_jump, spy)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn(want, r.stdout)
         return r.stdout
 
-    def verify(self, name, page=None, steps="same", long_jump=False):
+    def verify(self, name, page=None, steps="same", long_jump=False, spy="sec-1-sums"):
         """verify_page.mjs on page; without long_jump it passes --no-long-jump, which saves eight
         page loads a run (test_assemble's sample page run checks the default)."""
         page = self.page if page is None else page
@@ -247,8 +266,7 @@ class BrowserCatchesTest(unittest.TestCase):
         os.makedirs(d)
         with open(os.path.join(d, "notes.html"), "w", encoding="utf-8") as f:
             f.write(page)
-        args = [NODE, VERIFY_PAGE, os.path.join(d, "notes.html"), os.path.join(d, "shots"), "--spy",
-                "sec-1-sums"]
+        args = [NODE, VERIFY_PAGE, os.path.join(d, "notes.html"), os.path.join(d, "shots"), "--spy", spy]
         if steps is not None:
             with open(os.path.join(d, "steps.json"), "w", encoding="utf-8") as f:
                 json.dump(self.steps if steps == "same" else steps, f)
@@ -445,6 +463,34 @@ class BrowserCatchesTest(unittest.TestCase):
         self.fails("rvoutshown", "the Review view shows section#sec-2.note, which its banner takes out",
                    page=page.replace(rule, ""))
 
+    # Round 3: a subsection whose Depth line reads "Depth: Not on <exam>" is cut from the Review view.
+    CUT = ('<h3 id="sec-1-rules">1.2 Three counting rules</h3>\n'
+           '  <p class="connects"><strong>Depth:</strong> Not on Exam 1 (inferred: no practice asks it)</p>\n'
+           '  <div class="callout warn offexam"><div class="lab">Not on Exam 1</div><p>Read it after the exam.</p></div>')
+
+    def test_a_cut_subsection_leaves_the_review_view_whole(self):
+        # 1.2 holds a Pitfall tagged rv: cut, its h3 and the Pitfall hide too, and its rail entry.
+        page = self.edit('<h3 id="sec-1-rules">1.2 Three counting rules</h3>', self.CUT)
+        r = self.verify("rvcut", page=page)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("  review view shows its blocks and hides the rest", r.stdout)
+        rule = "if(cut){ k.classList.add('rvhide'); return; }"
+        self.assertEqual(page.count(rule), 1)
+        out = self.fails("rvcutshown", "the Review view shows div.callout.warn.rv", page=page.replace(rule, ""))
+        self.assertIn("the Review view shows h3#sec-1-rules", out)
+
+    def test_a_jump_to_a_section_marks_the_section(self):
+        # In the Review view a section's first subsection sits within the spy's line once the
+        # section is scrolled to: the section, whose own top is in view, wins over it.
+        r = self.verify("spysec", spy="sec-1,sec-2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("[1280-light-review]\n", r.stdout)
+        self.assertEqual(r.stdout.count("  spy ok #sec-1\n"), 8)
+        rule = "    if(bs&&bs.getBoundingClientRect().top>=0) best=bs.id;\n"
+        self.assertEqual(self.page.count(rule), 1)
+        self.fails("spysecold", "scroll-spy at #sec-1 marks sec-1-sums", page=self.page.replace(rule, ""),
+                   spy="sec-1,sec-2")
+
     def test_a_hidden_target_link_that_doesnt_switch_views(self):
         self.fails("rvlink", "hidden in the Review view, didn't switch to Full notes",
                    page=self.no_click_switch())
@@ -481,6 +527,49 @@ class BrowserCatchesTest(unittest.TestCase):
         shots = set(os.listdir(os.path.join(self.tmp, "pin", "shots")))
         for name in ("390-dark-pin.png", "1280-light-pin.png", "1280-light-review-pin.png", "1280-light-fig-1-slide.png"):
             self.assertIn(name, shots)
+
+    def test_a_figure_link_in_a_closed_worked_example_is_skipped(self):
+        # Round 3: a closed example's links have boxes in Chromium yet can't be clicked. In the
+        # Review view the example is tagged rv and opens, so its link counts there.
+        page = self.edit("<p>Setup: the range 3 to 7.</p>",
+                         '<p>Setup: the range 3 to 7. Compare <a class="xref" href="#fig-2-triangle">Fig 2.1</a>.</p>')
+        r = self.verify("pinclosed", page=page)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("pinned figure: 3 figure links, #fig-2-triangle pinned beside the text", r.stdout)
+        self.assertIn("pinned figure: 4 figure links, #fig-2-triangle pinned beside the text", r.stdout)
+
+    def test_a_figure_link_under_the_pinned_panel(self):
+        # Round 3: with a tall figure pinned at 1280 px, the next figure link, centred on screen in
+        # the open map's right column, sat under the panel; the click scrolled it out (about 430 px)
+        # and the check called that a jump. The pin handler never moves the page.
+        tall = ('<figure id="fig-2-tall"><svg viewBox="0 0 100 160" role="img" aria-label="A tall bar">'
+                '<rect x="40" y="5" width="20" height="150" class="bx"/></svg>'
+                '<figcaption>Fig 2.9. A tall bar.</figcaption></figure>\n  <h3 id="sec-2-must-know">')
+        page = self.edit('<h3 id="sec-2-must-know">', tall)
+        row = '<li><b>Bound the edges</b> → <a class="xref" href="#sec-2-basics">§2.1</a> (Know cold) · HW1 Q2</li>'
+        self.assertEqual(page.count(row), 1)
+        page = page.replace(row, row + '\n        <li><b>Trace a walk</b> → <a class="xref" href="#fig-2-tall">Fig 2.9</a> · '
+                            '<a class="xref" href="#fig-2-walk">Fig 2.2</a></li>')
+        r = self.verify("pinunder", page=page)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("pinned figure: 5 figure links, #fig-2-tall pinned beside the text, swapped", r.stdout)
+        self.assertIn("1280-light: the link to figure #fig-2-walk sat under the pinned panel: moved it clear first",
+                      r.stdout)
+
+    def test_a_declared_font_no_element_uses(self):
+        # Round 3: a font the page declares but never sets on anything is never fetched, so it
+        # can't load; only a font some element uses must.
+        mono = '--f-mono:"IBM Plex Mono",ui-monospace,monospace;'
+        self.assertEqual(self.page.count(mono), 1)
+        unused = self.page.replace(mono, '--f-mono:"Unused Mono",ui-monospace,monospace;')
+        self.fails("fontused", "font Unused Mono (--f-mono) never loaded", page=unused)
+        # Every rule that sets the mono font, set to the body's instead.
+        quiet = unused.replace("</style>", "  code,kbd,a.slink,.examline,h2 .n,.examnav .eq li b,td .sm,figure svg .mono"
+                               "{font-family:var(--f-body)!important}\n</style>", 1)
+        r = self.verify("fontunused", page=quiet)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("never loaded", r.stdout)
+        self.assertIn("  font Unused Mono (--f-mono): no shown text uses it, so not checked", r.stdout)
 
     def test_a_panel_that_jumps_repeats_ids_or_ignores_modifiers(self):
         self.fails("pinnone", "a click on the link to figure #fig-2-triangle opened no panel (role=\"dialog\") (C5)",

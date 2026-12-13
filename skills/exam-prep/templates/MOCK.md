@@ -1,10 +1,15 @@
 # MOCK: the mock exam and key format
 
-Baseline as of 2026-10-20; changes only via `12-retro`.
+Baseline as of 2026-12-11; changes only via `12-retro`.
 
 A hub keeps a copy in `_build/MOCK.md`. Every mock writer follows it exactly: `mockpage.py` reads
 the mock line by line and refuses anything outside this format, naming the line, and
 `mock_key.py` reads the key's `Answer:` lines.
+
+Mocks are built only when the student asks for them (FB-198): PLAN.md's `- Mocks:` line names
+their slugs, and while it reads `none: built on request` the hub has no mock and no key, and the
+exam's timed practice is the staff practice papers and the sets the student hasn't attempted,
+the staff papers first (PLAN.md's `Timed practice:` line, `08-practice`'s opening). This format applies from the first mock asked for.
 
 ## The mock: `practice/mock-<slug>.md`
 

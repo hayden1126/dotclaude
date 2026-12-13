@@ -116,6 +116,27 @@ class Builds(unittest.TestCase):
         self.assertIn(assemble.accents(2), self.html)
         self.assertEqual(self.html.count("Baseline as of"), 0)  # the templates' headers are dropped
 
+    def test_the_search_summary_filled(self):
+        # The chassis head's claude:search meta, right after the title: plain text on the course,
+        # the exam and the topics, so the artifact host's search finds the page.
+        m = re.search(r'</title>\n<meta name="claude:search" content="([^"<>{}]+)">\n', self.html)
+        self.assertTrue(m, "no filled claude:search meta right after the title")
+        self.assertIn("GRF101 Midterm 1 watch list", m.group(1))
+        self.assertIn("Counting", m.group(1))
+        self.assertIn("Graphs", m.group(1))
+
+    def test_the_search_summary_is_plain_text(self):
+        data = sample()
+        data["topics"][0]["name"] = 'Counting <b>"sums"</b> & rules'
+        hub = Hub(data)
+        try:
+            code, _, err = hub.run()
+            self.assertEqual(code, 0, err)
+            m = re.search(r'<meta name="claude:search" content="([^"]*)">', hub.page())
+            self.assertIn("Counting &lt;b&gt;'sums'&lt;/b&gt; &amp; rules", m.group(1))
+        finally:
+            hub.close()
+
     def test_links_with_start(self):
         self.assertIn('href="https://www.youtube.com/watch?v=fakeVid0001&amp;t=95s" target="_blank" rel="noopener"',
                       self.html)

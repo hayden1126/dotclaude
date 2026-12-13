@@ -20,12 +20,12 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 TEMPLATES = os.path.join(REPO, "skills", "exam-prep", "templates")
 FIXTURE = os.path.join(HERE, "fixtures", "verify-notes")
 FILLED = ("FILLED = {}", 'FILLED = {"value-codes": "notes/01-counting.md"}')
-NOOP_COMPARE = ("def compare(notes, out_text, filled):\n",
-                "def compare(notes, out_text, filled):\n    return []\n")
+NOOP_COMPARE = ("def compare(notes, out_text, filled, checked=None):\n",
+                "def compare(notes, out_text, filled, checked=None):\n    return []\n")
 NOOP_SPLICE = ("def splice(text, line, start, end, new):\n",
                "def splice(text, line, start, end, new):\n    return text\n")
-NOOP_PAIR = ("def compare_pair(md, html, name):\n",
-             "def compare_pair(md, html, name):\n    return []\n")
+NOOP_PAIR = ("def compare_pair(md, html, name, ids):\n",
+             "def compare_pair(md, html, name, ids):\n    return []\n")
 NOOP_FRAG_SPLICE = ("def splice(text, start, end, new):\n",
                     "def splice(text, start, end, new):\n    return text\n")
 
@@ -109,6 +109,19 @@ class CompareNotes(Hub):
         self.assertIn("notes/02-paths.md:30 §2.1 ex-2-bfs: the Conclusion prints 5, which the "
                       "checker's section doesn't", r.stdout)
 
+    def test_a_step_tag_naming_its_recipe_step_is_no_value(self):
+        # STYLE's K05 form ties a worked step to its recipe step: `> Step 2 (recipe step 3): ...`.
+        # The recipe step's number is a label, like the Step number, in any case.
+        self.edit("notes/02-paths.md", "> Step 4: expand `G`, the goal.",
+                  "> Step 4 (recipe step 3): expand `G`, the goal.")
+        self.edit("notes/01-counting.md", "> Step 1: 5 terms.", "> Step 1 (Recipe Step 12): 5 terms.")
+        r = self.compare()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.strip(), "NOTES MATCH: 2 worked examples, 1 values")
+        # A number in parentheses that is no recipe step tag is still a value.
+        self.edit("notes/01-counting.md", "> Step 1 (Recipe Step 12): 5 terms.", "> Step 1 (step 12): 5 terms.")
+        self.assertEqual(self.compare().returncode, 1)
+
     def test_names_count_in_backticks_only(self):
         # A bare capital is prose; the trace's names are code (CONVERT.md).
         self.edit("notes/02-paths.md", "> Step 4: expand `G`, the goal.",
@@ -119,6 +132,30 @@ class CompareNotes(Hub):
         r = self.compare()
         self.assertEqual(r.returncode, 1)
         self.assertIn("the notes omit S, A, B, G, which the checker prints", r.stdout)
+
+    def test_an_id_only_section_is_reviewer_checked_not_compared(self):
+        # A writer-built example (a proof, a sketch) has nothing for examples.py to compute: its
+        # section holds only its id line, so its values are the reviewer's, not the comparison's.
+        self.edit("notes/01-counting.md", "## 1.2 Three counting rules",
+                  "> **Worked example 1.2: Why pairing works** {#ex-1-why}\n"
+                  "> Pair 1 with 7 and 2 with 6: each pair sums to 8, and 3 pairs leave 4.\n\n"
+                  "## 1.2 Three counting rules")
+        self.edit("_build/verify/examples.out.md", "## value-codes",
+                  "## ex-1-why: Why pairing works\n\n## value-codes")
+        r = self.compare()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines(), [
+            "notes/01-counting.md:29 §1.1 ex-1-why: REVIEWER-CHECKED: its examples.out.md section "
+            "holds only its id line, so nothing is compared",
+            "NOTES MATCH: 3 worked examples (1 reviewer-checked), 1 values"])
+        r = self.compare("--self-test")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # A section with any body line is still compared.
+        self.edit("_build/verify/examples.out.md", "## ex-1-why: Why pairing works\n",
+                  "## ex-1-why: Why pairing works\n\n3 pairs of 8, then 4: 28\n")
+        r = self.compare()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ex-1-why: the notes print", r.stdout)
 
     def test_values_todo_and_coverage(self):
         self.install("compare-notes.py", "compare_notes.py")
@@ -261,6 +298,72 @@ class Fidelity(Hub):
         self.assertEqual(r.returncode, 1)
         self.assertIn("sec1.html sec-1-sums: text:", r.stdout)
 
+    def test_a_citation_is_a_manifest_doc_id_outside_code(self):
+        # Bare `[D1]` is a citation; `[k - 1]` in code and `[see below]` are text (K68).
+        self.edit("notes/01-counting.md", "Step 2: Add the first and the last term.",
+                  "Step 2: Add the first and the last term [D1], `xs[k - 1]` [see below].")
+        self.edit("_build/frag/sec1.html", "<li>Add the first and the last term.</li>",
+                  '<li>Add the first and the last term <a class="slink">D1</a>, '
+                  "<code>xs[k - 1]</code> [see below].</li>")
+        r = self.fidelity()
+        self.assertEqual(r.stdout.strip(), "FIDELITY OK: 2 fragments", r.stdout + r.stderr)
+        # A doc id MANIFEST.md lacks is no citation, so its slink is a difference.
+        self.edit("MANIFEST.md", "| D1 |", "| L1 |")
+        r = self.fidelity()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("sec1.html sec-1-sums: citations: the fragment adds D1 p.4", r.stdout)
+        os.remove(os.path.join(self.hub, "MANIFEST.md"))
+        r = self.fidelity()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no MANIFEST.md", r.stdout)
+
+    def test_a_citation_matches_its_doc_id_in_any_case(self):
+        # assemble.py matches a doc id in any case, so `[d1]` against MANIFEST.md's D1 is a
+        # citation here too, its slink no added text.
+        self.edit("notes/01-counting.md", "Step 2: Add the first and the last term.",
+                  "Step 2: Add the first and the last term [d1 p.5].")
+        self.edit("_build/frag/sec1.html", "<li>Add the first and the last term.</li>",
+                  '<li>Add the first and the last term <a class="slink">d1 p.5</a>.</li>')
+        r = self.fidelity()
+        self.assertEqual(r.stdout.strip(), "FIDELITY OK: 2 fragments", r.stdout + r.stderr)
+
+    def test_sub_sup_and_br_are_markup(self):
+        self.edit("notes/01-counting.md", "Step 3: Multiply the two and halve the product.",
+                  "Step 3: Multiply the two, x<sub>1</sub> times 2<sup>k</sup>,<br>and halve "
+                  "the product.")
+        self.edit("_build/frag/sec1.html", "<li>Multiply the two and halve the product.</li>",
+                  "<li>Multiply the two, x<sub>1</sub> times 2<sup>k</sup>,<br>and halve the "
+                  "product.</li>")
+        r = self.fidelity()
+        self.assertEqual(r.stdout.strip(), "FIDELITY OK: 2 fragments", r.stdout + r.stderr)
+
+    def test_the_in_short_heading_and_a_capital_after_a_label_are_no_change(self):
+        self.edit("notes/01-counting.md", "## 1.2 Three counting rules {#sec-1-rules}\n",
+                  "## 1.2 Three counting rules {#sec-1-rules}\n\n> **In short:**\n"
+                  "> - **Rule:** choices multiply, cases add.\n")
+        self.edit("_build/frag/sec1.html", '<h3 id="sec-1-rules">1.2 Three counting rules</h3>',
+                  '<h3 id="sec-1-rules">1.2 Three counting rules</h3>\n  <div class="concise">'
+                  "<ul><li><strong>Rule:</strong> choices multiply, cases add.</li></ul></div>")
+        self.edit("_build/frag/sec1.html", "<p>Adding cases", "<p>adding cases")
+        r = self.fidelity()
+        self.assertEqual(r.stdout.strip(), "FIDELITY OK: 2 fragments", r.stdout + r.stderr)
+        # A capital anywhere else is still a change.
+        self.edit("_build/frag/sec1.html", "counts their overlap", "counts Their overlap")
+        r = self.fidelity()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("the fragment has 'Their' where the notes have 'their'", r.stdout)
+
+    def test_the_planted_dropped_citation_skips_a_figure_caption(self):
+        self.edit("notes/01-counting.md", "## 1.1 Sums of a range {#sec-1-sums}\n",
+                  "## 1.1 Sums of a range {#sec-1-sums}\n\n<!-- FIG fig-1-pairs: the pairs -->\n")
+        self.edit("_build/frag/sec1.html", '<h3 id="sec-1-sums">1.1 Sums of a range</h3>',
+                  '<h3 id="sec-1-sums">1.1 Sums of a range</h3>\n  <figure id="fig-1-pairs">'
+                  '<svg viewBox="0 0 10 10"></svg><figcaption>Fig 1.1. The pairs. '
+                  '<a class="slink">D1 p.5</a></figcaption></figure>')
+        r = self.fidelity("--self-test")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASS  sec1.html: a dropped citation (D1 p.4): caught", r.stdout)
+
     def test_rv_on_a_not_on_banner_fails(self):
         self.edit("notes/02-paths.md", "> **Not on Exam 1:** bidirectional", "> **Not on Exam 1:** {.rv} bidirectional")
         self.edit("_build/frag/sec2.html", '<div class="callout warn">', '<div class="callout warn rv">')
@@ -268,6 +371,43 @@ class Fidelity(Hub):
         self.assertEqual(r.returncode, 1)
         self.assertIn("sec2.html sec-2-bfs: the notes put .rv on a line that is no worked example or Pitfall",
                       r.stdout)
+
+    def test_rv_in_a_cut_subsection_fails(self):
+        # A subsection whose Depth line reads Not on <exam> leaves the Review view whole, so a .rv
+        # in it is misplaced, wherever the Depth line sits; the next subsection is no part of it.
+        depth_md = "**Depth:** Not on Exam 1 [D2 p.20].\n\n"
+        depth_html = ('<p class="connects"><strong>Depth:</strong> Not on Exam 1 <a class="slink">D2 p.20</a>.'
+                      '</p>\n  ')
+        self.edit("notes/02-paths.md", "**How it's tested:**", depth_md + "**How it's tested:**")
+        self.edit("_build/frag/sec2.html", '<p class="connects"><strong>How it', depth_html
+                  + '<p class="connects"><strong>How it')
+        self.assertEqual(self.fidelity().returncode, 0, self.fidelity().stdout)
+        self.edit("notes/02-paths.md", "{#ex-2-bfs}", "{#ex-2-bfs .rv}")
+        self.edit("_build/frag/sec2.html", 'class="callout example wex"', 'class="callout example wex rv"')
+        r = self.fidelity()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("sec2.html sec-2-bfs: the notes put .rv in sec-2-bfs, whose Depth line (Not on <exam>) "
+                      "takes it out of the Review view", r.stdout)
+
+    def test_a_loose_depth_line_cuts_nothing(self):
+        # The same pattern as assemble.py, the chassis and verify_page.mjs: `^Depth: Not on \S` on
+        # the whitespace-normalised line, so `**Depth:**Not on` (no space) cuts nothing, and a Depth
+        # line inside a `>` callout is no subsection's Depth line.
+        for md, html in (("**Depth:**Not on Exam 1 [D2 p.20].\n\n",
+                          '<p class="connects"><strong>Depth:</strong>Not on Exam 1 <a class="slink">D2 p.20</a>.'
+                          '</p>\n  '),
+                         ("> **Depth:** Not on Exam 1 [D2 p.20].\n\n",
+                          '<div class="callout"><p class="connects"><strong>Depth:</strong> Not on Exam 1 '
+                          '<a class="slink">D2 p.20</a>.</p></div>\n  ')):
+            with self.subTest(md=md):
+                self.setUp()
+                self.edit("notes/02-paths.md", "**How it's tested:**", md + "**How it's tested:**")
+                self.edit("_build/frag/sec2.html", '<p class="connects"><strong>How it', html
+                          + '<p class="connects"><strong>How it')
+                self.edit("notes/02-paths.md", "{#ex-2-bfs}", "{#ex-2-bfs .rv}")
+                self.edit("_build/frag/sec2.html", 'class="callout example wex"', 'class="callout example wex rv"')
+                r = self.fidelity()
+                self.assertNotIn("takes it out of the Review view", r.stdout)
 
     def test_a_noop_rv_plant_trips_the_guard(self):
         self.install("fidelity.py", "fidelity.py",

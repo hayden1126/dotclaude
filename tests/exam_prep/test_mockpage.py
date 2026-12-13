@@ -106,6 +106,21 @@ class Sample(Build):
         self.assertNotIn("{{", page)
         self.assertFalse(page.startswith("<!--"), "the template's own comment stays out of the page")
 
+    def test_the_search_summary_filled(self):
+        # The head's claude:search meta, right after the title: the mock's title, its size and
+        # topics as plain text, so the artifact host's search finds the page.
+        page = self.page()
+        m = re.search(r'</title>\n<meta name="claude:search" content="([^"<>{}]+)">\n', page)
+        self.assertTrue(m, "no filled claude:search meta right after the title")
+        self.assertIn("GRF101 Mock Exam 1", m.group(1))
+        self.assertIn("4 questions", m.group(1))
+        self.assertIn("50 minutes", m.group(1))
+
+    def test_the_search_summary_is_plain_text(self):
+        page = self.page(sample(("# GRF101 Mock Exam 1", '# GRF101 <b>"Mock"</b> & Exam 1')))
+        m = re.search(r'<meta name="claude:search" content="([^"]*)">', page)
+        self.assertIn("GRF101 &lt;b&gt;'Mock'&lt;/b&gt; &amp; Exam 1", m.group(1))
+
     def test_every_view_holds_every_part(self):
         v = views(self.page())
         paper = re.findall(r'data-part="([^"]+)"', v["paper"])

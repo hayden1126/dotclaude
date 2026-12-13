@@ -1113,6 +1113,22 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     cooling. Slots: trial only, `--wait 3600`; heavy sandbox-off runs (the retro's browser suite)
     get a go only when `lane ls` shows no `machine: quiet` holder or queue; verify every trial log
     yourself; carry by `git show` of STATUS.md.
+  - **2026-12-12: #221 (exam-prep round 3 retro) merged as 572fb87.** Chain: `lane sync-main 221`
+    (303956d), reinstalled from main (the retro's hold released; settings differ only by the lane's
+    paths once compared as JSON: a lane install orders keys differently, so a plain `diff` looks
+    bigger), `./setup-tmux.sh` rc 0. Full browser suite at 2185e95: 823 tests, 4837 s, OK.
+    Merge order now: two-machine 3c-1, practices, lr8.
+  - **2026-12-12: #220 (sync-main-forward: LR8's sibling hardening, ref-lock timeouts, carry fix)
+    merged as b14164e.** Chain: `lane sync-main 220` (931b5dc), reinstalled from main (no settings
+    or tmux diff). Merge order now: retro #221, two-machine 3c-1 (merge main, resolve the lane
+    script by hand, fresh review, trial), then practices, then lr8. Lane sync-main-forward closed.
+    Lane lr8 opened 2026-12-12 with `--private-fix` (Hayden's pick): every push from dotclaude
+    asks until it closes, the lead branch's too.
+  - **2026-12-12: #219 (disk-watch: C: free space in the thermal log, toast, session-start line)
+    merged as 237ed51.** Chain: `lane sync-main 219` (b831051), reinstalled from main (settings
+    diff only adds the `disk-free.sh` SessionStart hook), `./setup-tmux.sh` rc 0. Hayden runs the
+    elevated `./setup-thermal-log.sh` from main (done; status rc 0, one toast at C: 22.2 GB free);
+    lane disk-watch closed. C: fell from 79 GB to 22 GB free in about a day: Hayden's to look into.
   - **2026-12-12: #218 (two-machine 3b, cross-device lane messaging) merged as 35a74f7** on
     Hayden's ok in the lead's window; Mac smoke 5/5. Chain: `lane sync-main 218` (a01d875),
     reinstalled from main (two-machine's hold released; settings/tmux diffs only drop the lane's
@@ -1237,7 +1253,15 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - **Queued lane: LR8** (private FINDINGS id; found by sync-main-forward's review round 5,
     2026-12-11; Hayden picked its own lane). Fix in lanelib.py, which two-machine #218 changes, so
     open it after #218 merges. sync-main-forward also carries two hardening extras in the lane
-    script (ref-lock timeouts pinned to 0, a carry fix in predict()).
+    script (ref-lock timeouts pinned to 0, a carry fix in predict()). #218 merged 2026-12-12; it
+    waits on a free cap slot (4 of 4 held).
+  - **Queued lane: LR9** (private FINDINGS id; found by lane lr8, 2026-12-12; Hayden picked its own
+    lane after lr8). Open with `--private-fix` once lr8 merges; brief from FINDINGS.
+  - **Overlap to tell sync-main-forward at its unpark:** two-machine 3c-1 (branch
+    `lane-lifecycle` from 35a74f7: `lane park --self`, `lane handover`) edits
+    `skills/lanes/scripts/lane`, `docs/lanes.md` and `tests/lanes/test_cli.py`, which #220
+    changes too. #220 merges first; 3c-1 resolves by keeping both. 3c-2 (lead take-over with
+    notes via the private coord repo) follows.
   - **Backlog: `lane sync-main` can move origin/main backwards** (Sapphire lead, 2026-12-11, seen
     twice): `publish()` in skills/lanes/scripts/lane points `refs/remotes/<remote>/<base>` (and a
     local base branch) at the proven PR merge unconditionally; a release commit fetched after the

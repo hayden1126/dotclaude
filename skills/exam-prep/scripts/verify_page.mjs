@@ -21,7 +21,8 @@
 //     none of either inside the worked examples and the exam-day map once they are opened;
 //   - every href="#id" resolves, no id repeats, no link (math's too) runs javascript:, and no
 //     element carries an inline event handler (on...=);
-//   - the fonts the chassis declares (--f-display, --f-body, --f-mono) loaded (L24);
+//   - the fonts the chassis declares (--f-display, --f-body, --f-mono) loaded (L24), each one some
+//     shown text uses (a browser fetches no other; one no text uses is named and not checked);
 //   - every worked example is closed by default (FB-116);
 //   - each step-through (a figure with .fig-controls) has its window.NotesFig handler and a status
 //     line ([aria-live]), and every run --steps lists for it (06-site, step 2:
@@ -40,13 +41,15 @@
 //     pressed in turn, shows its own #view-<name> and no other, reads as the only one pressed,
 //     holds the same parts (distinct data-part values) as the first view, and has no zero-size
 //     math and no horizontal overflow, its closed stems (details) opened too; fewer than two
-//     buttons fail.
+//     buttons fail. --views on a page with no view bar (nav.views, the mock page's) is bad usage:
+//     it says so and exits 2 before any browser starts.
 // A notes page with the Review / Full notes toggle (.viewtog, CHASSIS.md) runs all of the above a
 // second time in the Review view (pressed through its own button; step-throughs and static
 // figures, which it hides, aside), its shots named <width>-<scheme>-review-..., and checks there
 // that the view shows exactly what CHASSIS.md says (every rv block and concise box (FB-094), worked examples
 // open, each h3 over one, each Must-know h3 and its list, the map, the source key, the fixed line)
-// and hides the rest, a section with a Not on <exam> or Unverified banner before its first h3 whole, and that
+// and hides the rest, a section with a Not on <exam> or Unverified banner before its first h3 whole, a
+// subsection whose Depth line (p.connects) reads "Depth: Not on <exam>" whole (its h3 and box too), and that
 // clicking a link to something it hides (a figure aside: C5 pins it) switches to Full notes and lands on it, as do a hash change
 // to it and a load of the page at its hash with the Review view remembered (near the top, both).
 // Then the long jump (CHASSIS.md, C1), at 390 and 1280 px with smooth scrolling on, in Chromium and
@@ -64,13 +67,13 @@
 // be the :target and on screen, and at the page's bottom, where the shot is taken, the rail's link
 // to the last section must be active), and with --views one per view (-view-<name>).
 // In each viewport and view, the pinned figure panel (CHASSIS.md, C5, FB-125), where a shown a.xref links to a
-// figure: a plain click opens a role="dialog" holding a copy of that figure, its drawing scaled to fit
+// figure (one in a closed details' body aside: it can't be clicked): a plain click opens a role="dialog" holding a copy of that figure, its drawing scaled to fit
 // the panel's width (no part past its sides, no sideways scroll box), without moving the page
 // or changing the view, focus inside it, its aria-label naming the figure, no id on the page
 // repeated, a step-through's copy with no controls or live region, its background the theme's
 // surface (an original figure's), on screen after a scroll (at 900 px and below a bottom sheet
 // across the width at most 46% of the height, above it under half the width); another figure link
-// swaps it, Escape closes it with focus back on the link, its close button closes it (at 900 px and
+// swaps it (a link the panel covers is first scrolled clear of it, with a line saying so), Escape closes it with focus back on the link, its close button closes it (at 900 px and
 // below, with the drawer opened over the pinned sheet, one Escape closes the drawer alone, and the
 // foot's --tail is the same before the pin and after two resizes and the unpin; a tail of 0px
 // before the pin can't show a misfit, so that check says it skipped), and a
@@ -139,6 +142,12 @@ const src = fs.readFileSync(pagePath, 'utf8');
 if (!stepsArg && /<[a-z][^<>]*\bclass\s*=\s*["']?[^"'<>]*\bfig-controls\b/i.test(src)) {
   usage('the page has step-throughs (a .fig-controls row) and no --steps: pass --steps ' +
         '_build/frag/steps.json (06-site, step 2)');
+}
+
+// --views checks the mock page's view bar; on any other page it would check nothing.
+if (viewsArg && !/<nav\b[^<>]*\bclass\s*=\s*["']?[^"'<>]*\bviews\b/i.test(src)) {
+  usage(`--views checks the mock page (mockpage.py's output, 08-practice), and ${pagePath} has no view bar ` +
+        '(nav.views): drop --views for a notes page');
 }
 
 const { chromium, webkit } = await loadPlaywright('verify_page', pagePath, usage);
@@ -253,13 +262,22 @@ for (const width of [390, 1280]) {
             if (vis(sec)) bad.push(`shows ${name(sec)}, which its banner takes out`);
             continue;
           }
+          // A subsection whose Depth line reads "Depth: Not on <exam>" leaves the view whole.
+          const cuts = new Set();
+          let sub = null;
+          for (const k of sec.children) {
+            if (k.tagName.toLowerCase() === 'h3') sub = k;
+            else if (sub && k.matches('p.connects') && /^Depth: Not on \S/.test(k.textContent.replace(/\s+/g, ' ').trim())) cuts.add(sub);
+          }
           let h3 = null;
           let must = false;
+          let cut = false;
           const want = new Map();
           for (const k of sec.children) {
             const tag = k.tagName.toLowerCase();
             if (tag === 'h2') want.set(k, true);
-            else if (tag === 'h3') { h3 = k; must = /-must-know$/.test(k.id); want.set(k, must); }
+            else if (tag === 'h3') { h3 = k; cut = cuts.has(k); must = !cut && /-must-know$/.test(k.id); want.set(k, must); }
+            else if (cut) want.set(k, false);
             else if (k.classList.contains('rv') || k.classList.contains('concise')) { want.set(k, true); if (h3) want.set(h3, true); }
             else if (must && (tag === 'ul' || tag === 'ol')) { want.set(k, true); must = false; } else want.set(k, false);
           }
@@ -302,10 +320,26 @@ for (const width of [390, 1280]) {
         return b.right > cw + 1 && !e.closest('.figbox,.tbl-wrap,mjx-container,pre,.rail');
       }).slice(0, 5).map((e) => e.tagName.toLowerCase() + (e.className && typeof e.className === 'string' ? '.' + e.className : ''));
       const style = getComputedStyle(document.documentElement);
+      const unq = (t) => t.split(',')[0].trim().replace(/^["']|["']$/g, '');
+      // A browser fetches a web font only for text set in it: the families the shown text uses,
+      // a closed details' body (its summary aside) left out.
+      const shut = (e) => {
+        for (let d = e.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) {
+          const sum = d.querySelector(':scope > summary');
+          if (!d.open && !(sum && sum.contains(e))) return true;
+        }
+        return false;
+      };
+      const used = new Set();
+      for (const e of document.querySelectorAll('body *')) {
+        if (![...e.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim())) continue;
+        if (!e.getClientRects().length || shut(e)) continue;
+        used.add(unq(getComputedStyle(e).fontFamily));
+      }
       const fonts = ['--f-display', '--f-body', '--f-mono'].map((v) => {
-        const fam = style.getPropertyValue(v).split(',')[0].trim().replace(/^["']|["']$/g, '');
+        const fam = unq(style.getPropertyValue(v));
         const loaded = [...document.fonts].some((f) => f.family.replace(/^["']|["']$/g, '') === fam && f.status === 'loaded');
-        return { v, fam, loaded };
+        return { v, fam, loaded, used: used.has(fam) };
       }).filter((f) => f.fam);
       const openWex = document.querySelectorAll('details.wex[open]').length;
       // A browser drops leading spaces and control characters and ignores case in a scheme, so
@@ -349,7 +383,8 @@ for (const width of [390, 1280]) {
     if (r.broken.length) fail('broken links: ' + r.broken.join(', '));
     if (r.dup.length) fail('duplicate ids: ' + r.dup.join(', '));
     if (r.sw > r.cw + 1) fail(`horizontal overflow ${r.sw} > ${r.cw}: ${r.wide.join(' ')}`);
-    for (const f of r.fonts) if (!f.loaded) fail(`font ${f.fam} (${f.v}) never loaded: the Google Fonts link, or allowed_domains (L24)`);
+    for (const f of r.fonts.filter((x) => !x.used)) console.log(`  font ${f.fam} (${f.v}): no shown text uses it, so not checked`);
+    for (const f of r.fonts) if (f.used && !f.loaded) fail(`font ${f.fam} (${f.v}) never loaded: the Google Fonts link, or allowed_domains (L24)`);
     if (r.openWex && !review) fail(`${r.openWex} worked examples open by default`);
     if (!r.safe) fail("MathJax's ui/safe isn't loaded: the page's window.MathJax lacks load:['ui/safe'] in its loader (the templates have it)");
     if (r.mathAttrs) fail(`${r.mathAttrs} elements inside math with a class, id or style MathJax's own output never has (a \\class, \\cssId, \\style or \\bbox)`);
@@ -648,12 +683,20 @@ function inReview(s) { return s.view === 'review'; }
 async function figPanel(page, tag, width) {
   const links = await page.evaluate(() => {
     const vis = (e) => e.getClientRects().length > 0;
+    // Chromium gives a closed details' body boxes, but nothing in it can be clicked; its summary can.
+    const shut = (e) => {
+      for (let d = e.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) {
+        const sum = d.querySelector(':scope > summary');
+        if (!d.open && !(sum && sum.contains(e))) return true;
+      }
+      return false;
+    };
     const out = [];
     document.querySelectorAll('[data-vp-fig]').forEach((a) => a.removeAttribute('data-vp-fig'));
     for (const a of document.querySelectorAll('#main a.xref[href^="#"]')) {
       let t = null;
       try { t = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1))); } catch (e) { /* bad escape */ }
-      if (!t || t.tagName.toLowerCase() !== 'figure' || !vis(a)) continue;
+      if (!t || t.tagName.toLowerCase() !== 'figure' || !vis(a) || shut(a)) continue;
       a.setAttribute('data-vp-fig', String(out.length));
       out.push({ id: t.id, step: !!t.querySelector('.fig-controls') });
     }
@@ -696,9 +739,24 @@ async function figPanel(page, tag, width) {
       })(),
       rect: { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height } };
   }, [sel(i), links[i].id]);
+  // Whether the pinned panel covers the middle of link i, where a click lands.
+  const covered = (i) => page.evaluate((s) => {
+    const a = document.querySelector(s);
+    const r = a.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!hit && !a.contains(hit) && !!hit.closest('[role="dialog"]');
+  }, sel(i));
   const click = async (i) => {
     await page.evaluate((s) => document.querySelector(s).scrollIntoView({ block: 'center', behavior: 'instant' }), sel(i));
     await page.waitForTimeout(100);
+    // A link centred under a tall pinned panel can't be clicked where it is: Playwright would
+    // scroll it out from under the panel and the page would seem to jump (C5). Move it clear first.
+    if (await covered(i)) {
+      await page.evaluate((s) => window.scrollBy({ top: document.querySelector(s).getBoundingClientRect().top - 120, behavior: 'instant' }), sel(i));
+      await page.waitForTimeout(100);
+      if (await covered(i)) { fail(`${tag}: the link to figure #${links[i].id} sits under the pinned panel wherever it scrolls (C5)`); return null; }
+      console.log(`  ${tag}: the link to figure #${links[i].id} sat under the pinned panel: moved it clear first`);
+    }
     const before = await state(i);
     try { await page.click(sel(i), { timeout: 5000 }); } catch (e) { fail(`${tag}: couldn't click the link to figure #${links[i].id}: ${String(e.message).split('\n')[0]}`); return null; }
     await page.waitForTimeout(250);
