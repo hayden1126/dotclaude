@@ -3681,10 +3681,11 @@ class LeadChain(Fakes):
 
 
 class LeadAct(LeadChain):
-    """A bare lead act (init, new, adopt, open without --print, done) that succeeds records the
-    nearest Claude session above it as the lead, when that session is interactive, has a socket
-    and launched in the main checkout; `lane lead` does the same or says why it can't. Each
-    session is a fake here whose TMUX names this test runner as its server."""
+    """A bare lead act (init, new, adopt, open without --print, done, park without --self,
+    handover) that succeeds records the nearest Claude session above it as the lead, when that
+    session is interactive, has a socket and launched in the main checkout; `lane lead` does
+    the same or says why it can't. Each session is a fake here whose TMUX names this test
+    runner as its server."""
 
     def test_a_new_from_the_main_checkout_takes_the_lead(self):
         pid, res = self.act(["new", "api-docs"])
