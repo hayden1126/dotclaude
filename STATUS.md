@@ -1132,7 +1132,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     Hayden grew it (2026-12-12): handoff-check --gate outside lanes, and `lane park`'s launch gate;
     it fixes the demo-av backlog line "`lane park` refuses a lane just reopened in plan mode"
     (strike it at merge). Then wait-scope (opened 2026-12-13, Hayden's pick: wait-release skips
-    install holds in repos that don't install from their checkout).
+    install holds in repos that don't install from their checkout; the lead folded in `lane ls`'s
+    `install: held by` line, which showed dotclaude's hold on Sapphire's board for the same reason).
   - **2026-12-12: #220 (sync-main-forward: LR8's sibling hardening, ref-lock timeouts, carry fix)
     merged as b14164e.** Chain: `lane sync-main 220` (931b5dc), reinstalled from main (no settings
     or tmux diff). Merge order now: retro #221, two-machine 3c-1 (merge main, resolve the lane
