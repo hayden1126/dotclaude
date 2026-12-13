@@ -710,6 +710,19 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     and `handoff-check --gate` accepts a record an earlier lane session wrote. A lane whose plan
     Hayden approved still refuses, by design. Test: tests/lanes/test_park.py
     ParkRefusals.test_a_lane_just_opened_parks.
+  - **A hung origin gives `lane new`, park and handover a traceback** (two-machine, 2026-12-13;
+    checked by the lead on main at fd8745f): `fetched_base` (`skills/lanes/scripts/lane` ~1199)
+    and `remote_tip` (~7334) run ls-remote and fetch through `lanelib.git`'s 60 s timeout and
+    catch no `subprocess.TimeoutExpired`, nor does `main()`. They fail closed, but with a
+    traceback, not a refusal. 3c-2 fixed the same gap in its own callers (6415979). Not picked
+    yet; small, and it touches the lane script, which most open lanes change.
+  - **Hover gates that drop hover on a degraded browser** (practices, 2026-12-13; checked by the
+    lead): skills/frontend-motion (SKILL.md:129,164, references/recipes.md:454,708,788) and
+    skills/exam-prep/templates/CHASSIS.md:169 gate hover on `(hover: hover) and (pointer: fine)`,
+    which turns hover off in Brave-on-Windows' GPU-lost state (hover none with a mouse).
+    frontend-ui-discipline moves to `not all and (pointer: coarse)` in practices' PR, with
+    headless evidence (practices lane, .lane/artifacts/hover-gate/RESULT.md). Not picked yet;
+    exam-prep's CHASSIS change also touches built hubs.
   - **MCP reads run only on general-purpose** (lane policy-local's live check through another
     repo's lane, 2026-11-17): Explore and researcher list no MCP tools, so a delegated MCP read
     needs general-purpose, which also has every write tool. The policy hook still holds its MCP
@@ -1098,10 +1111,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - **Next (lead, main checkout):**
   - **Lead resume point (2026-12-13 ~22:20Z):** first act: `lane ls` bare. Merge order: pass-gate
     #225 (its turn now, opened in window main:10: merge main, resolve #222's handover against its
-    gates, fresh review, rerun, trial, install and smoke from its branch, ready), wait-scope #226,
-    two-machine 3c-2, lr9. practices' SEC-07 eval part 2 (35 runs, est. $12.60 more, stop at two
-    broken in one cell, Hayden's "Resume, plan's bar") holds the suite lock: read its verdict and
-    spend. Logged by practices for a later PR: the eval fixture installs skills inside the repo
+    gates, fresh review, rerun, trial, install and smoke from its branch, ready), practices
+    (SEC-07 + GET-safe unsubscribe + hover gate; Hayden's pick 2026-12-13: after pass-gate),
+    wait-scope #226, two-machine 3c-2 (draft #228 at aa24417, parked 2026-12-13; its trial waits
+    for its turn, the lead's call: it'd be stale after three merges), lr9. practices' SEC-07 eval done: 0 security fails in 48 runs, $13.10 of
+    $25 (lead read sec07-eval.log); SEC-07's target held, 0 of 20 threw on a missing IP header
+    (last eval 2 of 18); Haiku broken 1/10 (was 2/10), Sonnet 0/10. Logged by practices for a later PR: the eval fixture installs skills inside the repo
     (a repo grep sees them), and auth-secrets' "fail closed when the secret is unset" line
     stretched to non-secret config in 1 of 10 Haiku runs. lr9 (`--private-fix`, window main:11)
     plans its fix; every dotclaude push asks while it's open. Rules: slots trial only,
