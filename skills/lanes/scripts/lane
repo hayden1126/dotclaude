@@ -5414,7 +5414,11 @@ def branch_tip(repo: Repo, cfg: dict, branch: str) -> str | None:
     refuses."""
     remote = base_parts(repo, cfg)[0]
     head = f"refs/heads/{branch}"
-    p = git(["ls-remote", remote, head], repo.toplevel)
+    try:
+        p = git(["ls-remote", remote, head], repo.toplevel)
+    except subprocess.TimeoutExpired as e:  # a remote that hangs, as one that refuses
+        raise LaneError(shown(f"ls-remote {remote} {head} timed out after {e.timeout:g} s. "
+                              f"{NO_LANE}"))
     if p.returncode != 0:
         line = (p.stderr.strip().splitlines() or ["unknown error"])[-1]
         raise LaneError(shown(f"ls-remote {remote} {head} failed ({line}). {NO_LANE}"))
@@ -9107,7 +9111,10 @@ def base_notes(repo: Repo) -> tuple[dict[str, bytes] | None, str]:
     except LaneError as e:
         return None, str(e)
     head = f"refs/heads/{branch}"
-    p = git(["ls-remote", remote, head], repo.toplevel)
+    try:
+        p = git(["ls-remote", remote, head], repo.toplevel)
+    except subprocess.TimeoutExpired as e:  # a remote that hangs, as one that refuses
+        return None, shown(f"ls-remote {remote} {head} timed out after {e.timeout:g} s")
     if p.returncode != 0:
         line = (p.stderr.strip().splitlines() or ["unknown error"])[-1]
         return None, shown(f"ls-remote {remote} {head} failed ({line})")

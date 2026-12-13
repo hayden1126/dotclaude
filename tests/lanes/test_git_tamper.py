@@ -924,6 +924,20 @@ class NewReusedVerifiesTip(LanesRepo):
                          self.tip)
         self.assertNotIn("starts at the base", out)
 
+    def test_a_hung_ls_remote_refuses_without_a_traceback(self):
+        # Review round 3, the same hazard as base_notes': lanelib.git's timeout raised
+        # TimeoutExpired past main()'s handlers.
+        mod = load_lane_script()
+        real = mod.git
+
+        def hung(args, *a, **k):
+            if args[:1] == ["ls-remote"]:
+                raise subprocess.TimeoutExpired(["git", *args], 60)
+            return real(args, *a, **k)
+        with mock.patch.object(mod, "git", hung):
+            with self.assertRaisesRegex(mod.LaneError, "timed out after 60 s"):
+                mod.branch_tip(lanelib.Repo(self.main, self.common), {}, "chart-fix")
+
     def test_gh_failing_starts_at_the_base_and_names_the_merge(self):
         self.env["FAKE_GH_NEW"] = "fail"
         out = self.lane("new", "chart-fix", "--reuse-branch")

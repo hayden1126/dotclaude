@@ -907,6 +907,21 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
                             "names now: ls-remote origin refs/heads/main failed")
         self.assertEqual(self.tip(), before)
 
+    def test_a_hung_ls_remote_is_a_read_failure_not_a_traceback(self):
+        # Review round 3: lanelib.git's 60 s timeout raised TimeoutExpired past main()'s
+        # handlers. A hang reads as any other failed ls-remote: no fallback, said why.
+        mod = load_lane_script()
+        real = mod.git
+
+        def hung(args, *a, **k):
+            if args[:1] == ["ls-remote"]:
+                raise subprocess.TimeoutExpired(["git", *args], 60)
+            return real(args, *a, **k)
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(mod, "git", hung):
+            notes, why = mod.base_notes(self.repo())
+        self.assertIsNone(notes)
+        self.assertIn("ls-remote origin refs/heads/main timed out", why)
+
     def test_a_planted_base_tip_object_is_no_fallback(self):
         # Each object of the base tip is hashed again before its notes count: sandboxed Bash
         # can overwrite a loose object, and git's read never checks it.
