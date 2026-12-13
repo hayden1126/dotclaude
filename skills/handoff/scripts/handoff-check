@@ -341,7 +341,7 @@ def check(cwd: str, closing: bool = False, abandon: bool = False,
         elif state == lanelib.STALE and max(lanelib.approval_dates(block)) > datetime.date.today():
             fails.append("approval marker is dated in the future: write the date Hayden "
                          "approved the step")
-        elif state == lanelib.STALE and since is None and gate:
+        elif state == lanelib.STALE and since is None and gate and lane is None:
             pass  # outside a lane --gate knows no writer session: only malformed and future fail
         elif state == lanelib.STALE and since is None:
             fails.append("approval marker on the first Next item, but can't confirm this "

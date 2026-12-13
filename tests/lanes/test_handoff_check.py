@@ -814,6 +814,33 @@ class Lane(Check):
                                        "source": "startup", "hook_event_name": "SessionStart"})
         self.assertPasses(self.check(self.path, "--gate"))
 
+    def set_sessions(self, *starts):
+        """lane.json's sessions[], one per start (epoch seconds), as lane-identity writes them."""
+        rec = self.lane_json("chart-fix")
+        rec["sessions"] = [{"session_id": f"sess-{i:04d}", "source": "startup", "startedAt":
+                            datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat()}
+                           for i, t in enumerate(starts, 1)]
+        self.write(os.path.join(self.common, "lanes", "chart-fix", "lane.json"), json.dumps(rec))
+
+    def test_gate_dates_approval_by_the_writer_not_the_newest_session(self):
+        # A record written two days into a session, with that day's approval, then a /pass: the
+        # new session starts on a later day. The marker is the writer's, so --gate keeps it.
+        now = time.time()  # wall clock
+        written = now - 2 * 86400
+        day = datetime.date.fromtimestamp(written)
+        self.body = self.body.replace("then run it.", f"then run it (approved by Hayden {day}).")
+        self.finish()
+        self.set_sessions(written - 60, now + 60)
+        self.assertPasses(self.check(self.path, "--gate"))
+        self.assertGap(self.check(self.path), "not written during this session")
+
+    def test_gate_in_a_lane_with_no_session_start_fails_a_first_item_marker(self):
+        # No writer to date the marker by: in a lane --gate fails it, as the plain check does.
+        self.body = self.body.replace("then run it.", "then run it (approved by Hayden 2025-01-01).")
+        self.finish()
+        self.set_sessions()
+        self.assertGap(self.check(self.path, "--gate"), "can't confirm this session's start")
+
     def test_gate_and_closing_do_not_combine(self):
         self.finish()
         p = subprocess.run([sys.executable, HANDOFF_CHECK, "--gate", "--closing"], cwd=self.path,

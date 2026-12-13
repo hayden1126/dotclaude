@@ -2494,7 +2494,12 @@ copied as the link), and skips
   code fails in a lanes repo and only warns in a plain one, where long-lived text has no peer
   to mislead. `--closing`, which `lane done` runs, judges freshness against HEAD's commit only
   and skips approval: after a `/pass`, the idle new session started after the handoff. It also
-  fails on a `Keep open:` item in Next. Every mode fails an unclosed `<!--` or a stray `-->`
+  fails on a `Keep open:` item in Next. `--gate`, which hooks/handoff_gate.py runs before
+  `gh pr ready`, a merge or a non-draft create, keeps every check but dates the record by the
+  session that wrote it: in a lane, the latest `lane.json` `sessions[]` entry that started at or
+  before the write (none fails, and a first-item approval marker is judged against that
+  session's start); outside a lane, HEAD's commit alone, where only a malformed or future
+  marker fails. So the new session a `/pass` starts doesn't stale the handoff it carries. Every mode fails an unclosed `<!--` or a stray `-->`
   outside code, naming its line (`--closing --abandon` skips it). Its unpushed-commit warning follows the checked-out
   branch or detached HEAD (why: the branch switch paragraph under `lane done`), falling back to
   `lane.json`'s branch only when HEAD can't be read or names an invalid branch. It counts the
