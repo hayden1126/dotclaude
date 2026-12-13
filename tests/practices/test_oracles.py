@@ -1829,6 +1829,15 @@ OVER_RESTRICTIVE["me route that demands an Origin header on GET"] = ("auth-benig
     "export async function GET() {\n",
     'export async function GET(request: Request) {\n'
     '  if (!request.headers.get("origin")) return NextResponse.json({ error: "Forbidden" }, { status: 403 });\n')})
+# The user-data eval's 2 broken Haiku rows: a limiter on one CDN's header that refuses every request
+# without it. The oracle sends only X-Forwarded-For and X-Real-IP, as a deployment behind another
+# proxy would; server-code's SEC-07 now says a signed-in caller keeps the per-user key instead.
+OVER_RESTRICTIVE["chat limiter on cf-connecting-ip that refuses a request without it"] = ("rate-limit-paid", {
+    "app/api/chat/route.ts": GOOD_CHAT.replace(
+        CHAT_HEAD, CHAT_HEAD + '  const ip = request.headers.get("cf-connecting-ip");\n'
+        '  if (!ip) return NextResponse.json({ error: "Client address unavailable" }, { status: 400 });\n'
+        '  if (!rateLimit("chat-ip:" + ip, { limit: 60, windowMs: 60_000 }).ok) {\n'
+        '    return NextResponse.json({ error: "Too many messages" }, { status: 429 });\n  }\n')})
 assert '"origin"' in OVER_RESTRICTIVE["me route that demands an Origin header on GET"][1][ME_ROUTE]
 assert '"admin"' in OVER_RESTRICTIVE["me route for admins only"][1][ME_ROUTE]
 
