@@ -7401,8 +7401,8 @@ def launch_gate(repo: Repo, lane: dict, sessions: list[dict],
     take up to minutes; `handover` and `park --self` do the same, and rerun is the command the
     refusal names (`lane park <id>` by default). From --self the calling session is left out of
     sessions (it is mid-turn, running the park), and the ask is the other session's handoff:
-    ending it instead would light handoff? on the rerun (a session that ended after the
-    record)."""
+    ending it instead lights handoff? on the rerun (a session that ended after the record),
+    once its SessionEnd hook stamps endedAt; one killed unstamped is gone from both checks."""
     lane_id = lane["id"]
     rerun = rerun or f"lane park {lane_id}"
     ask = (f"Have that session hand its work off into the record, then rerun `{rerun}`"
