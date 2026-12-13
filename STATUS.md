@@ -1117,6 +1117,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     cooling. Slots: trial only, `--wait 3600`; heavy sandbox-off runs (the retro's browser suite)
     get a go only when `lane ls` shows no `machine: quiet` holder or queue; verify every trial log
     yourself; carry by `git show` of STATUS.md.
+  - **2026-12-13: #222 (two-machine 3c-1: `lane park --self`, `lane handover`) merged as 823df53.**
+    Smoke: part A (park --self) and part B (PC-to-Mac handover of throwaway lane smoke-move, its
+    branch deleted after) passed. Chain: `lane sync-main 222` (dbb7559), reinstalled from main
+    (two-machine's hold released), `./setup-tmux.sh` rc 0. two-machine stays open (Keep open: 3c-2).
+    Merge order now: practices, lr8 #223, ctrlz-off #224 (Mac test fix first), pass-gate #225
+    (resolves #222's handover against its gates), wait-scope #226; then LR9's lane.
   - **2026-12-12: #221 (exam-prep round 3 retro) merged as 572fb87.** Chain: `lane sync-main 221`
     (303956d), reinstalled from main (the retro's hold released; settings differ only by the lane's
     paths once compared as JSON: a lane install orders keys differently, so a plain `diff` looks
