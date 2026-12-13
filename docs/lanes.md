@@ -1922,7 +1922,7 @@ A repo or machine config it can't read goes under `errors`, the rest still print
 1. It runs sandboxed. The thermal log's WSL sampler (docs/thermal-log.md) calls it every 15 s
 and logs the answer, so the shape is a contract: add keys, never rename them.
 
-## Lanes on several devices (lane two-machine, PRs 3a, 3b and 3c-1, 2026-12-08)
+## Lanes on several devices (lane two-machine, PRs 3a, 3b, 3c-1 and 3c-2, 2026-12-08)
 
 Lanes may run on several devices, and a lane may change hands between devices and people
 (decisions in the lane's record, 2026-12-05 and 2026-12-07). Each device has its own lanes
@@ -1939,7 +1939,9 @@ stay out of them.
 **Layout:** one branch per device, `device/<name>`, so two devices never push the same ref. Each
 holds `projects/<key>.json` per project, where key is `owner__name` for a GitHub remote and
 `url-` plus 16 hex of the URL's sha256 for any other. A file lists the device's live lanes in that
-repo (id, branch, since, parked), its device, person, project URL and `updated` (UTC).
+repo (id, branch, since, parked), its device, person, project URL and `updated` (UTC). Beside it,
+`projects/<key>.notes/` holds the lead's notes when this device holds the newest lead claim
+(below).
 
 **`lane sync`** (bare, an excluded command with an allow rule) fetches every `device/*` branch
 into `coord.git` in the stores' dir (`~/.local/state/dotclaude/verified`, beside sync-main's and
@@ -2069,6 +2071,43 @@ in the meantime included, so the lead goes back to that device. `lane lead` does
 such a claim: its stamp would then sit more than 5 minutes ahead of every correct clock and be
 left out there too. The fix is the skewed device's clock.
 
+**The lead's notes (PR 3c-2, 2026-12-13).** The lead's STATUS.md and PLAN.md, committed on the
+lead branch, move with the lead between devices through the coordination repo, never through a
+public ref (the lead branch is never pushed). Every sync that publishes first reads every
+device's ledger as just fetched: when this device's claim is the newest (the rule above), its
+ledger carries `projects/<key>.notes/` with STATUS.md and PLAN.md as committed at the tip of the
+branch origin/main's `Lead branch:` line names (as last fetched; never the working tree) and a
+`meta.json` (branch, commit, claim, UTC time, each file's sha256). Otherwise the sync removes this
+device's notes. Each blob is hashed again before it goes, and one whose bytes don't hash to its
+name (a loose object a lane planted) refuses the sync, as a file past 1 MiB does: nothing is
+pushed. A ledger whose lanes, claim and notes are unchanged (meta.json's time aside) pushes
+nothing. The snapshot holds ledgers only, so the notes never reach `coord.json`. After each push
+or pull, the device records the sha256 of both files (its base) in `lead-notes.json` beside the
+claim in the state dir.
+
+Taking the lead over: the giving lead runs a bare `lane sync` before it stops, so its last notes
+are published. Then the taking device's explicit `lane lead` (from the lead's session, in the
+main checkout) runs the tamper checks, fetches, and reads the notes of the other device whose
+claim is newest; a file that doesn't match its meta.json's sha256 refuses. It compares them with
+its own lead-branch notes and its base (with no `lead-notes.json`, origin/main's notes, since a
+lead branch that differs from main only by notes loses nothing):
+
+- no notes there, or no coordination repo: the lead is taken as before;
+- theirs equal this device's notes or its base: nothing to pull;
+- this device's notes equal its base: it writes theirs into the main checkout and commits only
+  those two files on the lead branch (`STATUS, PLAN: lead notes from <device> at <commit>`), then
+  records them as its base;
+- else both sides changed: it refuses, naming both commits and times, and takes no lead. Make
+  the lead branch's STATUS.md and PLAN.md hold both sides (the refusal names the `git show` of
+  theirs in the coordination copy), commit, and rerun `lane lead`.
+
+Before writing anything, it also refuses when the main checkout isn't on the lead branch or
+either file has uncommitted changes. A device with no local lead branch (its first take-over)
+is told the exact `git switch -c <lead> origin/main` to run; `lane lead` never switches branches
+itself. Then it takes the lead and syncs, which publishes the notes from here. A fetch that
+fails only warns, as the claim's sync does, and the lead is taken without the other device's
+notes. The `--expect-sid` heal and the implicit take of a lead act never pull.
+
 **`lane addr` for a session on another device.** `lane addr lead`, when the newest claim is
 another device's, and `lane addr <id>`, for a lane no record here holds that another device
 lists, print the key (`<project>/lead/<device>`, the claim's device, or `<project>/<id>`) on stdout instead of a `uds:` address.
@@ -2100,7 +2139,9 @@ next sync), `lane init --no-push-ok`, and a bare `lane sync` again. `--push-ok` 
 standing push OKs (the lead branch, and `lane/<id>` branches for `lane new`) until the opt-out, so
 run the four back to back, with no session pushing or running `lane new` meanwhile. Keep one clone per project per device, with its lanes as worktrees. A session with no summary yet (no
 cached label and an empty prompt) is titled with the bare key, which the send rule misses until
-its next prompt.
+its next prompt. A `lane lead` whose fetch fails takes the lead with this device's notes
+unchecked: its next sync publishes them as the newest, and notes the other device published and
+this one never pulled stay only on that device's lead branch.
 
 ## macOS (lane macos-port, 2026-11-30)
 
