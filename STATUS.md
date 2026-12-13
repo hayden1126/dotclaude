@@ -705,12 +705,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - **A CLAUDE.md line on recommended options** (fixed in #190, Hayden's pick
     2026-11-17): a recommended option states its expected outcome and any risk the session
     already wrote down. Evidence (private): `~/scratch/rec-asks/FINDINGS.md`.
-  - **`lane park` refuses a lane just reopened in plan mode** (demo-av, 2026-11-17): `lane open`
-    starts the session in plan mode, and park's handoff-check needs a record write from that
-    session, which plan mode blocks. So a lane opened and then dropped can't be parked until
-    Hayden leaves plan mode in its window. Fix to design: park accepts a session that wrote
-    nothing past its plan file when the record already passed handoff-check before the open.
-    Not picked yet; small (`skills/lanes/scripts/lane`, which stop-check also changes).
+  - **`lane park` refuses a lane just reopened in plan mode** (demo-av, 2026-11-17; fixed in
+    #225): launch_gate lets a session through whose only input is `lane open`'s default prompt,
+    and `handoff-check --gate` accepts a record an earlier lane session wrote. A lane whose plan
+    Hayden approved still refuses, by design. Test: tests/lanes/test_park.py
+    ParkRefusals.test_a_lane_just_opened_parks.
   - **MCP reads run only on general-purpose** (lane policy-local's live check through another
     repo's lane, 2026-11-17): Explore and researcher list no MCP tools, so a delegated MCP read
     needs general-purpose, which also has every write tool. The policy hook still holds its MCP
@@ -1165,7 +1164,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     session starts in plan mode in its merge wait and can't write the record at all.
     Hayden grew it (2026-12-12): handoff-check --gate outside lanes, and `lane park`'s launch gate;
     it fixes the demo-av backlog line "`lane park` refuses a lane just reopened in plan mode"
-    (strike it at merge). #225 draft at 2cc3b8e, trial accepted, parked; at its turn it resolves
+    (marked fixed in #225 on the lead branch, carried in its PR). #225 draft at 2cc3b8e, trial accepted, parked; at its turn it resolves
     #222's handover against its gates (handover runs launch_gate), fresh review, reruns. Then wait-scope (opened 2026-12-13, Hayden's pick: wait-release skips
     install holds in repos that don't install from their checkout; the lead folded in `lane ls`'s
     `install: held by` line, which showed dotclaude's hold on Sapphire's board for the same reason).
