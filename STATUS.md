@@ -1299,6 +1299,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     asks install-state.py's holders(), which counts any dotclaude checkout's lane as a holder for
     every repo. Fix shape: in a repo with no managed links into its own main or lanes, skip the
     holder and reinstall checks (deploy check only). Overlaps #222 and #223 in the lane script.
+  - **Backlog: lanes mark ready before the install and smoke from the branch** (lead, 2026-12-13;
+    #222 and #226 both did): CLAUDE.md requires them before ready in a repo that installs from its
+    checkout, but nothing checks it. Fix shape: the handoff gate refuses `gh pr ready` there
+    unless install-state shows an install from that branch's head (and the PR body has a smoke
+    line), or the lanes skill's ready step says it outright. Not picked.
   - **Queued lane: LR9** (private FINDINGS id; found by lane lr8, 2026-12-12; Hayden picked its own
     lane after lr8). Open with `--private-fix` once lr8 merges; brief from FINDINGS.
   - **Overlap to tell sync-main-forward at its unpark:** two-machine 3c-1 (branch
