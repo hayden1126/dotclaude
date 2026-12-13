@@ -1283,6 +1283,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     (with a message) and sends it elsewhere; a tmux test; check the Mac's process name.
     Claude Code's keybindings.json can't (suspend isn't an action). docs/lanes.md and the lanes
     skill describe Ctrl+Z-stopped sessions; they stay valid for other terminals.
+  - **Backlog: `lane next wait-release` waits on another repo's install hold** (Sapphire lead,
+    session 3bcf35f2, 2026-12-13): lane relpractice (Keep open, #445 merged) timed out at 7000 s
+    on "dotclaude-lanes/two-machine holds the install". install_wait (skills/lanes/scripts/lane)
+    asks install-state.py's holders(), which counts any dotclaude checkout's lane as a holder for
+    every repo. Fix shape: in a repo with no managed links into its own main or lanes, skip the
+    holder and reinstall checks (deploy check only). Overlaps #222 and #223 in the lane script.
   - **Queued lane: LR9** (private FINDINGS id; found by lane lr8, 2026-12-12; Hayden picked its own
     lane after lr8). Open with `--private-fix` once lr8 merges; brief from FINDINGS.
   - **Overlap to tell sync-main-forward at its unpark:** two-machine 3c-1 (branch
