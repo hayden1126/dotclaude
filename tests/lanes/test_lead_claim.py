@@ -7,6 +7,7 @@ import contextlib
 import datetime
 import json
 import os
+import subprocess
 import time
 from unittest import mock
 
@@ -597,3 +598,164 @@ class Tie(Remote):
             self.assertEqual((top["device"], top["own"]), ("new", True))
             snap["devices"]["old"][key]["checkout"] = "0" * 16  # another clone's: it counts
             self.assertEqual(mod.newest_claim(self.repo(), coord, snap)["device"], "old")
+
+
+class TakeOver(ClaimBase, test_coord.NotesHelpers):
+    """An explicit `lane lead` on pc (not opted in) takes the notes mac published, by the rules
+    of the lead branch's base (lanelib.read_notes_base, else origin/main's notes)."""
+
+    MAC_STATUS = test_coord.MAIN_STATUS + "mac's line\n"
+    MAC_PLAN = test_coord.MAIN_PLAN + "mac's step\n"
+
+    def setUp(self):
+        super().setUp()
+        test_coord.notes_fixture(self)
+        self.coord()
+
+    def tip(self, ref="lead"):
+        return self.git("rev-parse", ref).strip()
+
+    def assertNotTaken(self, res, *needles):
+        self.assertEqual(res["rc"], 1, res["out"] + res["err"])
+        for needle in ("The lead was not taken", *needles):
+            self.assertIn(needle, res["err"])
+        self.assertIsNone(self.lead())
+        self.assertFalse(os.path.exists(self.claim_path))
+
+    def test_notes_are_pulled_and_committed_on_a_clean_base(self):
+        # No base file yet: the base is origin/main's notes, which pc's lead branch holds.
+        before = self.tip()
+        theirs = self.mac_notes(self.MAC_STATUS, self.MAC_PLAN)
+        pid, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
+        self.assertEqual(self.git("log", "-1", "--format=%s", "lead").strip(),
+                         f"STATUS, PLAN: lead notes from mac at {theirs[:12]}")
+        self.assertEqual(self.tip("lead^"), before)
+        self.assertEqual((self.read(os.path.join(self.main, "STATUS.md")),
+                          self.read(os.path.join(self.main, "PLAN.md"))),
+                         (self.MAC_STATUS, self.MAC_PLAN))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertIn("lead notes: committed mac's STATUS.md and PLAN.md", res["out"])
+        mod = load_lane_script()
+        want = mod.notes_hashes({"STATUS.md": self.MAC_STATUS.encode(),
+                                 "PLAN.md": self.MAC_PLAN.encode()})
+        self.assertEqual(lanelib.read_notes_base(self.repo()), want)
+        # The claim's sync publishes them from here now, as the newest claim's.
+        self.assertEqual(self.notes("pc")["STATUS.md"], self.MAC_STATUS)
+
+    def test_the_base_file_is_the_base_once_written(self):
+        self.mac_notes(self.MAC_STATUS)
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        # pc's lead branch now holds mac's notes, not main's: only the base file says they
+        # are no change of pc's own, so mac's next notes pull rather than refuse.
+        again = self.mac_notes(self.MAC_STATUS + "mac again\n", secs_ago=-2)
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertEqual(self.git("log", "-1", "--format=%s", "lead").strip(),
+                         f"STATUS, PLAN: lead notes from mac at {again[:12]}")
+
+    def test_equal_notes_pull_nothing(self):
+        before = self.tip()
+        self.mac_notes(None)  # mac's branch holds main's notes
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertEqual(self.tip(), before)
+        self.assertNotIn("lead notes:", res["out"])
+
+    def test_notes_changed_on_both_sides_refuse_and_take_no_lead(self):
+        self.commit("STATUS.md", test_coord.MAIN_STATUS + "pc's line\n")
+        mine = self.tip()
+        theirs = self.mac_notes(self.MAC_STATUS)
+        _, res = self.act(["lead"])
+        self.assertNotTaken(res, "changed on both devices", f"lead at {mine[:12]}",
+                            f"On mac: lead at {theirs[:12]}", "published ",
+                            "projects/", ".notes/STATUS.md")
+        self.assertEqual(self.tip(), mine)
+
+    def test_uncommitted_changes_refuse(self):
+        self.mac_notes(self.MAC_STATUS)
+        for name in ("STATUS.md", "PLAN.md"):
+            with self.subTest(name):
+                path = os.path.join(self.main, name)
+                kept = self.read(path)
+                self.write(path, kept + "a draft\n")
+                before = self.tip()
+                _, res = self.act(["lead"])
+                self.assertNotTaken(res, f"uncommitted changes to {name}")
+                self.assertEqual((self.tip(), self.read(path)), (before, kept + "a draft\n"))
+                self.write(path, kept)
+
+    def test_the_main_checkout_on_another_branch_refuses(self):
+        self.mac_notes(self.MAC_STATUS)
+        self.git("switch", "-q", "main")
+        before = self.tip()
+        _, res = self.act(["lead"])
+        self.assertNotTaken(res, "is on main", "Switch it to lead")
+        self.assertEqual(self.tip(), before)
+
+    def test_no_local_lead_branch_names_the_switch(self):
+        self.mac_notes(self.MAC_STATUS)
+        self.git("switch", "-q", "main")
+        self.git("branch", "-q", "-D", "lead")
+        _, res = self.act(["lead"])
+        self.assertNotTaken(res, "which this device doesn't have",
+                            "`git switch -c lead origin/main`")
+        self.assertEqual(self.git("branch", "--list", "lead"), "")
+
+    def test_notes_that_dont_match_their_meta_refuse(self):
+        self.mac_notes(self.MAC_STATUS)
+        tip = self.device_tip("mac")
+        path = next(n for n in self.git("--git-dir", self.coord_dir, "ls-tree", "-r",
+                                        "--name-only", tip).split()
+                    if n.endswith(".notes/STATUS.md"))
+        env = dict(self.env, GIT_DIR=self.coord_dir,
+                   GIT_INDEX_FILE=os.path.join(self.tmp, "tamper-index"))
+
+        def run(*args, input=None):
+            return subprocess.run(["git", *args], env=env, input=input, capture_output=True,
+                                  text=True, check=True).stdout.strip()
+        blob = run("hash-object", "-w", "--stdin", input="not what meta.json hashed\n")
+        run("read-tree", tip)
+        run("update-index", "--cacheinfo", f"100644,{blob},{path}")
+        commit = run("commit-tree", run("write-tree"), "-p", tip, "-m", "tampered")
+        run("update-ref", "refs/heads/device/mac", commit)
+        before = self.tip()
+        _, res = self.act(["lead"])
+        self.assertNotTaken(res, "device mac's lead notes", "sha256 isn't the one")
+        self.assertEqual(self.tip(), before)
+
+    def test_the_heal_and_the_implicit_take_never_pull(self):
+        before = self.tip()
+        self.mac_notes(self.MAC_STATUS)
+        self.lane("sync")
+        for argv in (["lead", "--expect-sid", self.MAIN_SID], ["new", "api-docs"]):
+            with self.subTest(argv[0]):
+                pid, res = self.act(argv)
+                self.assertEqual(res["rc"], 0, res["err"])
+                self.assertLead(pid)
+                self.assertEqual(self.tip(), before)
+                self.assertNotIn("lead notes", res["out"])
+
+    def test_private_words_reach_only_the_coordination_repo(self):
+        # The notes may hold a word on the private denylist: they go to the private
+        # coordination repo, and no public ref (origin's) changes in a publish-and-pull round.
+        word = "Quuxcorp-Private-Codename"
+
+        def origin_state():
+            refs = self.git("--git-dir", self.origin, "for-each-ref")
+            objs = subprocess.run(["git", "--git-dir", self.origin, "cat-file",
+                                   "--batch-all-objects", "--batch"], capture_output=True,
+                                  check=True).stdout
+            return refs, objs
+        before = origin_state()
+        self.mac_notes(self.MAC_STATUS + word + "\n")
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.lane("sync")
+        self.assertIn(word, self.notes("pc")["STATUS.md"])  # published, privately
+        self.assertIn(word, self.read(os.path.join(self.main, "STATUS.md")))
+        after = origin_state()
+        self.assertEqual(after, before)
+        self.assertNotIn(word.encode(), after[1])
