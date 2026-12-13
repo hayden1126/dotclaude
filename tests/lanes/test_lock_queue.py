@@ -51,6 +51,22 @@ class LockQueue(LanesRepo):
                     p.kill()
             p.wait(10)
 
+    def test_a_fifo_at_the_lock_or_its_mutex_is_refused(self):
+        # LR8: a fifo at either name is refused.
+        mutex = os.path.join(self.common, "lanes", "_locks", ".queue", "gate", ".mutex")
+        for path in (self.lock_file(), mutex):
+            with self.subTest(path=path):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(path)
+                os.mkfifo(path)
+                try:
+                    p = self.run_lane("lock", "gate", "--wait", "0", "--", "true")
+                finally:
+                    os.unlink(path)
+                self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.assertIn("not a regular file", p.stderr)
+
     def lock_file(self, name="gate"):
         return os.path.join(self.common, "lanes", "_locks", name)
 
