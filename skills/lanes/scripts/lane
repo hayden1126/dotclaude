@@ -253,7 +253,7 @@ def warn(msg: str) -> None:
 def repo_here() -> Repo:
     repo = lanelib.resolve(os.getcwd())
     if repo is None:
-        raise LaneError("not inside a git work tree")
+        raise LaneError(lanelib.unresolved_reason(os.getcwd()) or "not inside a git work tree")
     return repo
 
 
@@ -1353,21 +1353,34 @@ def free_block(repo: Repo, cfg: dict) -> range | None:
 
 def add_exclude(repo: Repo) -> None:
     """Hide every lane's .lane/ through the shared info/exclude, once. This runs sandbox-off, so
-    a linked info/ or exclude (which sandboxed Bash could plant) is refused, not appended to."""
+    a linked info/ or exclude (which sandboxed Bash could plant) is refused, not appended to,
+    and so is an exclude that is no regular file (LR8), at the read and at the append."""
     info = os.path.join(repo.common_dir, "info")
     path = os.path.join(info, "exclude")
     if os.path.islink(info) or os.path.islink(path):
         raise LaneError(f"refusing: {info} or its exclude is a symlink")
     try:
-        with open(path) as f:
-            text = f.read()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         text = ""
+    else:
+        with os.fdopen(fd) as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise LaneError(f"refusing: {path} is not a regular file")
+            text = f.read()
     if "/.lane/" in text.splitlines():
         return
     os.makedirs(info, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+                     0o644)
+    except OSError as e:
+        if e.errno == errno.ENXIO:  # a fifo with no reader
+            raise LaneError(f"refusing: {path} is not a regular file") from None
+        raise
     with os.fdopen(fd, "a") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise LaneError(f"refusing: {path} is not a regular file")
         f.write(("" if not text or text.endswith("\n") else "\n") + "/.lane/\n")
 
 
@@ -3019,11 +3032,13 @@ def cmd_note(args) -> None:
     with lock(repo):
         lane = own_lane(repo)
         path = lanelib.record_path(lane)
-        try:
-            with open(path) as f:
-                body = f.read()
+        try:  # a record that is no regular file is refused (LR8)
+            fd = lanelib.regular_fd(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK),
+                                    path)
         except FileNotFoundError:
             raise LaneError(f"no record at {path}")
+        with os.fdopen(fd) as f:
+            body = f.read()
         stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
         lanelib.write_text(path, insert_in_section(body, "State", f"- {stamp} {text}"))
     say(f"noted in {path}")
@@ -3505,8 +3520,9 @@ class LockQueue:
 
     @contextlib.contextmanager
     def mutex(self):
-        fd = lanelib.create_at(".mutex", os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW, 0o644,
-                               self.dfd)
+        fd = lanelib.regular_fd(lanelib.create_at(
+            ".mutex", os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, self.dfd),
+            f"the {self.name} queue's .mutex")
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             yield
@@ -3546,9 +3562,11 @@ class LockQueue:
         return [t for t in tickets if t["seq"] < self.seq and not self.stalled(t, now)], holders
 
     def open(self) -> int:
-        """Open the lock file (made if missing), never through a link."""
+        """Open the lock file (made if missing), never through a link, nor a fifo (LR8)."""
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o644)
+        self.fd = lanelib.regular_fd(os.open(
+            self.path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK,
+            0o644), self.path)
         return self.fd
 
     def close(self) -> None:
@@ -10434,10 +10452,10 @@ def tamper_gate(repo: Repo, then: str) -> None:
     """Refuse on any tripwire finding (lanelib.repo_tamper), then saying what was written.
     sync-main runs it at the start and again right before each update-ref in the shared repo (a
     reflog link planted meanwhile would take that ref's log line sandbox-off: LR4); `new`,
-    `done` and `park` at their start, before any git of theirs that moves a ref."""
+    `done`, `park` and `handover` at their start, before any git of theirs that moves a ref."""
     if found := lanelib.repo_tamper(repo):
         raise LaneError(f"the git common dir {repo.common_dir} holds what a lane may have planted "
-                        f"(DA15/DA16, LR3 to LR6):" + "".join(f"\n  {shown(f)}" for f in found)
+                        f"(DA15/DA16, LR3 to LR6, LR8):" + "".join(f"\n  {shown(f)}" for f in found)
                         + f"\n{then}")
 
 
@@ -11059,7 +11077,8 @@ def move_marker(repo: Repo) -> MoveMark | None:
     like the refs it names, so it steers only what the lane could do anyway."""
     path = os.path.join(next_top(repo), ADOPTING)
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = lanelib.regular_fd(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+                                        | os.O_NONBLOCK), ADOPTING)
     except FileNotFoundError:
         return None
     except OSError as e:

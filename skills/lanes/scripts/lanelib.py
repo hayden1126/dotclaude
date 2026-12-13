@@ -578,6 +578,42 @@ def resolve(cwd: str, env: dict[str, str] | None = None, timeout: float = 60) ->
     return Repo(lines[1], lines[0])
 
 
+def unresolved_reason(cwd: str) -> str | None:
+    """Why resolve(cwd) may have failed, read without git: "<path> is not a regular file" for the
+    first HEAD, config or commondir that isn't one, in the git dir of the checkout holding cwd or in
+    its common dir (LR8); None when nothing there says. For a failure path only: the gitfile and
+    commondir it follows are a lane's to write, so this names, never trusts."""
+    d = os.path.abspath(cwd)
+    while True:
+        dot = os.path.join(d, ".git")
+        if os.path.lexists(dot):
+            break
+        if (up := os.path.dirname(d)) == d:
+            return None
+        d = up
+    git_dir = dot
+    if not os.path.isdir(dot):
+        text = (read_head(dot, 4096) or b"").decode(errors="replace").strip()
+        if not text.startswith("gitdir: ") or "\0" in text:
+            return None
+        git_dir = os.path.join(d, text.removeprefix("gitdir: "))
+    dirs = [git_dir]
+    if (common := read_head(os.path.join(git_dir, "commondir"), 4096)) is not None:
+        if "\0" in (common_text := common.decode(errors="replace").strip()):
+            return None
+        dirs.append(os.path.join(git_dir, common_text))
+    for g in dirs:
+        for name in ("HEAD", "config", "commondir"):
+            path = os.path.normpath(os.path.join(g, name))
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                return f"{path} is not a regular file"
+    return None
+
+
 PROJECT_NAME_MAX = 100  # characters of a project name; a longer one is none
 PROJECT_NAME_BAD = re.compile(r"[/\s\x00-\x1f\x7f-\x9f]")
 PROJECT_GIT_WAIT = 5  # seconds for project_name's one git call
@@ -724,6 +760,14 @@ O_WALK = getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY))
 CREATE_TRIES = 3  # opens of a name under a dir fd that create_at makes, on ENOENT
 
 
+def regular_fd(fd: int, what: str) -> int:
+    """fd, when it is a regular file's; otherwise closes it and raises (LR8)."""
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(errno.EINVAL, f"{what} is not a regular file")
+    return fd
+
+
 def create_at(name: str, flags: int, mode: int, dir_fd: int) -> int:
     """os.open(name, flags | O_CREAT, mode, dir_fd=dir_fd), without O_EXCL: open name, making it
     when missing. macOS's openat fails such an open with ENOENT for the loser of a race to make
@@ -802,15 +846,15 @@ def git_tamper(common_dir: str) -> list[str]:
     one, and git follows one in any git dir, a main checkout's .git too, to name another dir as
     the common dir (so a caller handed git's answer would check that dir; repo_tamper checks the
     checkout's own .git as well). It also flags a symlink directly under worktrees/ (LR3: gc's
-    `worktree prune` deletes through it) and one anywhere under logs/ or a worktree's logs/
-    (LR4: a reflog write follows it), a symlink directly in common_dir (LR5: a fetch writes
-    FETCH_HEAD through it), and a symlink anywhere
-    under refs/ (LR6: update-ref creates a ref file through it). Nothing below
-    common_dir is
-    followed: each name opens by fd with O_NOFOLLOW (open_dir), so a symlink is a finding in
-    itself. Fails closed: whatever can't be read is a finding, never clean. `lane ls`,
-    handoff-check and setup.sh (through this file's `git-tamper` command) call it. Each reason
-    comes masked (shown): a replace ref's name and a packed-refs line are a lane's to choose."""
+    `worktree prune` deletes through it) and one anywhere under logs/ or a worktree's logs/ (LR4: a
+    reflog write follows it), a symlink directly in common_dir (LR5: a fetch writes FETCH_HEAD
+    through it), and a symlink anywhere under refs/ (LR6: update-ref creates a ref file through it).
+    Everywhere but the object stores and lanes/ it flags a fifo, and a symlink no rule above judges
+    (LR8: _type_walk). Nothing below common_dir is followed: each name opens by fd with O_NOFOLLOW
+    (open_dir), so a symlink is a finding in itself. Fails closed: whatever can't be read is a
+    finding, never clean. `lane ls`, handoff-check and setup.sh (through this file's `git-tamper`
+    command) call it. Each reason comes masked (shown): a replace ref's name and a packed-refs line
+    are a lane's to choose."""
     return [shown(r) for r in _tamper(common_dir)]
 
 
@@ -840,7 +884,8 @@ def _tamper(common_dir: str) -> list[str]:
     checks = (("", _top_links), ("refs/replace", _replace_refs), ("packed-refs", _packed_replace),
               ("objects/info/alternates", _nonblank), ("info/attributes", _nonblank),
               ("info/grafts", _exists), ("shallow", _exists), ("commondir", _exists),
-              ("worktrees", _worktree_links), ("logs", _log_links), ("refs", _ref_links))
+              ("worktrees", _worktree_links), ("logs", _log_links), ("refs", _ref_links),
+              ("", _type_walk))
     reasons = []
     try:
         for rel, check in checks:
@@ -851,7 +896,7 @@ def _tamper(common_dir: str) -> list[str]:
                                "counted as tampered")
     finally:
         os.close(root)
-    return reasons
+    return list(dict.fromkeys(reasons))  # two checks of one path may give the same reason
 
 
 def _parent(root: int, rel: str) -> tuple[int, str] | None:
@@ -896,8 +941,7 @@ def read_nofollow(root: int, rel: str) -> bytes | None:
 def _top_links(root: int, rel: str) -> list[str]:
     """LR5: each symlink directly in the common dir, which a real one never holds: git, run
     sandbox-off, writes FETCH_HEAD, ORIG_HEAD, packed-refs, index and the rest through a planted
-    link. Only links: inside a sandboxed run, the sandbox's /dev/null mounts over protected
-    paths (config.lock) read as char devices, and a fifo redirects no write to a file."""
+    link. Only links: what else sits there is _type_walk's."""
     found = []
     for n in sorted(os.listdir(root)):
         st = _lstat(root, n)
@@ -905,6 +949,86 @@ def _top_links(root: int, rel: str) -> list[str]:
             found.append(f"{n} is a symlink: git, run outside the sandbox, writes the files at "
                          "the common dir's top through a link")
     return found
+
+
+# Not walked: the object stores (objects/, git-lfs's store and a submodule's objects/, in
+# _type_skipped), and lanes/, the lane CLI's own store: git never reads it, and the CLI opens
+# each file there non-blocking and checks its type (read_record, lock, open_regular,
+# regular_fd) or makes it fresh (O_EXCL).
+TYPE_SKIP = ("objects", "lfs", "lanes")
+# Read by another check, which already refuses anything but a regular file there.
+TYPE_JUDGED = {("packed-refs",), ("shallow",), ("commondir",), ("info", "attributes"),
+                ("info", "grafts")}
+
+
+def _type_walk(root: int, rel: str) -> list[str]:
+    """LR8: each fifo anywhere in the common dir but where _type_skipped says, and each
+    symlink no other check judges (_link_judged), but in the hooks/ dir of the common dir or of
+    a submodule's git dir (git only runs a hook, and the lane CLI's git none) or for an editor's
+    lock link (.#name, which git never reads). A dir, a socket (git's fsmonitor keeps one there
+    on macOS) and a char device (a sandbox mount over a missing protected path; only root can
+    make one) pass."""
+    found = []
+    _type_walk_in(root, [], found)
+    return found
+
+
+def _type_skipped(parts: list[str]) -> bool:
+    return (len(parts) == 1 and parts[0] in TYPE_SKIP) or tuple(parts) in TYPE_JUDGED
+
+
+def _module_git_dir(dir_fd: int, parts: list[str], base: int) -> bool:
+    """dir_fd is a submodule's git dir: its path below the git dir that holds it (parts[:base]:
+    the common dir, or a submodule's git dir) starts with modules/, and it holds a regular HEAD.
+    A HEAD planted under refs/ or logs/ counts for nothing."""
+    if len(parts) < base + 2 or parts[base] != "modules":
+        return False
+    st = _lstat(dir_fd, "HEAD")
+    return st is not None and stat.S_ISREG(st.st_mode)
+
+
+def _type_walk_in(dir_fd: int, parts: list[str], found: list[str],
+                  in_hooks: bool = False, base: int = 0) -> None:
+    if len(parts) > 32:
+        raise OSError(errno.ELOOP, f"{'/'.join(parts)} is nested too deep")
+    module = _module_git_dir(dir_fd, parts, base)
+    if module or (len(parts) == 2 and parts[0] == "worktrees"):
+        base = len(parts)  # below here, modules/ is this git dir's (a worktree keeps its own)
+    git_dir = not parts or module
+    for n in sorted(os.listdir(dir_fd)):
+        here, path = parts + [n], "/".join(parts + [n])
+        if _type_skipped(here) or (module and n == "objects"):
+            continue  # a submodule's object store, left out as objects/ is
+        st = _lstat(dir_fd, n)
+        if st is None:
+            continue
+        if stat.S_ISFIFO(st.st_mode):
+            found.append(f"{path} is a fifo, which git never makes")
+        elif stat.S_ISLNK(st.st_mode):
+            if not (_link_judged(here) or in_hooks or n.startswith(".#")):
+                found.append(f"{path} is a symlink: git, run outside the sandbox, reads "
+                             "through it")
+        elif stat.S_ISDIR(st.st_mode):
+            try:
+                sub = os.open(n, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+            except FileNotFoundError:
+                continue  # removed since the listing
+            except OSError as e:
+                found.append(f"{path} can't be checked ({e.strerror or e}): counted as tampered")
+                continue
+            try:
+                _type_walk_in(sub, here, found, git_dir and n == "hooks", base)
+            except OSError as e:
+                found.append(f"{path} can't be checked ({e.strerror or e}): counted as tampered")
+            finally:
+                os.close(sub)
+
+
+def _link_judged(parts: list[str]) -> bool:
+    """A symlink at parts is another check's finding already: at the top (_top_links), under
+    refs/ or logs/, directly under worktrees/ or under an entry's logs/ (LR3, LR4, LR6)."""
+    return (len(parts) == 1 or parts[0] in ("refs", "logs")
+            or (parts[0] == "worktrees" and (len(parts) == 2 or parts[2] == "logs")))
 
 
 def _replace_refs(root: int, rel: str) -> list[str]:
@@ -965,7 +1089,10 @@ def _worktree_links(root: int, rel: str) -> list[str]:
                 found.append(f"{rel}/{n} is a symlink: an entry there is always a dir, and git "
                              "worktree prune deletes through a link")
             elif st is not None and stat.S_ISDIR(st.st_mode):
-                entry = os.open(n, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=sub)
+                try:
+                    entry = os.open(n, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=sub)
+                except FileNotFoundError:
+                    continue  # removed since the listing: `lane done` or a prune
                 try:
                     _link_walk(entry, "logs", f"{rel}/{n}/logs", found)
                 finally:
@@ -1230,8 +1357,12 @@ def lock(repo: Repo, timeout: float | None = None):
     # make a file wherever it points.
     lanes = common_fd(repo, LANES, create=True)
     try:  # O_NONBLOCK: a FIFO planted there refuses (ENXIO) instead of hanging every command
-        fd = create_at(".lock", os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644,
-                       lanes)
+        fd = regular_fd(create_at(".lock", os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW
+                                  | os.O_NONBLOCK, 0o644, lanes), "lanes/.lock")
+    except OSError as e:
+        if e.errno != errno.ENXIO:
+            raise
+        raise OSError(errno.EINVAL, "lanes/.lock is not a regular file") from None
     finally:
         os.close(lanes)
     with os.fdopen(fd, "a") as f:

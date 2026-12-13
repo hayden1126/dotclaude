@@ -1386,6 +1386,61 @@ class Identity(LanesRepo):
         self.assertEqual(self.lane("asks").strip(),
                          "chart-fix: - pick the chip row or the dropdown")
 
+    def test_note_refuses_a_fifo_record_and_the_lanes_lock_a_fifo(self):
+        # LR8: a fifo at the lane's record or at lanes/.lock is refused.
+        self.lane("new", "chart-fix")
+        lane = self.lane_path("chart-fix")
+        record = self.record("chart-fix")
+        os.rename(record, record + ".moved")
+        os.mkfifo(record)
+        try:
+            p = self.run_lane("note", "tests green", cwd=lane)
+        finally:
+            os.unlink(record)
+            os.rename(record + ".moved", record)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("not a regular file", p.stderr)
+        lock = os.path.join(self.common, "lanes", ".lock")
+        os.unlink(lock)
+        os.mkfifo(lock)
+        reader = os.open(lock, os.O_RDONLY | os.O_NONBLOCK)  # so the write open succeeds
+        try:
+            p = self.run_lane("note", "tests green", cwd=lane)
+        finally:
+            os.close(reader)
+            os.unlink(lock)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("not a regular file", p.stderr)
+
+    def test_a_fifo_config_is_named_when_the_repo_cant_be_read(self):
+        # LR8: when the repo can't be read, the refusal names a config that is no regular file.
+        # resolve is stubbed as failing: this covers the refusal's wording only.
+        self.lane("new", "chart-fix")
+        config = os.path.join(self.common, "config")
+        os.rename(config, config + ".moved")
+        os.mkfifo(config)
+        mod = load_lane_script()
+        here = os.getcwd()
+        try:
+            for cwd in (self.main, self.lane_path("chart-fix")):
+                with self.subTest(cwd=cwd), \
+                        mock.patch.object(mod.lanelib, "resolve", lambda *a, **k: None):
+                    os.chdir(cwd)
+                    with self.assertRaisesRegex(mod.LaneError, "config is not a regular file"):
+                        mod.repo_here()
+        finally:
+            os.chdir(here)
+            os.unlink(config)
+            os.rename(config + ".moved", config)
+
+    def test_move_marker_refuses_a_fifo(self):
+        mod = load_lane_script()
+        top = os.path.join(self.tmp, "top")
+        os.makedirs(os.path.join(top, mod.lanelib.NEXT_DIR))
+        os.mkfifo(os.path.join(top, mod.lanelib.NEXT_DIR, mod.ADOPTING))
+        with self.assertRaisesRegex(mod.LaneError, "not a regular file"):
+            mod.move_marker(types.SimpleNamespace(toplevel=top))
+
 
 class ConfigTrust(LanesRepo):
     """`new` and `adopt` run the config's `setup` sandbox-off, so the config lives in the state
@@ -1782,6 +1837,61 @@ class RecordTrust(LanesRepo):
         p = self.run_lane("claim", "7", cwd=self.lane_path("chart-fix"))
         self.assertEqual(p.returncode, 1)
         self.assertNotIn("#7", self.read(os.path.join(moved, "chart-fix", "lane.json")))
+
+    def test_add_exclude_refuses_a_link_or_a_fifo(self):
+        # LR8 and the link refusal, called directly: `lane new`'s tripwire stops sooner. A fifo
+        # planted after the read is refused at the append too.
+        exclude = os.path.join(self.common, "info", "exclude")
+        mod = load_lane_script()
+        repo = types.SimpleNamespace(common_dir=self.common)
+        real_makedirs = os.makedirs
+
+        readers = []
+
+        def plant_after_read(*a, **k):
+            real_makedirs(*a, **k)
+            os.mkfifo(exclude)
+
+        def plant_with_a_reader(*a, **k):
+            plant_after_read(*a, **k)
+            readers.append(os.open(exclude, os.O_RDONLY | os.O_NONBLOCK))
+
+        def link(path):
+            os.symlink(os.path.join(self.tmp, "victim"), path)
+        for name, make, patches, why in (
+                ("link", link, [], "is a symlink"),
+                ("fifo", os.mkfifo, [], "is not a regular file"),
+                ("fifo after the read", None,
+                 [mock.patch.object(mod.os, "makedirs", plant_after_read)],
+                 "is not a regular file"),
+                ("fifo with a reader after the read", None,
+                 [mock.patch.object(mod.os, "makedirs", plant_with_a_reader)],
+                 "is not a regular file")):
+            with self.subTest(name):
+                os.remove(exclude)
+                if make:
+                    make(exclude)
+                errors = []
+
+                def call():
+                    with contextlib.ExitStack() as stack:
+                        for p in patches:
+                            stack.enter_context(p)
+                        try:
+                            mod.add_exclude(repo)
+                        except mod.LaneError as e:
+                            errors.append(str(e))
+                t = threading.Thread(target=call, daemon=True)
+                t.start()
+                t.join(10)
+                self.assertFalse(t.is_alive(), "add_exclude is still in its open")
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(why, errors[0])
+                for fd in readers:
+                    os.close(fd)
+                readers.clear()
+                os.remove(exclude)
+                self.write(exclude, "")
 
 
 FAKE = r'''

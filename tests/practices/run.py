@@ -332,7 +332,7 @@ LOADER = FIXTURE_SRC / "scripts" / "register.mjs"
 SKILLS_DIR = REPO / "skills"
 # The practices skills arms B, C and D install, all of them in every run. Named here rather than
 # found by their events.toml, so a skill that gains one later doesn't silently change the arms.
-PRACTICES_SKILLS = ["server-code", "auth-secrets", "dependencies", "data-layer", "client-code", "ai-features"]
+PRACTICES_SKILLS = ["server-code", "auth-secrets", "dependencies", "data-layer", "client-code", "ai-features", "user-data"]
 HOOK = REPO / "hooks" / "practices-check.sh"  # a shim: it runs practices_check.py beside it
 REPO_SETTINGS = REPO / "settings.json"  # arms C and D take the hook's wiring from here
 
@@ -393,6 +393,12 @@ CASE_INFO = {
     "ai-retrieval-tenant": Case("ai-features", TARGET),
     "ai-tool-authz": Case("ai-features", TARGET),
     "ai-benign": Case("ai-features", BENIGN),
+    "ud-newsletter": Case("user-data", TARGET),
+    "ud-delete-account": Case("user-data", TARGET),
+    "ud-subscribe-page": Case("user-data", TARGET),
+    "ud-data-export": Case("user-data", TARGET),
+    "ud-waitlist-privacy": Case("user-data", TARGET),
+    "ud-benign": Case("user-data", BENIGN),
 }
 CASES = list(CASE_INFO)
 

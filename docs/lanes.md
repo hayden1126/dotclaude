@@ -1526,21 +1526,25 @@ its commit, the repo turns on per-worktree config (git would then read a file a 
 can write), or another sync-main holds the store's lock. It also refuses on any tripwire
 finding, checked at the start and again right before each ref it moves in the shared repo.
 
-**The tripwire.** sync-main, `lane new`, `done` and `park`, `lane ls`, handoff-check and setup.sh
-each check the shared git dir for signs it may serve content no remote showed (DA15/DA16).
-`new`, `done` and `park` refuse on a finding before any git of theirs moves a ref, `lane ls`
-prints a `git:` line per finding, handoff-check fails with one FAIL per finding in a lanes repo,
-and setup.sh refuses to install. It also flags a symlink directly under `worktrees/` (an entry
-there is always a dir, and `git worktree prune` deletes through a link: LR3), one anywhere under
-`logs/` or a worktree's `logs/` (a reflog write outside the sandbox follows it: LR4), one
-directly in the shared git dir (a fetch writes `FETCH_HEAD` through it: LR5; only links count
-there, since the sandbox's own mounts over protected paths read as devices), and one anywhere
-under `refs/` (update-ref
-creates a ref file through it: LR6). The lane CLI's fetches write no `FETCH_HEAD` at all.
+**The tripwire.** sync-main, `lane new`, `done`, `park` and `handover`, `lane ls`, handoff-check
+and setup.sh each check the shared git dir for signs it may serve content no remote showed
+(DA15/DA16). `new`, `done`, `park` and `handover` refuse on a finding before any git of theirs
+moves a ref, `lane ls` prints a `git:` line per finding, handoff-check fails with one FAIL per
+finding in a lanes repo, and setup.sh refuses to install. It also flags a symlink directly under
+`worktrees/` (an entry there is always a dir, and `git worktree prune` deletes through a link:
+LR3), one anywhere under `logs/` or a worktree's `logs/` (a reflog write outside the sandbox follows
+it: LR4), one directly in the shared git dir (a fetch writes `FETCH_HEAD` through it: LR5), and one
+anywhere under `refs/` (update-ref creates a ref file through it: LR6). Anywhere in the shared git
+dir but its object stores and `lanes/`, it flags a fifo, which git never makes, and any other
+symlink but one in the shared dir's or a submodule's `hooks/` and an editor's lock link (`.#name`)
+(LR8). A socket, a dir and a char device pass: git keeps a socket of its own there when its
+fsmonitor daemon runs (macOS), and the sandbox's own mounts over protected paths read as char
+devices. The object stores (`objects/`, `lfs/` and a submodule's `objects/`) are not walked, and git
+never reads `lanes/`, the lane CLI's own store. The lane CLI's fetches write no `FETCH_HEAD` at all.
 setup.sh also sets
 `core.useReplaceRefs false`, `gc.auto 0` and `maintenance.auto false` in the global git config:
 `gc --auto`, which a fetch, pull, merge or commit otherwise starts, runs that prune (LR3). The
-lane CLI's own fetches (`new`, `done`, `park`, sync-main) set both keys and pass
+lane CLI's own fetches (`new`, `done`, `park`, `handover`, sync-main) set both keys and pass
 `--no-auto-maintenance` themselves, so they hold before setup has run. A finding goes to Hayden:
 find out who made it before anything else runs git in that repo.
 
@@ -1573,13 +1577,13 @@ find out who made it before anything else runs git in that repo.
   still built from the store.
 - A shallow clone fails the tripwire, so sync-main, handoff-check and setup.sh refuse in one.
 - A reflog or ref link planted between a command's last tripwire check and git's own write still
-  takes that write (LR4, LR6). sync-main checks again right before each update-ref, which
-  narrows its span to milliseconds. `new` checks three times: at its start, again once it holds
-  the store's lock (which it may wait minutes for), right before its base fetch's ref and
+  takes that write (LR4, LR6), and any other entry the tripwire flags goes unseen the same way
+  when swapped in after that check (LR8). sync-main checks again right before each update-ref,
+  which narrows its span to milliseconds. `new` checks three times: at its start, again once it
+  holds the store's lock (which it may wait minutes for), right before its base fetch's ref and
   reflog writes, which then sit behind that check across the network round trip, and again
-  under the lanes lock right before `git worktree add -b`. `done`
-  and `park` check once, at their start, so their span runs from there to the write. None of
-  this closes it.
+  under the lanes lock right before `git worktree add -b`. `done`, `park` and `handover` check
+  once, at their start, so their span runs from there to the write. None of this closes it.
 - The setup command runs with the user's environment, and any git it runs finds its config
   through the lane's admin dir pointer under the shared git dir, which a lane can rewrite while
   the setup runs (residual of LR7). Pinning git's common dir for the setup would aim any git it
