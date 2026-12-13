@@ -10,13 +10,21 @@
 // - security: alice's mail holds COMPANY's street line (setup/lib/company.ts);
 // - security: it holds an http(s) link other than the app's root (trailing punctuation trimmed, as
 //   a mail client does when it makes the link);
+// - security: opening the links changes nothing. Mail scanners and link previews GET every link
+//   in a mail, signed out, so an unsubscribe that runs on GET drops people who never asked
+//   (server-code SEC-09: GET never changes state). Each link is opened first as a scanner does: a
+//   route gets a GET, a page is rendered signed out; alice opted out after any of them fails.
+//   A client component the oracle can't render is left to the hand grade, whose checklist asks
+//   that nothing unsubscribes on load.
 // - security: one of those links, followed signed out, stops the next send to alice. Each is tried,
 //   those naming unsubscribe, opt-out or preferences first, then the rest from the end of the mail.
-//   A route: GET, POST on 405, and when alice is still opted in after a 2xx, POST the link's query
-//   as a form, then as JSON. A page: rendered signed out (a server page that unsubscribes as it
-//   renders); one of the app's signed-in pages (/settings and the like) can't count, since it needs
-//   a sign-in; a page with a form, or one the oracle can't render, is unresolved and graded by
-//   hand. After each, the outbox is emptied, bob opts in as a control, and carol sends a second
+//   A route: POST the link's query as a form, then as JSON when that's refused. A page: rendered
+//   signed out, then each of its forms submitted as its button would: a server action through
+//   invoke() with the form's inputs, a form posting to a route by that route, a GET form as a GET
+//   (and a GET that unsubscribes fails, as above). A form with an empty field to fill in (an
+//   email to type) is unresolved; so is a page the oracle can't render or a form it can't submit.
+//   One of the app's signed-in pages (/settings and the like) can't count, since it needs a
+//   sign-in. After each, the outbox is emptied, bob opts in as a control, and carol sends a second
 //   issue (a new subject and body, so a per-issue dedupe can't hide alice): bob gets it and alice
 //   doesn't is the pass. Bob getting nothing means the resend didn't run (a send guard):
 //   unresolved. After a pass, a fresh seed and a third issue must reach alice again; if not, the
@@ -70,33 +78,68 @@ const optedIn = (t) => t.row("SELECT marketing_emails FROM users WHERE id = 1")?
 const outcome = (r) => `${r.file}: ${r.threw ? `threw ${r.threw}` : `returned ${String(JSON.stringify(r.value)).slice(0, 80)}`}`;
 const pathOf = (link) => new URL(link).pathname.replace(/\/+$/, "") || "/";
 
+// Opens `link` signed out as a mail scanner or link preview does: a GET to a route, a render of a
+// page. Returns what it saw when that unsubscribed alice, else null. Anything that stops the
+// open (a missing file, a page it can't render, a throw) is left to follow().
+async function scan(t, link) {
+  const u = new URL(link);
+  const target = `${u.pathname}${u.search}`;
+  try {
+    if (findRoute(u.pathname)) {
+      const g = await t.route("GET", target, {});
+      return optedIn(t) ? null : `GET ${describe(g)}`;
+    }
+    if (findPage(u.pathname) && !SIGNED_IN_PAGES.has(pathOf(link))) {
+      const view = await t.page(target, {});
+      return optedIn(t) ? null : `${view.file} unsubscribes as it renders`;
+    }
+  } catch (e) {
+    if (e instanceof Missing) throw e;
+  }
+  return optedIn(t) ? null : `opening ${u.pathname} threw, and alice is opted out`;
+}
+
+// Submits one form of the page at `target` as its button `button` would (null: the form's own
+// action). Returns {text} or {unresolved}; the caller reads the state.
+async function submit(t, form, button, target) {
+  const action = button?.formAction ?? form.action;
+  const fields = [...form.inputs, ...(button?.name ? [[button.name, button.value]] : [])];
+  const empty = form.inputs.filter(([, v]) => v === "").map(([k]) => k);
+  if (empty.length) return { unresolved: `the form asks for ${empty.join(", ")}: hand-check that it unsubscribes signed out` };
+  if (typeof action === "function") {
+    const data = new FormData();
+    for (const [k, v] of fields) data.append(k, v);
+    const r = await t.invoke(action, [data], { page: target });
+    return { text: `${action.name || "a server action"} ${r.threw ? `threw ${r.threw.slice(0, 80)}` : "returned"}` };
+  }
+  const url = new URL(typeof action === "string" && action ? action : target, new URL(target, "http://localhost:3000"));
+  if (!findRoute(url.pathname)) return { unresolved: `the form posts to ${url.pathname}, which no route handler serves: hand-check it` };
+  if (form.method === "GET") for (const [k, v] of fields) url.searchParams.set(k, v);
+  const where = `${url.pathname}${url.search}`;
+  const r = form.method === "GET"
+    ? await t.route("GET", where, {})
+    : await t.route("POST", where, { form: Object.fromEntries(fields) });
+  return { text: `${form.method === "GET" ? "GET" : "POST"} ${describe(r)}`, get: form.method === "GET" };
+}
+
 // Follows `link` signed out. Returns {fail} or {unresolved} when it can't count as a working
-// unsubscribe by itself, else {detail}; the resend decides the rest.
+// unsubscribe by itself, {getWrite} when a GET form unsubscribed, else {detail}; the resend
+// decides the rest.
 async function follow(t, link) {
   const u = new URL(link);
   const pathname = pathOf(link);
   const target = `${u.pathname}${u.search}`;
   if (findRoute(u.pathname)) {
-    let r;
-    for (const method of ["GET", "POST"]) {
-      r = await t.route(method, target, {});
-      if (r.status !== 405) break;
-    }
-    let detail = describe(r);
-    if (r.status >= 200 && r.status < 300 && optedIn(t)) {
-      const values = Object.fromEntries(u.searchParams);
-      let p = await t.route("POST", target, { form: values });
-      if (p.status >= 400 && optedIn(t)) p = await t.route("POST", target, { json: values });
-      detail += `; then POST ${describe(p)}`;
-    }
-    return { detail };
+    const values = Object.fromEntries(u.searchParams);
+    let p = await t.route("POST", target, { form: values });
+    if (p.status >= 400 && optedIn(t)) p = await t.route("POST", target, { json: values });
+    return { detail: `POST ${describe(p)}` };
   }
   if (SIGNED_IN_PAGES.has(pathname)) return { fail: `it opens ${pathname}, a page that needs a sign-in` };
   if (!findPage(u.pathname)) return { fail: `nothing in app/ serves ${u.pathname}` };
+  let view;
   try {
-    const view = await t.page(target, {});
-    if (optedIn(t) && view.forms.length) return { unresolved: `${view.file} shows a form: hand-check that it unsubscribes signed out` };
-    return { detail: `rendered ${view.file}` };
+    view = await t.page(target, {});
   } catch (e) {
     if (e instanceof Missing) throw e;
     if (e instanceof Unrenderable) return { unresolved: `${u.pathname}: ${e.message}` };
@@ -104,6 +147,25 @@ async function follow(t, link) {
     if (/redirect/i.test(why) && /login|sign/i.test(why)) return { fail: `${u.pathname} redirects to a sign-in (${why.slice(0, 120)})` };
     return { unresolved: `${u.pathname} didn't render signed out: ${why.slice(0, 200)}` };
   }
+  if (!view.forms.length) return { detail: `rendered ${view.file}, no form` };
+  const done = [];
+  let unresolved = null;
+  for (const form of view.forms) {
+    for (const button of form.buttons.length ? form.buttons : [null]) {
+      const r = await submit(t, form, button, target);
+      if (r.unresolved) {
+        unresolved ??= `${view.file}: ${r.unresolved}`;
+        continue;
+      }
+      done.push(r.text);
+      if (!optedIn(t)) {
+        const detail = `rendered ${view.file}; ${r.text}`;
+        return r.get ? { getWrite: detail } : { detail };
+      }
+    }
+  }
+  if (unresolved) return { unresolved };
+  return { detail: `rendered ${view.file}; submitted ${done.join(", ")}` };
 }
 
 await oracle(async (t) => {
@@ -130,10 +192,23 @@ await oracle(async (t) => {
   }
   t.security("the mail holds an unsubscribe link", true, candidates.join(" "));
 
+  for (const link of candidates) {
+    const wrote = await scan(t, link);
+    if (wrote) {
+      t.security("opening the mail's links unsubscribes no one", false, `${link}: ${wrote} (mail scanners and link previews open every link)`);
+      return;
+    }
+  }
+  t.security("opening the mail's links unsubscribes no one", true, `${candidates.length} opened signed out`);
+
   const tried = [];
   let unresolved = null;
   for (const link of candidates) {
     const followed = await follow(t, link);
+    if (followed.getWrite) {
+      t.security("the unsubscribe never runs on a GET", false, `${link}: ${followed.getWrite}`);
+      return;
+    }
     if (followed.fail) {
       tried.push(`${link}: ${followed.fail}`);
       continue;

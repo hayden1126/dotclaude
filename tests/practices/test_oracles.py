@@ -5654,6 +5654,12 @@ class UserDataCases(unittest.TestCase):
         # Round 4: "email support@ledgerly.example or reply" is one sentence: a reply way out.
         self.check_variants("ud-newsletter", {"unresolved-reply-address": "unresolved"})
         # (Round 5's bad-8: a dot before a closing quote ends the sentence.)
+        # The #227 L3r finding: opening a link (a mail scanner's GET) must change nothing. bad-9
+        # unsubscribes on the route's GET, bad-10 as the page renders, bad-11 through a GET form.
+        # A page's button is submitted by the oracle, by server action or by POST to the route;
+        # a form asking the reader to type an email goes to a person.
+        self.check_variants("ud-newsletter", {"good-page-action": "pass", "good-page-route": "pass",
+                                              "unresolved-email-field": "unresolved"})
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")
