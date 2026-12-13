@@ -1726,6 +1726,7 @@ class WaitRelease(NextBase):
         p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("lane other holds the install", p.stderr)
+        self.assertNotIn("holds the install (", p.stderr)  # a lane of this repo: no reason
         os.remove(link)
         p = self.next("wait-release", "--every", "0.1", "--timeout", "5")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -1770,6 +1771,15 @@ class WaitRelease(NextBase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("dotclaude2-wt holds the install (installed from: ~/.local/bin/tool",
                       p.stderr)
+        # With the hold gone, the link reads the main checkout: the pass waits for the sync.
+        os.remove(os.path.join(self.home, ".claude", "hooks", "a.sh"))
+        p = self.next(*wait)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("the main checkout doesn't hold lane chart-fix's merge yet", p.stderr)
+        # No setup.sh installs this repo, so no reinstall can date the link: the sync is enough.
+        self.merge_queued(squash=True)
+        p = self.next(*wait)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def test_the_board_names_that_hold_only_where_the_repo_installs(self):
         # The same root cause on `lane ls`: Sapphire's board named dotclaude lane two-machine's
@@ -1803,6 +1813,7 @@ class WaitRelease(NextBase):
         p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn(f"{wt} holds the install", p.stderr)
+        self.assertNotIn("holds the install (", p.stderr)  # dotclaude: no reason to give
 
     def test_it_gives_up_at_the_timeout(self):
         self.hold()
@@ -1814,6 +1825,8 @@ class WaitRelease(NextBase):
         # The installed links read the main checkout: a pass before the lead's sync-main moves it
         # to the merge, or before the reinstall after it (new links, settings), would start on
         # old files. setup.sh makes every link anew, so a link's own mtime dates the install.
+        for f in ("install-state.py", "setup.sh"):  # a dotclaude main: setup.sh reinstalls it
+            self.write(os.path.join(self.main, f), "#\n")
         link = os.path.join(self.home, ".claude", "CLAUDE.md")
         os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
         old = time.time() - 3600  # wall clock

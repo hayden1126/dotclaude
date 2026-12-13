@@ -1220,7 +1220,8 @@ dotclaude lane's hold, and Sapphire's board named it: `holders` counts any dotcl
 lane for every repo, which setup.sh needs to refuse a stray clone, and the `install.lock` look
 read dotclaude's lock whatever the repo. Limit: a repo other than dotclaude that does install
 from its checkout still waits on, and shows, another clone's hold; the wait's message and the
-board line then name why it counts as installing.
+board line then name why it counts as installing. Such a repo waits for the sync but not the
+reinstall: `installed_at` dates only setup.sh's links, and no setup.sh installs it.
 
 ## Bug reports from other repos (lane bug-route, 2026-10-18)
 

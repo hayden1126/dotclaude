@@ -74,10 +74,11 @@ lane's HEAD is pushed; `check` exits 1 naming the files it changes that the queu
 `--merged` skips that check), moves the lane to that branch with the base merged in (straight
 to the merge when it has no conflict, else a switch and then the merge; or a rebase onto the
 base, with init's --next-rebase) and removes .lane-next, refusing first, with nothing changed,
-when that would write a path it can't write here; `drop` removes a clean one, keeping the branch; `wait-release` exits 0 once no
+when that would write a path it can't write here; `drop` removes a clean one, keeping the branch;
+`wait-release`, in a repo that installs from its checkout (or can't tell), exits 0 once no
 installed link points into any lane and, where links read the main checkout, that checkout
-holds the queued PR's merge and setup.sh installed from it since; 1 at its timeout. `done` refuses a lane while .lane-next
-stands.
+holds the queued PR's merge and (in dotclaude) setup.sh installed from it since, and in any
+other repo at once; 1 at its timeout. `done` refuses a lane while .lane-next stands.
 
 The lead is the main-checkout session that last acted as lead: a bare `init`, `new`, `adopt`,
 `open` (not `--print`), `done` or `park` that succeeds from an interactive session in the main checkout,
@@ -10778,7 +10779,8 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
     lane, this one or another (install_state's holders, the board's `install: held by` line);
     or links read the main
     checkout, and either its HEAD doesn't hold head (the queued PR's; the lead's sync-main brings
-    it) or setup.sh last installed from it before that sync (the lead's reinstall follows).
+    it) or, in a dotclaude checkout, setup.sh last installed from it before that sync (the lead's
+    reinstall follows).
     None at once in a repo that doesn't install from its checkout (install_mode): there no
     install, hold or setup.sh run decides what a fresh session loads, so a dotclaude lane's hold
     (which holders counts for every repo, to refuse a stray clone's setup.sh) never holds its
@@ -10808,8 +10810,11 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
         synced = synced_at(repo, head)
         if synced is None:
             return f"the main checkout doesn't hold lane {lane['id']}'s merge yet"
+        # The reinstall is setup.sh's, so only a dotclaude checkout has one to wait for:
+        # elsewhere installed_at, which dates only setup.sh's links, would never pass.
         installed = state.installed_at(repo.main)
-        if installed is None or installed < synced - MERGE_SLACK:
+        if state.dotclaude(repo.main) and (installed is None
+                                           or installed < synced - MERGE_SLACK):
             return f"the lead's reinstall from main hasn't run since lane {lane['id']}'s merge"
     # Again after the reads: a run that took the lock after the first look may have remade only
     # some links by then, so the newest mtime above passed on a half install. Free now means any
@@ -11045,11 +11050,12 @@ def parser() -> argparse.ArgumentParser:
                    help="skip the check that the base holds the queued PR (a squash merge whose "
                         "lines main changed since; gh shows it MERGED)")
     verbs.add_parser("drop", help="remove a clean .lane-next, keeping its branch")
-    q = verbs.add_parser("wait-release", help="in a repo that installs from its checkout, wait "
-                                              "until no installed link points into a lane "
-                                              "and, where links read the main checkout, it "
-                                              "holds the lane's merge, installed since (elsewhere "
-                                              "exit 0 at once); exit 1 at the timeout")
+    q = verbs.add_parser("wait-release", help="wait until no installed link points into a "
+                                              "lane and, where links read the main checkout, "
+                                              "it holds the lane's merge (in dotclaude, "
+                                              "installed since); a repo that doesn't install "
+                                              "from its checkout exits 0 at once; exit 1 at "
+                                              "the timeout")
     q.add_argument("--every", type=float, default=NEXT_EVERY, metavar="SECS",
                    help=f"seconds between looks (default {NEXT_EVERY:g})")
     q.add_argument("--timeout", type=float, default=NEXT_TIMEOUT, metavar="SECS",
