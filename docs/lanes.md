@@ -2054,7 +2054,9 @@ device name `lane init` would refuse. The tab bar strips the key as it strips a 
 
 **The lead claim.** An explicit `lane lead` stamps a claim (its time, beside the lead record in
 the state dir, which no sandboxed Bash can write). On a device with a coordination repo it then
-runs the sync to publish it, and a failed publish only warns: the lead is taken here either way. The
+runs the sync to publish it. A failed publish warns and takes the claim back to the one stamped
+before (removed when there was none): the lead is taken on this device only ("The lead's notes",
+below). The
 lane-identity hook's heal on a resume (`lane lead --expect-sid`) moves the lead record but never
 stamps the claim, so a resume on one device can't take the lead back from another device that
 claimed it since. The claim publishes from every repo: an opted-in repo's ledger carries it beside
@@ -2128,7 +2130,11 @@ is told the exact `git switch -c <lead> origin/main` to run; `lane lead` never s
 itself. Then it takes the lead and syncs, which publishes the notes from here. When the fetch
 fails (offline, or the coordination repo unreachable), the lead is taken on this device only: no
 claim is stamped, so other devices still see their lead and this device publishes no notes over
-ones it never read. Rerun `lane lead` once the sync works. The `--expect-sid` heal and the
+ones it never read. So it is when the fetch works but the sync that publishes the new claim fails
+(or the second one, after a stamp past a claim ahead): the claim is taken back to the one stamped
+before (removed when there was none), since a claim no other device saw would win this device's
+later syncs and publish its notes over newer ones. Rerun `lane lead` once the sync works. The
+`--expect-sid` heal and the
 implicit take of a lead act never pull.
 
 **`lane addr` for a session on another device.** `lane addr lead`, when the newest claim is
@@ -2166,6 +2172,10 @@ its next prompt. A `lane lead` whose fetch fails takes the lead on this device o
 no claim: other devices still name their lead, and this device's syncs publish its notes only
 while a claim it stamped earlier is still the newest, so they never pass over notes it never
 read. Rerun `lane lead` once the fetch works to claim the lead and pull the newest notes. A
+`lane lead` whose claim publish fails takes its claim back, as above; when the coordination repo
+did take the push and only the reply was lost (or the first sync published and the second
+failed), it holds the newer claim while this device keeps the older one, and this device's next
+sync republishes the older one. A
 `lane handover` rerun once the worktree is gone judges and names the branch in `handoverBranch`,
 which lives in `lane.json`, so a lane's sandbox can write it. It is read only then, at the same
 trust as `lane.json`'s `branch`, which every handover names. Whatever branch the receiver is

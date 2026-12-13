@@ -779,6 +779,61 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
         self.assertEqual(res["rc"], 0, res["err"])
         self.assertEqual(self.tip(), mine)
 
+    def refuse_pc_pushes(self):
+        """The coordination repo refuses pushes to device/pc (a fetch still works) until the
+        returned callable runs."""
+        hook = os.path.join(self.coord_dir, "hooks", "pre-receive")
+        self.write(hook, "#!/bin/sh\nwhile read old new ref; do\n  [ \"$ref\" = "
+                         "refs/heads/device/pc ] && { echo refused in tests >&2; exit 1; }\n"
+                         "done\nexit 0\n")
+        os.chmod(hook, 0o755)
+        return lambda: os.unlink(hook)
+
+    def test_a_claim_whose_publish_fails_is_taken_back(self):
+        # Review round 2: `lane lead` stamped its claim, its publish failed and only warned, so
+        # pc held a claim no other device saw. pc's next sync published it, and with it pc's
+        # notes over mac's later ones, never read; mac's next `lane lead` would pull pc's over
+        # its own. Taken back, pc stays a local lead, publishes nothing, and its rerun sees both
+        # sides changed.
+        old = test_coord.stamp(600)
+        self.claim_on(old)  # an older claim of pc's, stamped before mac led
+        self.mac_notes(self.MAC_STATUS)
+        allow = self.refuse_pc_pushes()
+        pid, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
+        self.assertIn("lead notes: committed mac's", res["out"])  # the fetch worked
+        self.assertIn("coord: the lead claim isn't published", res["err"])
+        self.assertIn("the lead is taken on this device only: its claim is back to the one "
+                      "stamped before", res["err"])
+        self.assertIn("Rerun `lane lead` once the sync works", res["err"])
+        self.assertEqual(lanelib.read_claim(self.repo()), old)
+        allow()
+        # mac, still the lead everywhere else, writes on and syncs (no new claim); so does pc.
+        self.commit("STATUS.md", self.MAC_STATUS + "mac's next line\n", cwd=self.mac.main)
+        self.mac.lane("sync")
+        self.commit("STATUS.md", self.MAC_STATUS + "pc's line\n")
+        mine = self.tip()
+        self.lane("sync")
+        self.assertNotIn("pc's line", (self.notes("pc") or {}).get("STATUS.md", ""))
+        self.assertIn("mac's next line", self.notes("mac")["STATUS.md"])
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 1, res["out"] + res["err"])
+        for needle in ("The lead was not taken", "changed on both devices"):
+            self.assertIn(needle, res["err"])
+        self.assertEqual((self.tip(), lanelib.read_claim(self.repo())), (mine, old))
+
+    def test_a_first_claim_whose_publish_fails_is_removed(self):
+        self.mac_notes(self.MAC_STATUS)
+        allow = self.refuse_pc_pushes()
+        pid, res = self.act(["lead"])
+        allow()
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
+        self.assertIn("the lead is taken on this device only: the claim it stamped was taken "
+                      "back", res["err"])
+        self.assertFalse(os.path.exists(self.claim_path))
+
     def test_equal_notes_pull_nothing(self):
         before = self.tip()
         self.mac_notes(None)  # mac's branch holds main's notes

@@ -6703,10 +6703,11 @@ def cmd_lead(args) -> None:
     """Hand the lead to the session that runs this, for `addr lead`, the board's footer and the
     tab bar to name. An explicit `lane lead` (no --expect-sid) also stamps the lead claim
     (lanelib.write_claim) and, on a device with a coordination repo, syncs to publish it, so
-    another device's `addr lead` points here; that sync only warns when it fails. Before any of
-    that, on such a device, it takes the lead's notes the device that held the newest claim
-    published (take_notes), and refuses, taking nothing, when they can't be taken. When the
-    fetch fails, it takes the lead on this device only and stamps no claim. The
+    another device's `addr lead` points here. When that sync fails, the claim is taken back to
+    what it was before the stamp (none: removed), and the lead is taken on this device only.
+    Before any of that, on such a device, it takes the lead's notes the device that held the
+    newest claim published (take_notes), and refuses, taking nothing, when they can't be taken.
+    When the fetch fails, it takes the lead on this device only and stamps no claim. The
     --expect-sid form is the lane-identity hook's heal of the same lead on a resume: it moves
     the record and never re-stamps the claim or pulls notes, or a resume on one device would
     take the lead back from another that claimed it since."""
@@ -6724,16 +6725,37 @@ def cmd_lead(args) -> None:
         raise LaneError(f"can't write {repo.lead_path} ({e.strerror})")
     say(shown(f"lead of {repo.main}: session {rec['sessionId']} in {window_label(session)}"))
     if not checked:
-        warn("coord: the lead is taken on this device only: no claim was stamped, so other "
-             "devices still see their lead and this one publishes no notes over theirs. "
-             "Rerun `lane lead` once the sync works, to claim the lead and pull their notes")
+        warn(local_lead("no claim was stamped"))
     elif args.expect_sid is None:
+        old = lanelib.read_claim(repo)
         try:
             lanelib.write_claim(repo, claim_after(repo, rec["at"]))
         except OSError as e:
             raise LaneError(f"the lead is recorded, but its claim for other devices isn't: "
                             f"can't write {repo.claim_path} ({e.strerror})")
-        publish_claim(repo)
+        if not publish_claim(repo):
+            # A claim no other device saw would win this device's later syncs, which would
+            # then publish notes over theirs, never read (review round 2): taken back.
+            try:
+                if old is None:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(repo.claim_path)
+                else:
+                    lanelib.write_claim(repo, old)
+            except OSError as e:
+                raise LaneError(f"the lead is recorded, but its claim, never published, can't "
+                                f"be taken back: {repo.claim_path} ({e.strerror}). Rerun `lane "
+                                "lead` once the sync works")
+            warn(local_lead("the claim it stamped was taken back" if old is None else
+                            "its claim is back to the one stamped before"))
+
+
+def local_lead(how: str) -> str:
+    """The warning of a `lane lead` that took the lead on this device only, how saying what
+    became of its claim (Hayden's "Local lead only", 2026-12-13)."""
+    return (f"coord: the lead is taken on this device only: {how}, so other devices still see "
+            "their lead and this one publishes no notes over theirs. Rerun `lane lead` once the "
+            "sync works, to claim the lead and pull their notes")
 
 
 def take_notes(repo: Repo) -> bool:
@@ -6929,29 +6951,31 @@ def claim_after(repo: Repo, at: str) -> str:
         .isoformat(timespec="seconds")
 
 
-def publish_claim(repo: Repo) -> None:
+def publish_claim(repo: Repo) -> bool:
     """`lane lead`'s last step on a device with a coordination repo: sync, publishing the claim
     (coord_sync does in any repo). When the sync brought another device's claim newer than the
     one just stamped (its clock ahead), the claim is stamped past it (claim_after) and synced
-    once more, never again. A failure only warns: the lead is taken here either way."""
+    once more, never again. False when a sync failed (it warns why): cmd_lead then takes the
+    claim back. True otherwise, with no coordination repo too."""
     try:
         coord = coord_config()
         if coord is None:
-            return
+            return True
         for line in coord_sync(repo, coord, publish=True):
             say(line)
         snap = coord_snapshot(coord)
         mine = lanelib.read_claim(repo)
         if snap is None or mine is None:
-            return
+            return True
         top = newest_claim(repo, coord, snap)
         if top and not top["own"]:
             lanelib.write_claim(repo, claim_after(repo, mine))
             for line in coord_sync(repo, coord, publish=True):
                 say(line)
     except (LaneError, OSError, lanelib.Untrusted, subprocess.SubprocessError) as e:
-        warn(f"coord: the lead claim isn't published ({e}). The lead is taken here: rerun a bare "
-             "`lane sync`")
+        warn(f"coord: the lead claim isn't published ({e})")
+        return False
+    return True
 
 
 def close_record(repo: Repo,
