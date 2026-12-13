@@ -1123,6 +1123,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     (two-machine's hold released), `./setup-tmux.sh` rc 0. two-machine stays open (Keep open: 3c-2).
     Merge order now: practices, lr8 #223, ctrlz-off #224 (Mac test fix first), pass-gate #225
     (resolves #222's handover against its gates), wait-scope #226; then LR9's lane.
+    Tell each at its unpark: two-machine 3c-2 (branch lead-notes from 823df53: lead notes via
+    lanes-coord, `lane new --reuse-branch` from origin/<b>, the receiver message) changes the lane
+    script, docs/lanes.md, SKILL.md and tests/lanes test_lead_claim/test_coord/test_handover, which
+    lr8, pass-gate and wait-scope also change. 3c-2 merges after them.
   - **2026-12-12: #221 (exam-prep round 3 retro) merged as 572fb87.** Chain: `lane sync-main 221`
     (303956d), reinstalled from main (the retro's hold released; settings differ only by the lane's
     paths once compared as JSON: a lane install orders keys differently, so a plain `diff` looks
