@@ -1313,6 +1313,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     checkout, but nothing checks it. Fix shape: the handoff gate refuses `gh pr ready` there
     unless install-state shows an install from that branch's head (and the PR body has a smoke
     line), or the lanes skill's ready step says it outright. Not picked.
+  - **Backlog from #222's handover smoke (2026-12-13, Mac lead):** (1) `lane new --reuse-branch`
+    with no local branch makes a fresh branch from origin/main instead of taking origin/<b>, so the
+    receiver must merge by hand (the handover's printed steps say so; for 3c-2 to tidy). (2) Lane's
+    git calls set GIT_GRAFT_FILE=/dev/null (lane:6770, :7403, a guard), and git then prints "<GIT_DIR>/
+    info/grafts is deprecated" hints that `done` passes through, which looks like a planted grafts
+    file. Cosmetic: add `-c advice.graftFileDeprecated=false` or strip the hint lines.
   - **Queued lane: LR9** (private FINDINGS id; found by lane lr8, 2026-12-12; Hayden picked its own
     lane after lr8). Open with `--private-fix` once lr8 merges; brief from FINDINGS.
   - **Overlap to tell sync-main-forward at its unpark:** two-machine 3c-1 (branch
