@@ -1730,6 +1730,57 @@ class WaitRelease(NextBase):
         p = self.next("wait-release", "--every", "0.1", "--timeout", "5")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def dotclaude_lane_holds(self):
+        """A separate dotclaude clone's lane holds the install: a link under ~/.claude into a
+        linked worktree whose root has install-state.py and setup.sh (install-state.py's
+        holders() counts it for every repo, so setup.sh refuses a stray clone)."""
+        repo, wt = os.path.join(self.tmp, "dotclaude2"), os.path.join(self.tmp, "dotclaude2-wt")
+        self.git("init", "-q", "-b", "main", repo, cwd=self.tmp)
+        for rel in ("install-state.py", "setup.sh", "hooks/a.sh"):
+            self.write(os.path.join(repo, rel), "#\n")
+        self.git("add", "-A", cwd=repo)
+        self.git("commit", "-qm", "files", cwd=repo)
+        self.git("worktree", "add", "-q", "-b", "wt", wt, cwd=repo)
+        hooks = os.path.join(self.home, ".claude", "hooks")
+        os.makedirs(hooks, exist_ok=True)
+        os.symlink(os.path.join(wt, "hooks", "a.sh"), os.path.join(hooks, "a.sh"))
+        return wt
+
+    def test_a_repo_that_installs_nothing_ignores_a_dotclaude_lanes_hold(self):
+        # A Sapphire lane's wait-release timed out on dotclaude lane two-machine's hold: nothing
+        # installed points into this repo, so no install can hold its pass.
+        self.dotclaude_lane_holds()
+        wait = ("wait-release", "--every", "0.1", "--timeout", "0.5")
+        p = self.next(*wait)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("holds no install", p.stdout)
+        # Nor does a setup.sh run in dotclaude (its install.lock).
+        state = os.path.join(self.env["XDG_STATE_HOME"], "dotclaude")
+        os.makedirs(state, exist_ok=True)
+        with open(os.path.join(state, "install.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = self.next(*wait)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        # A link made by hand into this main makes it count as installing: the hold waits again,
+        # and says why this repo counts, so it doesn't read as the old bug.
+        tool = os.path.join(self.home, ".local", "bin", "tool")
+        os.makedirs(os.path.dirname(tool), exist_ok=True)
+        os.symlink(os.path.join(self.main, "tool"), tool)
+        p = self.next(*wait)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("dotclaude2-wt holds the install (installed from: ~/.local/bin/tool",
+                      p.stderr)
+
+    def test_a_dotclaude_main_still_waits_on_that_hold(self):
+        # setup.sh from this main refuses while the clone's lane holds, so the lead's reinstall
+        # can't run: the pass waits.
+        wt = self.dotclaude_lane_holds()
+        for f in ("install-state.py", "setup.sh"):  # untracked at the root
+            self.write(os.path.join(self.main, f), "#\n")
+        p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(f"{wt} holds the install", p.stderr)
+
     def test_it_gives_up_at_the_timeout(self):
         self.hold()
         p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")

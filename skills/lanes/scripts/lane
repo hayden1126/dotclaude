@@ -9115,7 +9115,8 @@ def linked_by_setup():
 
 def install_mode(repo: Repo) -> tuple[bool, str]:
     """(strict, why): whether the repo installs from its checkout, so that sync-main refuses an
-    untracked file in a dir holding tracked files (Hayden's pick C, 2026-12-01). Decided by what
+    untracked file in a dir holding tracked files (Hayden's pick C, 2026-12-01), and `lane next
+    wait-release` waits on install holds (install_wait). Decided by what
     is installed, never by the repo's name: a dotclaude checkout (install-state.py and setup.sh
     at the main checkout's root), or a link in setup.sh's managed dirs (or a ~/.tmux.conf block
     line) pointing into the main checkout, any worktree git lists for it, any lane, or the lanes
@@ -10769,13 +10770,27 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
     lane, this one or another (install_state's holders, the board's `install: held by` line);
     or links read the main
     checkout, and either its HEAD doesn't hold head (the queued PR's; the lead's sync-main brings
-    it) or setup.sh last installed from it before that sync (the lead's reinstall follows)."""
+    it) or setup.sh last installed from it before that sync (the lead's reinstall follows).
+    None at once in a repo that doesn't install from its checkout (install_mode): there no
+    install, hold or setup.sh run decides what a fresh session loads, so a dotclaude lane's hold
+    (which holders counts for every repo, to refuse a stray clone's setup.sh) never holds its
+    pass. install_mode is strict when unsure, so then every check below runs. limit: in a repo
+    other than dotclaude that does install from its checkout (or that install_mode can't judge),
+    a dotclaude lane's hold and dotclaude's install.lock still hold the pass; a holder's message
+    then says why the repo counts as installing."""
+    strict, why = install_mode(repo)
+    if not strict:
+        return None
     state = install_state()
     lanes = {os.path.realpath(x["path"]): x["id"] for x in repo.lanes(shared=True)}
     for h in state.holders(repo.main):  # this lane's hold, or another's: the reinstall ends both
         who = lanes.get(h["root"], h["root"])
-        return (f"lane {lane['id']} still holds the install" if h["root"] == os.path.realpath(
-            repo.toplevel) else f"{'lane ' if h['root'] in lanes else ''}{who} holds the install")
+        if h["root"] == os.path.realpath(repo.toplevel):
+            return f"lane {lane['id']} still holds the install"
+        held = f"{'lane ' if h['root'] in lanes else ''}{who} holds the install"
+        # A dotclaude lane holding for a repo judged to install too: say why it was judged so (a
+        # hand-made link into it, a left-out record), or the wait reads as the old bug.
+        return held if state.dotclaude(repo.main) else f"{held} ({why})"
     running = ("install.lock is held: a setup.sh run is installing, or a `lane done` is checking "
                "the install")
     if install_running():
@@ -11021,10 +11036,11 @@ def parser() -> argparse.ArgumentParser:
                    help="skip the check that the base holds the queued PR (a squash merge whose "
                         "lines main changed since; gh shows it MERGED)")
     verbs.add_parser("drop", help="remove a clean .lane-next, keeping its branch")
-    q = verbs.add_parser("wait-release", help="wait until no installed link points into a lane "
+    q = verbs.add_parser("wait-release", help="in a repo that installs from its checkout, wait "
+                                              "until no installed link points into a lane "
                                               "and, where links read the main checkout, it "
-                                              "holds the lane's merge, installed since; exit 1 "
-                                              "at the timeout")
+                                              "holds the lane's merge, installed since (elsewhere "
+                                              "exit 0 at once); exit 1 at the timeout")
     q.add_argument("--every", type=float, default=NEXT_EVERY, metavar="SECS",
                    help=f"seconds between looks (default {NEXT_EVERY:g})")
     q.add_argument("--timeout", type=float, default=NEXT_TIMEOUT, metavar="SECS",
