@@ -5186,7 +5186,7 @@ def drop_admin_dirs(lane_id: str, wt_fd: int, admins: list[tuple[str, str]]) -> 
                        f"never reached its cleanup): {tree}"))
 
 
-def remove_worktree(repo: Repo, lane_id: str, path: str, wt_fd: int) -> None:
+def remove_worktree(repo: Repo, lane_id: str, path: str, wt_fd: int, verb: str = "done") -> None:
     """Remove lane lane_id's worktree at path (real) and its registration, as a plain `git
     worktree remove` would, but by fd. Run sandbox-off, git deletes by path: through a lane
     path swapped for a symlink it deleted another worktree whole (git 2.43, 2026-10-24), and it
@@ -5201,7 +5201,8 @@ def remove_worktree(repo: Repo, lane_id: str, path: str, wt_fd: int) -> None:
     by rmtree's fd walk, which never follows a link, so a removal that fails partway leaves
     nothing at the lane's path for the rerun's gates, and the rerun finishes it. Then the admin
     dir and any tree a trial left, by name under wt_fd, opened before either. Refuses before
-    deleting anything unless exactly one admin dir names the lane."""
+    deleting anything unless exactly one admin dir names the lane. verb is the command that
+    removes it (`done`, or `handover`), which every refusal names."""
     gitdir = os.path.join(path, ".git")
     base = os.path.join(repo.common_dir, "worktrees")
     own = [name for name, text in admin_dirs(wt_fd)
@@ -5211,7 +5212,7 @@ def remove_worktree(repo: Repo, lane_id: str, path: str, wt_fd: int) -> None:
            and os.path.realpath(os.path.join(base, name, text.rstrip(" \t\n\r"))) == gitdir]
     if len(own) != 1:
         raise LaneError(f"{len(own) or 'no'} admin dirs under git's worktrees dir name lane "
-                        f"{lane_id}'s worktree, so `done` can't tell its registration and "
+                        f"{lane_id}'s worktree, so `{verb}` can't tell its registration and "
                         "removed nothing: `git worktree list` shows what git has")
     # removable checked the lock where the tree exists; git refuses a locked one that is gone
     # too (a drive not mounted, say), and prune keeps it.
@@ -5227,9 +5228,9 @@ def remove_worktree(repo: Repo, lane_id: str, path: str, wt_fd: int) -> None:
     finally:
         os.close(afd)
     if locked:
-        raise LaneError(f"lane {lane_id}'s worktree is locked, so `done` won't remove it: unlock "
-                        "it (`git worktree list` names the locked one), then rerun "
-                        f"`lane done {lane_id}`")
+        raise LaneError(f"lane {lane_id}'s worktree is locked, so `{verb}` won't remove it: "
+                        "unlock it (`git worktree list` names the locked one), then rerun "
+                        f"`lane {verb} {lane_id}`")
     trials = trial_admin_dirs(repo, lane_id, path, wt_fd)
     remove_tree(lane_id, path, move=True)
     try:
@@ -7022,7 +7023,7 @@ def close_record(repo: Repo,
                         lanelib.update_lane(repo, lane_id,
                                             lambda x: x.update(handoverBranch=keep_branch))
                 try:
-                    remove_worktree(repo, lane_id, path, wt_fd)
+                    remove_worktree(repo, lane_id, path, wt_fd, verb)
                 except BaseException:
                     # Refused with the tree still at its path (renamed aside only once nothing
                     # refuses): the lane stays, so its judged branch goes again.

@@ -6,6 +6,7 @@ import datetime
 import glob
 import json
 import os
+import shutil
 from unittest import mock
 
 import test_cli  # by module: a class imported by name would have its tests collected here too
@@ -208,6 +209,20 @@ class Handover(HandoverBase):
         self.assertIn("branch chart-fix kept", out)
         self.assertEqual(self.archived()["state"], "handed-over")
         self.assertEqual(self.git("rev-parse", "chart-fix").strip(), head)
+
+    def test_a_locked_registration_names_handover(self):
+        # Lead L1: remove_worktree's refusals named `done` when handover called it. The tree is
+        # gone (a drive not mounted), so removable's own lock check never runs: git refuses a
+        # locked worktree there too, and so does the removal.
+        self.ready()
+        self.git("worktree", "lock", self.path)
+        shutil.rmtree(self.path)
+        p = self.run_lane("handover", "chart-fix")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("worktree is locked, so `handover` won't remove it", p.stderr)
+        self.assertIn("rerun `lane handover chart-fix`", p.stderr)
+        self.assertNotIn("done", p.stderr)
+        self.assertIsNone(self.archived())
 
     def test_cmd_handover_releases_the_finishing_lock(self):
         self.ready()
