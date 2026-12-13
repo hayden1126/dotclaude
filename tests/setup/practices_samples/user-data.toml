@@ -1,0 +1,1282 @@
+# Samples for skills/user-data/events.toml: for LEG-20, LEG-30 and LEG-10, code that must fire and
+# near misses that must not. The practices engine test runs each one. kind = "rule" is an edit to
+# `path` that writes `content`, the whole file after the edit (a Write), so `unless` reads the
+# same text.
+#
+# The firing samples spread the forms so every alternative of each `when` fires at least once, and
+# the near misses show every `unless` alternative excusing a file at least once.
+#
+# Known misses (documented below as samples that don't fire): a send helper under another name;
+# "unsubscribe", "postal" or "privacy" in a comment; a server-only checkout file. Accepted false
+# fires (documented as samples that fire): a settings file holding a marketing opt-in toggle and a
+# transactional mail; a transactional mail in a file that holds a bulk-mail word; a pricing page
+# that names where to cancel without linking it; a start button in a child component whose page
+# holds the terms; a form whose privacy link sits in a parent component. The review-1 section at
+# the end pins the fixes for an app's own campaign names, Postmark's broadcast stream, Mailgun's
+# dotted domain, `unsubscribed` and a sender's address: key, promoCode and utm_campaign, a
+# password toggle and a .js page; the review-2 and review-3 sections pin promo inside names and
+# its non-marketing lookalikes (promoted, promotion_code, promoCode, promo_code), Mailchimp's
+# Python package, an address string with an @, a password toggle in a variable, and the accepted
+# false fires of a .js end-to-end test and a constant-valued address: key.
+
+# ---------------------------------------------------------------- LEG-20: marketing email that must fire
+
+# Postmark's sendEmail, with the word newsletter.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/monthly.ts"
+content = '''
+import { ServerClient } from "postmark";
+const client = new ServerClient(process.env.POSTMARK_TOKEN!);
+// the monthly newsletter
+export async function mailIssue(to: string, html: string) {
+  await client.sendEmail({ From: "news@example.com", To: to, Subject: "This month", HtmlBody: html });
+}
+'''
+
+# Postmark's sendEmailBatch, with the word promo.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/spring.ts"
+content = '''
+export async function mailSpringOffer(list: string[], html: string) {
+  await client.sendEmailBatch(list.map((to) => ({ From: FROM, To: to, Subject: "Spring promo", HtmlBody: html })));
+}
+'''
+
+# nodemailer's transporter.sendMail, with the word announcement.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "server/announce.js"
+content = '''
+const nodemailer = require("nodemailer");
+const transporter = nodemailer.createTransport(smtp);
+async function announce(users, html) {
+  for (const u of users) await transporter.sendMail({ from: FROM, to: u.email, subject: "Product announcement", html });
+}
+'''
+
+# A snake_case send_..._email helper in Python, with the word subscribers.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "jobs/whats_new.py"
+content = '''
+def notify_all(subscribers, html):
+    for s in subscribers:
+        send_bulk_email(s.email, "What's new", html)
+'''
+
+# Resend's emails.send, with opted in.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/jobs/weekly.mjs"
+content = '''
+import { Resend } from "resend";
+const resend = new Resend(process.env.RESEND_API_KEY);
+// weekly mail to everyone who opted in
+export const run = async (u, subject, html) => resend.emails.send({ from: FROM, to: u.email, subject, html });
+'''
+
+# Resend's batch.send, with the word campaign.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/jobs/launch.ts"
+content = '''
+await resend.batch.send(recipients.map((to) => ({ from: FROM, to, subject: "Launch campaign", html })));
+'''
+
+# smtplib's sendmail, with mailing list.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "tasks/post_issue.py"
+content = '''
+import smtplib
+
+def post_issue(members, msg):
+    """Send an issue to the mailing list."""
+    with smtplib.SMTP("localhost") as s:
+        s.sendmail("news@example.com", members, msg.as_string())
+'''
+
+# smtplib's send_message, with opted_in.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "tasks/digest_mail.py"
+content = '''
+from email.message import EmailMessage
+
+def mail_everyone(smtp, users, body):
+    for user in users.filter(opted_in=True):
+        msg = EmailMessage()
+        msg["To"] = user.email
+        msg.set_content(body)
+        smtp.send_message(msg)
+'''
+
+# SendGrid's sgMail.send, with the word Newsletter.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "api/mail.cjs"
+content = '''
+const sgMail = require("@sendgrid/mail");
+module.exports = (to, html) => sgMail.send({ to, from: FROM, subject: "Newsletter", html });
+'''
+
+# SendGrid's sgMail.sendMultiple, with the word marketing.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "api/blast.js"
+content = '''
+// marketing mail to the whole list
+await sgMail.sendMultiple({ to: emails, from: FROM, subject, html });
+'''
+
+# SES SendEmailCommand, with the word newsletter.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/ses/issue.ts"
+content = '''
+import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
+// newsletter issue
+await ses.send(new SendEmailCommand({ FromEmailAddress: FROM, Destination: { ToAddresses: [to] }, Content: content }));
+'''
+
+# SES SendBulkEmailCommand, with the word subscribers.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/ses/bulk.ts"
+content = '''
+const entries = subscribers.map((s) => ({ Destination: { ToAddresses: [s.email] } }));
+await ses.send(new SendBulkEmailCommand({ FromEmailAddress: FROM, BulkEmailEntries: entries, DefaultContent: content }));
+'''
+
+# SES SendRawEmailCommand, with the word promo.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/ses/raw.ts"
+content = '''
+// holiday promo
+await ses.send(new SendRawEmailCommand({ RawMessage: { Data: raw } }));
+'''
+
+# SES SendTemplatedEmailCommand, with the word announcement.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/ses/templated.ts"
+content = '''
+// feature announcement
+await ses.send(new SendTemplatedEmailCommand({ Source: FROM, Destination: { ToAddresses: [to] }, Template: "feature", TemplateData: "{}" }));
+'''
+
+# SES SendBulkTemplatedEmailCommand, with the word campaign.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/ses/bulk-templated.ts"
+content = '''
+// re-engagement campaign
+await ses.send(new SendBulkTemplatedEmailCommand({ Source: FROM, Template: "comeback", Destinations: dests }));
+'''
+
+# Mailgun's messages.create with a domain name, with the word newsletter.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "lib/mailgun-send.ts"
+content = '''
+// newsletter fan-out
+await mg.messages.create(DOMAIN, { from: FROM, to: emails, subject, html });
+'''
+
+# Mailgun's messages.create with a quoted domain, with the word broadcast.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "lib/mg-broadcast.js"
+content = '''
+// broadcast to all users
+await mg.messages.create("mg.example.com", { from: FROM, to: emails, subject, html });
+'''
+
+# Cloudflare's new EmailMessage, with the word marketing.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "worker/src/mailer.ts"
+content = '''
+import { EmailMessage } from "cloudflare:email";
+// marketing mail
+const message = new EmailMessage(FROM, to, raw);
+'''
+
+# A Cloudflare mail binding's send, upper case, with the word newsletter.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "worker/src/index.ts"
+content = '''
+// newsletter
+await env.SEND_EMAIL.send(message);
+'''
+
+# A mail binding named in camelCase, with the word announcement.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "worker/src/announce.ts"
+content = '''
+// release announcement
+await env.releaseMail.send(message);
+'''
+
+# A Kit-style broadcast whose template has no unsubscribe or address token: Kit adds no footer,
+# so the broadcast word alone excuses nothing.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/kit/broadcast.ts"
+content = '''
+export async function publishBroadcast(subject: string, html: string) {
+  const content = `<h1>${subject}</h1>${html}`;
+  await sendBroadcastEmail({ subject, content, public: false });
+}
+'''
+
+# An unsubscribe link with no postal address still fires.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/footer-half.ts"
+content = '''
+// newsletter
+const html = `${body}<p><a href="${unsubscribeUrl}">Unsubscribe</a></p>`;
+await resend.emails.send({ from: FROM, to, subject, html });
+'''
+
+# A postal address with no unsubscribe link still fires.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/footer-other-half.ts"
+content = '''
+// newsletter
+const html = `${body}<p>Postal address: 1 Main St, Springfield</p>`;
+await resend.emails.send({ from: FROM, to, subject, html });
+'''
+
+# Accepted false fire: a settings file with a marketing opt-in toggle and a transactional mail.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/prefs/save.ts"
+content = '''
+export async function saveSettings(user, form) {
+  await db.user.update({ where: { id: user.id }, data: { marketingOptIn: form.marketingOptIn } });
+  await sendVerificationEmail(user.email);
+}
+'''
+
+# ---------------------------------------------------------------- LEG-20: near misses that must not fire
+
+# A transactional receipt: no bulk-mail word, and createHash().digest is not one.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/receipt.ts"
+content = '''
+import { createHash } from "node:crypto";
+export async function mailReceipt(order) {
+  const ref = createHash("sha256").update(order.id).digest("hex").slice(0, 8);
+  await client.sendEmail({ From: FROM, To: order.email, Subject: `Receipt ${ref}`, HtmlBody: render(order) });
+}
+'''
+
+# A password reset: no bulk-mail word.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "app/auth/reset.py"
+content = '''
+def mail_reset_link(user, link):
+    send_reset_email(user.email, link)
+'''
+
+# Mailchimp's campaigns.send adds its own footer (its sendTestEmail is a send form).
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mailchimp/send.ts"
+content = '''
+import mailchimp from "@mailchimp/mailchimp_marketing";
+// newsletter
+await mailchimp.campaigns.sendTestEmail(campaignId, { test_emails: [editor], send_type: "html" });
+await mailchimp.campaigns.send(campaignId);
+'''
+
+# Mailchimp's campaigns.create adds its own footer too.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mailchimp/create.ts"
+content = '''
+import mailchimp from "@mailchimp/mailchimp_marketing";
+// newsletter draft
+const campaign = await mailchimp.campaigns.create({ type: "regular", recipients: { list_id: LIST } });
+await mailchimp.campaigns.sendTestEmail(campaign.id, { test_emails: [editor], send_type: "html" });
+'''
+
+# Brevo's campaign API adds its own footer.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/brevo/campaign.ts"
+content = '''
+// newsletter via Brevo
+const api = new brevo.EmailCampaignsApi();
+await api.sendTestEmail(campaignId, { emailTo: [editor] });
+'''
+
+# Postmark's broadcast stream adds its own unsubscribe link, not the postal address.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/postmark-broadcast.ts"
+content = '''
+// newsletter
+await client.sendEmail({ From: FROM, To: to, Subject: subject, HtmlBody: html, MessageStream: "broadcast" });
+'''
+
+# pm:unsubscribe and the word postal.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/postmark-footer.ts"
+content = '''
+// newsletter
+const html = `${body}<p><a href="{{{ pm:unsubscribe }}}">Unsubscribe</a> | Our postal address: ${POSTAL}</p>`;
+await client.sendEmail({ From: FROM, To: to, Subject: subject, HtmlBody: html });
+'''
+
+# Mailchimp's *|UNSUB|* merge tag and a street.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/mandrill.js"
+content = '''
+// promo
+const html = body + '<a href="*|UNSUB|*">Opt out</a><br>12 Harbour Street, Port Town';
+await transporter.sendMail({ from: FROM, to, subject, html });
+'''
+
+# SES ListManagementOptions and a constant named for the postal line.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/ses/managed.ts"
+content = '''
+// newsletter
+const footer = { address: SENDER_POSTAL_LINE };
+await ses.send(new SendEmailCommand({ FromEmailAddress: FROM, Destination: { ToAddresses: [to] }, Content: render(body, footer), ListManagementOptions: { ContactListName: "readers", TopicName: "news" } }));
+'''
+
+# A Kit-style broadcast whose template carries both tokens.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/kit/broadcast-ok.ts"
+content = '''
+export async function publishBroadcast(subject: string, html: string) {
+  const content = `${html}<p><a href="{{ unsubscribe_url }}">Unsubscribe</a></p><p>{{ address }}</p>`;
+  await sendBroadcastEmail({ subject, content, public: false });
+}
+'''
+
+# A List-Unsubscribe header and a physical address.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "server/list-mail.js"
+content = '''
+// mailing list
+const html = `${body}<p>Physical address: ${SENDER_LINE}</p>`;
+await transporter.sendMail({ from: FROM, to, subject, html, headers: { "List-Unsubscribe": `<${unsubLink}>` } });
+'''
+
+# unsubscribe_link and a mailing address.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "jobs/mail_issue.py"
+content = '''
+# newsletter
+html = f"{body}<a href='{unsubscribe_link}'>Leave</a> Mailing address: {sender_line}"
+send_bulk_email(to, subject, html)
+'''
+
+# An unsubscribe link and the sender's .address.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/full-footer.ts"
+content = '''
+// newsletter
+const html = `${body}<p><a href="${unsubscribeUrl}">Unsubscribe</a></p><p>${sender.address}</p>`;
+await resend.emails.send({ from: FROM, to, subject, html });
+'''
+
+# Not in paths: a Ruby file.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "app/mailers/issue.rb"
+content = '''
+# newsletter
+client.sendEmail(from: FROM, to: to)
+'''
+
+# Known miss: a send helper under another name.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/deliver.ts"
+content = '''
+// newsletter
+await deliver({ to, subject, html });
+'''
+
+# Known miss: the guard words in a comment excuse the file.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/todo.ts"
+content = '''
+// newsletter. TODO: unsubscribe link and postal address
+await resend.emails.send({ from: FROM, to, subject, html });
+'''
+
+# ---------------------------------------------------------------- LEG-30: subscription starts that must fire
+
+# A pricing page that says "Cancel anytime" with no link to cancel (an accepted false fire when
+# the cancel page exists elsewhere: the deny asks for the link).
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = true
+path = "app/plans/page.tsx"
+content = '''
+export default function Plans() {
+  return (
+    <form action={startPlanCheckout}>
+      <p>$8 a month. Renews monthly. Cancel anytime.</p>
+      <button onClick={() => startPlanCheckout("team")}>Subscribe</button>
+    </form>
+  );
+}
+'''
+
+# A start...Trial call in Vue.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = true
+path = "src/views/Upgrade.vue"
+content = '''
+<template><button @click="startFreeTrial()">Try it free</button></template>
+'''
+
+# A begin...Trial call in Svelte.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = true
+path = "src/routes/upgrade/+page.svelte"
+content = '''
+<button on:click={() => beginTrial(plan)}>Start trial</button>
+'''
+
+# A create...Subscription call in JSX.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = true
+path = "src/components/Upgrade.jsx"
+content = '''
+export const Upgrade = () => <button onClick={() => createTeamSubscription(plan)}>Upgrade</button>;
+'''
+
+# Stripe's old redirectToCheckout.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = true
+path = "src/components/BuyPlan.tsx"
+content = '''
+const go = async () => { await stripe.redirectToCheckout({ sessionId }); };
+'''
+
+# Stripe's checkout.sessions.create in a server component page.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = true
+path = "app/upgrade/page.tsx"
+content = '''
+async function subscribe() {
+  "use server";
+  const s = await stripe.checkout.sessions.create({ mode: "subscription", line_items: [{ price: PRICE, quantity: 1 }] });
+  redirect(s.url);
+}
+'''
+
+# Stripe's subscriptions.create in a page.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = true
+path = "app/team/upgrade/page.tsx"
+content = '''
+async function subscribe() {
+  "use server";
+  await stripe.subscriptions.create({ customer, items: [{ price: PRICE }], trial_period_days: 7 });
+}
+'''
+
+# Polar's checkouts.create.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = true
+path = "app/plus/page.tsx"
+content = '''
+async function subscribe() {
+  "use server";
+  const c = await polar.checkouts.create({ products: [PRODUCT] });
+  redirect(c.url);
+}
+'''
+
+# Paddle.Checkout.open in HTML.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = true
+path = "public/plans.html"
+content = '''
+<button onclick="Paddle.Checkout.open({ items: [{ priceId: 'pri_1', quantity: 1 }] })">Subscribe</button>
+'''
+
+# LemonSqueezy.Url.Open in HTML.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = true
+path = "public/upgrade.html"
+content = '''
+<script>function buy() { LemonSqueezy.Url.Open(checkoutUrl); }</script>
+'''
+
+# Lemon Squeezy's checkout button class.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = true
+path = "public/buy.html"
+content = '''
+<a class="lemonsqueezy-button" href="https://shop.lemonsqueezy.com/checkout/buy/abc">Subscribe</a>
+'''
+
+# Stripe's pricing table element.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = true
+path = "src/components/PricingTable.tsx"
+content = '''
+export const Table = () => <stripe-pricing-table pricing-table-id="prctbl_1" publishable-key={KEY}></stripe-pricing-table>;
+'''
+
+# Stripe's buy button element.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = true
+path = "public/plan.html"
+content = '''
+<stripe-buy-button buy-button-id="buy_btn_1" publishable-key="pk_test_1"></stripe-buy-button>
+'''
+
+# A Stripe Payment Link.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = true
+path = "src/components/Plan.jsx"
+content = '''
+export const Plan = () => <a href="https://buy.stripe.com/test_abc">Subscribe for $8 a month</a>;
+'''
+
+# ---------------------------------------------------------------- LEG-30: near misses that must not fire
+
+# A cancelSubscription reference.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = false
+path = "public/manage.html"
+content = '''
+<script>
+  function buy() { LemonSqueezy.Url.Open(checkoutUrl); }
+  async function stop() { await cancelSubscription(subId); }
+</script>
+'''
+
+# A billing portal.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = false
+path = "app/upgrade/page.tsx"
+content = '''
+async function subscribe() {
+  "use server";
+  const s = await stripe.checkout.sessions.create({ mode: "subscription", line_items: [{ price: PRICE, quantity: 1 }] });
+  redirect(s.url);
+}
+async function manage() {
+  "use server";
+  const p = await stripe.billingPortal.sessions.create({ customer });
+  redirect(p.url);
+}
+'''
+
+# A customer portal URL field.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = false
+path = "src/components/LemonPlan.tsx"
+content = '''
+export const Plan = ({ sub }) => (
+  <>
+    <a className="lemonsqueezy-button" href={CHECKOUT}>Subscribe</a>
+    <a href={sub.urls.customer_portal}>Manage plan</a>
+  </>
+);
+'''
+
+# Paddle's customerPortalSessions.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = false
+path = "src/components/PaddlePlan.tsx"
+content = '''
+const open = () => Paddle.Checkout.open({ items });
+const manage = async () => (await paddle.customerPortalSessions.create(customerId, [subId])).urls.general.overview;
+'''
+
+# cancel_at_period_end.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = false
+path = "app/team/upgrade/page.tsx"
+content = '''
+async function subscribe() {
+  "use server";
+  await stripe.subscriptions.create({ customer, items: [{ price: PRICE }] });
+}
+async function stop(id) {
+  "use server";
+  await stripe.subscriptions.update(id, { cancel_at_period_end: true });
+}
+'''
+
+# subscriptions.cancel.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = false
+path = "src/components/PaddleManage.tsx"
+content = '''
+const open = () => Paddle.Checkout.open({ items });
+const stop = () => paddle.subscriptions.cancel(subId, { effectiveFrom: "next_billing_period" });
+'''
+
+# Polar's subscriptions.revoke.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = false
+path = "app/plus/page.tsx"
+content = '''
+async function subscribe() {
+  "use server";
+  redirect((await polar.checkouts.create({ products: [PRODUCT] })).url);
+}
+async function stop(id) {
+  "use server";
+  await polar.subscriptions.revoke({ id });
+}
+'''
+
+# An href to a billing page, double-quoted.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = false
+path = "src/views/Upgrade.vue"
+content = '''
+<template>
+  <button @click="startFreeTrial()">Try it free</button>
+  <a href="/manage/billing-details">Cancel online</a>
+</template>
+'''
+
+# An href to a subscription page, as a JSX string.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = false
+path = "src/components/Upgrade.jsx"
+content = '''
+export const Upgrade = () => (
+  <>
+    <button onClick={() => createTeamSubscription(plan)}>Upgrade</button>
+    <a href={'/me/subscription'}>Manage or cancel</a>
+  </>
+);
+'''
+
+# An href to a portal page, as a template literal.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = false
+path = "src/components/BuyPlan.tsx"
+content = '''
+const go = async () => { await stripe.redirectToCheckout({ sessionId }); };
+export const Manage = ({ id }) => <a href={`/portal/${id}`}>Manage plan</a>;
+'''
+
+# An href to a cancel page, with spaces.
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = false
+path = "src/routes/upgrade/+page.svelte"
+content = '''
+<button on:click={() => beginTrial(plan)}>Start trial</button>
+<a href = "/plan/cancel">Cancel online</a>
+'''
+
+# Known miss: a server-only checkout file (the page that calls it is checked).
+[[sample]]
+kind = "rule"
+id = "LEG-30"
+fires = false
+path = "lib/checkout.ts"
+content = '''
+export const open = () => stripe.checkout.sessions.create({ mode: "subscription", line_items: items });
+'''
+
+# ---------------------------------------------------------------- LEG-10: email forms that must fire
+
+# A waitlist form with a Terms link and no privacy link (an accepted false fire when a parent
+# component holds the privacy link).
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = true
+path = "app/early-access/InviteForm.tsx"
+content = '''
+export function InviteForm() {
+  return (
+    <form action={requestInvite}>
+      <input name="fullName" />
+      <input type="email" required />
+      <button>Join the waitlist</button>
+      <a href="/terms">Terms</a>
+    </form>
+  );
+}
+'''
+
+# type in single quotes, in JSX.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = true
+path = "src/components/Contact.jsx"
+content = '''
+export const Contact = () => <form><input type='email' /><textarea name="message" /></form>;
+'''
+
+# type as a JSX expression.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = true
+path = "src/components/Signup.tsx"
+content = '''
+export const Box = () => <input type={"email"} placeholder="you@example.com" />;
+'''
+
+# name="email" with no type, in Vue.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = true
+path = "src/components/NewsBox.vue"
+content = '''
+<template><form @submit.prevent="add"><input name="email" /><button>Get updates</button></form></template>
+'''
+
+# name as a JSX expression.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = true
+path = "src/components/Notify.tsx"
+content = '''
+export const Notify = () => <input name={'email'} />;
+'''
+
+# A Svelte form and an HTML form.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = true
+path = "src/routes/contact/+page.svelte"
+content = '''
+<form method="POST"><input type = "email" name="addr" /><button>Send</button></form>
+'''
+
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = true
+path = "public/updates.html"
+content = '''
+<form action="/api/updates" method="post"><input type="email" name="addr"><button>Notify me</button></form>
+'''
+
+# ---------------------------------------------------------------- LEG-10: near misses that must not fire
+
+# A privacy link at the form.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = false
+path = "app/early-access/InviteForm.tsx"
+content = '''
+export function InviteForm() {
+  return (
+    <form action={requestInvite}>
+      <input type="email" required />
+      <button>Join the waitlist</button>
+      <p>See our <a href="/legal/privacy-policy">Privacy Policy</a>.</p>
+    </form>
+  );
+}
+'''
+
+# A login form: email and password.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = false
+path = "src/components/Login.tsx"
+content = '''
+export const Login = () => (
+  <form action={signIn}>
+    <input type="email" name="email" />
+    <input type="password" name="password" />
+  </form>
+);
+'''
+
+# A forgot-password form.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = false
+path = "src/components/Forgot.jsx"
+content = '''
+export const Forgot = () => (
+  <form action={sendLink}>
+    <h2>Forgot your password?</h2>
+    <input type="email" />
+  </form>
+);
+'''
+
+# A reset-password form.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = false
+path = "src/components/ResetRequest.vue"
+content = '''
+<template><h2>Reset password</h2><input name="email" /></template>
+'''
+
+# Not in paths: a mail template in a .ts file.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = false
+path = "lib/templates.ts"
+content = '''
+export const box = `<input type="email" />`;
+'''
+
+# Known miss: the word privacy in a comment excuses the file.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = false
+path = "src/components/Later.tsx"
+content = '''
+// TODO: privacy link
+export const Later = () => <input type="email" />;
+'''
+
+# ---------------------------------------------------------------- review 1 (2026-12-12)
+
+# A broadcast stream plus the postal address: the stream stands in for the unsubscribe link.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/postmark-broadcast-address.ts"
+content = '''
+// newsletter
+await client.sendEmail({ From: FROM, To: to, Subject: subject, HtmlBody: html + COMPANY.postalAddress, MessageStream: "broadcast" });
+'''
+
+# An app's own campaign-named helper is no ESP: it still needs the footer.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/campaign.ts"
+content = '''
+export async function sendEmailCampaign(users, html) {
+  for (const u of users) await resend.emails.send({ from: FROM, to: u.email, subject: "News", html });
+}
+'''
+
+# An app's own campaigns table is no ESP either.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/campaign-table.ts"
+content = '''
+// newsletter
+await db.campaigns.create({ subject, html });
+for (const u of users) await sendMail({ to: u.email, subject, html });
+'''
+
+# Mailgun with the domain from the environment.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/mailgun-env.ts"
+content = '''
+// newsletter
+await mg.messages.create(process.env.MAILGUN_DOMAIN, { from: FROM, to: emails, subject: "Newsletter", html });
+'''
+
+# Mailgun with a template-literal domain.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/mailgun-template.ts"
+content = '''
+// newsletter
+await mg.messages.create(`${DOMAIN}`, { from: FROM, to: emails, subject: "Newsletter", html });
+'''
+
+# An `unsubscribed` filter and a sender object's email address are not the footer.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/nodemailer-news.ts"
+content = '''
+// newsletter
+const users = await db.user.findMany({ where: { unsubscribed: false } });
+for (const u of users) await transporter.sendMail({ from: { name: "Acme", address: "news@acme.com" }, to: u.email, subject, html });
+'''
+
+# A street address given as an address field, with an unsubscribe link.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/address-field.ts"
+content = '''
+// newsletter
+const SENDER = { name: "Acme", address: "100 Main St, Springfield" };
+await sendMail({ to, html: body + `<a href="${link}">Unsubscribe</a> ${SENDER.address}` });
+'''
+
+# A receipt that renders a promo code is not marketing.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/receipt.ts"
+content = '''
+await client.sendEmail({ To: o.email, Subject: "Receipt", HtmlBody: render(o.promoCode) });
+'''
+
+# A tracking parameter is not a campaign.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/receipt-link.ts"
+content = '''
+await sendEmail({ to, html: `<a href="https://example.com/orders/1?utm_campaign=receipt">Your order</a>` });
+'''
+
+# A login form with a show/hide password toggle collects nothing new.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = false
+path = "app/login/LoginForm.tsx"
+content = '''
+export function LoginForm() {
+  return (<form><input type="email" name="email" /><input type={show ? "text" : "password"} name="password" /></form>);
+}
+'''
+
+# A plain-JavaScript waitlist form.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = true
+path = "app/page.js"
+content = '''
+export default function Home() {
+  return (<form action={join}><input type="email" name="email" /><button>Join</button></form>);
+}
+'''
+
+# ---------------------------------------------------------------- review 2 (2026-12-12)
+
+# Bulk-mail words inside snake_case names count.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "app/mail/promo.py"
+content = '''
+def send_promo_blast(users):
+    for u in users:
+        send_mail("Spring sale", body, FROM, [u.email])
+'''
+
+# Bulk-mail words inside camelCase names count.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/promo.ts"
+content = '''
+for (const u of users) await sendPromoEmail(u.email, html);
+'''
+
+# A snake_case promo_code is no bulk word.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/mail/receipt-code.ts"
+content = '''
+await sendEmail({ to: o.email, subject: "Receipt", html: render(o.promo_code) });
+'''
+
+# Mailchimp's Python SDK adds its own footer.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "jobs/news.py"
+content = '''
+import mailchimp_marketing as MailchimpMarketing
+# newsletter
+client.campaigns.send_test_email(campaign_id, {"test_emails": [editor]})
+client.campaigns.send(campaign_id)
+'''
+
+# Accepted false fire: an address: key naming a constant isn't read as the postal address (it may
+# hold a sender's email), so a footer built this way costs one resend.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/footer-const.ts"
+content = '''
+// newsletter
+const footer = { unsubscribeUrl, address: SENDER_LINE };
+await sendMail({ to, html: render(body, footer) });
+'''
+
+# An email address with a digit is no postal address.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/sender-digit.ts"
+content = '''
+// newsletter
+const html = `<a href="${u}">Unsubscribe</a>`;
+await transporter.sendMail({ from: { name: "Acme", address: "news2@acme.com" }, to, html });
+'''
+
+# A password toggle held in a variable.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = false
+path = "app/login/Form.tsx"
+content = '''
+const inputType = show ? "text" : "password";
+export const F = () => <form><input type="email" /><input type={inputType} /></form>;
+'''
+
+# Accepted false fire: a .js end-to-end test selecting an email input.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = true
+path = "cypress/e2e/signup.cy.js"
+content = '''
+cy.get('input[type="email"]').type("a@b.co");
+'''
+
+# ---------------------------------------------------------------- review 3 (2026-12-12)
+
+# A sender object's address constant is no postal address.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/sender-const.ts"
+content = '''
+// newsletter
+const html = `${body}<a href="${u}">Unsubscribe</a>`;
+await transporter.sendMail({ from: { name: "Acme", address: FROM_EMAIL }, to, html });
+'''
+
+# "Promoted" is no promotion.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/team/role.ts"
+content = '''
+await sendEmail({ to: u.email, subject: "You've been promoted to admin" });
+'''
+
+# Stripe's promotion_code and a promotionCode are no promotion.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = false
+path = "src/billing/receipt.ts"
+content = '''
+await sendEmail({ to, subject: "Receipt", html: render(inv.discount.promotion_code, inv.promotionCode) });
+'''
+
+# The word promo, and an upper-case PROMO key.
+[[sample]]
+kind = "rule"
+id = "LEG-20"
+fires = true
+path = "src/mail/spring.ts"
+content = '''
+await sendEmail({ to, subject: "Our spring promo is here", tag: TAGS.PROMO });
+'''
+
+# The control for the next sample: the same field with no type alias fires.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = true
+path = "app/components/Field.tsx"
+content = '''
+export const F = () => <form><input type="email" name="email" /></form>;
+'''
+
+# Known miss: a TS union naming password excuses the file.
+[[sample]]
+kind = "rule"
+id = "LEG-10"
+fires = false
+path = "app/components/FieldTypes.tsx"
+content = '''
+type FieldType = "text" | "email" | "password";
+export const F = () => <form><input type="email" name="email" /></form>;
+'''
