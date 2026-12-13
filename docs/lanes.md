@@ -2011,8 +2011,9 @@ the tree or its record (the clean tree, handoff-check, `handoff?` and the worktr
 skipped, no git runs in the missing path, nothing is signalled, and HEAD must still be on
 origin's branch. Its last step publishes the ledger, which drops the lane (its worktree
 is gone). On the receiving device, in a repo opted in with `--push-ok`: a bare `lane sync`,
-then `lane new <id> --reuse-branch` (with `--branch <b>` when the branch isn't `lane/<id>`);
-elsewhere `lane new <id> --branch <b> --reuse-branch` alone (no ledger lists lanes there). The
+then `lane new <id> --branch <b> --reuse-branch`; elsewhere that `lane new` alone (no ledger
+lists lanes there). The handover names `--branch` even for `lane/<id>`: whether `new` defaults
+to `lane/<id>` is the receiving device's opt-in, which may differ from the giver's. The
 new lane starts at origin's branch. Before the giver's ledger drops the lane, the receiver's
 `new` refuses the id (another device lists it). A lane the lead only wants out of its cap slot parks instead, and a
 lane whose lead messages it to park runs `lane park --self` ("Parked lanes").

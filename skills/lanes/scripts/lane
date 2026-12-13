@@ -7986,7 +7986,8 @@ def hand_over(args) -> None:
     worktree_config_refusal and removable's checks, all before any signal. Then it ends the
     lane's sessions as `park` does, archives the record as handed-over (close_record) and
     removes the worktree, keeping the branch: the receiver takes it over with `lane new <id>
-    --reuse-branch` (after a `lane sync` in an opted-in repo), which starts at origin's branch.
+    --branch <branch> --reuse-branch` (after a `lane sync` in an opted-in repo), which starts at
+    origin's branch.
     Like `park`, no `closing` state: a refusal after the signals leaves the lane open for a
     rerun, and close_record's own last look refuses a session started meanwhile. It holds the
     lane's finishing lock as `done` does, and main() publishes the ledger after it, which drops
@@ -8088,8 +8089,9 @@ def hand_over_close(repo: Repo, lane: dict, path: str, heads: dict[str, tuple[st
                            "handover", branch)
     closed_cleanup(repo, lane_id, path, marked)
     say(f"lane {lane_id} handed over; archived to {archive}; branch {branch} kept")
-    take = (f"lane new {lane_id} --reuse-branch" if branch == f"lane/{lane_id}" else
-            f"lane new {lane_id} --branch {branch} --reuse-branch")
+    # --branch always: whether `new` defaults to lane/<id> is the receiving device's opt-in
+    # (--push-ok is per device), not this one's.
+    take = f"lane new {lane_id} --branch {branch} --reuse-branch"
     # Only an opted-in repo's ledger lists lanes, and only there does the receiver's `new` check
     # it, so elsewhere there is nothing to sync first.
     sync = ("a bare `lane sync` (once this device's ledger is published), then "
@@ -11990,7 +11992,7 @@ def parser() -> argparse.ArgumentParser:
                        "then its sessions end as `park` ends them, its record is archived as "
                        "handed-over and its worktree removed. The branch is kept. A lane whose "
                        "worktree is gone hands over as `done` closes one, its branch still on "
-                       "origin. The receiver runs `lane new <id> --reuse-branch`, after a bare "
+                       "origin. The receiver runs `lane new <id> --branch <b> --reuse-branch`, after a bare "
                        "`lane sync` in a repo opted in with --push-ok; its lane starts at "
                        "origin's branch.")
     p.add_argument("id")

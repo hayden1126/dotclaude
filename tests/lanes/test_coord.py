@@ -421,7 +421,10 @@ class HandoverMoves(CoordBase):
         self.assertIn("device mac lists lane beta", p.stderr)
         self.assertFalse(os.path.exists(self.lane_path("beta")))
         out = mac.lane("handover", "beta")
-        self.assertIn("then `lane new beta --reuse-branch` in its main checkout\n", out)
+        # --branch even for lane/<id>: push-ok is per device, and a receiver not opted in
+        # would default `new beta` to branch beta.
+        self.assertIn("then `lane new beta --branch lane/beta --reuse-branch` in its main "
+                      "checkout\n", out)
         self.assertNotIn("merge origin", out)
         self.assertIn("a bare `lane sync` (once this device's ledger is published)", out)
         self.assertIn("coord: published", out)
@@ -432,7 +435,8 @@ class HandoverMoves(CoordBase):
         p = self.run_lane("new", "beta", "--reuse-branch")
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.lane("sync")
-        out = self.lane("new", "beta", "--reuse-branch")
+        self.lane("init", "--no-push-ok")  # the receiver isn't opted in: the line still works
+        out = self.lane("new", "beta", "--branch", "lane/beta", "--reuse-branch")
         self.assertEqual(self.lane_json("beta")["branch"], "lane/beta")
         # The receiver's lane is at the giver's pushed commit, with no merge to run.
         self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.lane_path("beta")).strip(), given)
