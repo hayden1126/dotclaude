@@ -6840,61 +6840,82 @@ def write_notes(repo: Repo, files: dict[str, bytes], paths: list[str]) -> None:
 def pull_notes(repo: Repo, remote: dict, store: str, key: str) -> None:
     """take_notes' comparison, and the pull when this device's notes are its base, or the base
     tip's (nothing unmerged to lose): remote's files written in the main checkout, staged and
-    committed by path on the lead branch, then the base recorded. Refuses before writing
-    anything when both sides changed, when there is no lead branch here, when the main checkout
-    isn't on it, or when either file has changes."""
+    committed by path on the lead branch, then the base recorded. This device's notes are the
+    main checkout's working tree when it has the lead branch checked out (no lane writes that),
+    else the branch's tip; the lead branch is the one the checkout's STATUS.md names, else
+    remote's. The base tip's notes (base_notes) are the commit the remote names now, never
+    refs/remotes/<base>, which any lane can move; when they can't be verified there is no such
+    fallback. Refuses before writing anything when both sides changed, when there is no lead
+    branch here, when the main checkout isn't on it, or when either file has changes."""
     dev, them = remote["device"], remote["commit"][:12]
     cfg = repo.config()
     base_name = cfg.get("base", "origin/main")
-    base = common_rev(repo, base_ref(cfg))
-    if base is None:
-        raise NotesRefused(f"{base_name} doesn't name a commit here, so this device's lead notes "
-                           f"can't be compared with {dev}'s. The lead was not taken")
-    local = local_notes(repo, base, remote["branch"])
-    if local is None:
-        raise NotesRefused(shown(f"neither {base_name}'s STATUS.md nor {dev}'s notes name a lead "
+    files, odd = worktree_notes(repo)
+    name = lead_name(files.get("STATUS.md")) if "STATUS.md" not in odd else None
+    if name is None and lanelib.BRANCH_RE.fullmatch(remote["branch"]) \
+            and lanelib.valid_branch(remote["branch"]):
+        name = remote["branch"]
+    if name is None:
+        raise NotesRefused(shown(f"neither {repo.main}'s STATUS.md nor {dev}'s notes name a lead "
                                  f"branch this device takes ({remote['branch']!r}). The lead was "
                                  "not taken"))
-    mine, theirs = notes_hashes(local.files), notes_hashes(remote["files"])
-    on_base = notes_hashes(commit_notes(repo, base, "the base"))
-    last = lanelib.read_notes_base(repo) or on_base
+    tip = common_rev(repo, f"refs/heads/{name}")
+    on = notes_head(repo)
+    got: list = []
+
+    def on_base() -> tuple[dict[str, str | None] | None, str]:
+        """The base tip's notes' hashes, verified (base_notes), or (None, why): asked once."""
+        if not got:
+            found, why = base_notes(repo)
+            got.append((notes_hashes(found) if found is not None else None, why))
+        return got[0]
+    dirty: list[str] = []
+    if tip is None:
+        mine = on_base()[0]
+    elif on == name and not odd:
+        mine = notes_hashes(files)
+        dirty = notes_changed(files, commit_notes(repo, tip, name))
+    else:
+        mine = notes_hashes(commit_notes(repo, tip, name))
+    theirs = notes_hashes(remote["files"])
+    last = lanelib.read_notes_base(repo) or on_base()[0]
     if theirs in (mine, last):
         return
-    where = f"{local.branch} at {local.commit[:12]}" if local.commit else \
-        f"{base_name} at {base[:12]} (no lead branch here)"
+    if dirty:
+        raise NotesRefused(dirty_refusal(repo, dev, dirty))
+    where = f"{name} at {tip[:12]}" if tip else f"{base_name} (no lead branch here)"
     # Notes equal to the base tip's lose nothing to a pull either: the last ones published or
     # pulled may have been merged since (the lead branch then deleted, main's notes moved on).
-    if mine not in (last, on_base):
-        when = sgit(["show", "-s", "--format=%cI", local.commit], repo.common_dir,
+    if mine != last and (mine is None or mine != on_base()[0]):
+        when = sgit(["show", "-s", "--format=%cI", tip], repo.common_dir,
                     sync_env(repo.common_dir), "reading the commit time").stdout.strip() \
-            if local.commit else "?"
+            if tip else "?"
         show = f"git --git-dir {store} show {COORD_REFS}{dev}:projects/{key}.notes/STATUS.md"
+        unread = "" if on_base()[0] is not None else \
+            (f" ({base_name}'s notes, which would lose nothing to a pull, couldn't be read from "
+             f"the commit the remote names now: {on_base()[1]})")
         raise NotesRefused(shown(
             f"refusing: the lead's notes changed on both devices since this one last published "
-            f"or pulled them. Here: {where}, committed {when}. On {dev}: {remote['branch']} at "
-            f"{them}, published {remote['at']}. The lead was not taken. Make this device's "
-            f"STATUS.md and PLAN.md on {local.branch} hold both sides (theirs, as fetched: "
-            f"`{show}`, and PLAN.md the same way), commit, then rerun `lane lead`; or let {dev} "
-            "keep the lead"))
-    if local.commit is None:
+            f"or pulled them{unread}. Here: {where}, committed {when}. On {dev}: "
+            f"{remote['branch']} at {them}, published {remote['at']}. The lead was not taken. "
+            f"Make this device's STATUS.md and PLAN.md on {name} hold both sides (theirs, as "
+            f"fetched: `{show}`, and PLAN.md the same way), commit, then rerun `lane lead`; or "
+            f"let {dev} keep the lead"))
+    if tip is None:
         raise NotesRefused(f"refusing: {dev}'s lead notes ({remote['branch']} at {them}) go on "
-                           f"the lead branch {local.branch}, which this device doesn't have. "
-                           f"Run `git switch -c {local.branch} {base_name}` in {repo.main}, then "
+                           f"the lead branch {name}, which this device doesn't have. "
+                           f"Run `git switch -c {name} {base_name}` in {repo.main}, then "
                            "rerun `lane lead`. The lead was not taken")
-    on = notes_head(repo)
-    if on != local.branch:
+    if on != name:
         raise NotesRefused(shown(f"refusing: {dev}'s lead notes ({remote['branch']} at {them}) "
-                                 f"go on the lead branch {local.branch}, but the main checkout "
+                                 f"go on the lead branch {name}, but the main checkout "
                                  f"{repo.main} is on {on or 'a detached HEAD'}. Switch it to "
-                                 f"{local.branch}, then rerun `lane lead`. The lead was not "
-                                 "taken"))
+                                 f"{name}, then rerun `lane lead`. The lead was not taken"))
     p = sgit(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--",
               *lanelib.NOTES_FILES], repo.main, checkout_env(repo), "git status")
     if dirty := sorted({e[3:] for e in p.stdout.split("\0") if len(e) > 3}):
-        raise NotesRefused(f"refusing: {repo.main} has uncommitted changes to "
-                           f"{' and '.join(map(shown, dirty))}, where {dev}'s lead notes would "
-                           "go. Commit or drop them, then rerun `lane lead`. The lead was not "
-                           "taken")
+        raise NotesRefused(dirty_refusal(repo, dev, dirty))
+    local = LeadNotes(name, tip, files)
     worktree_config_refusal(repo, None, True, "lead")
     idents = user_idents(repo.main)
     tamper_gate(repo, "Nothing was written. The lead was not taken: find out who made each, "
@@ -6926,6 +6947,13 @@ def pull_notes(repo: Repo, remote: dict, store: str, key: str) -> None:
     write_base(repo, LeadNotes(local.branch, new, remote["files"]))
     say(f"lead notes: committed {dev}'s STATUS.md and PLAN.md ({remote['branch']} at {them}) on "
         f"{local.branch} as {new[:12]}")
+
+
+def dirty_refusal(repo: Repo, dev: str, names: list[str]) -> str:
+    """pull_notes' refusal of uncommitted changes to names in the main checkout."""
+    return (f"refusing: {repo.main} has uncommitted changes to "
+            f"{' and '.join(map(shown, names))}, where {dev}'s lead notes would go. Commit or "
+            "drop them, then rerun `lane lead`. The lead was not taken")
 
 
 def claim_after(repo: Repo, at: str) -> str:
@@ -8855,13 +8883,17 @@ def coord_read(store: str) -> dict[str, dict[str, dict]]:
     return out
 
 
-# The lead's notes (PR 3c-2): STATUS.md and PLAN.md as committed at the lead branch's tip travel
-# with the lead claim, under projects/<key>.notes/ on the device's branch of the coordination
-# repo, beside the ledger. coord_read takes only *.json names, so they never enter the snapshot.
-# Only the device whose claim is newest publishes them; an explicit `lane lead` pulls them.
+# The lead's notes (PR 3c-2): STATUS.md and PLAN.md as the main checkout holds them, committed at
+# the lead branch's tip, travel with the lead claim, under projects/<key>.notes/ on the device's
+# branch of the coordination repo, beside the ledger. coord_read takes only *.json names, so they
+# never enter the snapshot. Only the device whose claim is newest publishes them; an explicit
+# `lane lead` pulls them. Every ref (refs/heads/*, refs/remotes/*, HEAD) sits in the shared git
+# dir, which any lane's sandbox can write, so what is published is the main checkout's
+# working tree, which no lane can write, and only while the lead branch's tip holds the same.
 
 NOTES_MAX = 1 << 20  # bytes of one notes file published or pulled
 NOTES_META = "meta.json"  # beside the notes: {branch, commit, claim, at, sha256}
+KEEP_NOTES = "keep"  # coord_push's notes: leave the ones this device's branch holds as they are
 
 
 class NotesRefused(LaneError):
@@ -8869,9 +8901,8 @@ class NotesRefused(LaneError):
 
 
 class LeadNotes(NamedTuple):
-    """The lead branch (from the base tip's `Lead branch:` line), its tip (None when this device
-    has no such branch) and the notes there: each of lanelib.NOTES_FILES present as a file, by
-    name, to its bytes (the base tip's when there is no branch)."""
+    """The lead branch (from the main checkout's STATUS.md `Lead branch:` line), its tip and the
+    notes there: each of lanelib.NOTES_FILES present as a file, by name, to its bytes."""
     branch: str
     commit: str | None
     files: dict[str, bytes]
@@ -8954,14 +8985,11 @@ def common_rev(repo: Repo, ref: str) -> str | None:
     return sha if p.returncode == 0 and lanelib.SHA_RE.fullmatch(sha) else None
 
 
-def notes_branch(repo: Repo, base: str) -> str | None:
-    """The branch the base commit's STATUS.md names on its `Lead branch:` line, when it is a
-    plain one (lanelib.BRANCH_RE, as lead_status takes it), else None."""
-    oid = tree_file(repo.common_dir, base, "STATUS.md")
-    if oid is None:
-        return None
+def lead_name(status: bytes | None) -> str | None:
+    """The branch a STATUS.md's `Lead branch:` line names, when it is a plain one
+    (lanelib.BRANCH_RE, as lead_status takes it), else None."""
     try:
-        text = capped_blob(repo.common_dir, oid, "the base's STATUS.md").decode()
+        text = status.decode() if status is not None else ""
     except UnicodeDecodeError:
         return None
     m = LEAD_LINE_RE.search(text)
@@ -8970,20 +8998,140 @@ def notes_branch(repo: Repo, base: str) -> str | None:
         else None
 
 
-def local_notes(repo: Repo, base: str, fallback: str | None = None) -> LeadNotes | None:
-    """This device's lead notes: the lead branch the base commit names (else fallback, when
-    given and plain), its tip and the notes committed there; with no such branch here, the
-    base's notes and no tip. None when no lead branch is named."""
-    name = notes_branch(repo, base)
-    if name is None and fallback and lanelib.BRANCH_RE.fullmatch(fallback) \
-            and lanelib.valid_branch(fallback):
-        name = fallback
+def worktree_notes(repo: Repo) -> tuple[dict[str, bytes], list[str]]:
+    """The main checkout's working-tree notes: each of lanelib.NOTES_FILES that is a regular file
+    there, by name to its bytes, and the names that are there but no regular file (a link, which
+    is never followed: each opens by name under the checkout's dir fd with O_NOFOLLOW). Refused
+    past NOTES_MAX. No lane's sandbox can write the main checkout's tree."""
+    files, odd = {}, []
+    dfd = os.open(repo.main, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for name in lanelib.NOTES_FILES:
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                             dir_fd=dfd)
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                if e.errno != errno.ELOOP:
+                    raise NotesRefused(f"{name} in {repo.main} can't be read ({e.strerror})")
+                odd.append(name)
+                continue
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    odd.append(name)
+                    continue
+                chunks, left = [], NOTES_MAX + 1
+                while left > 0 and (chunk := os.read(fd, left)):
+                    chunks.append(chunk)
+                    left -= len(chunk)
+            finally:
+                os.close(fd)
+            data = b"".join(chunks)
+            if len(data) > NOTES_MAX:
+                raise NotesRefused(f"{name} in {repo.main} is past the {NOTES_MAX} bytes a file "
+                                   "of the lead's notes may hold")
+            files[name] = data
+    finally:
+        os.close(dfd)
+    return files, odd
+
+
+def checkout_notes(repo: Repo) -> tuple[LeadNotes | None, str | None]:
+    """The notes a sync publishes, from the main checkout: (notes, None) when it has the lead
+    branch its STATUS.md names checked out (notes_head) and its STATUS.md and PLAN.md are, byte
+    for byte, the ones committed at that branch's tip (a file missing on both sides is equal);
+    (None, why) when that can't be vouched for; (None, None) when its STATUS.md names no lead
+    branch. A lane can commit onto refs/heads/<lead> or point HEAD anywhere, but never write
+    the checkout's tree, so these bytes are the lead's own."""
+    files, odd = worktree_notes(repo)
+    if odd:
+        return None, f"{' and '.join(odd)} in {repo.main} is no regular file"
+    name = lead_name(files.get("STATUS.md"))
     if name is None:
-        return None
+        return None, None
+    on = notes_head(repo)
+    if on != name:
+        return None, (f"the main checkout {repo.main} is on {on or 'a detached HEAD'}, not the "
+                      f"lead branch {name}")
     tip = common_rev(repo, f"refs/heads/{name}")
     if tip is None:
-        return LeadNotes(name, None, commit_notes(repo, base, "the base"))
-    return LeadNotes(name, tip, commit_notes(repo, tip, name))
+        return None, f"the lead branch {name} has no commit"
+    if (changed := notes_changed(files, commit_notes(repo, tip, name))):
+        return None, (f"{' and '.join(changed)} in {repo.main} differ from {name}'s tip "
+                      f"{tip[:12]}: uncommitted edits, or a commit made elsewhere onto {name}")
+    return LeadNotes(name, tip, files), None
+
+
+def notes_changed(a: dict[str, bytes], b: dict[str, bytes]) -> list[str]:
+    """The names of lanelib.NOTES_FILES whose bytes (or presence) differ between a and b."""
+    return [n for n in lanelib.NOTES_FILES if a.get(n) != b.get(n)]
+
+
+def verified_object(repo: Repo, oid: str, kind: str, what: str) -> bytes:
+    """Object oid of kind from the shared store, its bytes hashed again (`hash-object
+    --no-filters -t <kind> --stdin`, never written) and refused (Unverified) unless they hash to
+    oid: sandboxed Bash can write a loose object, and git's read never checks it. Refused past
+    NOTES_MAX, or when the store lacks it."""
+    env = sync_env(repo.common_dir)
+    size = sgit(["cat-file", "-s", oid], repo.common_dir, env, f"reading {what}", ok=None)
+    if size.returncode or not size.stdout.strip().isdigit():
+        raise Unverified(f"{what} ({kind} {oid[:12]}) isn't in {repo.common_dir}")
+    if int(size.stdout) > NOTES_MAX:
+        raise Unverified(f"{what} is past {NOTES_MAX} bytes")
+    p = raw_git(["cat-file", kind, oid], repo.common_dir, f"reading {what}", ok=None)
+    if p.returncode:
+        raise Unverified(f"{what} ({oid[:12]}) is no {kind}")
+    again = raw_git(["hash-object", "--no-filters", "-t", kind, "--stdin"], repo.common_dir,
+                    f"hashing {what}", input=p.stdout, ok=None)
+    if again.returncode or again.stdout.decode(errors="replace").strip() != oid:
+        raise Unverified(f"{what} is {kind} {oid[:12]}, whose bytes don't hash to it: an object "
+                         f"a lane may have planted in {repo.common_dir}")
+    return p.stdout
+
+
+class Unverified(Exception):
+    """An object verified_object refused."""
+
+
+def base_notes(repo: Repo) -> tuple[dict[str, bytes] | None, str]:
+    """(notes, "") of the commit the base's remote has its branch at now (`ls-remote`, the exact
+    ref only, as fetched_base and branch_tip take it), read from the shared store with the
+    commit, its root tree and each notes blob verified (verified_object); else (None, why): the
+    remote can't be asked, the store lacks the commit, or an object doesn't hash to its name.
+    refs/remotes/<base> is never read: any lane can move it."""
+    cfg = repo.config()
+    try:
+        remote, branch = base_parts(repo, cfg)
+    except LaneError as e:
+        return None, str(e)
+    head = f"refs/heads/{branch}"
+    p = git(["ls-remote", remote, head], repo.toplevel)
+    if p.returncode != 0:
+        line = (p.stderr.strip().splitlines() or ["unknown error"])[-1]
+        return None, shown(f"ls-remote {remote} {head} failed ({line})")
+    shas = [f[0] for f in map(str.split, p.stdout.splitlines()) if f[1:] == [head]]
+    if len(shas) != 1 or not lanelib.SHA_RE.fullmatch(shas[0]):
+        return None, f"ls-remote {remote} {head} gave no single commit"
+    sha = shas[0]
+    label = f"{remote}/{branch} at {sha[:12]}"
+    try:
+        commit = verified_object(repo, sha, "commit", label)
+        m = re.match(rb"tree ([0-9a-f]{40})\n", commit)
+        if m is None:
+            raise Unverified(f"{label} names no tree")
+        tree = verified_object(repo, m.group(1).decode(), "tree", f"{label}'s tree")
+        files, at = {}, 0
+        while at < len(tree):  # entries: <mode> SP <name> NUL <20-byte id>
+            sp, nul = tree.index(b" ", at), tree.index(b"\0", at)
+            mode, name, oid = tree[at:sp], tree[sp + 1:nul], tree[nul + 1:nul + 21].hex()
+            at = nul + 21
+            got = name.decode(errors="replace")
+            if got in lanelib.NOTES_FILES and mode in (b"100644", b"100755"):
+                files[got] = verified_object(repo, oid, "blob", f"{label}'s {got}")
+    except (Unverified, ValueError) as e:
+        return None, str(e) if isinstance(e, Unverified) else f"{label}'s tree can't be parsed"
+    return files, ""
 
 
 def notes_payload(notes: LeadNotes, claim: str) -> dict[str, bytes]:
@@ -9064,18 +9212,19 @@ def remote_notes(store: str, repo: Repo, coord: Coord, devices: dict, key: str) 
             "files": files}
 
 
-def publish_notes(repo: Repo, coord: Coord, store: str, claim: str | None) -> LeadNotes | None:
-    """The notes this sync publishes: the lead branch's, at its tip, when this device's claim
-    is the newest by every device's ledger as just fetched (newest_claim's rule, before the
-    push), and the branch exists here; else None, and the push removes this device's notes."""
+def publish_notes(repo: Repo, coord: Coord, store: str,
+                  claim: str | None) -> tuple[LeadNotes | None, str | None]:
+    """What this sync does with the lead's notes, when this device's claim is the newest by
+    every device's ledger as just fetched (newest_claim's rule, before the push):
+    checkout_notes' answer, (notes, None) to publish them, (None, why) to keep the ones published
+    before as they are, (None, None) when the checkout's STATUS.md names no lead branch. Not the
+    newest claim, or none: (None, None), and the push removes this device's notes."""
     if not claim:
-        return None
+        return None, None
     top = newest_claim(repo, coord, {"devices": coord_read(store)})
     if top is None or not top["own"]:
-        return None
-    base = common_rev(repo, base_ref(repo.config()))
-    notes = local_notes(repo, base) if base else None
-    return notes if notes and notes.commit else None
+        return None, None
+    return checkout_notes(repo)
 
 
 def write_base(repo: Repo, notes: LeadNotes) -> None:
@@ -9090,11 +9239,12 @@ def write_base(repo: Repo, notes: LeadNotes) -> None:
 
 def coord_push(store: str, coord: Coord, key: str, ledger: dict,
                only_ours: bool = False, not_theirs: bool = False,
-               notes: dict[str, bytes] | None = None) -> bool | None:
+               notes: dict[str, bytes] | str | None = None) -> bool | None:
     """Commit ledger as projects/<key>.json on top of this device's branch as last fetched and
     push it to device/<device>, never forced; False (nothing pushed) when the ledger there
     already lists the same lanes and holds the same notes. notes (notes_payload's files) go in
-    projects/<key>.notes/; None removes that dir. A refused push (another writer moved the
+    projects/<key>.notes/; None removes that dir, and KEEP_NOTES leaves it as the branch holds
+    it. A refused push (another writer moved the
     branch since the fetch) raises, with the store's ref unmoved. only_ours pushes nothing
     unless the branch holds a file for key that this ledger's checkout wrote (an empty ledger
     replaces only that); not_theirs pushes nothing when it holds one another checkout wrote
@@ -9119,7 +9269,10 @@ def coord_push(store: str, coord: Coord, key: str, ledger: dict,
                     input=body).stdout.strip()
     notes_name = f"{key}.notes"
     notes_tree = None
-    if notes is not None:
+    if notes == KEEP_NOTES:
+        kept = files.get(notes_name)
+        notes_tree = kept[2] if kept and kept[1] == "tree" else None
+    elif notes is not None:
         notes_tree = mktree({n: ("100644", "blob", raw_git(
             ["hash-object", "-w", "--stdin"], store, "writing the lead's notes",
             input=data).stdout.decode().strip()) for n, data in notes.items()})
@@ -9161,7 +9314,8 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool, after=None) -> list[str]
     its lanes and this device's lead claim (lanelib.read_claim); one not opted in publishes the
     claim alone with no lanes, when there is one, so another device's `addr lead` finds the
     lead in any repo, and else empties a ledger this checkout left there. Either carries the
-    lead's notes (publish_notes) when this device's claim is the newest, and else removes
+    lead's notes (publish_notes) when this device's claim is the newest and the main checkout
+    vouches for them, keeps the ones it published before when it doesn't, and else removes
     them. after, when given, runs last under the store's lock as after(held, config, devices,
     key): an explicit `lane lead` reads the notes it takes there."""
     url, key = own_project(repo)
@@ -9182,8 +9336,13 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool, after=None) -> list[str]
              f"the fetch of {coord.url}", wait=SYNC_FETCH_WAIT)
         salt = coord_salt(held)
         # Before any push: notes that refuse (past the cap, a planted blob) push nothing.
-        notes = publish_notes(repo, coord, held.path, claim) if publish else None
-        payload = notes_payload(notes, claim) if notes and claim else None
+        notes, kept = publish_notes(repo, coord, held.path, claim) if publish else (None, None)
+        if kept:
+            warn(shown(f"coord: no new lead notes are published, and the ones published before "
+                       f"stay: {kept}. Commit STATUS.md and PLAN.md on the lead branch in the "
+                       "main checkout, then rerun a bare `lane sync`"))
+        payload = notes_payload(notes, claim) if notes and claim else \
+            KEEP_NOTES if kept else None
         with_notes = f" and the lead's notes ({notes.branch} at {notes.commit[:12]})" \
             if notes and notes.commit else ""
         pushed = None

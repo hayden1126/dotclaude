@@ -2094,11 +2094,18 @@ left out there too. The fix is the skewed device's clock.
 lead branch, move with the lead between devices through the coordination repo, never through a
 public ref (the lead branch is never pushed). Every sync that publishes first reads every
 device's ledger as just fetched: when this device's claim is the newest (the rule above), its
-ledger carries `projects/<key>.notes/` with STATUS.md and PLAN.md as committed at the tip of the
-branch origin/main's `Lead branch:` line names (as last fetched; never the working tree) and a
-`meta.json` (branch, commit, claim, UTC time, each file's sha256). Otherwise the sync removes this
-device's notes. Each blob is hashed again before it goes, and one whose bytes don't hash to its
-name (a loose object a lane planted) refuses the sync, as a file past 1 MiB does: nothing is
+ledger carries `projects/<key>.notes/` with STATUS.md and PLAN.md and a `meta.json` (branch,
+commit, claim, UTC time, each file's sha256). The notes are the main checkout's working-tree
+STATUS.md and PLAN.md (read without following a link), and only while the main checkout has the
+branch its STATUS.md's `Lead branch:` line names checked out and both files are byte for byte the
+ones committed at that branch's tip (a file missing on both sides counts as equal). Every ref
+(`refs/heads/*`, `refs/remotes/*`, HEAD) sits in the shared git dir, which any lane's sandbox can
+write, so a lane could commit its own STATUS.md onto the lead branch; it can't write the main
+checkout's tree. When the check fails (another branch checked out, uncommitted edits, a tip that
+differs from the tree), the sync warns once with the reason, publishes no new notes and leaves
+the ones it published before as they are. When this device's claim isn't the newest, the sync
+removes its notes. Each blob is hashed again before it goes, and one whose bytes don't hash to
+its name (a loose object a lane planted) refuses the sync, as a file past 1 MiB does: nothing is
 pushed. A ledger whose lanes, claim and notes are unchanged (meta.json's time aside) pushes
 nothing. The snapshot holds ledgers only, so the notes never reach `coord.json`. After each push
 or pull, the device records the sha256 of both files (its base) in `lead-notes.json` beside the
@@ -2111,12 +2118,17 @@ newest, ranked with this device's own claim (the rule above): when this device's
 newest (it took the lead since), nothing is pulled, so an older lead's notes, still on its device
 branch until its next sync, never land over this device's. A file that doesn't match its
 meta.json's sha256 refuses. It compares them with
-its own lead-branch notes and its base (with no `lead-notes.json`, origin/main's notes, since a
-lead branch that differs from main only by notes loses nothing):
+its own notes (the main checkout's working tree when it has the lead branch checked out, else
+the branch's tip) and its base (with no `lead-notes.json`, the base tip's notes, since a lead
+branch that differs from main only by notes loses nothing). The base tip is the commit the
+remote names now (`ls-remote`), read from the shared store with the commit, its tree and each
+blob hashed again, never `refs/remotes/origin/main`, which any lane can move. When the remote
+can't be asked, or the store lacks that commit, or an object doesn't hash to its name, there is
+no base tip to fall back on, and a refusal says so:
 
 - no notes there, or no coordination repo: the lead is taken as before;
 - theirs equal this device's notes or its base: nothing to pull;
-- this device's notes equal its base, or origin/main's (nothing unmerged to lose, as after its
+- this device's notes equal its base, or the base tip's (nothing unmerged to lose, as after its
   lead branch merged and main's notes moved on): it writes theirs into the main checkout and
   commits only those two files on the lead branch (`STATUS, PLAN: the lead's notes, taken over at
   <commit>`, naming no device, since a lead branch may be pushed), then records them as its base;
@@ -2125,7 +2137,7 @@ lead branch that differs from main only by notes loses nothing):
   theirs in the coordination copy), commit, and rerun `lane lead`.
 
 Before writing anything, it also refuses when the main checkout isn't on the lead branch or
-either file has uncommitted changes. A device with no local lead branch (its first take-over)
+either file has uncommitted changes (a lead branch moved under the checkout reads as those). A device with no local lead branch (its first take-over)
 is told the exact `git switch -c <lead> origin/main` to run; `lane lead` never switches branches
 itself. Then it takes the lead and syncs, which publishes the notes from here. When the fetch
 fails (offline, or the coordination repo unreachable), the lead is taken on this device only: no

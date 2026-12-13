@@ -630,6 +630,23 @@ class NotesHelpers:
         self.mac.lane("sync")
         return self.git("rev-parse", "lead", cwd=main).strip()
 
+    def lane_commit(self, ref, status):
+        """A lane's commit: ref (a full ref name) moved to a child of its commit whose STATUS.md
+        is status, made by plumbing in the shared git dir, which sandboxed Bash in any lane can
+        write; the main checkout's tree is untouched. The commit."""
+        def run(*args, input=None):
+            return subprocess.run(["git", *args], cwd=self.main, env=self.env, input=input,
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        parent = run("rev-parse", ref)
+        blob = run("hash-object", "-w", "--stdin", input=status)
+        entries = [e for e in run("ls-tree", parent).splitlines()
+                   if not e.endswith("\tSTATUS.md")]
+        tree = run("mktree", input="\n".join(entries + [f"100644 blob {blob}\tSTATUS.md"])
+                   + "\n")
+        commit = run("commit-tree", tree, "-p", parent, "-m", "a lane's commit")
+        run("update-ref", ref, commit)
+        return commit
+
     def device_tip(self, device):
         p = subprocess.run(["git", "--git-dir", self.coord_dir, "rev-parse", "--verify", "--quiet",
                             f"refs/heads/device/{device}"], capture_output=True, text=True)
@@ -709,6 +726,47 @@ class NotesPublish(CoordBase, NotesHelpers):
         self.assertIn("and the lead's notes", self.lane("sync"))
         self.assertNotEqual(self.device_tip("pc"), tip)
         self.assertIn("a new step", self.notes("pc")["PLAN.md"])
+
+    def published(self):
+        """pc claims and syncs, publishing its notes; what the coordination repo holds."""
+        self.claim_on(stamp(60))
+        self.lane("sync")
+        got = self.notes("pc")
+        self.assertEqual(got["STATUS.md"], MAIN_STATUS)
+        return got
+
+    def assertKept(self, before, *needles):
+        """A sync warns, publishes no new notes and keeps the ones published before."""
+        p = self.run_lane("sync")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for needle in ("coord: no new lead notes are published, and the ones published before "
+                       "stay", *needles):
+            self.assertIn(needle, p.stderr)
+        self.assertEqual(p.stderr.count("no new lead notes"), 1, p.stderr)
+        self.assertEqual(self.notes("pc"), before)
+
+    def test_a_lane_s_commit_on_the_lead_branch_is_never_published(self):
+        # Review round 2: the notes came from refs/heads/<lead>, which any lane can move; a
+        # lane's own STATUS.md was published, then committed into another device's checkout.
+        before = self.published()
+        self.lane_commit("refs/heads/lead", MAIN_STATUS + "a lane's words\n")
+        self.assertKept(before, "STATUS.md in", "differ from lead's tip",
+                        "uncommitted edits, or a commit made elsewhere onto lead")
+        self.assertNotIn("a lane's words", json.dumps(self.notes("pc")))
+
+    def test_uncommitted_edits_publish_nothing_new_until_committed(self):
+        before = self.published()
+        self.write(os.path.join(self.main, "PLAN.md"), MAIN_PLAN + "a draft\n")
+        self.assertKept(before, "PLAN.md in", "uncommitted edits")
+        self.git("commit", "-q", "-am", "the plan")
+        self.assertIn("and the lead's notes", self.lane("sync"))
+        self.assertEqual(self.notes("pc")["PLAN.md"], MAIN_PLAN + "a draft\n")
+
+    def test_a_checkout_off_the_lead_branch_keeps_the_notes_published(self):
+        before = self.published()
+        self.commit("STATUS.md", MAIN_STATUS + "pc's line\n")
+        self.git("switch", "-q", "main")
+        self.assertKept(before, "is on main, not the lead branch lead")
 
     def test_a_file_past_the_cap_refuses_the_publish(self):
         self.commit("STATUS.md", MAIN_STATUS + "x" * (1 << 20))

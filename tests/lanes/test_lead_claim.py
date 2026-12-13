@@ -834,6 +834,66 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
                       "back", res["err"])
         self.assertFalse(os.path.exists(self.claim_path))
 
+    def test_a_lane_s_commit_on_the_lead_branch_never_reads_as_this_device_s_notes(self):
+        # Review round 2: this device's notes were read at refs/heads/<lead>, which any lane can
+        # move. A lane's commit holding mac's notes made pc's own (changed, in its checkout)
+        # read as equal to mac's: nothing pulled, nothing refused, and pc's claim then won.
+        self.commit("STATUS.md", test_coord.MAIN_STATUS + "pc's line\n")
+        self.mac_notes(self.MAC_STATUS)
+        lane_tip = self.lane_commit("refs/heads/lead", self.MAC_STATUS)
+        _, res = self.act(["lead"])
+        self.assertNotTaken(res, "uncommitted changes to STATUS.md")
+        self.assertEqual(self.tip(), lane_tip)
+        self.assertIn("pc's line", self.read(os.path.join(self.main, "STATUS.md")))
+
+    def test_a_lane_moved_base_ref_never_makes_local_notes_count_as_unchanged(self):
+        # Review round 2: the base tip's notes (nothing unmerged to lose) came from
+        # refs/remotes/origin/main, which any lane can move. A lane's commit there holding pc's
+        # unpublished notes made them read as merged, and mac's were pulled over them. The base
+        # tip is now the commit origin names (ls-remote), read with each object rehashed.
+        self.claim_on(test_coord.stamp(60))
+        self.lane("sync")  # pc's base: main's notes, published
+        self.commit("STATUS.md", test_coord.MAIN_STATUS + "pc's line\n")
+        mine = self.tip()
+        self.mac_notes(self.MAC_STATUS)
+        self.lane_commit("refs/remotes/origin/main", test_coord.MAIN_STATUS + "pc's line\n")
+        pid, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 1, res["out"] + res["err"])
+        self.assertIn("changed on both devices", res["err"])
+        self.assertNotIn("couldn't be read", res["err"])
+        self.assertEqual(self.tip(), mine)
+
+    def test_an_unreadable_base_tip_is_no_fallback_and_the_refusal_says_so(self):
+        # No base file: the base is the base tip's notes, which pc's lead branch holds, so a
+        # pull would lose nothing. With origin unreachable they can't be verified: no fallback.
+        self.mac_notes(self.MAC_STATUS)
+        os.rename(self.origin, self.origin + "-gone")
+        self.addCleanup(os.rename, self.origin + "-gone", self.origin)
+        before = self.tip()
+        _, res = self.act(["lead"])
+        self.assertNotTaken(res, "changed on both devices", "origin/main's notes, which would "
+                            "lose nothing to a pull, couldn't be read from the commit the remote "
+                            "names now: ls-remote origin refs/heads/main failed")
+        self.assertEqual(self.tip(), before)
+
+    def test_a_planted_base_tip_object_is_no_fallback(self):
+        # Each object of the base tip is hashed again before its notes count: sandboxed Bash
+        # can overwrite a loose object, and git's read never checks it.
+        import zlib
+        oid = self.git("rev-parse", "origin/main:STATUS.md").strip()
+        self.commit("STATUS.md", test_coord.MAIN_STATUS + "pc's line\n")
+        self.mac_notes(self.MAC_STATUS)
+        path = os.path.join(self.common, "objects", oid[:2], oid[2:])
+        os.chmod(path, 0o644)
+        planted = (test_coord.MAIN_STATUS + "pc's line\n").encode()
+        with open(path, "wb") as f:
+            f.write(zlib.compress(b"blob %d\0" % len(planted) + planted))
+        before = self.tip()
+        _, res = self.act(["lead"])
+        self.assertNotTaken(res, "changed on both devices", f"is blob {oid[:12]}, whose bytes "
+                            "don't hash to it")
+        self.assertEqual(self.tip(), before)
+
     def test_equal_notes_pull_nothing(self):
         before = self.tip()
         self.mac_notes(None)  # mac's branch holds main's notes
