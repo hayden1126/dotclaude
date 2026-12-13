@@ -1609,7 +1609,9 @@ any lane's sandbox can write. Then the config's setup command runs in it sandbox
 session `lane open` starts there loads the tree's `.claude/` config, whose hooks run outside the
 sandbox too. So every `new`, with a setup command or none, first fetches the base branch from
 the remote into a fresh store (`new.git`, beside sync-main's under the same lock and settings
-rules), and requires the commit ls-remote named to be on it. A `new` that finds the lock held
+rules), and requires the commit ls-remote named to be on it. A `new --reuse-branch` whose branch
+origin has fetches that branch too, in the same fetch, requires its `ls-remote` commit to be on
+it, and checks the lane out from that commit, so the check below is against its tree. A `new` that finds the lock held
 waits for it, up to five minutes, and says so; sync-main still refuses at once. Holding it,
 `new` gives the lanes lock 30 s, then refuses, so a stuck sandboxed `lane claim` can't hang
 every `new`. Without both settings rules, or while an install's window flag is there (the
@@ -1976,18 +1978,21 @@ matches its rows by branch, and a lane handed over keeps the branch the giver's 
 **`lane new` in an opted-in repo** names the branch `lane/<id>` (the shared-lane branch the push
 guard lets a lane push without asking). It refuses an id another device lists in the snapshot,
 and a branch origin already has (`ls-remote`), unless `--reuse-branch`: the receiver's side of a
-handover (the giver's `lane handover`, below). A reused branch still starts at the base,
-which is what `new` verifies the checkout against (LR7); `new` then prints the `git merge
-origin/lane/<id>` that brings the giver's commits, run in the lane (a plain merge: main may have
-moved since the giver branched, and the merge still pushes as a fast-forward of origin's branch). A snapshot that
-can't be read only warns: the ledger is display only.
+handover (the giver's `lane handover`, below). With `--reuse-branch`, in any repo, opted in or
+not, `new` asks origin for the branch, and when origin has it the lane starts at the commit
+`ls-remote` named, with the giver's commits and nothing to merge. That commit is what `new`
+verifies the checkout against (LR7): the store fetches the branch beside the base, and the
+commit must be on it as fetched. The record's `base_sha` stays the base's commit. Without such a
+branch on origin, the lane starts at the base as any other. A local branch of that name still
+makes `git worktree add -b` refuse. A snapshot that can't be read only warns: the ledger is
+display only.
 
 **Handing a lane over (PR 3c-1, 2026-12-11).** The lead runs a bare `lane handover <id>` from
 the main checkout to move a lane to another device or person. It has `park`'s gates (a clean
 tree, HEAD pushed, a passing handoff-check, no `handoff?`, no lock the lane holds, no install
 hold, no busy or waiting session), where pushed means stricter than `park`'s: HEAD is an
 ancestor of origin's own `refs/heads/<branch>` (asked with `ls-remote`, then fetched), since the
-receiver merges `origin/<branch>`; an open PR's head or a HEAD already in the base doesn't
+receiver's lane starts there; an open PR's head or a HEAD already in the base doesn't
 count, and the refusal names the plain `git push origin <branch>`. Plus `done`'s tamper and worktreeConfig
 checks and its worktree checks (no `.lane-next`, not locked, no submodules), all before any
 signal. It holds the lane's finishing lock, as `done` does. Then it ends the lane's sessions as
@@ -1999,10 +2004,11 @@ removal, or a worktree deleted by hand) hands over as `done` closes one: the gat
 the tree or its record (the clean tree, handoff-check, `handoff?` and the worktree checks) are
 skipped, no git runs in the missing path, nothing is signalled, and HEAD must still be on
 origin's branch. Its last step publishes the ledger, which drops the lane (its worktree
-is gone). On the receiving device: a bare `lane sync`, then `lane new <id> --reuse-branch` (with
-`--branch <b>` when the branch isn't `lane/<id>`), then the `git merge origin/<branch>` that
-`new` prints. Before the giver's ledger drops the lane, the receiver's `new` refuses the id
-(another device lists it). A lane the lead only wants out of its cap slot parks instead, and a
+is gone). On the receiving device, in a repo opted in with `--push-ok`: a bare `lane sync`,
+then `lane new <id> --reuse-branch` (with `--branch <b>` when the branch isn't `lane/<id>`);
+elsewhere `lane new <id> --branch <b> --reuse-branch` alone (no ledger lists lanes there). The
+new lane starts at origin's branch. Before the giver's ledger drops the lane, the receiver's
+`new` refuses the id (another device lists it). A lane the lead only wants out of its cap slot parks instead, and a
 lane whose lead messages it to park runs `lane park --self` ("Parked lanes").
 
 **`lane trial --remote <id>`** merges another device's lane: origin's `lane/<id>` as last
@@ -2382,7 +2388,8 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   lane on a merged PR's old head showed as that PR merged, which can start a false post-merge
   chain (lane branch-reuse, 2026-10-19). It asks after the fetch has proved the network up, and
   refuses when gh still can't answer (no login, a remote off GitHub, a reply that won't parse),
-  as it does on a failed fetch. `--reuse-branch` skips the check (Hayden's picks) and marks the
+  as it does on a failed fetch. `--reuse-branch` skips the check (Hayden's picks), starts the
+  lane at origin's branch when origin has it ("Lanes on several devices"), and marks the
   lane `reused` in `lane.json`, so `ls` judges its merges past a full PR list as an adopted
   lane's ("What it can't tell"). After the setup (which may set a `core.hooksPath`), `new` checks the
   worktree as the excluded-command guard will judge the lane's own calls, prints the Edit deny

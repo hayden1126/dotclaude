@@ -1814,8 +1814,9 @@ def cmd_new(args) -> None:
     # LR7: git checks the lane out from the shared object store, which any lane's sandbox can
     # write, then the setup command runs in it sandbox-off, and the session `lane open` starts
     # there loads its .claude/ config, whose hooks run sandbox-off too. So base_sha (ls-remote's
-    # answer, the trust root) is first fetched into a fresh store no lane can write, and the new
-    # checkout must match its tree. The store's guard comes first: without the rules that keep
+    # answer, the trust root), or with --reuse-branch the tip ls-remote gives for origin's lane
+    # branch, is first fetched into a fresh store no lane can write, and the new checkout must
+    # match its tree. The store's guard comes first: without the rules that keep
     # lanes out of it, nothing is created. The lane's finishing lock (finishing), taken before
     # its pending marker, is held to the end, so no `adopt` finishes the lane meanwhile.
     with contextlib.ExitStack() as finishing_hold:
@@ -1839,16 +1840,26 @@ def cmd_new(args) -> None:
                                     "that PR as this lane's. Name another with --branch, or pass "
                                     "--reuse-branch")
             # Another device's lane, or one handed over: never two lanes on one branch. Asked
-            # with --reuse-branch too, which takes it over: the lane starts at the base (its
-            # check, LR7, is against the base's tree) and merges origin's branch itself.
-            taken = opted and on_remote(repo, cfg, branch)
-            if taken and not args.reuse_branch:
+            # with --reuse-branch too, in any repo, which takes it over: the lane starts at the
+            # tip ls-remote names (tip), fetched beside the base into the store, and its check
+            # (LR7) is against that tip's tree. The record's base_sha stays the base's commit.
+            remote = base_parts(repo, cfg)[0]
+            tip = branch_tip(repo, cfg, branch) if opted or args.reuse_branch else None
+            if tip and not args.reuse_branch:
                 raise LaneError(f"origin already has branch {branch}: another device's lane, or "
                                 "one handed over. Pick another id, or pass --reuse-branch to "
                                 f"take it over. {NO_LANE}")
+            # The shared store must hold it for `worktree add` (its bytes are checked below).
+            if tip and rev(repo, tip) != tip:
+                raise LaneError(f"the fetch didn't bring {remote}/{branch}'s commit {tip[:12]}: "
+                                f"it was pushed meanwhile, or {remote}'s fetch refspec doesn't "
+                                f"cover {branch}. {NO_LANE} Rerun")
+            start, label = ((tip, f"{remote}/{branch} ({tip[:12]})") if tip else
+                            (base_sha, f"{base} ({base_sha[:12]})"))
             config = fresh_store(vstore, NO_LANE)
             vstore.recheck(NO_LANE)
-            fill_new_store(repo, vstore.path, *base_parts(repo, cfg), base_sha)
+            fill_new_store(repo, vstore.path, *base_parts(repo, cfg), base_sha,
+                           (branch, tip) if tip else None)
             # Bounded: it holds the stores' lock meanwhile, which every other `new` waits on.
             with lanes_lock(repo, f"{NO_LANE} Rerun once it is released"):
                 check_unregistered(repo, args.id)
@@ -1901,7 +1912,7 @@ def cmd_new(args) -> None:
                                     f"couldn't be written ({e.strerror or e}). {NO_LANE}")
                 # From the commit, not the ref name: no upstream is set, and no ref rewritten
                 # since the fetch can choose the tree.
-                p = git(["worktree", "add", "-b", branch, path, base_sha], repo.toplevel)
+                p = git(["worktree", "add", "-b", branch, path, start], repo.toplevel)
                 if p.returncode != 0:
                     with contextlib.suppress(OSError):  # no lane: a kept one only stalls `open`
                         drop_mark(vstore.dfd, repo, args.id)
@@ -1911,7 +1922,7 @@ def cmd_new(args) -> None:
                 lanelib.write_lane_json(repo, args.id, lane)
                 # Before anything else is written in the tree. .worktreeinclude's copies come
                 # after, from the main checkout, which no lane's sandbox can write.
-                verify_new(repo, lane, vstore, config, base_sha, f"{base} ({base_sha[:12]})")
+                verify_new(repo, lane, vstore, config, start, label)
                 lane = pinned_update(repo, lane, lambda x: x.update(setup_failed="copy"))
                 copied = lane_files(repo, lane,
                                     {ph: getattr(args, attr) for attr, ph in BRIEF.items()})
@@ -1919,19 +1930,14 @@ def cmd_new(args) -> None:
                 # whatever its record says: no session starts in the tree while the marker vouches
                 # for it (finished_lane).
                 lane = pinned_update(repo, lane, lambda x: x.update(setup_failed="setup"))
-        say(f"lane {args.id}: branch {branch} from {base} ({base_sha[:12]}), "
-            f"{lanelib.ports_text(lane)}")
-        say(f"  checkout verified against {base_sha[:12]} as fetched into {vstore.path}")
+        say(f"lane {args.id}: branch {branch} from {label}, {lanelib.ports_text(lane)}")
+        say(f"  checkout verified against {start[:12]} as fetched into {vstore.path}")
         if copied:
             say(f"  copied {len(copied)} file(s) from .worktreeinclude")
         say(f"  record {lanelib.record_path(lane)}")
         run_setup(repo, lane)
         check_worktree(lane, seed_ask=True)  # after the setup, which may set core.hooksPath
         lane = finished_lane(repo, lane)
-        if taken:
-            remote = base_parts(repo, cfg)[0]
-            say(f"  {branch} starts at the base; origin's {branch} holds the giver's commits: "
-                f"in the lane, run `git merge {remote}/{branch}` (fetched just now)")
         say(f"cd {lane['path']} && claude")
 
 
@@ -5349,15 +5355,25 @@ def trial_lanes(repo: Repo, me: dict, ids: list[str],
     return [x for x in live if not ids or x["id"] in ids]
 
 
-def on_remote(repo: Repo, cfg: dict, branch: str) -> bool:
-    """Whether the base's remote has branch, asked now (`ls-remote`)."""
+def branch_tip(repo: Repo, cfg: dict, branch: str) -> str | None:
+    """The commit the base's remote has branch at, asked now (`ls-remote`), or None when it has
+    no such branch. `new --reuse-branch` starts the lane there, so this answer is a trust root,
+    as fetched_base's is (LR7): only the exact ref counts, and an answer that isn't one sha
+    refuses."""
     remote = base_parts(repo, cfg)[0]
     head = f"refs/heads/{branch}"
     p = git(["ls-remote", remote, head], repo.toplevel)
     if p.returncode != 0:
         line = (p.stderr.strip().splitlines() or ["unknown error"])[-1]
-        raise LaneError(f"ls-remote {remote} {head} failed ({line}). {NO_LANE}")
-    return any(f[1:] == [head] for f in map(str.split, p.stdout.splitlines()))
+        raise LaneError(shown(f"ls-remote {remote} {head} failed ({line}). {NO_LANE}"))
+    # ls-remote matches a pattern against a ref's tail (a/refs/heads/x matches too).
+    shas = [f[0] for f in map(str.split, p.stdout.splitlines()) if f[1:] == [head]]
+    if not shas:
+        return None
+    if len(shas) != 1 or not lanelib.SHA_RE.fullmatch(shas[0]):
+        raise LaneError(f"ls-remote {remote} {head} gave no single commit "
+                        f"({p.stdout[:200]!r}). {NO_LANE}")
+    return shas[0]
 
 
 def trial_remotes(repo: Repo, me: dict, ids: list[str]) -> list[tuple[str, str]]:
@@ -7442,7 +7458,7 @@ def on_origin(repo: Repo, lane: dict, heads: dict[str, tuple[str, str]],
               rerun: str) -> tuple[str, str]:
     """`handover`'s pushed_check: refuse unless the lane's HEAD is an ancestor of the commit
     origin's own refs/heads/<branch> is at (remote_tip: asked with ls-remote, then fetched),
-    since the receiver merges origin/<branch>. pushed_check's other passes (an open PR's head,
+    since the receiver's lane starts there. pushed_check's other passes (an open PR's head,
     maybe a fork's; HEAD already in the base; a base on another remote) leave that branch
     without HEAD. (branch, ref) as lane_head gives them."""
     lane_id = lane["id"]
@@ -7457,9 +7473,9 @@ def on_origin(repo: Repo, lane: dict, heads: dict[str, tuple[str, str]],
     if tip and git(["merge-base", "--is-ancestor", "--end-of-options", head, tip],
                    repo.toplevel).returncode == 0:
         return branch, ref
-    raise LaneError(shown(f"lane {lane_id}'s HEAD {head[:12]} is not on origin/{branch}, which the "
-                          f"receiver merges: push it from the lane's own session (`git push origin "
-                          f"{branch}`), then rerun `{rerun}`"))
+    raise LaneError(shown(f"lane {lane_id}'s HEAD {head[:12]} is not on origin/{branch}, where the "
+                          f"receiver's lane starts: push it from the lane's own session (`git "
+                          f"push origin {branch}`), then rerun `{rerun}`"))
 
 
 def holds_head(repo: Repo, oid, head: str) -> bool:
@@ -7932,10 +7948,11 @@ def hand_over(args) -> None:
     worktree_config_refusal and removable's checks, all before any signal. Then it ends the
     lane's sessions as `park` does, archives the record as handed-over (close_record) and
     removes the worktree, keeping the branch: the receiver takes it over with `lane new <id>
-    --reuse-branch` after a `lane sync`. Like `park`, no `closing` state: a refusal after the
-    signals leaves the lane open for a rerun, and close_record's own last look refuses a
-    session started meanwhile. It holds the lane's finishing lock as `done` does, and main()
-    publishes the ledger after it, which drops the lane (its worktree is gone).
+    --reuse-branch` (after a `lane sync` in an opted-in repo), which starts at origin's branch.
+    Like `park`, no `closing` state: a refusal after the signals leaves the lane open for a
+    rerun, and close_record's own last look refuses a session started meanwhile. It holds the
+    lane's finishing lock as `done` does, and main() publishes the ledger after it, which drops
+    the lane (its worktree is gone).
 
     A lane whose worktree is gone (a handover whose close_record failed after the removal, or
     a worktree deleted by hand) hands over too, as `done` closes one: the gates that judge the
@@ -8039,8 +8056,7 @@ def hand_over_close(repo: Repo, lane: dict, path: str, heads: dict[str, tuple[st
     # it, so elsewhere there is nothing to sync first.
     sync = ("a bare `lane sync` (once this device's ledger is published), then "
             if repo.config().get("push-ok") is True else "")
-    say(shown(f"On the receiving device: {sync}`{take}` in its main checkout, and merge "
-              f"origin/{branch} in the new lane as `new` says"))
+    say(shown(f"On the receiving device: {sync}`{take}` in its main checkout"))
     orphaned_rules(lane_id, path)
 
 
@@ -8504,21 +8520,30 @@ def fill_store(repo: Repo, store: str, remote: str, base: str, branch: str, pinn
         raise LaneError(f"{branch} moved from {pinned[:12]} meanwhile: nothing was written, rerun")
 
 
-def fill_new_store(repo: Repo, store: str, remote: str, branch: str, base_sha: str) -> None:
+def fill_new_store(repo: Repo, store: str, remote: str, branch: str, base_sha: str,
+                   reused: tuple[str, str] | None = None) -> None:
     """For `lane new` (LR7): fetch the base branch in full from the remote into the store,
     through index-pack's hash checks, with the credential keys (credential_config). base_sha,
-    from ls-remote, must be on it as fetched."""
+    from ls-remote, must be on it as fetched. reused, (lane branch, its tip from ls-remote) for a
+    `new --reuse-branch` that starts on origin's branch, has that branch fetched in the same
+    fetch to its own ref, and the tip must be on it as fetched: the checkout is then compared
+    with the tip's tree, never the base's."""
     env = sync_env(store)
     url = remote_url(repo, remote)
-    sgit(["fetch", *FETCH_FLAGS, "--no-tags", "--end-of-options", url,
-          f"+refs/heads/{branch}:refs/remotes/base"], store,
+    specs, what = [f"+refs/heads/{branch}:refs/remotes/base"], f"{remote}/{branch}"
+    if reused:
+        specs.append(f"+refs/heads/{reused[0]}:refs/remotes/lane")
+        what += f" and {remote}/{reused[0]}"
+    sgit(["fetch", *FETCH_FLAGS, "--no-tags", "--end-of-options", url, *specs], store,
          sync_env(store, config=credential_config()),
-         f"the fetch of {remote}/{branch} from {url}", wait=SYNC_FETCH_WAIT)
-    on = sgit(["merge-base", "--is-ancestor", base_sha, "refs/remotes/base"], store, env,
-              "the ancestry check", ok=None)
-    if on.returncode != 0:
-        raise LaneError(f"{base_sha[:12]} is not on {remote}/{branch} as the remote serves it "
-                        "now (force-pushed meanwhile?): rerun")
+         f"the fetch of {what} from {url}", wait=SYNC_FETCH_WAIT)
+    for sha, ref, name in ((base_sha, "refs/remotes/base", branch),
+                           *([(reused[1], "refs/remotes/lane", reused[0])] if reused else [])):
+        on = sgit(["merge-base", "--is-ancestor", sha, ref], store, env, "the ancestry check",
+                  ok=None)
+        if on.returncode != 0:
+            raise LaneError(f"{sha[:12]} is not on {remote}/{name} as the remote serves it now "
+                            "(force-pushed meanwhile?): rerun")
 
 
 # ---- cross-device coordination ------------------------------------------------------------
@@ -11743,7 +11768,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("id")
     p.add_argument("--branch", help="branch name (default: the id)")
     p.add_argument("--reuse-branch", action="store_true",
-                   help="make it even though a PR used the branch name, or gh can't say")
+                   help="make it even though a PR used the branch name, or gh can't say; when "
+                        "origin has the branch, start the lane at its tip (a handed-over lane)")
     p.add_argument("--claim", action="append", default=[], metavar="REQ")
     p.add_argument("--goal")
     p.add_argument("--files", help="files the lane expects to touch")
@@ -11924,8 +11950,9 @@ def parser() -> argparse.ArgumentParser:
                        "then its sessions end as `park` ends them, its record is archived as "
                        "handed-over and its worktree removed. The branch is kept. A lane whose "
                        "worktree is gone hands over as `done` closes one, its branch still on "
-                       "origin. The receiver runs a bare `lane "
-                       "sync`, then `lane new <id> --reuse-branch`.")
+                       "origin. The receiver runs `lane new <id> --reuse-branch`, after a bare "
+                       "`lane sync` in a repo opted in with --push-ok; its lane starts at "
+                       "origin's branch.")
     p.add_argument("id")
     sub.add_parser("sync", help="fetch every device's lane ledger from the coordination repo and "
                                 "publish this device's, never forced",

@@ -264,13 +264,19 @@ class NewRefusals(CoordBase):
         self.assertIn("lane/gamma", p.stderr)
         self.assertIn("--reuse-branch", p.stderr)
         out = self.lane("new", "gamma", "--reuse-branch")
-        self.assertEqual(self.lane_json("gamma")["branch"], "lane/gamma")
-        # `new` checks out the base (its verification, LR7) and says how to take origin's
-        # commits; that merge, run in the lane, brings the giver's work.
-        merge = "git merge origin/lane/gamma"
-        self.assertIn(f"`{merge}`", out)
-        self.git(*merge.split()[1:], "-q", "-m", "take over", cwd=self.lane_path("gamma"))
-        self.git("merge-base", "--is-ancestor", given, "HEAD", cwd=self.lane_path("gamma"))
+        rec = self.lane_json("gamma")
+        self.assertEqual(rec["branch"], "lane/gamma")
+        # The lane starts on origin's branch, the giver's commit, checked against its tree (LR7):
+        # no merge to run. Its record's base stays the base's commit, beside which it was fetched.
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.lane_path("gamma")).strip(), given)
+        self.assertIn(f"from origin/lane/gamma ({given[:12]})", out)
+        self.assertIn(f"verified against {given[:12]}", out)
+        self.assertNotIn("git merge", out)
+        self.assertEqual(rec["base_sha"], self.git("rev-parse", "origin/main").strip())
+        self.assertIs(rec.get("reused"), True)
+        # The giver's commit counts as the lane's work, and main's later one as behind.
+        (row,) = json.loads(self.lane("ls", "--json"))
+        self.assertEqual((row["ahead"], row["behind"]), (1, 1))
 
     def test_a_broken_snapshot_warns_and_new_goes_on(self):
         self.join()
@@ -415,7 +421,8 @@ class HandoverMoves(CoordBase):
         self.assertIn("device mac lists lane beta", p.stderr)
         self.assertFalse(os.path.exists(self.lane_path("beta")))
         out = mac.lane("handover", "beta")
-        self.assertIn("then `lane new beta --reuse-branch`", out)
+        self.assertIn("then `lane new beta --reuse-branch` in its main checkout\n", out)
+        self.assertNotIn("merge origin", out)
         self.assertIn("a bare `lane sync` (once this device's ledger is published)", out)
         self.assertIn("coord: published", out)
         self.assertEqual(self.ids("mac"), [])  # the ledger drops it: its worktree is gone
@@ -427,9 +434,10 @@ class HandoverMoves(CoordBase):
         self.lane("sync")
         out = self.lane("new", "beta", "--reuse-branch")
         self.assertEqual(self.lane_json("beta")["branch"], "lane/beta")
-        self.assertIn("`git merge origin/lane/beta`", out)
-        self.git("merge", "-q", "-m", "take over", "origin/lane/beta", cwd=self.lane_path("beta"))
-        self.git("merge-base", "--is-ancestor", given, "HEAD", cwd=self.lane_path("beta"))
+        # The receiver's lane is at the giver's pushed commit, with no merge to run.
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.lane_path("beta")).strip(), given)
+        self.assertIn(f"from origin/lane/beta ({given[:12]})", out)
+        self.assertNotIn("git merge", out)
 
 
 class Units(CoordBase):

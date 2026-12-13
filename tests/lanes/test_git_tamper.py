@@ -216,7 +216,8 @@ class NoHooks(LanesRepo):
 # flip lane.json to active, run `lane open <id> --print` and write its exit code to <out>, then
 # put lane.json back and verify; "hold-setup:<began>:<release>" makes run_setup create <began>,
 # then wait (up to a minute) for <release> to exist before the setup runs; "hold-done:<began>:
-# <release>" does the same right after `done`'s remove_worktree returns.
+# <release>" does the same right after `done`'s remove_worktree returns; "after:<func>:<script>"
+# runs `sh <script>` once <func> returns (a push to origin between two of `new`'s steps).
 DRIVER = """
 import importlib.machinery, importlib.util, json, os, subprocess, sys, time
 loader = importlib.machinery.SourceFileLoader("lane_cli", sys.argv[1])
@@ -288,6 +289,14 @@ elif how.startswith("hold-setup:"):
             time.sleep(0.1)
         return real(*a, **k)
     mod.run_setup = run_setup
+elif how.startswith("after:"):
+    _, name, script = how.split(":")
+    real = getattr(mod, name)
+    def after(*a, **k):
+        out = real(*a, **k)
+        subprocess.run(["sh", script], check=True, env=mod.user_env())  # no hardened GIT_*
+        return out
+    setattr(mod, name, after)
 elif how == "http":  # the test remote is plain http (_http_remote): allow it, nothing else
     real = mod.sync_env
     def sync_env(*a, **k):
@@ -781,6 +790,113 @@ class NewVerifiesTree(LanesRepo):
         shutil.rmtree(self.lane_path("chart-fix"))
         self.lane("done", "chart-fix", "--abandon")
         self.assertEqual(marks(self, "chart-fix"), [])
+
+
+class NewReusedVerifiesTip(LanesRepo):
+    """LR7 on `new --reuse-branch` when origin has the branch: the lane starts at the tip
+    ls-remote names, so the store fetches that branch beside the base, the tip must be on it as
+    fetched, and the checkout is compared with the tip's tree, never the base's."""
+
+    def setUp(self):
+        super().setUp()
+        self.lane("init", "--setup", "touch SETUP_RAN")
+        # The giver's work on origin's chart-fix: a file the base doesn't have. Its local branch
+        # goes, as on a receiving device; its objects stay in the shared store.
+        self.git("switch", "-q", "-c", "chart-fix")
+        self.commit("given.txt", "the giver's work\n")
+        self.git("push", "-q", "origin", "chart-fix")
+        self.tip = self.git("rev-parse", "HEAD").strip()
+        self.git("switch", "-q", "main")
+        self.git("branch", "-D", "chart-fix")
+
+    def setup_ran(self):
+        return os.path.exists(os.path.join(self.lane_path("chart-fix"), "SETUP_RAN"))
+
+    def script(self, text):
+        path = os.path.join(self.tmp, "between.sh")
+        self.write(path, text)
+        return path
+
+    def assertNothingMade(self, p, why):
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertIn(why, p.stderr)
+        self.assertFalse(os.path.exists(self.lane_path("chart-fix")))
+        self.assertFalse(os.path.exists(os.path.join(self.common, "lanes", "chart-fix")))
+        self.assertEqual(self.git("branch", "--list", "chart-fix"), "")
+        self.assertEqual(marks(self, "chart-fix"), [])
+
+    def test_a_clean_checkout_of_the_tip_runs_the_setup(self):
+        out = self.lane("new", "chart-fix", "--reuse-branch")
+        self.assertIn(f"verified against {self.tip[:12]}", out)
+        path = self.lane_path("chart-fix")
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=path).strip(), self.tip)
+        self.assertEqual(self.read(os.path.join(path, "given.txt")), "the giver's work\n")
+        self.assertTrue(self.setup_ran())
+        self.assertEqual(self.lane_json("chart-fix")["state"], "active")
+
+    def test_an_overwritten_object_of_the_tip_runs_no_setup(self):
+        sha = self.git("rev-parse", f"{self.tip}:given.txt").strip()
+        path = os.path.join(self.common, "objects", sha[:2], sha[2:])
+        os.chmod(path, 0o644)
+        with open(path, "wb") as f:
+            f.write(zlib.compress(b"blob 8\0planted\n"))
+        self.assertEqual(lanelib.git_tamper(self.common), [])  # no tripwire for this
+        p = self.run_lane("new", "chart-fix", "--reuse-branch")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(f"doesn't match origin/chart-fix ({self.tip[:12]})", p.stderr)
+        self.assertIn("given.txt (other bytes)", p.stderr)
+        self.assertEqual(self.read(os.path.join(self.lane_path("chart-fix"), "given.txt")),
+                         "planted\n")  # git's work
+        self.assertFalse(self.setup_ran())
+        rec = self.lane_json("chart-fix")
+        self.assertEqual((rec["state"], rec["setup_failed"]), ("setup-failed", "verify"))
+        (mark,) = marks(self, "chart-fix")
+        self.assertIs(json.loads(self.read(mark))["verified"], False)
+
+    def test_a_tip_not_on_the_branch_as_fetched_refuses(self):
+        # Origin's branch is force-pushed back to the base between ls-remote and the store's
+        # fetch: the tip ls-remote named is no longer on it.
+        base = self.git("rev-parse", "origin/main").strip()
+        between = self.script(f"git --git-dir {self.origin} update-ref refs/heads/chart-fix "
+                              f"{base}\n")
+        p = driven(self, f"after:branch_tip:{between}", "new", "chart-fix", "--reuse-branch")
+        self.assertNothingMade(p, f"{self.tip[:12]} is not on origin/chart-fix as the remote "
+                                  "serves it now (force-pushed meanwhile?)")
+
+    def test_branch_tip_takes_one_exact_sha_or_refuses(self):
+        # ls-remote's answer is the trust root the lane starts at: only the exact ref counts
+        # (its pattern matches a ref's tail too), and anything but one sha refuses.
+        mod = load_lane_script()
+        a, b, head = "a" * 40, "b" * 40, "refs/heads/chart-fix"
+        cases = {"": None, f"{a}\trefs/heads/x/{head}\n": None, f"{a}\t{head}\n": a,
+                 f"{b}\trefs/heads/x/{head}\n{a}\t{head}\n": a,
+                 f"{a}\t{head}\n{b}\t{head}\n": "refuse", f"{a[:39]}\t{head}\n": "refuse",
+                 f"{a.upper()}\t{head}\n": "refuse"}
+        repo = mock.Mock(toplevel=self.main)
+        for out, want in cases.items():
+            with self.subTest(out=out), \
+                    mock.patch.object(mod, "base_parts", lambda r, c: ("origin", "main")), \
+                    mock.patch.object(mod, "git", lambda *x, **k: subprocess.CompletedProcess(
+                        x, 0, out, "")):
+                if want == "refuse":
+                    with self.assertRaisesRegex(mod.LaneError, "no single commit"):
+                        mod.branch_tip(repo, {}, "chart-fix")
+                else:
+                    self.assertEqual(mod.branch_tip(repo, {}, "chart-fix"), want)
+
+    def test_a_tip_the_fetch_did_not_bring_refuses(self):
+        # Origin's branch moves on after `new`'s own fetch and before its ls-remote: the shared
+        # store lacks the commit `worktree add` would need.
+        other = os.path.join(self.tmp, "other")
+        self.git("clone", "-q", "-b", "chart-fix", self.origin, other, cwd=self.tmp)
+        self.commit("more.txt", "more\n", cwd=other)
+        moved = self.git("rev-parse", "HEAD", cwd=other).strip()
+        between = self.script(f"git -C {other} push -q origin chart-fix\n")
+        p = driven(self, f"after:fetched_base:{between}", "new", "chart-fix", "--reuse-branch")
+        self.assertNothingMade(p, f"the fetch didn't bring origin/chart-fix's commit "
+                                  f"{moved[:12]}")
+        self.assertIn("No lane was made", p.stderr)
 
 
 class FinishWithSession(LiveSessions):
