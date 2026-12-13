@@ -7252,14 +7252,17 @@ def handoff_gate(lane_id: str, path: str) -> None:
 
 def launch_gate(repo: Repo, lane: dict, sessions: list[dict]) -> None:
     """Refuse, before any signal, a live lane session (a session file's dict) that came after
-    the record's last write and took any input but its launch prompt. It came after when its
+    the record's last write and since then took any input but its launch prompt, or replied with
+    a Waiting on you line. Only inputs after the write count (a resumed session keeps its
+    transcript, inputs from before included), and the launch prompt passes only as the
+    transcript's first and only input ever. It came after when its
     session file starts later, or its oldest input is later (a /clear keeps the process, so
     the file's start, but begins a new transcript), than the write less TURN_SLACK, a gap that
     reads as after. handoff-check --gate takes the record as the lane's whoever wrote it, so a
     session a /pass or `lane open` started parks while it has done nothing, but one Hayden or
     the lead has spoken to may hold work the record lacks, and the board's handoff? weighs only
-    ended sessions. A launch prompt is the transcript's first input, equal to one
-    launch_prompts names (Hayden's picks, 2026-12-12); another prompt (`lane open --prompt`, a
+    ended sessions. A launch prompt equals one launch_prompts names (Hayden's picks,
+    2026-12-12); another prompt (`lane open --prompt`, a
     session started by hand) refuses. The session that wrote the record is left to the other
     gates, as before. Start times come from the session files and inputs from the transcripts,
     Claude Code's own, which sandboxed Bash can't write. park runs it twice: on the sessions it

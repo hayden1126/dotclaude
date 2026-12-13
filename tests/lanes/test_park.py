@@ -24,22 +24,24 @@ import lanelib  # on sys.path through _fixture
 
 
 def stamp(at):
-    """A transcript timestamp at seconds from now: the fixtures' records are written just
-    before, so a positive one falls after the record's write."""
+    """A transcript timestamp at seconds from now. Each row also keeps its `_at`, so after_pass
+    stamps it again once the record is written: a row is built before ready() runs, which can
+    take seconds on a loaded machine (review round 5)."""
     return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + at))  # wall clock
 
 
 def turn(text, kind="human", at=5):
     """A transcript's input record (lanelib.turn_kind), after the record's write by default."""
     when = stamp(at)
-    return {"type": "user", "origin": {"kind": kind}, "timestamp": when,
+    return {"type": "user", "origin": {"kind": kind}, "timestamp": when, "_at": at,
             "message": {"role": "user", "content": text}}
 
 
 def approved(plan="# Plan: merge main, then trial", at=5):
     """Hayden's approval of a plan (ExitPlanMode's result), after the record's write."""
     when = stamp(at)
-    return {"type": "user", "timestamp": when, "toolUseResult": {"plan": plan, "filePath": "/p"},
+    return {"type": "user", "timestamp": when, "_at": at,
+            "toolUseResult": {"plan": plan, "filePath": "/p"},
             "message": {"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": "toolu_1", "content": "approved"}]}}
 
@@ -47,7 +49,7 @@ def approved(plan="# Plan: merge main, then trial", at=5):
 def said(text, at=5):
     """A transcript's reply record (lanelib.reply_text), after the record's write by default."""
     when = stamp(at)
-    return {"type": "assistant", "timestamp": when,
+    return {"type": "assistant", "timestamp": when, "_at": at,
             "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
 
 
@@ -265,6 +267,8 @@ class ParkRefusals(ParkBase):
             self.session_file(claude, sid, **extra)
         path = os.path.join(self.home, ".claude", "projects", "-proj-lanes-chart-fix",
                             f"{sid}.jsonl")
+        rows = [dict({k: v for k, v in r.items() if k != "_at"}, timestamp=stamp(r["_at"]))
+                for r in rows]  # stamped from now: the record was just written
         self.write(path, "".join(json.dumps(r) + "\n" for r in rows))
         return claude
 
@@ -357,7 +361,7 @@ class ParkRefusals(ParkBase):
         os.makedirs(wrap)
         with open(os.path.join(wrap, "gh"), "w") as f:
             f.write("#!/bin/sh\n"
-                    f"printf '%s\\n' {shlex.quote(json.dumps(turn('one more thing')))} >> "
+                    f"printf '%s\\n' {shlex.quote(json.dumps(turn('one more thing', at=60)))} >> "
                     f"{shlex.quote(log)}\n"
                     f'exec "{self.fake_bin}/gh" "$@"\n')
         os.chmod(os.path.join(wrap, "gh"), 0o755)
