@@ -297,6 +297,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     fails on main's baseline too, so every trial shows it as none of the merge's. Needs a
     classification in `tests/delegation/command_inventory.py` (Hayden's call if it should be a
     deny, as accept-program was); rides in the next PC lane PR that touches tests/delegation.
+    Hayden picked **ask** (2026-12-13): an `ask` rule `Bash(claude *--allow-account-switch*)` plus
+    the inventory entry; the next lane that touches tests/delegation or settings.json takes it.
   - **Sandbox-only failure (seen 2026-12-13, pass-gate):** tests/pass
     `test_pass_guards.Pending.test_a_second_call_refuses_and_cancel_ends_the_first` fails inside
     the Bash sandbox, on origin/main too, and passes in `lane trial` (sandbox off). Unowned; a
@@ -1117,12 +1119,21 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     cooling. Slots: trial only, `--wait 3600`; heavy sandbox-off runs (the retro's browser suite)
     get a go only when `lane ls` shows no `machine: quiet` holder or queue; verify every trial log
     yourself; carry by `git show` of STATUS.md.
+  - **2026-12-13: #227 (practices: the user-data skill, eval 0 security fails in 117 runs vs 27/27
+    without) merged as d597c30.** Chain: `lane sync-main 227` (854119a), reinstalled from main
+    (practices' hold released), `./setup-tmux.sh` rc 0. practices stays open (Keep open: SEC-07
+    reword, unsubscribe on POST, the hover gate). Merge order now: lr8 #223, ctrlz-off #224,
+    pass-gate #225, wait-scope #226, two-machine 3c-2; then LR9's lane.
   - **2026-12-13: #222 (two-machine 3c-1: `lane park --self`, `lane handover`) merged as 823df53.**
     Smoke: part A (park --self) and part B (PC-to-Mac handover of throwaway lane smoke-move, its
     branch deleted after) passed. Chain: `lane sync-main 222` (dbb7559), reinstalled from main
     (two-machine's hold released), `./setup-tmux.sh` rc 0. two-machine stays open (Keep open: 3c-2).
     Merge order now: practices, lr8 #223, ctrlz-off #224 (Mac test fix first), pass-gate #225
     (resolves #222's handover against its gates), wait-scope #226; then LR9's lane.
+    Tell each at its unpark: two-machine 3c-2 (branch lead-notes from 823df53: lead notes via
+    lanes-coord, `lane new --reuse-branch` from origin/<b>, the receiver message) changes the lane
+    script, docs/lanes.md, SKILL.md and tests/lanes test_lead_claim/test_coord/test_handover, which
+    lr8, pass-gate and wait-scope also change. 3c-2 merges after them.
   - **2026-12-12: #221 (exam-prep round 3 retro) merged as 572fb87.** Chain: `lane sync-main 221`
     (303956d), reinstalled from main (the retro's hold released; settings differ only by the lane's
     paths once compared as JSON: a lane install orders keys differently, so a plain `diff` looks

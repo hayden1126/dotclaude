@@ -920,6 +920,21 @@ class PlainRules(Base):
             f.write(b"- STATUS.md is being edited.\r\n")
         self.assertRefused("gh pr ready 5", "commit STATUS.md, then push")
 
+    def test_a_fifo_status_is_refused(self):
+        # LR8: a STATUS.md that is no regular file is refused (as none; the line-end compare
+        # checks its type again, for one swapped in after that).
+        with open(os.path.join(self.main, ".gitattributes"), "w") as f:
+            f.write("STATUS.md text eol=crlf\n")
+        self.git("add", ".gitattributes")
+        self.git("commit", "-q", "-m", "crlf")
+        os.remove(os.path.join(self.main, "STATUS.md"))
+        os.mkfifo(os.path.join(self.main, "STATUS.md"))
+        self.gh.pr["headRefOid"] = self.head()
+        self.assertRefused("gh pr ready 5", "has no STATUS.md")
+        blob = self.git("rev-parse", "HEAD:STATUS.md").strip()
+        with self.assertRaisesRegex(G.Refuse, "can't be compared with HEAD's"):
+            G.same_but_line_ends(self.main, blob)
+
     def test_status_edits_hidden_from_git_status_refuse(self):
         # Review 2, finding 7: assume-unchanged and skip-worktree hide an edit from diff.
         path = os.path.join(self.main, "STATUS.md")
