@@ -6,7 +6,7 @@
 > [[dotclaude-chrome-devtools-wsl]]). Per-effort design lives in the repo's `PLAN.md` or its doc,
 > not only under `~/.claude/plans/`, which the next plan overwrites ([[plan-file-not-durable]]).
 
-Last updated: 2026-11-08
+Last updated: 2026-12-13
 Base: `main`. For branch / PR / push state, run `gh pr list` and `git log main..HEAD` (derive it; not
 stored here).
 Lead branch: `chore/after-pr4` (the lead's STATUS commits; the lane next in merge order carries
@@ -1097,27 +1097,27 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **Lead resume point (lead session e37cb013, 2026-12-13, plain pass at the 480k autopass tier):**
-    first act: `lane ls` bare, then pick up these threads. (1) lr8 #223 has its merge turn (window
-    main:11): main merged clean (95194b8), fresh review clean at 50f6722, its trial at 50f6722
-    (tests/lanes, tests/setup) was running; read the log yourself when it reports, then it asks Hayden
-    to push, asks the lead before installing from its branch (go: `lane lock install -- ./setup.sh`,
-    hold only through smoke and the merge ask), then the merge ask; after `merged #223`: sync-main,
-    reinstall from main, delete lr8-presquash-backup is the lane's, open LR9's lane (`--private-fix`,
-    brief from FINDINGS LR9), next merge turn `lane open ctrlz-off` (its Mac test fix first: see its
-    STATUS line). (2) practices' paid eval (SEC-07, unsubscribe-on-POST, hover; 45 runs, est. $13.24 of
-    Hayden's $25) has the go, queued on the suite lock behind lr8's trial: read its verdict and spend.
-    (3) two-machine builds 3c-2 on branch lead-notes (merges after wait-scope; the three #222 review
-    items folded in). Parked with drafts: ctrlz-off #224, pass-gate #225, wait-scope #226 (each
-    installs and smokes from its branch at its turn, before ready). Rules: slots trial only,
-    `--wait 3600`, read every trial log; never leave a lane's install hold across a wait on Hayden
-    (reinstall from main instead); lanes don't mark ready before install and smoke (twice today).
-    Open with Hayden (in the last reply's Waiting list): lr8's push and merge in its window; the C:
-    plan in ~/scratch/research/wsl-onedrive-archive-2026-12-13.md: (a) a compaction (fstrim by the
-    lead, then Hayden runs `wsl --shutdown` and `wsl --manage Ubuntu --compact`, ~120 GB back; lanes
-    idle first), (b) ~/shadows on its own VHDX with karaoke (rehearsals churn ~8 GB each), (c) rclone
-    archive of ~59 GB cold karaoke data to a private OneDrive folder (Hayden installs/authorizes,
-    checks quota); the laptop GPU (11 Brave GPU-process crashes). Carry by `git show` of STATUS.md.
+  - **Lead resume point (2026-12-13 ~21:25Z):** first act: `lane ls` bare. Merge order: ctrlz-off
+    #224 (its turn now: merge main, the Mac test fix first, fresh review, rerun test_ctrlz_off
+    sandbox-off, install and smoke from its branch, ready), pass-gate #225, wait-scope #226,
+    two-machine 3c-2, lr9. practices' SEC-07 paid eval (45 runs, est. $13.24 of $25)
+    runs under the suite lock since 21:12Z: read its verdict and spend. two-machine must fix its
+    unmarked `time.time()` in tests/lanes/test_coord.py (test_clock_use fails on any merged tree)
+    before its trial. Rules: slots trial only, `--wait 3600`, read every trial log; never leave a
+    lane's install hold across a wait on Hayden; lanes don't mark ready before install and smoke.
+    lr9 opened 2026-12-13 (`--private-fix`, window main:11): plans its fix in plan mode; it
+    merges after two-machine 3c-2. Open with Hayden: the C: plan in
+    ~/scratch/research/wsl-onedrive-archive-2026-12-13.md (a: compaction, b: ~/shadows VHDX, c:
+    rclone archive); the laptop GPU (11 Brave GPU-process crashes); `Edit(~/.cache/AMD/**)` in
+    settings.machine.json (setup's deny-coverage note). Carry by `git show` of STATUS.md.
+  - **2026-12-13: #223 (lr8: the shared-git-dir tripwire flags FIFOs and other non-git files)
+    merged as ebe42dc.** Trial at 50f6722: baseline both suites OK; the one merge-only failure
+    (test_clock_use) is two-machine's line. Smoke from its branch: real shared dir clean, planted
+    FIFO flagged. Chain: `lane sync-main 223` (bad0a50), reinstalled from main (lr8's hold
+    released; settings diff only drops the lane's paths, tmux.conf unchanged), `./setup-tmux.sh`
+    rc 0. lr8-presquash-backup deleted by the lane; lane lr8 closed. Merge order now: ctrlz-off
+    #224 (opened for its turn, window main:10), pass-gate #225, wait-scope #226, two-machine 3c-2,
+    lr9.
   - **2026-12-13: #227 (practices: the user-data skill, eval 0 security fails in 117 runs vs 27/27
     without) merged as d597c30.** Chain: `lane sync-main 227` (854119a), reinstalled from main
     (practices' hold released), `./setup-tmux.sh` rc 0. practices stays open (Keep open: SEC-07
