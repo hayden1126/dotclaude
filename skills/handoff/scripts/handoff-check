@@ -73,6 +73,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 import lanelib  # noqa: E402
 from lanelib import git  # noqa: E402
 
+STATUS_MAX = 1 << 22  # more than any status file holds
+
 
 def session_start(repo: lanelib.Repo, lane: dict | None) -> tuple[float | None, str]:
     """This session's start (epoch seconds) and where it came from. Untrusted when no readable
@@ -238,7 +240,8 @@ def check(cwd: str, closing: bool = False,
     abandon: skip --closing's kept and comments checks."""
     repo = lanelib.resolve(cwd)
     if repo is None:
-        return "handoff-check: not inside a git work tree", ["not a git work tree"], []
+        why = lanelib.unresolved_reason(cwd) or "not a git work tree"
+        return "handoff-check: not inside a git work tree", [why], []
     # The tripwire runs first, so no early return skips it. A commondir file in the checkout's
     # own .git makes git answer with another dir, one with no lanes config, so it runs then too.
     tamper = []
@@ -252,11 +255,20 @@ def check(cwd: str, closing: bool = False,
     mode = " --closing" if closing else ""
     header = f"handoff-check{mode}: {lane['id'] if lane else kind} ({status})"
     fails, warns = [], []
-    try:
-        with open(status) as f:
-            text = f.read()
-    except OSError:
-        return header, [f"no status file at {status}"] + tamper, []
+    # read_head: a status file that is no regular file reads as none (LR8)
+    if (raw := lanelib.read_head(status, STATUS_MAX + 1)) is None:
+        try:
+            st = os.lstat(status)
+        except FileNotFoundError:
+            why = "is missing"
+        except OSError:
+            why = "can't be read"
+        else:
+            why = "can't be read" if stat.S_ISREG(st.st_mode) else "is not a regular file"
+        return header, [f"no status file at {status}: it {why}"] + tamper, []
+    if len(raw) > STATUS_MAX:
+        return header, [f"the status file at {status} runs past {STATUS_MAX} bytes"] + tamper, []
+    text = raw.decode(errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
     if why := repo_filter(repo):
         fails.append(why)
