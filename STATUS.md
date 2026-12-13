@@ -297,6 +297,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     fails on main's baseline too, so every trial shows it as none of the merge's. Needs a
     classification in `tests/delegation/command_inventory.py` (Hayden's call if it should be a
     deny, as accept-program was); rides in the next PC lane PR that touches tests/delegation.
+  - **main-baseline failure (seen 2026-12-13, pass-gate):** tests/pass
+    `test_pass_guards.Pending.test_a_second_call_refuses_and_cancel_ends_the_first` fails on
+    origin/main too (same assertion, run alone in a git-archive export). Unowned; triage after
+    the current merges.
   - **Two failures every trial now shows (seen 2026-12-04, next-adopt's trial on 7b39014):**
     (1) `tests/delegation` fails on main's baseline too: claude 2.1.337 added the subcommand
     `accept-program [path]` ("Let Claude Code run a moved or newly installed program, such as
