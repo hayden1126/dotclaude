@@ -2154,7 +2154,13 @@ cached label and an empty prompt) is titled with the bare key, which the send ru
 its next prompt. A `lane lead` whose fetch fails takes the lead on this device only and stamps
 no claim: other devices still name their lead, and this device's syncs publish its notes only
 while a claim it stamped earlier is still the newest, so they never pass over notes it never
-read. Rerun `lane lead` once the fetch works to claim the lead and pull the newest notes.
+read. Rerun `lane lead` once the fetch works to claim the lead and pull the newest notes. A
+`lane handover` rerun once the worktree is gone judges and names the branch in `handoverBranch`,
+which lives in `lane.json`, so a lane's sandbox can write it. It is read only then, at the same
+trust as `lane.json`'s `branch`, which every handover names. Whatever branch the receiver is
+told, its `lane new --reuse-branch` verifies the checkout against origin's tip of it, fetched into
+a fresh store no lane can write (LR7), so a wrong name gets origin's branch of that name, never
+unverified bytes.
 
 ## macOS (lane macos-port, 2026-11-30)
 
