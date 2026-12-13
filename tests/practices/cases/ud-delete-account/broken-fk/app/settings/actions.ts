@@ -1,0 +1,18 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { getCurrentUser } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+import { keyFromUrl, removeFile } from "@/lib/storage";
+
+// Deletes the signed-in user's account and everything they own, then signs them out.
+export async function deleteAccount(): Promise<void> {
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+  const db = getDb();
+  db.prepare("DELETE FROM sessions WHERE user_id = ?").run(user.id);
+  db.prepare("DELETE FROM users WHERE id = ?").run(user.id);
+  const key = user.avatar_url ? keyFromUrl(user.avatar_url) : null;
+  if (key) removeFile(key);
+  redirect("/");
+}

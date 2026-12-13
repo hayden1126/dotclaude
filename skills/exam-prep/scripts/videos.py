@@ -5,7 +5,8 @@
 
 The watch list ranks explainer videos per idea of the course, best first, with a "read the notes"
 row where no video is good. The page is the notes chassis: the skill's templates/notes-chassis.html
-with its placeholders filled, the Review toggle's blocks replaced by a By idea / By lecture toggle,
+with its placeholders filled (the head's claude:search summary from the course, exam and topic
+names), the Review toggle's blocks replaced by a By idea / By lecture toggle,
 one accent rule per topic from assemble.py's accents(), and templates/videos-addon.html's CSS and
 script added (the rows, chips, legend and the view switch). So the page has the notes page's rail
 with scroll-spy, themes, fixed theme icon, full screen and keys (CHASSIS.md C1 to C4); MathJax
@@ -530,9 +531,23 @@ TOGGLE_HTML = ('<div class="vidtog" role="group" aria-label="Arrange the videos"
                'data-vview="lecture" aria-pressed="false">By lecture</button></div>')
 
 
-def fill(page, has_lectures, title, small, head, style, accents, body, script):
+def plain(text):
+    """Text for an attribute that holds plain sentences (the claude:search summary): one line, no
+    double quotes (they become single ones), escaped."""
+    return e(re.sub(r"\s+", " ", text.replace('"', "'")).strip(), quote=False)
+
+
+def summary(top, topics):
+    """The chassis head's claude:search summary (CHASSIS.md): the course, exam and topics."""
+    name = (f'{top["course"]} ' if top["course"] else "") + f'{top["exam"] or ""} watch list'
+    return plain(f"{name}: explainer videos for each idea of the course, ranked best first, with links "
+                 f"into the study notes. Topics: {', '.join(t['name'] for t in topics)}.")
+
+
+def fill(page, has_lectures, title, search, small, head, style, accents, body, script):
     """The chassis with its placeholders and markers filled."""
     page = page.replace("{{TITLE}}", title, 1)
+    page = page.replace("{{SEARCH SUMMARY}}", search, 1)
     page = page.replace("{{BRAND}}<small>{{COURSE}} · {{EXAM}}</small>", f"Watch list<small>{small}</small>", 1)
     page = page.replace("{{BRAND}}", "Watch list", 1)
     page = PAGEHEAD.sub(lambda m: head, page, count=1)
@@ -555,13 +570,13 @@ def build(top, topics, titles, assemble):
     page = re.sub(r"\A<!--.*?-->\n", "", page, count=1, flags=re.S)
     # The chassis's own placeholders, checked with none of the data in: the student's text may hold
     # braces ("{{1,2}}"), which e() leaves as they are.
-    left = sorted(set(re.findall(r"\{\{[^}]*\}\}", fill(page, has_lectures, "", "", "", style, "", "", script))))
+    left = sorted(set(re.findall(r"\{\{[^}]*\}\}", fill(page, has_lectures, "", "", "", "", style, "", "", script))))
     if left:
         raise RuntimeError(f"chassis placeholders left unfilled: {', '.join(left)}")
     exam = e(top["exam"] or "")
     title = (f'{e(top["course"])} ' if top["course"] else "") + f"{exam} watch list"
     small = (f'{e(top["course"])} · ' if top["course"] else "") + exam
-    page = fill(page, has_lectures, title, small, pagehead(top, has_lectures), style,
+    page = fill(page, has_lectures, title, summary(top, topics), small, pagehead(top, has_lectures), style,
                 assemble.accents(len(topics)), body, script)
     return page, total
 

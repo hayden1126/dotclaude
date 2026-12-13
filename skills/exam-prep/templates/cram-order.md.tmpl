@@ -1,13 +1,22 @@
-<!-- exam-prep template cram-order.md.tmpl, baseline as of 2026-11-12; changes only via `12-retro`.
+<!-- exam-prep template cram-order.md.tmpl, baseline as of 2026-12-11; changes only via `12-retro`.
 08-practice step 7 fills it into practice/cram-order.md, dropping this comment, and
-cram_check.py checks it. It is a reading list into the published notes, ranked by points per
-minute (FB-157): it adds no new text. Every notes link is <notes URL>#<id>, the URL STATUS holds
-for the notes page (plain-text notes name `§N.K <title>` as text instead, the Out of time line
-names the Must-know lists, and cram_check.py runs with --plain). It is the one copy: assemble.py
-renders its tiers, rows, Skip and Out of time lines into the notes page's exam-day map on every
-build (06-site step 4), and 08-practice step 7.4 republishes the page. Each row's depth label is its
+cram_check.py checks it. It is a reading list into the published notes (FB-157), ranked by the
+staff review material, else points per minute (FB-196, 08-practice step 7): it adds no new text. Every notes link is <notes URL>#<id>, the URL STATUS holds
+for the notes page (plain-text notes name `§N.K <title>` as text instead, and cram_check.py runs
+with --plain); a link title in double quotes passes only on a line the map leaves out (the intro,
+## Tonight). The short plan (FB-197) comes right after the intro: `## Short plan (<M> min)`, M at
+most 75, its rows in the tiers' row form (link, minutes, depth label, needs), numbered on their own
+from 1, led by the staff review material's topics, then the Must-know lists of the highest-ranked
+sections; its minutes are its rows' sum and aren't counted in the intro's total or the tiers, and a
+need in it is an earlier short-plan row or on the Read already line. It replaces the old
+`**Out of time?**` line, which cram_check.py still passes alone with a WARN naming 10-polish and
+refuses beside the section. It is the one copy: assemble.py renders its short plan, tiers, rows and
+Skip line into the notes page's exam-day map on every build (06-site step 4), the short plan first
+as its own group, and 08-practice step 7.4 republishes the page. Each row's depth label is its
 section's (S33), the label's words alone (Know cold, Use, Recognize), without the statement it
-rests on; cram_check.py refuses anything else. A row that relies on earlier subsections ends in
+rests on; cram_check.py refuses anything else. A Must-know list's row (its id ending -must-know)
+has no label, since the list has no Depth line; one that carries a label (an order written before
+round 3) passes with a WARN naming the 10-polish box pass that drops it. A row that relies on earlier subsections ends in
 ` needs: [§N.K](<notes URL>#<id>), ...` (FB-193), from the backbone's concept order; each need is a row
 above it or on the Read already line, which lists what the student says they have read (`nothing`
 when they haven't said), and cram_check.py refuses a need that is neither. A self-contained row
@@ -17,21 +26,29 @@ Exam facts, and the sheet's item names the one sheet to print by its file, never
 or "final sheet". -->
 # Cram order: {{EXAM}}
 
-The night before {{EXAM}}: {{TOTAL}} minutes in {{TIERS}} tiers of reading, ranked by points per
-minute, plus the time of each mock below.
+The night before {{EXAM}}: {{TOTAL}} minutes in {{TIERS}} tiers of reading, ranked by {{THE
+RANKING SOURCE: the staff review session's topics | the staff topic list's topics | the staff practice exam's points per minute |
+points per minute}}{{ONE OF, BY WHAT FOLLOWS THE TIERS: A TIMED PRACTICE LINE: , plus the timed
+practice below | MOCKS: , plus each mock below | BOTH: , plus the timed practice and each mock
+below | NEITHER: nothing}}.
 Read in order and stop where time runs out. Each row is one section of the notes and the one
 thing to take from it.
 
-**Out of time?** Read only the Must-know lists: [§1]({{NOTES URL}}#sec-1-must-know), [§2]({{NOTES URL}}#sec-2-must-know).
-
 **Read already:** {{NOTHING, OR EACH SUBSECTION THE STUDENT SAYS THEY HAVE READ: [§N.K](<notes URL>#<id>), ...}}.
+
+## Short plan ({{SHORT MINUTES}} min)
+
+Only {{SHORT MINUTES}} minutes? Read these rows instead of the tiers, then stop.
+
+1. [§{{N.K}} {{SECTION TITLE}}]({{NOTES URL}}#{{ID}}) ({{MINUTES}} min): {{DEPTH LABEL}}: {{THE ONE THING}}.
+2. [§{{N.K}} Must know]({{NOTES URL}}#{{MUST-KNOW ID}}) ({{MINUTES}} min): {{THE ONE THING}}.
 
 ## Tier 1: {{TIER NAME}} ({{MINUTES}} min)
 
 1. [§{{N.K}} {{SECTION TITLE}}]({{NOTES URL}}#{{ID}}) ({{MINUTES}} min): {{DEPTH LABEL}}: {{THE ONE THING}}.
 2. [§{{N.K}} {{SECTION TITLE}}]({{NOTES URL}}#{{ID}}) ({{MINUTES}} min): {{DEPTH LABEL}}: {{THE ONE THING}}. needs: [§{{N.K}}]({{NOTES URL}}#{{ID}})
 
-{{ONE PER MOCK NOT TAKEN YET, THE HARDER SET LAST, EACH LINK ON ONE LINE: **Then the mock:**
+{{ONLY WHEN PLAN.md's Mocks LINE NAMES MOCKS, ONE PER MOCK NOT TAKEN YET, THE HARDER SET LAST, ITS OWN PARAGRAPH (IT MAY WRAP; A BLANK LINE ENDS IT), EACH LINK ON ONE LINE: **Then the mock:**
 [<mock title>](<mock page URL>) (while the session is still applying a change to the notes or a
 sheet, start it once the session says the change is done), timed (<minutes> minutes), with the mock
 sheet only, cheatsheet/<exam-slug>-mock.pdf (no sheet: with no notes; when STATUS logs that sheet
@@ -43,6 +60,14 @@ final sheet while you read on (no sheet: it only moves them).}}
 ## Tier 2: {{TIER NAME}} ({{MINUTES}} min)
 
 3. [§{{N.K}} {{SECTION TITLE}}]({{NOTES URL}}#{{ID}}) ({{MINUTES}} min): {{DEPTH LABEL}}: {{THE ONE THING}}.
+
+{{ONLY WITH A TIMED PRACTICE LINE IN PLAN.md, ONE LINE, FOR THE FIRST SET IT NAMES WHOSE
+MANIFEST.md ROW ISN'T `attempted` (NONE LEFT, NO LINE; THE LINE LISTS THE STAFF PRACTICE PAPERS
+FIRST, THEN THE SETS NOT ATTEMPTED, EACH GROUP THE MOST EXAM-LIKE FIRST), AFTER THE LAST TIER'S
+ROWS, ITS OWN PARAGRAPH (IT MAY WRAP; A BLANK LINE ENDS IT), EACH LINK ON ONE LINE:
+**Then timed practice:** <set name and file or link> (<minutes> minutes, the exam's minutes per
+point times its points). Bring the paper and your misses back to the session: it records the set
+attempted and moves the sections your misses point at to just after this line.}}
 
 **Skip:** {{EACH SECTION THE EXAM DOESN'T REACH, AND WHY}}.
 
