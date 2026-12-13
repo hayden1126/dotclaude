@@ -6,9 +6,12 @@ editor). A Claude pane is one whose #{pane_current_command} is `claude` or a bar
 These run a real tmux server with claude.conf sourced and a client attached through a pty, and
 press keys with `send-keys -K` on that client, so the key goes through the key tables as a typed
 key does (a plain send-keys skips them). tmux names a Linux pane by its foreground process's
-argv[0] and a macOS pane by the executable's own name, so each pane runs a copy of cat saved
-under the name the case needs, which reads the same on both. tmux can't start inside the Bash
-sandbox, where these skip: run them sandbox-off once per change, on Linux and on the Mac
+argv[0] and a macOS pane by the executable's own name, so each pane runs a copy of a small
+reader saved under the name the case needs, which reads the same on both. The reader is a cat
+built here with cc, not a copy of /bin/cat: macOS won't run an Apple system binary copied off the
+system volume. Without cc (or, on a Mac, without the Command Line Tools) the reader cases skip;
+a cc that fails fails them. tmux can't start inside the Bash sandbox, where these skip too: run
+them sandbox-off once per change, on Linux and on the Mac
 (`python3 -m unittest tests.setup.test_ctrlz_off`)."""
 import fcntl
 import os
@@ -17,6 +20,7 @@ import shlex
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import threading
@@ -29,10 +33,41 @@ CHEATSHEET = os.path.join(REPO, "tmux", "cheatsheet.txt")
 SECTION = "# --- Ctrl+Z: off in Claude panes"
 MESSAGE = "Ctrl+Z is off in Claude panes"
 
-# Raw mode, as Claude Code reads keys, so C-z arrives as the byte 0x1a, not as SIGTSTP; cat
-# copies what it reads to OUT. Every case presses `x` last, as the end marker. An absolute
+# Raw mode, as Claude Code reads keys, so C-z arrives as the byte 0x1a, not as SIGTSTP; the
+# reader copies what it reads to OUT. Every case presses `x` last, as the end marker. An absolute
 # path, since tmux 3.7c names a Linux pane `claude` for /a/b/claude but `./claude` for ./claude.
 READER = "stty raw -echo && exec {path} > {out}"
+
+
+# The reader: cat's loop, built per run with cc (see the module docstring for why not /bin/cat).
+READER_C = r"""#include <unistd.h>
+int main(void) {
+    char buf[4096];
+    ssize_t n;
+    while ((n = read(0, buf, sizeof buf)) > 0)
+        if (write(1, buf, (size_t)n) != n)
+            return 1;
+    return n < 0;
+}
+"""
+
+
+def build_reader(folder):
+    """Compile READER_C into folder; (path, None), or (None, why) when there is no compiler:
+    no cc, or the macOS cc stub without the Command Line Tools. A compiler that fails raises."""
+    cc = shutil.which("cc")
+    if not cc:
+        return None, "no cc to build the reader"
+    if sys.platform == "darwin" and subprocess.run(
+            ["xcode-select", "-p"], capture_output=True).returncode:
+        return None, "cc is the stub: install the Command Line Tools to build the reader"
+    src, exe = os.path.join(folder, "reader.c"), os.path.join(folder, "reader")
+    with open(src, "w") as f:
+        f.write(READER_C)
+    p = subprocess.run([cc, "-o", exe, src], capture_output=True, text=True, timeout=60)
+    if p.returncode:
+        raise RuntimeError("cc failed to build the reader: %s" % p.stderr.strip()[:500])
+    return exe, None
 
 
 def without_section(text):
@@ -93,6 +128,12 @@ class Server:
 
 class CtrlZ(unittest.TestCase):
 
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.mkdtemp()
+        cls.addClassCleanup(shutil.rmtree, folder)
+        cls.reader, cls.no_reader = build_reader(folder)
+
     def setUp(self):
         self.tmux = Server(self)
         master, slave = pty.openpty()
@@ -128,11 +169,13 @@ class CtrlZ(unittest.TestCase):
         return p.stdout.strip()
 
     def reader_pane(self, name):
-        """A pane whose foreground process is cat, copied (not linked: macOS names a pane by
-        the file that runs) to a file called name, reading in raw mode; (pane, out)."""
+        """A pane whose foreground process is the reader, copied (not linked: macOS names a
+        pane by the file that runs) to a file called name, reading in raw mode; (pane, out)."""
+        if self.no_reader:
+            self.skipTest(self.no_reader)
         folder = os.path.join(self.tmux.tmp, "bin-" + name)
         os.mkdir(folder)
-        shutil.copy(shutil.which("cat"), os.path.join(folder, name))
+        shutil.copy(self.reader, os.path.join(folder, name))
         out = os.path.join(self.tmux.tmp, "out-" + name)
         pane = self.window(READER.format(path=shlex.quote(os.path.join(folder, name)),
                                          out=shlex.quote(out)))
