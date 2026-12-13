@@ -896,16 +896,35 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
         self.claim_on(at)
         n = test_coord.MAIN_STATUS + "pc's N\n"
         self.commit("STATUS.md", n)
-        # A tie goes to the ledger pushed last (stamped to the second): pc's first sync pushes
-        # its ledger, so its second, a second later, finds pc the newest and publishes.
+        # pc's first sync pushes its ledger; the second finds pc the newest (a tie goes to the
+        # ledger pushed last, then to the greater device name) and publishes.
         self.lane("sync")
-        time.sleep(1.1)
         self.lane("sync")
         self.assertEqual(self.notes("pc")["STATUS.md"], n)
         self.write(os.path.join(self.main, "STATUS.md"), n + "unsaved\n")
         out = self.run_lane("sync")
         self.assertEqual(self.notes("pc")["STATUS.md"], n, out.stdout + out.stderr)
         self.assertNotIn("claimed the lead after", out.stderr)
+
+    def test_a_refused_push_says_nothing_was_pushed(self):
+        # Review round 6: not opted in, the device's ledger names another checkout (a new
+        # coord.salt here), so the push is refused and the branch keeps its notes, superseded
+        # or not: the warning says nothing was pushed, never that they were removed.
+        n = test_coord.MAIN_STATUS + "pc's N\n"
+        self.claim_on(test_coord.stamp(900))
+        self.commit("STATUS.md", n)
+        self.lane("sync")
+        self.assertEqual(self.notes("pc")["STATUS.md"], n)
+        self.mac_notes(self.MAC_STATUS, secs_ago=60)  # claimed after pc's notes went out
+        self.claim_on(test_coord.stamp(5))  # pc newest again
+        verified = os.path.join(self.home, ".local", "state", "dotclaude", "verified")
+        self.write(os.path.join(verified, "coord.salt"), "ab" * 16 + "\n")
+        self.write(os.path.join(self.main, "STATUS.md"), n + "unsaved\n")
+        out = self.run_lane("sync")
+        self.assertIn("no new lead notes are published, and nothing was pushed", out.stderr)
+        self.assertNotIn("are removed", out.stderr)
+        self.assertIn("the lead claim isn't published", out.stdout + out.stderr)
+        self.assertEqual(self.notes("pc")["STATUS.md"], n)
 
     def test_a_dirty_first_sync_says_none_were_published_before(self):
         # Review round 5: with no notes on this device's branch yet, the warning said "the ones
