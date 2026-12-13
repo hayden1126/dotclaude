@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1035,17 +1036,196 @@ class GitTamper(unittest.TestCase):
             with self.subTest(name=name):
                 self.swap_in_link(name, victim)
 
-    def test_lock_files_mounts_and_fifos_at_the_top_pass(self):
+    def test_lock_files_mounts_sockets_dirs_and_hook_links_pass(self):
         # On the host, config.lock, config.worktree and gc.log.lock sit there as empty files;
         # inside the sandbox, its /dev/null mounts over protected paths read as char devices
-        # (mknod needs root here, so a fifo stands in for a non-file). Neither is a finding, or
-        # every check would report tampering forever. A fifo is let pass on purpose: git
-        # writing to one redirects nothing to a file of the user's.
+        # (test_a_char_device_passes). Neither is a finding, or every check would report
+        # tampering forever. A socket (git's fsmonitor keeps one there on macOS) and a dir fail
+        # an open at once; git only runs a hook, and the lane CLI's git none.
         for name in ("config.lock", "config.worktree", "gc.log.lock"):
             self.write(f".git/{name}", "")
-        os.mkfifo(os.path.join(self.common, "FETCH_HEAD"))
+        self.git("worktree", "add", "-q", "-b", "wt", os.path.join(self.tmp, "wt"))
+        for rel in ("fsmonitor--daemon.ipc", "worktrees/wt/x.ipc", "info/x.ipc"):
+            _fixture.make_socket(os.path.join(self.common, rel))
         os.mkdir(os.path.join(self.common, "a-dir"))
+        os.symlink(os.path.join(self.tmp, "hook"), os.path.join(self.common, "hooks", "pre-push"))
+        os.makedirs(os.path.join(self.common, "modules", "s", "hooks"))
+        self.write(".git/modules/s/HEAD", "ref: refs/heads/main\n")
+        os.symlink(os.path.join(self.tmp, "hook"),
+                   os.path.join(self.common, "modules", "s", "hooks", "pre-push"))
+        # An editor's lock link, which git never reads (emacs writes one beside a file it edits).
+        os.symlink("user@host.1:1",
+                   os.path.join(self.common, "worktrees", "wt", ".#COMMIT_EDITMSG"))
         self.assertEqual(lanelib.git_tamper(self.common), [])
+
+    def swap_in(self, rel, make):
+        """make(path) at rel in the common dir, whatever was there moved aside; cleanup puts it
+        back and checks the repo is clean again."""
+        path = os.path.join(self.common, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        moved = path + ".moved"
+        if os.path.lexists(path):
+            os.rename(path, moved)
+        make(path)
+        try:
+            self.found(rel)
+        finally:
+            os.unlink(path)
+            if os.path.lexists(moved):
+                os.rename(moved, path)
+        self.assertEqual(lanelib.git_tamper(self.common), [])
+
+    def test_a_fifo_anywhere_but_objects_and_lanes_is_found(self):
+        # LR8: git makes only regular files and dirs in its dir.
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("pack-refs", "--all")
+        self.git("update-ref", "refs/heads/x", "HEAD")
+        self.git("worktree", "add", "-q", "-b", "wt", os.path.join(self.tmp, "wt"))
+        self.git("worktree", "lock", os.path.join(self.tmp, "wt"))
+        self.assertEqual(lanelib.git_tamper(self.common), [])
+        for rel in ("refs/heads/x", "refs/heads/new", "logs/refs/heads/main", "logs/HEAD",
+                    "worktrees/wt/logs/HEAD", "worktrees/wt/HEAD", "worktrees/wt/gitdir",
+                    "worktrees/wt/commondir", "worktrees/wt/locked", "worktrees/wt/index",
+                    "HEAD", "config", "packed-refs", "index", "FETCH_HEAD", "info/exclude",
+                    "hooks/pre-push", "a/b/c"):
+            with self.subTest(rel=rel):
+                self.swap_in(rel, os.mkfifo)
+
+    def test_a_symlink_no_other_check_judges_is_found(self):
+        # LR8: git, run sandbox-off, reads through it.
+        self.git("worktree", "add", "-q", "-b", "wt", os.path.join(self.tmp, "wt"))
+        outside = self.write("outside", "x\n", root=self.tmp)
+        for rel in ("info/exclude", "worktrees/wt/HEAD", "worktrees/wt/gitdir",
+                    "worktrees/wt/index", "a/b/c"):
+            with self.subTest(rel=rel):
+                self.swap_in(rel, lambda path: os.symlink(outside, path))
+
+    def test_hooks_and_objects_pass_only_in_a_git_dir(self):
+        # A dir named hooks or objects elsewhere is walked like any other.
+        self.git("worktree", "add", "-q", "-b", "wt", os.path.join(self.tmp, "wt"))
+        outside = self.write("outside", "x\n", root=self.tmp)
+        os.makedirs(os.path.join(self.common, "modules", "s", "refs", "heads"))
+        self.write(".git/modules/s/HEAD", "ref: refs/heads/main\n")
+        for git_dir in ("refs/modules/x", "worktrees/wt/refs/bisect/modules/x",
+                        "modules/s/refs/modules/x"):  # a HEAD planted where git keeps refs
+            self.write(f".git/{git_dir}/HEAD", "x\n")
+        for rel, make in (("worktrees/wt/refs/bisect/hooks/x", lambda p: os.symlink(outside, p)),
+                          ("modules/s/refs/heads/objects", os.mkfifo),
+                          ("modules/t/objects/x", os.mkfifo),  # t holds no HEAD
+                          ("refs/modules/x/objects", os.mkfifo),
+                          ("worktrees/wt/refs/bisect/modules/x/objects/a", os.mkfifo),
+                          ("worktrees/wt/refs/bisect/modules/x/hooks/y",
+                           lambda p: os.symlink(outside, p)),
+                          ("modules/s/refs/modules/x/objects", os.mkfifo)):
+            with self.subTest(rel=rel):
+                self.swap_in(rel, make)
+
+    def test_a_worktrees_submodule_git_dir_counts_as_one(self):
+        # git keeps a linked worktree's submodule git dirs under worktrees/<id>/modules/.
+        self.git("worktree", "add", "-q", "-b", "wt", os.path.join(self.tmp, "wt"))
+        sub = os.path.join(self.common, "worktrees", "wt", "modules", "s")
+        os.makedirs(os.path.join(sub, "hooks"))
+        os.makedirs(os.path.join(sub, "objects", "ab"))
+        self.write(os.path.join(sub, "HEAD"), "ref: refs/heads/main\n")
+        os.symlink(os.path.join(self.tmp, "hook"), os.path.join(sub, "hooks", "pre-push"))
+        os.mkfifo(os.path.join(sub, "objects", "ab", "cd"))
+        self.assertEqual(lanelib.git_tamper(self.common), [])
+
+    def test_unresolved_reason_names_a_non_file_and_never_raises(self):
+        self.git("worktree", "add", "-q", "-b", "wt", os.path.join(self.tmp, "wt"))
+        wt = os.path.join(self.tmp, "wt")
+        self.assertIsNone(lanelib.unresolved_reason(wt))
+        admin = os.path.join(self.common, "worktrees", "wt")
+        for name in ("commondir", "HEAD"):
+            with self.subTest(name=name):
+                path = os.path.join(admin, name)
+                os.rename(path, path + ".moved")
+                os.mkfifo(path)
+                try:
+                    self.assertEqual(lanelib.unresolved_reason(wt),
+                                     f"{path} is not a regular file")
+                finally:
+                    os.unlink(path)
+                    os.rename(path + ".moved", path)
+        gitfile = os.path.join(wt, ".git")
+        with open(gitfile, "rb") as f:
+            keep = f.read()
+        try:
+            for text in (b"gitdir: /nowhere\0x\n", b"not a gitfile\n"):
+                with self.subTest(text=text):
+                    with open(gitfile, "wb") as f:
+                        f.write(text)
+                    self.assertIsNone(lanelib.unresolved_reason(wt))
+        finally:
+            with open(gitfile, "wb") as f:
+                f.write(keep)
+
+    def test_object_stores_and_lanes_are_not_walked(self):
+        # objects/, lfs/ and a submodule's objects/ are not walked. lanes/ is the lane CLI's own
+        # store, which git never reads.
+        for git_dir in ("modules/s", "modules/s/modules/t"):
+            self.write(f".git/{git_dir}/HEAD", "ref: refs/heads/main\n")
+        for rel in ("objects/ab/cdef", "lfs/objects/ab/cd/ef", "modules/s/objects/ab/cd",
+                    "modules/s/modules/t/objects/ab/cd", "lanes/x/y"):
+            path = os.path.join(self.common, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            os.mkfifo(path)
+        self.assertEqual(lanelib.git_tamper(self.common), [])
+
+    def test_a_char_device_passes(self):
+        # A sandbox mount over a missing protected path (mknod needs root: its stat is faked).
+        self.git("worktree", "add", "-q", "-b", "wt", os.path.join(self.tmp, "wt"))
+        real = lanelib._lstat
+        dirs = {os.stat(os.path.join(self.common, d)).st_ino
+                for d in ("", "info", "worktrees/wt")}
+
+        def lstat(dir_fd, name):
+            st = real(dir_fd, name)
+            if st is not None and os.fstat(dir_fd).st_ino in dirs and name in (
+                    "HEAD", "config", "exclude", "gitdir", "commondir"):
+                return os.stat_result((stat.S_IFCHR | 0o666, *tuple(st)[1:]))
+            return st
+        with mock.patch.object(lanelib, "_lstat", lstat):
+            self.assertEqual(lanelib.git_tamper(self.common), [])
+
+    def test_a_path_another_check_reads_gives_one_reason(self):
+        for rel in ("packed-refs", "info/attributes", "info/grafts", "shallow"):
+            with self.subTest(rel=rel):
+                path = os.path.join(self.common, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(path)
+                os.mkfifo(path)
+                try:
+                    reasons = lanelib.git_tamper(self.common)
+                    self.assertEqual(len([r for r in reasons if r.startswith(rel)]), 1, reasons)
+                finally:
+                    os.unlink(path)
+
+    def test_a_dir_removed_mid_walk_is_no_finding(self):
+        os.makedirs(os.path.join(self.common, "info", "sub"))
+        sub = os.path.join(self.common, "info", "sub")
+        real = os.open
+
+        def racing(name, flags, *a, dir_fd=None, **k):
+            if name == "sub" and dir_fd is not None and os.path.isdir(sub):
+                os.rmdir(sub)
+            return real(name, flags, *a, dir_fd=dir_fd, **k)
+        with mock.patch.object(lanelib.os, "open", racing):
+            self.assertEqual(lanelib.git_tamper(self.common), [])
+
+    def test_a_worktree_entry_removed_mid_check_is_no_finding(self):
+        # `lane done` or a prune may remove an entry between the listing and its open.
+        self.git("worktree", "add", "-q", "-b", "wt", os.path.join(self.tmp, "wt"))
+        entry = os.path.join(self.common, "worktrees", "wt")
+        real = os.open
+
+        def racing(name, flags, *a, dir_fd=None, **k):
+            if name == "wt" and dir_fd is not None and os.path.isdir(entry):
+                shutil.rmtree(entry)
+            return real(name, flags, *a, dir_fd=dir_fd, **k)
+        with mock.patch.object(lanelib.os, "open", racing):
+            self.assertEqual(lanelib.git_tamper(self.common), [])
 
     def test_a_symlink_anywhere_under_refs_is_found(self):
         # LR6: update-ref, sandbox-off, creates a ref file through a linked dir under refs/.

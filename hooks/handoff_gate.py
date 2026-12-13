@@ -177,6 +177,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -1540,7 +1541,11 @@ def same_but_line_ends(path, blob):
         p = subprocess.run(["git", *GIT_SAFE, "cat-file", "blob", blob], cwd=path,
                            env=child_env(), capture_output=True, timeout=remaining(),
                            stdin=subprocess.DEVNULL)
-        with open(os.path.join(path, "STATUS.md"), "rb") as f:
+        fd = os.open(os.path.join(path, "STATUS.md"),
+                     os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):  # LR8
+                raise OSError("STATUS.md is not a regular file")
             here = f.read(gh_publish().FILE_MAX + 1)
     except (OSError, subprocess.SubprocessError):
         raise Refuse(f"STATUS.md in {path} can't be compared with HEAD's") from None
