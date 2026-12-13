@@ -6687,7 +6687,8 @@ def cmd_lead(args) -> None:
 def take_notes(repo: Repo) -> bool:
     """An explicit `lane lead`'s pull of the lead's notes, before it takes the lead: with a
     coordination repo, fetch (coord_sync, publishing nothing) and read the notes the newest
-    other claim's device published (remote_notes). Then compare them (remote) with this
+    claim's device published, when that claim is another device's, not this one's own
+    (remote_notes). Then compare them (remote) with this
     device's lead-branch notes (local) and the notes it last published or pulled (base:
     lanelib.read_notes_base, else the base tip's): remote absent, equal to local or to base:
     nothing to pull; local equal to base: commit remote on the lead branch (pull_notes); else
@@ -8918,22 +8919,15 @@ def notes_same(store: str, env: dict[str, str], old: tuple[str, str, str] | None
     return a_meta == b_meta
 
 
-def newest_other(repo: Repo, coord: Coord, devices: dict, key: str) -> dict | None:
-    """The newest lead claim another device holds in devices (remote_leads, ranked as
-    newest_claim ranks), or None."""
-    snap = {"devices": devices}
-    return max(remote_leads(repo, coord, snap, key),
-               key=lambda x: (lanelib.parse_iso(x["at"]), ledger_pushed(snap, x["device"], key),
-                              x["device"]), default=None)
-
-
 def remote_notes(store: str, repo: Repo, coord: Coord, devices: dict, key: str) -> dict | None:
-    """The notes the device whose claim is the newest of the other devices' published, as the
-    store holds them: {device, branch, commit, at, files}, or None when it published none (or no
-    other device claims the lead). Each file must hash to the sha256 its meta.json lists (and
-    the two must list the same files), or the take refuses."""
-    top = newest_other(repo, coord, devices, key)
-    if top is None:
+    """The notes the device whose claim is the newest published, as the store holds them:
+    {device, branch, commit, at, files}, or None when it published none, or when that claim is
+    this device's own or no device claims the lead. newest_claim ranks this device's claim with
+    the others', so a device that took the lead since never pulls an older lead's notes, which
+    stay on that device's branch until its next sync. Each file must hash to the sha256 its
+    meta.json lists (and the two must list the same files), or the take refuses."""
+    top = newest_claim(repo, coord, {"devices": devices})
+    if top is None or top["own"]:
         return None
     dev = top["device"]
     env = sync_env(store)

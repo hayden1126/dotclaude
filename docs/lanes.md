@@ -2093,8 +2093,11 @@ claim in the state dir.
 
 Taking the lead over: the giving lead runs a bare `lane sync` before it stops, so its last notes
 are published. Then the taking device's explicit `lane lead` (from the lead's session, in the
-main checkout) runs the tamper checks, fetches, and reads the notes of the other device whose
-claim is newest; a file that doesn't match its meta.json's sha256 refuses. It compares them with
+main checkout) runs the tamper checks, fetches, and reads the notes of the device whose claim is
+newest, ranked with this device's own claim (the rule above): when this device's own claim is the
+newest (it took the lead since), nothing is pulled, so an older lead's notes, still on its device
+branch until its next sync, never land over this device's. A file that doesn't match its
+meta.json's sha256 refuses. It compares them with
 its own lead-branch notes and its base (with no `lead-notes.json`, origin/main's notes, since a
 lead branch that differs from main only by notes loses nothing):
 

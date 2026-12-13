@@ -670,6 +670,51 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
         self.assertEqual(self.git("log", "-1", "--format=%s", "lead").strip(),
                          f"STATUS, PLAN: lead notes from mac at {again[:12]}")
 
+    def took_from_mac_then_wrote(self):
+        """pc takes the lead (and mac's notes) from mac, which goes offline, its notes still on
+        its device branch; pc commits a line of its own and syncs, publishing it. pc's tip."""
+        self.mac_notes(self.MAC_STATUS)
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.commit("STATUS.md", self.MAC_STATUS + "pc's line\n")
+        self.lane("sync")
+        self.assertIn("pc's line", self.notes("pc")["STATUS.md"])
+        self.assertEqual(self.notes("mac")["STATUS.md"], self.MAC_STATUS)  # stale, still there
+        return self.tip()
+
+    def test_a_rerun_while_this_device_holds_the_newest_claim_pulls_nothing(self):
+        # Review round 1: the pull read the newest *other* claim's notes, so a new session's
+        # `lane lead` on pc pulled mac's stale notes over pc's own, which pc's newer claim
+        # published.
+        mine = self.took_from_mac_then_wrote()
+        pid, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
+        self.assertEqual(self.tip(), mine)
+        self.assertIn("pc's line", self.read(os.path.join(self.main, "STATUS.md")))
+        self.assertNotIn("lead notes:", res["out"])
+
+    def test_a_rerun_after_a_later_commit_here_refuses_nothing(self):
+        # The same with a commit since pc's sync: pc's notes differ from those it published,
+        # and mac's stale ones from both, which read as a change on both sides.
+        self.took_from_mac_then_wrote()
+        self.commit("STATUS.md", self.MAC_STATUS + "pc's line\npc's next line\n")
+        mine = self.tip()
+        pid, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
+        self.assertEqual(self.tip(), mine)
+        self.assertNotIn("lead notes:", res["out"])
+        # Nor are this device's own published notes ever compared as theirs: after a commit
+        # here, with its base file gone (the base is then main's notes), they would read as a
+        # change on both sides.
+        self.commit("STATUS.md", self.MAC_STATUS + "pc's line\npc's last line\n")
+        mine = self.tip()
+        os.unlink(self.repo().notes_base_path)
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertEqual(self.tip(), mine)
+
     def test_equal_notes_pull_nothing(self):
         before = self.tip()
         self.mac_notes(None)  # mac's branch holds main's notes
