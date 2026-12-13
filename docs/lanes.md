@@ -1214,7 +1214,7 @@ changes nothing (a squash or rebase merge); `lane next adopt` uses the same test
 All of that applies only in a repo that installs from its checkout, as `install_mode` judges it
 for sync-main: a dotclaude checkout, or one with an installed link (or `~/.tmux.conf` block
 line) into its main checkout, a lane, a registered worktree or its lanes root, and any repo it
-can't judge. Any other repo exits 0 at once (lane wait-scope, 2026-12-13), and `lane ls` there
+can't judge. Any other repo exits 0 at once (lane wait-scope, 2026-12-12), and `lane ls` there
 shows no `install: held by` line. Before that, a Sapphire lane's wait timed out at 7000 s on a
 dotclaude lane's hold, and Sapphire's board named it: `holders` counts any dotclaude checkout's
 lane for every repo, which setup.sh needs to refuse a stray clone, and the `install.lock` look

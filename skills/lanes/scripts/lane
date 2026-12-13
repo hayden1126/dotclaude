@@ -10792,6 +10792,9 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
     if not strict:
         return None
     state = install_state()
+    # The lane's tree too: a sync-main's checkout unlinks setup.sh or install-state.py in main
+    # before it writes the new one, and this lane's tree isn't rewritten while it waits.
+    dotclaude = state.dotclaude(repo.main) or state.dotclaude(repo.toplevel)
     lanes = {os.path.realpath(x["path"]): x["id"] for x in repo.lanes(shared=True)}
     for h in state.holders(repo.main):  # this lane's hold, or another's: the reinstall ends both
         who = lanes.get(h["root"], h["root"])
@@ -10801,7 +10804,7 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
         # Another clone's dotclaude lane holding for a repo judged to install too: say why it
         # was judged so (a hand-made link into it, a left-out record), or the wait reads as the
         # old bug.
-        return held if state.dotclaude(repo.main) or h["root"] in lanes else f"{held} ({why})"
+        return held if dotclaude or h["root"] in lanes else f"{held} ({why})"
     running = ("install.lock is held: a setup.sh run is installing, or a `lane done` is checking "
                "the install")
     if install_running():
@@ -10813,8 +10816,7 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
         # The reinstall is setup.sh's, so only a dotclaude checkout has one to wait for:
         # elsewhere installed_at, which dates only setup.sh's links, would never pass.
         installed = state.installed_at(repo.main)
-        if state.dotclaude(repo.main) and (installed is None
-                                           or installed < synced - MERGE_SLACK):
+        if dotclaude and (installed is None or installed < synced - MERGE_SLACK):
             return f"the lead's reinstall from main hasn't run since lane {lane['id']}'s merge"
     # Again after the reads: a run that took the lock after the first look may have remade only
     # some links by then, so the newest mtime above passed on a half install. Free now means any

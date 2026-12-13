@@ -515,8 +515,8 @@ inherits the lead from it.
         for its turn.
       - **Merged with `Keep open:` in its Next:** whatever line above it gets, and nothing
         about a pass: the lane passes itself once step 3's reinstall releases its install hold
-        (Lifecycle, step 6). A chain stopped before step 3 says so, since the lane's
-        `wait-release` keeps waiting until the reinstall runs.
+        (Lifecycle, step 6). A chain stopped before step 3 says so, since in dotclaude the
+        lane's `wait-release` keeps waiting until the reinstall runs.
 
       A pushed branch merges main rather than rebasing, which would need a force push.
    7. `lane done <id>` once the hand-back gate (step 5) passes, unless the lane's Next has a
