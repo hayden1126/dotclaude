@@ -9235,6 +9235,23 @@ def publish_notes(repo: Repo, coord: Coord, store: str,
     return checkout_notes(repo)
 
 
+def kept_notes_superseded(repo: Repo, coord: Coord, store: str, key: str) -> str | None:
+    """The device that claimed the lead after this device's branch published the notes it
+    holds (their meta.json's claim), or None: no such device, or no notes there to keep. Notes
+    whose meta.json can't be read count as superseded by any other device's claim."""
+    env = sync_env(store)
+    entries = coord_tree(store, env, f"{COORD_REFS}{coord.device}:projects/{key}.notes")
+    if not entries:
+        return None
+    meta = entries.get("meta.json")
+    data = coord_blob(store, env, meta[2]) if meta and meta[1] == "blob" else None
+    stamp = lanelib.claim_stamp(data.get("claim")) if isinstance(data, dict) else None
+    since = lanelib.parse_iso(stamp) if stamp else None
+    others = remote_leads(repo, coord, {"devices": coord_read(store)}, key)
+    newer = [x for x in others if since is None or lanelib.parse_iso(x["at"]) >= since]
+    return max(newer, key=lambda x: lanelib.parse_iso(x["at"]))["device"] if newer else None
+
+
 def write_base(repo: Repo, notes: LeadNotes) -> None:
     """Record notes as the ones this device last published or pulled (lanelib.write_notes_base),
     after the push or the commit that made them so."""
@@ -9252,9 +9269,9 @@ def coord_push(store: str, coord: Coord, key: str, ledger: dict,
     push it to device/<device>, never forced; False (nothing pushed) when the ledger there
     already lists the same lanes and holds the same notes. notes (notes_payload's files) go in
     projects/<key>.notes/; None removes that dir, and KEEP_NOTES leaves it as the branch holds
-    it when its meta.json names the claim this ledger carries, and else removes it. A refused
-    push (another writer moved the branch since the fetch) raises, with the store's ref
-    unmoved. only_ours pushes nothing unless the branch holds a file for key that this ledger's checkout wrote (an empty ledger
+    it (coord_sync decides, kept_notes_superseded). A refused push (another writer moved the
+    branch since the fetch) raises, with the store's ref unmoved. only_ours pushes nothing
+    unless the branch holds a file for key that this ledger's checkout wrote (an empty ledger
     replaces only that); not_theirs pushes nothing when it holds one another checkout wrote
     (another clone of the project on this device publishes there). Either refusal returns
     None."""
@@ -9278,15 +9295,8 @@ def coord_push(store: str, coord: Coord, key: str, ledger: dict,
     notes_name = f"{key}.notes"
     notes_tree = None
     if notes == KEEP_NOTES:
-        # Kept only when published under the claim this push carries: notes from an earlier
-        # lead period (a take-over whose own push failed left them) must not go out as the
-        # newest claim's, or another device's `lane lead` would pull them over newer ones.
         kept = files.get(notes_name)
-        if kept and kept[1] == "tree":
-            meta = coord_tree(store, env, kept[2]).get("meta.json")
-            data = coord_blob(store, env, meta[2]) if meta and meta[1] == "blob" else None
-            if data is not None and ledger.get("lead") and data.get("claim") == ledger["lead"]:
-                notes_tree = kept[2]
+        notes_tree = kept[2] if kept and kept[1] == "tree" else None
     elif notes is not None:
         notes_tree = mktree({n: ("100644", "blob", raw_git(
             ["hash-object", "-w", "--stdin"], store, "writing the lead's notes",
@@ -9357,9 +9367,21 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool, after=None,
         # Before any push: notes that refuse (past the cap, a planted blob) push nothing.
         notes, kept = publish_notes(repo, coord, held.path, claim) if publish else (None, None)
         if kept:
-            warn(shown(f"coord: no new lead notes are published, and the ones published before "
-                       f"stay: {kept}. Commit STATUS.md and PLAN.md on the lead branch in the "
-                       "main checkout, then rerun a bare `lane sync`"))
+            # The notes this device's branch holds go out again under the claim pushed now,
+            # unless another device has claimed the lead since they were published: they are
+            # then an earlier lead period's, and another device's `lane lead` would pull them
+            # over newer ones (a take-over whose own push failed leaves them behind).
+            newer = kept_notes_superseded(repo, coord, held.path, key)
+            fix = ("Commit STATUS.md and PLAN.md on the lead branch in the main checkout, then "
+                   "rerun a bare `lane sync`")
+            if newer:
+                warn(shown(f"coord: no new lead notes are published, and the ones published "
+                           f"before are removed: device {newer} claimed the lead after they "
+                           f"were published. {kept}. {fix}"))
+                kept = None
+            else:
+                warn(shown(f"coord: no new lead notes are published, and the ones published "
+                           f"before stay: {kept}. {fix}"))
         payload = notes_payload(notes, claim) if notes and claim else \
             KEEP_NOTES if kept else None
         with_notes = f" and the lead's notes ({notes.branch} at {notes.commit[:12]})" \

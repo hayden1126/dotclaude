@@ -2105,9 +2105,10 @@ ones committed at that branch's tip (a file missing on both sides counts as equa
 write, so a lane could commit its own STATUS.md onto the lead branch; it can't write the main
 checkout's tree. When the check fails (another branch checked out, uncommitted edits, a tip that
 differs from the tree), the sync warns once with the reason, publishes no new notes and leaves
-the ones it published before as they are, but only when they were published under the claim it
-pushes now; notes from an earlier lead period are removed instead, so they never go out as the
-newest claim's. When this device's claim isn't the newest, the sync
+the ones it published before as they are, unless another device has claimed the lead since
+they were published (their `meta.json` names the claim they went out under): those are an
+earlier lead period's, so the sync removes them and says which device claimed since, and they
+never go out as the newest claim's. When this device's claim isn't the newest, the sync
 removes its notes. Each blob is hashed again before it goes, and one whose bytes don't hash to
 its name (a loose object a lane planted) refuses the sync, as a file past 1 MiB does: nothing is
 pushed. A ledger whose lanes, claim and notes are unchanged (meta.json's time aside) pushes
@@ -2437,8 +2438,8 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   chain (lane branch-reuse, 2026-10-19). It asks after the fetch has proved the network up, and
   refuses when gh still can't answer (no login, a remote off GitHub, a reply that won't parse),
   as it does on a failed fetch. `--reuse-branch` skips the refusal (Hayden's picks), starts the
-  lane at origin's branch when origin has it and its tip is no merged or closed PR's head ("Lanes
-  on several devices"), and marks the
+  lane at origin's branch when origin has it and its tip is no merged or closed PR's head, or is
+  also an open one's ("Lanes on several devices"), and marks the
   lane `reused` in `lane.json`, so `ls` judges its merges past a full PR list as an adopted
   lane's ("What it can't tell"). After the setup (which may set a `core.hooksPath`), `new` checks the
   worktree as the excluded-command guard will judge the lane's own calls, prints the Edit deny

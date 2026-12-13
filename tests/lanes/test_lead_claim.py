@@ -853,6 +853,26 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
         self.assertLead(pid)
         self.assertIsNone(self.notes("pc"))  # N1 is not kept under the new claim
         self.assertIsNotNone(self.ledger("pc").get("lead"))  # which is published
+        # Round 4: the warning says they were removed, and why, never that they stay.
+        self.assertIn("removed", res["err"])
+        self.assertIn("mac", res["err"])
+        self.assertNotIn("the ones published before stay", res["err"])
+
+    def test_a_leading_device_s_rerun_keeps_its_own_published_notes(self):
+        # Review round 4: pc leads (no other device claims newer) and published N; a new pc
+        # session runs `lane lead` with uncommitted notes. Its restamped claim is newer than N's
+        # meta claim, but no other device led since: N stays and still travels.
+        n = test_coord.MAIN_STATUS + "pc's N\n"
+        self.claim_on(test_coord.stamp(900))
+        self.commit("STATUS.md", n)
+        self.lane("sync")
+        self.assertEqual(self.notes("pc")["STATUS.md"], n)
+        self.write(os.path.join(self.main, "STATUS.md"), n + "unsaved\n")
+        pid, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
+        self.assertEqual(self.notes("pc")["STATUS.md"], n)
+        self.assertIn("the ones published before stay", res["err"])
 
     def test_a_first_claim_whose_publish_fails_is_removed(self):
         self.mac_notes(self.MAC_STATUS)
