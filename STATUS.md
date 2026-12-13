@@ -1119,6 +1119,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     cooling. Slots: trial only, `--wait 3600`; heavy sandbox-off runs (the retro's browser suite)
     get a go only when `lane ls` shows no `machine: quiet` holder or queue; verify every trial log
     yourself; carry by `git show` of STATUS.md.
+  - **2026-12-13: #227 (practices: the user-data skill, eval 0 security fails in 117 runs vs 27/27
+    without) merged as d597c30.** Chain: `lane sync-main 227` (854119a), reinstalled from main
+    (practices' hold released), `./setup-tmux.sh` rc 0. practices stays open (Keep open: SEC-07
+    reword, unsubscribe on POST, the hover gate). Merge order now: lr8 #223, ctrlz-off #224,
+    pass-gate #225, wait-scope #226, two-machine 3c-2; then LR9's lane.
   - **2026-12-13: #222 (two-machine 3c-1: `lane park --self`, `lane handover`) merged as 823df53.**
     Smoke: part A (park --self) and part B (PC-to-Mac handover of throwaway lane smoke-move, its
     branch deleted after) passed. Chain: `lane sync-main 222` (dbb7559), reinstalled from main
