@@ -9,6 +9,7 @@ the fixture's fake gh."""
 import importlib.util
 import json
 import os
+import subprocess
 import time
 from unittest import mock
 
@@ -121,6 +122,32 @@ class LaneRule(Gate):
         self.assertIsNone(G.local_denies({"tool_input": {"command": "gh pr ready"},
                                           "cwd": self.path}))
 
+    def test_a_record_written_before_a_pass_passes_after_the_new_session_starts(self):
+        # Vulcan lane docs (#839): the record was written seconds before /pass, and the gate ran
+        # in the new session, whose start is newer than the record.
+        self.finish()
+        time.sleep(1.05)
+        self.hook("lane-identity.sh", {"session_id": "sess-0002", "cwd": self.path,
+                                       "source": "startup", "hook_event_name": "SessionStart"})
+        for cwd in (self.path, self.main):
+            for command in ("gh pr ready 7", "gh pr merge 7 --squash"):
+                with self.subTest(command=command, cwd=cwd):
+                    self.assertIsNone(self.judge(command, cwd))
+        self.assertIsNone(G.local_denies({"tool_input": {"command": "gh pr ready"},
+                                          "cwd": self.path}))
+
+    def test_a_record_no_session_of_the_lane_wrote_refuses(self):
+        self.write(self.record("chart"), self.body)
+        past = time.time() - 3600  # wall clock
+        os.utime(self.record("chart"), (past, past))
+        # HEAD older still, so only the session check can refuse.
+        stamp = f"@{int(past) - 60}"
+        subprocess.run(["git", "commit", "-q", "--amend", "--no-edit", "--date", stamp],
+                       cwd=self.path, env=dict(self.env, GIT_COMMITTER_DATE=stamp), check=True)
+        self.pr(self.branch, self.git("rev-parse", "HEAD", cwd=self.path).strip())
+        self.assertRefused("gh pr ready 7", self.path, "lane chart",
+                           "predates every session of the lane")
+
     def test_a_commit_newer_than_the_record_lights_handoff_and_refuses(self):
         self.finish()
         time.sleep(2.1)  # handoff? wants the commit over a second past the record
@@ -165,3 +192,14 @@ class LeadPr(Gate):
         self.pr("lead-notes", self.git("rev-parse", "HEAD").strip())
         self.assertIsNone(self.judge("gh pr ready 7", self.main))
         self.assertIsNone(self.judge("gh pr ready 7", self.path))  # from the lane too
+
+    def test_a_lead_pr_after_a_pass_takes_the_plain_rule_by_head_alone(self):
+        # A /pass in the main checkout: the session the gate runs in started after STATUS.md was
+        # written. Outside a lane only HEAD counts.
+        self.git("switch", "-q", "-c", "lead-notes")
+        self.commit("STATUS.md", GOOD)
+        self.pr("lead-notes", self.git("rev-parse", "HEAD").strip())
+        self.write(os.path.join(self.home, ".claude", "sessions", "9.json"),
+                   json.dumps({"sessionId": "sess-0001", "cwd": self.main, "pid": 9,
+                               "startedAt": int((time.time() + 120) * 1000)}))  # wall clock
+        self.assertIsNone(self.judge("gh pr ready 7", self.main))

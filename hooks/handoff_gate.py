@@ -102,7 +102,7 @@ Rules:
           `# repo:` common dir has a remote pointing at it; from any clone) and the head branch
           is a lane's (its row in that repo's `lane ls --json`, by `branch` or
           `registered_branch`, read once per call): ready, merge and create refuse while
-          `handoff-check -C <lane path>` fails or the row's handoff_why is set. A lane record
+          `handoff-check --gate -C <lane path>` fails or the row's handoff_why is set. A lane record
           `lane ls` leaves out (lanelib's rejected) refuses every gated call in that repo. A
           config that can't be read or names no repo refuses ("can't tell").
   plain   Any other PR: ready and create refuse while handoff-check fails in the worktree (`git
@@ -117,7 +117,10 @@ Rules:
           naming a repo no remote of the cwd's checkout points at refuses: run it from a
           checkout of that repo.
 The status file is the root STATUS.md (.lane/STATUS.md in a lane), as handoff-check reads it;
-an untracked one (in .git/info/exclude) is fine. There is no setting and no off switch.
+an untracked one (in .git/info/exclude) is fine. handoff-check runs as `--gate`: the record may
+come from an earlier session of the lane (lane.json sessions[]), and outside a lane HEAD's commit
+alone dates it, so the new session a /pass starts doesn't make the handoff it carries stale.
+There is no setting and no off switch.
 
 Fails closed: a gh failure, a timeout, an unreadable file, or an exception on a command whose
 flat text names gh plus ready, merge, create, new or api refuses with the reason. The shim
@@ -378,12 +381,11 @@ def lane_rows(toplevel):
     return rows
 
 
-def handoff_fails(path, session=None):
-    """handoff-check's FAIL lines for the checkout at path ([] when it passes)."""
-    env = child_env()
-    if session:
-        env["CLAUDE_CODE_SESSION_ID"] = session
-    p = run([sys.executable, "-I", HANDOFF_CHECK, "-C", path], path, env)
+def handoff_fails(path):
+    """`handoff-check --gate`'s FAIL lines for the checkout at path ([] when it passes). --gate:
+    the record may come from any session of the lane (outside a lane, HEAD alone dates it), so a
+    /pass, whose new session starts after the handoff, doesn't refuse the next ready or merge."""
+    p = run([sys.executable, "-I", HANDOFF_CHECK, "--gate", "-C", path], path, child_env())
     if p.returncode == 0:
         return []
     fails = [line.strip() for line in p.stdout.splitlines() if line.strip().startswith("FAIL")]
@@ -1493,7 +1495,7 @@ def lane_check(a, rule, row):
         raise Deny(f"{TAG} {rule}. Lane {lane_id}'s board shows handoff? {why}.\n{AGAIN}")
 
 
-def plain_check(a, rule, top, repo, head, pr, session, local):
+def plain_check(a, rule, top, repo, head, pr, local):
     tree = next((t for t in worktrees(top) if t[2] == head), None)
     if tree is None:
         raise Deny(f"{TAG} {rule}. No worktree of {top} has branch {head} checked out, so its "
@@ -1525,7 +1527,7 @@ def plain_check(a, rule, top, repo, head, pr, session, local):
             raise Deny(f"{TAG} {rule}. {path}/STATUS.md has changes that aren't committed, so the "
                        "PR carries the old one: commit STATUS.md, then push, then rerun the same "
                        "command.")
-    fails = handoff_fails(path, session if path == top else None)
+    fails = handoff_fails(path)
     if fails:
         raise Deny(stale(rule, f"{path} (branch {head})", fails))
 
@@ -1613,7 +1615,7 @@ def fork_check(a, rule, top, repo, head, pr):
                    "rerun the same command.")
 
 
-def check(a, session, local=False):
+def check(a, local=False):
     """Raise Deny when a rule refuses action a; Refuse when it can't be judged. local: no gh
     runs, and what needs it (the PR's head by number, handoff_why, the HEAD match, the fork
     rule) is skipped."""
@@ -1648,17 +1650,11 @@ def check(a, session, local=False):
     if not rows:
         if a.kind == "merge":
             return
-        plain_check(a, rule, top, repo, head, pr, session, local)
+        plain_check(a, rule, top, repo, head, pr, local)
     if not local:
         fork_check(a, rule, top, repo, head, pr)
     if a.kind == "create" and (not rows or (not local and is_fork(repo))):
         check_pushed(a, rule, top, repo, head)
-
-
-def session_of(event):
-    sid = event.get("session_id")
-    return sid if isinstance(sid, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",
-                                                        sid) else None
 
 
 def command_of(event):
@@ -1684,7 +1680,7 @@ def judge(event):
         reasons = []
         for a in [a for call in calls for a in read_actions(event, call)]:
             try:
-                check(a, session_of(event))
+                check(a)
             except Deny as e:
                 reasons.append(str(e))
         return ("deny", "\n\n".join(dict.fromkeys(reasons))) if reasons else None
@@ -1721,7 +1717,7 @@ def local_denies(event, budget=1.5):
             if not a.local:
                 continue
             try:
-                check(a, session_of(event), local=True)
+                check(a, local=True)
             except Deny as e:
                 return str(e)
     except Exception:  # noqa: BLE001 (Refuse included: judge refuses these itself)

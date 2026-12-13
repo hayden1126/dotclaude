@@ -185,6 +185,27 @@ class PlainRepo(Check):
         self.session(self.main, time.time() + 120)  # wall clock
         self.assertGap(self.check(), "not written during this session")
 
+    def test_gate_skips_the_session_check_outside_a_lane(self):
+        # A /pass in a plain checkout: the new session started after the write, and per-process
+        # session files are no history to judge the writer by. HEAD still counts.
+        self.session(self.main, time.time() + 120)  # wall clock
+        self.assertGap(self.check(), "not written during this session")
+        self.assertPasses(self.check(None, "--gate"))
+        self.commit("code.py", "x = 1\n")
+        past = time.time() - 3600  # wall clock
+        os.utime(self.status, (past, past))
+        self.assertGap(self.check(None, "--gate"), "older than HEAD")
+
+    def test_gate_outside_a_lane_still_fails_a_bad_approval_marker(self):
+        self.session(self.main, time.time() + 120)  # wall clock
+        self.commit("STATUS.md", marked(f"(approved by Hayden {self.day})"))
+        self.assertPasses(self.check(None, "--gate"))
+        later = self.day + datetime.timedelta(days=2)
+        self.commit("STATUS.md", marked(f"(approved by Hayden {later})"))
+        self.assertGap(self.check(None, "--gate"), "dated in the future")
+        self.commit("STATUS.md", marked("(approved by Hayden 2026-13-40)"))
+        self.assertGap(self.check(None, "--gate"), "malformed approval marker")
+
     def test_the_session_id_env_picks_the_session(self):
         self.session(self.tmp, time.time() + 120, sid="other-sess", pid=2)  # wall clock
         self.assertPasses(self.check())  # the other session's cwd is elsewhere
@@ -751,6 +772,54 @@ class Lane(Check):
         self.finish()
         self.assertGap(self.check(self.path), "predates this session")
         self.assertPasses(self.check(self.path, "--closing"))
+
+    def test_gate_accepts_a_record_an_earlier_session_of_the_lane_wrote(self):
+        # Vulcan lane docs (#839): the record was written seconds before a /pass, and the new
+        # session's start is newer than it. The gate's check accepts any of the lane's sessions.
+        self.finish()
+        time.sleep(1.05)
+        self.hook("lane-identity.sh", {"session_id": "sess-0002", "cwd": self.path,
+                                       "source": "startup", "hook_event_name": "SessionStart"})
+        self.assertGap(self.check(self.path), "during this session")
+        code, out = self.check(self.path, "--gate")
+        self.assertPasses((code, out))
+        self.assertIn("handoff-check --gate: chart-fix", out)
+
+    def test_gate_still_needs_the_record_newer_than_head(self):
+        self.finish()
+        past = time.time() - 3600  # wall clock
+        os.utime(self.record("chart-fix"), (past, past))
+        self.commit("chart.txt", "axis\n", cwd=self.path)
+        self.assertGap(self.check(self.path, "--gate"), "older than HEAD")
+
+    def test_gate_fails_a_record_no_session_of_the_lane_wrote(self):
+        # Written before the lane's first session started: the brief `lane new` seeded, untouched.
+        self.write(self.record("chart-fix"), self.body)
+        past = time.time() - 3600  # wall clock
+        os.utime(self.record("chart-fix"), (past, past))
+        self.assertGap(self.check(self.path, "--gate"), "predates every session of the lane")
+
+    def test_gate_judges_approval_by_the_writers_session(self):
+        (start,) = [s["startedAt"] for s in self.lane_json("chart-fix")["sessions"]]
+        day = datetime.date.fromtimestamp(lanelib.parse_iso(start))
+        old = day - datetime.timedelta(days=1)
+        self.body = self.body.replace("then run it.", f"then run it (approved by Hayden {old}).")
+        self.finish()
+        self.assertGap(self.check(self.path, "--gate"),
+                       "approval marker predates the session that wrote the record")
+        self.body = self.body.replace(str(old), str(day))
+        self.finish()
+        time.sleep(1.05)
+        self.hook("lane-identity.sh", {"session_id": "sess-0002", "cwd": self.path,
+                                       "source": "startup", "hook_event_name": "SessionStart"})
+        self.assertPasses(self.check(self.path, "--gate"))
+
+    def test_gate_and_closing_do_not_combine(self):
+        self.finish()
+        p = subprocess.run([sys.executable, HANDOFF_CHECK, "--gate", "--closing"], cwd=self.path,
+                           env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("not allowed with", p.stderr)
 
     def test_closing_refuses_a_kept_lane(self):
         # More PRs to come: the plain handoff passes, the check `lane done` runs does not.

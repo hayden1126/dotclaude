@@ -163,8 +163,9 @@ an unregistered worktree: `lane whoami` tells you which.
    practices hook, rule SKIPPED-LINE).
 
    The handoff-gate hook refuses `gh pr ready`, `gh pr merge` and a non-draft `gh pr create` on
-   a lane's PR, from the lane or the main checkout, while `handoff-check` fails on its record or
-   `lane ls` shows `handoff?`: hand off (a delta handoff after a carry or a merge of main) right
+   a lane's PR, from the lane or the main checkout, while `handoff-check --gate` fails on its
+   record (a record any session of the lane wrote after the last commit counts) or `lane ls`
+   shows `handoff?`: hand off (a delta handoff after a carry or a merge of main) right
    before each.
 
    Before marking it ready, run `lane trial --run "<suite>" ...` from the lane, one `--run` per
