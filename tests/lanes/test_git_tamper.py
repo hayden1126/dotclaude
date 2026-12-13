@@ -873,6 +873,51 @@ class NewReusedVerifiesTip(LanesRepo):
         self.assertEqual((rec["state"], rec["base_sha"], rec.get("reused")),
                          ("active", base, True))
 
+    def at_base(self, out):
+        """The lane started at the base, verified against it, and its setup ran."""
+        base = self.git("rev-parse", "origin/main").strip()
+        path = self.lane_path("chart-fix")
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=path).strip(), base)
+        self.assertFalse(os.path.exists(os.path.join(path, "given.txt")))
+        self.assertIn(f"from origin/main ({base[:12]})", out)
+        self.assertIn(f"verified against {base[:12]}", out)
+        self.assertTrue(self.setup_ran())
+
+    def stale_pr(self, state):
+        # Review round 2: a squash-merged or closed PR's branch origin kept is in no way in the
+        # base, so the ancestry check let the lane start on its stale tip. Its newest PR says.
+        self.env["FAKE_GH_NEW"] = json.dumps([{"number": 41, "state": state},
+                                              {"number": 12, "state": "OPEN"}])
+        out = self.lane("new", "chart-fix", "--reuse-branch")
+        self.at_base(out)
+        self.assertIn(f"origin/chart-fix's newest PR, #41, is {state.lower()}: the lane starts "
+                      "at the base", out)
+        self.assertNotIn("is already in", out)
+        self.assertIs(self.lane_json("chart-fix").get("reused"), True)
+
+    def test_a_squash_merged_pr_s_tip_starts_at_the_base(self):
+        self.stale_pr("MERGED")
+
+    def test_a_closed_pr_s_tip_starts_at_the_base(self):
+        self.stale_pr("CLOSED")
+
+    def test_an_open_pr_s_tip_is_where_the_lane_starts(self):
+        self.env["FAKE_GH_NEW"] = json.dumps([{"number": 41, "state": "OPEN"},
+                                              {"number": 12, "state": "MERGED"}])
+        out = self.lane("new", "chart-fix", "--reuse-branch")
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.lane_path("chart-fix")).strip(),
+                         self.tip)
+        self.assertIn(f"from origin/chart-fix ({self.tip[:12]})", out)
+        self.assertNotIn("starts at the base", out)
+
+    def test_gh_failing_starts_at_the_base_and_names_the_merge(self):
+        self.env["FAKE_GH_NEW"] = "fail"
+        out = self.lane("new", "chart-fix", "--reuse-branch")
+        self.at_base(out)
+        self.assertIn("can't ask GitHub whether origin/chart-fix is an open PR's (gh: offline in "
+                      "tests): the lane starts at the base; `git merge origin/chart-fix` in it "
+                      "brings the giver's commits", out)
+
     def test_a_tip_not_on_the_branch_as_fetched_refuses(self):
         # Origin's branch is force-pushed back to the base between ls-remote and the store's
         # fetch: the tip ls-remote named is no longer on it.

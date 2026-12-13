@@ -1989,7 +1989,11 @@ verifies the checkout against (LR7): the store fetches the branch beside the bas
 commit must be on it as fetched. The record's `base_sha` stays the base's commit. Without such a
 branch on origin, the lane starts at the base as any other, and so it does when origin's tip is
 already in the base as the store fetched it (an old, merged PR's branch origin kept, on a reused
-name): `new` says so in one line and verifies the checkout against the base. A local branch of that name still
+name), and when the branch's newest PR (`gh pr list --head <b> --state all`) is merged or closed
+(a squash merge leaves the tip out of the base's history): `new` says so in one line and verifies
+the checkout against the base. Only an open newest PR, or none, starts the lane at the tip. When
+gh can't answer, the lane starts at the base too, and the line names the `git merge
+<remote>/<b>` that brings the giver's commits. A local branch of that name still
 makes `git worktree add -b` refuse. A snapshot that can't be read only warns: the ledger is
 display only.
 
@@ -2406,8 +2410,9 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   lane on a merged PR's old head showed as that PR merged, which can start a false post-merge
   chain (lane branch-reuse, 2026-10-19). It asks after the fetch has proved the network up, and
   refuses when gh still can't answer (no login, a remote off GitHub, a reply that won't parse),
-  as it does on a failed fetch. `--reuse-branch` skips the check (Hayden's picks), starts the
-  lane at origin's branch when origin has it ("Lanes on several devices"), and marks the
+  as it does on a failed fetch. `--reuse-branch` skips the refusal (Hayden's picks), starts the
+  lane at origin's branch when origin has it and its newest PR is open or there is none ("Lanes
+  on several devices"), and marks the
   lane `reused` in `lane.json`, so `ls` judges its merges past a full PR list as an adopted
   lane's ("What it can't tell"). After the setup (which may set a `core.hooksPath`), `new` checks the
   worktree as the excluded-command guard will judge the lane's own calls, prints the Edit deny

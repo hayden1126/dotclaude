@@ -1855,8 +1855,9 @@ def cmd_new(args) -> None:
             # Another device's lane, or one handed over: never two lanes on one branch. Asked
             # with --reuse-branch too, in any repo, which takes it over: the lane starts at the
             # tip ls-remote names (tip), fetched beside the base into the store, and its check
-            # (LR7) is against that tip's tree, unless the tip is already in the base. The
-            # record's base_sha stays the base's commit.
+            # (LR7) is against that tip's tree, unless the tip is already in the base or the
+            # branch's newest PR is merged or closed (reused_stale). The record's base_sha stays
+            # the base's commit.
             remote = base_parts(repo, cfg)[0]
             tip = branch_tip(repo, cfg, branch) if opted or args.reuse_branch else None
             if tip and not args.reuse_branch:
@@ -1868,15 +1869,20 @@ def cmd_new(args) -> None:
                 raise LaneError(f"the fetch didn't bring {remote}/{branch}'s commit {tip[:12]}: "
                                 f"it was pushed meanwhile, or {remote}'s fetch refspec doesn't "
                                 f"cover {branch}. {NO_LANE} Rerun")
+            # A reused name's tip is a lane to take over only while its newest PR is open, or
+            # it has none: a squash-merged or closed PR's branch origin kept is stale, and its
+            # tip in no way in the base (the ancestry check below misses it).
+            stale = reused_stale(repo, remote, branch) if tip else None
             config = fresh_store(vstore, NO_LANE)
             vstore.recheck(NO_LANE)
             in_base = fill_new_store(repo, vstore.path, *base_parts(repo, cfg), base_sha,
                                      (branch, tip) if tip else None)
             # A tip already in the base (an old PR's branch origin kept, on a reused name)
             # would start the lane behind it: the base instead, verified against it.
-            stale = (f"  {remote}/{branch}'s tip {tip[:12]} is already in {base}: the lane "
-                     "starts at the base") if tip and in_base else None
-            start, label = ((tip, f"{remote}/{branch} ({tip[:12]})") if tip and not in_base else
+            if tip and in_base and not stale:
+                stale = (f"  {remote}/{branch}'s tip {tip[:12]} is already in {base}: the lane "
+                         "starts at the base")
+            start, label = ((tip, f"{remote}/{branch} ({tip[:12]})") if tip and not stale else
                             (base_sha, f"{base} ({base_sha[:12]})"))
             # Bounded: it holds the stores' lock meanwhile, which every other `new` waits on.
             with lanes_lock(repo, f"{NO_LANE} Rerun once it is released"):
@@ -2156,6 +2162,25 @@ def pr_states(repo: Repo) -> PRs | None:
         stamps = [lanelib.parse_iso(r.get("createdAt")) for r in rows]
         horizon = float("inf") if None in stamps else min(stamps)
     return PRs(label, merges, horizon)
+
+
+def reused_stale(repo: Repo, remote: str, branch: str) -> str | None:
+    """For `new --reuse-branch` when origin has branch: None when the lane may start at its tip
+    (the branch's newest PR is open, or it has none), else the line saying why it starts at the
+    base: that PR merged or closed, or gh can't answer (and the merge that brings the giver's
+    commits)."""
+    rows, why = branch_prs(repo, branch, "all")
+    if rows is None:
+        return shown(f"  can't ask GitHub whether {remote}/{branch} is an open PR's ({why}): the "
+                     f"lane starts at the base; `git merge {remote}/{branch}` in it brings the "
+                     "giver's commits")
+    if not rows:
+        return None
+    state = str(rows[0].get("state")).lower()
+    if state == "open":
+        return None
+    return shown(f"  {remote}/{branch}'s newest PR, #{rows[0].get('number')}, is {state}: the "
+                 "lane starts at the base")
 
 
 def branch_prs(repo: Repo, branch: str, state: str) -> tuple[list[dict] | None, str]:
@@ -11811,7 +11836,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--reuse-branch", action="store_true",
                    help="make it even though a PR used the branch name, or gh can't say; when "
                         "origin has the branch, start the lane at its tip (a handed-over lane), "
-                        "unless that tip is already in the base")
+                        "unless that tip is already in the base or the branch's newest PR is "
+                        "merged or closed (or gh can't say)")
     p.add_argument("--claim", action="append", default=[], metavar="REQ")
     p.add_argument("--goal")
     p.add_argument("--files", help="files the lane expects to touch")
