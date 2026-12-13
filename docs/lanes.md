@@ -937,7 +937,7 @@ that SIGTERM would end the run before its flag, so it refuses before any signal 
 leave that session running in a parked lane. The gates are park's, with that session
 left out of the busy and waiting checks (it is mid-turn, running the park) and out of
 `launch_gate`, which still weighs the lane's other sessions, before the survey and after it; its
-refusal asks for that session's work in the record, or the session ended once its work is safe. The order differs
+refusal asks for that session's work in the record (ending it instead lights `handoff?` on the rerun). The order differs
 from the lead's park, because the calling session's end also ends the command: every other
 process of the lane ends first (`end_lane`, sparing the calling session's tree and its pane
 shell, if any), then the flag is written under the lanes lock, the ledger is published (main()'s
