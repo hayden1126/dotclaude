@@ -123,8 +123,10 @@ class LaneRule(Gate):
                                           "cwd": self.path}))
 
     def test_a_record_written_before_a_pass_passes_after_the_new_session_starts(self):
-        # Vulcan lane docs (#839): the record was written seconds before /pass, and the gate ran
-        # in the new session, whose start is newer than the record.
+        # Vulcan lane docs (#839): a Keep-open lane wrote its record seconds before /pass, and
+        # the gate ran in the new session, which started in plan mode (no write but its plan
+        # file) and had written nothing; the PR's head hadn't moved since the record.
+        self.body = self.body.replace("## Next\n", "## Next\nKeep open: PR 2 follows for #42.\n")
         self.finish()
         time.sleep(1.05)
         self.hook("lane-identity.sh", {"session_id": "sess-0002", "cwd": self.path,

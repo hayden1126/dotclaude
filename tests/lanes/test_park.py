@@ -12,6 +12,8 @@ import signal
 import subprocess
 import sys
 import time
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 from unittest import mock
 
 import test_cli  # by module: a class imported by name would have its tests collected here too
@@ -19,6 +21,20 @@ import _fixture
 from _fixture import LANE
 
 import lanelib  # on sys.path through _fixture
+
+
+def turn(text, kind="human"):
+    """A transcript's input record (lanelib.turn_kind), a minute old."""
+    when = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - 60))  # wall clock
+    return {"type": "user", "origin": {"kind": kind}, "timestamp": when,
+            "message": {"role": "user", "content": text}}
+
+
+def said(text):
+    """A transcript's reply record (lanelib.reply_text), a minute old."""
+    when = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - 60))  # wall clock
+    return {"type": "assistant", "timestamp": when,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
 
 
 class ParkBase(test_cli.Fakes):
@@ -226,17 +242,76 @@ class ParkRefusals(ParkBase):
         self.assertIn("## Next", p.stderr)
         self.assertRefusedUntouched(p, claude)
 
-    def test_a_lane_parks_right_after_a_pass(self):
-        # A /pass carried the handoff: the new session started after the record's last write
-        # and has written nothing yet. handoff-check --gate takes the record as the lane's.
+    def after_pass(self, *rows, sid="sess-after-pass", **extra):
+        """The record handed off, then a live session started after it (a /pass's respawn), its
+        transcript holding rows. Its session file's start is now: after the record's write."""
         self.ready()
-        rec = self.lane_json("chart-fix")
-        now = datetime.datetime.now(datetime.timezone.utc)
-        rec["sessions"] = [  # the writer, then the session the pass started
-            {"session_id": sid, "source": "startup",
-             "startedAt": (now + datetime.timedelta(seconds=d)).isoformat(timespec="seconds")}
-            for sid, d in (("sess-writer", -60), ("sess-after-pass", 5))]
-        self.write(os.path.join(self.common, "lanes", "chart-fix", "lane.json"), json.dumps(rec))
+        (claude,) = self.claude(sid)
+        if extra:
+            self.session_file(claude, sid, **extra)
+        path = os.path.join(self.home, ".claude", "projects", "-proj-lanes-chart-fix",
+                            f"{sid}.jsonl")
+        self.write(path, "".join(json.dumps(r) + "\n" for r in rows))
+        return claude
+
+    def test_a_lane_parks_right_after_a_pass(self):
+        # A /pass carried the handoff: the new session's only input is its launch prompt.
+        launch = lanelib.resume_text(".lane/STATUS.md", True, False)
+        self.after_pass(turn(launch), said("Plan: merge main, then run the trial."))
+        self.assertParked(self.lane("park", "chart-fix"))
+
+    def test_a_lane_just_opened_parks(self):
+        self.after_pass(turn(lanelib.open_prompt(self.lane_json("chart-fix"))))
+        self.assertParked(self.lane("park", "chart-fix"))
+
+    def test_launch_prompts_are_what_open_and_pass_send(self):
+        # park matches them exactly, so each sender's own output must be in the set.
+        prompts = lanelib.launch_prompts(self.lane_json("chart-fix"))
+        self.assertIn(shlex.split(self.lane("open", "chart-fix", "--print").strip())[-1], prompts)
+        loader = SourceFileLoader("pass_respawn", os.path.join(
+            _fixture.REPO, "skills", "pass", "scripts", "pass-respawn"))
+        respawn = module_from_spec(spec_from_loader("pass_respawn", loader))
+        loader.exec_module(respawn)
+        for approved in (False, True):
+            self.assertIn(respawn.resume_prompt(".lane/STATUS.md", True, approved, False), prompts)
+
+    def test_a_new_session_with_no_input_yet_parks(self):
+        self.after_pass()  # Claude Code writes no transcript before the first input
+        self.assertParked(self.lane("park", "chart-fix"))
+
+    def more_input_refuses(self, extra):
+        # Review round 2, finding 1: Hayden or the lead spoke to it, and the record is older.
+        launch = lanelib.resume_text(".lane/STATUS.md", True, True)
+        claude = self.after_pass(turn(launch), said("Merging main."), extra)
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("session sess-after-pass started at", p.stderr)
+        self.assertIn("took 2 inputs: it may hold work the record lacks", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_a_new_session_hayden_spoke_to_refuses(self):
+        self.more_input_refuses(turn("drop the second chart too"))
+
+    def test_a_new_session_the_lead_messaged_refuses(self):
+        self.more_input_refuses(turn("lead: rebase first", "peer"))
+
+    def test_a_new_session_from_another_prompt_refuses(self):
+        claude = self.after_pass(turn("look at the flaky chart test"))
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("started from a prompt that isn't its lane's launch prompt", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_a_new_session_waiting_on_hayden_refuses(self):
+        launch = lanelib.resume_text(".lane/STATUS.md", True, False)
+        claude = self.after_pass(turn(launch), said("**Waiting on you:**\n- pick the axis"))
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("replied with a Waiting on you line", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_the_writers_session_parks_whatever_its_inputs(self):
+        # Started before the record's write: the session that wrote it, judged as before.
+        past = int((time.time() - 3600) * 1000)  # wall clock
+        self.after_pass(turn("build the axis"), said("Built."), turn("now hand off"),
+                        sid="sess-writer", startedAt=past)
         self.assertParked(self.lane("park", "chart-fix"))
 
     def test_a_keep_open_lane_parks(self):

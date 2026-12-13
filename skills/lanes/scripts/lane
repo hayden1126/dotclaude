@@ -194,6 +194,7 @@ TURN_WORDS = {"human": "Hayden's prompt", "peer": "a message from another sessio
 # The end of a turn_gate refusal no message to the lane can clear.
 HAYDEN_ONLY = ("No message to the lane clears this: the lead asks Hayden, and `--abandon` closes "
                "it anyway (it asks)")
+PARK_HAYDEN = "No message to the lane clears this: the lead asks Hayden"  # park has no --abandon
 NO_MERGE_LIST = "gh can't list the lane's merged PRs"  # handoff_why's reason; `ls --check` refuses
 TEE_GRACE = 10.0  # secs run_child keeps reading a teed pipe once its child exits
 TRIAL_GIT_WAIT = 120  # secs each git call of `lane trial` may take
@@ -3149,8 +3150,7 @@ def cmd_open(args) -> None:
     claude = shutil.which("claude")
     if claude is None:
         raise LaneError("claude is not on PATH")
-    prompt = args.prompt or (f"You are lane `{args.id}`. Read your lane record "
-                             f"`{lanelib.record_path(lane)}`, then plan the brief it holds.")
+    prompt = args.prompt or lanelib.open_prompt(lane)
     # The absolute claude path: tmux's PATH lacks ~/.local/bin.
     argv = ["tmux", "new-window", "-P", "-F", "#{session_name}:#{window_index} (#{window_name})",
             "-c", path, "-n", args.id, *([] if args.focus else ["-d"]), "--",
@@ -7248,14 +7248,64 @@ def handoff_gate(lane_id: str, path: str) -> None:
                         f"{(p.stdout + p.stderr).strip()}")
 
 
+def launch_gate(repo: Repo, lane: dict, here: list[dict]) -> None:
+    """Refuse, before any signal, a live lane session that started after the record's last write
+    (less TURN_SLACK: a start that close reads as after) and took any input but its launch
+    prompt. handoff-check --gate takes the record as the lane's whoever wrote it, so a session
+    a /pass or `lane open` started parks while it has done nothing, but one Hayden or the lead
+    has spoken to may hold work the record lacks, and the board's handoff? weighs only ended
+    sessions. A launch prompt is the transcript's first input, equal to one launch_prompts names
+    (Hayden's picks, 2026-12-12); another prompt (`lane open --prompt`, a session started by
+    hand) refuses. The session that wrote the record is left to the other gates, as before.
+    Start times come from the session files and turns from the transcripts, Claude Code's own,
+    which sandboxed Bash can't write."""
+    lane_id = lane["id"]
+    ask = (f"Message the lane (`lane addr {lane_id}`): it writes its record, then rerun "
+           f"`lane park {lane_id}`")
+    _, mtime = record_text(repo, lane)
+    if mtime is None:
+        raise LaneError(f"lane {lane_id}'s record can't be read, so its sessions' inputs can't be "
+                        f"weighed against it: nothing was signalled. {PARK_HAYDEN}")
+    prompts = lanelib.launch_prompts(lane)
+    for s in here:
+        sid, started = sid_of(s), s.get("startedAt")
+        if isinstance(started, bool) or not isinstance(started, (int, float)):
+            raise LaneError(shown(f"lane {lane_id}'s session {sid} has no readable start in its "
+                                  "session file, so it can't be told from the session that wrote "
+                                  f"the record: nothing was signalled. {PARK_HAYDEN}"))
+        if started / 1000 <= mtime - TURN_SLACK:
+            continue
+        found = lanelib.transcripts_of(sid)
+        if len(found) > 1:
+            raise LaneError(shown(f"lane {lane_id}'s session {sid} has {len(found)} transcripts "
+                                  f"({', '.join(found)}), so its inputs can't be told: nothing "
+                                  f"was signalled. {PARK_HAYDEN}"))
+        try:
+            seen = lanelib.read_transcript(found[0]) if found else lanelib.Transcript(None, None)
+        except lanelib.TurnUnread as e:
+            raise LaneError(shown(f"lane {lane_id}'s session {sid}'s transcript {found[0]} {e}, "
+                                  f"so nothing was signalled. {PARK_HAYDEN}"))
+        if seen.turns == 0 or (seen.turns == 1 and seen.first in prompts and seen.waits is None):
+            continue
+        why = ("replied with a Waiting on you line" if seen.turns == 1 and seen.first in prompts
+               else f"took {seen.turns} inputs" if seen.first in prompts
+               else "started from a prompt that isn't its lane's launch prompt")
+        raise LaneError(shown(
+            f"lane {lane_id}'s session {sid} started at {clock(started / 1000)}, after its "
+            f"record's last write at {clock(mtime)}, and {why}: it may hold work the record "
+            f"lacks, so nothing was signalled. {ask}"))
+
+
 def park_gates(repo: Repo, lane: dict, path: str, here: list[dict]) -> None:
     """`park`'s gates past lead_only and the git hardening, in order, all before any signal: a
-    clean tree, HEAD pushed, `handoff-check --gate`, no handoff?, no lock the lane holds, no
+    clean tree, HEAD pushed, `handoff-check --gate`, no post-record session that took input
+    besides its launch prompt (launch_gate), no handoff?, no lock the lane holds, no
     install hold, no busy or waiting session (here: the live sessions in the lane)."""
     lane_id = lane["id"]
     clean_tree(lane_id, path, "park")
     branch, ref = pushed_check(repo, lane, worktree_heads(repo))
     handoff_gate(lane_id, path)
+    launch_gate(repo, lane, here)
     prs = pr_states(repo)
     if prs is None:
         raise LaneError(f"gh can't answer (no network or credential), so lane {lane_id}'s handoff? "

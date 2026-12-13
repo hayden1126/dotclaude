@@ -144,7 +144,7 @@ class LastTurn(unittest.TestCase):
         t = self.t
         self.write(typed(t), assistant(t + 5, WAITS), tool_result(t + 6))
         self.assertEqual(lanelib.read_transcript(self.path),
-                         lanelib.Transcript((t, "human"), t + 5))
+                         lanelib.Transcript((t, "human"), t + 5, 1, typed(t)["message"]["content"]))
         for text in ("**Waiting on you:** approve the push", "- Waiting on Hayden: a pick"):
             with self.subTest(text):
                 self.assertEqual(self.waits(typed(t), assistant(t + 5, text)), t + 5)

@@ -671,6 +671,29 @@ def record_path(lane: dict) -> str:
     return os.path.join(record_dir(lane), "STATUS.md")
 
 
+def open_prompt(lane: dict) -> str:
+    """The prompt `lane open` starts a lane's session with, unless --prompt names another. `park`
+    knows a session that took no other input by it (launch_prompts)."""
+    return (f"You are lane `{lane['id']}`. Read your lane record `{record_path(lane)}`, then plan "
+            "the brief it holds.")
+
+
+def resume_text(status_rel: str, in_lane: bool, approved: bool) -> str:
+    """The prompt a /pass starts the next session with (pass-respawn's resume_prompt, before any
+    compact-mode tail), status_rel the status file relative to the checkout."""
+    step = "continue with the approved next step" if approved else "plan the next step"
+    return (f"Read your lane record {status_rel}, then {step}." if in_lane
+            else f"Read STATUS.md (and PLAN.md if present), then {step}.")
+
+
+def launch_prompts(lane: dict) -> set[str]:
+    """Every prompt a lane's session is launched with when nobody chose one: `lane open`'s, and a
+    /pass's that respawns a new session, approved or not. A /pass that compacts keeps its
+    session, so its prompt never opens one."""
+    rel = os.path.join(RECORD_DIR, "STATUS.md")
+    return {open_prompt(lane), resume_text(rel, True, False), resume_text(rel, True, True)}
+
+
 def port_block(lane: dict) -> range | None:
     """The ports a lane holds: `block` ports from `port` (a lane.json without `block`, as the
     CLI wrote it before blocks, holds its one port), or None with no port."""
@@ -2687,9 +2710,28 @@ def reply_text(rec) -> str | None:
 
 class Transcript(NamedTuple):
     """What read_transcript found: the newest turn as (when, origin kind), and when the newest
-    reply that waits on Hayden (waits_on_hayden) was; None for either when there is none."""
+    reply that waits on Hayden (waits_on_hayden) was; None for either when there is none. Also
+    how many turns it holds, and the text of the first in file order (turn_text), for `park`'s
+    check that a session took no input but its launch prompt."""
     turn: tuple[float, str | None] | None
     waits: float | None
+    turns: int = 0
+    first: str | None = None
+
+
+def turn_text(rec) -> str | None:
+    """A turn record's (turn_kind) text: a user record's string content, or its text blocks
+    joined; a queued_command attachment's prompt. None when it holds none."""
+    if rec.get("type") == "attachment":
+        prompt = (rec.get("attachment") or {}).get("prompt")
+        return prompt if isinstance(prompt, str) else None
+    msg = rec.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(content, str):
+        return content
+    texts = [b.get("text") for b in content if isinstance(b, dict) and b.get("type") == "text"
+             and isinstance(b.get("text"), str)] if isinstance(content, list) else []
+    return "\n".join(texts) if texts else None
 
 
 def read_transcript(path: str) -> Transcript:
@@ -2709,7 +2751,8 @@ def read_transcript(path: str) -> Transcript:
         return Transcript(None, None)
     except OSError as e:
         raise TurnUnread(f"can't be opened ({e.strerror or e})")
-    turn = waits = None
+    turn = waits = first = None
+    turns = 0
     try:
         with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
@@ -2731,13 +2774,16 @@ def read_transcript(path: str) -> Transcript:
                     raise TurnUnread(f"line {n} is a {'turn' if is_turn else 'reply'}, but its "
                                      "timestamp can't tell when")
                 if is_turn:
+                    turns += 1
+                    if turns == 1:
+                        first = turn_text(rec)
                     if turn is None or when > turn[0]:
                         turn = (when, kind)
                 elif HAYDEN_WAIT.search(text) and waits_on_hayden(text) and (waits is None or when > waits):
                     waits = when
     except OSError as e:
         raise TurnUnread(f"can't be read ({e.strerror or e})")
-    return Transcript(turn, waits)
+    return Transcript(turn, waits, turns, first)
 
 
 def last_turn(path: str) -> tuple[float, str | None] | None:
