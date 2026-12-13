@@ -644,7 +644,7 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
         self.assertEqual(res["rc"], 0, res["err"])
         self.assertLead(pid)
         self.assertEqual(self.git("log", "-1", "--format=%s", "lead").strip(),
-                         f"STATUS, PLAN: lead notes from mac at {theirs[:12]}")
+                         f"STATUS, PLAN: the lead's notes, taken over at {theirs[:12]}")
         self.assertEqual(self.tip("lead^"), before)
         self.assertEqual((self.read(os.path.join(self.main, "STATUS.md")),
                           self.read(os.path.join(self.main, "PLAN.md"))),
@@ -668,7 +668,71 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
         _, res = self.act(["lead"])
         self.assertEqual(res["rc"], 0, res["err"])
         self.assertEqual(self.git("log", "-1", "--format=%s", "lead").strip(),
-                         f"STATUS, PLAN: lead notes from mac at {again[:12]}")
+                         f"STATUS, PLAN: the lead's notes, taken over at {again[:12]}")
+
+    def test_the_commit_names_no_device(self):
+        # Review round 1: in a repo opted in with --push-ok the lead branch may be pushed under
+        # the standing OK, and device names stay off public GitHub. The terminal may name it.
+        theirs = self.mac_notes(self.MAC_STATUS)
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        msg = self.git("log", "-1", "--format=%B", "lead")
+        self.assertIn(theirs[:12], msg)
+        self.assertNotIn("mac", msg)
+        self.assertIn("committed mac's STATUS.md and PLAN.md", res["out"])
+
+    def test_a_file_new_to_the_lead_branch_is_committed(self):
+        # Review round 1: `git commit -- <paths>` refuses a path neither the index nor HEAD
+        # knows. pc's lead branch (and the notes it published, its base) has no PLAN.md; mac's
+        # notes have one.
+        self.git("rm", "-q", "PLAN.md")
+        self.git("commit", "-q", "-m", "no plan")
+        self.claim_on(test_coord.stamp(60))
+        self.lane("sync")
+        self.assertNotIn("PLAN.md", self.notes("pc"))
+        before = self.tip()
+        theirs = self.mac_notes(self.MAC_STATUS, secs_ago=5)
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertEqual(self.tip("lead^"), before)
+        self.assertEqual(self.git("log", "-1", "--format=%s", "lead").strip(),
+                         f"STATUS, PLAN: the lead's notes, taken over at {theirs[:12]}")
+        self.assertEqual((self.git("show", "lead:STATUS.md"), self.git("show", "lead:PLAN.md")),
+                         (self.MAC_STATUS, test_coord.MAIN_PLAN))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_a_stale_base_after_the_lead_branch_merged_takes_the_switch(self):
+        # Review round 1: pc published notes (its base), then its lead branch was merged and
+        # deleted, and main's notes moved on. With no lead branch, pc's notes are main's, which
+        # differ from the base: that read as a change on both sides, refused at every rerun, and
+        # the switch it would need was never named. Main's notes lose nothing to a pull.
+        self.commit("STATUS.md", test_coord.MAIN_STATUS + "pc's line\n")
+        old = test_coord.stamp(60)
+        self.claim_on(old)
+        self.lane("sync")
+        self.assertIsNotNone(lanelib.read_notes_base(self.repo()))
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--ff-only", "lead")
+        self.commit("STATUS.md", test_coord.MAIN_STATUS + "pc's line\nmerged, moved on\n")
+        self.git("push", "-q", "origin", "main")
+        self.git("branch", "-q", "-D", "lead")
+        theirs = self.mac_notes(self.MAC_STATUS, secs_ago=5)
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 1, res["out"] + res["err"])
+        for needle in ("The lead was not taken", "which this device doesn't have",
+                       "`git switch -c lead origin/main`"):
+            self.assertIn(needle, res["err"])
+        self.assertIsNone(self.lead())
+        self.assertEqual(lanelib.read_claim(self.repo()), old)
+        self.git("switch", "-q", "-c", "lead", "origin/main")
+        before = self.tip()
+        pid, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
+        self.assertEqual(self.tip("lead^"), before)
+        self.assertEqual(self.git("log", "-1", "--format=%s", "lead").strip(),
+                         f"STATUS, PLAN: the lead's notes, taken over at {theirs[:12]}")
+        self.assertEqual(self.read(os.path.join(self.main, "STATUS.md")), self.MAC_STATUS)
 
     def took_from_mac_then_wrote(self):
         """pc takes the lead (and mac's notes) from mac, which goes offline, its notes still on

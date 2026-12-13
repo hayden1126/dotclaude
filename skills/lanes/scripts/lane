@@ -6688,12 +6688,11 @@ def take_notes(repo: Repo) -> bool:
     """An explicit `lane lead`'s pull of the lead's notes, before it takes the lead: with a
     coordination repo, fetch (coord_sync, publishing nothing) and read the notes the newest
     claim's device published, when that claim is another device's, not this one's own
-    (remote_notes). Then compare them (remote) with this
-    device's lead-branch notes (local) and the notes it last published or pulled (base:
-    lanelib.read_notes_base, else the base tip's): remote absent, equal to local or to base:
-    nothing to pull; local equal to base: commit remote on the lead branch (pull_notes); else
-    refuse, since both sides changed. Every refusal (NotesRefused) comes before the lead is
-    taken. False when the notes couldn't be checked (an unreadable machine config, a failed
+    (remote_notes). Then compare them (remote) with this device's lead-branch notes (local) and
+    the notes it last published or pulled (base: lanelib.read_notes_base, else the base tip's):
+    remote absent, equal to local or to base: nothing to pull; local equal to base (or to the
+    base tip's): commit remote on the lead branch (pull_notes); else refuse, since both sides
+    changed. Every refusal (NotesRefused) comes before the lead is taken. False when the notes couldn't be checked (an unreadable machine config, a failed
     fetch): the caller then takes the lead on this device only and stamps no claim (Hayden's
     "Local lead only", 2026-12-13), so nothing it publishes later passes over notes it never
     read. True otherwise, no coordination repo included."""
@@ -6765,10 +6764,11 @@ def write_notes(repo: Repo, files: dict[str, bytes], paths: list[str]) -> None:
 
 
 def pull_notes(repo: Repo, remote: dict, store: str, key: str) -> None:
-    """take_notes' comparison, and the pull when this device's notes are its base: remote's
-    files written in the main checkout and committed by path on the lead branch, then the base
-    recorded. Refuses before writing anything when both sides changed, when there is no lead
-    branch here, when the main checkout isn't on it, or when either file has changes."""
+    """take_notes' comparison, and the pull when this device's notes are its base, or the base
+    tip's (nothing unmerged to lose): remote's files written in the main checkout, staged and
+    committed by path on the lead branch, then the base recorded. Refuses before writing
+    anything when both sides changed, when there is no lead branch here, when the main checkout
+    isn't on it, or when either file has changes."""
     dev, them = remote["device"], remote["commit"][:12]
     cfg = repo.config()
     base_name = cfg.get("base", "origin/main")
@@ -6782,12 +6782,15 @@ def pull_notes(repo: Repo, remote: dict, store: str, key: str) -> None:
                                  f"branch this device takes ({remote['branch']!r}). The lead was "
                                  "not taken"))
     mine, theirs = notes_hashes(local.files), notes_hashes(remote["files"])
-    last = lanelib.read_notes_base(repo) or notes_hashes(commit_notes(repo, base, "the base"))
+    on_base = notes_hashes(commit_notes(repo, base, "the base"))
+    last = lanelib.read_notes_base(repo) or on_base
     if theirs in (mine, last):
         return
     where = f"{local.branch} at {local.commit[:12]}" if local.commit else \
         f"{base_name} at {base[:12]} (no lead branch here)"
-    if mine != last:
+    # Notes equal to the base tip's lose nothing to a pull either: the last ones published or
+    # pulled may have been merged since (the lead branch then deleted, main's notes moved on).
+    if mine not in (last, on_base):
         when = sgit(["show", "-s", "--format=%cI", local.commit], repo.common_dir,
                     sync_env(repo.common_dir), "reading the commit time").stdout.strip() \
             if local.commit else "?"
@@ -6828,9 +6831,16 @@ def pull_notes(repo: Repo, remote: dict, store: str, key: str) -> None:
     paths = [n for n in lanelib.NOTES_FILES if n in remote["files"]
              or tree_file(repo.common_dir, local.commit, n) is not None]
     write_notes(repo, remote["files"], paths)
-    msg = f"STATUS, PLAN: lead notes from {dev} at {them}"
-    p = sgit(["commit", "--quiet", "--no-verify", "--no-gpg-sign", "-m", msg, "--", *paths],
-             repo.main, checkout_env(repo, **idents), "the commit of the lead's notes", ok=None)
+    # No device name: in a repo opted in with --push-ok the lead branch may be pushed under the
+    # standing OK, and device names stay off public GitHub. Staged first: the only-mode commit
+    # refuses a path neither the index nor HEAD knows (a PLAN.md new to the lead branch), and
+    # the add stages a removal too.
+    msg = f"STATUS, PLAN: the lead's notes, taken over at {them}"
+    env = checkout_env(repo, **idents)
+    p = sgit(["add", "--", *paths], repo.main, env, "the staging of the lead's notes", ok=None)
+    if p.returncode == 0:
+        p = sgit(["commit", "--quiet", "--no-verify", "--no-gpg-sign", "-m", msg, "--", *paths],
+                 repo.main, env, "the commit of the lead's notes", ok=None)
     if p.returncode != 0:
         raise LaneError(shown(f"the commit of {dev}'s lead notes failed ({git_reason(p)}): "
                               f"{' and '.join(paths)} in {repo.main} hold them uncommitted. The "

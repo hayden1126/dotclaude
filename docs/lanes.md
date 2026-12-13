@@ -2103,9 +2103,10 @@ lead branch that differs from main only by notes loses nothing):
 
 - no notes there, or no coordination repo: the lead is taken as before;
 - theirs equal this device's notes or its base: nothing to pull;
-- this device's notes equal its base: it writes theirs into the main checkout and commits only
-  those two files on the lead branch (`STATUS, PLAN: lead notes from <device> at <commit>`), then
-  records them as its base;
+- this device's notes equal its base, or origin/main's (nothing unmerged to lose, as after its
+  lead branch merged and main's notes moved on): it writes theirs into the main checkout and
+  commits only those two files on the lead branch (`STATUS, PLAN: the lead's notes, taken over at
+  <commit>`, naming no device, since a lead branch may be pushed), then records them as its base;
 - else both sides changed: it refuses, naming both commits and times, and takes no lead. Make
   the lead branch's STATUS.md and PLAN.md hold both sides (the refusal names the `git show` of
   theirs in the coordination copy), commit, and rerun `lane lead`.
@@ -2150,9 +2151,10 @@ next sync), `lane init --no-push-ok`, and a bare `lane sync` again. `--push-ok` 
 standing push OKs (the lead branch, and `lane/<id>` branches for `lane new`) until the opt-out, so
 run the four back to back, with no session pushing or running `lane new` meanwhile. Keep one clone per project per device, with its lanes as worktrees. A session with no summary yet (no
 cached label and an empty prompt) is titled with the bare key, which the send rule misses until
-its next prompt. A `lane lead` whose fetch fails takes the lead with this device's notes
-unchecked: its next sync publishes them as the newest, and notes the other device published and
-this one never pulled stay only on that device's lead branch.
+its next prompt. A `lane lead` whose fetch fails takes the lead on this device only and stamps
+no claim: other devices still name their lead, and this device's syncs publish its notes only
+while a claim it stamped earlier is still the newest, so they never pass over notes it never
+read. Rerun `lane lead` once the fetch works to claim the lead and pull the newest notes.
 
 ## macOS (lane macos-port, 2026-11-30)
 
