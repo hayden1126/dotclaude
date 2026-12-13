@@ -297,6 +297,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     fails on main's baseline too, so every trial shows it as none of the merge's. Needs a
     classification in `tests/delegation/command_inventory.py` (Hayden's call if it should be a
     deny, as accept-program was); rides in the next PC lane PR that touches tests/delegation.
+  - **Sandbox-only failure (seen 2026-12-13, pass-gate):** tests/pass
+    `test_pass_guards.Pending.test_a_second_call_refuses_and_cancel_ends_the_first` fails inside
+    the Bash sandbox, on origin/main too, and passes in `lane trial` (sandbox off). Unowned; a
+    test that should skip or adapt in the sandbox. Triage after the current merges.
   - **Two failures every trial now shows (seen 2026-12-04, next-adopt's trial on 7b39014):**
     (1) `tests/delegation` fails on main's baseline too: claude 2.1.337 added the subcommand
     `accept-program [path]` ("Let Claude Code run a moved or newly installed program, such as
@@ -1113,10 +1117,34 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     cooling. Slots: trial only, `--wait 3600`; heavy sandbox-off runs (the retro's browser suite)
     get a go only when `lane ls` shows no `machine: quiet` holder or queue; verify every trial log
     yourself; carry by `git show` of STATUS.md.
+  - **2026-12-12: #221 (exam-prep round 3 retro) merged as 572fb87.** Chain: `lane sync-main 221`
+    (303956d), reinstalled from main (the retro's hold released; settings differ only by the lane's
+    paths once compared as JSON: a lane install orders keys differently, so a plain `diff` looks
+    bigger), `./setup-tmux.sh` rc 0. Full browser suite at 2185e95: 823 tests, 4837 s, OK.
+    Merge order now: two-machine 3c-1 (#222: ready, install live from its branch; smoke part A
+    park --self passed, part B PC-to-Mac handover waits on Hayden at both machines), practices
+    (trial next, install at its turn), lr8 (#223 draft at b849447, parked; trial accepted; at its
+    turn install and smoke from the branch, then ready). lr8's local `lr8-presquash-backup` holds
+    private text: never push, delete after #223 merges.
+    Then ctrlz-off (#224 draft at 7737cdc, parked; trial accepted; at its turn merge main
+    keeping both README rows, fresh review of that, rerun test_ctrlz_off sandbox-off, install
+    and live smoke, ready).
+    Then pass-gate (opened 2026-12-12, Hayden's pick: the merge/ready gate stops refusing after a
+    lane's /pass when the previous session wrote the record after the PR head; overlaps #223 in
+    handoff-check). Second report (Vulcan lane docs, session 72e1672e): a Keep-open lane's fresh
+    session starts in plan mode in its merge wait and can't write the record at all.
+    Hayden grew it (2026-12-12): handoff-check --gate outside lanes, and `lane park`'s launch gate;
+    it fixes the demo-av backlog line "`lane park` refuses a lane just reopened in plan mode"
+    (strike it at merge). #225 draft at 2cc3b8e, trial accepted, parked; at its turn it resolves
+    #222's handover against its gates (handover runs launch_gate), fresh review, reruns. Then wait-scope (opened 2026-12-13, Hayden's pick: wait-release skips
+    install holds in repos that don't install from their checkout; the lead folded in `lane ls`'s
+    `install: held by` line, which showed dotclaude's hold on Sapphire's board for the same reason).
   - **2026-12-12: #220 (sync-main-forward: LR8's sibling hardening, ref-lock timeouts, carry fix)
     merged as b14164e.** Chain: `lane sync-main 220` (931b5dc), reinstalled from main (no settings
     or tmux diff). Merge order now: retro #221, two-machine 3c-1 (merge main, resolve the lane
-    script by hand, fresh review, trial), then practices. LR8 opens once a slot frees.
+    script by hand, fresh review, trial), then practices, then lr8. Lane sync-main-forward closed.
+    Lane lr8 opened 2026-12-12 with `--private-fix` (Hayden's pick): every push from dotclaude
+    asks until it closes, the lead branch's too.
   - **2026-12-12: #219 (disk-watch: C: free space in the thermal log, toast, session-start line)
     merged as 237ed51.** Chain: `lane sync-main 219` (b831051), reinstalled from main (settings
     diff only adds the `disk-free.sh` SessionStart hook), `./setup-tmux.sh` rc 0. Hayden runs the
@@ -1248,6 +1276,31 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     open it after #218 merges. sync-main-forward also carries two hardening extras in the lane
     script (ref-lock timeouts pinned to 0, a carry fix in predict()). #218 merged 2026-12-12; it
     waits on a free cap slot (4 of 4 held).
+  - **Backlog: frontend-ui-discipline's hover gate misfires** (ui-bank, session 9e1b5320,
+    2026-12-12): SKILL.md lines 29 and 41 gate hover styles on `@media (hover:hover)`, but
+    Hayden's Windows Chrome laptop (mouse, no touch) reports `(hover: none)` true, `(pointer:
+    coarse)` false, maxTouchPoints 0, so every such style is dead for him (15 effects in ui-bank).
+    Fix shape from ui-bank: gate on the primary pointer, `@media (pointer: coarse)` for the touch
+    fallback and `@media not (pointer: coarse)` for desktop hover; JS `matchMedia('(pointer:
+    coarse)')`. Repro: headless Chromium `--blink-settings=primaryHoverType=1,...`.
+    Hayden routed it to practices' next PR (beside the SEC-07 client-IP fix), 2026-12-12.
+    Correction (ui-bank, same day): the laptop ran Brave after its GPU-process crash limit (11
+    D3D11 device-hung crashes) had disabled GPU; after a restart `(hover:hover)` works. The fix
+    stays as low-priority robustness, its PR stating that trigger.
+  - **Backlog: Ctrl+Z off in Claude panes** (Vulcan lead, 2026-12-12): an accidental Ctrl+Z in a
+    lane window stopped the session, and `lane open` then started a second one. Ask: a root
+    binding in tmux/claude.conf that swallows C-z when `#{pane_current_command}` is `claude`
+    (with a message) and sends it elsewhere; a tmux test; check the Mac's process name.
+    Claude Code's keybindings.json can't (suspend isn't an action). docs/lanes.md and the lanes
+    skill describe Ctrl+Z-stopped sessions; they stay valid for other terminals.
+  - **Backlog: `lane next wait-release` waits on another repo's install hold** (Sapphire lead,
+    session 3bcf35f2, 2026-12-13): lane relpractice (Keep open, #445 merged) timed out at 7000 s
+    on "dotclaude-lanes/two-machine holds the install". install_wait (skills/lanes/scripts/lane)
+    asks install-state.py's holders(), which counts any dotclaude checkout's lane as a holder for
+    every repo. Fix shape: in a repo with no managed links into its own main or lanes, skip the
+    holder and reinstall checks (deploy check only). Overlaps #222 and #223 in the lane script.
+  - **Queued lane: LR9** (private FINDINGS id; found by lane lr8, 2026-12-12; Hayden picked its own
+    lane after lr8). Open with `--private-fix` once lr8 merges; brief from FINDINGS.
   - **Overlap to tell sync-main-forward at its unpark:** two-machine 3c-1 (branch
     `lane-lifecycle` from 35a74f7: `lane park --self`, `lane handover`) edits
     `skills/lanes/scripts/lane`, `docs/lanes.md` and `tests/lanes/test_cli.py`, which #220
