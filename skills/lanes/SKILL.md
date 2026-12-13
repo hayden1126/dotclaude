@@ -258,8 +258,9 @@ an unregistered worktree: `lane whoami` tells you which.
    So send `park me` as the turn's last act, with no question open. When its turn comes, the
    lead's `lane open <id>` unparks it to merge main and merge its PR, even at the cap: one lane
    may go over by one. When the lead's message asks a lane to park itself, the lane runs a bare
-   `lane park --self` from its worktree as the turn's last act: the same gates, its own busy
-   session left out, then the flag, the ledger published and the parked line, and its own
+   `lane park --self` from its worktree as the turn's last act: the same gates, its own
+   session left out of the busy and launch-prompt checks (the lead's message is input after the
+   record), then the flag, the ledger published and the parked line, and its own
    session ends last.
 
    **Using the merge wait** (Hayden's design, 2026-12-01; the reasons: docs/lanes.md). A lane

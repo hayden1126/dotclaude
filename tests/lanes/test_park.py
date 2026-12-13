@@ -979,8 +979,8 @@ class SelfPark(ParkBase):
         self.assertEqual(rc, 1, out + err)
         self.assertIn("session sess-after-pass began at", err)
         self.assertIn("took 2 inputs since: it may hold work the record lacks", err)
-        self.assertIn("Get that session's work into the record (write it from this lane), then "
-                      "rerun `lane park --self`", err)
+        self.assertIn("Have that session hand its work off into the record, or end it once its "
+                      "work is safe, then rerun `lane park --self`", err)
         self.assertEqual(self.signals(), [])
         self.assertTrue(self.alive(other))
         self.assertTrue(self.alive(own))

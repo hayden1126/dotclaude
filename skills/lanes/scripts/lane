@@ -7403,8 +7403,8 @@ def launch_gate(repo: Repo, lane: dict, sessions: list[dict],
     sessions: it is the lane, so the ask is its own record write."""
     lane_id = lane["id"]
     rerun = rerun or f"lane park {lane_id}"
-    ask = (f"Get that session's work into the record (write it from this lane), then rerun "
-           f"`{rerun}`" if rerun == SELF_PARK else
+    ask = (f"Have that session hand its work off into the record, or end it once its work is "
+           f"safe, then rerun `{rerun}`" if rerun == SELF_PARK else
            f"Message the lane (`lane addr {lane_id}`): it writes its record, then rerun "
            f"`{rerun}`")
     _, mtime = record_text(repo, lane)
@@ -7626,7 +7626,8 @@ def park_self(args) -> None:
     lane.json alone) and the nearest Claude session above this command must be that lane's
     (its session file's cwd in the lane, and survey proves it a lane SESSION). An id, if
     given, must be the lane's own. park's gates run as `lane park`'s, with that session left
-    out of the status checks: it is mid-turn, running this.
+    out of the status checks and launch_gate's two looks: it is mid-turn, running this, and the
+    lead's message that asked for the park is input it took after the record.
 
     Then, in order: every other process of the lane ends (end_lane, sparing the calling
     session's tree and its pane shell), the flag is written under the lanes lock, the ledger
@@ -7866,8 +7867,9 @@ def cmd_handover(args) -> None:
 
 def hand_over(args) -> None:
     """Hand a lane to another device or person: from the main checkout only (lead_only), with
-    park's gates (a clean tree, HEAD pushed, the plain handoff-check, no handoff?, no lock the
-    lane holds, no install hold, no busy or waiting session) plus the git hardening, tamper_gate,
+    park's gates (a clean tree, HEAD pushed, handoff-check --gate, no post-record session that
+    took input besides its launch prompt (launch_gate, run again after the survey), no
+    handoff?, no lock the lane holds, no install hold, no busy or waiting session) plus the git hardening, tamper_gate,
     worktree_config_refusal and removable's checks, all before any signal. Then it ends the
     lane's sessions as `park` does, archives the record as handed-over (close_record) and
     removes the worktree, keeping the branch: the receiver takes it over with `lane new <id>
@@ -7878,7 +7880,8 @@ def hand_over(args) -> None:
 
     A lane whose worktree is gone (a handover whose close_record failed after the removal, or
     a worktree deleted by hand) hands over too, as `done` closes one: the gates that judge the
-    tree or its record (the clean tree, handoff-check, handoff?, removable, usable_path) are
+    tree or its record (the clean tree, handoff-check, launch_gate, handoff?, removable,
+    usable_path) are
     skipped, no git runs in the missing path, nothing is signalled, and the rest hold, HEAD on
     origin's branch first. The branch is kept as ever."""
     repo = lanes_repo()
@@ -11574,7 +11577,8 @@ def parser() -> argparse.ArgumentParser:
                        "`lane open`'s), or anything in the lane "
                        "nothing proves its own. `lane open <id>` unparks it, at most one lane over the cap. "
                        "With --self, run from inside the lane, the lane's own session parks it: "
-                       "the same gates, its own session left out of the busy check, the flag "
+                       "the same gates, its own session left out of the busy check and the "
+                       "launch-prompt check (the lane's other sessions still count), the flag "
                        "written and the ledger published, then its own session ended last.")
     p.add_argument("id", nargs="?")
     p.add_argument("--self", action="store_true",
