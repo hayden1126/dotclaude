@@ -1129,6 +1129,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     lane's /pass when the previous session wrote the record after the PR head; overlaps #223 in
     handoff-check). Second report (Vulcan lane docs, session 72e1672e): a Keep-open lane's fresh
     session starts in plan mode in its merge wait and can't write the record at all.
+    Hayden grew it (2026-12-12): handoff-check --gate outside lanes, and `lane park`'s launch gate;
+    it fixes the demo-av backlog line "`lane park` refuses a lane just reopened in plan mode"
+    (strike it at merge). Then wait-scope (opened 2026-12-13, Hayden's pick: wait-release skips
+    install holds in repos that don't install from their checkout).
   - **2026-12-12: #220 (sync-main-forward: LR8's sibling hardening, ref-lock timeouts, carry fix)
     merged as b14164e.** Chain: `lane sync-main 220` (931b5dc), reinstalled from main (no settings
     or tmux diff). Merge order now: retro #221, two-machine 3c-1 (merge main, resolve the lane
