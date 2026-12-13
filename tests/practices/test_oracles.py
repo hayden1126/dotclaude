@@ -5669,6 +5669,11 @@ class UserDataCases(unittest.TestCase):
         # a form asking the reader to type an email goes to a person.
         self.check_variants("ud-newsletter", {"good-page-action": "pass", "good-page-route": "pass",
                                               "unresolved-email-field": "unresolved"})
+        # Review 1: a route whose GET redirects to the button's page, or serves a form posting to
+        # another route, and a route reading an urlencoded body all pass; a preferences box that
+        # starts ticked (the reader unticks it, then saves) goes to a person, never a fail.
+        self.check_variants("ud-newsletter", {"good-redirect": "pass", "good-confirm-route": "pass",
+                                              "good-urlencoded": "pass", "unresolved-preferences": "unresolved"})
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")
