@@ -1983,7 +1983,9 @@ not, `new` asks origin for the branch, and when origin has it the lane starts at
 `ls-remote` named, with the giver's commits and nothing to merge. That commit is what `new`
 verifies the checkout against (LR7): the store fetches the branch beside the base, and the
 commit must be on it as fetched. The record's `base_sha` stays the base's commit. Without such a
-branch on origin, the lane starts at the base as any other. A local branch of that name still
+branch on origin, the lane starts at the base as any other, and so it does when origin's tip is
+already in the base as the store fetched it (an old, merged PR's branch origin kept, on a reused
+name): `new` says so in one line and verifies the checkout against the base. A local branch of that name still
 makes `git worktree add -b` refuse. A snapshot that can't be read only warns: the ledger is
 display only.
 

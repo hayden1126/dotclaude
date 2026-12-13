@@ -1842,7 +1842,8 @@ def cmd_new(args) -> None:
             # Another device's lane, or one handed over: never two lanes on one branch. Asked
             # with --reuse-branch too, in any repo, which takes it over: the lane starts at the
             # tip ls-remote names (tip), fetched beside the base into the store, and its check
-            # (LR7) is against that tip's tree. The record's base_sha stays the base's commit.
+            # (LR7) is against that tip's tree, unless the tip is already in the base. The
+            # record's base_sha stays the base's commit.
             remote = base_parts(repo, cfg)[0]
             tip = branch_tip(repo, cfg, branch) if opted or args.reuse_branch else None
             if tip and not args.reuse_branch:
@@ -1854,12 +1855,16 @@ def cmd_new(args) -> None:
                 raise LaneError(f"the fetch didn't bring {remote}/{branch}'s commit {tip[:12]}: "
                                 f"it was pushed meanwhile, or {remote}'s fetch refspec doesn't "
                                 f"cover {branch}. {NO_LANE} Rerun")
-            start, label = ((tip, f"{remote}/{branch} ({tip[:12]})") if tip else
-                            (base_sha, f"{base} ({base_sha[:12]})"))
             config = fresh_store(vstore, NO_LANE)
             vstore.recheck(NO_LANE)
-            fill_new_store(repo, vstore.path, *base_parts(repo, cfg), base_sha,
-                           (branch, tip) if tip else None)
+            in_base = fill_new_store(repo, vstore.path, *base_parts(repo, cfg), base_sha,
+                                     (branch, tip) if tip else None)
+            # A tip already in the base (an old PR's branch origin kept, on a reused name)
+            # would start the lane behind it: the base instead, verified against it.
+            stale = (f"  {remote}/{branch}'s tip {tip[:12]} is already in {base}: the lane "
+                     "starts at the base") if tip and in_base else None
+            start, label = ((tip, f"{remote}/{branch} ({tip[:12]})") if tip and not in_base else
+                            (base_sha, f"{base} ({base_sha[:12]})"))
             # Bounded: it holds the stores' lock meanwhile, which every other `new` waits on.
             with lanes_lock(repo, f"{NO_LANE} Rerun once it is released"):
                 check_unregistered(repo, args.id)
@@ -1931,6 +1936,8 @@ def cmd_new(args) -> None:
                 # for it (finished_lane).
                 lane = pinned_update(repo, lane, lambda x: x.update(setup_failed="setup"))
         say(f"lane {args.id}: branch {branch} from {label}, {lanelib.ports_text(lane)}")
+        if stale:
+            say(stale)
         say(f"  checkout verified against {start[:12]} as fetched into {vstore.path}")
         if copied:
             say(f"  copied {len(copied)} file(s) from .worktreeinclude")
@@ -8534,13 +8541,15 @@ def fill_store(repo: Repo, store: str, remote: str, base: str, branch: str, pinn
 
 
 def fill_new_store(repo: Repo, store: str, remote: str, branch: str, base_sha: str,
-                   reused: tuple[str, str] | None = None) -> None:
+                   reused: tuple[str, str] | None = None) -> bool:
     """For `lane new` (LR7): fetch the base branch in full from the remote into the store,
     through index-pack's hash checks, with the credential keys (credential_config). base_sha,
     from ls-remote, must be on it as fetched. reused, (lane branch, its tip from ls-remote) for a
     `new --reuse-branch` that starts on origin's branch, has that branch fetched in the same
     fetch to its own ref, and the tip must be on it as fetched: the checkout is then compared
-    with the tip's tree, never the base's."""
+    with the tip's tree, never the base's. True when that tip is already in the base as fetched
+    (an old, merged PR's branch origin kept), which the store alone answers, since no lane
+    writes it: the lane then starts at the base, as before origin's branch counted."""
     env = sync_env(store)
     url = remote_url(repo, remote)
     specs, what = [f"+refs/heads/{branch}:refs/remotes/base"], f"{remote}/{branch}"
@@ -8557,6 +8566,10 @@ def fill_new_store(repo: Repo, store: str, remote: str, branch: str, base_sha: s
         if on.returncode != 0:
             raise LaneError(f"{sha[:12]} is not on {remote}/{name} as the remote serves it now "
                             "(force-pushed meanwhile?): rerun")
+    if not reused:
+        return False
+    return sgit(["merge-base", "--is-ancestor", reused[1], "refs/remotes/base"], store, env,
+                "the ancestry check", ok=(0, 1)).returncode == 0
 
 
 # ---- cross-device coordination ------------------------------------------------------------
@@ -11776,7 +11789,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--branch", help="branch name (default: the id)")
     p.add_argument("--reuse-branch", action="store_true",
                    help="make it even though a PR used the branch name, or gh can't say; when "
-                        "origin has the branch, start the lane at its tip (a handed-over lane)")
+                        "origin has the branch, start the lane at its tip (a handed-over lane), "
+                        "unless that tip is already in the base")
     p.add_argument("--claim", action="append", default=[], metavar="REQ")
     p.add_argument("--goal")
     p.add_argument("--files", help="files the lane expects to touch")

@@ -854,6 +854,25 @@ class NewReusedVerifiesTip(LanesRepo):
         (mark,) = marks(self, "chart-fix")
         self.assertIs(json.loads(self.read(mark))["verified"], False)
 
+    def test_a_tip_already_in_the_base_starts_at_the_base(self):
+        # W2's risk: --reuse-branch also reuses a name an old, merged PR used, whose branch
+        # origin may keep. Its tip is then in the base, behind it: the lane starts at the base,
+        # as before origin's branch counted, verified against it, and `new` says so.
+        self.git("merge", "-q", "--no-ff", "-m", "merge the old PR", self.tip)
+        self.commit("later.txt", "main moved on\n")
+        self.git("push", "-q", "origin", "main")
+        base = self.git("rev-parse", "HEAD").strip()
+        out = self.lane("new", "chart-fix", "--reuse-branch")
+        path = self.lane_path("chart-fix")
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=path).strip(), base)
+        self.assertIn(f"from origin/main ({base[:12]})", out)
+        self.assertIn(f"origin/chart-fix's tip {self.tip[:12]} is already in origin/main", out)
+        self.assertIn(f"verified against {base[:12]}", out)
+        self.assertTrue(self.setup_ran())
+        rec = self.lane_json("chart-fix")
+        self.assertEqual((rec["state"], rec["base_sha"], rec.get("reused")),
+                         ("active", base, True))
+
     def test_a_tip_not_on_the_branch_as_fetched_refuses(self):
         # Origin's branch is force-pushed back to the base between ls-remote and the store's
         # fetch: the tip ls-remote named is no longer on it.
