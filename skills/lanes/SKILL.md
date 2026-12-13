@@ -249,9 +249,11 @@ an unregistered worktree: `lane whoami` tells you which.
    lead runs `lane park <id>` on that without asking Hayden, since `lane open <id>` undoes it:
    the park ends the lane's sessions and frees its cap slot, and keeps its worktree, branch,
    record and claims. It refuses a dirty tree, a HEAD that is neither pushed nor an open PR's
-   head, a failing `handoff-check`, the `handoff?` flag, a lock the lane holds, the install hold,
-   a tripwire finding in the shared git dir (the `git:` lines on `lane ls`) and a session that
-   is busy or waiting on Hayden, checked again just before the signals.
+   head, a failing `handoff-check --gate`, the `handoff?` flag, a lock the lane holds, the install
+   hold, a tripwire finding in the shared git dir (the `git:` lines on `lane ls`), a session that
+   is busy or waiting on Hayden, and a session that came after the record's last write (a /pass's
+   or `lane open`'s) and took any input since besides its launch prompt, or replied with a
+   Waiting on you line; the last two are checked again just before the signals.
    So send `park me` as the turn's last act, with no question open. When its turn comes, the
    lead's `lane open <id>` unparks it to merge main and merge its PR, even at the cap: one lane
    may go over by one.

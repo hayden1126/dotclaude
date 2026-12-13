@@ -2666,7 +2666,8 @@ def turn_kind(rec) -> tuple[bool, str | None]:
     a subagent's record, an isMeta record with no origin (a loaded skill's body, Stop-hook
     feedback, a reminder), and a tool's result (one may carry an image beside it), except
     Hayden's answer to a question dialog, his approval of a plan (ExitPlanMode's result, which
-    holds the plan) or his refusal of a tool call, which are his input. An input of a shape not
+    holds the plan; not an agent's, `isAgent`) or his refusal of a tool call, which are his
+    input. An input of a shape not
     seen yet counts."""
     if not isinstance(rec, dict) or rec.get("isSidechain"):
         return False, None
@@ -2686,7 +2687,7 @@ def turn_kind(rec) -> tuple[bool, str | None]:
             result = rec.get("toolUseResult")
             if isinstance(result, dict) and "answers" in result:
                 return True, "answer"
-            if isinstance(result, dict) and "plan" in result:
+            if isinstance(result, dict) and "plan" in result and result.get("isAgent") is not True:
                 return True, "approval"
             if rec.get("toolDenialKind") == "user-rejected":
                 return True, "refusal"
@@ -2714,13 +2715,15 @@ def reply_text(rec) -> str | None:
 class Transcript(NamedTuple):
     """What read_transcript found: the newest turn as (when, origin kind), and when the newest
     reply that waits on Hayden (waits_on_hayden) was; None for either when there is none. Also
-    how many turns it holds, the text of the first in file order (turn_text) and the oldest
-    turn's time, for `park`'s check that a session took no input but its launch prompt."""
+    how many turns it holds, how many of them are later than read_transcript's `since`, the text
+    of the first in file order (turn_text) and the oldest turn's time, for `park`'s check that a
+    session took no input but its launch prompt."""
     turn: tuple[float, str | None] | None
     waits: float | None
     turns: int = 0
     first: str | None = None
     began: float | None = None
+    after: int = 0
 
 
 def turn_text(rec) -> str | None:
@@ -2738,7 +2741,7 @@ def turn_text(rec) -> str | None:
     return "\n".join(texts) if texts else None
 
 
-def read_transcript(path: str) -> Transcript:
+def read_transcript(path: str, since: float | None = None) -> Transcript:
     """The newest turn (turn_kind) in the transcript at path, and the newest reply (reply_text)
     that waits on Hayden, newest by stamp, not by line: the wall clock steps. Any such reply
     counts, not only the last: a turn can go on past a Waiting on you list (a Stop hook's
@@ -2756,7 +2759,7 @@ def read_transcript(path: str) -> Transcript:
     except OSError as e:
         raise TurnUnread(f"can't be opened ({e.strerror or e})")
     turn = waits = first = began = None
-    turns = 0
+    turns = after = 0
     try:
         with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
@@ -2779,6 +2782,8 @@ def read_transcript(path: str) -> Transcript:
                                      "timestamp can't tell when")
                 if is_turn:
                     turns += 1
+                    if since is not None and when > since:
+                        after += 1
                     if turns == 1:
                         first = turn_text(rec)
                     if began is None or when < began:
@@ -2789,7 +2794,7 @@ def read_transcript(path: str) -> Transcript:
                     waits = when
     except OSError as e:
         raise TurnUnread(f"can't be read ({e.strerror or e})")
-    return Transcript(turn, waits, turns, first, began)
+    return Transcript(turn, waits, turns, first, began, after)
 
 
 def last_turn(path: str) -> tuple[float, str | None] | None:

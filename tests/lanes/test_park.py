@@ -23,24 +23,30 @@ from _fixture import LANE
 import lanelib  # on sys.path through _fixture
 
 
-def turn(text, kind="human"):
-    """A transcript's input record (lanelib.turn_kind), a minute old."""
-    when = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - 60))  # wall clock
+def stamp(at):
+    """A transcript timestamp at seconds from now: the fixtures' records are written just
+    before, so a positive one falls after the record's write."""
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + at))  # wall clock
+
+
+def turn(text, kind="human", at=5):
+    """A transcript's input record (lanelib.turn_kind), after the record's write by default."""
+    when = stamp(at)
     return {"type": "user", "origin": {"kind": kind}, "timestamp": when,
             "message": {"role": "user", "content": text}}
 
 
-def approved(plan="# Plan: merge main, then trial"):
-    """Hayden's approval of a plan (ExitPlanMode's result), a minute old."""
-    when = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - 60))  # wall clock
+def approved(plan="# Plan: merge main, then trial", at=5):
+    """Hayden's approval of a plan (ExitPlanMode's result), after the record's write."""
+    when = stamp(at)
     return {"type": "user", "timestamp": when, "toolUseResult": {"plan": plan, "filePath": "/p"},
             "message": {"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": "toolu_1", "content": "approved"}]}}
 
 
-def said(text):
-    """A transcript's reply record (lanelib.reply_text), a minute old."""
-    when = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - 60))  # wall clock
+def said(text, at=5):
+    """A transcript's reply record (lanelib.reply_text), after the record's write by default."""
+    when = stamp(at)
     return {"type": "assistant", "timestamp": when,
             "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
 
@@ -293,7 +299,7 @@ class ParkRefusals(ParkBase):
         claude = self.after_pass(turn(launch), said("Merging main."), extra)
         p = self.run_lane("park", "chart-fix")
         self.assertIn("session sess-after-pass began at", p.stderr)
-        self.assertIn("took 2 inputs: it may hold work the record lacks", p.stderr)
+        self.assertIn("took 2 inputs since: it may hold work the record lacks", p.stderr)
         self.assertRefusedUntouched(p, claude)
 
     def test_a_new_session_hayden_spoke_to_refuses(self):
@@ -320,16 +326,14 @@ class ParkRefusals(ParkBase):
         launch = lanelib.resume_text(".lane/STATUS.md", True, False)
         claude = self.after_pass(turn(launch), said("Plan ready."), approved(), said("Done."))
         p = self.run_lane("park", "chart-fix")
-        self.assertIn("took 2 inputs: it may hold work the record lacks", p.stderr)
+        self.assertIn("took 2 inputs since: it may hold work the record lacks", p.stderr)
         self.assertRefusedUntouched(p, claude)
 
     def test_a_cleared_session_counts_as_new(self):
         # Review round 3, finding 4: /clear keeps the process, so the session file's start, but
         # begins a new transcript under a new id: its inputs all come after the record.
         past = int((time.time() - 3600) * 1000)  # wall clock
-        later = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + 5))  # wall clock
-        claude = self.after_pass(dict(turn("redo the axis"), timestamp=later),
-                                 sid="sess-cleared", startedAt=past)
+        claude = self.after_pass(turn("redo the axis"), sid="sess-cleared", startedAt=past)
         p = self.run_lane("park", "chart-fix")
         self.assertIn("session sess-cleared began at", p.stderr)
         self.assertIn("started from a prompt that isn't its lane's launch prompt", p.stderr)
@@ -359,15 +363,31 @@ class ParkRefusals(ParkBase):
         os.chmod(os.path.join(wrap, "gh"), 0o755)
         self.env["PATH"] = wrap + os.pathsep + self.env["PATH"]
         p = self.run_lane("park", "chart-fix")
-        self.assertIn("took 2 inputs", p.stderr)
+        self.assertIn("took 2 inputs since", p.stderr)
         self.assertRefusedUntouched(p, claude)
 
     def test_the_writers_session_parks_whatever_its_inputs(self):
-        # Started before the record's write: the session that wrote it, judged as before.
+        # Started before the record's write: the session that wrote it, judged as before, its
+        # inputs after the write included (Hayden's pick: only later sessions are checked).
         past = int((time.time() - 3600) * 1000)  # wall clock
-        self.after_pass(turn("build the axis"), said("Built."), turn("now hand off"),
+        self.after_pass(turn("build the axis", at=-60), said("Built.", at=-50),
+                        turn("now hand off", at=-40), turn("thanks"),
                         sid="sess-writer", startedAt=past)
         self.assertParked(self.lane("park", "chart-fix"))
+
+    def test_a_resumed_session_with_no_input_since_parks(self):
+        # Review round 4, finding 1: claude --resume (claude-restore after a reboot) starts a
+        # new process after the record but keeps the transcript, whose inputs all came before.
+        self.after_pass(turn("build the axis", at=-60), said("Built.", at=-50),
+                        turn("now hand off", at=-40), sid="sess-resumed")
+        self.assertParked(self.lane("park", "chart-fix"))
+
+    def test_a_resumed_session_with_input_since_refuses(self):
+        claude = self.after_pass(turn("build the axis", at=-60), said("Built.", at=-50),
+                                 turn("one more axis"), sid="sess-resumed")
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("took 1 input since: it may hold work the record lacks", p.stderr)
+        self.assertRefusedUntouched(p, claude)
 
     def test_a_keep_open_lane_parks(self):
         # handoff-check --gate, not --closing: a lane with more PRs to come may still park.

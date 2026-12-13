@@ -119,6 +119,12 @@ class LastTurn(unittest.TestCase):
                 self.write(typed(self.t), make(self.t + 30))
                 self.assertEqual(lanelib.last_turn(self.path), (self.t + 30, kind))
 
+    def test_an_agents_plan_result_is_no_turn(self):
+        # Review round 4, finding 2: isAgent marks a plan an agent approved, not Hayden.
+        agents = dict(tool_result(self.t + 30), toolUseResult={"plan": "# Plan", "isAgent": True})
+        self.write(typed(self.t), agents)
+        self.assertEqual(lanelib.last_turn(self.path), (self.t, "human"))
+
     def test_an_input_of_a_kind_not_seen_yet_counts(self):
         # Fails closed: auto-continuation (a usage limit's reset resuming work) turned up in one
         # of 4,231 local transcripts on 2026-11-16, unknown when the rule was written.

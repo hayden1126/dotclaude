@@ -900,9 +900,11 @@ HEAD or a local commit HEAD is an ancestor of (a PR at any other commit refuses:
 would sit outside it), `handoff-check --gate` (not `--closing`, so a
 `Keep open:` lane parks; not the plain check, so a lane parks right after a `/pass`, whose new
 session started after the handoff it carries), no live session that came after the record's
-last write (its session file or its first input is later) and took input besides its launch
-prompt, the one `lane open` or a `/pass` starts it with, matched exactly (`launch_gate`, Hayden's
-picks 2026-12-12; a custom prompt or a session started by hand refuses), no `handoff?` (gh unavailable fails closed), no lock the lane holds
+last write (its session file or its first input is later) and took input since besides its
+launch prompt, the one `lane open` or a `/pass` starts it with, matched exactly, or replied with
+a Waiting on you line since (`launch_gate`, Hayden's picks 2026-12-12; a custom prompt or a
+session started by hand refuses; a resumed session's inputs from before the write don't count;
+a session file or transcript that can't be read refuses), no `handoff?` (gh unavailable fails closed), no lock the lane holds
 (each config lock and `suite`), no install hold, no busy session, then `done`'s survey and
 self-guard. The gates take a while (a fetch, gh, handoff-check), so the session statuses are
 read again from the session files the survey reads, and `launch_gate` runs again on them: a session that went busy, or one waiting on
