@@ -58,8 +58,8 @@ def build_reader(folder):
     cc = shutil.which("cc")
     if not cc:
         return None, "no cc to build the reader"
-    if sys.platform == "darwin" and subprocess.run(
-            ["xcode-select", "-p"], capture_output=True).returncode:
+    if (sys.platform == "darwin" and os.path.realpath(cc) == "/usr/bin/cc"
+            and subprocess.run(["xcode-select", "-p"], capture_output=True).returncode):
         return None, "cc is the stub: install the Command Line Tools to build the reader"
     src, exe = os.path.join(folder, "reader.c"), os.path.join(folder, "reader")
     with open(src, "w") as f:
@@ -130,9 +130,16 @@ class CtrlZ(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        """Build the reader once. A cc that fails is kept for reader_pane to fail on, so the
+        cases that don't need the reader (job control) still run, and a sandboxed run still
+        skips in setUp before it."""
         folder = tempfile.mkdtemp()
         cls.addClassCleanup(shutil.rmtree, folder)
-        cls.reader, cls.no_reader = build_reader(folder)
+        cls.reader_error = None
+        try:
+            cls.reader, cls.no_reader = build_reader(folder)
+        except (OSError, subprocess.TimeoutExpired, RuntimeError) as e:
+            cls.reader, cls.no_reader, cls.reader_error = None, None, str(e)
 
     def setUp(self):
         self.tmux = Server(self)
@@ -171,6 +178,8 @@ class CtrlZ(unittest.TestCase):
     def reader_pane(self, name):
         """A pane whose foreground process is the reader, copied (not linked: macOS names a
         pane by the file that runs) to a file called name, reading in raw mode; (pane, out)."""
+        if self.reader_error:
+            self.fail(self.reader_error)
         if self.no_reader:
             self.skipTest(self.no_reader)
         folder = os.path.join(self.tmux.tmp, "bin-" + name)
