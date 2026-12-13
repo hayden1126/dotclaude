@@ -1097,19 +1097,26 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **Lead resume point (2026-12-13 ~21:25Z):** first act: `lane ls` bare. Merge order: ctrlz-off
-    #224 (its turn now: merge main, the Mac test fix first, fresh review, rerun test_ctrlz_off
-    sandbox-off, install and smoke from its branch, ready), pass-gate #225, wait-scope #226,
-    two-machine 3c-2, lr9. practices' SEC-07 paid eval (45 runs, est. $13.24 of $25)
-    runs under the suite lock since 21:12Z: read its verdict and spend. two-machine must fix its
-    unmarked `time.time()` in tests/lanes/test_coord.py (test_clock_use fails on any merged tree)
-    before its trial. Rules: slots trial only, `--wait 3600`, read every trial log; never leave a
-    lane's install hold across a wait on Hayden; lanes don't mark ready before install and smoke.
-    lr9 opened 2026-12-13 (`--private-fix`, window main:11): plans its fix in plan mode; it
-    merges after two-machine 3c-2. Open with Hayden: the C: plan in
+  - **Lead resume point (2026-12-13 ~22:20Z):** first act: `lane ls` bare. Merge order: pass-gate
+    #225 (its turn now, opened in window main:10: merge main, resolve #222's handover against its
+    gates, fresh review, rerun, trial, install and smoke from its branch, ready), wait-scope #226,
+    two-machine 3c-2, lr9. practices' SEC-07 eval part 2 (35 runs, est. $12.60 more, stop at two
+    broken in one cell, Hayden's "Resume, plan's bar") holds the suite lock: read its verdict and
+    spend. Logged by practices for a later PR: the eval fixture installs skills inside the repo
+    (a repo grep sees them), and auth-secrets' "fail closed when the secret is unset" line
+    stretched to non-secret config in 1 of 10 Haiku runs. lr9 (`--private-fix`, window main:11)
+    plans its fix; every dotclaude push asks while it's open. Rules: slots trial only,
+    `--wait 3600`, read every trial log; never leave a lane's install hold across a wait on Hayden;
+    lanes don't mark ready before install and smoke. Open with Hayden: the C: plan in
     ~/scratch/research/wsl-onedrive-archive-2026-12-13.md (a: compaction, b: ~/shadows VHDX, c:
     rclone archive); the laptop GPU (11 Brave GPU-process crashes); `Edit(~/.cache/AMD/**)` in
     settings.machine.json (setup's deny-coverage note). Carry by `git show` of STATUS.md.
+  - **2026-12-13: #224 (ctrlz-off: Ctrl+Z in a Claude pane shows a message instead of stopping
+    Claude) merged as fd8745f.** The Mac test fix: macOS kills a copied Apple platform binary
+    (rc 137, Mac lead's diagnostic), so the test's fake reader is a C cat compiled with cc;
+    Mac run 6 OK at 3fdbaf2, trial at 3fdbaf2 3254 OK. Smoke from its branch passed. Chain:
+    `lane sync-main 224` (99d0b99), reinstalled from main (ctrlz-off's hold released; settings
+    and tmux.conf diffs only drop the lane's paths), `./setup-tmux.sh` rc 0, lane closed.
   - **2026-12-13: #223 (lr8: the shared-git-dir tripwire flags FIFOs and other non-git files)
     merged as ebe42dc.** Trial at 50f6722: baseline both suites OK; the one merge-only failure
     (test_clock_use) is two-machine's line. Smoke from its branch: real shared dir clean, planted
