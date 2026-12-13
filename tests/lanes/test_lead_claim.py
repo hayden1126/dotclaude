@@ -874,6 +874,51 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
         self.assertEqual(self.notes("pc")["STATUS.md"], n)
         self.assertIn("the ones published before stay", res["err"])
 
+    def test_notes_stay_when_the_other_device_claimed_before_they_went_out(self):
+        # Review round 5: pins the comparison itself. mac's claim is older than the one pc
+        # published its notes under, so a dirty rerun keeps them; a rule that removes kept
+        # notes whenever any other device claims would drop the lead's own notes here.
+        self.took_from_mac_then_wrote()
+        self.write(os.path.join(self.main, "STATUS.md"), self.MAC_STATUS + "pc's line\nunsaved\n")
+        time.sleep(1.1)  # the rerun's claim (stamped to the second) differs from the notes'
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertIn("pc's line", self.notes("pc")["STATUS.md"])
+        self.assertIn("the ones published before stay", res["err"])
+
+    def test_a_tie_with_the_claim_the_notes_went_out_under_keeps_them(self):
+        # Review round 5: mac holds the same claim stamp as pc; pc wins the tie and published
+        # its notes under it. A dirty sync keeps them: the claim they went out under is the one
+        # this device holds now, which publish_notes has just found the newest.
+        at = test_coord.stamp(60)
+        self.claim_on(at, self.mac)
+        self.mac.lane("sync")
+        self.claim_on(at)
+        n = test_coord.MAIN_STATUS + "pc's N\n"
+        self.commit("STATUS.md", n)
+        # A tie goes to the ledger pushed last (stamped to the second): pc's first sync pushes
+        # its ledger, so its second, a second later, finds pc the newest and publishes.
+        self.lane("sync")
+        time.sleep(1.1)
+        self.lane("sync")
+        self.assertEqual(self.notes("pc")["STATUS.md"], n)
+        self.write(os.path.join(self.main, "STATUS.md"), n + "unsaved\n")
+        out = self.run_lane("sync")
+        self.assertEqual(self.notes("pc")["STATUS.md"], n, out.stdout + out.stderr)
+        self.assertNotIn("claimed the lead after", out.stderr)
+
+    def test_a_dirty_first_sync_says_none_were_published_before(self):
+        # Review round 5: with no notes on this device's branch yet, the warning said "the ones
+        # published before stay" though there were none.
+        self.claim_on(test_coord.stamp(60))
+        self.write(os.path.join(self.main, "STATUS.md"), test_coord.MAIN_STATUS + "unsaved\n")
+        out = self.run_lane("sync")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("no new lead notes are published, and none were published before",
+                      out.stderr)
+        self.assertNotIn("stay", out.stderr)
+        self.assertIsNone(self.notes("pc"))
+
     def test_a_first_claim_whose_publish_fails_is_removed(self):
         self.mac_notes(self.MAC_STATUS)
         allow = self.refuse_pc_pushes()

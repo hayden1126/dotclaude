@@ -9235,21 +9235,46 @@ def publish_notes(repo: Repo, coord: Coord, store: str,
     return checkout_notes(repo)
 
 
-def kept_notes_superseded(repo: Repo, coord: Coord, store: str, key: str) -> str | None:
-    """The device that claimed the lead after this device's branch published the notes it
-    holds (their meta.json's claim), or None: no such device, or no notes there to keep. Notes
-    whose meta.json can't be read count as superseded by any other device's claim."""
+def kept_notes_state(repo: Repo, coord: Coord, store: str, key: str,
+                     claim: str | None) -> tuple[str, str | None]:
+    """What becomes of the notes this device's branch holds when the main checkout can't vouch
+    for new ones: ("none", None) when it holds none; ("keep", None) when they went out under
+    the claim this device holds now (publish_notes has just found it the newest), or no other
+    device has claimed since the claim in their meta.json; else ("remove", the device that
+    claimed at or after it). Notes whose meta.json can't be read count as superseded by any
+    other device's claim."""
     env = sync_env(store)
     entries = coord_tree(store, env, f"{COORD_REFS}{coord.device}:projects/{key}.notes")
     if not entries:
-        return None
+        return "none", None
     meta = entries.get("meta.json")
     data = coord_blob(store, env, meta[2]) if meta and meta[1] == "blob" else None
     stamp = lanelib.claim_stamp(data.get("claim")) if isinstance(data, dict) else None
+    if stamp is not None and stamp == claim:
+        return "keep", None
     since = lanelib.parse_iso(stamp) if stamp else None
     others = remote_leads(repo, coord, {"devices": coord_read(store)}, key)
     newer = [x for x in others if since is None or lanelib.parse_iso(x["at"]) >= since]
-    return max(newer, key=lambda x: lanelib.parse_iso(x["at"]))["device"] if newer else None
+    if not newer:
+        return "keep", None
+    return "remove", max(newer, key=lambda x: lanelib.parse_iso(x["at"]))["device"]
+
+
+def notes_kept_warning(why: str, state: tuple[str, str | None], pushed: bool | None) -> None:
+    """coord_sync's one warning when the main checkout can't vouch for new notes (why), saying
+    what the push did with the ones this device published before (kept_notes_state)."""
+    fix = ("Commit STATUS.md and PLAN.md on the lead branch in the main checkout, then rerun a "
+           "bare `lane sync`")
+    if state[0] == "none":
+        done = "and none were published before"
+    elif pushed is None:  # refused: the branch is as it was (the claim's own line says why)
+        done = "and nothing was pushed"
+    elif state[0] == "keep":
+        done = "and the ones published before stay"
+    else:
+        done = (f"and the ones published before are removed: device {state[1]} claimed the lead "
+                "after they were published")
+    warn(shown(f"coord: no new lead notes are published, {done}: {why}. {fix}"))
 
 
 def write_base(repo: Repo, notes: LeadNotes) -> None:
@@ -9269,7 +9294,7 @@ def coord_push(store: str, coord: Coord, key: str, ledger: dict,
     push it to device/<device>, never forced; False (nothing pushed) when the ledger there
     already lists the same lanes and holds the same notes. notes (notes_payload's files) go in
     projects/<key>.notes/; None removes that dir, and KEEP_NOTES leaves it as the branch holds
-    it (coord_sync decides, kept_notes_superseded). A refused push (another writer moved the
+    it (coord_sync decides, kept_notes_state). A refused push (another writer moved the
     branch since the fetch) raises, with the store's ref unmoved. only_ours pushes nothing
     unless the branch holds a file for key that this ledger's checkout wrote (an empty ledger
     replaces only that); not_theirs pushes nothing when it holds one another checkout wrote
@@ -9366,22 +9391,15 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool, after=None,
         salt = coord_salt(held)
         # Before any push: notes that refuse (past the cap, a planted blob) push nothing.
         notes, kept = publish_notes(repo, coord, held.path, claim) if publish else (None, None)
+        why_kept, kept_state = kept, None
         if kept:
             # The notes this device's branch holds go out again under the claim pushed now,
             # unless another device has claimed the lead since they were published: they are
             # then an earlier lead period's, and another device's `lane lead` would pull them
             # over newer ones (a take-over whose own push failed leaves them behind).
-            newer = kept_notes_superseded(repo, coord, held.path, key)
-            fix = ("Commit STATUS.md and PLAN.md on the lead branch in the main checkout, then "
-                   "rerun a bare `lane sync`")
-            if newer:
-                warn(shown(f"coord: no new lead notes are published, and the ones published "
-                           f"before are removed: device {newer} claimed the lead after they "
-                           f"were published. {kept}. {fix}"))
+            kept_state = kept_notes_state(repo, coord, held.path, key, claim)
+            if kept_state[0] != "keep":
                 kept = None
-            else:
-                warn(shown(f"coord: no new lead notes are published, and the ones published "
-                           f"before stay: {kept}. {fix}"))
         payload = notes_payload(notes, claim) if notes and claim else \
             KEEP_NOTES if kept else None
         with_notes = f" and the lead's notes ({notes.branch} at {notes.commit[:12]})" \
@@ -9435,6 +9453,8 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool, after=None,
                          "aren't published")
         if pushed is not None and notes and payload:  # False: it holds these already
             write_base(repo, notes)
+        if kept_state:  # said after the push, as what it did
+            notes_kept_warning(why_kept, kept_state, pushed)
         devices = coord_read(held.path)
         snap = {"url": coord.url, "fetched": lanelib.now_iso(), "devices": devices}
         lanelib.write_at(held.dfd, COORD_SNAPSHOT, fit_snapshot(snap, lines))
