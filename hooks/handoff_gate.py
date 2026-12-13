@@ -105,10 +105,10 @@ Rules:
           `handoff-check --gate -C <lane path>` fails or the row's handoff_why is set. A lane record
           `lane ls` leaves out (lanelib's rejected) refuses every gated call in that repo. A
           config that can't be read or names no repo refuses ("can't tell").
-  plain   Any other PR: ready and create refuse while handoff-check fails in the worktree (`git
-          worktree list`) that has the head branch checked out, or while a tracked STATUS.md
-          there differs from HEAD's (its content hashed, so assume-unchanged and skip-worktree
-          can't hide an edit); for ready that worktree's HEAD must be the PR's headRefOid. No
+  plain   Any other PR: ready and create refuse while `handoff-check --gate` fails in the
+          worktree (`git worktree list`) that has the head branch checked out, or while a
+          tracked STATUS.md there differs from HEAD's (its content hashed, so assume-unchanged
+          and skip-worktree can't hide an edit); for ready that worktree's HEAD must be the PR's headRefOid. No
           such worktree refuses. Merge isn't gated here.
   fork    When the gh login can't push to the base repo (viewerPermission not ADMIN, MAINTAIN
           or WRITE), ready and create also refuse a PR that changes STATUS.md: the PR's files for

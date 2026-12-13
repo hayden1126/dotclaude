@@ -252,7 +252,8 @@ an unregistered worktree: `lane whoami` tells you which.
    head, a failing `handoff-check --gate`, the `handoff?` flag, a lock the lane holds, the install
    hold, a tripwire finding in the shared git dir (the `git:` lines on `lane ls`), a session that
    is busy or waiting on Hayden, and a session that came after the record's last write (a /pass's
-   or `lane open`'s) and took any input since besides its launch prompt, or replied with a
+   or `lane open`'s) and took any input since besides its launch prompt (its first and only
+   input), or replied with a
    Waiting on you line; the last two are checked again just before the signals.
    So send `park me` as the turn's last act, with no question open. When its turn comes, the
    lead's `lane open <id>` unparks it to merge main and merge its PR, even at the cap: one lane

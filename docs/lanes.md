@@ -404,9 +404,9 @@ Why it works this way:
   Stop-hook feedback), plus each `queued_command` attachment (input that arrived mid-turn). A
   tool's result is no turn even with an image beside it (10 such records in the local
   transcripts), except Hayden's answer to a question dialog (`toolUseResult.answers`), his
-  approval of a plan (ExitPlanMode's result, `toolUseResult.plan`; added 2026-12-12, review
-  round 3 of lane pass-gate) and his refusal of a tool call (`toolDenialKind: user-rejected`). A tally of 300 real transcripts
-  gave the shapes: typed prompts carry `origin.kind` `human`, messages `peer`, background
+  approval of a plan (ExitPlanMode's result, `toolUseResult.plan`, not an agent's,
+  `isAgent`) and his refusal of a tool call (`toolDenialKind: user-rejected`). A tally of 300
+  real transcripts gave the shapes: typed prompts carry `origin.kind` `human`, messages `peer`, background
   notices `task-notification`; `!` commands, slash commands and interrupts carry none. An
   input of a shape not seen yet counts (`auto-continuation`, a usage limit's reset resuming
   work, turned up once in 4,231 transcripts), and a turn or reply whose time can't be read
@@ -901,7 +901,8 @@ would sit outside it), `handoff-check --gate` (not `--closing`, so a
 `Keep open:` lane parks; not the plain check, so a lane parks right after a `/pass`, whose new
 session started after the handoff it carries), no live session that came after the record's
 last write (its session file or its first input is later) and took input since besides its
-launch prompt, the one `lane open` or a `/pass` starts it with, matched exactly, or replied with
+launch prompt (the one `lane open` or a `/pass` starts it with, matched exactly, passes only as
+the transcript's first and only input), or replied with
 a Waiting on you line since (`launch_gate`, Hayden's picks 2026-12-12; a custom prompt or a
 session started by hand refuses; a resumed session's inputs from before the write don't count;
 a session file or transcript that can't be read refuses), no `handoff?` (gh unavailable fails closed), no lock the lane holds
