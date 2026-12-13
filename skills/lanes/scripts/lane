@@ -6637,7 +6637,8 @@ def cmd_lead(args) -> None:
     (lanelib.write_claim) and, on a device with a coordination repo, syncs to publish it, so
     another device's `addr lead` points here; that sync only warns when it fails. Before any of
     that, on such a device, it takes the lead's notes the device that held the newest claim
-    published (take_notes), and refuses, taking nothing, when they can't be taken. The
+    published (take_notes), and refuses, taking nothing, when they can't be taken. When the
+    fetch fails, it takes the lead on this device only and stamps no claim. The
     --expect-sid form is the lane-identity hook's heal of the same lead on a resume: it moves
     the record and never re-stamps the claim or pulls notes, or a resume on one device would
     take the lead back from another that claimed it since."""
@@ -6648,14 +6649,17 @@ def cmd_lead(args) -> None:
     if args.expect_sid is not None and rec["sessionId"] != args.expect_sid:
         raise LaneError(shown(f"session {rec['sessionId']} runs this, not {args.expect_sid}: "
                               "the lead stays where it was"))
-    if args.expect_sid is None:
-        take_notes(repo)
+    checked = take_notes(repo) if args.expect_sid is None else True
     try:
         lanelib.write_lead(repo, rec)
     except OSError as e:
         raise LaneError(f"can't write {repo.lead_path} ({e.strerror})")
     say(shown(f"lead of {repo.main}: session {rec['sessionId']} in {window_label(session)}"))
-    if args.expect_sid is None:
+    if not checked:
+        warn("coord: the lead is taken on this device only: no claim was stamped, so other "
+             "devices still see their lead and this one publishes no notes over theirs. "
+             "Rerun `lane lead` once the sync works, to claim the lead and pull their notes")
+    elif args.expect_sid is None:
         try:
             lanelib.write_claim(repo, claim_after(repo, rec["at"]))
         except OSError as e:
@@ -6664,7 +6668,7 @@ def cmd_lead(args) -> None:
         publish_claim(repo)
 
 
-def take_notes(repo: Repo) -> None:
+def take_notes(repo: Repo) -> bool:
     """An explicit `lane lead`'s pull of the lead's notes, before it takes the lead: with a
     coordination repo, fetch (coord_sync, publishing nothing) and read the notes the newest
     other claim's device published (remote_notes). Then compare them (remote) with this
@@ -6672,14 +6676,17 @@ def take_notes(repo: Repo) -> None:
     lanelib.read_notes_base, else the base tip's): remote absent, equal to local or to base:
     nothing to pull; local equal to base: commit remote on the lead branch (pull_notes); else
     refuse, since both sides changed. Every refusal (NotesRefused) comes before the lead is
-    taken; a fetch that fails only warns, as publish_claim's does."""
+    taken. False when the notes couldn't be checked (an unreadable machine config, a failed
+    fetch): the caller then takes the lead on this device only and stamps no claim (Hayden's
+    "Local lead only", 2026-12-13), so nothing it publishes later passes over notes it never
+    read. True otherwise, no coordination repo included."""
     try:
         coord = coord_config()
     except LaneError as e:
         warn(f"coord: the lead's notes weren't checked ({e})")
-        return
+        return False
     if coord is None:
-        return
+        return True
     harden_git_env(repo)
     tamper_gate(repo, "The lead was not taken: find out who made each, remove it, then rerun")
     got: dict = {}
@@ -6696,11 +6703,11 @@ def take_notes(repo: Repo) -> None:
     except NotesRefused:
         raise
     except (LaneError, OSError, lanelib.Untrusted, subprocess.SubprocessError) as e:
-        warn(f"coord: the lead's notes weren't checked ({e}). The lead is taken here without "
-             "another device's notes: rerun `lane lead` once the sync works")
-        return
+        warn(f"coord: the lead's notes weren't checked ({e})")
+        return False
     if got.get("remote") is not None:
         pull_notes(repo, got["remote"], got["store"], got["key"])
+    return True
 
 
 def notes_head(repo: Repo) -> str | None:

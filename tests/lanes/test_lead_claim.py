@@ -164,15 +164,29 @@ class LeadClaim(ClaimBase):
         self.assertEqual([x["id"] for x in rec["lanes"]], ["chart-fix"])
         self.assertEqual(rec["lead"], lanelib.read_claim(self.repo()))
 
-    def test_a_failed_publish_only_warns(self):
+    def test_a_failed_sync_takes_the_lead_here_only(self):
+        # Hayden's "Local lead only" (2026-12-13): unreachable, the coordination repo may hold
+        # another device's newer notes, so the lead is recorded here but no claim is stamped,
+        # and nothing this device publishes later passes over notes it never read.
         self.coord()
         os.rename(self.coord_dir, self.coord_dir + "-moved")
         pid, res = self.act(["lead"])
         self.assertEqual(res["rc"], 0, res["err"])
         self.assertLead(pid)
         self.assertIn("coord:", res["err"])
-        self.assertIn("lane sync", res["err"])
-        self.assertIsNotNone(lanelib.read_claim(self.repo()))
+        self.assertIn("Rerun `lane lead` once the sync works", res["err"])
+        self.assertIsNone(lanelib.read_claim(self.repo()))
+
+    def test_a_failed_sync_keeps_an_older_claim(self):
+        # A claim stamped before stays as it was: a newer stamp would win over unread notes.
+        self.coord()
+        old = "2026-12-01T10:00:00+00:00"
+        lanelib.write_claim(self.repo(), old)
+        os.rename(self.coord_dir, self.coord_dir + "-moved")
+        pid, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
+        self.assertEqual(lanelib.read_claim(self.repo()), old)
 
 
 class ReadClaim(LanesRepo):

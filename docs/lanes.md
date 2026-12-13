@@ -2037,7 +2037,7 @@ device name `lane init` would refuse. The tab bar strips the key as it strips a 
 
 **The lead claim.** An explicit `lane lead` stamps a claim (its time, beside the lead record in
 the state dir, which no sandboxed Bash can write). On a device with a coordination repo it then
-runs the sync to publish it, and a failed sync only warns: the lead is taken here either way. The
+runs the sync to publish it, and a failed publish only warns: the lead is taken here either way. The
 lane-identity hook's heal on a resume (`lane lead --expect-sid`) moves the lead record but never
 stamps the claim, so a resume on one device can't take the lead back from another device that
 claimed it since. The claim publishes from every repo: an opted-in repo's ledger carries it beside
@@ -2104,9 +2104,11 @@ lead branch that differs from main only by notes loses nothing):
 Before writing anything, it also refuses when the main checkout isn't on the lead branch or
 either file has uncommitted changes. A device with no local lead branch (its first take-over)
 is told the exact `git switch -c <lead> origin/main` to run; `lane lead` never switches branches
-itself. Then it takes the lead and syncs, which publishes the notes from here. A fetch that
-fails only warns, as the claim's sync does, and the lead is taken without the other device's
-notes. The `--expect-sid` heal and the implicit take of a lead act never pull.
+itself. Then it takes the lead and syncs, which publishes the notes from here. When the fetch
+fails (offline, or the coordination repo unreachable), the lead is taken on this device only: no
+claim is stamped, so other devices still see their lead and this device publishes no notes over
+ones it never read. Rerun `lane lead` once the sync works. The `--expect-sid` heal and the
+implicit take of a lead act never pull.
 
 **`lane addr` for a session on another device.** `lane addr lead`, when the newest claim is
 another device's, and `lane addr <id>`, for a lane no record here holds that another device
