@@ -586,7 +586,8 @@ def stamp(secs_ago):
     """A UTC stamp secs_ago (negative: ahead)."""
     import datetime
     import time
-    return datetime.datetime.fromtimestamp(time.time() - secs_ago, datetime.timezone.utc) \
+    now = time.time()  # wall clock
+    return datetime.datetime.fromtimestamp(now - secs_ago, datetime.timezone.utc) \
         .isoformat(timespec="seconds")
 
 
