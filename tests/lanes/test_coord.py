@@ -416,6 +416,7 @@ class HandoverMoves(CoordBase):
         self.assertFalse(os.path.exists(self.lane_path("beta")))
         out = mac.lane("handover", "beta")
         self.assertIn("then `lane new beta --reuse-branch`", out)
+        self.assertIn("a bare `lane sync` (once this device's ledger is published)", out)
         self.assertIn("coord: published", out)
         self.assertEqual(self.ids("mac"), [])  # the ledger drops it: its worktree is gone
         self.assertFalse(os.path.exists(beta))

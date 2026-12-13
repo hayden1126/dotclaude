@@ -8035,9 +8035,12 @@ def hand_over_close(repo: Repo, lane: dict, path: str, heads: dict[str, tuple[st
     say(f"lane {lane_id} handed over; archived to {archive}; branch {branch} kept")
     take = (f"lane new {lane_id} --reuse-branch" if branch == f"lane/{lane_id}" else
             f"lane new {lane_id} --branch {branch} --reuse-branch")
-    say(shown(f"On the receiving device: a bare `lane sync` (once this device's ledger is "
-              f"published), then `{take}` in its main checkout, and merge origin/{branch} in the "
-              "new lane as `new` says"))
+    # Only an opted-in repo's ledger lists lanes, and only there does the receiver's `new` check
+    # it, so elsewhere there is nothing to sync first.
+    sync = ("a bare `lane sync` (once this device's ledger is published), then "
+            if repo.config().get("push-ok") is True else "")
+    say(shown(f"On the receiving device: {sync}`{take}` in its main checkout, and merge "
+              f"origin/{branch} in the new lane as `new` says"))
     orphaned_rules(lane_id, path)
 
 

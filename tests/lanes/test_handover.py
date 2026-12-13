@@ -50,7 +50,10 @@ class Handover(HandoverBase):
         self.assertIn("lane chart-fix handed over; archived to", out)
         self.assertIn("branch chart-fix kept", out)
         # Not opted in: the branch is the id, so the receiver names it.
-        self.assertIn("then `lane new chart-fix --branch chart-fix --reuse-branch`", out)
+        # No ledger lists lanes in a repo not opted in, so the receiver has nothing to sync.
+        self.assertIn("On the receiving device: `lane new chart-fix --branch chart-fix "
+                      "--reuse-branch`", out)
+        self.assertNotIn("lane sync", out)
         self.assertEqual(json.loads(self.lane("ls", "--json")), [])
 
     def test_a_lane_with_nothing_running_hands_over(self):
