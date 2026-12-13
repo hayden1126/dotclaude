@@ -6983,13 +6983,13 @@ def publish_claim(repo: Repo) -> bool:
     """`lane lead`'s last step on a device with a coordination repo: sync, publishing the claim
     (coord_sync does in any repo). When the sync brought another device's claim newer than the
     one just stamped (its clock ahead), the claim is stamped past it (claim_after) and synced
-    once more, never again. False when a sync failed (it warns why): cmd_lead then takes the
-    claim back. True otherwise, with no coordination repo too."""
+    once more, never again. False when a sync failed, or pushed no claim because the ledger
+    there names another checkout (it warns why): cmd_lead then takes the claim back. True otherwise, with no coordination repo too."""
     try:
         coord = coord_config()
         if coord is None:
             return True
-        for line in coord_sync(repo, coord, publish=True):
+        for line in coord_sync(repo, coord, publish=True, claim_strict=True):
             say(line)
         snap = coord_snapshot(coord)
         mine = lanelib.read_claim(repo)
@@ -6998,7 +6998,7 @@ def publish_claim(repo: Repo) -> bool:
         top = newest_claim(repo, coord, snap)
         if top and not top["own"]:
             lanelib.write_claim(repo, claim_after(repo, mine))
-            for line in coord_sync(repo, coord, publish=True):
+            for line in coord_sync(repo, coord, publish=True, claim_strict=True):
                 say(line)
     except (LaneError, OSError, lanelib.Untrusted, subprocess.SubprocessError) as e:
         warn(f"coord: the lead claim isn't published ({e})")
@@ -9308,7 +9308,8 @@ def coord_push(store: str, coord: Coord, key: str, ledger: dict,
     return True
 
 
-def coord_sync(repo: Repo, coord: Coord, publish: bool, after=None) -> list[str]:
+def coord_sync(repo: Repo, coord: Coord, publish: bool, after=None,
+               claim_strict: bool = False) -> list[str]:
     """Fetch every device's branch into the store, push this device's ledger for repo when
     publish, and write the snapshot. The lines to say. An opted-in repo (--push-ok) publishes
     its lanes and this device's lead claim (lanelib.read_claim); one not opted in publishes the
@@ -9317,10 +9318,13 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool, after=None) -> list[str]
     lead's notes (publish_notes) when this device's claim is the newest and the main checkout
     vouches for them, keeps the ones it published before when it doesn't, and else removes
     them. after, when given, runs last under the store's lock as after(held, config, devices,
-    key): an explicit `lane lead` reads the notes it takes there."""
+    key): an explicit `lane lead` reads the notes it takes there. claim_strict (`lane lead`'s
+    publish_claim) raises, once the snapshot is written, when a claim this device holds wasn't
+    published because the ledger there names another checkout: other callers only say so."""
     url, key = own_project(repo)
     opted = repo.config().get("push-ok") is True
     lines = []
+    refused = None
     with store_guard(COORD_STORE, "lane sync", store_wait()) as held:
         # Read under the lock: a sync that waited for it while a `lane lead` stamped (and
         # pushed) a newer claim would otherwise push the older claim back over it.
@@ -9373,6 +9377,7 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool, after=None) -> list[str]
                 elif pushed is None:
                     # checkout_id can't tell another clone from this one under a new path or
                     # salt, so the line names both and the way to take the ledger back.
+                    refused = len(lines)
                     lines.append(f"coord: the lead claim isn't published: device/{coord.device}'s "
                                  f"ledger of {key} names another checkout: another clone of this "
                                  "project on this device (keep one clone per project per "
@@ -9398,6 +9403,8 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool, after=None) -> list[str]
         lanelib.write_at(held.dfd, COORD_SNAPSHOT, fit_snapshot(snap, lines))
         if after is not None:
             after(held, config, devices, key)
+    if claim_strict and refused is not None:
+        raise LaneError(lines[refused].removeprefix("coord: the lead claim isn't published: "))
     others = sorted(d for d in devices if d != coord.device)
     lines.append(f"coord: fetched {len(others)} other device{'' if len(others) == 1 else 's'}"
                  + (f" ({', '.join(others)})" if others else ""))

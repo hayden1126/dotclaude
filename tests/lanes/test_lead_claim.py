@@ -446,6 +446,14 @@ class TwoClones(test_coord.CoordBase):
         self.assertNotIn("lead", self.ledger("pc"))
         self.assertIn("names another checkout: another clone of this project", out)
         self.assertNotIn("published device/pc's lead claim", out)
+        # `lane lead`'s publish counts that refusal as a failure, so cmd_lead takes the claim
+        # back: a claim no other device saw must not stay newest here (round 2 finding 2).
+        mod = load_lane_script()
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                contextlib.redirect_stdout(open(os.devnull, "w")):
+            ok = mod.publish_claim(lanelib.Repo(other, os.path.join(other, ".git")))
+        self.assertFalse(ok)
+        self.assertNotIn("lead", self.ledger("pc"))
 
     def test_this_clone_with_a_new_checkout_id_is_told_how_to_take_its_ledger_back(self):
         # A moved clone or a remade coord.salt gives this clone a new checkout id: its own old
