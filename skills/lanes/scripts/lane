@@ -1855,9 +1855,9 @@ def cmd_new(args) -> None:
             # Another device's lane, or one handed over: never two lanes on one branch. Asked
             # with --reuse-branch too, in any repo, which takes it over: the lane starts at the
             # tip ls-remote names (tip), fetched beside the base into the store, and its check
-            # (LR7) is against that tip's tree, unless the tip is already in the base or the
-            # branch's newest PR is merged or closed (reused_stale). The record's base_sha stays
-            # the base's commit.
+            # (LR7) is against that tip's tree, unless the tip is already in the base or is the
+            # head of a merged or closed PR and no open one (reused_stale). The record's
+            # base_sha stays the base's commit.
             remote = base_parts(repo, cfg)[0]
             tip = branch_tip(repo, cfg, branch) if opted or args.reuse_branch else None
             if tip and not args.reuse_branch:
@@ -1869,10 +1869,10 @@ def cmd_new(args) -> None:
                 raise LaneError(f"the fetch didn't bring {remote}/{branch}'s commit {tip[:12]}: "
                                 f"it was pushed meanwhile, or {remote}'s fetch refspec doesn't "
                                 f"cover {branch}. {NO_LANE} Rerun")
-            # A reused name's tip is a lane to take over only while its newest PR is open, or
-            # it has none: a squash-merged or closed PR's branch origin kept is stale, and its
-            # tip in no way in the base (the ancestry check below misses it).
-            stale = reused_stale(repo, remote, branch) if tip else None
+            # A reused name's tip is stale when it is a merged or closed PR's head and no open
+            # one's (reused_stale): a squash-merged or closed PR's branch origin kept, whose tip
+            # is in no way in the base (the ancestry check below misses it).
+            stale = reused_stale(repo, remote, branch, tip) if tip else None
             config = fresh_store(vstore, NO_LANE)
             vstore.recheck(NO_LANE)
             in_base = fill_new_store(repo, vstore.path, *base_parts(repo, cfg), base_sha,
@@ -2164,23 +2164,24 @@ def pr_states(repo: Repo) -> PRs | None:
     return PRs(label, merges, horizon)
 
 
-def reused_stale(repo: Repo, remote: str, branch: str) -> str | None:
-    """For `new --reuse-branch` when origin has branch: None when the lane may start at its tip
-    (the branch's newest PR is open, or it has none), else the line saying why it starts at the
-    base: that PR merged or closed, or gh can't answer (and the merge that brings the giver's
-    commits)."""
+def reused_stale(repo: Repo, remote: str, branch: str, tip: str) -> str | None:
+    """For `new --reuse-branch` when origin has branch at tip: None when the lane may start at
+    tip, else the line saying why it starts at the base. tip is stale only when it is the head
+    of a merged or closed PR and of no open one: a branch pushed past its merged PR's head (a
+    Keep-open lane's follow-ups, handed over before the next PR) is live, and a same-named PR
+    from a fork, with another head, decides nothing. gh can't answer: the base, with the merge
+    that brings the giver's commits."""
     rows, why = branch_prs(repo, branch, "all")
     if rows is None:
         return shown(f"  can't ask GitHub whether {remote}/{branch} is an open PR's ({why}): the "
                      f"lane starts at the base; `git merge {remote}/{branch}` in it brings the "
                      "giver's commits")
-    if not rows:
+    heads = [r for r in rows if r.get("headRefOid") == tip]
+    if not heads or any(str(r.get("state")).upper() == "OPEN" for r in heads):
         return None
-    state = str(rows[0].get("state")).lower()
-    if state == "open":
-        return None
-    return shown(f"  {remote}/{branch}'s newest PR, #{rows[0].get('number')}, is {state}: the "
-                 "lane starts at the base")
+    pr = heads[0]  # newest first, as gh lists them
+    return shown(f"  {remote}/{branch} ({tip[:12]}) is the head of #{pr.get('number')}, which is "
+                 f"{str(pr.get('state')).lower()}: the lane starts at the base")
 
 
 def branch_prs(repo: Repo, branch: str, state: str) -> tuple[list[dict] | None, str]:
@@ -12026,8 +12027,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--reuse-branch", action="store_true",
                    help="make it even though a PR used the branch name, or gh can't say; when "
                         "origin has the branch, start the lane at its tip (a handed-over lane), "
-                        "unless that tip is already in the base or the branch's newest PR is "
-                        "merged or closed (or gh can't say)")
+                        "unless that tip is already in the base or is the head of a merged or "
+                        "closed PR and no open one (or gh can't say)")
     p.add_argument("--claim", action="append", default=[], metavar="REQ")
     p.add_argument("--goal")
     p.add_argument("--files", help="files the lane expects to touch")

@@ -886,12 +886,15 @@ class NewReusedVerifiesTip(LanesRepo):
     def stale_pr(self, state):
         # Review round 2: a squash-merged or closed PR's branch origin kept is in no way in the
         # base, so the ancestry check let the lane start on its stale tip. Its newest PR says.
-        self.env["FAKE_GH_NEW"] = json.dumps([{"number": 41, "state": state},
-                                              {"number": 12, "state": "OPEN"}])
+        # Round 3: only a PR whose head is origin's tip makes it stale; a newer same-named PR
+        # from a fork (another head) changes nothing.
+        self.env["FAKE_GH_NEW"] = json.dumps([
+            {"number": 52, "state": "OPEN", "headRefOid": "f" * 40},
+            {"number": 41, "state": state, "headRefOid": self.tip}])
         out = self.lane("new", "chart-fix", "--reuse-branch")
         self.at_base(out)
-        self.assertIn(f"origin/chart-fix's newest PR, #41, is {state.lower()}: the lane starts "
-                      "at the base", out)
+        self.assertIn(f"origin/chart-fix ({self.tip[:12]}) is the head of #41, which is "
+                      f"{state.lower()}: the lane starts at the base", out)
         self.assertNotIn("is already in", out)
         self.assertIs(self.lane_json("chart-fix").get("reused"), True)
 
@@ -908,6 +911,17 @@ class NewReusedVerifiesTip(LanesRepo):
         self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.lane_path("chart-fix")).strip(),
                          self.tip)
         self.assertIn(f"from origin/chart-fix ({self.tip[:12]})", out)
+        self.assertNotIn("starts at the base", out)
+
+    def test_commits_pushed_after_a_merged_pr_are_where_the_lane_starts(self):
+        # Round 3: a Keep-open lane pushes follow-ups after its PR is squash-merged and hands
+        # over before the next PR: origin's tip is past that PR's head, so the lane starts there.
+        older = self.git("rev-parse", f"{self.tip}^").strip()
+        self.env["FAKE_GH_NEW"] = json.dumps([
+            {"number": 41, "state": "MERGED", "headRefOid": older}])
+        out = self.lane("new", "chart-fix", "--reuse-branch")
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.lane_path("chart-fix")).strip(),
+                         self.tip)
         self.assertNotIn("starts at the base", out)
 
     def test_gh_failing_starts_at_the_base_and_names_the_merge(self):

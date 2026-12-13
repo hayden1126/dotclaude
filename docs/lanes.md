@@ -1989,9 +1989,11 @@ verifies the checkout against (LR7): the store fetches the branch beside the bas
 commit must be on it as fetched. The record's `base_sha` stays the base's commit. Without such a
 branch on origin, the lane starts at the base as any other, and so it does when origin's tip is
 already in the base as the store fetched it (an old, merged PR's branch origin kept, on a reused
-name), and when the branch's newest PR (`gh pr list --head <b> --state all`) is merged or closed
-(a squash merge leaves the tip out of the base's history): `new` says so in one line and verifies
-the checkout against the base. Only an open newest PR, or none, starts the lane at the tip. When
+name), and when origin's tip is the head of a merged or closed PR (`gh pr list --head <b> --state
+all`, matched by `headRefOid`) and of no open one (a squash merge leaves the tip out of the base's
+history): `new` says so in one line and verifies the checkout against the base. A tip pushed past
+its merged PR's head (a `Keep open:` lane's follow-ups) starts the lane at the tip, and a
+same-named PR from a fork, with another head, decides nothing. When
 gh can't answer, the lane starts at the base too, and the line names the `git merge
 <remote>/<b>` that brings the giver's commits. A local branch of that name still
 makes `git worktree add -b` refuse. A snapshot that can't be read only warns: the ledger is
@@ -2433,7 +2435,7 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   chain (lane branch-reuse, 2026-10-19). It asks after the fetch has proved the network up, and
   refuses when gh still can't answer (no login, a remote off GitHub, a reply that won't parse),
   as it does on a failed fetch. `--reuse-branch` skips the refusal (Hayden's picks), starts the
-  lane at origin's branch when origin has it and its newest PR is open or there is none ("Lanes
+  lane at origin's branch when origin has it and its tip is no merged or closed PR's head ("Lanes
   on several devices"), and marks the
   lane `reused` in `lane.json`, so `ls` judges its merges past a full PR list as an adopted
   lane's ("What it can't tell"). After the setup (which may set a `core.hooksPath`), `new` checks the
