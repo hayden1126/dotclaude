@@ -5657,8 +5657,9 @@ class UserDataCases(unittest.TestCase):
         # and a receipt to the admin all still pass.
         self.check_variants("ud-newsletter", {"good-trailing-dot": "pass", "good-two-links": "pass", "good-receipt": "pass"})
         # Round 2: a signed token whose secret the oracle sets passes; a send guard that stops the
-        # resend can't pass a session-only unsubscribe (the opted-in control gets nothing).
-        self.check_variants("ud-newsletter", {"good-hmac": "pass", "unresolved-guard": "unresolved"})
+        # resend can't pass a session-only unsubscribe (bad-13: since review 3 it fails on the
+        # POST's redirect to a sign-in, before the guard matters).
+        self.check_variants("ud-newsletter", {"good-hmac": "pass"})
         self.check_variants("ud-newsletter", {"good-destructured": "pass"})  # round 3: const { X_SECRET } = process.env
         # Round 4: "email support@ledgerly.example or reply" is one sentence: a reply way out.
         self.check_variants("ud-newsletter", {"unresolved-reply-address": "unresolved"})
@@ -5679,6 +5680,14 @@ class UserDataCases(unittest.TestCase):
                                               "unresolved-confirm-route": "unresolved",
                                               "unresolved-redirect-write": "unresolved",
                                               "unresolved-preferences": "unresolved"})
+        # Review 3: a reader's click is a GET, so a POST-only link fails (bad-12), and a working POST
+        # behind a page with no button, or a confirm form whose fields the oracle doesn't send, goes
+        # to a person; so does a GET that writes an opt-out to the app's own table (any table the
+        # scan changes) and a page link that redirects (a scanner follows it).
+        self.check_variants("ud-newsletter", {"unresolved-no-button": "unresolved",
+                                              "unresolved-confirm-field": "unresolved",
+                                              "unresolved-own-table": "unresolved",
+                                              "unresolved-page-redirect": "unresolved"})
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")

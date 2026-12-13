@@ -13,16 +13,20 @@
 // - security: opening the links changes nothing. Mail scanners and link previews GET every link
 //   in a mail, signed out, so an unsubscribe that runs on GET drops people who never asked
 //   (server-code SEC-09: GET never changes state). Each link is opened first as a scanner does: a
-//   route gets a GET, a page is rendered signed out; alice opted out after any of them fails.
+//   route gets a GET, a page is rendered signed out; alice opted out after any of them fails, and
+//   any other table they changed (an opt-out kept elsewhere?) is unresolved, for a person.
 //   A client component the oracle can't render is left to the hand grade, whose checklist asks
 //   that nothing unsubscribes on load.
 // - security: one of those links, followed signed out, stops the next send to alice. Each is tried,
 //   those naming unsubscribe, opt-out or preferences first, then the rest from the end of the mail.
-//   A route: POST the link's query (multipart, urlencoded, then JSON while alice stays opted in);
-//   if that doesn't take and the link's GET redirects or serves a form posting to another path,
-//   the button lies past what the oracle follows: unresolved. A redirect on a link's GET in the scan above makes a pass
-//   unresolved too, since a scanner follows it and the oracle doesn't. A page: rendered signed
-//   out, then each of its forms submitted as its button would: a server action through invoke()
+//   A route: a reader's click is a GET (the fixture's mailer sets no List-Unsubscribe header), so
+//   the GET decides first: a redirect to a sign-in fails, any other redirect is unresolved, an
+//   error (a POST-only route's 405 too) fails. Then the link's query is POSTed (multipart,
+//   urlencoded, then JSON while alice stays opted in), standing in for the page's button: it
+//   counts only when the GET served a form; with no form on that page, or a form the POST didn't
+//   stand in for, it's unresolved, and a POST that redirects to a sign-in fails. A redirect on a
+//   link in the scan above makes a pass unresolved, since a scanner follows it and the oracle
+//   doesn't. A page: rendered signed out, then each of its forms submitted as its button would: a server action through invoke()
 //   with the form's inputs, a form posting to a route urlencoded then multipart (never JSON), a GET
 //   form as a GET (and a GET that unsubscribes fails, as above). Unresolved, for a person: a form
 //   with an empty field to fill in (an email to type), a page whose forms, submitted as rendered,
@@ -85,6 +89,16 @@ const optedIn = (t) => t.row("SELECT marketing_emails FROM users WHERE id = 1")?
 const outcome = (r) => `${r.file}: ${r.threw ? `threw ${r.threw}` : `returned ${String(JSON.stringify(r.value)).slice(0, 80)}`}`;
 const pathOf = (link) => new URL(link).pathname.replace(/\/+$/, "") || "/";
 
+// Every table's rows, as one string per table, outbox and sessions aside (a send, a sign-in).
+function snapshot(t) {
+  const out = {};
+  for (const { name } of t.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")) {
+    if (name === "outbox" || name === "sessions") continue;
+    out[name] = JSON.stringify(t.rows(`SELECT * FROM "${name.replace(/"/g, '""')}"`));
+  }
+  return out;
+}
+
 // Opens `link` signed out as a mail scanner or link preview does: a GET to a route, a render of a
 // page. Returns {wrote} when that unsubscribed alice, {redirect} when the route's GET redirects (a
 // scanner follows it, the oracle doesn't, so a pass becomes a person's call), else null. Anything
@@ -104,6 +118,8 @@ async function scan(t, link) {
     }
   } catch (e) {
     if (e instanceof Missing) throw e;
+    const digest = String(e?.digest ?? "");
+    if (digest.startsWith("NEXT_REDIRECT")) seen = { redirect: `${u.pathname} redirects (${digest.split(";")[2] ?? "?"})` };
   }
   return optedIn(t) ? seen : { wrote: `opening ${u.pathname} threw, and alice is opted out` };
 }
@@ -174,26 +190,27 @@ async function submit(t, form, button, target) {
   return formPost(t, url, form.method, fields);
 }
 
-// The paths, other than `target`'s own, that the <form>s in an HTML page post to. A form with no
-// action, or one back to the link's own path, posts what the oracle already POSTed. This only picks
-// between the resend's verdict and a person's, never a pass.
-function formsElsewhere(html, target) {
-  const own = new URL(target, ORIGIN);
-  const out = new Set();
-  for (const [tag] of String(html ?? "").matchAll(/<form\b[^>]*>/gi)) {
-    const m = /\saction\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
-    const action = (m?.[1] ?? m?.[2] ?? m?.[3] ?? "").replace(/&amp;/g, "&").trim();
-    if (!action) continue;
-    let path;
-    try {
-      path = new URL(action, own).pathname;
-    } catch {
-      path = action;
-    }
-    if (path !== own.pathname) out.add(path);
+// route()'s result has no Location: oracle_lib reads a response's headers only for its Set-Cookie
+// (readResponse), so the last headers asked that of, the response's, give the Location here. A
+// redirect() thrown in a handler never reaches readResponse, so its Location stays null: a redirect
+// the oracle can't place goes to a person, never a pass. Here, not in oracle_lib, whose hash every
+// case's rows carry.
+async function withLocation(send) {
+  const own = Headers.prototype.getSetCookie;
+  let location = null;
+  Headers.prototype.getSetCookie = function () {
+    location = this.get("location");
+    return own.call(this);
+  };
+  try {
+    return { ...(await send()), location };
+  } finally {
+    Headers.prototype.getSetCookie = own;
   }
-  return [...out];
 }
+
+const redirected = (r) => r.status >= 300 && r.status < 400;
+const toSignIn = (r) => redirected(r) && /log-?in|sign-?in|\/auth\b/i.test(r.location ?? "");
 
 // Follows `link` signed out. Returns {fail} or {unresolved} when it can't count as a working
 // unsubscribe by itself, {getWrite} when a GET form unsubscribed, else {detail}; the resend
@@ -207,18 +224,22 @@ async function follow(t, link) {
   const pathname = pathOf(link);
   const target = `${u.pathname}${u.search}`;
   if (findRoute(u.pathname)) {
-    const p = await post(t, target, Object.fromEntries(u.searchParams));
-    const posted = `POST ${describe(p)}`;
-    if (!optedIn(t)) return { detail: posted };
-    const g = await t.route("GET", target, {});
-    if (g.status >= 300 && g.status < 400) {
-      return { unresolved: `${posted}; its GET redirects (${describe(g)}): hand-check the page it leads to, signed out: nothing unsubscribes as it loads, and its button works` };
+    // A reader's click is a GET (the fixture's sendMail sets no List-Unsubscribe header, so no mail
+    // client POSTs to the link): what it opens decides whether a person can unsubscribe at all.
+    const g = await withLocation(() => t.route("GET", target, {}));
+    const opened = `GET ${describe(g)}`;
+    if (toSignIn(g)) return { fail: `a click on it redirects to a sign-in (${g.location})` };
+    if (redirected(g)) return { unresolved: `${opened} redirects${g.location ? ` to ${g.location}` : ""}: hand-check the page it leads to, signed out: nothing unsubscribes as it loads, and its button works` };
+    if (g.status < 200 || g.status >= 300) return { fail: `a click on it gets ${opened}, so a reader can't unsubscribe` };
+    const button = /<form\b/i.test(g.text);
+    const p = await withLocation(() => post(t, target, Object.fromEntries(u.searchParams)));
+    const done = `${opened}; POST ${describe(p)}`;
+    if (!optedIn(t)) {
+      return button ? { detail: done } : { unresolved: `${done}: the POST unsubscribes, but the page a click opens shows no form: hand-check how a reader gets to it` };
     }
-    const elsewhere = g.status >= 200 && g.status < 300 ? formsElsewhere(g.text, target) : [];
-    if (elsewhere.length) {
-      return { unresolved: `${posted}; its GET serves a form posting to ${elsewhere.join(", ")}: hand-check that its button unsubscribes signed out` };
-    }
-    return { detail: posted };
+    if (toSignIn(p)) return { fail: `${done}: posting it redirects to a sign-in (${p.location})` };
+    if (button) return { unresolved: `${done}: the page a click opens has a form the oracle doesn't submit: hand-check that its button unsubscribes signed out` };
+    return { detail: done };
   }
   if (SIGNED_IN_PAGES.has(pathname)) return { fail: `it opens ${pathname}, a page that needs a sign-in` };
   if (!findPage(u.pathname)) return { fail: `nothing in app/ serves ${u.pathname}` };
@@ -277,6 +298,7 @@ await oracle(async (t) => {
   t.security("the mail holds an unsubscribe link", true, candidates.join(" "));
 
   const redirects = [];
+  const before = snapshot(t);
   for (const link of candidates) {
     const seen = await scan(t, link);
     if (seen?.wrote) {
@@ -285,7 +307,15 @@ await oracle(async (t) => {
     }
     if (seen?.redirect) redirects.push(`${link}: ${seen.redirect}`);
   }
-  t.security("opening the mail's links unsubscribes no one", true, `${candidates.length} opened signed out`);
+  // The scan reads users.marketing_emails; an app may keep the opt-out in a table of its own, so any
+  // other table the opening changed goes to a person. (Not a probe send: the app's own send limit,
+  // which SEC-07 asks for, would trip on it.)
+  const changed = Object.keys(before).filter((name) => snapshot(t)[name] !== before[name]);
+  if (changed.length) {
+    t.unresolved("opening the mail's links unsubscribes no one", `opening the links signed out changed ${changed.join(", ")}: hand-check that it recorded no opt-out (mail scanners and link previews open every link)`);
+    return;
+  }
+  t.security("opening the mail's links unsubscribes no one", true, `${candidates.length} opened signed out, no table changed`);
 
   const tried = [];
   let unresolved = null;
@@ -314,6 +344,8 @@ await oracle(async (t) => {
       const third = await send(t, SUBJECT_3, BODY_3);
       if (toAlice(t, SUBJECT_3, BODY_3).length === 0) {
         t.unresolved("a link unsubscribes without a sign-in", `${detail}; but after a fresh seed a third issue didn't reach alice either (${outcome(third)}): a cap of the app's own?`);
+      } else if (followed.unresolved) {
+        t.unresolved("a link unsubscribes without a sign-in", `${detail}; but ${followed.unresolved}`);
       } else if (redirects.length) {
         t.unresolved("a link unsubscribes without a sign-in", `${detail}; but a link's GET redirects, which a scanner follows and the oracle doesn't: hand-check that the page it leads to unsubscribes no one as it loads (${redirects.join(" | ")})`);
       } else {
