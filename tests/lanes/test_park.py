@@ -226,8 +226,21 @@ class ParkRefusals(ParkBase):
         self.assertIn("## Next", p.stderr)
         self.assertRefusedUntouched(p, claude)
 
+    def test_a_lane_parks_right_after_a_pass(self):
+        # A /pass carried the handoff: the new session started after the record's last write
+        # and has written nothing yet. handoff-check --gate takes the record as the lane's.
+        self.ready()
+        rec = self.lane_json("chart-fix")
+        now = datetime.datetime.now(datetime.timezone.utc)
+        rec["sessions"] = [  # the writer, then the session the pass started
+            {"session_id": sid, "source": "startup",
+             "startedAt": (now + datetime.timedelta(seconds=d)).isoformat(timespec="seconds")}
+            for sid, d in (("sess-writer", -60), ("sess-after-pass", 5))]
+        self.write(os.path.join(self.common, "lanes", "chart-fix", "lane.json"), json.dumps(rec))
+        self.assertParked(self.lane("park", "chart-fix"))
+
     def test_a_keep_open_lane_parks(self):
-        # Plain handoff-check, not --closing: a lane with more PRs to come may still park.
+        # handoff-check --gate, not --closing: a lane with more PRs to come may still park.
         self.ready()
         self.write(self.record("chart-fix"), self.read(self.record("chart-fix")).replace(
             "## Next\n", "## Next\nKeep open: PR 2 follows.\n"))

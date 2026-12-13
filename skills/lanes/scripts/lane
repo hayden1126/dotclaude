@@ -121,7 +121,7 @@ its worktree, branch, record and claims. Its flag lives beside the config
 its worktree exists, unless it is parked with no session in it (holds_slot); `new` counts slot
 holders, and `open` of a parked lane goes at most one lane over the cap, to merge main and its
 PR. It refuses before any signal, as `done` does, on a dirty tree, a HEAD that is neither
-on the remote branch nor an open PR's head, a failing plain handoff-check, the board's
+on the remote branch nor an open PR's head, a failing `handoff-check --gate`, the board's
 handoff?, a lock the lane holds, the install hold, a busy session or one waiting on Hayden,
 or anything in the lane nothing proves its own.
 """
@@ -7234,10 +7234,11 @@ def remote_tip(repo: Repo, remote: str, branch: str, lane_id: str) -> str | None
 
 
 def handoff_gate(lane_id: str, path: str) -> None:
-    """The plain `handoff-check` in the lane must pass before `park` ends its sessions: not
-    --closing, so a lane whose Next says `Keep open:` parks."""
+    """`handoff-check --gate` in the lane must pass before `park` ends its sessions: not
+    --closing, so a lane whose Next says `Keep open:` parks; --gate, not the plain check, so a
+    lane parks right after a /pass, whose new session started after the handoff it carries."""
     try:
-        p = subprocess.run([sys.executable, "-I", HANDOFF_CHECK, "-C", path],
+        p = subprocess.run([sys.executable, "-I", HANDOFF_CHECK, "--gate", "-C", path],
                            capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as e:
         raise LaneError(f"can't run handoff-check ({e}), so nothing was signalled")
@@ -7249,7 +7250,7 @@ def handoff_gate(lane_id: str, path: str) -> None:
 
 def park_gates(repo: Repo, lane: dict, path: str, here: list[dict]) -> None:
     """`park`'s gates past lead_only and the git hardening, in order, all before any signal: a
-    clean tree, HEAD pushed, the plain handoff-check, no handoff?, no lock the lane holds, no
+    clean tree, HEAD pushed, `handoff-check --gate`, no handoff?, no lock the lane holds, no
     install hold, no busy or waiting session (here: the live sessions in the lane)."""
     lane_id = lane["id"]
     clean_tree(lane_id, path, "park")

@@ -896,8 +896,9 @@ remote's own `refs/heads/<branch>` is at, asked with `ls-remote` and fetched, ne
 remote-tracking ref a lane can plant, and with replace refs and grafts off; or of the base's
 commit, the same way, for a lane whose PR merged with nothing new since), or an open PR whose head is
 HEAD or a local commit HEAD is an ancestor of (a PR at any other commit refuses: HEAD's work
-would sit outside it), the plain `handoff-check` (not `--closing`, so a
-`Keep open:` lane parks), no `handoff?` (gh unavailable fails closed), no lock the lane holds
+would sit outside it), `handoff-check --gate` (not `--closing`, so a
+`Keep open:` lane parks; not the plain check, so a lane parks right after a `/pass`, whose new
+session started after the handoff it carries), no `handoff?` (gh unavailable fails closed), no lock the lane holds
 (each config lock and `suite`), no install hold, no busy session, then `done`'s survey and
 self-guard. The gates take a while (a fetch, gh, handoff-check), so the session statuses are
 read again from the session files the survey reads: a session that went busy, or one waiting on
