@@ -297,6 +297,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     fails on main's baseline too, so every trial shows it as none of the merge's. Needs a
     classification in `tests/delegation/command_inventory.py` (Hayden's call if it should be a
     deny, as accept-program was); rides in the next PC lane PR that touches tests/delegation.
+    Hayden picked **ask** (2026-12-13): an `ask` rule `Bash(claude *--allow-account-switch*)` plus
+    the inventory entry; the next lane that touches tests/delegation or settings.json takes it.
   - **Sandbox-only failure (seen 2026-12-13, pass-gate):** tests/pass
     `test_pass_guards.Pending.test_a_second_call_refuses_and_cancel_ends_the_first` fails inside
     the Bash sandbox, on origin/main too, and passes in `lane trial` (sandbox off). Unowned; a
