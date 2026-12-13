@@ -1113,10 +1113,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     cooling. Slots: trial only, `--wait 3600`; heavy sandbox-off runs (the retro's browser suite)
     get a go only when `lane ls` shows no `machine: quiet` holder or queue; verify every trial log
     yourself; carry by `git show` of STATUS.md.
+  - **2026-12-12: #221 (exam-prep round 3 retro) merged as 572fb87.** Chain: `lane sync-main 221`
+    (303956d), reinstalled from main (the retro's hold released; settings differ only by the lane's
+    paths once compared as JSON: a lane install orders keys differently, so a plain `diff` looks
+    bigger), `./setup-tmux.sh` rc 0. Full browser suite at 2185e95: 823 tests, 4837 s, OK.
+    Merge order now: two-machine 3c-1, practices, lr8.
   - **2026-12-12: #220 (sync-main-forward: LR8's sibling hardening, ref-lock timeouts, carry fix)
     merged as b14164e.** Chain: `lane sync-main 220` (931b5dc), reinstalled from main (no settings
     or tmux diff). Merge order now: retro #221, two-machine 3c-1 (merge main, resolve the lane
-    script by hand, fresh review, trial), then practices. LR8 opens once a slot frees.
+    script by hand, fresh review, trial), then practices, then lr8. Lane sync-main-forward closed.
+    Lane lr8 opened 2026-12-12 with `--private-fix` (Hayden's pick): every push from dotclaude
+    asks until it closes, the lead branch's too.
   - **2026-12-12: #219 (disk-watch: C: free space in the thermal log, toast, session-start line)
     merged as 237ed51.** Chain: `lane sync-main 219` (b831051), reinstalled from main (settings
     diff only adds the `disk-free.sh` SessionStart hook), `./setup-tmux.sh` rc 0. Hayden runs the
@@ -1248,6 +1255,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     open it after #218 merges. sync-main-forward also carries two hardening extras in the lane
     script (ref-lock timeouts pinned to 0, a carry fix in predict()). #218 merged 2026-12-12; it
     waits on a free cap slot (4 of 4 held).
+  - **Queued lane: LR9** (private FINDINGS id; found by lane lr8, 2026-12-12; Hayden picked its own
+    lane after lr8). Open with `--private-fix` once lr8 merges; brief from FINDINGS.
   - **Overlap to tell sync-main-forward at its unpark:** two-machine 3c-1 (branch
     `lane-lifecycle` from 35a74f7: `lane park --self`, `lane handover`) edits
     `skills/lanes/scripts/lane`, `docs/lanes.md` and `tests/lanes/test_cli.py`, which #220
