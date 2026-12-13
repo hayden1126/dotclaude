@@ -234,6 +234,21 @@ class Handover(HandoverBase):
         self.assertEqual(lane_mod.DONE_HELD, [])
 
 
+class HandoverLeads(HandoverBase, test_cli.LeadChain):
+    """handover is a lead act (LEAD_ACTS), as done and park are: lead_only, so only the lead runs
+    it, and one that succeeds records its session as the lead (test_cli.LeadAct)."""
+
+    def test_a_handover_takes_the_lead(self):
+        self.ready()
+        _, res = self.act(["handover", "nope"])
+        self.assertEqual(res["rc"], 1)
+        self.assertIsNone(self.lead())  # a refused one never takes it
+        pid, res = self.act(["handover", "chart-fix"], sid="sess-main-0002")
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid, "sess-main-0002")
+        self.assertEqual(self.archived()["state"], "handed-over")
+
+
 class HandoverRefusals(HandoverBase):
     """Each refusal comes before any signal: nothing is signalled, archived or removed."""
 

@@ -580,8 +580,8 @@ sessions in the main checkout"), so no lane could send `merged #N`. The tab bar 
 lane was told to pick `main:@3` from the refusal.
 
 Hayden's rule: **the lead is the last main-checkout session to act as lead.** A bare `lane init`,
-`new`, `adopt`, `open` (not `--print`), `done` or `park` that succeeds records the Claude session above
-it, and `lane lead` does so on purpose. The other two candidates lose on the one real case:
+`new`, `adopt`, `open` (not `--print`), `done`, `park` or `handover` that succeeds records the Claude
+session above it, and `lane lead` does so on purpose. The other two candidates lose on the one real case:
 
 | Situation | Last to act | Oldest | None until Hayden picks |
 |---|---|---|---|

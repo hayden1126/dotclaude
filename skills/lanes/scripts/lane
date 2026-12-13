@@ -6569,11 +6569,12 @@ def sid_of(session: dict) -> str:
     return sid if isinstance(sid, str) and lanelib.SID.fullmatch(sid) else "?"
 
 
-LEAD_ACTS = ("init", "new", "adopt", "open", "done", "park")  # each, when it succeeds, takes the lead
+# each, when it succeeds, takes the lead
+LEAD_ACTS = ("init", "new", "adopt", "open", "done", "park", "handover")
 LEAD_HINT = ("No lead picked: the lead takes it with a bare `lane lead` (Hayden: `! lane lead` at "
-             "the lead's prompt), or any bare lane new, open, adopt, done or park it runs. After a tmux "
-             "restart, a restored tab that resumes the lead's session keeps the lead; otherwise "
-             "the lead must act again")
+             "the lead's prompt), or any bare lane new, open, adopt, done, park or handover it "
+             "runs. After a tmux restart, a restored tab that resumes the lead's session keeps "
+             "the lead; otherwise the lead must act again")
 SANDBOXED_LEAD = ("sandboxed: the Claude session above this command is out of sight, and the "
                   "state dir is read-only. Run it as a bare `lane lead` (excludedCommands runs "
                   "that outside the sandbox)")
@@ -9402,9 +9403,10 @@ def cmd_sync(args) -> None:
 
 
 def publish_ledger() -> None:
-    """`new`, `adopt`, `open`, `done` and `park`'s last step in a repo opted in with --push-ok,
-    on a device with a coordination repo: sync and publish. A failure only warns: the lane
-    stands as the command left it."""
+    """`new`, `adopt`, `open` (an unpark), `done`, `park` and `handover`'s last step in a repo
+    opted in with --push-ok, on a device with a coordination repo: sync and publish. `park
+    --self` publishes from park_self, before its own session ends, so main() skips it
+    here. A failure only warns: the lane stands as the command left it."""
     try:
         coord = coord_config()
         repo = lanes_repo()
@@ -11810,8 +11812,8 @@ def parser() -> argparse.ArgumentParser:
                         "session in another repo reaching this one's lead: `lane addr --repo "
                         "~/dotclaude lead`)")
     p = sub.add_parser("lead", help="make the session that runs this the lead, the one `lane addr "
-                                    "lead` names (a bare init, new, adopt, open, done or park "
-                                    "does too); with a coordination repo, first commit the lead "
+                                    "lead` names (a bare init, new, adopt, open, done, park "
+                                    "or handover does too); with a coordination repo, first commit the lead "
                                     "notes another device published on the lead branch")
     p.add_argument("--expect-sid", metavar="SID",
                    help="refuse unless that session holds this id (the lane-identity hook's "
