@@ -831,6 +831,29 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
             self.assertIn(needle, res["err"])
         self.assertEqual((self.tip(), lanelib.read_claim(self.repo())), (mine, old))
 
+    def test_notes_from_an_earlier_lead_period_are_never_kept_under_a_new_claim(self):
+        # Review round 3: pc published N1 while it led; mac took the lead and published N2; pc's
+        # `lane lead` pulled N2 but its publish failed, so pc's branch still held N1. A rerun
+        # whose main checkout doesn't vouch (uncommitted edits) kept "the notes the branch
+        # holds", N1, under the new claim, and mac's next `lane lead` would pull N1 over N2.
+        n1 = test_coord.MAIN_STATUS + "pc's N1\n"
+        self.claim_on(test_coord.stamp(900))
+        self.commit("STATUS.md", n1)
+        self.lane("sync")
+        self.assertEqual(self.notes("pc")["STATUS.md"], n1)
+        self.mac_notes(self.MAC_STATUS)
+        allow = self.refuse_pc_pushes()
+        _, res = self.act(["lead"])
+        allow()
+        self.assertIn("lead notes: committed mac's", res["out"])
+        self.assertEqual(self.notes("pc")["STATUS.md"], n1)  # the push was refused
+        self.write(os.path.join(self.main, "STATUS.md"), self.MAC_STATUS + "unsaved\n")
+        pid, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
+        self.assertIsNone(self.notes("pc"))  # N1 is not kept under the new claim
+        self.assertIsNotNone(self.ledger("pc").get("lead"))  # which is published
+
     def test_a_first_claim_whose_publish_fails_is_removed(self):
         self.mac_notes(self.MAC_STATUS)
         allow = self.refuse_pc_pushes()

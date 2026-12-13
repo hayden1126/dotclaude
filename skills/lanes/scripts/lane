@@ -9245,9 +9245,9 @@ def coord_push(store: str, coord: Coord, key: str, ledger: dict,
     push it to device/<device>, never forced; False (nothing pushed) when the ledger there
     already lists the same lanes and holds the same notes. notes (notes_payload's files) go in
     projects/<key>.notes/; None removes that dir, and KEEP_NOTES leaves it as the branch holds
-    it. A refused push (another writer moved the
-    branch since the fetch) raises, with the store's ref unmoved. only_ours pushes nothing
-    unless the branch holds a file for key that this ledger's checkout wrote (an empty ledger
+    it when its meta.json names the claim this ledger carries, and else removes it. A refused
+    push (another writer moved the branch since the fetch) raises, with the store's ref
+    unmoved. only_ours pushes nothing unless the branch holds a file for key that this ledger's checkout wrote (an empty ledger
     replaces only that); not_theirs pushes nothing when it holds one another checkout wrote
     (another clone of the project on this device publishes there). Either refusal returns
     None."""
@@ -9271,8 +9271,15 @@ def coord_push(store: str, coord: Coord, key: str, ledger: dict,
     notes_name = f"{key}.notes"
     notes_tree = None
     if notes == KEEP_NOTES:
+        # Kept only when published under the claim this push carries: notes from an earlier
+        # lead period (a take-over whose own push failed left them) must not go out as the
+        # newest claim's, or another device's `lane lead` would pull them over newer ones.
         kept = files.get(notes_name)
-        notes_tree = kept[2] if kept and kept[1] == "tree" else None
+        if kept and kept[1] == "tree":
+            meta = coord_tree(store, env, kept[2]).get("meta.json")
+            data = coord_blob(store, env, meta[2]) if meta and meta[1] == "blob" else None
+            if data is not None and ledger.get("lead") and data.get("claim") == ledger["lead"]:
+                notes_tree = kept[2]
     elif notes is not None:
         notes_tree = mktree({n: ("100644", "blob", raw_git(
             ["hash-object", "-w", "--stdin"], store, "writing the lead's notes",

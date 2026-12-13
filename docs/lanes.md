@@ -2105,7 +2105,9 @@ ones committed at that branch's tip (a file missing on both sides counts as equa
 write, so a lane could commit its own STATUS.md onto the lead branch; it can't write the main
 checkout's tree. When the check fails (another branch checked out, uncommitted edits, a tip that
 differs from the tree), the sync warns once with the reason, publishes no new notes and leaves
-the ones it published before as they are. When this device's claim isn't the newest, the sync
+the ones it published before as they are, but only when they were published under the claim it
+pushes now; notes from an earlier lead period are removed instead, so they never go out as the
+newest claim's. When this device's claim isn't the newest, the sync
 removes its notes. Each blob is hashed again before it goes, and one whose bytes don't hash to
 its name (a loose object a lane planted) refuses the sync, as a file past 1 MiB does: nothing is
 pushed. A ledger whose lanes, claim and notes are unchanged (meta.json's time aside) pushes
