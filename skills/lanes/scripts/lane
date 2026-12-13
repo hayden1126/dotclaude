@@ -190,6 +190,7 @@ TURN_WORDS = {"human": "Hayden's prompt", "peer": "a message from another sessio
               "task-notification": "a background task's notice",
               "answer": "Hayden's answer to a question dialog",
               "refusal": "Hayden's refusal of a tool call",
+              "approval": "Hayden's approval of a plan",
               None: "an input with no origin: a ! or slash command, or an interrupt"}
 # The end of a turn_gate refusal no message to the lane can clear.
 HAYDEN_ONLY = ("No message to the lane clears this: the lead asks Hayden, and `--abandon` closes "
@@ -7248,17 +7249,21 @@ def handoff_gate(lane_id: str, path: str) -> None:
                         f"{(p.stdout + p.stderr).strip()}")
 
 
-def launch_gate(repo: Repo, lane: dict, here: list[dict]) -> None:
-    """Refuse, before any signal, a live lane session that started after the record's last write
-    (less TURN_SLACK: a start that close reads as after) and took any input but its launch
-    prompt. handoff-check --gate takes the record as the lane's whoever wrote it, so a session
-    a /pass or `lane open` started parks while it has done nothing, but one Hayden or the lead
-    has spoken to may hold work the record lacks, and the board's handoff? weighs only ended
-    sessions. A launch prompt is the transcript's first input, equal to one launch_prompts names
-    (Hayden's picks, 2026-12-12); another prompt (`lane open --prompt`, a session started by
-    hand) refuses. The session that wrote the record is left to the other gates, as before.
-    Start times come from the session files and turns from the transcripts, Claude Code's own,
-    which sandboxed Bash can't write."""
+def launch_gate(repo: Repo, lane: dict, sessions: list[dict]) -> None:
+    """Refuse, before any signal, a live lane session (a session file's dict) that came after
+    the record's last write and took any input but its launch prompt. It came after when its
+    session file starts later, or its oldest input is later (a /clear keeps the process, so
+    the file's start, but begins a new transcript), than the write less TURN_SLACK, a gap that
+    reads as after. handoff-check --gate takes the record as the lane's whoever wrote it, so a
+    session a /pass or `lane open` started parks while it has done nothing, but one Hayden or
+    the lead has spoken to may hold work the record lacks, and the board's handoff? weighs only
+    ended sessions. A launch prompt is the transcript's first input, equal to one
+    launch_prompts names (Hayden's picks, 2026-12-12); another prompt (`lane open --prompt`, a
+    session started by hand) refuses. The session that wrote the record is left to the other
+    gates, as before. Start times come from the session files and inputs from the transcripts,
+    Claude Code's own, which sandboxed Bash can't write. park runs it twice: on the sessions it
+    found before its gates, and again on the survey's just before the signals, since the gates
+    take up to minutes."""
     lane_id = lane["id"]
     ask = (f"Message the lane (`lane addr {lane_id}`): it writes its record, then rerun "
            f"`lane park {lane_id}`")
@@ -7267,14 +7272,16 @@ def launch_gate(repo: Repo, lane: dict, here: list[dict]) -> None:
         raise LaneError(f"lane {lane_id}'s record can't be read, so its sessions' inputs can't be "
                         f"weighed against it: nothing was signalled. {PARK_HAYDEN}")
     prompts = lanelib.launch_prompts(lane)
-    for s in here:
+    for s in sessions:
         sid, started = sid_of(s), s.get("startedAt")
+        if sid == "?":
+            raise LaneError(shown(f"a session in lane {lane_id} (pid {s.get('pid')}) names no "
+                                  "readable session id, so its inputs can't be read: nothing was "
+                                  f"signalled. {PARK_HAYDEN}"))
         if isinstance(started, bool) or not isinstance(started, (int, float)):
             raise LaneError(shown(f"lane {lane_id}'s session {sid} has no readable start in its "
                                   "session file, so it can't be told from the session that wrote "
                                   f"the record: nothing was signalled. {PARK_HAYDEN}"))
-        if started / 1000 <= mtime - TURN_SLACK:
-            continue
         found = lanelib.transcripts_of(sid)
         if len(found) > 1:
             raise LaneError(shown(f"lane {lane_id}'s session {sid} has {len(found)} transcripts "
@@ -7285,15 +7292,19 @@ def launch_gate(repo: Repo, lane: dict, here: list[dict]) -> None:
         except lanelib.TurnUnread as e:
             raise LaneError(shown(f"lane {lane_id}'s session {sid}'s transcript {found[0]} {e}, "
                                   f"so nothing was signalled. {PARK_HAYDEN}"))
+        cut = mtime - TURN_SLACK
+        if started / 1000 <= cut and (seen.began is None or seen.began <= cut):
+            continue
         if seen.turns == 0 or (seen.turns == 1 and seen.first in prompts and seen.waits is None):
             continue
         why = ("replied with a Waiting on you line" if seen.turns == 1 and seen.first in prompts
                else f"took {seen.turns} inputs" if seen.first in prompts
                else "started from a prompt that isn't its lane's launch prompt")
+        began = max(started / 1000, seen.began or 0)
         raise LaneError(shown(
-            f"lane {lane_id}'s session {sid} started at {clock(started / 1000)}, after its "
-            f"record's last write at {clock(mtime)}, and {why}: it may hold work the record "
-            f"lacks, so nothing was signalled. {ask}"))
+            f"lane {lane_id}'s session {sid} began at {clock(began)}, after its record's last "
+            f"write at {clock(mtime)}, and {why}: it may hold work the record lacks, so nothing "
+            f"was signalled. {ask}"))
 
 
 def park_gates(repo: Repo, lane: dict, path: str, here: list[dict]) -> None:
@@ -7347,13 +7358,19 @@ def mid_turn(lane_id: str, hits: dict[int, Hit], files: list[dict], verb: str) -
     the busy gate's answer before them is stale by the signals, and a session that started or
     took a turn meanwhile would be cut off mid-turn. Waiting is a permission dialog or a
     question to Hayden, which the SIGTERM would lose."""
+    status_gate(lane_id, hit_sessions(hits, files), verb)
+
+
+def hit_sessions(hits: dict[int, Hit], files: list[dict]) -> list[dict]:
+    """The lane sessions among hits, each as its session file's dict (from the same files survey
+    read; {} when none matches its pid and start) with the sid survey proved."""
     sessions = []
     for h in sorted(hits.values(), key=lambda h: h.proc.pid):
         if h.kind == SESSION:
             s = next((f for f in files if f.get("pid") == h.proc.pid
                       and lanelib.start_matches(lanelib.proc_start_of(f), h.proc.start)), {})
             sessions.append(dict(s, sessionId=h.sid))
-    status_gate(lane_id, sessions, verb)
+    return sessions
 
 
 def status_gate(lane_id: str, sessions: list[dict], verb: str) -> None:
@@ -7487,6 +7504,7 @@ def cmd_park(args) -> None:
                       "nothing was signalled", refused,
                       f"End or move them, then rerun `lane park {args.id}`")
     mid_turn(args.id, hits, files, "park")
+    launch_gate(repo, lane, hit_sessions(hits, files))  # again: an input during the gates
     if hits:
         try:
             save_proof(repo, lane, path, hits.values())

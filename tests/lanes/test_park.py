@@ -30,6 +30,14 @@ def turn(text, kind="human"):
             "message": {"role": "user", "content": text}}
 
 
+def approved(plan="# Plan: merge main, then trial"):
+    """Hayden's approval of a plan (ExitPlanMode's result), a minute old."""
+    when = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - 60))  # wall clock
+    return {"type": "user", "timestamp": when, "toolUseResult": {"plan": plan, "filePath": "/p"},
+            "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_1", "content": "approved"}]}}
+
+
 def said(text):
     """A transcript's reply record (lanelib.reply_text), a minute old."""
     when = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - 60))  # wall clock
@@ -284,7 +292,7 @@ class ParkRefusals(ParkBase):
         launch = lanelib.resume_text(".lane/STATUS.md", True, True)
         claude = self.after_pass(turn(launch), said("Merging main."), extra)
         p = self.run_lane("park", "chart-fix")
-        self.assertIn("session sess-after-pass started at", p.stderr)
+        self.assertIn("session sess-after-pass began at", p.stderr)
         self.assertIn("took 2 inputs: it may hold work the record lacks", p.stderr)
         self.assertRefusedUntouched(p, claude)
 
@@ -305,6 +313,53 @@ class ParkRefusals(ParkBase):
         claude = self.after_pass(turn(launch), said("**Waiting on you:**\n- pick the axis"))
         p = self.run_lane("park", "chart-fix")
         self.assertIn("replied with a Waiting on you line", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_a_new_session_whose_plan_hayden_approved_refuses(self):
+        # Review round 3, finding 1: both launches start in plan mode; the approval is input.
+        launch = lanelib.resume_text(".lane/STATUS.md", True, False)
+        claude = self.after_pass(turn(launch), said("Plan ready."), approved(), said("Done."))
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("took 2 inputs: it may hold work the record lacks", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_a_cleared_session_counts_as_new(self):
+        # Review round 3, finding 4: /clear keeps the process, so the session file's start, but
+        # begins a new transcript under a new id: its inputs all come after the record.
+        past = int((time.time() - 3600) * 1000)  # wall clock
+        later = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + 5))  # wall clock
+        claude = self.after_pass(dict(turn("redo the axis"), timestamp=later),
+                                 sid="sess-cleared", startedAt=past)
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("session sess-cleared began at", p.stderr)
+        self.assertIn("started from a prompt that isn't its lane's launch prompt", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_a_session_file_with_no_readable_id_refuses(self):
+        # Review round 3, finding 3: its transcript can't be found, so it can't read as empty.
+        claude = self.after_pass(sessionId="not a sid!")
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("names no readable session id", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_an_input_during_the_gates_refuses(self):
+        # Review round 3, finding 2: gh answers after the first look at the sessions; an input
+        # arriving meanwhile is caught by the second look, just before the signals.
+        launch = lanelib.resume_text(".lane/STATUS.md", True, False)
+        claude = self.after_pass(turn(launch))
+        log = os.path.join(self.home, ".claude", "projects", "-proj-lanes-chart-fix",
+                           "sess-after-pass.jsonl")
+        wrap = os.path.join(self.tmp, "gh-wrap")
+        os.makedirs(wrap)
+        with open(os.path.join(wrap, "gh"), "w") as f:
+            f.write("#!/bin/sh\n"
+                    f"printf '%s\\n' {shlex.quote(json.dumps(turn('one more thing')))} >> "
+                    f"{shlex.quote(log)}\n"
+                    f'exec "{self.fake_bin}/gh" "$@"\n')
+        os.chmod(os.path.join(wrap, "gh"), 0o755)
+        self.env["PATH"] = wrap + os.pathsep + self.env["PATH"]
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("took 2 inputs", p.stderr)
         self.assertRefusedUntouched(p, claude)
 
     def test_the_writers_session_parks_whatever_its_inputs(self):

@@ -362,7 +362,7 @@ an unregistered worktree: `lane whoami` tells you which.
      read again just before the signals (one stopped with Ctrl+Z keeps that status until `fg`);
      `--abandon` never overrides it;
    - a live lane session whose transcript holds a turn newer than the record's last write
-     (any input: Hayden's prompt or dialog answer, a message, a task notice, a `!` or slash
+     (any input: Hayden's prompt, dialog answer or plan approval, a message, a task notice, a `!` or slash
      command), or a reply holding a Waiting on you line, newer than the record's last write
      (one within 3 s before it reads as after), read again just before the signals: it may
      still be working with Hayden. Also a record, or a transcript, that can't say when those

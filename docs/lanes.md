@@ -403,8 +403,9 @@ Why it works this way:
   result, a compaction summary and an `isMeta` record with no `origin` (a loaded skill's body,
   Stop-hook feedback), plus each `queued_command` attachment (input that arrived mid-turn). A
   tool's result is no turn even with an image beside it (10 such records in the local
-  transcripts), except Hayden's answer to a question dialog (`toolUseResult.answers`) and his
-  refusal of a tool call (`toolDenialKind: user-rejected`). A tally of 300 real transcripts
+  transcripts), except Hayden's answer to a question dialog (`toolUseResult.answers`), his
+  approval of a plan (ExitPlanMode's result, `toolUseResult.plan`; added 2026-12-12, review
+  round 3 of lane pass-gate) and his refusal of a tool call (`toolDenialKind: user-rejected`). A tally of 300 real transcripts
   gave the shapes: typed prompts carry `origin.kind` `human`, messages `peer`, background
   notices `task-notification`; `!` commands, slash commands and interrupts carry none. An
   input of a shape not seen yet counts (`auto-continuation`, a usage limit's reset resuming
@@ -898,10 +899,13 @@ commit, the same way, for a lane whose PR merged with nothing new since), or an 
 HEAD or a local commit HEAD is an ancestor of (a PR at any other commit refuses: HEAD's work
 would sit outside it), `handoff-check --gate` (not `--closing`, so a
 `Keep open:` lane parks; not the plain check, so a lane parks right after a `/pass`, whose new
-session started after the handoff it carries), no `handoff?` (gh unavailable fails closed), no lock the lane holds
+session started after the handoff it carries), no live session that came after the record's
+last write (its session file or its first input is later) and took input besides its launch
+prompt, the one `lane open` or a `/pass` starts it with, matched exactly (`launch_gate`, Hayden's
+picks 2026-12-12; a custom prompt or a session started by hand refuses), no `handoff?` (gh unavailable fails closed), no lock the lane holds
 (each config lock and `suite`), no install hold, no busy session, then `done`'s survey and
 self-guard. The gates take a while (a fetch, gh, handoff-check), so the session statuses are
-read again from the session files the survey reads: a session that went busy, or one waiting on
+read again from the session files the survey reads, and `launch_gate` runs again on them: a session that went busy, or one waiting on
 a permission dialog or a question, refuses (every other gate can pass mid-turn, and the SIGTERM
 would cut the turn off or lose the question). A parked lane with a session in it reruns them
 all. The pushed, lock and busy gates guard a cooperative lane against mistakes: the lane's own

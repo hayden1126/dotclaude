@@ -63,6 +63,13 @@ def assistant(t, text="Sent."):
             "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
 
 
+def approval(t):
+    """Hayden's approval of a plan: ExitPlanMode's result, which holds the plan (its shape as
+    recorded on 2026-12-12)."""
+    return dict(tool_result(t), toolUseResult={"plan": "# Plan", "isAgent": False,
+                                               "filePath": "/p.md", "hasTaskTool": True})
+
+
 def answer(t):
     """Hayden's answer to a question dialog: a tool result whose record holds the answers."""
     return dict(tool_result(t), toolUseResult={"answers": {"Pick?": "A"}, "questions": []})
@@ -107,7 +114,7 @@ class LastTurn(unittest.TestCase):
     def test_each_kind_of_input_is_a_turn(self):
         for make, kind in ((typed, "human"), (peer, "peer"), (notice, "task-notification"),
                            (queued, "human"), (bang, None), (answer, "answer"),
-                           (refused, "refusal")):
+                           (approval, "approval"), (refused, "refusal")):
             with self.subTest(make.__name__):
                 self.write(typed(self.t), make(self.t + 30))
                 self.assertEqual(lanelib.last_turn(self.path), (self.t + 30, kind))
@@ -144,7 +151,7 @@ class LastTurn(unittest.TestCase):
         t = self.t
         self.write(typed(t), assistant(t + 5, WAITS), tool_result(t + 6))
         self.assertEqual(lanelib.read_transcript(self.path),
-                         lanelib.Transcript((t, "human"), t + 5, 1, typed(t)["message"]["content"]))
+                         lanelib.Transcript((t, "human"), t + 5, 1, typed(t)["message"]["content"], t))
         for text in ("**Waiting on you:** approve the push", "- Waiting on Hayden: a pick"):
             with self.subTest(text):
                 self.assertEqual(self.waits(typed(t), assistant(t + 5, text)), t + 5)

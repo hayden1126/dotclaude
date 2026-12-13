@@ -2665,8 +2665,9 @@ def turn_kind(rec) -> tuple[bool, str | None]:
     prompt, peer message or task notice that arrived mid-turn). Not a turn: a compaction summary,
     a subagent's record, an isMeta record with no origin (a loaded skill's body, Stop-hook
     feedback, a reminder), and a tool's result (one may carry an image beside it), except
-    Hayden's answer to a question dialog or his refusal of a tool call, which are his input. An
-    input of a shape not seen yet counts."""
+    Hayden's answer to a question dialog, his approval of a plan (ExitPlanMode's result, which
+    holds the plan) or his refusal of a tool call, which are his input. An input of a shape not
+    seen yet counts."""
     if not isinstance(rec, dict) or rec.get("isSidechain"):
         return False, None
     if rec.get("type") == "attachment":
@@ -2685,6 +2686,8 @@ def turn_kind(rec) -> tuple[bool, str | None]:
             result = rec.get("toolUseResult")
             if isinstance(result, dict) and "answers" in result:
                 return True, "answer"
+            if isinstance(result, dict) and "plan" in result:
+                return True, "approval"
             if rec.get("toolDenialKind") == "user-rejected":
                 return True, "refusal"
             return False, None
@@ -2711,12 +2714,13 @@ def reply_text(rec) -> str | None:
 class Transcript(NamedTuple):
     """What read_transcript found: the newest turn as (when, origin kind), and when the newest
     reply that waits on Hayden (waits_on_hayden) was; None for either when there is none. Also
-    how many turns it holds, and the text of the first in file order (turn_text), for `park`'s
-    check that a session took no input but its launch prompt."""
+    how many turns it holds, the text of the first in file order (turn_text) and the oldest
+    turn's time, for `park`'s check that a session took no input but its launch prompt."""
     turn: tuple[float, str | None] | None
     waits: float | None
     turns: int = 0
     first: str | None = None
+    began: float | None = None
 
 
 def turn_text(rec) -> str | None:
@@ -2751,7 +2755,7 @@ def read_transcript(path: str) -> Transcript:
         return Transcript(None, None)
     except OSError as e:
         raise TurnUnread(f"can't be opened ({e.strerror or e})")
-    turn = waits = first = None
+    turn = waits = first = began = None
     turns = 0
     try:
         with os.fdopen(fd, "rb") as f:
@@ -2777,13 +2781,15 @@ def read_transcript(path: str) -> Transcript:
                     turns += 1
                     if turns == 1:
                         first = turn_text(rec)
+                    if began is None or when < began:
+                        began = when
                     if turn is None or when > turn[0]:
                         turn = (when, kind)
                 elif HAYDEN_WAIT.search(text) and waits_on_hayden(text) and (waits is None or when > waits):
                     waits = when
     except OSError as e:
         raise TurnUnread(f"can't be read ({e.strerror or e})")
-    return Transcript(turn, waits, turns, first)
+    return Transcript(turn, waits, turns, first, began)
 
 
 def last_turn(path: str) -> tuple[float, str | None] | None:
