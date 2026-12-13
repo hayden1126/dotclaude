@@ -76,9 +76,10 @@ to the merge when it has no conflict, else a switch and then the merge; or a reb
 base, with init's --next-rebase) and removes .lane-next, refusing first, with nothing changed,
 when that would write a path it can't write here; `drop` removes a clean one, keeping the branch;
 `wait-release`, in a repo that installs from its checkout (or can't tell), exits 0 once no
-installed link points into any lane and, where links read the main checkout, that checkout
-holds the queued PR's merge and (in dotclaude) setup.sh installed from it since, and in any
-other repo at once; 1 at its timeout. `done` refuses a lane while .lane-next stands.
+installed link points into any lane, nothing holds install.lock and, where links read the main
+checkout, that checkout holds the queued PR's merge and (in dotclaude) setup.sh installed from
+it since; in any other repo it exits 0 at once; 1 at its timeout. `done` refuses a lane while
+.lane-next stands.
 
 The lead is the main-checkout session that last acted as lead: a bare `init`, `new`, `adopt`,
 `open` (not `--print`), `done` or `park` that succeeds from an interactive session in the main checkout,
@@ -11053,11 +11054,11 @@ def parser() -> argparse.ArgumentParser:
                         "lines main changed since; gh shows it MERGED)")
     verbs.add_parser("drop", help="remove a clean .lane-next, keeping its branch")
     q = verbs.add_parser("wait-release", help="wait until no installed link points into a "
-                                              "lane and, where links read the main checkout, "
-                                              "it holds the lane's merge (in dotclaude, "
-                                              "installed since); a repo that doesn't install "
-                                              "from its checkout exits 0 at once; exit 1 at "
-                                              "the timeout")
+                                              "lane, nothing holds install.lock and, where "
+                                              "links read the main checkout, it holds the "
+                                              "lane's merge (in dotclaude, installed since); a "
+                                              "repo that doesn't install from its checkout "
+                                              "exits 0 at once; exit 1 at the timeout")
     q.add_argument("--every", type=float, default=NEXT_EVERY, metavar="SECS",
                    help=f"seconds between looks (default {NEXT_EVERY:g})")
     q.add_argument("--timeout", type=float, default=NEXT_TIMEOUT, metavar="SECS",
