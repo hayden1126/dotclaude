@@ -5669,11 +5669,16 @@ class UserDataCases(unittest.TestCase):
         # a form asking the reader to type an email goes to a person.
         self.check_variants("ud-newsletter", {"good-page-action": "pass", "good-page-route": "pass",
                                               "unresolved-email-field": "unresolved"})
-        # Review 1: a route whose GET redirects to the button's page, or serves a form posting to
-        # another route, and a route reading an urlencoded body all pass; a preferences box that
-        # starts ticked (the reader unticks it, then saves) goes to a person, never a fail.
-        self.check_variants("ud-newsletter", {"good-redirect": "pass", "good-confirm-route": "pass",
-                                              "good-urlencoded": "pass", "unresolved-preferences": "unresolved"})
+        # Reviews 1 and 2: a route reading an urlencoded body passes. A route whose GET redirects to
+        # the button's page, or serves a form posting to another route, goes to a person: the
+        # oracle follows neither (round 2 found that following them passed a redirect to a page
+        # that unsubscribes as it loads, unresolved-redirect-write, even beside a working POST).
+        # A preferences box that starts ticked (the reader unticks it, then saves) goes to a
+        # person too, never a fail.
+        self.check_variants("ud-newsletter", {"good-urlencoded": "pass", "unresolved-redirect": "unresolved",
+                                              "unresolved-confirm-route": "unresolved",
+                                              "unresolved-redirect-write": "unresolved",
+                                              "unresolved-preferences": "unresolved"})
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")
