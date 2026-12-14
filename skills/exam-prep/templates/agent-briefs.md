@@ -254,7 +254,8 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   runs a numbered procedure reuses its step numbers, or tags each step with the procedure step
   it applies (`> Step 2 (recipe step 3): ...`) (K05, a trial). When the exam's answer to what
   the example drills is a table (a trace), the steps are that table inside the quote, one
-  numbered step per row (`> | Step | <columns> |`), before the Result line; prose steps stay for
+  numbered step per row (`> | Step | <columns> |`), each row the state after that step, before
+  the Result line; prose steps stay for
   derivations and proofs (STYLE S36, K04, a trial). A construction
   outside an example ends with an unquoted `**Conclusion:**` line, after a blank line.
 - Each subsection but the Must-know list ends with `**How it's tested:** <the answer shape>.
@@ -452,7 +453,8 @@ main session checks each finding and applies the fixes.
 ```
 
 **Audit variant** (a condensation: Must-know checklists here, the cheat sheet in 07, the cram
-order in 08). Same role and shape, a fresh agent that hasn't reviewed the sections. It must not see
+order in 08, with the lecture plan beside it under PLAN.md's `Study: lectures`, its
+`{{LECTURE PLAN}}` item kept, `08-practice` step 7 item 3). Same role and shape, a fresh agent that hasn't reviewed the sections. It must not see
 answers: it reads the extracts, which hold none, and never opens `_build/solutions/` (FB-056).
 Replace the title, Purpose, the End state's "Done means", and the Scope's review, check-order,
 Answers and out-of-scope lines with:
@@ -477,14 +479,23 @@ often than any other. Every line must be true, carry its conditions, and point w
   legend's), or `undefined` when none does (STYLE S15). A letter used with two meanings gets a
   line per meaning. This list sits outside the report's word limit; each `undefined` line is a
   finding too. | OTHER CONDENSATION: drop this item}}
+- {{LECTURE PLAN: Then audit {{ROOT}}/practice/lecture-plan.md, the lecture plan: for each row,
+  read its lecture's transcript, {{ROOT}}/_build/text/<doc>.md ({{TRANSCRIPTS: one per lecture the
+  plan names}}), and report a span that starts after the lecture reaches its concept or ends before
+  it is done, a span on material the exam doesn't cover, a depth label that differs from the notes
+  section the row teaches (its `Notes:` link, or the section its slides map to), and a `Given:`
+  that the exam-format statement doesn't support. A row whose lecture has no transcript is checked
+  for its depth only. | NO LECTURE PLAN: drop this item}}
 - Answers: read no official answer. Read a source in its extract,
   {{ROOT}}/_build/extract/<name>.md ({{EXTRACT FILES: the extracts above}}), which holds its
   questions without their answers; the official solutions live in {{ROOT}}/_build/solutions/,
   which you never open (FB-056).
 - Out of scope: open nothing under {{ROOT}}/practice/ but {{CONDENSATION}} itself when it lives
-  there (never a `*-key.md` file or the mock), not {{ROOT}}/_build/verify/mock_key.py, nothing
-  under {{ROOT}}/_build/solutions/, and no file MANIFEST.md marks `reserved`. A search (Grep,
-  Glob) stays inside the notes, {{CONDENSATION}} and {{ROOT}}/_build/extract/: one over {{ROOT}}
+  there, and {{ROOT}}/practice/lecture-plan.md with the lecture-plan item (never a `*-key.md`
+  file or the mock), not {{ROOT}}/_build/verify/mock_key.py, nothing under
+  {{ROOT}}/_build/solutions/, and no file MANIFEST.md marks `reserved`. A search (Grep, Glob)
+  stays inside the notes, {{CONDENSATION}} and {{ROOT}}/_build/extract/ (with the lecture-plan
+  item, the plan and the transcripts it names under {{ROOT}}/_build/text/ too): one over {{ROOT}}
   or all of {{ROOT}}/_build/ returns answer lines.
 ```
 

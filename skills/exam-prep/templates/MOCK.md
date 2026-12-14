@@ -143,7 +143,7 @@ The finalization order follows the priority queue; ties break alphabetically ([L
 - A computable answer's value is copied from `practice/mock-values-key.md`, which
   `mock_key.py` writes, never worked by hand (hard rule 3).
 - When the exam's answer is a table (a trace), the part's answer is that table, one numbered step
-  per row, right under its `Answer:` line, which keeps the one-line short form `mock_key.py`
+  per row, each row the state after that step, right under its `Answer:` line, which keeps the one-line short form `mock_key.py`
   compares (the final order or value); prose steps stay for derivations and proofs (STYLE S36,
   K04, a trial).
 - With no sheet (`07-cheatsheet` skipped), the STOP line says "(75 minutes, no notes)". With no
