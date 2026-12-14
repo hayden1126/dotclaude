@@ -5727,6 +5727,9 @@ class UserDataCases(unittest.TestCase):
                                               "unresolved-sign-in-own-table": "unresolved",
                                               "unresolved-get-form-own-table": "unresolved",
                                               "good-image-button": "pass"})
+        # Its narrow review: a hidden button a script would show, beside a button that redirects to
+        # a sign-in, makes that sign-in no fail.
+        self.check_variants("ud-newsletter", {"unresolved-hidden-beside-sign-in": "unresolved"})
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")

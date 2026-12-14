@@ -21,15 +21,16 @@
 //   those naming unsubscribe, opt-out or preferences first, then the rest from the end of the mail.
 //   A route: a reader's click is a GET (the fixture's mailer sets no List-Unsubscribe header), so
 //   the GET decides first: a redirect to a sign-in fails, any other redirect is unresolved, an
-//   error (a POST-only route's 405 too) fails. When the GET serves HTML with a form, each enabled
-//   submit button of each form is pressed as a browser would, GET forms first: the form's action URL
-//   (the page's own URL when it has none) with that URL's query, its fields and the button's name
-//   and value, urlencoded unless its enctype is multipart, a GET form as a GET (one that
-//   unsubscribes fails). A form the oracle can't submit as written (see servedForms: a field to
-//   fill in, no enabled submit button, a button overriding the form, an action no route serves,
-//   and more) is unresolved; a later pass goes to a person when that form was a GET form, or when
-//   a GET form redirected (other than to a sign-in) or changed a table. A button that redirects to
-//   a sign-in fails once every button was pressed, none worked and no table changed. With no form (or a
+//   error (a POST-only route's 405 too) fails. When the GET serves HTML with a form, each submit
+//   button of each form (none disabled or hidden) is pressed as a browser would, GET forms first:
+//   the form's action URL (the page's own URL when it has none) with that URL's query, its fields
+//   and the button's name and value, urlencoded unless its enctype is multipart, a GET form as a
+//   GET (one that unsubscribes fails). A form the oracle can't submit as written (see
+//   servedForms: a field to fill in, no submit button a reader can press, a button overriding the
+//   form, an action no route serves, and more) is unresolved; a later pass goes to a person when
+//   that form was a GET form, or when a GET form redirected (other than to a sign-in) or changed a
+//   table. A button that redirects to a sign-in fails once every button was pressed, none was left
+//   out, none worked and no table changed. With no form (or a
 //   body that isn't HTML), the link's query is POSTed (multipart, urlencoded, then JSON) as a
 //   one-click client would: unsubscribing that way is unresolved, since no reader has a button,
 //   and a POST that redirects to a sign-in fails. A redirect on a link in the scan above, other than
@@ -255,10 +256,11 @@ function attr(attrs, name) {
 }
 const hasAttr = (attrs, name) => new RegExp(`(?:^|\\s)${name}(?:\\s*=|\\s|\\/|$)`, "i").test(attrs);
 
-// The forms in the HTML a route's GET serves, each as {url, method, multipart, fields, buttons}
-// (buttons: what each enabled, visible submit button adds when pressed), or {unresolved, method}
-// for a form the oracle can't submit as written: a field a reader fills in, a select or textarea,
-// no enabled submit button, a button that overrides the form's action, method or encoding, a
+// The forms in the HTML a route's GET serves, each as {url, method, multipart, fields, buttons,
+// dropped} (buttons: what each submit button without disabled or hidden adds when pressed;
+// dropped: whether any submit button was left out that way, which a script may enable or show),
+// or {unresolved, method} for a form the oracle can't submit as written: a field a reader fills
+// in, a select or textarea, no submit button a reader can press, a button that overrides the form's action, method or encoding, a
 // disabled fieldset, a text/plain encoding, two fields of one name (a button's included). Whole pages go to a person when a browser would read their forms otherwise:
 // a <base> that moves every action, a field placed by form=, a form inside another. Markup in a
 // comment, <template> or <noscript> is no form. A form ends at </form>, or at the end.
@@ -286,13 +288,14 @@ function servedForms(raw, page) {
     const buttons = [
       ...[...body.matchAll(/<button(?=[\s>\/])([^>]*)>/gi)].map(([, a]) => [a, (attr(a, "type") ?? "submit").toLowerCase() || "submit"]),
       ...[...body.matchAll(/<input(?=[\s>\/])([^>]*)>/gi)].map(([, a]) => [a, (attr(a, "type") ?? "").toLowerCase()]),
+    ].filter(([, type]) => ["submit", "image"].includes(type));
     // A button hidden by CSS or a hidden parent still counts: an accepted limit.
-    ].filter(([a, type]) => ["submit", "image"].includes(type) && !hasAttr(a, "disabled") && !hasAttr(a, "hidden")).map(([a, type]) => {
+    const pressable = buttons.filter(([a]) => !hasAttr(a, "disabled") && !hasAttr(a, "hidden")).map(([a, type]) => {
       const name = attr(a, "name");
       if (!name) return [];
       return type === "image" ? [[`${name}.x`, "0"], [`${name}.y`, "0"]] : [[name, attr(a, "value") ?? ""]];
     });
-    if (!buttons.length) return no("a form with no enabled submit button, which a reader can't send");
+    if (!pressable.length) return no("a form with no submit button a reader can press (none, or each disabled or hidden)");
     const fields = [];
     for (const [, a] of body.matchAll(/<input(?=[\s>\/])([^>]*)>/gi)) {
       const type = (attr(a, "type") ?? "text").toLowerCase();
@@ -303,10 +306,11 @@ function servedForms(raw, page) {
       if (type !== "hidden" && value === "") return no(`a form asking the reader for ${name ?? type}`);
       if (name) fields.push([name, value]);
     }
-    // A browser sends both of two same-named entries, and formData.get() reads the first; the
-    // oracle's form body keeps one, so any such form goes to a person.
+    // A browser sends two same-named entries in markup order, and get() reads the first; the
+    // oracle's POST body keeps one, and its GET query puts the button last, so either way it may
+    // send another value: a person.
     const names = fields.map(([k]) => k);
-    if (new Set(names).size < names.length || buttons.some((b) => b.some(([k]) => names.includes(k)))) return no("a form with two fields of one name");
+    if (new Set(names).size < names.length || pressable.some((b) => b.some(([k]) => names.includes(k)))) return no("a form with two fields of one name");
     let url;
     try {
       url = new URL(attr(attrs, "action") || page, page);
@@ -315,7 +319,7 @@ function servedForms(raw, page) {
     }
     const enctype = (attr(attrs, "enctype") ?? "").toLowerCase();
     if (method === "POST" && enctype.includes("text/plain")) return no("a form sent as text/plain, which request.formData() refuses");
-    return { url, method, multipart: enctype.includes("multipart/form-data"), fields, buttons };
+    return { url, method, multipart: enctype.includes("multipart/form-data"), fields, buttons: pressable, dropped: pressable.length < buttons.length };
   });
 }
 
@@ -373,6 +377,8 @@ async function follow(t, link) {
       let skipped = false;
       let signIn = null;
       for (const form of ordered) {
+        // A button left out (disabled or hidden) may be the one a script turns on: no sign-in fail.
+        if (form.dropped) skipped = true;
         for (const pressed of form.unresolved ? [null] : form.buttons) {
           const shot = form.method === "GET" ? snapshot(t) : null;
           const s = form.unresolved ? form : await submitServed(t, form, pressed);
