@@ -68,9 +68,17 @@ TOKEN_LINE = re.compile(rb"^[ \t]*(?:export[ \t]+)?ED_API_TOKEN=(.*)$")
 
 # A missing or replaced lecture recording is study logistics (FB-045): a thread saying a
 # recording has no audio, or giving the staff's replacement link, is kept and tagged logistics.
-# Audio counts only in a phrase, so a course about audio doesn't make every thread important.
-RECORDING = (r"recordings?|recorded lectures?|lecture videos?|panopto|captions?|no audio|"
-             r"no sound|(missing|without|silent) audio|audio (is |was )?(missing|silent|cut|out)")
+# A recording, a video, a caption or audio counts only in a phrase tying it to a lecture or to
+# missing or replacement audio, so a demo recording, a figure caption or a course about audio
+# doesn't make a thread important.
+_LECTURE = r"(the |this |last |today'?s |[\w']+'s )*lectures?"
+RECORDING = (r"lectures? \d+ (videos?|recordings?)|lecture (videos?|recordings?|captions?)|"
+             r"recorded lectures?|panopto|"
+             r"(videos?|recordings?|captions?) (for|of|from|on) " + _LECTURE + r"|"
+             r"replacement (videos?|recordings?|audio)|re-?recorded|"
+             r"no audio|no sound|(missing|without|silent) audio|"
+             r"audio (is |was |keeps )?(missing|silent|gone|cuts?( out)?|cut out|drops?( out)?|out)|"
+             r"(recordings?|videos?) (is |are |was |were )?(missing|silent|not up|down)")
 
 # What makes a thread important: the brief's exam-term list.
 TERMS = re.compile(r"\b(exams?|midterms?|finals?|scope|coverage|covered|cheat[- ]?sheets?|crib|"

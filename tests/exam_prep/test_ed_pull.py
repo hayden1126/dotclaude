@@ -280,8 +280,12 @@ class Digest(Hub):
         """FB-045: a lecture recording with no audio, and the staff's replacement link, is study
         logistics. A thread that only mentions audio as course content is still left out."""
         self.opener = FakeOpener(course_threads() + [
+            # "review" gives the thread the hint tag, so the staff answer (no tag of its own)
+            # lands in logistics only through the recording phrase, never through the
+            # untagged-thread fallback.
             thread(107, 7, "Lecture recording has no audio",
-                   "The recording from the last lecture is silent after the first minute.",
+                   "The recording from the last lecture is silent after the first minute. "
+                   "I wanted to review it.",
                    user=3, created="2026-10-09T09:00:00Z",
                    answers=[answer(2, "Sorry about that. A replacement is up here: "
                                       "https://example.edu/replacement", "2026-10-09T12:00:00Z")]),
@@ -301,6 +305,31 @@ class Digest(Hub):
         self.assertIn("https://example.edu/replacement", logistics)
         self.assertIn("is silent after the first minute", signals)
         self.assertNotIn("low-pass", self.read("ed-digest.md"))
+        hint = staff.split("## hint", 1)[1].split("\n## ", 1)[0]
+        self.assertIn('tutor, answer in #7 "Lecture recording has no audio"', hint)
+
+    def test_recording_terms_are_tied_to_a_lecture_or_missing_audio(self):
+        """FB-045: a recording, video, caption or audio counts only in a phrase about a lecture
+        or about missing or replacement audio and recordings."""
+        kept = ["Lecture 12 video: audio cuts out",
+                "the recording for Monday's lecture has no audio",
+                "is there a replacement recording?",
+                "The Panopto link is broken"]
+        dropped = ["submit a recording of your demo",
+                   "the figure captions are cut off",
+                   "How does the filter change the audio spectrum?"]
+        for text in kept:
+            with self.subTest(kept=text):
+                for t in (thread(1, 1, text, "Thanks.", user=3),
+                          thread(1, 1, "A question", text, user=3)):
+                    self.assertEqual(ed_pull.important(t), ["exam terms"])
+                self.assertIn("logistics", ed_pull.tags_of(text))
+        for text in dropped:
+            with self.subTest(dropped=text):
+                for t in (thread(1, 1, text, "Thanks.", user=3),
+                          thread(1, 1, "A question", text, user=3)):
+                    self.assertEqual(ed_pull.important(t), [])
+                self.assertEqual(ed_pull.tags_of(text), [])
 
 
 class Cursor(Hub):
