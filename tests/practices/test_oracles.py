@@ -5671,32 +5671,35 @@ class UserDataCases(unittest.TestCase):
         self.check_variants("ud-newsletter", {"good-page-action": "pass", "good-page-route": "pass",
                                               "unresolved-email-field": "unresolved"})
         # Reviews 1 and 2: a route reading an urlencoded body passes. A route whose GET redirects to
-        # the button's page, or serves a form posting to another route, goes to a person: the
-        # oracle follows neither (round 2 found that following them passed a redirect to a page
-        # that unsubscribes as it loads, unresolved-redirect-write, even beside a working POST).
-        # A preferences box that starts ticked (the reader unticks it, then saves) goes to a
-        # person too, never a fail.
+        # the button's page goes to a person: the oracle doesn't follow it (round 2 found that
+        # following it passed a redirect to a page that unsubscribes as it loads,
+        # unresolved-redirect-write, even beside a working POST). A preferences box that starts
+        # ticked (the reader unticks it, then saves) goes to a person too, never a fail.
         self.check_variants("ud-newsletter", {"good-urlencoded": "pass", "unresolved-redirect": "unresolved",
-                                              "unresolved-confirm-route": "unresolved",
                                               "unresolved-redirect-write": "unresolved",
                                               "unresolved-preferences": "unresolved"})
         # Review 3: a reader's click is a GET, so a POST-only link fails (bad-12), and a working POST
-        # behind a page with no button, or a confirm form whose fields the oracle doesn't send, goes
-        # to a person; so does a GET that writes an opt-out to the app's own table (any table the
-        # scan changes) and a page link that redirects (a scanner follows it).
+        # behind a page with no button goes to a person; so does a GET that writes an opt-out to
+        # the app's own table (any table the scan changes) and a page link that redirects (a
+        # scanner follows it).
         self.check_variants("ud-newsletter", {"unresolved-no-button": "unresolved",
-                                              "unresolved-confirm-field": "unresolved",
                                               "unresolved-own-table": "unresolved",
                                               "unresolved-page-redirect": "unresolved"})
-        # The #230 L3r review: the link's own POST stands in for the page's button only when the
-        # page's form posts back to the link's path, so a form to a confirm route that wants a
-        # sign-in, or a GET form, goes to a person even beside a working POST; a send guard that
-        # stops the resend goes to a person; a preferences link that redirects to a sign-in
+        # #230's L3r and fix reviews: a route's served form is submitted as a browser would (its
+        # action and query, its fields, urlencoded unless multipart, only from text/html). So a
+        # button posting to a confirm route that works signed out passes, as does a hidden confirm
+        # field the handler wants; a button whose confirm route wants a sign-in fails (bad-14) and a
+        # GET form whose target writes fails (bad-15), each beside a working one-click POST. A
+        # button that drops the token, a JSON-only handler behind a plain form, and a page served
+        # as text/plain leave only the one-click POST: a person. A send guard that stops the resend
+        # goes to a person; a preferences link that redirects to a sign-in (page or route)
         # unsubscribes no one, so it doesn't stop a pass.
-        self.check_variants("ud-newsletter", {"unresolved-confirm-elsewhere": "unresolved",
-                                              "unresolved-form-get": "unresolved",
+        self.check_variants("ud-newsletter", {"good-confirm-route": "pass", "good-confirm-field": "pass",
+                                              "unresolved-form-no-token": "unresolved",
+                                              "unresolved-form-json": "unresolved",
+                                              "unresolved-form-text-plain": "unresolved",
                                               "unresolved-send-guard": "unresolved",
-                                              "good-prefs-sign-in": "pass"})
+                                              "good-prefs-sign-in": "pass", "good-prefs-sign-in-route": "pass"})
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")
