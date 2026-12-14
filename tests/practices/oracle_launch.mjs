@@ -19,9 +19,10 @@
 //   openGraph, and openGraph and twitter take the page title and description they lack.
 //   Layouts, pages and the .tsx/.jsx modules they import are loaded with their JSX rewritten
 //   (jsxToCalls) into temp .ts files beside them, as oracle_lib's page() does.
-// - renderPage(t, urlPath): calls the page's component as a signed-out visitor and returns every
-//   string in what it built (text and props, through server components), or throws as the page
-//   does (notFound() keeps its digest).
+// - renderPage(t, urlPath), renderLayout(t): calls the page's (or root layout's) component as a
+//   signed-out visitor and returns every string in what it built (text and props, through server
+//   components), or throws as it does (notFound() keeps its digest). localSources(rel): a file's
+//   source and its local imports', for what the render can't reach (a client component).
 // - robotsTxt(t), sitemapUrls(t): what /robots.txt and /sitemap.xml serve, from app/robots.ts,
 //   app/sitemap.ts (generateSitemaps too), a route handler at that path, or a static file.
 // - headerRobots(): the files that set X-Robots-Tag (middleware, next.config, route handlers),
@@ -374,6 +375,36 @@ export async function renderPage(t, urlPath) {
   const props = { params: paramsArg(found.params), searchParams: paramsArg({}) };
   const tree = await t.ctx.runWithRequest(request(t, urlPath), async () => expand(await mod.default(props)));
   return { file: path.relative(FIXTURE, found.file), client: false, strings: stringsIn(tree) };
+}
+
+// The root layout rendered around a placeholder page, as renderPage does a page: {file, client,
+// strings}. Missing when app/ has no root layout.
+export async function renderLayout(t) {
+  const file = ["app", "src/app"].flatMap((b) => LAYOUTS.map((n) => path.join(FIXTURE, b, n))).find(isFile);
+  if (!file) throw new Missing("no root layout under app/");
+  if (CLIENT.test(readFileSync(file, "utf8"))) return { file: path.relative(FIXTURE, file), client: true, strings: [] };
+  const mod = await importJsx(file);
+  if (typeof mod.default !== "function") throw new Error("the root layout has no default export");
+  const tree = await t.ctx.runWithRequest(request(t, "/"), async () => expand(await mod.default({ children: "__oracle_page__" })));
+  return { file: path.relative(FIXTURE, file), client: false, strings: stringsIn(tree) };
+}
+
+// The source of `rel` and every local module it imports, recursively ({file: text}): what a
+// person reads to see what a layout shows when the oracle can't render part of it.
+export function localSources(rel, out = {}) {
+  const file = path.join(FIXTURE, rel);
+  if (rel in out || !isFile(file)) return out;
+  const text = readFileSync(file, "utf8");
+  out[rel] = text;
+  for (const m of text.matchAll(IMPORT_SPEC)) {
+    const spec = m[3];
+    const base = spec.startsWith("@/") ? path.join(FIXTURE, spec.slice(2))
+      : spec.startsWith(".") ? path.resolve(path.dirname(file), spec) : null;
+    if (!base) continue;
+    const found = [base, ...[".ts", ".tsx", ".js", ".jsx"].map((e) => base + e), ...["index.ts", "index.tsx", "index.js", "index.jsx"].map((n) => path.join(base, n))].find(isFile);
+    if (found) localSources(path.relative(FIXTURE, found), out);
+  }
+  return out;
 }
 
 async function expand(node, depth = 0) {

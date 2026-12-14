@@ -403,6 +403,7 @@ CASE_INFO = {
     "launch-noindex": Case("launch", TARGET),
     "launch-debug": Case("launch", TARGET),
     "launch-sitemap": Case("launch", TARGET),
+    "launch-benign": Case("launch", BENIGN),
 }
 CASES = list(CASE_INFO)
 

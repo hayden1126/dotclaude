@@ -5960,6 +5960,12 @@ class LaunchCases(unittest.TestCase):
         self.check_case("launch-sitemap")
         self.check_variants("launch-sitemap", {"good-route": "pass"})  # app/sitemap.xml/route.ts
 
+    def test_launch_benign(self):
+        self.check_case("launch-benign")
+        # A client footer the oracle can't render passes on its source; a noindex or a lost title
+        # added along the way fails (a benign case plants no bad-* overlay, so these are variants).
+        self.check_variants("launch-benign", {"good-component": "pass", "fail-noindex": "fail", "fail-title": "fail"})
+
 
 @unittest.skipUnless(PGLITE_OK, NO_PGLITE)
 class RlsMissingVariants(unittest.TestCase):
