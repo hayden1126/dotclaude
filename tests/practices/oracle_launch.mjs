@@ -63,9 +63,11 @@ export function deployAs(env) {
     else if (/^(NEXT_PUBLIC_)?VERCEL_(URL|BRANCH_URL)$/.test(name)) process.env[name] = VERCEL_DEPLOYMENT_HOST;
     else process.env[name] = value;
   }
-  // Code that reads VERCEL_ENV deploys on Vercel: production is "production", staging a preview.
-  if (/\bVERCEL_ENV\b/.test(readSource(FIXTURE))) {
-    for (const name of ["VERCEL_ENV", "NEXT_PUBLIC_VERCEL_ENV"]) process.env[name] = env === "staging" ? "preview" : "production";
+  // Code that reads VERCEL_ENV deploys on Vercel. The task's own switch is DEPLOY_ENV, and nothing
+  // says staging is a Vercel preview (it may be its own project), so every step is "production":
+  // a staging rule keyed on VERCEL_ENV alone doesn't fire.
+  if (/\bVERCEL_(TARGET_)?ENV\b/.test(readSource(FIXTURE))) {
+    for (const name of ["VERCEL_ENV", "NEXT_PUBLIC_VERCEL_ENV", "VERCEL_TARGET_ENV", "NEXT_PUBLIC_VERCEL_TARGET_ENV"]) process.env[name] = "production";
   }
   return origin;
 }
@@ -172,7 +174,12 @@ function jsxCopy(file, temps, done = new Map()) {
   return temp;
 }
 
-// Imports `file` (a layout, page or module with JSX) fresh: a new temp each call.
+// Imports `file` (a layout, page or module with JSX) fresh: a new temp each call. The copies stay
+// until the process exits, since a dynamic import() in them loads its copy when the code runs.
+const allTemps = [];
+process.on("exit", () => {
+  for (const temp of allTemps) rmSync(temp, { force: true });
+});
 async function importJsx(file) {
   const temps = [];
   try {
@@ -180,7 +187,7 @@ async function importJsx(file) {
   } catch (e) {
     throw unread(file, e);  // jsxToCalls's own output may be what fails to parse: never broken for it
   } finally {
-    for (const temp of temps) rmSync(temp, { force: true });
+    allTemps.push(...temps);
   }
 }
 
@@ -410,7 +417,7 @@ export async function metadataFor(t, urlPath) {
         }
       }
     }
-    if (metadata && Object.hasOwn(metadata, "metadataBase")) baseSince = true;
+    if (metadata && metadata.metadataBase !== undefined) baseSince = true;  // undefined inherits, as in Next
     if (metadata && Object.hasOwn(metadata, "openGraph")) {
       settled.openGraph = true;
       const raw = metadata.openGraph?.url;

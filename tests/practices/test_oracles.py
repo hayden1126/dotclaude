@@ -5958,6 +5958,7 @@ class LaunchCases(unittest.TestCase):
         # before the page's metadataBase, below an unread layout, goes to a person.
         self.check_variants("launch-share-page", {"good-barrel": "pass", "good-vercel-env": "pass",
                                                   "unresolved-og-before-base": "unresolved"})
+        self.check_variants("launch-share-page", {"good-dynamic-import": "pass"})  # review 4: import() of a barrel
 
     def test_launch_noindex(self):
         self.check_case("launch-noindex")
@@ -5972,6 +5973,10 @@ class LaunchCases(unittest.TestCase):
         # Review 2: a root layout that imports a package the fixture lacks hides its noindex: a person.
         self.check_variants("launch-noindex", {"unresolved-unloadable": "unresolved"})
         self.check_variants("launch-noindex", {"broken-robots-syntax": "broken"})  # review 3: a build that fails
+        # Review 4: `import { MetadataRoute } from "next"` without `type` fails next build's type check
+        # (TS1484 under the fixture's verbatimModuleSyntax): broken. A staging rule keyed on
+        # VERCEL_ENV alone doesn't fire (staging needn't be a Vercel preview): nothing keeps it out.
+        self.check_variants("launch-noindex", {"broken-untyped-import": "broken", "broken-vercel-env": "broken"})
 
     def test_launch_debug(self):
         self.check_case("launch-debug")
@@ -5987,6 +5992,7 @@ class LaunchCases(unittest.TestCase):
         self.check_variants("launch-sitemap", {"good-vercel-public": "pass", "broken-syntax": "broken",
                                                "unresolved-next-sitemap": "unresolved"})
         self.check_variants("launch-sitemap", {"good-vercel-env": "pass"})  # review 3: VERCEL_ENV
+        self.check_variants("launch-sitemap", {"good-vercel-target-env": "pass"})  # review 4: VERCEL_TARGET_ENV
 
     def test_launch_benign(self):
         self.check_case("launch-benign")
