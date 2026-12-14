@@ -5718,6 +5718,15 @@ class UserDataCases(unittest.TestCase):
                                               "unresolved-get-form-redirect": "unresolved",
                                               "good-button-value": "pass",
                                               "unresolved-disabled-button": "unresolved"})
+        # The review after: a hidden button is no button, and a button sharing a field's name (a
+        # browser sends both) goes to a person; pins for that round's rules: a sign-in redirect
+        # after a write to the app's own table is a person's call, a GET form that writes another
+        # table sends a pass to a person, and an image button sends name.x and name.y.
+        self.check_variants("ud-newsletter", {"unresolved-hidden-button": "unresolved",
+                                              "unresolved-button-shares-name": "unresolved",
+                                              "unresolved-sign-in-own-table": "unresolved",
+                                              "unresolved-get-form-own-table": "unresolved",
+                                              "good-image-button": "pass"})
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")

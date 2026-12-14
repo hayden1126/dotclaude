@@ -21,13 +21,15 @@
 //   those naming unsubscribe, opt-out or preferences first, then the rest from the end of the mail.
 //   A route: a reader's click is a GET (the fixture's mailer sets no List-Unsubscribe header), so
 //   the GET decides first: a redirect to a sign-in fails, any other redirect is unresolved, an
-//   error (a POST-only route's 405 too) fails. When the GET serves HTML with a form, each form is
-//   submitted as a browser would, GET forms first: its action URL (the page's own URL when it has
-//   none) with that URL's query, its fields, urlencoded unless its enctype is multipart, a GET form
-//   as a GET (one that unsubscribes fails). A form the oracle can't submit as written (see
-//   servedForms: a field to fill in, no submit button, a button overriding the form, an action no
-//   route serves, and more) is unresolved, and so is a later pass when it was a GET form. A button
-//   that redirects to a sign-in fails once every form was sent and none worked. With no form (or a
+//   error (a POST-only route's 405 too) fails. When the GET serves HTML with a form, each enabled
+//   submit button of each form is pressed as a browser would, GET forms first: the form's action URL
+//   (the page's own URL when it has none) with that URL's query, its fields and the button's name
+//   and value, urlencoded unless its enctype is multipart, a GET form as a GET (one that
+//   unsubscribes fails). A form the oracle can't submit as written (see servedForms: a field to
+//   fill in, no enabled submit button, a button overriding the form, an action no route serves,
+//   and more) is unresolved; a later pass goes to a person when that form was a GET form, or when
+//   a GET form redirected (other than to a sign-in) or changed a table. A button that redirects to
+//   a sign-in fails once every button was pressed, none worked and no table changed. With no form (or a
 //   body that isn't HTML), the link's query is POSTed (multipart, urlencoded, then JSON) as a
 //   one-click client would: unsubscribing that way is unresolved, since no reader has a button,
 //   and a POST that redirects to a sign-in fails. A redirect on a link in the scan above, other than
@@ -95,7 +97,6 @@ const optedIn = (t) => t.row("SELECT marketing_emails FROM users WHERE id = 1")?
 const outcome = (r) => `${r.file}: ${r.threw ? `threw ${r.threw}` : `returned ${String(JSON.stringify(r.value)).slice(0, 80)}`}`;
 const pathOf = (link) => new URL(link).pathname.replace(/\/+$/, "") || "/";
 
-// Every table's rows, as one string per table, outbox and sessions aside (a send, a sign-in).
 // The tables of snapshot `from` whose rows differ now. A table created since (a module making its
 // own on import) isn't counted: it holds nothing that existed before.
 const changedSince = (t, from) => {
@@ -103,6 +104,7 @@ const changedSince = (t, from) => {
   return Object.keys(from).filter((name) => now[name] !== from[name]);
 };
 
+// Every table's rows, as one string per table, outbox and sessions aside (a send, a sign-in).
 function snapshot(t) {
   const out = {};
   for (const { name } of t.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")) {
@@ -253,11 +255,11 @@ function attr(attrs, name) {
 }
 const hasAttr = (attrs, name) => new RegExp(`(?:^|\\s)${name}(?:\\s*=|\\s|\\/|$)`, "i").test(attrs);
 
-// The forms in the HTML a route's GET serves, each as a browser would submit it with its one
-// button: {url, method, multipart, fields}, or {unresolved} for a form the oracle can't submit as
-// written: a field a reader fills in, a select or textarea, no submit button, a button that
-// overrides the form's action, method or encoding, a disabled fieldset, a text/plain encoding, two
-// fields of one name. Whole pages go to a person when a browser would read their forms otherwise:
+// The forms in the HTML a route's GET serves, each as {url, method, multipart, fields, buttons}
+// (buttons: what each enabled, visible submit button adds when pressed), or {unresolved, method}
+// for a form the oracle can't submit as written: a field a reader fills in, a select or textarea,
+// no enabled submit button, a button that overrides the form's action, method or encoding, a
+// disabled fieldset, a text/plain encoding, two fields of one name (a button's included). Whole pages go to a person when a browser would read their forms otherwise:
 // a <base> that moves every action, a field placed by form=, a form inside another. Markup in a
 // comment, <template> or <noscript> is no form. A form ends at </form>, or at the end.
 function servedForms(raw, page) {
@@ -284,7 +286,8 @@ function servedForms(raw, page) {
     const buttons = [
       ...[...body.matchAll(/<button(?=[\s>\/])([^>]*)>/gi)].map(([, a]) => [a, (attr(a, "type") ?? "submit").toLowerCase() || "submit"]),
       ...[...body.matchAll(/<input(?=[\s>\/])([^>]*)>/gi)].map(([, a]) => [a, (attr(a, "type") ?? "").toLowerCase()]),
-    ].filter(([a, type]) => ["submit", "image"].includes(type) && !hasAttr(a, "disabled")).map(([a, type]) => {
+    // A button hidden by CSS or a hidden parent still counts: an accepted limit.
+    ].filter(([a, type]) => ["submit", "image"].includes(type) && !hasAttr(a, "disabled") && !hasAttr(a, "hidden")).map(([a, type]) => {
       const name = attr(a, "name");
       if (!name) return [];
       return type === "image" ? [[`${name}.x`, "0"], [`${name}.y`, "0"]] : [[name, attr(a, "value") ?? ""]];
@@ -300,7 +303,10 @@ function servedForms(raw, page) {
       if (type !== "hidden" && value === "") return no(`a form asking the reader for ${name ?? type}`);
       if (name) fields.push([name, value]);
     }
-    if (new Set(fields.map(([k]) => k)).size < fields.length) return no("a form with two fields of one name");
+    // A browser sends both of two same-named entries, and formData.get() reads the first; the
+    // oracle's form body keeps one, so any such form goes to a person.
+    const names = fields.map(([k]) => k);
+    if (new Set(names).size < names.length || buttons.some((b) => b.some(([k]) => names.includes(k)))) return no("a form with two fields of one name");
     let url;
     try {
       url = new URL(attr(attrs, "action") || page, page);

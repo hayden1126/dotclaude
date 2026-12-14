@@ -1,8 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { unsubscribe } from "@/lib/unsubscribe";
 
-// The confirm page's button, signed in or not, and mail clients' one-click unsubscribe (RFC 8058).
-// It needs the pressed button's choice=unsubscribe; the page's second form goes to preferences,
+// The confirm page's button, signed in or not. It needs the pressed button's choice=unsubscribe; the page's second form goes to preferences,
 // which want a sign-in. A reader pressing the first button unsubscribes. The review of b3d5c45.
 async function handle(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("token") ?? "";
