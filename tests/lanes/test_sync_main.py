@@ -389,6 +389,95 @@ class SyncMain(LanesRepo):
         self.assertIn("refs/remotes/origin/main was left where it is", err)
         os.unlink(os.path.join(self.common, "logs", "refs", "remotes", "origin", "main"))
 
+    def serve_fifo(self, path, content, armed, then):
+        """A writer feeding each reader of the fifo at path; then() once armed. Returns (stop,
+        thread, fired, errors); the writer gives up 60 s in, so a test never hangs on it."""
+        stop, fired, errors = threading.Event(), [], []
+
+        def writer():
+            deadline = time.monotonic() + 60
+            while not stop.is_set() and time.monotonic() < deadline:
+                try:
+                    fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+                except OSError:  # ENXIO: no reader yet; ENOENT: replaced by git's rename
+                    time.sleep(0.005)
+                    continue
+                try:
+                    if not fired and armed():
+                        fired.append(then())
+                    os.write(fd, content)
+                except OSError as e:  # a reader gone before the write: say so, keep serving
+                    errors.append(e)
+                finally:
+                    os.close(fd)
+                time.sleep(0.05)  # let that reader see EOF and close before the next open
+        t = threading.Thread(target=writer)
+        t.start()
+        return stop, t, fired, errors
+
+    def test_a_fifo_at_the_ref_it_moves_refuses(self):
+        # LR8: a fifo at the loose ref sync-main moves is a tripwire finding.
+        proven = self.land({"hooks/x.sh": REAL})
+        self.git("fetch", "-q", "origin")
+        old = self.git("rev-parse", f"{proven}^1").strip()
+        self.git("update-ref", "refs/remotes/origin/main", old)
+        ref = os.path.join(self.common, "refs", "remotes", "origin", "main")
+        os.unlink(ref)
+        os.mkfifo(ref)
+        stop, t, fired, errors = self.serve_fifo(
+            ref, f"{old}\n".encode(), lambda: os.path.exists(ref + ".lock"),
+            lambda: self.link_reflog("refs/remotes/origin/main"))
+        try:
+            rc, out, err = self.sync_in("7")
+        finally:
+            stop.set()
+            t.join()
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(ref)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(os.path.join(self.common, "logs", "refs", "remotes", "origin", "main"))
+        self.assertEqual([self.read(v) for v in fired], [], err)
+        self.assertEqual(errors, [])
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("refs/remotes/origin/main is a fifo", err)
+
+    def test_a_fifo_at_config_refuses(self):
+        # LR8: a fifo at the shared config is a tripwire finding.
+        proven = self.land({"hooks/x.sh": REAL})
+        self.git("fetch", "-q", "origin")
+        self.git("update-ref", "refs/remotes/origin/main", f"{proven}^1")
+        config = os.path.join(self.common, "config")
+        with open(config, "rb") as f:
+            text = f.read()
+        os.rename(config, config + ".real")
+        os.mkfifo(config)
+        passed = threading.Event()
+        stop, t, fired, errors = self.serve_fifo(
+            config, text, passed.is_set, lambda: self.link_reflog("refs/remotes/origin/main"))
+
+        def patches(mod):
+            real = mod.tamper_gate
+
+            def gate(repo, then):
+                out = real(repo, then)
+                if then.startswith("refs/remotes/origin/main was not moved"):
+                    passed.set()
+                return out
+            return [mock.patch.object(mod, "tamper_gate", gate)]
+        try:
+            rc, out, err = self.sync_in("7", patches=patches)
+        finally:
+            stop.set()
+            t.join()
+            os.unlink(config)
+            os.rename(config + ".real", config)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(os.path.join(self.common, "logs", "refs", "remotes", "origin", "main"))
+        self.assertEqual([self.read(v) for v in fired], [], err)
+        self.assertEqual(errors, [])
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("config is a fifo", err)
+
     def test_a_status_md_the_lead_deleted_stays_deleted(self):
         # The carry removes from the merge a STATUS.md the lead's branch lacks, in the bare
         # store (update-index --force-remove refuses there).

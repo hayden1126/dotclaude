@@ -26,7 +26,7 @@ Build web UIs that work on mobile and desktop the first time. Each rule is a sca
 - **A layout bug's cause is a hypothesis until you measure it.** Flex/grid/sticky/overflow behaviour is emergent: unreadable from the source, and agreeing code-readers (or subagents) just share one blind spot. Reproduce in the runtime and measure (heights, computed styles) before naming the mechanism. Scar: a table that "disappeared after continue" read as scroll-off in the code; measuring showed it collapsed 389px→0px, because a scroll-container flex item (`.p-table`, `overflow-x:auto`) has `min-height:auto = 0` and caves in when its flex parent overflows.
 
 ## Touch is not hover — design for the finger first
-- **`:hover` latches on touch:** it stays applied after a tap until you tap elsewhere. Drop hover colour changes or gate them in `@media (hover:hover)`.
+- **`:hover` latches on touch:** it stays applied after a tap until you tap elsewhere. Drop hover colour changes, or gate them on the primary pointer: hover styles under `@media not all and (pointer: coarse)`, the touch fallback under `@media (pointer: coarse)`, `matchMedia('(pointer: coarse)')` in JS. `(hover: hover)` matches the same devices but can fail with a mouse: Brave on Windows that has turned off GPU access after repeated GPU crashes reports no hover until it restarts.
 - **`font-size:16px` on every text input**, or iOS zooms the page on focus.
 - **≥44px tap targets** — small padding on a 13px button is not tappable. Lean on native `type="search"` for the clear affordance.
 - **Off-canvas drawers need focus trap + Escape + backdrop close + body scroll-lock**, and restore focus to the opener on close.
@@ -38,7 +38,7 @@ Build web UIs that work on mobile and desktop the first time. Each rule is a sca
 - **Edit copy, not identifiers:** when rewording, change only reader-visible strings; leave JSON keys, CSS classes, HTML ids, and function names alone so anchors, search, and highlight keep working.
 
 ## Overlays, highlight, i18n
-- **Reveal without reflow:** `position:absolute`, kept painted at `opacity:0` (not `display:none`), gated `@media(hover:hover)`; `pointer-events:auto` on the *revealed* state only. Guard tap-to-reveal against taps on links (`closest('a')`) and mid-selection (`!getSelection().isCollapsed`).
+- **Reveal without reflow:** `position:absolute`, kept painted at `opacity:0` (not `display:none`), gated `@media not all and (pointer: coarse)`; `pointer-events:auto` on the *revealed* state only. Guard tap-to-reveal against taps on links (`closest('a')`) and mid-selection (`!getSelection().isCollapsed`).
 - **Highlight without mutating the DOM:** CSS Custom Highlight API + a `TreeWalker` building `Range`s beats `<mark>` spans that clobber nested markup; skip chrome subtrees (`.prov`, `.badge`, the input) and `display:none` nodes; degrade to a no-op on old browsers.
 - **i18n swaps text in place:** ship both languages inline, swap `textContent` + `placeholder` + `document.title` + SVG `<text>`, persist in `localStorage`, fall back to English, then **re-run search/highlight** — the swap replaced the nodes the ranges pointed into. Keep numbers, IDs, and brand names language-neutral; a single-label toggle shows the language you'd switch TO.
 

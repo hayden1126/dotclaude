@@ -6,7 +6,7 @@
 > [[dotclaude-chrome-devtools-wsl]]). Per-effort design lives in the repo's `PLAN.md` or its doc,
 > not only under `~/.claude/plans/`, which the next plan overwrites ([[plan-file-not-durable]]).
 
-Last updated: 2026-11-08
+Last updated: 2026-12-13
 Base: `main`. For branch / PR / push state, run `gh pr list` and `git log main..HEAD` (derive it; not
 stored here).
 Lead branch: `chore/after-pr4` (the lead's STATUS commits; the lane next in merge order carries
@@ -297,6 +297,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     fails on main's baseline too, so every trial shows it as none of the merge's. Needs a
     classification in `tests/delegation/command_inventory.py` (Hayden's call if it should be a
     deny, as accept-program was); rides in the next PC lane PR that touches tests/delegation.
+    Hayden picked **ask** (2026-12-13): an `ask` rule `Bash(claude *--allow-account-switch*)` plus
+    the inventory entry; the next lane that touches tests/delegation or settings.json takes it.
   - **Sandbox-only failure (seen 2026-12-13, pass-gate):** tests/pass
     `test_pass_guards.Pending.test_a_second_call_refuses_and_cancel_ends_the_first` fails inside
     the Bash sandbox, on origin/main too, and passes in `lane trial` (sandbox off). Unowned; a
@@ -703,12 +705,36 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - **A CLAUDE.md line on recommended options** (fixed in #190, Hayden's pick
     2026-11-17): a recommended option states its expected outcome and any risk the session
     already wrote down. Evidence (private): `~/scratch/rec-asks/FINDINGS.md`.
-  - **`lane park` refuses a lane just reopened in plan mode** (demo-av, 2026-11-17): `lane open`
-    starts the session in plan mode, and park's handoff-check needs a record write from that
-    session, which plan mode blocks. So a lane opened and then dropped can't be parked until
-    Hayden leaves plan mode in its window. Fix to design: park accepts a session that wrote
-    nothing past its plan file when the record already passed handoff-check before the open.
-    Not picked yet; small (`skills/lanes/scripts/lane`, which stop-check also changes).
+  - **`lane park` refuses a lane just reopened in plan mode** (demo-av, 2026-11-17; partly fixed
+    in #225): launch_gate now lets a session through whose only input is `lane open`'s default
+    prompt, and `handoff-check --gate` accepts a record an earlier lane session wrote (smoke:
+    pass-gate's .lane/artifacts/smoke-*.log). Still open, unverified (pass-gate, 2026-12-13): a
+    plan-mode session sitting at its plan-approval dialog may read `waiting` in its session file,
+    and status_gate refuses that, so such a lane parks only once its first turn ends idle. Check
+    on a live lane at its dialog (`lane ls` STATE) before closing this line.
+  - **A hung origin gives `lane new`, park and handover a traceback** (two-machine, 2026-12-13;
+    checked by the lead on main at fd8745f): `fetched_base` (`skills/lanes/scripts/lane` ~1199)
+    and `remote_tip` (~7334) run ls-remote and fetch through `lanelib.git`'s 60 s timeout and
+    catch no `subprocess.TimeoutExpired`, nor does `main()`. They fail closed, but with a
+    traceback, not a refusal. 3c-2 fixed the same gap in its own callers (6415979). Fixed by
+    lr9's #229 (draft, 29a9f3b): `main()` now catches TimeoutExpired and prints one line. Strike
+    this line when #229 merges.
+  - **Hover gates that drop hover on a degraded browser** (practices, 2026-12-13; checked by the
+    lead): skills/frontend-motion (SKILL.md:129,164, references/recipes.md:454,708,788) and
+    skills/exam-prep/templates/CHASSIS.md:169 gate hover on `(hover: hover) and (pointer: fine)`,
+    which turns hover off in Brave-on-Windows' GPU-lost state (hover none with a mouse).
+    frontend-ui-discipline moves to `not all and (pointer: coarse)` in practices' PR, with
+    headless evidence (practices lane, .lane/artifacts/hover-gate/RESULT.md). Not picked yet;
+    exam-prep's CHASSIS change also touches built hubs.
+  - **The gh-publish hook refuses a merge whose pinned sha holds a denylist entry** (bug report
+    from Sapphire's lane docs, session fc6306c3, 2026-12-13; checked by the lead):
+    `hooks/gh_publish_check.py` scans `UNSENT` flag values too (`--match-head-commit`, :215) with a
+    case-folded substring match (`first_hit`, :455), and the private lists hold short hex-only
+    entries, so roughly 1 pinned merge in 400 is refused at random. Fix to build: skip the scan
+    for a `--match-head-commit` value that is pure hex, 7 to 40 long (gh sends it as
+    expectedHeadOid; GitHub shows it nowhere). Not word-boundary matching for published text,
+    which would miss an entry inside a longer word. Until then a refused merge goes to Hayden's
+    own terminal. Not picked yet; small, needs its own lane (no open lane touches the hook).
   - **MCP reads run only on general-purpose** (lane policy-local's live check through another
     repo's lane, 2026-11-17): Explore and researcher list no MCP tools, so a delegated MCP read
     needs general-purpose, which also has every write tool. The policy hook still holds its MCP
@@ -1095,33 +1121,73 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **Lead resume point (lead session c4bc6489, 2026-12-12 ~02:30Z, plain pass Hayden picked so
-    the fresh session's title carries the lead key for #218's Mac smoke):** first act after the
-    restart: once Hayden's first prompt lands, read this pane's title (`tmux display-message -p -t
-    "$TMUX_PANE" '#{pane_title}'`, sandbox off; it should start "dotclaude/lead/pc · ") and send it to
-    two-machine (bare `lane addr two-machine` first); the Mac then retries its send to the lead.
-    `lane lead` already published the PC's lead claim (coord: fetched 0 devices then; the Mac has
-    since synced). State: two-machine #218 pushed at 59a6e43, draft, installed from its lane
-    (install hold held by two-machine), trial accepted; PC smoke passed, Mac steps 1-4 pass, step 5
-    (Mac ListAgents finds "dotclaude/lead/pc") waits on this restart; then it marks ready and asks
-    the merge. sync-main-forward draft #220 at ee05b36, trial at 481e504 accepted (tests/lanes 1436
-    OK), parked: at its turn merge main, rerun tests/lanes, ready. disk-watch #219 parked. Order:
-    #218, #219, #220, then practices (main-touched; README conflict with disk-watch, keep both rows)
-    or the retro. exam-prep-retro-3 holds the lead's slot since ~02:25Z: (1) full exam_prep browser
-    suite sandbox-off at 2185e95, log /tmp/claude/r3-final/browser-2185e95.log (unmeasured whole;
-    subset 4811 s), then (2) chassis shots, (3) `lane trial` tests/exam_prep: read each log before
-    accepting. LR8 lane opens after #218 merges. Open with Hayden: classify claude's new
-    `--allow-account-switch` (backlog); the scrub lane for ~10 tracked lines naming the PC;
-    karaoke's server starting with WSL; the Mac asking before Vulcan tracker tools; Windows "notify
-    me when a restart is required"; Docker prune; second compacts at the next `wsl --shutdown`;
-    cooling. Slots: trial only, `--wait 3600`; heavy sandbox-off runs (the retro's browser suite)
-    get a go only when `lane ls` shows no `machine: quiet` holder or queue; verify every trial log
-    yourself; carry by `git show` of STATUS.md.
+  - **Lead resume point (2026-12-14 ~04:30Z):** first act: `lane ls` bare. Merge order: wait-scope
+    #226 (its turn now, opened from parked: merge main, fresh review of the merge, rerun, trial,
+    push ask, install and smoke from its branch, ready), two-machine 3c-2 (draft #228 at aa24417,
+    parked; its trial waits for its turn; tell it at unpark: its merge of main conflicts with
+    pass-gate's #225 only in tests/lanes/test_handover.py's imports, keep both `import shlex` and
+    `import shutil`), lr9 (`--private-fix`; draft #229 at 29a9f3b, parked; at its turn it merges
+    main, resolves its SKILL.md and lane conflict with wait-scope, reruns the trial; every
+    dotclaude push asks while it's open). practices stays open (Keep open: launch, the planning
+    skill, a small batch PR). Rules: slots trial only, `--wait 3600`, read every trial log; never
+    leave a lane's install hold across a wait on Hayden (the lead runs a 20-30 minute timer after
+    a merge ask, then reinstalls from main); lanes don't mark ready before install and a smoke
+    that exercises the fix. Open with Hayden: whether to open a lane for the gh-publish sha fix
+    (backlog); the C: plan in ~/scratch/research/wsl-onedrive-archive-2026-12-13.md (a:
+    compaction, b: ~/shadows VHDX, c: rclone archive); the laptop GPU (11 Brave GPU-process
+    crashes); `Edit(~/.cache/AMD/**)` in settings.machine.json (setup's deny-coverage note).
+    Carry by `git show` of STATUS.md.
+  - **2026-12-14: #230 (practices: SEC-07 without a CDN header, a GET-safe unsubscribe grader that
+    presses the page's real button, a pointer-based hover gate) merged as 588e500.** Eval: 0
+    security fails in 48 runs, $13.10 of $25; the grader fixes regraded all 64 stored rows at each
+    of 7 grader commits with no verdict change. Trial at 86c7c14: setup 3254, practices 338 OK with
+    lr9 merged. Smoke from 54ba2de: installed text 6/6, live Haiku skill load, user-data hook. The
+    lead reinstalled from main after 30 minutes with the merge ask open, then again after the
+    merge (`lane sync-main 230`, af85748; settings unchanged). practices stays open.
+  - **2026-12-13: #225 (pass-gate: the merge/ready gate stops refusing after a lane's /pass,
+    `handoff-check --gate`, `lane park`'s launch gate) merged as 9171965.** Trial at c6dd7ff: lanes
+    1534, pass 300, setup 3254 OK with lr9 and practices merged. Smoke from its branch: a
+    default-prompt-only session parks (main refused), a typed line still refuses, `--gate` passes
+    an earlier session's record. Chain: `lane sync-main 225` (7bbd98b), reinstalled from main
+    (pass-gate's hold released; settings diff only drops the lane's paths, tmux.conf unchanged),
+    `./setup-tmux.sh` rc 0, lane closed. main's STATUS carries #225's older "fixed in #225"
+    wording for the plan-mode park line; practices' carry brings the "partly fixed" correction.
+  - **2026-12-13: #224 (ctrlz-off: Ctrl+Z in a Claude pane shows a message instead of stopping
+    Claude) merged as fd8745f.** The Mac test fix: macOS kills a copied Apple platform binary
+    (rc 137, Mac lead's diagnostic), so the test's fake reader is a C cat compiled with cc;
+    Mac run 6 OK at 3fdbaf2, trial at 3fdbaf2 3254 OK. Smoke from its branch passed. Chain:
+    `lane sync-main 224` (99d0b99), reinstalled from main (ctrlz-off's hold released; settings
+    and tmux.conf diffs only drop the lane's paths), `./setup-tmux.sh` rc 0, lane closed.
+  - **2026-12-13: #223 (lr8: the shared-git-dir tripwire flags FIFOs and other non-git files)
+    merged as ebe42dc.** Trial at 50f6722: baseline both suites OK; the one merge-only failure
+    (test_clock_use) is two-machine's line. Smoke from its branch: real shared dir clean, planted
+    FIFO flagged. Chain: `lane sync-main 223` (bad0a50), reinstalled from main (lr8's hold
+    released; settings diff only drops the lane's paths, tmux.conf unchanged), `./setup-tmux.sh`
+    rc 0. lr8-presquash-backup deleted by the lane; lane lr8 closed. Merge order now: ctrlz-off
+    #224 (opened for its turn, window main:10), pass-gate #225, wait-scope #226, two-machine 3c-2,
+    lr9.
+  - **2026-12-13: #227 (practices: the user-data skill, eval 0 security fails in 117 runs vs 27/27
+    without) merged as d597c30.** Chain: `lane sync-main 227` (854119a), reinstalled from main
+    (practices' hold released), `./setup-tmux.sh` rc 0. practices stays open (Keep open: SEC-07
+    reword, unsubscribe on POST, the hover gate). Merge order now: lr8 #223, ctrlz-off #224,
+    pass-gate #225, wait-scope #226, two-machine 3c-2; then LR9's lane.
+  - **2026-12-13: #222 (two-machine 3c-1: `lane park --self`, `lane handover`) merged as 823df53.**
+    Smoke: part A (park --self) and part B (PC-to-Mac handover of throwaway lane smoke-move, its
+    branch deleted after) passed. Chain: `lane sync-main 222` (dbb7559), reinstalled from main
+    (two-machine's hold released), `./setup-tmux.sh` rc 0. two-machine stays open (Keep open: 3c-2).
+    Merge order now: practices, lr8 #223, ctrlz-off #224 (Mac test fix first), pass-gate #225
+    (resolves #222's handover against its gates), wait-scope #226; then LR9's lane.
+    Tell each at its unpark: two-machine 3c-2 (branch lead-notes from 823df53: lead notes via
+    lanes-coord, `lane new --reuse-branch` from origin/<b>, the receiver message) changes the lane
+    script, docs/lanes.md, SKILL.md and tests/lanes test_lead_claim/test_coord/test_handover, which
+    lr8, pass-gate and wait-scope also change. 3c-2 merges after them.
   - **2026-12-12: #221 (exam-prep round 3 retro) merged as 572fb87.** Chain: `lane sync-main 221`
     (303956d), reinstalled from main (the retro's hold released; settings differ only by the lane's
     paths once compared as JSON: a lane install orders keys differently, so a plain `diff` looks
     bigger), `./setup-tmux.sh` rc 0. Full browser suite at 2185e95: 823 tests, 4837 s, OK.
-    Merge order now: two-machine 3c-1 (#222: ready, install live from its branch; smoke part A
+    Merge order now: two-machine 3c-1 (#222: ready; the lead reinstalled from main 2026-12-13 to
+    release its hold, which had blocked Sapphire's wait-release twice; it reinstalls from its branch
+    before part B; smoke part A
     park --self passed, part B PC-to-Mac handover waits on Hayden at both machines), practices
     (trial next, install at its turn), lr8 (#223 draft at b849447, parked; trial accepted; at its
     turn install and smoke from the branch, then ready). lr8's local `lr8-presquash-backup` holds
@@ -1129,16 +1195,23 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     Then ctrlz-off (#224 draft at 7737cdc, parked; trial accepted; at its turn merge main
     keeping both README rows, fresh review of that, rerun test_ctrlz_off sandbox-off, install
     and live smoke, ready).
+    For its turn (Mac lead, 2026-12-13): live Mac panes read `2.1.340`/`2.1.334`/`2.1.337`, so the
+    version regex is right; but test_ctrlz_off fails on the Mac at 7737cdc (7 failures, "the reader
+    never started" in reader_pane): it copies /bin/cat, and an Apple platform binary copied out of
+    the system paths likely won't exec (unverified). Build the reader from a non-Apple binary
+    (python, or Homebrew's cat) and get the Mac run green before ready.
     Then pass-gate (opened 2026-12-12, Hayden's pick: the merge/ready gate stops refusing after a
     lane's /pass when the previous session wrote the record after the PR head; overlaps #223 in
     handoff-check). Second report (Vulcan lane docs, session 72e1672e): a Keep-open lane's fresh
     session starts in plan mode in its merge wait and can't write the record at all.
     Hayden grew it (2026-12-12): handoff-check --gate outside lanes, and `lane park`'s launch gate;
     it fixes the demo-av backlog line "`lane park` refuses a lane just reopened in plan mode"
-    (strike it at merge). #225 draft at 2cc3b8e, trial accepted, parked; at its turn it resolves
+    (partly fixed in #225; the dialog case is still open, see the backlog line). #225 draft at 2cc3b8e, trial accepted, parked; at its turn it resolves
     #222's handover against its gates (handover runs launch_gate), fresh review, reruns. Then wait-scope (opened 2026-12-13, Hayden's pick: wait-release skips
     install holds in repos that don't install from their checkout; the lead folded in `lane ls`'s
     `install: held by` line, which showed dotclaude's hold on Sapphire's board for the same reason).
+    #226 draft, trials accepted (with all lanes, and with two-machine alone), parked; at its turn
+    merge main, install from the branch, smoke, then ready.
   - **2026-12-12: #220 (sync-main-forward: LR8's sibling hardening, ref-lock timeouts, carry fix)
     merged as b14164e.** Chain: `lane sync-main 220` (931b5dc), reinstalled from main (no settings
     or tmux diff). Merge order now: retro #221, two-machine 3c-1 (merge main, resolve the lane
@@ -1299,6 +1372,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     asks install-state.py's holders(), which counts any dotclaude checkout's lane as a holder for
     every repo. Fix shape: in a repo with no managed links into its own main or lanes, skip the
     holder and reinstall checks (deploy check only). Overlaps #222 and #223 in the lane script.
+  - **Backlog: lanes mark ready before the install and smoke from the branch** (lead, 2026-12-13;
+    #222 and #226 both did): CLAUDE.md requires them before ready in a repo that installs from its
+    checkout, but nothing checks it. Fix shape: the handoff gate refuses `gh pr ready` there
+    unless install-state shows an install from that branch's head (and the PR body has a smoke
+    line), or the lanes skill's ready step says it outright. Not picked.
+  - **Backlog from #222's handover smoke (2026-12-13, Mac lead):** (1) `lane new --reuse-branch`
+    with no local branch makes a fresh branch from origin/main instead of taking origin/<b>, so the
+    receiver must merge by hand (the handover's printed steps say so; for 3c-2 to tidy). (2) Lane's
+    git calls set GIT_GRAFT_FILE=/dev/null (lane:6770, :7403, a guard), and git then prints "<GIT_DIR>/
+    info/grafts is deprecated" hints that `done` passes through, which looks like a planted grafts
+    file. Cosmetic: add `-c advice.graftFileDeprecated=false` or strip the hint lines.
   - **Queued lane: LR9** (private FINDINGS id; found by lane lr8, 2026-12-12; Hayden picked its own
     lane after lr8). Open with `--private-fix` once lr8 merges; brief from FINDINGS.
   - **Overlap to tell sync-main-forward at its unpark:** two-machine 3c-1 (branch

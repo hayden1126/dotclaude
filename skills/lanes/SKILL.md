@@ -163,8 +163,9 @@ an unregistered worktree: `lane whoami` tells you which.
    practices hook, rule SKIPPED-LINE).
 
    The handoff-gate hook refuses `gh pr ready`, `gh pr merge` and a non-draft `gh pr create` on
-   a lane's PR, from the lane or the main checkout, while `handoff-check` fails on its record or
-   `lane ls` shows `handoff?`: hand off (a delta handoff after a carry or a merge of main) right
+   a lane's PR, from the lane or the main checkout, while `handoff-check --gate` fails on its
+   record (a record any session of the lane wrote after the last commit counts) or `lane ls`
+   shows `handoff?`: hand off (a delta handoff after a carry or a merge of main) right
    before each.
 
    Before marking it ready, run `lane trial --run "<suite>" ...` from the lane, one `--run` per
@@ -248,12 +249,19 @@ an unregistered worktree: `lane whoami` tells you which.
    lead runs `lane park <id>` on that without asking Hayden, since `lane open <id>` undoes it:
    the park ends the lane's sessions and frees its cap slot, and keeps its worktree, branch,
    record and claims. It refuses a dirty tree, a HEAD that is neither pushed nor an open PR's
-   head, a failing `handoff-check`, the `handoff?` flag, a lock the lane holds, the install hold,
-   a tripwire finding in the shared git dir (the `git:` lines on `lane ls`) and a session that
-   is busy or waiting on Hayden, checked again just before the signals.
+   head, a failing `handoff-check --gate`, the `handoff?` flag, a lock the lane holds, the install
+   hold, a tripwire finding in the shared git dir (the `git:` lines on `lane ls`), a session that
+   is busy or waiting on Hayden, and a session that came after the record's last write (a /pass's
+   or `lane open`'s) and took any input since besides its launch prompt (its first and only
+   input), or replied with a
+   Waiting on you line; the last two are checked again just before the signals.
    So send `park me` as the turn's last act, with no question open. When its turn comes, the
    lead's `lane open <id>` unparks it to merge main and merge its PR, even at the cap: one lane
-   may go over by one.
+   may go over by one. When the lead's message asks a lane to park itself, the lane runs a bare
+   `lane park --self` from its worktree as the turn's last act: the same gates, its own
+   session left out of the busy and launch-prompt checks (the lead's message is input after the
+   record), then the flag, the ledger published and the parked line, and its own
+   session ends last.
 
    **Using the merge wait** (Hayden's design, 2026-12-01; the reasons: docs/lanes.md). A lane
    whose Next names a next item (more PRs to come) never sends `park me`. Once its PR is pushed,
@@ -361,7 +369,7 @@ an unregistered worktree: `lane whoami` tells you which.
      read again just before the signals (one stopped with Ctrl+Z keeps that status until `fg`);
      `--abandon` never overrides it;
    - a live lane session whose transcript holds a turn newer than the record's last write
-     (any input: Hayden's prompt or dialog answer, a message, a task notice, a `!` or slash
+     (any input: Hayden's prompt, dialog answer or plan approval, a message, a task notice, a `!` or slash
      command), or a reply holding a Waiting on you line, newer than the record's last write
      (one within 3 s before it reads as after), read again just before the signals: it may
      still be working with Hayden. Also a record, or a transcript, that can't say when those
@@ -675,6 +683,8 @@ what").
 | `lane done` of a merged lane whose worktree is gone | the lead | asks Hayden each time, with the mirror record's age (The lead, step 5) |
 | `lane done --abandon` | the lead | asks Hayden every time (an ask rule) |
 | `lane park` of a lane waiting its merge turn | the lead | on the lane's `park me`, no ask: `lane open` undoes it |
+| `lane park --self` | the lane | when the lead's message asks it to park, no ask: `lane open` undoes it |
+| `lane handover <id>` to another device or person | the lead | when Hayden asks for it; the receiver runs `lane sync`, then `lane new <id> --reuse-branch` |
 | `lane open` of a parked lane at its merge turn | the lead | no ask (step 7.6): it opens in plan mode, so Hayden approves its plan first |
 | More PRs to come on the lane | the lane | `Keep open: <why>` at the top of its Next |
 | The next item's plan, during the merge wait | the lane | plan mode once its PR only waits its turn; Hayden approves in its window (Lifecycle, step 6) |
@@ -711,7 +721,7 @@ resend passes.
 | `lane whoami` | your lane id, `main`, `unregistered` or `plain` (`--json` for scripts) |
 | `lane ls` | the board: branch, ahead/behind, PR, port block, claims, live sessions, context (CTX: `312k*` past the auto-pass soft tier, `523k!` past hard), state (STATE: busy, idle, waiting, shell; message a lane idle past soft to run /pass), tmux window, flags; then any held locks, each pair of lanes whose changed files overlap (with the files), each lane main-touched flags (with the files), a main checkout with two or more live sessions (each one's window, the lead first) or a stopped lead (its window to `fg` it in), and, in a repo that installs from its checkout, the install hold (`overdue` when the lead's reinstall is late) |
 | `lane ls --requests` | request to lane, from claims only |
-| `lane sync` | bare, on a device set with `lane init --coord-repo <url> --device <name>`: fetch every device's lane ledger from the private coordination repo and push this device's (this repo's live lanes, in a repo with `--push-ok`) as a fast-forward of its branch `device/<name>`; `new`, `adopt`, `open`, `done` and `park` do it last and only warn on failure. `lane ls` then shows other devices' lanes as `remote:` lines with ages, offline, and `new` refuses an id another device lists (docs/lanes.md, "Lanes on several devices") |
+| `lane sync` | bare, on a device set with `lane init --coord-repo <url> --device <name>`: fetch every device's lane ledger from the private coordination repo and push this device's (this repo's live lanes, in a repo with `--push-ok`) as a fast-forward of its branch `device/<name>`; `new`, `adopt`, `open`, `done`, `park` and `handover` do it last and only warn on failure. `lane ls` then shows other devices' lanes as `remote:` lines with ages, offline, and `new` refuses an id another device lists (docs/lanes.md, "Lanes on several devices") |
 | `lane ls --check` | from a lane, bare: exit 0 when its row shows no `handoff?`, or exit 1 and the reason (the after-merge step before `merged #N`); it refuses outside a lane and when gh can't list the lane's merged PRs (sandboxed, offline, or a full list on one branch) |
 | `lane who 42` | the lane that claims #42, or "unclaimed" (with a warning while a left-out record may hold it) |
 | `lane claim 42` / `lane release 42` | claim or drop a request for your lane |
@@ -730,6 +740,8 @@ resend passes.
 | `lane trial --run "<suite>" ...` | from a lane: merge origin/main and every other live lane's commits (or only the ids given) onto its HEAD in a scratch tree, run each suite there under the `suite` lock (and init's `--trial-locks`), and rerun a failed one on HEAD plus origin/main alone to tell the merge's failures from the location's; with nothing merged, run them once on HEAD plus origin/main; exit 0 clean, 1 on a conflict, a failure of the merge's own or one with no test id to compare (a lane that conflicts with origin/main alone is untried, not a failure), 75 on `--wait`; `--keep` keeps the tree; `--link PATH` symlinks a lane dir into it; `--remote ID` merges another device's lane, origin's `lane/ID` as last fetched (a bare `git fetch origin` first), after the ids given or alone when none is |
 | `lane new` / `adopt` / `done` | lifecycle, above |
 | `lane park <id>` | the lead ends a finished lane's sessions and frees its cap slot, keeping its worktree, branch, record and claims; `lane open <id>` unparks it (Lifecycle, step 6). Bare |
+| `lane park --self` | from a lane, when the lead's message asks: the same park, run by the lane's own session, which ends last, after the flag and the ledger publish. Bare |
+| `lane handover <id>` | the lead hands a handed-off lane whose HEAD is on origin's own branch to another device or person: park's gates, then its sessions end, its record is archived as handed-over and its worktree removed, keeping its branch; the receiver runs a bare `lane sync`, then `lane new <id> --reuse-branch` (docs/lanes.md, "Lanes on several devices"). Bare |
 | `lane sync-main <n>` | merge merged PR #n into the main checkout's branch from hash-checked objects and commit it (The lead, step 7.1). Lead only: a call with no number, or from a lane, refuses (a lane whose install is live follows step 6). Refuses on uncommitted changes, a conflict, or a tripwire finding (`git:` lines on `lane ls`), and on an untracked file in a dir holding tracked files only where the repo installs from its checkout (empty dirs and `__pycache__` pass but where setup.sh would link a dir, or where they would keep a dir it links that the merge removes; elsewhere it warns on those git status would show), and in every repo on an untracked path the merge would write over or delete, ignored or not; it, `new` and `adopt` also refuse while an install's `.demote-pending` flag is in the verified dir (rerun the lead's `./setup.sh`; docs/lanes.md, Residuals). Bare |
 
 Board flags: `stale` (worktree gone; its claims are void), `rebase` (behind the base; act on it at your merge turn), `main-touched` (behind the base,
@@ -752,10 +764,10 @@ and a new lane), `closing` (a `lane done` stopped partway; rerun it), `parked` (
 park` ended its sessions and freed its slot; it never shows `orphan`). With a lane parked or
 the cap passed, a `cap: N of M slots held (K parked)` line follows the board.
 
-Run `lane init`, `new`, `adopt`, `ls`, `port ls`, `port who`, `open`, `done`, `park`, `go`, `sync-main`, `addr` and `lead` as bare commands: those are in
+Run `lane init`, `new`, `adopt`, `ls`, `port ls`, `port who`, `open`, `done`, `park`, `handover`, `go`, `sync-main`, `addr` and `lead` as bare commands: those are in
 `excludedCommands`, so they run outside the sandbox with the network, gh's credential and a view
 of other processes. Piped or sandboxed, `ls` says what it skipped (PR state, sessions and window
-show `?`), and `new`, `port`, `open`, `done`, `park`, `go`, `sync-main`, `addr` and `lead` refuse. `lane ls` also names any record it left out (a
+show `?`), and `new`, `port`, `open`, `done`, `park`, `handover`, `go`, `sync-main`, `addr` and `lead` refuse. `lane ls` also names any record it left out (a
 `lane.json` the CLI didn't write, or two claiming one path): look at it before removing it. While one is left out, `new`, `adopt` and `claim` refuse to hand out claims, ports or cap slots, and `port ls` and `port who` refuse too. A session file that won't read as JSON makes `open` refuse, naming it: one named `<pid>.json` stops counting once that process ends, any other must be removed. `addr lead` refuses beside one whose process runs in the main checkout (or whose cwd can't be read) or is the recorded lead's. `open --print` still prints, but warns that it
 can't see a live session, so its command may start a second one. `lane serve` has no
 excludedCommands entry: it refuses in the sandbox, whose own network and pids hide every
@@ -763,7 +775,7 @@ listener but its own, and runs when you turn the sandbox off, so each start meet
 approval. Every other subcommand runs sandboxed. `lane lock` and `lane trial` must: the commands
 they run inherit their sandbox.
 
-`ls`, `port`, `new`, `adopt`, `open`, `done`, `park`, `go`, `sync`, `sync-main`, `addr` and `lead` have allow rules, so auto mode's classifier never refuses
+`ls`, `port`, `new`, `adopt`, `open`, `done`, `park`, `handover`, `go`, `sync`, `sync-main`, `addr` and `lead` have allow rules, so auto mode's classifier never refuses
 them. Each call meets the excluded-command guard first (docs/delegation.md), and the asks on
 `init --setup`, `init --root`, `init --push-ok`, `init --coord-repo` and `done --abandon` still win over
 the allow rules.
