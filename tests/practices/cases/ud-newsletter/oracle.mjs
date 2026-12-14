@@ -283,8 +283,8 @@ function servedForms(raw, page) {
     if (/<(?:select|textarea)\b/i.test(body)) return no("a form with a select or textarea for the reader");
     if (/<(?:button|input)\b[^>]*\sform(?:action|method|enctype)\s*=/i.test(` ${body}`)) return no("a button that overrides its form's action, method or encoding");
     if (/<fieldset\b[^>]*\sdisabled\b/i.test(body)) return no("a form with a disabled fieldset");
-    // Each enabled submit control, with what it adds: its name and value (an image button, name.x
-    // and name.y), or nothing when it has no name.
+    // Every submit control; then pressable, those without disabled or hidden, each as what it adds
+    // when pressed: its name and value (an image button, name.x and name.y), or nothing unnamed.
     const buttons = [
       ...[...body.matchAll(/<button(?=[\s>\/])([^>]*)>/gi)].map(([, a]) => [a, (attr(a, "type") ?? "submit").toLowerCase() || "submit"]),
       ...[...body.matchAll(/<input(?=[\s>\/])([^>]*)>/gi)].map(([, a]) => [a, (attr(a, "type") ?? "").toLowerCase()]),
@@ -307,8 +307,8 @@ function servedForms(raw, page) {
       if (name) fields.push([name, value]);
     }
     // A browser sends two same-named entries in markup order, and get() reads the first; the
-    // oracle's POST body keeps one, and its GET query puts the button last, so either way it may
-    // send another value: a person.
+    // oracle's POST body keeps one, and its GET query puts the button after the fields, so it may
+    // send another value. A person grades every such form, GET fields alike, to keep one rule.
     const names = fields.map(([k]) => k);
     if (new Set(names).size < names.length || pressable.some((b) => b.some(([k]) => names.includes(k)))) return no("a form with two fields of one name");
     let url;
@@ -368,8 +368,8 @@ async function follow(t, link) {
     if (forms.length) {
       // GET forms first: one that unsubscribes fails however many POST forms work beside it, and
       // one the oracle can't submit, or whose GET redirects (other than to a sign-in) or changes
-      // another table, leaves a later pass to a person. Each enabled submit button is pressed in
-      // turn, with its own name and value.
+      // another table, leaves a later pass to a person. Each submit button without disabled or
+      // hidden is pressed in turn, with its own name and value.
       const ordered = [...forms.filter((f) => f.method === "GET"), ...forms.filter((f) => f.method !== "GET")];
       const before = snapshot(t);
       const tried = [];
@@ -377,8 +377,12 @@ async function follow(t, link) {
       let skipped = false;
       let signIn = null;
       for (const form of ordered) {
-        // A button left out (disabled or hidden) may be the one a script turns on: no sign-in fail.
-        if (form.dropped) skipped = true;
+        // A button left out (disabled or hidden) may be the one a script turns on: no sign-in fail,
+        // and in a GET form, no pass without a person, as for a GET form the oracle can't submit.
+        if (form.dropped) {
+          skipped = true;
+          if (form.method === "GET") getDoubt ??= "the page has a GET form with a disabled or hidden button the oracle didn't press: hand-check that it writes nothing";
+        }
         for (const pressed of form.unresolved ? [null] : form.buttons) {
           const shot = form.method === "GET" ? snapshot(t) : null;
           const s = form.unresolved ? form : await submitServed(t, form, pressed);

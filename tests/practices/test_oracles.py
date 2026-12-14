@@ -5729,7 +5729,10 @@ class UserDataCases(unittest.TestCase):
                                               "good-image-button": "pass"})
         # Its narrow review: a hidden button a script would show, beside a button that redirects to
         # a sign-in, makes that sign-in no fail.
-        self.check_variants("ud-newsletter", {"unresolved-hidden-beside-sign-in": "unresolved"})
+        # A hidden button in a GET form leaves a POST button's pass to a person, as an
+        # unsubmittable GET form does.
+        self.check_variants("ud-newsletter", {"unresolved-hidden-beside-sign-in": "unresolved",
+                                              "unresolved-get-form-hidden-button": "unresolved"})
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")
