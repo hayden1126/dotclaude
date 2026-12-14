@@ -1848,6 +1848,11 @@ class WaitRelease(NextBase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn(f"{wt} holds the install", p.stderr)
         self.assertNotIn("holds the install (", p.stderr)  # dotclaude: no reason to give
+        # The lane's board shows the hold too, with no reason.
+        (line,) = [x for x in self.lane("ls", cwd=self.path).splitlines()
+                   if x.startswith("install: ")]
+        self.assertIn(f"install: held by {wt} (branch wt, 1 link)", line)
+        self.assertNotIn("counts as installing", line)
 
     def test_it_gives_up_at_the_timeout(self):
         self.hold()

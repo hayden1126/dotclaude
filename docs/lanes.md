@@ -1240,16 +1240,17 @@ changes nothing (a squash or rebase merge); `lane next adopt` uses the same test
 `--merged` for a squash merge whose lines main has changed since.
 
 All of that applies only in a repo that installs from its checkout, as `install_mode` judges it
-for sync-main: a dotclaude checkout, or one with an installed link (or `~/.tmux.conf` block
-line) into its main checkout, a lane, a registered worktree or its lanes root, and any repo it
-can't judge. Any other repo exits 0 at once (lane wait-scope, 2026-12-12), and `lane ls` there
-shows no `install: held by` line. Before that, a Sapphire lane's wait timed out at 7000 s on a
-dotclaude lane's hold, and Sapphire's board named it: `holders` counts any dotclaude checkout's
-lane for every repo, which setup.sh needs to refuse a stray clone, and the `install.lock` look
-read dotclaude's lock whatever the repo. Limit: a repo other than dotclaude that does install
-from its checkout still waits on, and shows, another clone's hold; the wait's message and the
-board line then name why it counts as installing. Such a repo waits for the sync but not the
-reinstall: `installed_at` dates only setup.sh's links, and no setup.sh installs it.
+for sync-main: a dotclaude checkout (read from the lane's root too, since a sync-main's checkout
+briefly unlinks `setup.sh` or `install-state.py` in main), or one with an installed link (or
+`~/.tmux.conf` block line) into its main checkout, a lane, a registered worktree or its lanes
+root, and any repo it can't judge. Any other repo exits 0 at once (lane wait-scope, 2026-12-12),
+and `lane ls` there shows no `install: held by` line. Before that, a Sapphire lane's wait timed
+out at 7000 s on a dotclaude lane's hold, and Sapphire's board named it: `holders` counts any
+dotclaude checkout's lane for every repo, which setup.sh needs to refuse a stray clone, and the
+`install.lock` look read dotclaude's lock whatever the repo. Limit: a repo other than dotclaude
+that does install from its checkout still waits on, and shows, another clone's hold; the wait's
+message and the board line then name why it counts as installing. Such a repo waits for the sync
+but not the reinstall: `installed_at` dates only setup.sh's links, and no setup.sh installs it.
 
 ## Bug reports from other repos (lane bug-route, 2026-10-18)
 
@@ -1475,7 +1476,7 @@ local files live there.
 An untracked file in a dir holding tracked files refuses only in a repo that installs from its
 checkout, since setup.sh links whole dirs and installs whatever sits in them (Hayden's pick C,
 2026-12-01). That is decided by what is installed, never by the repo's name: a dotclaude checkout
-(`install-state.py` and `setup.sh` at the main checkout's root or the running lane's), or a link in setup.sh's managed dirs (or a
+(`install-state.py` and `setup.sh` at its root), or a link in setup.sh's managed dirs (or a
 `~/.tmux.conf` block line) pointing into the main checkout, a worktree git lists for it, a lane
 or the lanes root. When it can't tell (a managed dir it can't list, a lane record `lane ls`
 leaves out, `install-state.py` failing), it is strict. Elsewhere an untracked file is left as it
