@@ -716,8 +716,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     checked by the lead on main at fd8745f): `fetched_base` (`skills/lanes/scripts/lane` ~1199)
     and `remote_tip` (~7334) run ls-remote and fetch through `lanelib.git`'s 60 s timeout and
     catch no `subprocess.TimeoutExpired`, nor does `main()`. They fail closed, but with a
-    traceback, not a refusal. 3c-2 fixed the same gap in its own callers (6415979). Not picked
-    yet; small, and it touches the lane script, which most open lanes change.
+    traceback, not a refusal. 3c-2 fixed the same gap in its own callers (6415979). Fixed by
+    lr9's #229 (draft, 29a9f3b): `main()` now catches TimeoutExpired and prints one line. Strike
+    this line when #229 merges.
   - **Hover gates that drop hover on a degraded browser** (practices, 2026-12-13; checked by the
     lead): skills/frontend-motion (SKILL.md:129,164, references/recipes.md:454,708,788) and
     skills/exam-prep/templates/CHASSIS.md:169 gate hover on `(hover: hover) and (pointer: fine)`,
@@ -1117,8 +1118,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     #226 (parked), two-machine 3c-2 (draft #228 at aa24417, parked; its trial waits for its turn;
     tell it at unpark: its merge of main conflicts with pass-gate's #225 only in
     tests/lanes/test_handover.py's imports, keep both `import shlex` and `import shutil`), lr9
-    (`--private-fix`, window main:11; resolves its SKILL.md and lane conflict with wait-scope at
-    its turn; every dotclaude push asks while it's open). practices' SEC-07 eval done: 0 security
+    (`--private-fix`; draft #229 at 29a9f3b, one squashed commit, trial at f23fea9 green but for
+    delegation's baseline failure; parked 2026-12-13; at its turn it merges main, resolves its
+    SKILL.md and lane conflict with wait-scope, reruns the trial; every dotclaude push asks while
+    it's open). practices' SEC-07 eval done: 0 security
     fails in 48 runs, $13.10 of $25 (lead read sec07-eval.log); 0 of 20 threw on a missing IP
     header (last eval 2 of 18); Haiku broken 1/10 (was 2/10), Sonnet 0/10. Logged by practices
     for a later PR: the eval fixture installs skills inside the repo (a repo grep sees them), and
