@@ -98,6 +98,16 @@ class LecturePlan(unittest.TestCase):
         self.assertEqual((rc, err), (0, ""))
         self.assertEqual(out.strip(), OK)
 
+    def test_the_template_says_one_row_per_lecture_and_how_times_read(self):
+        comment = re.sub(r"\s+", " ", read(TEMPLATE)[:read(TEMPLATE).index("-->")])
+        self.assertIn("one row per lecture (a lecture is never split across rows or days)", comment)
+        self.assertNotIn("span of it", comment)
+        self.assertIn("each time `mm:ss` under an hour and `h:mm:ss` from an hour on (`45:00`, `1:02:03`)",
+                      comment)
+        # The script's rule is the same one: 45:00 and 1:02:03 pass, 0:45:00 and 62:03 don't.
+        self.assertIn("`h:mm:ss` from an hour on (`62:03` and `0:45:00` fail: write `1:02:03` and `45:00`)",
+                      re.sub(r"\s+", " ", read(LECTURE_CHECK)))
+
     def test_the_template_filled_in_order_passes(self):
         text = read(TEMPLATE)
         self.assertIn("baseline as of 2026-12-14", text[:200])
