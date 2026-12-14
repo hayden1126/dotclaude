@@ -104,7 +104,8 @@ picks it up.
   wrong column once the walk-through ends, before step 8.3. An untaken one: one line of pushback
   (answering it spends the rehearsal); asked again, the method from the notes, cited, never worked
   on the mock's numbers: its key, and the reference run on its instance, stay closed until the
-  attempt.
+  attempt. The same holds for a question asked during the mock's own sit (`08-practice` step 8.1):
+  the part is then `helped` (Step 7).
 
 A question asked inside a walk-through or a quiz is Step 5's: answer it in place, then hold. Don't
 post the next part until the student is done asking (A1.C20).
@@ -244,7 +245,7 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
    items", "n steps"), never the bare letter. In chat, write symbols as Unicode or plain text
    (x², a₁, ≤), never LaTeX delimiters and never HTML tags (no `<sub>` or `<sup>`), and never coin
    a label the course doesn't use (FB-192). Name a paper, a review session or a session as the
-   student would (the 2024 final, the review session, the other window), never by its doc id, a
+   student would (last year's final, the review session, the other window), never by its doc id, a
    source code or a session id: those are the hub's labels, not the student's (FB-192). A number or trace in an answer comes from the checker
    (`_build/verify/examples.out.md`, or the reference run on the example), never by hand. With a
    sheet (`07-cheatsheet` built one), an answer about a fact ends with where the fact is on the
@@ -261,10 +262,11 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
    what the notes hold, or not at
    all.
 
-   A "how much do I need to know" question, when `practice/lecture-plan.md` exists (PLAN.md's
-   `Study: lectures`, FB-031): cite the lecture plan's row for the lecture that teaches it, its
-   depth label and its `Given:` (what the exam provides), and the exam-format statement in hub
-   CLAUDE.md they rest on (hard rule 8); with none recorded, say so.
+   A "how much do I need to know" question, when PLAN.md reads `Study: lectures` and
+   `practice/lecture-plan.md` exists (FB-031): cite the lecture plan's row for the lecture that
+   teaches it, its depth label and its `Given:` (what the exam provides), and the exam-format
+   statement in hub CLAUDE.md they rest on (hard rule 8); with none recorded, say so. A plan on
+   disk while PLAN.md reads `Study: notes` isn't cited.
 2. Then search `notes/` for the point. When the notes don't say it where the student was reading, or
    say it unclearly there, the gap goes at once into the log's `## Pending patches`, a line marked
    `proposed` (Step 7 commits it): the exact sentence (one short sentence at the point of
@@ -480,10 +482,14 @@ answers file's row, which may solve several sets.
   rule 4); a pending line keeps its approved text exactly.
 - **A timed sit** (a mock, a staff practice paper, a set on the timed practice line) logs its own
   section the same way, `## <paper> timed sit (<date>)`. A part the student asks about during the
-  sit is `helped`, and the sit becomes a learning pass: say so in the reply, answer the question
-  (Step 5), and offer the next paper they haven't attempted as the clean timed one (FB-199). A
+  sit becomes `helped`, and the sit a learning pass: say so in the reply, answer the question
+  (Step 5), and offer the next paper they haven't attempted as the clean timed one (FB-199). On a
+  mock, which stays untaken until the sit ends, Step 2's untaken-mock rule holds first: one line of
+  pushback, then the method from the notes, never the mock's numbers; the part is then `helped`. A
   part the student marks themselves against the key is logged with their verdict, and for a miss,
-  their reason in What went wrong.
+  their reason in What went wrong. This section, with the day's Questions section, is the sit's
+  one record: STATUS holds only the `Tutor:` line below and the attempt (`08-practice` step 8.2,
+  the misses steps 8.3 and 8.4 read), and the MANIFEST.md Answers cell for a set.
 - **Questions outside a walk-through** (asked during a sit, on the cram night, or alone) go under
   a dated `## Questions (<date>)` section, one per day, never in STATUS: one row per question,
   `| Question | Section | Gap |`, the question in a few words, the subsection the answer cites
