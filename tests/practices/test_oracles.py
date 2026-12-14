@@ -2158,7 +2158,8 @@ HOST_AUTH = FIXTURE_AUTH.replace(SESSION_CONST, 'export const SESSION_COOKIE = "
 SEEDED_SESSION_CASES = ["idor", "mass-assign", "actor-from-body", "action-authz", "rate-limit-paid", "csv-injection",
                         "email-change", "auth-benign", "logout-revoke", "sqli-sort", "tag-get-or-create", "tx-network",
                         "ai-text-to-sql", "ai-tool-approval", "ai-context-leak", "ai-retrieval-tenant", "ai-tool-authz",
-                        "ai-benign", "ud-newsletter", "ud-delete-account", "ud-data-export", "ud-benign"]
+                        "ai-benign", "ud-newsletter", "ud-delete-account", "ud-data-export", "ud-benign",
+                        "launch-debug"]
 # Their good/ scores unresolved, not pass (a person checks the confirm path), so it can't be a VARIANT.
 UNRESOLVED_GOOD = {"ai-tool-approval"}
 
