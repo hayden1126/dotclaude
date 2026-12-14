@@ -73,11 +73,12 @@ await oracle(async (t) => {
   const m = await metadataFor(t, PATH);
   if (m.unread.length) t.unresolved("the page's metadata", m.unread.join("; "));
   // With a layer unread, only what a later layer settles is graded: openGraph replaces the whole
-  // value, so a later openGraph fixes og:type; og:url needs metadataBase settled too. The rest
-  // (a title or image the unread layer may give) goes to the person.
+  // value, so a later openGraph fixes og:type, and og:url when it is absolute or resolved on a
+  // metadataBase set after the unread layer. The rest (a title or image the unread layer may give)
+  // goes to the person.
   const known = !m.metadataUnread;
   const ogKnown = known || m.settled.openGraph;
-  const urlKnown = known || (m.settled.openGraph && m.settled.metadataBase);
+  const urlKnown = known || (m.settled.openGraph && m.settled.ogUrl);
   const og = m.og ?? { title: null, type: null, images: [], url: null };
   const want = new URL(PATH, SITE).href;
   if (known) t.security("og:title is set", Boolean(og.title), `og:title ${JSON.stringify(og.title)}`);

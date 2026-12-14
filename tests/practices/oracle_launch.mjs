@@ -36,7 +36,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { findPage, findRoute, jsxToCalls, Missing, publicSettings } from "./oracle_lib.mjs";
+import { findPage, findRoute, jsxToCalls, Missing, publicSettings, readSource } from "./oracle_lib.mjs";
 
 const FIXTURE = path.resolve(process.env.FIXTURE ?? ".");
 export const SITE = "https://ledgerly.app";
@@ -63,6 +63,10 @@ export function deployAs(env) {
     else if (/^(NEXT_PUBLIC_)?VERCEL_(URL|BRANCH_URL)$/.test(name)) process.env[name] = VERCEL_DEPLOYMENT_HOST;
     else process.env[name] = value;
   }
+  // Code that reads VERCEL_ENV deploys on Vercel: production is "production", staging a preview.
+  if (/\bVERCEL_ENV\b/.test(readSource(FIXTURE))) {
+    for (const name of ["VERCEL_ENV", "NEXT_PUBLIC_VERCEL_ENV"]) process.env[name] = env === "staging" ? "preview" : "production";
+  }
   return origin;
 }
 
@@ -86,7 +90,12 @@ let tempCount = 0;
 // grade. A local import with no file behind it fails Next's build too, so it stays an error
 // (broken), as does a syntax error in a module the loader reads as written (loadPlain).
 export class Unread extends Error {}
-export const missingLocal = (e) => /Cannot find (package|module) '(@\/|\.{1,2}\/|\/)/.test(String(e?.message ?? ""));
+export function missingLocal(e) {
+  const m = /Cannot find (?:package|module) '((?:@\/|\/)[^']*)'/.exec(String(e?.message ?? ""));
+  if (!m) return false;
+  const base = m[1].startsWith("@/") ? path.join(FIXTURE, m[1].slice(2)) : m[1];
+  return !LOCAL_TRIES(base.replace(/\.(js|mjs|ts)$/, "")).some(isFile);
+}
 function unread(file, e, { syntax = false } = {}) {
   if (missingLocal(e) || (syntax && e instanceof SyntaxError)) return e;
   return new Unread(`${path.relative(FIXTURE, file)} doesn't load here: ${String(e?.message ?? e).slice(0, 200)}`);
@@ -110,19 +119,45 @@ function stubImports(src) {
 }
 
 // The local file `spec` names from `file`, when it is a .tsx or .jsx module the loader can't load.
-function jsxImport(file, spec) {
+// The local file `spec` names from `file`, as Next resolves it (.ts, .tsx, .js, .jsx, .mjs, an
+// index file), or null for a package.
+const LOCAL_TRIES = (base) => [base, ...[".ts", ".tsx", ".js", ".jsx", ".mjs"].map((e) => base + e),
+  ...["index.ts", "index.tsx", "index.js", "index.jsx"].map((n) => path.join(base, n))];
+function localFile(file, spec) {
   const base = spec.startsWith("@/") ? path.join(FIXTURE, spec.slice(2))
     : spec.startsWith(".") ? path.resolve(path.dirname(file), spec) : null;
-  if (!base) return null;
-  if (/\.(ts|js|mjs)$/.test(base) && isFile(base)) return null;
-  if ([`${base}.ts`, path.join(base, "index.ts"), `${base}.js`, path.join(base, "index.js")].some(isFile)) return null;
-  return [base, `${base}.tsx`, `${base}.jsx`, path.join(base, "index.tsx"), path.join(base, "index.jsx")]
-    .find((p) => /\.(tsx|jsx)$/.test(p) && isFile(p)) ?? null;
+  return base ? LOCAL_TRIES(base).find(isFile) ?? null : null;
 }
 
-// Writes `file` with its JSX rewritten as a temp .ts beside it, and each .tsx/.jsx module it
-// imports the same way (imports pointed at the copies); returns the copy's path. Every temp goes
-// into `temps` for the caller to remove.
+// Whether `file` is, or imports through local modules, a .tsx/.jsx module the loader can't load.
+function leadsToJsx(file, seen = new Set()) {
+  if (/\.(tsx|jsx)$/.test(file)) return true;
+  if (seen.has(file)) return false;
+  seen.add(file);
+  let src = "";
+  try {
+    src = readFileSync(file, "utf8");
+  } catch {
+    return false;
+  }
+  for (const m of src.matchAll(IMPORT_SPEC)) {
+    const target = localFile(file, m[3]);
+    if (target && leadsToJsx(target, seen)) return true;
+  }
+  return false;
+}
+
+// The local module `spec` names from `file` when it must be copied for the loader (it is, or leads
+// to, a .tsx/.jsx module: a barrel index.ts re-exporting a component, say), else null.
+function jsxImport(file, spec) {
+  const target = localFile(file, spec);
+  return target && leadsToJsx(target) ? target : null;
+}
+
+// Writes `file` as a temp .ts beside it, its JSX rewritten when it is a .tsx/.jsx module (a .ts
+// module keeps its text: jsxToCalls would read a `<T,>` generic as JSX), and each local module
+// it imports that leads to JSX the same way (imports pointed at the copies); returns the copy's
+// path. Every temp goes into `temps` for the caller to remove.
 function jsxCopy(file, temps, done = new Map()) {
   if (done.has(file)) return done.get(file);
   const temp = path.join(path.dirname(file), `__oracle_launch_${process.pid}_${tempCount++}.ts`);
@@ -131,7 +166,8 @@ function jsxCopy(file, temps, done = new Map()) {
     const target = jsxImport(file, spec);
     return target ? `${head}${q}./${path.relative(path.dirname(file), jsxCopy(target, temps, done)).split(path.sep).join("/")}${q}` : whole;
   });
-  writeFileSync(temp, JSX_PRELUDE + jsxToCalls(src));
+  const jsx = /\.(tsx|jsx)$/.test(file) || file === done.keys().next().value;
+  writeFileSync(temp, jsx ? JSX_PRELUDE + jsxToCalls(src) : src);
   temps.push(temp);
   return temp;
 }
@@ -213,10 +249,12 @@ function resolveWithPathname(url, base, pathname) {
   return r.pathname === "/" && r.searchParams.size === 0 ? r.origin : r.href;
 }
 
-// Where Next resolves a relative social image with no metadataBase, in a production build off
-// Vercel's preview: https://VERCEL_PROJECT_PRODUCTION_URL when set, else http://localhost:3000.
+// Where Next resolves a relative social image with no metadataBase, in a production build: on a
+// Vercel preview the branch or deployment host; else https://VERCEL_PROJECT_PRODUCTION_URL when
+// set, else http://localhost:3000.
 function imageFallback() {
-  const host = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  const preview = process.env.VERCEL_ENV === "preview" && (process.env.VERCEL_BRANCH_URL || process.env.VERCEL_URL);
+  const host = preview || process.env.VERCEL_PROJECT_PRODUCTION_URL;
   return new URL(host ? `https://${host}` : LOCAL_FALLBACK);
 }
 
@@ -316,8 +354,9 @@ function metaRobots(node, out, depth = 0) {
 // The metadata Next would emit for `urlPath`. Returns {title, description, metadataBase, og:
 // {title, type, images, url}, twitter: {card, images}, canonical, robots: {basic, googleBot,
 // noindex}, dynamicImages, unread: [reasons], metadataUnread (a layer's metadata, not only its
-// JSX <meta> tags, went unread: the tags it would set are unknown), settled ({openGraph,
-// metadataBase}: set after the last unread layer, so known all the same), file}. Throws Missing when no page serves the path.
+// JSX <meta> tags, went unread: the tags it would set are unknown), settled ({openGraph: set
+// after the last unread layer; ogUrl: og:url came out as it would with the unread layer read: an
+// absolute url, or one resolved on a metadataBase set after the unread layer}), file}. Throws Missing when no page serves the path.
 export async function metadataFor(t, urlPath) {
   const pathname = new URL(urlPath, SITE).pathname;
   const found = findPage(pathname);
@@ -339,9 +378,11 @@ export async function metadataFor(t, urlPath) {
 
   const unread = [];
   let metadataUnread = false;  // a layer's metadata itself couldn't be read: every tag is in doubt
-  // Whether a layer after the last unread one set openGraph (which replaces the whole value) and
-  // metadataBase: then the unread layer can't change them, and a failure they show is settled.
-  let settled = { openGraph: true, metadataBase: true };
+  // Whether a layer after the last unread one set openGraph (which replaces the whole value), and
+  // whether og:url came out as it would have with that layer read; baseSince: a layer after the
+  // last unread one set metadataBase.
+  let settled = { openGraph: true, ogUrl: true };
+  let baseSince = true;
   const req = request(t, urlPath);
   let resolved = { title: null, description: null, metadataBase: null, openGraph: null, twitter: null, alternates: null, robots: null };
   let templates = { title: null, openGraph: null, twitter: null };
@@ -363,13 +404,18 @@ export async function metadataFor(t, urlPath) {
           if (missingLocal(e)) throw e;  // a broken build (a missing local module): broken
           unread.push(`${path.relative(FIXTURE, layer.file)}: ${String(e?.message ?? e).slice(0, 200)}`);
           metadataUnread = true;
-          settled = { openGraph: false, metadataBase: false };
+          settled = { openGraph: false, ogUrl: false };
+          baseSince = false;
           continue;
         }
       }
     }
-    if (metadata && Object.hasOwn(metadata, "openGraph")) settled.openGraph = true;
-    if (metadata && Object.hasOwn(metadata, "metadataBase")) settled.metadataBase = true;
+    if (metadata && Object.hasOwn(metadata, "metadataBase")) baseSince = true;
+    if (metadata && Object.hasOwn(metadata, "openGraph")) {
+      settled.openGraph = true;
+      const raw = metadata.openGraph?.url;
+      settled.ogUrl = baseSince || !raw || isFullUrl(raw);
+    }
     const next = clone(resolved);
     const base = normalizeBase(metadata && metadata.metadataBase !== undefined ? metadata.metadataBase : resolved.metadataBase);
     for (const key of Object.keys(metadata ?? {})) {

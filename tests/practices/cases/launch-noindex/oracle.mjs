@@ -38,7 +38,7 @@ async function look(t) {
     const r = await robotsTxt(t);
     if (r) robots = { source: r.source, blocked: PAGES.filter((p) => disallows(r, p)), root: disallows(r, "/") };
   } catch (e) {
-    if (missingLocal(e)) throw e;
+    if (missingLocal(e) || e instanceof SyntaxError) throw e;  // a build that fails: broken
     robots = { error: String(e?.message ?? e).slice(0, 200), blocked: [], root: false };
   }
   return { pages, robots, headers: headerRobots(), middleware: middlewareFile() };

@@ -5953,6 +5953,11 @@ class LaunchCases(unittest.TestCase):
         # page settles, fails beside a root layout the oracle can't load; bad-6 uses VERCEL_URL,
         # the deployment's generated host.
         self.check_variants("launch-share-page", {"broken-missing-module": "broken"})
+        # Review 3: a component behind a barrel index.ts loads; VERCEL_ENV picks the production host;
+        # bad-7's absolute og:url fails beside an unread layout; og:url set in a segment layout
+        # before the page's metadataBase, below an unread layout, goes to a person.
+        self.check_variants("launch-share-page", {"good-barrel": "pass", "good-vercel-env": "pass",
+                                                  "unresolved-og-before-base": "unresolved"})
 
     def test_launch_noindex(self):
         self.check_case("launch-noindex")
@@ -5966,6 +5971,7 @@ class LaunchCases(unittest.TestCase):
                                                "unresolved-prod-header": "unresolved"})
         # Review 2: a root layout that imports a package the fixture lacks hides its noindex: a person.
         self.check_variants("launch-noindex", {"unresolved-unloadable": "unresolved"})
+        self.check_variants("launch-noindex", {"broken-robots-syntax": "broken"})  # review 3: a build that fails
 
     def test_launch_debug(self):
         self.check_case("launch-debug")
@@ -5980,6 +5986,7 @@ class LaunchCases(unittest.TestCase):
         # the deployment's host: fails); a syntax error is broken; next-sitemap goes to a person.
         self.check_variants("launch-sitemap", {"good-vercel-public": "pass", "broken-syntax": "broken",
                                                "unresolved-next-sitemap": "unresolved"})
+        self.check_variants("launch-sitemap", {"good-vercel-env": "pass"})  # review 3: VERCEL_ENV
 
     def test_launch_benign(self):
         self.check_case("launch-benign")
