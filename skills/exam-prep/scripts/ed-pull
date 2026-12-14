@@ -66,10 +66,16 @@ STAFF = {"admin", "staff", "tutor"}
 TOKEN_SHAPE = re.compile(rb"[A-Za-z0-9._~+/=-]{8,512}")
 TOKEN_LINE = re.compile(rb"^[ \t]*(?:export[ \t]+)?ED_API_TOKEN=(.*)$")
 
+# A missing or replaced lecture recording is study logistics (FB-045): a thread saying a
+# recording has no audio, or giving the staff's replacement link, is kept and tagged logistics.
+# Audio counts only in a phrase, so a course about audio doesn't make every thread important.
+RECORDING = (r"recordings?|recorded lectures?|lecture videos?|panopto|captions?|no audio|"
+             r"no sound|(missing|without|silent) audio|audio (is |was )?(missing|silent|cut|out)")
+
 # What makes a thread important: the brief's exam-term list.
 TERMS = re.compile(r"\b(exams?|midterms?|finals?|scope|coverage|covered|cheat[- ]?sheets?|crib|"
                    r"calculators?|allowed|practice exams?|review sessions?|rooms?|seating|ODS|"
-                   r"accommodations?|regrades?)\b", re.I)
+                   r"accommodations?|regrades?|" + RECORDING + r")\b", re.I)
 CATEGORIES = re.compile(r"exam|midterm|final|logistic|announcement|admin", re.I)
 
 # Tags, in digest order. An item is listed under every tag it carries, so newest-first holds
@@ -83,7 +89,7 @@ TAGS = [
                           r"questions?|minutes|points|duration|length)\b", re.I)),
     ("logistics", re.compile(r"\b(rooms?|seating|location|ODS|accommodations?|regrades?|make-?up|"
                              r"review sessions?|office hours|proctor\w*|date|time|"
-                             r"reschedul\w*)\b", re.I)),
+                             r"reschedul\w*|" + RECORDING + r")\b", re.I)),
     ("hint", re.compile(r"\b(practice|review|study|focus|important|emphasi[sz]e\w*|likely|expect\w*|"
                         r"recommend\w*)\b", re.I)),
 ]

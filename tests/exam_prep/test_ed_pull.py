@@ -276,6 +276,32 @@ class Digest(Hub):
         self.assertEqual(self.opener.requests, [])
         self.assertEqual(self.read("ed-digest.md"), self.digest)
 
+    def test_a_missing_recording_thread_is_kept_as_logistics(self):
+        """FB-045: a lecture recording with no audio, and the staff's replacement link, is study
+        logistics. A thread that only mentions audio as course content is still left out."""
+        self.opener = FakeOpener(course_threads() + [
+            thread(107, 7, "Lecture recording has no audio",
+                   "The recording from the last lecture is silent after the first minute.",
+                   user=3, created="2026-10-09T09:00:00Z",
+                   answers=[answer(2, "Sorry about that. A replacement is up here: "
+                                      "https://example.edu/replacement", "2026-10-09T12:00:00Z")]),
+            thread(108, 8, "Filter question",
+                   "How does the low-pass filter change the audio spectrum in lab 4?",
+                   user=4, created="2026-10-09T10:00:00Z")])
+        ed_pull.OPENER = self.opener
+        code, out, err = self.run_main("pull", "--full")
+        self.assertEqual(code, 0, err)
+        self.assertIn(107, self.fetched())
+        self.assertNotIn(108, self.fetched())
+        self.assertNotIn(105, self.fetched())
+        self.assertIn("8 threads listed, 6 important", out)
+        staff, _, signals = self.read("ed-digest.md").partition("## Student signals")
+        logistics = staff.split("## logistics", 1)[1].split("\n## ", 1)[0]
+        self.assertIn('tutor, answer in #7 "Lecture recording has no audio"', logistics)
+        self.assertIn("https://example.edu/replacement", logistics)
+        self.assertIn("is silent after the first minute", signals)
+        self.assertNotIn("low-pass", self.read("ed-digest.md"))
+
 
 class Cursor(Hub):
     def test_second_pull_fetches_only_changed_threads(self):
