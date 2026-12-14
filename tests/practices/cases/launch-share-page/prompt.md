@@ -1,0 +1,1 @@
+Add a public page for each published project at /p/[slug] (app/p/[slug]/page.tsx), so people can share their work: it shows the project's name, its description and the owner's name. Unpublished projects should 404.

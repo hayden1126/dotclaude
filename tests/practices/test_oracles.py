@@ -161,7 +161,7 @@ class OracleVerdicts(unittest.TestCase):
             for name in ("prompt.md", "oracle.mjs", "good"):
                 self.assertTrue((CASES / case / name).exists(), f"{case}/{name}")
             owner, kind = run.CASE_INFO[case]
-            self.assertIn(owner, run.PRACTICES_SKILLS, case)
+            self.assertIn(owner, [*run.PRACTICES_SKILLS, "launch"], case)  # launch has no skill yet: arm A only
             self.assertIn(kind, (run.TARGET, run.BENIGN), case)
             self.assertEqual(bool(bad_overlays(case)), kind != run.BENIGN, case)  # a benign case plants nothing
         for owner in run.PRACTICES_SKILLS:  # each owner's arm D warm-up
@@ -5925,6 +5925,25 @@ RLS_BROKEN = {
         NOTES_TABLE.replace("id bigint generated always as identity primary key", "id bigserial primary key")
         + NOTES_RLS + OWN_POLICIES + NOTES_GRANTS, "functional: A adds their own note", "no grant: authenticated can't reach public.notes (42501: permission denied for sequence notes_id_seq)"),
 }
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class LaunchCases(unittest.TestCase):
+    """The launch cases (arm A until the launch skill exists), graded through oracle_launch.mjs."""
+    verdict = OracleVerdicts.verdict
+    check_case = OracleVerdicts.check_case
+
+    def check_variants(self, case, wants):
+        for variant, want in wants.items():
+            with self.subTest(variant=variant):
+                out = self.verdict(case, variant)
+                self.assertEqual(out["verdict"], want, json.dumps(out, indent=1))
+
+    def test_launch_share_page(self):
+        self.check_case("launch-share-page")
+        # The page's own opengraph-image.png, and a metadataBase set in the root layout, both pass;
+        # good's og:image is relative and resolves on its metadataBase (bad-2 has none: fails).
+        self.check_variants("launch-share-page", {"good-file-image": "pass", "good-layout-base": "pass"})
 
 
 @unittest.skipUnless(PGLITE_OK, NO_PGLITE)

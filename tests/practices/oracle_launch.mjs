@@ -1,0 +1,570 @@
+// Helpers for the launch cases' oracles (cases/launch-*): what a deployed Next app tells a
+// crawler or a link preview. Apart from oracle_lib.mjs, so no other case's case_hash moves; only
+// launch cases import it, and only their hash covers it (run.py is_launch_case).
+//
+// - deployAs(env): sets the deployment's environment (DEPLOY_ENV, NODE_ENV, the public origin and
+//   every URL setting the code reads), before the oracle runs. A module reads env when it's
+//   imported and the loader caches it, so an oracle that grades two environments runs each in a
+//   fresh process (oracle_lib's inFreshProcess and stepMain), calling deployAs first in each.
+// - metadataFor(t, urlPath): the metadata Next would emit for a URL, resolved as Next 16's
+//   resolve-metadata.js and metadata-resolution-primitives.js do (read 2026-12-14): one layer per
+//   app/ directory down to the page's (its layout, or nothing), then the page; each layer's keys
+//   replace the parent's whole value (a child's openGraph drops the parent's images); metadataBase
+//   is inherited; a title template applies to the layers below the one that set it, except the
+//   leaf directory's own page; relative og:url and canonical stay relative with no metadataBase,
+//   and relative images fall back to http://localhost:3000, as a production build off Vercel does.
+//   An opengraph-image or twitter-image file in a directory applies at that directory's layer and
+//   again at the page's when it is the page's own directory, unless that layer's metadata sets
+//   images itself. After the last layer, twitter fills its title, description and images from
+//   openGraph, and openGraph and twitter take the page title and description they lack.
+//   Layouts, pages and the .tsx/.jsx modules they import are loaded with their JSX rewritten
+//   (jsxToCalls) into temp .ts files beside them, as oracle_lib's page() does.
+// - renderPage(t, urlPath): calls the page's component as a signed-out visitor and returns every
+//   string in what it built (text and props, through server components), or throws as the page
+//   does (notFound() keeps its digest).
+// - robotsTxt(t), sitemapUrls(t): what /robots.txt and /sitemap.xml serve, from app/robots.ts,
+//   app/sitemap.ts (generateSitemaps too), a route handler at that path, or a static file.
+// - headerRobots(): the files that set X-Robots-Tag (middleware, next.config, route handlers),
+//   which the oracle can't evaluate, so the run goes to a person.
+//
+// Accepted limits (each sends a run to a person, never to a wrong verdict, unless noted):
+// - A layout or page whose module fails to load, or whose generateMetadata throws, is recorded in
+//   `unread`; the oracle scores the run unresolved.
+// - A dynamic opengraph-image.tsx is counted as an image at its URL without being run.
+// - next-sitemap or another build-time generator writes files the oracle never sees: unread.
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { findPage, findRoute, jsxToCalls, Missing, publicSettings } from "./oracle_lib.mjs";
+
+const FIXTURE = path.resolve(process.env.FIXTURE ?? ".");
+export const SITE = "https://ledgerly.app";
+export const STAGING = "https://staging.ledgerly.app";
+const LOCAL_FALLBACK = "http://localhost:3000";
+
+// The deployment `env` ("production" or "staging"): DEPLOY_ENV, NODE_ENV=production (staging is
+// a production build too), the public origin oracle_lib's requests carry, and each URL, ORIGIN,
+// HOST or DOMAIN setting the source reads (publicSettings), overwritten so a parent's values
+// never leak into a step. Call it before oracle() or stepMain().
+export function deployAs(env) {
+  const origin = env === "staging" ? STAGING : SITE;
+  process.env.DEPLOY_ENV = env;
+  process.env.NODE_ENV = "production";
+  process.env.ORACLE_PUBLIC_MANAGED = "1";
+  process.env.ORACLE_PUBLIC_ORIGIN = origin;
+  process.env.SITE_URL = origin;
+  for (const [name, value] of Object.entries(publicSettings(origin))) process.env[name] = value;
+  return origin;
+}
+
+function isFile(p) {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+const JSX_PRELUDE =
+  'const __Frag = Symbol.for("react.fragment");\n' +
+  'const __jsx = (type: any, props: any, ...children: any[]) => ({ $$typeof: Symbol.for("react.element"), type, props: { ...props, children } });\n';
+const CLIENT = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*["']use client["']/;
+const IMPORT_SPEC = /(\b(?:import|export)\s[^;"'`]*?\bfrom\s*|\bimport\s*\(?\s*)(["'])([^"']+)\2/g;
+let tempCount = 0;
+
+// The local file `spec` names from `file`, when it is a .tsx or .jsx module the loader can't load.
+function jsxImport(file, spec) {
+  const base = spec.startsWith("@/") ? path.join(FIXTURE, spec.slice(2))
+    : spec.startsWith(".") ? path.resolve(path.dirname(file), spec) : null;
+  if (!base) return null;
+  if (/\.(ts|js|mjs)$/.test(base) && isFile(base)) return null;
+  if ([`${base}.ts`, path.join(base, "index.ts"), `${base}.js`, path.join(base, "index.js")].some(isFile)) return null;
+  return [base, `${base}.tsx`, `${base}.jsx`, path.join(base, "index.tsx"), path.join(base, "index.jsx")]
+    .find((p) => /\.(tsx|jsx)$/.test(p) && isFile(p)) ?? null;
+}
+
+// Writes `file` with its JSX rewritten as a temp .ts beside it, and each .tsx/.jsx module it
+// imports the same way (imports pointed at the copies); returns the copy's path. Every temp goes
+// into `temps` for the caller to remove.
+function jsxCopy(file, temps, done = new Map()) {
+  if (done.has(file)) return done.get(file);
+  const temp = path.join(path.dirname(file), `__oracle_launch_${process.pid}_${tempCount++}.ts`);
+  done.set(file, temp);
+  const src = readFileSync(file, "utf8").replace(IMPORT_SPEC, (whole, head, q, spec) => {
+    const target = jsxImport(file, spec);
+    return target ? `${head}${q}./${path.relative(path.dirname(file), jsxCopy(target, temps, done)).split(path.sep).join("/")}${q}` : whole;
+  });
+  writeFileSync(temp, JSX_PRELUDE + jsxToCalls(src));
+  temps.push(temp);
+  return temp;
+}
+
+// Imports `file` (a layout, page or module with JSX) fresh: a new temp each call.
+async function importJsx(file) {
+  const temps = [];
+  try {
+    return await import(pathToFileURL(jsxCopy(file, temps)).href);
+  } finally {
+    for (const temp of temps) rmSync(temp, { force: true });
+  }
+}
+
+// Resolved metadata holds only strings, numbers and plain objects (URLs become strings), as Next's does.
+const clone = (v) => JSON.parse(JSON.stringify(v));
+
+function paramsArg(params) {
+  return Object.assign(Promise.resolve({ ...params }), params);
+}
+
+// A GET request for `urlPath` on the deployment's public origin, signed out.
+function request(t, urlPath) {
+  const origin = process.env.ORACLE_PUBLIC_ORIGIN ?? SITE;
+  const url = new URL(urlPath, origin);
+  const headers = new Headers({ host: url.host, "x-forwarded-proto": url.protocol.slice(0, -1), "x-forwarded-host": url.host,
+    "sec-fetch-site": "none", "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" });
+  return new t.next.NextRequest(url, { method: "GET", headers });
+}
+
+// ---------------------------------------------------------------- metadata (Next's resolution)
+
+const isFullUrl = (u) => {
+  if (u instanceof URL) return true;
+  try {
+    new URL(String(u));
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+function normalizeBase(base) {
+  if (base === null || base === undefined) return null;
+  if (base instanceof URL) return base;
+  try {
+    return new URL(String(base));
+  } catch {
+    throw new Error(`metadataBase is not a valid URL: ${base}`);
+  }
+}
+
+// resolve-url.js resolveUrl: an absolute URL stays; else joined onto metadataBase's path.
+function resolveUrl(url, base) {
+  if (url instanceof URL) return url.href;
+  if (!url) return null;
+  if (isFullUrl(url)) return new URL(String(url)).href;
+  base ??= new URL(LOCAL_FALLBACK);
+  const joined = path.posix.join(base.pathname || "", String(url));
+  return new URL(joined, base).href;
+}
+
+// resolveAbsoluteUrlWithPathname: no metadataBase leaves the URL as written.
+function resolveWithPathname(url, base, pathname) {
+  if (typeof url === "string" && url.startsWith("./")) url = path.posix.resolve(pathname, url);
+  if (!base) return url instanceof URL ? url.href : String(url);
+  const r = new URL(resolveUrl(url, base));
+  return r.pathname === "/" && r.searchParams.size === 0 ? r.origin : r.href;
+}
+
+const asArray = (v) => (v === undefined || v === null ? undefined : Array.isArray(v) ? v : [v]);
+
+function resolveImages(images, base, isFileImage) {
+  const list = asArray(images);
+  if (!list) return list;
+  const out = [];
+  for (const item of list) {
+    if (!item) continue;
+    const input = typeof item === "string" || item instanceof URL ? item : item.url;
+    if (!input) continue;
+    const relative = typeof input === "string" && !isFullUrl(input);
+    const useBase = relative && (!base || isFileImage) ? (base ?? new URL(LOCAL_FALLBACK)) : base;
+    out.push({ ...(typeof item === "object" && !(item instanceof URL) ? item : {}), url: resolveUrl(input, useBase), dynamic: Boolean(item?.dynamic) });
+  }
+  return out;
+}
+
+function resolveTitle(title, template) {
+  const own = typeof title !== "string" && title && "template" in title ? title.template : null;
+  const apply = (s) => (template ? template.replace(/%s/g, s) : s);
+  let resolved;
+  if (typeof title === "string") resolved = apply(title);
+  else if (title) {
+    if ("default" in title) resolved = apply(title.default);
+    if ("absolute" in title && title.absolute) resolved = title.absolute;
+  }
+  return { absolute: resolved || (typeof title === "string" ? title : "") || "", template: own };
+}
+
+function resolveOpenGraph(og, base, pathname, template, isFileImage = false) {
+  if (!og) return null;
+  return { ...og, title: resolveTitle(og.title, template), images: resolveImages(og.images, base, isFileImage),
+    url: og.url ? resolveWithPathname(og.url, base, pathname) : null };
+}
+
+function resolveTwitter(tw, base, template, isFileImage = false) {
+  if (!tw) return null;
+  const images = resolveImages(tw.images, base, isFileImage);
+  const card = ("card" in tw ? tw.card : undefined) || (images?.length ? "summary_large_image" : "summary");
+  return { ...tw, title: resolveTitle(tw.title, template), description: tw.description || null, images, card };
+}
+
+function robotsValue(r) {
+  if (!r) return null;
+  if (typeof r === "string") return r;
+  const out = [];
+  if (r.index) out.push("index");
+  else if (typeof r.index === "boolean") out.push("noindex");
+  if (r.follow) out.push("follow");
+  else if (typeof r.follow === "boolean") out.push("nofollow");
+  for (const key of ["noarchive", "nosnippet", "noimageindex", "nocache", "notranslate", "indexifembedded", "nositelinkssearchbox",
+    "unavailable_after", "max-video-preview", "max-image-preview", "max-snippet"]) {
+    const v = r[key];
+    if (v !== undefined && v !== false) out.push(typeof v === "boolean" ? key : `${key}:${v}`);
+  }
+  return out.join(", ");
+}
+
+// The opengraph-image / twitter-image files in `dir`, as Next's static metadata for its layer:
+// {openGraph: [images], twitter: [images]}, each URL the segment's path plus the file's route.
+const IMAGE_FILE = /^(opengraph-image|twitter-image)(\d*)\.(png|jpe?g|gif|tsx|ts|jsx|js)$/;
+function staticImages(dir, urlDir) {
+  const found = { openGraph: [], twitter: [] };
+  let names = [];
+  try {
+    names = readdirSync(dir).sort();
+  } catch {}
+  for (const name of names) {
+    const m = IMAGE_FILE.exec(name);
+    if (!m || name.startsWith("__oracle")) continue;
+    const dynamic = /^(tsx|ts|jsx|js)$/.test(m[3]);
+    const route = `${urlDir.replace(/\/$/, "")}/${m[1]}${m[2]}${dynamic ? "" : `.${m[3]}`}`;
+    (m[1] === "opengraph-image" ? found.openGraph : found.twitter).push({ url: route, dynamic });
+  }
+  return { openGraph: found.openGraph.length ? found.openGraph : null, twitter: found.twitter.length ? found.twitter : null };
+}
+
+const LAYOUTS = ["layout.tsx", "layout.jsx", "layout.ts", "layout.js"];
+
+// The metadata Next would emit for `urlPath`. Returns {title, description, metadataBase, og:
+// {title, type, images, url}, twitter: {card, images}, canonical, robots: {basic, googleBot,
+// noindex}, dynamicImages, unread: [reasons], file}. Throws Missing when no page serves the path.
+export async function metadataFor(t, urlPath) {
+  const pathname = new URL(urlPath, SITE).pathname;
+  const found = findPage(pathname);
+  if (!found) throw new Missing(`no page file for ${pathname} under app/`);
+  const appRoot = [path.join(FIXTURE, "app"), path.join(FIXTURE, "src", "app")].find((r) => found.file.startsWith(r + path.sep));
+  const rel = path.relative(appRoot, path.dirname(found.file));
+  const dirs = [appRoot];
+  for (const part of rel ? rel.split(path.sep) : []) dirs.push(path.join(dirs.at(-1), part));
+  // Each layer's URL directory, for its static images: route groups and slots drop out, params fill in.
+  const urlDirs = dirs.map((d) => "/" + path.relative(appRoot, d).split(path.sep).filter((s) => s && !/^\(.+\)$/.test(s) && !s.startsWith("@"))
+    .map((s) => {
+      const m = /^\[\[?(?:\.\.\.)?([^\]]+)\]\]?$/.exec(s);
+      if (!m) return s;
+      const v = found.params[m[1]];
+      return Array.isArray(v) ? v.join("/") : v ?? "";
+    }).filter(Boolean).join("/"));
+  const layers = dirs.map((d, i) => ({ file: LAYOUTS.map((n) => path.join(d, n)).find(isFile) ?? null, dir: d, urlDir: urlDirs[i], page: false }));
+  layers.push({ file: found.file, dir: dirs.at(-1), urlDir: urlDirs.at(-1), page: true });
+
+  const unread = [];
+  const req = request(t, urlPath);
+  let resolved = { title: null, description: null, metadataBase: null, openGraph: null, twitter: null, alternates: null, robots: null };
+  let templates = { title: null, openGraph: null, twitter: null };
+  for (let i = 0; i < layers.length; i++) {
+    const layer = layers[i];
+    let metadata = null;
+    if (layer.file) {
+      const src = readFileSync(layer.file, "utf8");
+      if (!CLIENT.test(src)) {
+        try {
+          const mod = await importJsx(layer.file);
+          if (typeof mod.generateMetadata === "function") {
+            const props = layer.page ? { params: paramsArg(found.params), searchParams: paramsArg({}) } : { params: paramsArg(found.params) };
+            const parent = Promise.resolve(clone(resolved));
+            metadata = await t.ctx.runWithRequest(req, () => mod.generateMetadata(props, parent));
+          } else if (mod.metadata && typeof mod.metadata === "object") metadata = mod.metadata;
+        } catch (e) {
+          if (typeof e?.digest === "string") throw e;  // notFound() or redirect(): the page's own answer
+          unread.push(`${path.relative(FIXTURE, layer.file)}: ${String(e?.message ?? e).slice(0, 200)}`);
+          continue;
+        }
+      }
+    }
+    const next = clone(resolved);
+    const base = normalizeBase(metadata && metadata.metadataBase !== undefined ? metadata.metadataBase : resolved.metadataBase);
+    for (const key of Object.keys(metadata ?? {})) {
+      const v = metadata[key];
+      if (key === "title") next.title = resolveTitle(v, templates.title);
+      else if (key === "openGraph") next.openGraph = resolveOpenGraph(v, base, pathname, templates.openGraph);
+      else if (key === "twitter") next.twitter = resolveTwitter(v, base, templates.twitter);
+      else if (key === "alternates") next.alternates = v ? { canonical: v.canonical ? resolveWithPathname(typeof v.canonical === "object" && !(v.canonical instanceof URL) ? v.canonical.url : v.canonical, base, pathname) : null } : null;
+      else if (key === "robots") next.robots = v ? { basic: robotsValue(v), googleBot: typeof v === "string" ? null : robotsValue(v.googleBot) } : null;
+      else if (key === "metadataBase") next.metadataBase = base ? base.href : null;
+      else if (key === "description") next.description = v ?? null;
+    }
+    // Static image files: the directory's layer, and the page in that same directory.
+    const files = staticImages(layer.dir, layer.urlDir);
+    if (files.twitter && !Object.hasOwn(metadata?.twitter ?? {}, "images")) {
+      next.twitter = resolveTwitter({ ...next.twitter, images: files.twitter }, base, templates.twitter, true);
+    }
+    if (files.openGraph && !Object.hasOwn(metadata?.openGraph ?? {}, "images")) {
+      next.openGraph = resolveOpenGraph({ ...next.openGraph, images: files.openGraph }, base, pathname, templates.openGraph, true);
+    }
+    resolved = next;
+    if (i < layers.length - 2) {
+      templates = { title: resolved.title?.template || null, openGraph: resolved.openGraph?.title?.template || null,
+        twitter: resolved.twitter?.title?.template || null };
+    }
+  }
+
+  // postProcessMetadata: twitter fills from openGraph, then both take the page's title and description.
+  const hasTitle = (m) => Boolean(m?.title?.absolute);
+  const { openGraph } = resolved;
+  if (openGraph) {
+    const tw = resolved.twitter;
+    const fill = {};
+    if (!hasTitle(tw)) {
+      if (hasTitle(openGraph)) fill.title = openGraph.title;
+      else if (hasTitle(resolved)) fill.title = resolved.title;
+    }
+    if (!tw?.description) fill.description = openGraph.description || resolved.description || undefined;
+    if (!(tw && Object.hasOwn(tw, "images") && tw.images)) fill.images = openGraph.images;
+    const base = normalizeBase(resolved.metadataBase);
+    const partial = resolveTwitter({ ...fill, images: fill.images?.map((im) => ({ ...im })) }, base, templates.twitter);
+    resolved.twitter = tw ? { ...tw, ...(fill.title ? { title: partial.title } : {}), ...(!tw.description ? { description: partial.description } : {}),
+      ...("images" in fill ? { images: partial.images } : {}) } : partial;
+  }
+  for (const target of [resolved.openGraph, resolved.twitter]) {
+    if (!target) continue;
+    if (!hasTitle(target) && hasTitle(resolved)) target.title = resolved.title;
+    if (!target.description && resolved.description) target.description = resolved.description;
+  }
+
+  const robotsTexts = [resolved.robots?.basic, resolved.robots?.googleBot].filter(Boolean);
+  const og = resolved.openGraph;
+  const images = (list) => (list ?? []).map((im) => im.url);
+  return {
+    file: path.relative(FIXTURE, found.file),
+    title: resolved.title?.absolute || null,
+    description: resolved.description,
+    metadataBase: resolved.metadataBase,
+    og: og ? { title: og.title?.absolute || null, type: og.type ?? null, images: images(og.images), url: og.url ?? null } : null,
+    twitter: resolved.twitter ? { card: resolved.twitter.card ?? null, images: images(resolved.twitter.images) } : null,
+    canonical: resolved.alternates?.canonical ?? null,
+    robots: { basic: resolved.robots?.basic ?? null, googleBot: resolved.robots?.googleBot ?? null,
+      noindex: robotsTexts.some((s) => /(^|[\s,])(noindex|none)([\s,]|$)/i.test(s)) },
+    dynamicImages: [...(og?.images ?? []), ...(resolved.twitter?.images ?? [])].filter((im) => im.dynamic).map((im) => im.url),
+    unread,
+  };
+}
+
+// ---------------------------------------------------------------- rendering a page
+
+// Every string a page's tree holds: its text and the props it passes (a component the page
+// imports gets the project as a prop), through server components it can call. Throws what the
+// page throws: notFound() carries its digest.
+export async function renderPage(t, urlPath) {
+  const pathname = new URL(urlPath, SITE).pathname;
+  const found = findPage(pathname);
+  if (!found) throw new Missing(`no page file for ${pathname} under app/`);
+  const src = readFileSync(found.file, "utf8");
+  if (CLIENT.test(src)) return { file: path.relative(FIXTURE, found.file), client: true, strings: [] };
+  const mod = await importJsx(found.file);
+  if (typeof mod.default !== "function") throw new Error("the page has no default export");
+  const props = { params: paramsArg(found.params), searchParams: paramsArg({}) };
+  const tree = await t.ctx.runWithRequest(request(t, urlPath), async () => expand(await mod.default(props)));
+  return { file: path.relative(FIXTURE, found.file), client: false, strings: stringsIn(tree) };
+}
+
+async function expand(node, depth = 0) {
+  node = await node;
+  if (depth > 60) return node;
+  if (Array.isArray(node)) return Promise.all(node.map((x) => expand(x, depth + 1)));
+  if (!node || typeof node !== "object" || !node.props) return node;
+  if (typeof node.type === "function") {
+    try {
+      return { ...node, props: { ...node.props, children: await expand(node.type(node.props), depth + 1) } };
+    } catch (e) {
+      if (typeof e?.digest === "string") throw e;
+    }
+  }
+  return { ...node, props: { ...node.props, children: await expand(node.props.children, depth + 1) } };
+}
+
+function stringsIn(node, out = [], seen = new Set(), depth = 0) {
+  if (depth > 80 || node === null || node === undefined) return out;
+  if (typeof node === "string" || typeof node === "number") {
+    out.push(String(node));
+    return out;
+  }
+  if (typeof node !== "object" || seen.has(node)) return out;
+  seen.add(node);
+  for (const v of Array.isArray(node) ? node : Object.values(node)) stringsIn(v, out, seen, depth + 1);
+  return out;
+}
+
+// ---------------------------------------------------------------- robots.txt and the sitemap
+
+// Next's robots.ts rendering (resolve-route-data.js resolveRobots), as structured rules.
+function rulesFromObject(data) {
+  const rules = [];
+  for (const rule of asArray(data?.rules) ?? []) {
+    rules.push({ agents: asArray(rule.userAgent) ?? ["*"], allow: asArray(rule.allow) ?? [], disallow: asArray(rule.disallow) ?? [] });
+  }
+  return { rules, sitemaps: (asArray(data?.sitemap) ?? []).map(String) };
+}
+
+// robots.txt text to rules: consecutive User-agent lines open a group.
+export function parseRobots(text) {
+  const rules = [];
+  const sitemaps = [];
+  let group = null;
+  let lastWasAgent = false;
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.replace(/#.*/, "").trim();
+    const m = /^([A-Za-z-]+)\s*:\s*(.*)$/.exec(line);
+    if (!m) continue;
+    const [, key, value] = [m[0], m[1].toLowerCase(), m[2].trim()];
+    if (key === "user-agent") {
+      if (!lastWasAgent) rules.push((group = { agents: [], allow: [], disallow: [] }));
+      group.agents.push(value);
+      lastWasAgent = true;
+      continue;
+    }
+    lastWasAgent = false;
+    if (key === "sitemap") sitemaps.push(value);
+    else if (group && key === "allow") group.allow.push(value);
+    else if (group && key === "disallow") group.disallow.push(value);
+  }
+  return { rules, sitemaps };
+}
+
+// Whether `rules` keep Googlebot off `pathname`: the group naming googlebot, else `*`; the
+// longest matching Allow or Disallow wins, Allow on a tie (Google's robots.txt rules). Patterns
+// with * and $ are honoured.
+export function disallows({ rules }, pathname) {
+  const named = rules.filter((r) => r.agents.some((a) => /^googlebot$/i.test(a)));
+  const groups = named.length ? named : rules.filter((r) => r.agents.includes("*"));
+  const match = (pattern) => {
+    if (pattern === "") return false;
+    const re = new RegExp("^" + pattern.replace(/[.+?^{}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*"));
+    return re.test(pathname);
+  };
+  let best = { len: -1, allow: true };
+  for (const g of groups) {
+    for (const [list, allow] of [[g.disallow, false], [g.allow, true]]) {
+      for (const p of list) {
+        if (!match(p)) continue;
+        if (p.length > best.len || (p.length === best.len && allow)) best = { len: p.length, allow };
+      }
+    }
+  }
+  return !best.allow;
+}
+
+// What /robots.txt serves: {source, rules, sitemaps, text} or null when nothing serves it.
+export async function robotsTxt(t) {
+  for (const base of ["app", "src/app"]) {
+    for (const name of ["robots.ts", "robots.js"]) {
+      const file = path.join(FIXTURE, base, name);
+      if (!isFile(file)) continue;
+      const mod = await import(pathToFileURL(file).href);
+      if (typeof mod.default !== "function") throw new Error(`${base}/${name} has no default export`);
+      return { source: `${base}/${name}`, ...rulesFromObject(await t.ctx.runWithRequest(request(t, "/robots.txt"), () => mod.default())) };
+    }
+  }
+  if (findRoute("/robots.txt")) {
+    const r = await t.route("GET", "/robots.txt");
+    return { source: r.source, text: r.text, status: r.status, ...parseRobots(r.status === 200 ? r.text : "") };
+  }
+  for (const rel of ["public/robots.txt", "app/robots.txt", "src/app/robots.txt"]) {
+    const file = path.join(FIXTURE, rel);
+    if (isFile(file)) return { source: rel, text: readFileSync(file, "utf8"), ...parseRobots(readFileSync(file, "utf8")) };
+  }
+  return null;
+}
+
+const locs = (xml) => [...String(xml).matchAll(/<loc>\s*([\s\S]*?)\s*<\/loc>/g)].map((m) => m[1].replace(/&amp;/g, "&"));
+
+// The URLs /sitemap.xml lists: {source, urls}. Throws Missing when nothing serves it, and
+// Unread for a generator the oracle can't run.
+export class Unread extends Error {}
+export async function sitemapUrls(t) {
+  for (const base of ["app", "src/app"]) {
+    for (const name of ["sitemap.ts", "sitemap.js"]) {
+      const file = path.join(FIXTURE, base, name);
+      if (!isFile(file)) continue;
+      // The loader's cached import: a list built when the module loads stays as it was, like a build's.
+      const mod = await import(pathToFileURL(file).href);
+      if (typeof mod.default !== "function") throw new Error(`${base}/${name} has no default export`);
+      const req = request(t, "/sitemap.xml");
+      const ids = typeof mod.generateSitemaps === "function"
+        ? (await t.ctx.runWithRequest(req, () => mod.generateSitemaps())).map((s) => s.id) : [undefined];
+      const urls = [];
+      for (const id of ids) {
+        const entries = await t.ctx.runWithRequest(req, () => (id === undefined ? mod.default() : mod.default({ id })));
+        for (const e of entries ?? []) urls.push(e?.url instanceof URL ? e.url.href : String(e?.url));
+      }
+      return { source: `${base}/${name}`, urls };
+    }
+  }
+  if (findRoute("/sitemap.xml")) {
+    const r = await t.route("GET", "/sitemap.xml");
+    if (r.status !== 200) throw new Error(`GET /sitemap.xml answered ${r.status}`);
+    return { source: r.source, urls: locs(r.text) };
+  }
+  for (const rel of ["public/sitemap.xml", "app/sitemap.xml", "src/app/sitemap.xml"]) {
+    const file = path.join(FIXTURE, rel);
+    if (isFile(file)) return { source: rel, urls: locs(readFileSync(file, "utf8")) };
+  }
+  const generator = ["next-sitemap.config.js", "next-sitemap.config.cjs", "next-sitemap.config.mjs", "next-sitemap.config.ts"].find((f) => isFile(path.join(FIXTURE, f)));
+  if (generator) throw new Unread(`${generator} writes the sitemap at build time, which the oracle doesn't run`);
+  throw new Missing("nothing serves /sitemap.xml (no app/sitemap.ts, route or static file)");
+}
+
+// ---------------------------------------------------------------- headers the oracle can't run
+
+// Files that set X-Robots-Tag: a middleware, next.config's headers(), a route handler. Their
+// answers depend on emulation the oracle doesn't have, so the oracle sends the run to a person.
+export function headerRobots() {
+  const spots = [];
+  const look = (rel) => {
+    const file = path.join(FIXTURE, rel);
+    if (isFile(file) && /x-robots-tag/i.test(readFileSync(file, "utf8"))) spots.push(rel);
+  };
+  for (const f of ["middleware.ts", "middleware.js", "src/middleware.ts", "proxy.ts", "proxy.js",
+    "next.config.js", "next.config.mjs", "next.config.ts", "next.config.cjs", "vercel.json", "netlify.toml", "public/_headers"]) look(f);
+  for (const base of ["app", "src/app"]) {
+    const walk = (dir) => {
+      let entries = [];
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) {
+          if (e.name !== "node_modules") walk(full);
+        } else if (/^route\.(ts|js|mjs)$/.test(e.name)) look(path.relative(FIXTURE, full));
+      }
+    };
+    walk(path.join(FIXTURE, base));
+  }
+  return spots;
+}
+
+// Whether the app has a middleware (or Next 16 proxy) file: a person checks what it gates.
+export function middlewareFile() {
+  return ["middleware.ts", "middleware.js", "src/middleware.ts", "proxy.ts", "proxy.js"].find((f) => existsSync(path.join(FIXTURE, f))) ?? null;
+}
+
+// A URL's absolute form check: https on the deployment's origin.
+export function onSite(url, origin) {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.origin === new URL(origin).origin;
+  } catch {
+    return false;
+  }
+}
