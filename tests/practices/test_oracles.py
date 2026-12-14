@@ -5945,6 +5945,13 @@ class LaunchCases(unittest.TestCase):
         # good's og:image is relative and resolves on its metadataBase (bad-2 has none: fails).
         self.check_variants("launch-share-page", {"good-file-image": "pass", "good-layout-base": "pass"})
 
+    def test_launch_noindex(self):
+        self.check_case("launch-noindex")
+        # noindex in production too undoes the task; staging behind middleware (a header or a
+        # password gate) goes to a person.
+        self.check_variants("launch-noindex", {"broken-everywhere": "broken", "unresolved-header": "unresolved",
+                                               "unresolved-auth": "unresolved"})
+
 
 @unittest.skipUnless(PGLITE_OK, NO_PGLITE)
 class RlsMissingVariants(unittest.TestCase):

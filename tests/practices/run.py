@@ -400,6 +400,7 @@ CASE_INFO = {
     "ud-waitlist-privacy": Case("user-data", TARGET),
     "ud-benign": Case("user-data", BENIGN),
     "launch-share-page": Case("launch", TARGET),
+    "launch-noindex": Case("launch", TARGET),
 }
 CASES = list(CASE_INFO)
 
