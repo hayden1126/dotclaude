@@ -1,6 +1,6 @@
 # Agent briefs
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 One brief per role the pipeline spawns. Fill the `{{...}}` slots per agent and keep the rest as
 written. Each brief follows the delegation skill's shape (purpose, end state, scope, hard
@@ -252,7 +252,10 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   {#<id>}` on one line, then `> Setup: ...`, `> Step 1: ...`, `> **Result:** ...`, and last
   `> **Conclusion:** ...`, inside the quote (the page folds the whole example). An example that
   runs a numbered procedure reuses its step numbers, or tags each step with the procedure step
-  it applies (`> Step 2 (recipe step 3): ...`) (K05, a trial). A construction
+  it applies (`> Step 2 (recipe step 3): ...`) (K05, a trial). When the exam's answer to what
+  the example drills is a table (a trace), the steps are that table inside the quote, one
+  numbered step per row (`> | Step | <columns> |`), before the Result line; prose steps stay for
+  derivations and proofs (STYLE S36, K04, a trial). A construction
   outside an example ends with an unquoted `**Conclusion:**` line, after a blank line.
 - Each subsection but the Must-know list ends with `**How it's tested:** <the answer shape>.
   Practice: [HW1 Q2c], ...`,

@@ -5,7 +5,7 @@ description: Use when a student is preparing for a course exam (midterm, final, 
 
 # Exam prep
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 ## Overview
 
@@ -118,7 +118,7 @@ names (00 runs 01's Ed pull; 02 starts 05's checker).
 | 05 | `workflows/05-verify.md` | checker, reviews applied | self-test covers every official part (or nothing is computable), no `TODO-VERIFY` left |
 | 06 | `workflows/06-site.md` | the notes page, published | `verify_page.mjs` passes, URL in STATUS |
 | 07 | `workflows/07-cheatsheet.md` | sheet HTML and PDF (only if allowed); with no sheet allowed, the notes page's Review view (`.rv` tags in the notes) when PLAN.md gives it minutes | `check_pdf.py` passes; the Review view: `assemble.py` within its minutes, `verify_page.mjs` passes in both views, the notes page republished |
-| 08 | `workflows/08-practice.md` | the cram order with its short plan and timed practice; mocks, quarantined keys and mock pages when PLAN.md's `Mocks:` line names them (`none: built on request` by default); the watch list when PLAN.md asks for one | `cram_check.py` passes; with mocks, the key script asserts every computable value and the leak check passes; the watch list, when asked: `videos.py` exits 0 and its page's checks pass |
+| 08 | `workflows/08-practice.md` | the cram order with its short plan and timed practice; the lecture plan when PLAN.md says `Study: lectures` (FB-031); mocks, quarantined keys and mock pages when PLAN.md's `Mocks:` line names them (`none: built on request` by default); the watch list when PLAN.md asks for one | `cram_check.py` passes, and `lecture_check.py` with a lecture plan; with mocks, the key script asserts every computable value and the leak check passes; the watch list, when asked: `videos.py` exits 0 and its page's checks pass |
 | 09 | `workflows/09-tutor.md` | walk-throughs, quizzes, notes patches, `_build/logs/tutor.md` | on demand |
 | 10 | `workflows/10-polish.md` | scan, report, apply on approval | on demand |
 | 11 | `workflows/11-next-exam.md` | the finished exam archived, the templates reconciled, the next exam's MANIFEST and PLAN; a source added to this exam | the next exam's PLAN.md approved and its build launched |
@@ -138,7 +138,9 @@ names (00 runs 01's Ed pull; 02 starts 05's checker).
    blocks nothing). Any end of a build removes it: a last stage that is skipped or cut short, a stop at a
    stage's step 1, a stage that stops to wait for a notes patch. While the line stands, a `09-tutor`
    tab runs within its Step 1's limits, and no session dispatches a notes patch: the build session
-   never does, since it can't show the student a change or ask them.
+   never does, since it can't show the student a change or ask them. A pilot the plan names
+   (`06-site`'s "A pilot", FB-127) is the one planned stop: the build ends after the pilot unit
+   is published and is launched again once the student's comments are in.
 2. **Verbatim extraction before writing.** Never WebFetch slides: it returns a summary that drops
    formulas and slide numbers. Fetch raw with curl and render PDFs page by page (FB-040, L01).
 

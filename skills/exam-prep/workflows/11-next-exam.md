@@ -1,12 +1,13 @@
 # 11 Next exam
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 The next exam of a course whose hub this skill built. The hub is reused, never forked: the
 finished exam's mocks, keys and sheets are archived, the hub's copies of the skill's templates are
 replaced by the current ones (hard rule 12), MANIFEST.md is rewritten for the new exam, and a
-build extends the one notes page with the new exam's sections. Like intake, it asks everything up
-front, in the session the student is in, then launches the build in a session of its own.
+build adds the new exam's sections, on the one notes page or on a page of their own (FB-183).
+Like intake, it asks everything up front, in the session the student is in, then launches the
+build in a session of its own.
 
 A hub this skill didn't build (no `MANIFEST.md` at `<root>`, or a `CLAUDE.md` without the line "An
 exam-prep hub") is out of reach: it needs a one-time migration to the skill's layout first, which
@@ -113,15 +114,29 @@ questions, each only when the reading left it open:
 8. Reading time, for this exam (`00-intake` question 7): the hours the student will spend reading
    the notes before this exam, for PLAN.md's `Notes:` line. A reopen asks it even when the
    finished exam had an answer.
+9. Study mode, for this exam (`00-intake` question 8, FB-031): lecture-first or notes-first, and
+   the speed for lecture-first, for PLAN.md's `Study:` line. Ask it with how the student studied
+   the finished exam (the lectures, the notes page, the sheet, the practice papers), since that
+   answer shows which mode works; it is asked at every reopen, even when the reading settled the
+   rest. The graded paper stays question 6's (FB-182).
+10. The page (FB-183): the new exam's notes on a page of their own, numbering continued from the
+   finished exam's last section, or on the one page, the old material under `Not on <exam>`
+   banners. Default: a page of their own when this exam isn't cumulative (question 2 put none of
+   the finished exam's rows `in`), the one page when it is. On its own page the finished exam's
+   sections move to `<old-slug>/` subfolders and the backbone keeps only the new exam's (step 5
+   item 4); the new page is a new artifact, and the finished exam's page keeps its URL and the
+   content its tag holds, never republished over.
 
 Question 5's sheet preferences are the profile's, never asked again. The plan shows these defaults,
 each marked "(default)", beside `00-intake` step 3's own:
 
-- One notes page, extended: the new exam's sections follow on in the same notes and page, same
-  URL, its version bumped; the new exam gets its own map, sheets and cram order, and mocks only
-  on request (PLAN.md's `Mocks:` line, FB-198).
-- Old material this exam doesn't cover stays, under a `Not on <exam>` banner (FB-121): a whole
-  section's at its top, part of one at that part.
+- The page, as question 10's default says (FB-183): a page of its own when this exam isn't
+  cumulative, else the one notes page, extended (the new exam's sections follow on in the same
+  notes and page, same URL, its version bumped). Either way the new exam gets its own map, sheets
+  and cram order, and mocks only on request (PLAN.md's `Mocks:` line, FB-198).
+- On the one page, old material this exam doesn't cover stays, under a `Not on <exam>` banner
+  (FB-121): a whole section's at its top, part of one at that part. On a page of its own, the old
+  material is on the earlier page, and nothing is bannered.
 - Old sections aren't rewritten to rules the skill added since they were written; a `10-polish`
   pass does that on request (S35's word caps by its `length` pass, offered once after the build).
 
@@ -173,13 +188,17 @@ Draft each of these in `<root>`, as `00-intake` step 4 does, before showing anyt
   of reading` from question 5, or `none: the student declined it`, and its Deliverables and 07
   rows follow it. Its `Watch list:` line is question 7's answer, in `00-intake` question 6's
   forms. Its `- Notes:` line is question 8's answer, in `00-intake` question 7's forms: `<N>
-  minutes of reading`, or `none: caps only`.
+  minutes of reading`, or `none: caps only`. Its `- Study:` line is question 9's, in `00-intake`
+  question 8's forms. Its Decisions name question 10's page, after the `Reopened from` line:
+  `- Notes page: its own, from §<N> (<source>)` or `- Notes page: the one page, extended
+  (<source>)`.
 
 Then `00-intake` steps 5 and 6: audit the plan, show it with the scope rows and the exam facts,
 and refine it. Show also what step 5 will do: the files it archives and the template copies it
-replaces; and what the build will banner `Not on <exam>`: the old sections and subsections whose
-sources now all lie outside this exam's scope (by number and title, from the coverage matrix: see
-"The build on a reopened hub" row 03).
+replaces; and, on the one page, what the build will banner `Not on <exam>`: the old sections and
+subsections whose sources now all lie outside this exam's scope (by number and title, from the
+coverage matrix: see "The build on a reopened hub" row 03); on a page of its own, the files step
+5 item 4 moves and the new page's first section number.
 
 ## Step 5: On approval
 
@@ -260,7 +279,18 @@ In this order, each item logged as it lands:
    Markdown notes (not `--html`), and in a course with a checker `python3 -I
    _build/verify/compare_notes.py`, which must print `NOTES MATCH`. Log it done, then go on with
    item 4. With no such errors, or none left for here, log the item skipped.
-4. **Reset STATUS.** Take out every line about the finished exam's build, mocks, sheets and cram
+4. **The own page, then reset STATUS.** With question 10's own page (FB-183), and only then, first
+   move the finished exam's sections, after item 3, so its pass ran on them where they were:
+   `git mv` each of `notes/*.md`, `_build/frag/*` and `_build/extract/*`, listed first and moved
+   by name, into an `<old-slug>/` subfolder of its own folder (`notes/<old-slug>/`,
+   `_build/frag/<old-slug>/`, `_build/extract/<old-slug>/`), except an extract of a MANIFEST.md
+   row this exam keeps `in`, which the new sections read. The skill's scripts read only each
+   folder's top level, so the new page holds only the new sections. Then trim
+   `_build/backbone.md` to what the new exam keeps: its Conventions and Notation, and none of the
+   old sections' registry, coverage matrix or How it's tested rows (the tag keeps them); its first
+   new section is `§<N>`, one past the finished exam's last, numbering continued (row 03). A link
+   from a new section to an archived one fails `linkcheck.py`: it links the earlier page's URL
+   instead. Log the moves. Then reset STATUS. Take out every line about the finished exam's build, mocks, sheets and cram
    night: `Stage 08 built`, `Reopened build:`, `Tutor:`, `Polish:`, `Source added:`, `Skip asked:`,
    the final-sheet items, a mock sheet logged as changed or to print again, each `Key checked:`
    and `Reference changed:` line, the `Watch list:` line, the key rechecks' part ids, and any of
@@ -270,8 +300,10 @@ In this order, each item logged as it lands:
    `10-polish` figure pass stays on offer). Item 1 moved the attempts and the `Mocks declined:`
    line. An `Unverified:` line stays: its material is still unchecked
    ("A source added unverified"). A `Pending set dropped:` line stays too while its set's row is
-   still `pending`: its undo runs when the set arrives (`01-ingest` step 5). Keep the notes
-   page's URL line (same URL from here on), and add the finished exam's sheet, mock page and watch
+   still `pending`: its undo runs when the set arrives (`01-ingest` step 5). On the one page,
+   keep the notes page's URL line (same URL from here on). On a page of its own, the notes page's
+   URL line moves to the `Earlier exams:` line, marked `never republished`, and the new page's
+   line comes when row 06 publishes it. Add the finished exam's sheet, mock page and watch
    list URLs to the `Earlier exams:` line (start it
    when there is none), as `<old exam>: <name> <URL>, ... (tag exam/<old-slug>)`. Set the
    next-step line to `11 step 6, launch the build for <exam> (_build/logs/reopen-<old-slug>.md)`.
@@ -282,9 +314,11 @@ In this order, each item logged as it lands:
 
 First the report, in the message: the tag, what was archived, the reconcile diff's path and the
 STYLE rules the old sections may miss (a `10-polish` pass on request), the earlier exam's URLs,
-and the old sections that will carry a banner. The notes page keeps its URL, so its republish
-replaces the finished exam's version; that version stays in the tag (`git show
-exam/<old-slug>:_build/notes.html`). Tell the student what `00-intake` step 8 tells them (don't
+and the old sections that will carry a banner. On the one page, the notes page keeps its URL, so
+its republish replaces the finished exam's version; that version stays in the tag (`git show
+exam/<old-slug>:_build/notes.html`). On a page of its own, the finished exam's page keeps its URL
+and its content, and the new exam's page is a new artifact (row 06). A pilot the plan holds
+(`06-site`'s "A pilot", FB-127): say what it covers and its time, measured or `unmeasured`. Tell the student what `00-intake` step 8 tells them (don't
 watch the build from stage 08 on; the cram night's `/clear`).
 
 Then log `step 6 done`, set STATUS's next-step line to stage 01 of this exam, hand off and commit
@@ -313,19 +347,19 @@ check the references by hand and rebuild `notes/combined.md` from the section fi
 
 | Stage | On a reopened hub |
 |---|---|
-| Before 01 | Rebuild the page as it stands with the reconciled chassis and copies (`06-site` steps 3 and 5): a fragment, a check or a screenshot that fails is fixed at its source, as `06-site` says, and committed. |
+| Before 01 | Rebuild the page as it stands with the reconciled chassis and copies (`06-site` steps 3 and 5): a fragment, a check or a screenshot that fails is fixed at its source, as `06-site` says, and committed. On a page of its own (PLAN.md's `Notes page:` line, FB-183) there is no page yet: skip this row; the earlier page stays as its tag holds it. |
 | 01 | Only the rows this exam added or changed: copy, render (a row whose range grew renders its new pages, `render_pdf.sh <file> <doc> <first> <last>`). |
 | 02 | First, an extract older than `_build/solutions/` (one that still holds a set's solution blocks itself) has those blocks moved into its solutions file, `_build/solutions/<name>.md`, as `02-extract`'s "The solutions file" says, before any agent reads it. Then extract only what has no block yet; `extract_check.py` runs over the whole MANIFEST (its warnings on an `out` row's blocks are expected). |
-| 03 | Extend `_build/backbone.md`. Its title names this exam. The Conventions keep the old lines and add this exam's; the old cut lines go, and each part of the old notes this exam doesn't cover gets a cut line as a topic cut does (`03-backbone` step 1): each subsection whose sources in the coverage matrix all lie outside this exam's scope (an `out` row; pages or slides outside an `in` row's range for this exam, as when a deck is split across exams; or this exam's topic cuts), a whole section as `§N (all)`, each with why (MANIFEST's row or range, or the cut's source). New material goes in new sections after the last (`sec-<N+1>`, `notes/<NN+1>-<slug>.md`); a short addition to an old section is a new subsection placed just before its Must know, whose number moves up by one and whose id stays. Nothing else is renumbered, and no id or file is reused (the cram order, the map and Must-know lines link them). Each old section with no `Diagram-taught` line gets `- Diagram-taught: pre-S11` (`03-backbone` step 5.2, FB-015): `coverage_check.py` warns on it, naming `10-polish`'s figure pass, which sets `yes` or `no`, and fails a section left with no line once any section carries one. New coverage-matrix and How it's tested rows; `coverage_check.py` over everything. |
-| 04 | Writers for the new sections only, each brief carrying the `## Patterns` lines of `_build/logs/tutor.md` (where this student stalled before), labelled in the brief "evidence from one past exam, never an exam-format claim" (hard rule 8, FB-182). The main session writes a new subsection in an old section itself, in the Write brief's Format, adds its Must-know line, and updates any text that names the moved Must know by number. It banners what each cut line names, `> **Not on <exam>:** <why, cited>`, at the top of a whole section or at the subsection, and judges each old `Not on <old exam>` banner: material this exam covers loses it, material still out gets this exam's name, and one inside a section-level banner goes. In a section cut only in part, its Must-know lines follow `10-polish` step 3's rule for a cut: a line that names only cut material goes, one that names cut and kept material is reworded to the kept part (a section cut whole keeps its list, under its banner). `linkcheck.py` over everything. |
+| 03 | Extend `_build/backbone.md`. Its title names this exam. The Conventions keep the old lines and add this exam's; the old cut lines go, and each part of the old notes this exam doesn't cover gets a cut line as a topic cut does (`03-backbone` step 1): each subsection whose sources in the coverage matrix all lie outside this exam's scope (an `out` row; pages or slides outside an `in` row's range for this exam, as when a deck is split across exams; or this exam's topic cuts), a whole section as `§N (all)`, each with why (MANIFEST's row or range, or the cut's source). On a page of its own, the backbone holds only the new exam's sections (step 5 item 4), numbered on from the finished exam's last, `§<N>` first, with no cut lines for old material, which isn't on this page; the rest of this row applies to the one page. New material goes in new sections after the last (`sec-<N+1>`, `notes/<NN+1>-<slug>.md`); a short addition to an old section is a new subsection placed just before its Must know, whose number moves up by one and whose id stays. Nothing else is renumbered, and no id or file is reused (the cram order, the map and Must-know lines link them). Each old section with no `Diagram-taught` line gets `- Diagram-taught: pre-S11` (`03-backbone` step 5.2, FB-015): `coverage_check.py` warns on it, naming `10-polish`'s figure pass, which sets `yes` or `no`, and fails a section left with no line once any section carries one. New coverage-matrix and How it's tested rows; `coverage_check.py` over everything. |
+| 04 | Writers for the new sections only, each brief carrying the `## Patterns` lines of `_build/logs/tutor.md` (where this student stalled before), labelled in the brief "evidence from one past exam, never an exam-format claim" (hard rule 8, FB-182). The main session writes a new subsection in an old section itself, in the Write brief's Format, adds its Must-know line, and updates any text that names the moved Must know by number. On the one page, it banners what each cut line names, `> **Not on <exam>:** <why, cited>`, at the top of a whole section or at the subsection, and judges each old `Not on <old exam>` banner: material this exam covers loses it, material still out gets this exam's name, and one inside a section-level banner goes. In a section cut only in part, its Must-know lines follow `10-polish` step 3's rule for a cut: a line that names only cut material goes, one that names cut and kept material is reworded to the kept part (a section cut whole keeps its list, under its banner). `linkcheck.py` over everything. |
 | 05 | The checker grows: this exam's examples added, the self-test extended to its sets' official parts, every old assertion kept. Reviewers read the new sections and subsections and any old text that changed beyond a banner. |
-| 06 | The exam-day map is rewritten from this exam's How it's tested rows (a shape on cut material stays out, as `06-site` step 4 says). The whole page is rebuilt and checked, then republished to the notes URL STATUS holds (`06-site` step 6, its live read first), its version bumped. When that URL can't be updated (STATUS's owner for it isn't this account, or the session has no write access), a new private artifact as `06-site` step 6 says: the hand-off leads with the new link, and the old page is marked stale in STATUS (FB-118). |
+| 06 | The exam-day map is rewritten from this exam's How it's tested rows (a shape on cut material stays out, as `06-site` step 4 says). On a page of its own, the page is built and checked, then published as a new private artifact (`06-site` step 6), never over the earlier exam's page, and its URL goes on STATUS's notes page line; no link to the earlier page is rewritten, since that page still holds its exam. On the one page, the whole page is rebuilt and checked, then republished to the notes URL STATUS holds (`06-site` step 6, its live read first), its version bumped. When that URL can't be updated (STATUS's owner for it isn't this account, or the session has no write access), a new private artifact as `06-site` step 6 says: the hand-off leads with the new link, and the old page is marked stale in STATUS (FB-118). |
 | 07 | This exam's sheets, `cheatsheet/<exam-slug>-mock.html` and on, from the template, never from the archived ones. With no sheet allowed, the Review view when PLAN.md's `Review view:` line gives minutes, tagged afresh as `07-cheatsheet`'s "Tag the review" says (step 5.1 took the finished exam's tags off). When this exam covers an earlier exam's material, `diff` each archive's mock and final sheets (`cheatsheet/<slug>/`, every earlier exam's): the lines a final sheet added are the student's earlier misses, and each in this exam's scope is a candidate at step 2's picking. |
 | 08 | A fresh cram order, ranked as `08-practice` step 7 ranks (this exam's staff review material first, FB-196), whose skip list names the old material the cut lines name, and whose short plan leaves out the sections cut whole; with mocks on PLAN.md's `Mocks:` line (FB-198), a fresh `_build/mock-plan.md`, `_build/verify/mock_key.py` from the template and mocks under this exam's slug. With `_build/<old-slug>-shape.md` (step 4), the plan's minutes per question follow the minutes its shapes took against their points, and the cram order keeps `08-practice` step 7's order, the staff review material first: the shape file only re-weights within the rows the How it's tested rows rank, where a topic that lost points for knowledge moves up, each a modelling choice from one exam logged in STATUS (hard rule 8), never a claim about this exam's questions. When this exam covers an earlier exam's material, step 3.4 also compares each clone with every archived mock (`practice/<slug>/mock-<slug>.md`, listed and read by path, never a key), so a new mock doesn't reuse an instance the student has already seen answered. |
 | 09, 10 | As written. The tutor log goes on, its old sections kept. |
 
-**The length pass, offered once.** The build's closing report, after its last stage, names the old
-in-scope sections that `notes_size.py` measures with no `Words:` line, with a subsection over
+**The length pass, offered once** (on the one page; a page of its own has no old section). The
+build's closing report, after its last stage, names the old in-scope sections that `notes_size.py` measures with no `Words:` line, with a subsection over
 its cap, or over its ceiling (`04-write` step 4.7's output), each with its words and reading minutes, and offers
 `10-polish`'s `length` pass for them once: it labels their subsections, sets their ceilings and
 cuts them to S35's caps. It runs only on the student's ask, never unasked, and the offer isn't
@@ -670,7 +704,8 @@ back. Either way, `10-polish` step 7.5's patches and checks come last.
 | Leaving the finished exam's mocks and sheets in place | Archive them: a reset STATUS would read those mocks as untaken |
 | Keeping the hub's old STYLE or chassis because it "works" | Adopt the skill's current copies; the diff goes to the retro |
 | Renumbering sections to put the new exam first | New sections follow the last; ids never change |
-| Deleting an old section the new exam doesn't cover | A section-level `Not on <exam>` banner (FB-121) |
+| Deleting an old section the new exam doesn't cover | On the one page, a section-level `Not on <exam>` banner (FB-121); on a page of its own, step 5 item 4 moves it to `notes/<old-slug>/` |
+| Publishing the new exam's own page over the earlier one | A new artifact; the earlier page keeps its URL and its tag's content (FB-183) |
 | Copying homework due dates into CLAUDE.md | Point to where the course keeps them (FB-181) |
 | Editing a file in the archive | It is frozen: fix the notes and the current sheets |
 | Writing a source's notes at the first "skip the pipeline" | One pushback, a `Skip asked` line, then wait ("A source added unverified") |
@@ -682,7 +717,8 @@ and `cheatsheet/<old-slug>/`, its attempts in `attempts.md` there, and the stude
 untaken one is marked; the template copies and the chassis are the skill's current ones, the diff
 logged, the `.gitignore` lines present; MANIFEST.md, CLAUDE.md's exam facts and Repo rules, and
 PLAN.md are this exam's, the PLAN approved with its `Reopened from` line; STATUS's exam lines are
-reset and the earlier exams' URLs kept; the build is launched; the log shows every step done, and
+reset and the earlier exams' URLs kept (on a page of its own, the finished exam's notes page
+among them, its sections moved to `<old-slug>/` subfolders); the build is launched; the log shows every step done, and
 it is handed off and committed.
 
 A source added to this exam is done when its log shows each stage, each product, step 4 and step 5

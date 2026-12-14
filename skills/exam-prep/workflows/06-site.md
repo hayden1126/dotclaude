@@ -1,6 +1,6 @@
 # 06 Site
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 The site is one long notes page, `_build/notes.html`, built from the verified notes and published
 as a private artifact (FB-110). Converters turn each notes file into an HTML fragment in parallel;
@@ -163,6 +163,11 @@ rerun from step 1.
 - To open a file or folder for the student (a screenshot, a PDF), on WSL run `explorer.exe
   "$(wslpath -w <path>)"` with the sandbox off, since it starts a Windows program; its exit status
   1 is normal, not a failure (L76).
+- A reopen that put the new exam's notes on a page of their own (`11-next-exam` question 10,
+  FB-183) publishes that page as a new private artifact, its sharing checked as above, never over
+  the earlier exam's page: that page keeps its URL, on STATUS's `Earlier exams:` line, and the
+  content its tag holds. It is no republish to a new artifact, so no link to the earlier page is
+  rewritten.
 - Publish from the session that built the page. A republish from another session must first read
   the whole live copy, in chunks, and diff it against the build (FB-122, L30). If the
   auto-mode classifier refuses an Artifact call once, repeat the identical call once (L31).
@@ -170,6 +175,25 @@ rerun from step 1.
   have reviewed the page (FB-114).
 - A screenshot bug report from the student is reproduced with their platform's scrollbars, not
   only headless (FB-119, L12).
+
+## A pilot for a new format
+
+When the build uses a format the student hasn't seen (a new layout, a product the skill doesn't
+ship), offer a pilot with the plan (`00-intake` step 6, `11-next-exam` step 4), since nothing is
+asked after approval (FB-127): one unit built and published first, then a stop for the student's
+comments, folded into the format's rules before the other units' writers start. The student
+decides; PLAN.md's Decisions log it, `- Pilot: <unit>, then a stop for comments (<source>)` or
+`- Pilot: none (<source>)`. Without a pilot the build runs as planned.
+
+With one, the build writes, checks and publishes the pilot unit alone (`04-write` step 3, then
+`05-verify` and this stage for it), then stops: STATUS's next-step line reads `pilot published:
+waiting for the student's comments`, and the `Build running` line comes out (hard rule 1). On the
+comments, the session the student gives them in writes them into the format's rules (the hub's
+file that defines the format, or `_build/STYLE.md` and `_build/CHASSIS.md` for a layout), has the
+pilot unit fixed to them, commits, and launches the build again as `00-intake` step 8 does: it
+resumes at the other units' writers. Each later unit publishes as it passes review, so the
+student studies while the rest builds. At launch (`00-intake` step 8, `11-next-exam` step 6), say
+what the pilot covers and its time, measured or `unmeasured`.
 
 ## Done when
 

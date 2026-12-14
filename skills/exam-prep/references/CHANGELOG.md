@@ -1,6 +1,6 @@
 # Changelog
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 One entry per round, oldest first, each written by that round's retro. A hub's copies of the
 templates carry the `Baseline as of` date they were copied at; `11-next-exam` compares it with the
@@ -519,3 +519,79 @@ evidence ids.
   FB-147; K74 `kept (round 3)`; K05 `trying (round 4)`; K07's notation half applied (FB-072), its
   wording half still `open`; K84 to K86 new and `open` (a watch-list merge script, fewer
   `mock_leak.py` false hits, regrade help after a rubric change).
+
+## Round 4 (2026-12-14)
+
+- **Files:** `SKILL.md`, `references/CHANGELOG.md`, `references/backlog.md`,
+  `references/feedback-log.md`, `references/lessons.md`, `templates/CHASSIS.md`,
+  `templates/MOCK.md`, `templates/PLAN.md.tmpl`, `templates/STYLE.md`,
+  `templates/agent-briefs.md`, `templates/cram-order.md.tmpl`, `templates/notes-chassis.html`,
+  `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/04-write.md`,
+  `workflows/06-site.md`, `workflows/08-practice.md`, `workflows/09-tutor.md` and
+  `workflows/11-next-exam.md`, each baseline 2026-12-14; `templates/lecture-plan.md.tmpl`, new,
+  baseline 2026-12-14; `scripts/lecture_check.py`, new, and `scripts/cram_check.py` and
+  `scripts/ed-pull`, which carry no date. Outside the skill, the tests
+  `tests/exam_prep/test_lecture_check.py`, new, and `test_cram_check.py`, `test_assemble.py`,
+  `test_verify_page.py` and `test_ed_pull.py`, with a new own-page fixture under
+  `tests/exam_prep/fixtures/` and the fixture chassis `fixtures/site/_build/chassis.html`.
+- **Changes:**
+  - FB-031, new: intake's question 8 asks how the student learns the course (the lecture
+    recordings, or the slides or notes) and whether the recordings are easy to follow; PLAN.md's
+    `Study:` line records `notes` (the default) or `lectures`, with the speed. Lecture-first,
+    `08-practice` step 7 writes `practice/lecture-plan.md` from the new template beside the cram
+    order (each in-scope lecture's date, unit, span worth watching and minutes, split over the
+    days left, with its concept's depth and what the exam provides), checked by the new
+    `lecture_check.py`, and the cram order takes an optional `**Lecture plan:**` line, which
+    `cram_check.py` checks and the map leaves out; `09-tutor` answers "how much do I need to know"
+    from the plan's row and the exam-format statement; `11-next-exam`'s question 9 asks again at
+    every reopen, with how the finished exam was studied (O.O, O1.C9, O1.C20, O1.C21, O1.C27,
+    O2.C21, O2.C24).
+  - FB-183, new: at a reopen, `11-next-exam`'s question 10 offers the new exam's notes on a page
+    of their own, numbering continued, or on the one page under `Not on` banners. **This changes
+    a default:** step 3's "One notes page, extended" is now the default only when the new exam is
+    cumulative; when it isn't, the default is a page of its own. On its own page, step 5 item 4
+    moves the finished exam's `notes/`, `_build/frag/` and `_build/extract/` files into
+    `<old-slug>/` subfolders and trims the backbone to the new exam's sections; `06-site`
+    publishes the new page as a new artifact, never over the earlier exam's page, which keeps its
+    URL and its tag's content. FB-121 and FB-180 now say they hold for the one-page form. The
+    scripts read only each folder's top level, which the new fixture tests (O1.C11, O2.C27,
+    O2 (section 2), O1.G7, O1.G9, O2.G11, O1 (skill-fixes)).
+  - FB-127, new: a pilot for a format the student hasn't seen, offered with the plan, never
+    imposed: one unit built and published, a stop for comments folded into the format's rules,
+    then the rest, each unit published as it passes review (`06-site`'s "A pilot", `04-write`
+    step 3, the launches in `00-intake` step 8 and `11-next-exam` step 6, SKILL.md hard rule 1)
+    (O1.C10, O1.C18, O2.C26).
+  - FB-199, new: a part asked about during a timed sit is `helped` and the sit becomes a learning
+    pass, the next unattempted paper offered as the clean one; questions outside a walk-through
+    go under a dated `## Questions (<date>)` section of the tutor log, never STATUS; a part the
+    student marks themselves is logged with their verdict and reason (`09-tutor` step 7,
+    `08-practice` step 8). FB-166 and K70 gain the gap's evidence: no Patterns or Pending line
+    was written after many questions (O1.C37, O1.C43, O1 (section 2)).
+  - FB-192: no doc id, source code or session id in chat; a paper, a review session or a session
+    is named as the student would (`09-tutor`'s answer form, `08-practice` step 8's opening)
+    (O1.C26, O2.C35).
+  - FB-045, new: a lecture with no recording or no audio sends the session to the staff's
+    replacement on Ed and the course site, and to the student; `ed-pull` keeps threads about a
+    missing or replacement recording as study logistics (`01-ingest`) (O1.G10, O2.G13, O2.C25,
+    O1 (skill-fixes)).
+  - FB-046, new: a caption file shipped with a recording is its transcript, marked
+    autogenerated, with no speech-to-text run; a staff review recording is read section by
+    section, its unclear spans listed as timestamped screenshot asks (`01-ingest`'s source table)
+    (O2.C23, O2.C25).
+  - FB-157: on the cram night a change to the cram order (a Misses tier, a lifted hold) is made in
+    the cram order only, and the page is rebuilt and republished when the student asks
+    (`08-practice` steps 7.4, 8.4 and 8.6, "Changing the notes or a sheet") (O1.C25).
+  - C5: the figure preview's hover gate moves from `(hover:hover) and (pointer:fine)` to `not
+    all and (pointer: coarse)`, the `pointerType` check kept, since a browser with a mouse can
+    report no hover and so lost the preview (`templates/CHASSIS.md`, `notes-chassis.html`, the
+    fixture chassis) (the project's STATUS, 2026-12-13).
+  - L78, new: a tmux launcher or VS Code's `code` fails in the Bash sandbox; run it with the
+    sandbox off on the first try (O1.G1, O2.G1). L22 gains O2.G12.
+  - K04, picked for round 5: STYLE S36, new, a trace answer as a table, one numbered step per
+    row, in the worked example (the Write brief's worked-example line) and the mock key
+    (MOCK.md's key line, under the one-line `Answer:` that `mock_key.py` compares).
+- **Retired:** none.
+- **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
+  had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and
+  `open` (a slide-guide format; **Conflicts:** S11 and FB-115) (O1.C9, O1.C12 to O1.C15,
+  O2.C24, O2.C28 to O2.C32, O2.G16, O1 (skill-fixes)).

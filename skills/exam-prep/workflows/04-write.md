@@ -1,6 +1,6 @@
 # 04 Write
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 Writing turns the extracts into the topic notes, `notes/NN-<slug>.md`, one file per backbone
 section. The notes are the source of truth: the page, the cheat sheet and the mock all derive from
@@ -39,7 +39,9 @@ coverage matrix maps into it, and the `examples.out.md` parts it uses.
 
 Load the delegation skill first (FB-003). Fill one brief per writer from
 `<skill>/templates/agent-briefs.md`, section "Write", and spawn them all at once, unnamed (L45),
-each writing its own new file. The brief's Format section holds the Markdown forms `06-site`'s
+each writing its own new file. With a pilot on PLAN.md's Decisions (`06-site`'s "A pilot",
+FB-127), the pilot unit's writer goes alone first, and the other writers start once the student's
+comments on its published page are folded into the format's rules. The brief's Format section holds the Markdown forms `06-site`'s
 converter reads (headings, steps, lettered sets, worked examples, How it's tested, Pitfall and FIG
 lines). What every writer is held to, beyond STYLE:
 

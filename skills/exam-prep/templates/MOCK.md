@@ -1,6 +1,6 @@
 # MOCK: the mock exam and key format
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 A hub keeps a copy in `_build/MOCK.md`. Every mock writer follows it exactly: `mockpage.py` reads
 the mock line by line and refuses anything outside this format, naming the line, and
@@ -142,6 +142,10 @@ The finalization order follows the priority queue; ties break alphabetically ([L
   writes: a value, an order, a verdict with its witness. Working and citations follow below it.
 - A computable answer's value is copied from `practice/mock-values-key.md`, which
   `mock_key.py` writes, never worked by hand (hard rule 3).
+- When the exam's answer is a table (a trace), the part's answer is that table, one numbered step
+  per row, right under its `Answer:` line, which keeps the one-line short form `mock_key.py`
+  compares (the final order or value); prose steps stay for derivations and proofs (STYLE S36,
+  K04, a trial).
 - With no sheet (`07-cheatsheet` skipped), the STOP line says "(75 minutes, no notes)". With no
   checker (PLAN.md's Checker line), its last sentence reads "Every answer is cited from its
   source; `_build/verify/mock_key.py` checks the parts and prints `KEY OK`." instead.

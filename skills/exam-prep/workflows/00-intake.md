@@ -1,6 +1,6 @@
 # 00 Intake
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 Intake turns "prepare me for this exam" into an approved `PLAN.md` and a hub that a fresh session
 can execute without asking anything. It is the only stage that talks to the student before the
@@ -93,6 +93,7 @@ question text, and list the option it supports first.
 | 5 | **Cheat-sheet preferences, or the Review view.** No sheet allowed: offer the notes page's Review view instead, a toggle that shows the notes' Must-know lists, every subsection's concise box and their tagged worked examples and pitfalls (`07-cheatsheet`, "Tag the review", FB-143), and, on a yes, how many minutes of reading it may take (the lists and boxes, untagged, count first), asked here, and changed only when nothing is left to untag (`07-cheatsheet`'s "Tag the review" opening); none of the sheet questions below is asked. Only when a sheet is allowed and the profile lacks them: font floor in points, color or grayscale print, engine (HTML the session builds and Chromium prints, or LaTeX the student writes and the session checks), and their full name in each form they write it (given and family name in either order, with initials) and their student id, which the sheet check keeps off the sheet (FB-132); a lone name part only when it isn't an ordinary word. | Default: a 6 pt floor, colors that still read in grayscale, HTML printed by Chromium. Save the answers to the profile; the name and id go there only, never in PLAN.md, and only as the student gave them. No sheet: the Review view (first), with its minutes; or none. PLAN.md's `Review view:` line records the answer: `<N> minutes of reading`, `none: a sheet is allowed` or `none: the student declined it`. | Asked once per student, not per exam (FB-131); the Review view per exam, its minutes asked at intake, and changed only when nothing is left to untag (FB-143). |
 | 6 | **Watch list.** Build a page of explainer videos per idea of the course, best first, with a notes row where no video is good (`08-practice`, "Watch list", FB-194)? Ask for any video links the student already uses: they are ranked with the rest. | Yes, listed first when the course has its lectures on video or its topics are well covered online. / No, listed first otherwise. The student decides. PLAN.md's `Watch list:` line records the answer: `yes`, `yes, with the student's links: <URL>, ...` or `no`. | It costs a wave of searching agents in stage 08, so the student decides it with the rest, up front (FB-020). |
 | 7 | **Reading time.** How many hours will the student spend reading the notes before the exam? | A number of hours, recorded as minutes. / Don't know, or no answer: the caps alone (default). PLAN.md's `Notes:` line records the answer: `<N> minutes of reading`, or `none: caps only`. | Each subsection's word cap holds whatever the answer (STYLE S35); a tight budget lowers each section's word ceiling below its caps (`03-backbone` step 2). The notes stay short in words even with more time. |
+| 8 | **Study mode.** How does the student learn this course: from the lecture recordings, or from the slides or notes? When the course has recordings, are they easy to follow (a clear speaker, clean audio, a good pace)? When they are and the student watches them, at what speed? | Notes-first (default): the build as planned, the notes the place to study. / Lecture-first, when the recordings are easy to follow and the student watches them: the notes are the reference, and `08-practice` step 7 writes a lecture plan beside the cram order (each in-scope lecture with its date, unit, the span worth watching and its minutes at the student's speed, split over the days left, with each concept's depth and what the exam provides beside the lecture that teaches it). PLAN.md's `Study:` line records the answer: `notes` or `lectures`, the speed with its source. | How the student learns decides where the study time goes (FB-031). |
 
 If the student narrows scope ("only topic X, go deep"), check the narrowed scope against the
 sources before committing to it, and say what the check found (FB-021).
@@ -150,7 +151,8 @@ the plan:
 - **`PLAN.md`** from `<skill>/templates/PLAN.md.tmpl`, still reading `Approved: not yet`. Every
   answer goes in its Decisions block with its source: the student, an Ed thread number, the details
   file, or (default), except question 5's name and id, which only the profile holds, and the
-  `Review view:` and `Notes:` lines, which scripts read as written, so they end at their value. Its Checker line needs the question documents' text: read them
+  `Review view:` and `Notes:` lines, which scripts read as written, so they end at their value.
+  Its `Study:` line is question 8's answer (FB-031). Its Checker line needs the question documents' text: read them
   (`pdftotext`) to decide what is computable.
 
 If plan mode is in use, its file is not durable: the hub's `PLAN.md` is the copy that counts.
@@ -213,6 +215,10 @@ With the hq skill, one bare command: `hq-open <name> "<prompt>"`, or in the own-
 `hq-open --sub exam-prep <name> "<prompt>"` (options go before the name). Without it: give the
 student the prompt in a code block and ask them to start a fresh session in `<root>` with it (or
 `/clear`, then paste it).
+
+With a pilot on PLAN.md's Decisions (`06-site`'s "A pilot", FB-127), say in the same message
+what the pilot covers and its time, measured or `unmeasured`, and that the build stops for their
+comments once the pilot is published.
 
 Then tell the student, before they leave the build to run: when STATUS's next-step line starts
 `08 step 8, the cram night`, go to the build window, type `/clear` and then "start the cram

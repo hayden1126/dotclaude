@@ -1,6 +1,6 @@
 # 08 Practice
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 The mock exams, their quarantined keys, the mock page and the cram order. A mock is a dress
 rehearsal: it reads and scores like the real exam, so the student finds what they can't do yet
@@ -308,6 +308,23 @@ The night before, the student gets a reading list into the verified notes, never
   on before handing it in (FB-132). `cram_check.py` checks only that the section has an item, so
   the card needs no format of its own; step 8.4, and any change to which sheet is printed, update
   its sheet item.
+- **The lecture plan** (FB-031), only with PLAN.md's `Study: lectures` (`Study: notes`, the
+  default, or no line: none). The notes are the reference, and the lectures carry the study: fill
+  `<skill>/templates/lecture-plan.md.tmpl` into `practice/lecture-plan.md`, beside the cram order.
+  One row per in-scope lecture worth watching, from its transcript (`01-ingest`): its date, title
+  and unit, the span worth watching (`watch <mm:ss>-<mm:ss>`) and its minutes at the student's
+  speed (PLAN.md's `Study:` line), the rows split over the days left before the exam (`## Day <n>:
+  <date> (<m> min)`). Each row carries the depth label of the concept it teaches (S33's words, as
+  a cram row's) and `Given:` what the exam provides for it (a formula, a table), from CLAUDE.md's
+  exam-format statement, or `none`, and may link the notes subsection that covers it (`Notes:`).
+  The lectures and spans not worth watching go under `## Skip`, each with why (`- none` when
+  there are none). The cram order gets one line after its intro, before `## Short plan`:
+  `**Lecture plan:** practice/lecture-plan.md (<M> min over <D> days)`; the notes page's map
+  leaves it out. `python3 -I <skill>/scripts/lecture_check.py --notes _build/notes.html`
+  (`--plain` with plain-text notes, and no `--notes`) exits 0: the totals, the day and row
+  numbering, each span's minutes, the depth labels, a `Given:` on every row, the notes links and
+  the Skip section. It runs with item 1 below, and item 3's auditor checks each row's span and
+  depth against the transcript and the section it links.
 
 Then:
 
@@ -332,8 +349,11 @@ Then:
    rebuild and checks, the republish to the same URL; a rebuild over the Review view's minutes is
    untagged as item 3 says, or with no `.rv` tag left, new minutes set and reported as
    `07-cheatsheet`'s "Tag the review" opening says, never asked). Plain-text notes have no
-   page: the cram order stays a file. This item runs on its own: after items 1 to 3 here, after step 8.4, and
-   after items 1 and 2 for any other later change to the cram order's tiers, rows or skip list. A
+   page: the cram order stays a file. This item runs on its own: after items 1 to 3 here, and
+   after items 1 and 2 for any other later change to the cram order's tiers, rows or skip list
+   before the cram night. On the cram night (step 8), a change to the cram order (a Misses tier, a
+   lifted hold) is made in the cram order only, and this item runs when the student asks for the
+   page (FB-157, "Changing the notes or a sheet"). A
    change to the cram order inside "Changing the notes or a sheet" (a row that quotes the changed
    fact) needs no run of it: that list's item 3 rebuilds the page once, and the rebuild takes in
    the cram order as it stands. A change to a mock line alone needs no rebuild: the map holds
@@ -479,6 +499,9 @@ and offers the checks it held (`09-tutor` step 1's Patches and Waiting checks bu
   a sheet, a `Review view: set to` line (`07-cheatsheet`'s "Tag the review"): the minutes the build
   set, with "say so to change it"; new minutes the student names go on PLAN.md's line and the
   Review view is rebuilt as that section's opening says, and the line comes out once shown.
+- In every reply tonight, name a paper, a review session or a session as the student would (the
+  2024 final, the review session, the other window), never by its doc id, a source code or a
+  session id (FB-192).
 - Ask what the student has already read, and start from there: a row or a tier they say is read is
   skipped tonight, not deleted. A subsection they name that no row reads goes on the cram order's
   `**Read already:**` line, and step 7 item 1 reruns; the map doesn't show that line, so it needs
@@ -491,7 +514,10 @@ steps (a step 8.4 that has deleted a mock's line but not yet moved its rows) and
 or key recheck writers, twice. The next-step line stays `08 step 8, the cram night` while a mock
 is untaken, and STATUS's check (step 4's opening) uses the untaken mocks' keys only, none once all are taken: a miss logged
 after an attempt may state that mock's answer. From here the student is present: a question they
-ask, and any patch it prompts, runs `09-tutor` step 5 under this step's rules (hard rule 9), and a
+ask, and any patch it prompts, runs `09-tutor` step 5 under this step's rules (hard rule 9), each
+question logged in `_build/logs/tutor.md` under the night's `## Questions (<date>)` section, never
+in STATUS, its Patterns and Pending lines written as the gaps surface (`09-tutor` step 7, FB-199,
+FB-166), and a
 polish pass they ask for runs `10-polish` in this session, between attempts; steps 8.3 and 8.4 are
 this stage's build, which the main session runs. While a mock is untaken, every notes or sheet
 change runs "Changing the notes or a sheet" with the untaken mocks' keys, and a one-line sheet
@@ -520,7 +546,9 @@ merge, as that step says.
    (`check_pdf.py --no-layout`). Last, the key gate below passes for that mock. The student takes
    each mock under exam conditions, its minutes and the mock sheet only (with no sheet, no aid), in
    the cram order's order (the harder set last, since its key holds the Variants), then opens its
-   key.
+   key. A part the student asks about during the sit is `helped` (FB-199): the sit becomes a
+   learning pass. Say so, answer it as `09-tutor` step 5 does, and offer the next paper they
+   haven't attempted (a mock not taken, else the timed practice line's set) as the clean timed one.
 
    **The key gate** (FB-159), for the mock about to be taken. The main session never opens an
    untaken mock's key, so one writer does, from `<skill>/templates/agent-briefs.md`, section "Key
@@ -631,7 +659,9 @@ merge, as that step says.
    attempt: this step's opening reported them.
 2. Record the attempt in STATUS: the mock, then each miss (the part, and why it went wrong), or
    `no misses`, or `misses: from the walk-through` while `09-tutor` walks the student through it
-   (its log's misses replace that before step 3). From here the mock counts as taken.
+   (its log's misses replace that before step 3). A `helped` part is recorded as `helped`, never
+   as a hit or a miss. A part the student marks themselves against the key is logged with their
+   verdict and, for a miss, their reason (FB-199). From here the mock counts as taken.
 3. With a sheet, run `07-cheatsheet`, section "The final sheet", with the misses, and the cold
    solver's conventions and final-sheet items STATUS logs for the taken mocks or for no mock: an
    item logged against an untaken mock waits for its attempt. A later mock's misses and items add to
@@ -646,15 +676,15 @@ merge, as that step says.
    there (the next line is another mock's, or the list ends), they go in a new tier in that place,
    `## Tier <n>: Misses (<M> min)`, the tiers after it renumbered and the intro's tier count up by
    one. With a sheet, the card's sheet item names the final sheet now, not printed yet. Then step
-   7's item 1 again, and while a mock is untaken item 2 with the untaken mocks' keys; then step
-   7.4, the notes page's rebuild and republish.
+   7's item 1 again, and while a mock is untaken item 2 with the untaken mocks' keys. The page
+   isn't rebuilt for it: step 7.4 runs when the student asks (FB-157).
 5. Commit and hand off as this stage's opening says, then clear each `held: mock first` mark
    (`09-tutor` step 5.5.9), its fields kept, and dispatch the oldest pending patch (`09-tutor` step
    1's Patches bullet).
 6. **The timed practice** (FB-198), when the student comes back from the set its one line names
    (the first set PLAN.md's `Timed practice:` line lists whose MANIFEST.md row isn't
    `attempted`), with or without mocks: they bring the paper and the misses (the part, and why it went
-   wrong), or `no misses`. On their word that they sat it, record the set attempted with today's
+   wrong), or `no misses`, with item 1's `helped` parts and item 2's self-marking. On their word that they sat it, record the set attempted with today's
    date, as `09-tutor` records an attempt: its own MANIFEST.md row's Answers cell becomes `no,
    attempted YYYY-MM-DD` or `yes, attempted YYYY-MM-DD`, and STATUS logs the attempt and each miss,
    as item 2 does for a mock. From then its official solution may be quoted (S7), and each
@@ -663,7 +693,7 @@ merge, as that step says.
    Misses tier when no reading row follows), and the card is left as it is, since a timed practice
    builds no final sheet. The line then moves on to the next set the `Timed practice:` line lists
    whose MANIFEST.md row isn't `attempted`, in the old line's place after the last reading tier, or
-   after the new Misses tier when that tier is the last; with none left, the line is deleted. Then step 7's items 1 and 2 and step 7.4; then commit
+   after the new Misses tier when that tier is the last; with none left, the line is deleted. Then step 7's items 1 and 2 (step 7.4 when the student asks, FB-157); then commit
    as item 5 says.
 
 ## Changing the notes or a sheet
@@ -678,6 +708,11 @@ only what is their own: who makes the change, where the baseline is kept, when t
 Until the last mock is taken, the notes page and the sheets are pages the student reads before an
 attempt. So while a mock is untaken, items 1 and 4's leak compare run too, with the keys
 of the mocks not yet taken (before any attempt, `practice/*-key.md`). The rest runs on every change.
+
+On the cram night (step 8), a change to the cram order alone (a Misses tier, a lifted hold) is
+made in the cram order only, with step 7's items 1 and 2: the notes page is rebuilt and
+republished when the student asks (FB-157). A notes change that night still rebuilds the page
+(item 3), which takes in the cram order as it stands.
 
 The products, each one the hub has:
 
@@ -768,7 +803,8 @@ unless PLAN.md's `Timed practice:` line is `none` or every set it lists is attem
 practice line (the first set the line lists whose MANIFEST.md row isn't `attempted`: the staff
 practice papers first, then the sets the student hasn't attempted; after the
 last reading tier), whose set and place the main session checks itself; the order passes
-`cram_check.py`, the notes page holds it, and it is committed and handed off as step 7.5 says; on the cram night, a timed practice attempt is
+`cram_check.py`, the notes page holds it, with PLAN.md's `Study: lectures` the lecture plan
+passes `lecture_check.py` (FB-031), and it is committed and handed off as step 7.5 says; on the cram night, a timed practice attempt is
 recorded as step 8.6 says. Otherwise, each mock's instances are compared across the mocks and with the notes'
 worked examples (step
 3.4); each mock's `mock_key.py` line says KEY OK (with no checker, every key value cited too); the

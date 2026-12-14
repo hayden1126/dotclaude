@@ -1,6 +1,6 @@
 # 09 Tutor
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 The student studies with the hub: walks through a set one part at a time, takes a true-or-false
 quiz, or asks about the material. The main session tutors and only answers; every change to the
@@ -233,7 +233,7 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
 1. Answer a definition or yes/no question from what you know first, in the course's words; then
    check the notes and say if they differ. Answer first (FB-164). Before each answer goes out,
    check three things in it: with a sheet, where the fact sits on it (below, FB-144); no label the
-   course doesn't use (FB-192); every symbol defined at its first use (FB-164). Short by default:
+   course doesn't use and no internal label (FB-192); every symbol defined at its first use (FB-164). Short by default:
    bold-labelled
    bullets, one or two sentences each, only those the question needs, in this order: **Rule**,
    **Why**, **Steps**, **Example** (cut to its numbers: a tiny sanity case, "3 bits give 0 to 7"),
@@ -243,7 +243,9 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
    letter means two things across the course's topics, name the senses apart every time ("n
    items", "n steps"), never the bare letter. In chat, write symbols as Unicode or plain text
    (x², a₁, ≤), never LaTeX delimiters and never HTML tags (no `<sub>` or `<sup>`), and never coin
-   a label the course doesn't use (FB-192). A number or trace in an answer comes from the checker
+   a label the course doesn't use (FB-192). Name a paper, a review session or a session as the
+   student would (the 2024 final, the review session, the other window), never by its doc id, a
+   source code or a session id: those are the hub's labels, not the student's (FB-192). A number or trace in an answer comes from the checker
    (`_build/verify/examples.out.md`, or the reference run on the example), never by hand. With a
    sheet (`07-cheatsheet` built one), an answer about a fact ends with where the fact is on the
    sheet the student will bring (the final sheet once `08-practice` step 8.3 has built it, else
@@ -258,6 +260,11 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
    the passage and log the go in `_build/logs/tutor.md` by section and set; without it, answer from
    what the notes hold, or not at
    all.
+
+   A "how much do I need to know" question, when `practice/lecture-plan.md` exists (PLAN.md's
+   `Study: lectures`, FB-031): cite the lecture plan's row for the lecture that teaches it, its
+   depth label and its `Given:` (what the exam provides), and the exam-format statement in hub
+   CLAUDE.md they rest on (hard rule 8); with none recorded, say so.
 2. Then search `notes/` for the point. When the notes don't say it where the student was reading, or
    say it unclearly there, the gap goes at once into the log's `## Pending patches`, a line marked
    `proposed` (Step 7 commits it): the exact sentence (one short sentence at the point of
@@ -462,14 +469,26 @@ answers file's row, which may solve several sets.
 - `_build/logs/tutor.md` holds one section per walk-through or quiz, `## HW2 walk-through (<date>)`
   or `## Quiz: HW1, mock exam1-1 (<date>)`: its answer source, then a table, one row per part, `|
   Part | State | What went wrong | Patch |`, with State one of `right`, `partial`, `wrong`,
-  `hinted`, `solution shown`, `reset`, `waiting` or `open`; a quiz's rows hold the verdict and the
-  reasoning instead, and its scores close it. The section ends `Next: <part>`. The log ends with
+  `hinted`, `solution shown`, `reset`, `waiting`, `open` or `helped` (a part the student asked
+  about during a timed sit, FB-199); a quiz's rows hold the verdict and the reasoning instead, and
+  its scores close it. The section ends `Next: <part>`. The log ends with
   three sections, kept last: `## Patterns` (Step 5.6), `## Pending patches` (Step 5.3) and `##
   Waiting checks` (Step 6, and a MANIFEST.md cell held during the build: the set and what waits),
   each line dated, a `proposed` line written as the question exposes its gap, so a session that
   ends early loses none. A pending line's marks are Step 5's "One open patch" table; a waiting line is
   struck through once it runs. The log names parts and what went wrong, never a part's answer (hard
   rule 4); a pending line keeps its approved text exactly.
+- **A timed sit** (a mock, a staff practice paper, a set on the timed practice line) logs its own
+  section the same way, `## <paper> timed sit (<date>)`. A part the student asks about during the
+  sit is `helped`, and the sit becomes a learning pass: say so in the reply, answer the question
+  (Step 5), and offer the next paper they haven't attempted as the clean timed one (FB-199). A
+  part the student marks themselves against the key is logged with their verdict, and for a miss,
+  their reason in What went wrong.
+- **Questions outside a walk-through** (asked during a sit, on the cram night, or alone) go under
+  a dated `## Questions (<date>)` section, one per day, never in STATUS: one row per question,
+  `| Question | Section | Gap |`, the question in a few words, the subsection the answer cites
+  and the gap it exposed or `none`. Its Patterns and Pending patches lines are written as the
+  gaps surface (Step 5.2 and 5.6, FB-166), not at the session's end (FB-199).
 - STATUS keeps one line, `Tutor: <set> <walk-through or quiz>, next <part>; <N> patches pending
   (_build/logs/tutor.md)`, current as each part closes. It is never the next-step line: routing
   and the cram night own that.

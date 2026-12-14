@@ -1,6 +1,6 @@
 # STYLE: how the notes are written
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 Content only: pedagogy, wording and structure. The look (layout, palette, components, how figures
 are drawn) is `CHASSIS.md`'s, since the two change at different speeds. A hub keeps a copy in
@@ -148,3 +148,6 @@ from later corrections. A retired rule is struck through and keeps its number. A
   tested line, plus its figure when the section is taught through diagrams. Each depth has a word cap (`03-backbone`), which holds however much
   time the student has. Meet a cap by cutting repeats, second examples and background, never a
   definition, a condition or the tiny instance (S18).
+- **S36. Trace answers as tables.** When the exam's answer is a table (a trace), the worked
+  example and the key's answer are that table, one numbered step per row, each row the state after
+  that step; prose steps stay for derivations and proofs (K04, a trial).
