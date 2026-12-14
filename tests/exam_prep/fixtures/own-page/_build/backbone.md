@@ -25,3 +25,10 @@ Words: 300
 ## Cross-section links writers should use
 
 - §4.1 → §3.1 ("a cut bounds the flow a network carries").
+
+## Coverage matrix
+
+| Source block range | → | Subsection |
+|---|---|---|
+| D8 pp.1-3 | | skip (on Exam 1's page) |
+| D8 pp.4-6 | | 3.1 |

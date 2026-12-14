@@ -43,7 +43,11 @@ exam's notes and fragments in an exam1/ subfolder of notes/ and _build/frag/, bu
 sections alone (no archived section, step-through or script, a key of only their codes), and
 linkcheck.py (both modes) and notes_size.py read its top-level files alone; a link from a new
 section to an archived one fails linkcheck.py, in the notes and on the page, and a link to the
-earlier page's URL passes.
+earlier page's URL passes. A deck split across the exams keeps its `in` row and its top-level
+extract, and coverage_check.py passes with the earlier exam's blocks as skip rows; an archived
+set's extract moved into _build/extract/exam1/ with its solutions file left at the top level fails
+extract_check.py as NO SUCH PART, and passes once the solutions file moves too. The figure-preview
+gate in the template and both fixture chassis is C5's `not all and (pointer: coarse)`.
 The skill repo's synthetic sample hub, the source of the chassis's
 reference screenshots, is the template filled, links the skill's CHASSIS.md and assembles with
 every link resolved; with EXAM_PREP_PLAYWRIGHT set, its page also passes verify_page.mjs, run as a
@@ -70,6 +74,8 @@ VERIFY_PAGE = os.path.join(SKILL, "scripts", "verify_page.mjs")
 SAMPLE = os.path.join(REPO, "tests", "exam_prep", "fixtures", "site")
 OWN_PAGE = os.path.join(REPO, "tests", "exam_prep", "fixtures", "own-page")
 NOTES_SIZE = os.path.join(SKILL, "scripts", "notes_size.py")
+COVERAGE_CHECK = os.path.join(SKILL, "scripts", "coverage_check.py")
+EXTRACT_CHECK = os.path.join(SKILL, "scripts", "extract_check.py")
 
 _spec = importlib.util.spec_from_file_location("assemble", SCRIPT)
 assemble = importlib.util.module_from_spec(_spec)
@@ -1523,6 +1529,48 @@ class OwnPageTest(unittest.TestCase):
         self.assertIn("2 files, 7 ids defined, 4 links, registry 7", out)
         # The archived notes would fail here: they link sections this backbone doesn't hold.
         self.assertIn("](#sec-2)", read(os.path.join(self.root, "notes", "exam1", "01-counting.md")))
+
+    def test_a_deck_split_across_the_exams_keeps_its_extract_and_skips_the_old_blocks(self):
+        # D8 teaches walks (Exam 1) then flows (Exam 2). Its row stays `in`, its extract stays at
+        # the top level with both exams' blocks, and the matrix maps Exam 1's as skip rows.
+        self.assertIn("| D8 | `sources/lectures/d8-walks-flows.pdf` | staff | 6 | in |",
+                      read(os.path.join(self.root, "MANIFEST.md")))
+        self.assertEqual(len(re.findall(r"^### \[D8 p\.\d\]", read(os.path.join(
+            self.root, "_build", "extract", "d8.md")), re.M)), 6)
+        rc, out = self.script(COVERAGE_CHECK, "--root", self.root)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("6 extract blocks; 0 unmapped", out)  # exam1/hw1.md, a subfolder, unread
+        self.edit("_build/backbone.md", "| D8 pp.1-3 | | skip (on Exam 1's page) |\n", "")
+        rc, out = self.script(COVERAGE_CHECK, "--root", self.root)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("3 unmapped", out)
+
+    def test_an_archived_sets_solutions_left_at_the_top_level_fail_no_such_part(self):
+        # HW1 is Exam 1's alone: its row is `out` and its extract moved into _build/extract/exam1/.
+        # extract_check.py reads the top level only, so the solutions file left in
+        # _build/solutions/ names parts no extract has: NO SUCH PART, a failure. Moving the
+        # solutions file into _build/solutions/exam1/ too clears it. The run keeps D8's and HW1's
+        # rows alone and renders D8's pages, so nothing else fails.
+        with open(os.path.join(self.root, "MANIFEST.md"), "w", encoding="utf-8") as f:
+            f.write("| Doc id | File | Pages | Scope | Answers | Key |\n|---|---|---|---|---|---|\n"
+                    "| HW1 | `sources/homework/hw1.pdf` | 2 | out (Exam 1) | yes | inline |\n"
+                    "| D8 | `sources/lectures/d8-walks-flows.pdf` | 6 | in | no | |\n")
+        os.makedirs(os.path.join(self.root, "_build", "pages", "D8"))
+        for p in range(1, 7):
+            open(os.path.join(self.root, "_build", "pages", "D8", f"p-{p}.png"), "wb").close()
+        rc, out = self.script(EXTRACT_CHECK, "--root", self.root)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("D8: 6 pages in scope, 6 rendered, 6 with a block", out)
+        self.assertIn("warning: blocks for HW1, whose MANIFEST.md scope is 'out (Exam 1)'", out)
+        for line, part in ((3, "Q1a"), (6, "Q1b")):
+            self.assertIn(f"_build/solutions/hw1.md:{line}: NO SUCH PART: [HW1 {part}] has no block in any "
+                          "extract", out)
+        os.makedirs(os.path.join(self.root, "_build", "solutions", "exam1"))
+        os.rename(os.path.join(self.root, "_build", "solutions", "hw1.md"),
+                  os.path.join(self.root, "_build", "solutions", "exam1", "hw1.md"))
+        rc, out = self.script(EXTRACT_CHECK, "--root", self.root)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("HW1", out)
 
     def test_notes_size_measures_the_new_notes_alone(self):
         rc, out = self.script(NOTES_SIZE, "--root", self.root)
