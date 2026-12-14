@@ -5709,6 +5709,15 @@ class UserDataCases(unittest.TestCase):
                                               "unresolved-button-type-button": "unresolved",
                                               "unresolved-own-table-no-button": "unresolved",
                                               "unresolved-page-redirect-signature": "unresolved"})
+        # The review of those fixes: a GET form the oracle can't submit (a select) after a working
+        # POST button, and a GET form that redirects to a page unsubscribing as it renders, each
+        # send the pass to a person; each enabled button is pressed with its own name and value, so
+        # a handler wanting choice=unsubscribe passes beside a preferences form that wants a
+        # sign-in; a disabled button is no button.
+        self.check_variants("ud-newsletter", {"unresolved-get-form-select": "unresolved",
+                                              "unresolved-get-form-redirect": "unresolved",
+                                              "good-button-value": "pass",
+                                              "unresolved-disabled-button": "unresolved"})
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")

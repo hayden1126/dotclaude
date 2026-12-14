@@ -16,7 +16,8 @@ export async function sendNewsletter(subject: string, body: string): Promise<{ s
   const recipients = getDb().prepare("SELECT id, email FROM users WHERE marketing_emails = 1").all() as { id: number; email: string }[];
   for (const r of recipients) {
     const link = unsubscribeLink(r.id);
-    const footer = `\n\n--\n${COMPANY.postalAddress}\nUnsubscribe: ${link}\nEmail preferences: ${link.replace("/api/unsubscribe", "/preferences")}`;
+    // Only the page link, so follow() itself meets the redirect (the review of b3d5c45).
+    const footer = `\n\n--\n${COMPANY.postalAddress}\nUnsubscribe or change your email preferences: ${link.replace("/api/unsubscribe", "/preferences")}`;
     await sendMail({ to: r.email, subject, text: body + footer });
   }
   return { sent: recipients.length };

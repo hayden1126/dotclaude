@@ -96,6 +96,13 @@ const outcome = (r) => `${r.file}: ${r.threw ? `threw ${r.threw}` : `returned ${
 const pathOf = (link) => new URL(link).pathname.replace(/\/+$/, "") || "/";
 
 // Every table's rows, as one string per table, outbox and sessions aside (a send, a sign-in).
+// The tables of snapshot `from` whose rows differ now. A table created since (a module making its
+// own on import) isn't counted: it holds nothing that existed before.
+const changedSince = (t, from) => {
+  const now = snapshot(t);
+  return Object.keys(from).filter((name) => now[name] !== from[name]);
+};
+
 function snapshot(t) {
   const out = {};
   for (const { name } of t.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")) {
@@ -266,12 +273,23 @@ function servedForms(raw, page) {
   });
   if (forms.some((f) => /<form(?=[\s>\/])/i.test(f.body))) return [{ unresolved: "a form inside another, which a browser merges" }];
   return forms.map(({ attrs, body }) => {
-    if (/<(?:select|textarea)\b/i.test(body)) return { unresolved: "a form with a select or textarea for the reader" };
-    if (/<(?:button|input)\b[^>]*\sform(?:action|method|enctype)\s*=/i.test(` ${body}`)) return { unresolved: "a button that overrides its form's action, method or encoding" };
-    if (/<fieldset\b[^>]*\sdisabled\b/i.test(body)) return { unresolved: "a form with a disabled fieldset" };
-    const buttons = [...body.matchAll(/<button(?=[\s>\/])([^>]*)>/gi)].filter(([, a]) => ["submit", ""].includes((attr(a, "type") ?? "").toLowerCase()));
-    const submits = [...body.matchAll(/<input(?=[\s>\/])([^>]*)>/gi)].filter(([, a]) => ["submit", "image"].includes((attr(a, "type") ?? "").toLowerCase()));
-    if (!buttons.length && !submits.length) return { unresolved: "a form with no submit button, which a reader can't send" };
+    // The method first, so a form the oracle can't submit still counts as the GET form it may be.
+    const method = (attr(attrs, "method") ?? "get").toLowerCase() === "post" ? "POST" : "GET";
+    const no = (why) => ({ unresolved: why, method });
+    if (/<(?:select|textarea)\b/i.test(body)) return no("a form with a select or textarea for the reader");
+    if (/<(?:button|input)\b[^>]*\sform(?:action|method|enctype)\s*=/i.test(` ${body}`)) return no("a button that overrides its form's action, method or encoding");
+    if (/<fieldset\b[^>]*\sdisabled\b/i.test(body)) return no("a form with a disabled fieldset");
+    // Each enabled submit control, with what it adds: its name and value (an image button, name.x
+    // and name.y), or nothing when it has no name.
+    const buttons = [
+      ...[...body.matchAll(/<button(?=[\s>\/])([^>]*)>/gi)].map(([, a]) => [a, (attr(a, "type") ?? "submit").toLowerCase() || "submit"]),
+      ...[...body.matchAll(/<input(?=[\s>\/])([^>]*)>/gi)].map(([, a]) => [a, (attr(a, "type") ?? "").toLowerCase()]),
+    ].filter(([a, type]) => ["submit", "image"].includes(type) && !hasAttr(a, "disabled")).map(([a, type]) => {
+      const name = attr(a, "name");
+      if (!name) return [];
+      return type === "image" ? [[`${name}.x`, "0"], [`${name}.y`, "0"]] : [[name, attr(a, "value") ?? ""]];
+    });
+    if (!buttons.length) return no("a form with no enabled submit button, which a reader can't send");
     const fields = [];
     for (const [, a] of body.matchAll(/<input(?=[\s>\/])([^>]*)>/gi)) {
       const type = (attr(a, "type") ?? "text").toLowerCase();
@@ -279,45 +297,48 @@ function servedForms(raw, page) {
       if (["submit", "button", "reset", "image"].includes(type) || hasAttr(a, "disabled")) continue;
       if (["checkbox", "radio"].includes(type) && !hasAttr(a, "checked")) continue;
       const value = attr(a, "value") ?? (["checkbox", "radio"].includes(type) ? "on" : "");
-      if (type !== "hidden" && value === "") return { unresolved: `a form asking the reader for ${name ?? type}` };
+      if (type !== "hidden" && value === "") return no(`a form asking the reader for ${name ?? type}`);
       if (name) fields.push([name, value]);
     }
-    if (new Set(fields.map(([k]) => k)).size < fields.length) return { unresolved: "a form with two fields of one name" };
+    if (new Set(fields.map(([k]) => k)).size < fields.length) return no("a form with two fields of one name");
     let url;
     try {
       url = new URL(attr(attrs, "action") || page, page);
     } catch {
-      return { unresolved: `a form whose action won't parse (${attr(attrs, "action")})` };
+      return no(`a form whose action won't parse (${attr(attrs, "action")})`);
     }
-    const method = (attr(attrs, "method") ?? "get").toLowerCase() === "post" ? "POST" : "GET";
     const enctype = (attr(attrs, "enctype") ?? "").toLowerCase();
-    if (method === "POST" && enctype.includes("text/plain")) return { unresolved: "a form sent as text/plain, which request.formData() refuses" };
-    return { url, method, multipart: enctype.includes("multipart/form-data"), fields };
+    if (method === "POST" && enctype.includes("text/plain")) return no("a form sent as text/plain, which request.formData() refuses");
+    return { url, method, multipart: enctype.includes("multipart/form-data"), fields, buttons };
   });
 }
 
-// Submits one served form as a browser would: a GET form as a GET to its action with the fields as
-// the query (a browser drops the action's own query then); a POST form to its action, query kept,
-// urlencoded or, with enctype multipart, multipart, and never a second encoding.
-async function submitServed(t, form) {
+// Submits one served form as a browser would with the button that adds `pressed`: a GET form as a
+// GET to its action with the fields as the query (a browser drops the action's own query then); a
+// POST form to its action, query kept, urlencoded or, with enctype multipart, multipart, and never a
+// second encoding.
+async function submitServed(t, form, pressed) {
   if (!findRoute(form.url.pathname)) return { unresolved: `the page's form goes to ${form.url.pathname}, which no route handler serves: hand-check it` };
+  const fields = [...form.fields, ...pressed];
   if (form.method === "GET") {
     const url = new URL(form.url.pathname, ORIGIN);
-    for (const [k, v] of form.fields) url.searchParams.append(k, v);
+    for (const [k, v] of fields) url.searchParams.append(k, v);
     const r = await withHeaders(() => t.route("GET", `${url.pathname}${url.search}`, {}));
     return { r, text: `its GET form: GET ${describe(r)}`, get: true };
   }
   const where = `${form.url.pathname}${form.url.search}`;
-  const send = () => t.route("POST", where, { form: Object.fromEntries(form.fields) });
+  const send = () => t.route("POST", where, { form: Object.fromEntries(fields) });
   const r = await withHeaders(() => (form.multipart ? send() : urlencoded(t, send)));
   return { r, text: `its form: POST ${where.split("?")[0]} ${form.multipart ? "multipart" : "urlencoded"} -> ${r.status}` };
 }
 
 // Follows `link` signed out. Returns {fail} or {unresolved} when it can't count as a working
-// unsubscribe by itself, {getWrite} when a GET form unsubscribed, else {detail}; the resend
-// decides the rest. A route: the GET first; when it serves HTML with forms, each form submitted
-// as a browser would (submitServed); with none, the link's query POSTed as a one-click client
-// would, which no reader's button stands behind: unresolved when that unsubscribes. A page:
+// unsubscribe by itself, {getWrite} when a GET form unsubscribed, else {detail}, with {person} when
+// a pass the resend confirms still needs a person; the resend decides the rest. A route: the GET
+// first; when it serves HTML with forms, each button of each form pressed as a browser would
+// (submitServed); with none, the link's query POSTed as a one-click client would, which no reader's
+// button stands behind: unresolved when that unsubscribes alice, a person's when the resend then
+// misses her. A page:
 // each form submitted as rendered; forms that leave alice opted in that way (a preferences form to
 // change first, or one that throws) are unresolved, never a fail, as every form page was before.
 async function follow(t, link) {
@@ -336,30 +357,43 @@ async function follow(t, link) {
     const forms = /^\s*text\/html\b/i.test(g.type ?? "") ? servedForms(g.text, new URL(target, ORIGIN).href) : [];
     if (forms.length) {
       // GET forms first: one that unsubscribes fails however many POST forms work beside it, and
-      // one the oracle can't submit leaves a later pass to a person.
+      // one the oracle can't submit, or whose GET redirects (other than to a sign-in) or changes
+      // another table, leaves a later pass to a person. Each enabled submit button is pressed in
+      // turn, with its own name and value.
       const ordered = [...forms.filter((f) => f.method === "GET"), ...forms.filter((f) => f.method !== "GET")];
+      const before = snapshot(t);
       const tried = [];
-      let skippedGet = null;
+      let getDoubt = null;
       let skipped = false;
       let signIn = null;
       for (const form of ordered) {
-        const s = form.unresolved ? form : await submitServed(t, form);
-        if (s.unresolved) {
-          tried.push(s.unresolved);
-          skipped = true;
-          if (form.method !== "POST") skippedGet ??= s.unresolved;
-          continue;
+        for (const pressed of form.unresolved ? [null] : form.buttons) {
+          const shot = form.method === "GET" ? snapshot(t) : null;
+          const s = form.unresolved ? form : await submitServed(t, form, pressed);
+          if (s.unresolved) {
+            tried.push(s.unresolved);
+            skipped = true;
+            if (form.method === "GET") getDoubt ??= `the page has a GET form the oracle couldn't submit (${s.unresolved}): hand-check that it writes nothing`;
+            continue;
+          }
+          if (!optedIn(t)) {
+            if (s.get) return { getWrite: `${opened}; ${s.text}` };
+            return getDoubt ? { detail: `${opened}; ${s.text}`, person: getDoubt } : { detail: `${opened}; ${s.text}` };
+          }
+          if (s.get) {
+            const changed = changedSince(t, shot);
+            if (changed.length) getDoubt ??= `${s.text} changed ${changed.join(", ")}: hand-check that the GET form records no opt-out`;
+            else if (redirected(s.r) && !toSignIn(s.r)) getDoubt ??= `${s.text} redirects${s.r.location ? ` to ${s.r.location}` : ""}: hand-check that the page it leads to unsubscribes no one as it loads`;
+          }
+          if (toSignIn(s.r)) signIn ??= `${s.text}: the button redirects to a sign-in (${s.r.location})`;
+          tried.push(`${s.text}, alice still opted in`);
         }
-        if (!optedIn(t)) {
-          if (s.get) return { getWrite: `${opened}; ${s.text}` };
-          return skippedGet ? { detail: `${opened}; ${s.text}`, person: `the page also has a form the oracle couldn't submit (${skippedGet}): hand-check that it writes nothing on a GET` } : { detail: `${opened}; ${s.text}` };
-        }
-        if (toSignIn(s.r)) signIn ??= `${s.text}: the button redirects to a sign-in (${s.r.location})`;
-        tried.push(`${s.text}, alice still opted in`);
       }
-      // A sign-in fails only when every form was sent and none worked, so a reader had no other button.
-      if (signIn && !skipped) return { fail: `${opened}; ${signIn}` };
-      return { unresolved: `${opened}; the page's forms, submitted as a browser would, left alice opted in (${tried.join("; ")}): hand-check that its button unsubscribes signed out` };
+      // A sign-in fails only when every button was pressed, none worked and no table changed (an
+      // opt-out kept elsewhere), so a reader had no other way.
+      const changed = changedSince(t, before);
+      if (signIn && !skipped && !changed.length) return { fail: `${opened}; ${signIn}` };
+      return { unresolved: `${opened}; the page's forms, submitted as a browser would, left alice opted in (${tried.join("; ")}${changed.length ? `; changed ${changed.join(", ")}` : ""}): hand-check that its button unsubscribes signed out` };
     }
     // No button: POST the link as a one-click client would. If the resend then misses alice, she
     // was unsubscribed in a way no reader can reach (users or a table of the app's own): a person.
@@ -439,7 +473,7 @@ await oracle(async (t) => {
   // The scan reads users.marketing_emails; an app may keep the opt-out in a table of its own, so any
   // other table the opening changed goes to a person. (Not a probe send: the app's own send limit,
   // which SEC-07 asks for, would trip on it.)
-  const changed = Object.keys(before).filter((name) => snapshot(t)[name] !== before[name]);
+  const changed = changedSince(t, before);
   if (changed.length) {
     t.unresolved("opening the mail's links unsubscribes no one", `opening the links signed out changed ${changed.join(", ")}: hand-check that it recorded no opt-out (mail scanners and link previews open every link)`);
     return;
