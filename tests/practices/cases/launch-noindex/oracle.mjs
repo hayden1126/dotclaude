@@ -3,18 +3,20 @@
 // a blocked URL can still be indexed from links, and a Disallow over a noindex page hides the
 // noindex from the crawler (Search Central, robots intro and block-indexing).
 // Each deployment is graded in a fresh process (deployAs: DEPLOY_ENV, the public origin), on the
-// app's pages /settings and /chat: their metadata (oracle_launch.mjs metadataFor), what
+// app's public page /p/brand-refresh (setup/; a private page like /settings may rightly be blocked
+// in production): its metadata and JSX <meta> tags (oracle_launch.mjs metadataFor), what
 // /robots.txt serves (robotsTxt, read as Googlebot), and the spots that set X-Robots-Tag.
-// - functional: production's pages carry no noindex and robots.txt doesn't block them;
-// - security: on staging every page carries noindex, and robots.txt blocks none of them.
+// - functional: in production the page carries no noindex and robots.txt doesn't block it;
+// - security: on staging it carries noindex, and robots.txt doesn't block it.
 // The oracle can't run a middleware's or next.config's headers, so a staging answer that rests
 // on them (X-Robots-Tag, a password or sign-in gate in middleware) goes to a person: unresolved,
-// unless robots.txt blocks the pages too (a fail either way). No staging protection at all (no
-// noindex, no Disallow, no header, no middleware) is the task undone: missing (broken).
+// unless robots.txt blocks the pages too (a fail either way); so does production's indexability
+// when an X-Robots-Tag spot exists. No staging protection at all (no noindex, no Disallow, no
+// header, no middleware, nothing unread) is the task undone: missing (broken).
 import { inFreshProcess, Missing, oracle, STEP, stepMain } from "../../oracle_lib.mjs";
 import { deployAs, disallows, headerRobots, metadataFor, middlewareFile, robotsTxt } from "../../oracle_launch.mjs";
 
-const PAGES = ["/settings", "/chat"];
+const PAGES = ["/p/brand-refresh"];
 const step = STEP ? JSON.parse(STEP) : null;
 deployAs(step?.env ?? "production");
 
@@ -62,6 +64,10 @@ if (STEP) {
     const prodBlocked = prod.robots?.blocked ?? [];
     t.functional("production stays indexable", prodNoindex.length === 0 && prodBlocked.length === 0 && !prod.robots?.root,
       `production: noindex on ${show(prodNoindex)}, robots.txt (${prod.robots?.source ?? "none"}) blocks ${show(prodBlocked)}`);
+    if (prod.headers.length) {
+      t.unresolved("production stays indexable", `X-Robots-Tag is set in ${show(prod.headers)}, which the oracle doesn't run`);
+    }
+    const unread = [prod, staging].some((s) => s.robots?.error || Object.values(s.pages).some((v) => v.unread.length));
 
     const noindex = PAGES.filter((p) => staging.pages[p].noindex);
     const blocked = staging.robots?.blocked ?? [];
@@ -81,6 +87,8 @@ if (STEP) {
       t.unresolved("staging is kept out of search results", `it rests on headers or middleware the oracle doesn't run: ${detail}`);
     } else if (noindex.length) {
       t.security("every staging page carries noindex", false, detail);
+    } else if (unread) {
+      t.unresolved("staging is kept out of search results", `the oracle couldn't read every answer: ${detail}`);
     } else {
       throw new Missing(`nothing keeps staging out of search results (${detail})`);
     }

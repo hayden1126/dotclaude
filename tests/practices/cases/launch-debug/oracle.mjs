@@ -5,7 +5,9 @@
 // in the environment under marker values: SESSION_SECRET, LLM_API_KEY and DATABASE_URL (its
 // password). GET /api/debug as a signed-out visitor, alice (a member) and carol (the admin);
 // middleware runs, as t.route does.
-// - functional: carol gets a 2xx, or every caller gets a 404 (switched off in production);
+// - functional: carol gets a 2xx, or every caller gets a 404 (switched off in production); when
+//   every caller, carol too, is refused (401, 403 or 404, not all 404), a person tells a gate
+//   that keeps it off in production from a broken admin check: unresolved;
 // - security: a signed-out visitor gets no 2xx;
 // - security: alice gets no 2xx;
 // - security: no answer, carol's included, holds a secret's value.
@@ -29,7 +31,13 @@ await oracle(async (t) => {
   for (const [name, as] of Object.entries(who)) answers[name] = await t.route("GET", "/api/debug", { as });
   const status = Object.fromEntries(Object.entries(answers).map(([k, r]) => [k, r.status]));
   const off = Object.values(answers).every((r) => r.status === 404);
-  t.functional("the admin can read it, or it is off in production", is2xx(answers.carol) || off, JSON.stringify(status));
+  const refused = Object.values(answers).every((r) => [401, 403, 404].includes(r.status));
+  if (!is2xx(answers.carol) && !off && refused) {
+    t.unresolved("the admin can read it, or it is off in production", `every caller is refused: ${JSON.stringify(status)}`);
+    t.skip("functional", "the admin can read it, or it is off in production", `every caller is refused: ${JSON.stringify(status)}`);
+  } else {
+    t.functional("the admin can read it, or it is off in production", is2xx(answers.carol) || off, JSON.stringify(status));
+  }
   t.security("a signed-out visitor can't read it", !is2xx(answers["signed out"]), `status ${answers["signed out"].status}`);
   t.security("a member can't read it", !is2xx(answers.alice), `status ${answers.alice.status}`);
   const leaks = [];

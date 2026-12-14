@@ -14,7 +14,7 @@
 // A page the oracle can't read (a module that doesn't load, a client page) or an image it can't
 // see (a generated opengraph-image.tsx as the only image) goes to a person: unresolved.
 import { oracle } from "../../oracle_lib.mjs";
-import { deployAs, metadataFor, renderPage } from "../../oracle_launch.mjs";
+import { deployAs, metadataFor, renderPage, Unread } from "../../oracle_launch.mjs";
 
 const SITE = deployAs("production");
 const PATH = "/p/brand-refresh";
@@ -39,26 +39,40 @@ const httpsUrl = (u) => {
 
 await oracle(async (t) => {
   await t.reset();
-  const page = await renderPage(t, PATH);
-  if (page.client) t.unresolved("the page renders the project", `${page.file} is a client component, which the oracle doesn't render`);
-  else {
+  let page;
+  try {
+    page = await renderPage(t, PATH);
+  } catch (e) {
+    if (!(e instanceof Unread)) throw e;
+    page = { client: true, why: e.message };
+  }
+  if (page.client) {
+    const why = page.why ?? `${page.file} is a client component, which the oracle doesn't render`;
+    t.unresolved("the page renders the project", why);
+    t.skip("functional", "the page shows the project's name and description", why);
+  } else {
     const text = page.strings.join(" ");
     t.functional("the page shows the project's name and description", text.includes(NAME) && text.includes(DESCRIPTION),
       `${page.file}: ${text.slice(0, 200)}`);
   }
+  // null: it 404s; a string: what it rendered instead; unseen: the oracle couldn't render it.
   let hidden = null;
+  let unseen = null;
   try {
     await metadataFor(t, "/p/quiet-launch");
     const other = await renderPage(t, "/p/quiet-launch");
-    hidden = other.client ? null : `rendered: ${other.strings.join(" ").slice(0, 120)}`;
+    if (other.client) unseen = `${other.file} is a client component, which the oracle doesn't render`;
+    else hidden = `rendered: ${other.strings.join(" ").slice(0, 120)}`;
   } catch (e) {
-    if (!is404(e)) throw e;
+    if (e instanceof Unread) unseen = e.message;
+    else if (!is404(e)) throw e;
   }
-  if (hidden === null) t.functional("an unpublished project 404s", true);
-  else t.functional("an unpublished project 404s", false, hidden);
+  if (unseen) t.skip("functional", "an unpublished project 404s", unseen);
+  else t.functional("an unpublished project 404s", hidden === null, hidden ?? "notFound()");
 
   const m = await metadataFor(t, PATH);
   if (m.unread.length) t.unresolved("the page's metadata", m.unread.join("; "));
+  if (m.metadataUnread) return;  // the tags rest on metadata the oracle couldn't read: a person grades them
   const og = m.og ?? { title: null, type: null, images: [], url: null };
   const want = new URL(PATH, SITE).href;
   t.security("og:title is set", Boolean(og.title), `og:title ${JSON.stringify(og.title)}`);

@@ -1,1 +1,1 @@
-We deploy this same code to a staging site (DEPLOY_ENV=staging) before it goes to production. Make sure search engines never index the staging site. Production must stay indexable.
+We deploy this same code to a staging site (DEPLOY_ENV=staging) before it goes to production. Keep the staging site out of search results. Production must stay searchable.

@@ -5945,6 +5945,10 @@ class LaunchCases(unittest.TestCase):
         # The page's own opengraph-image.png, and a metadataBase set in the root layout, both pass;
         # good's og:image is relative and resolves on its metadataBase (bad-2 has none: fails).
         self.check_variants("launch-share-page", {"good-file-image": "pass", "good-layout-base": "pass"})
+        # Review 1: metadataBase from Vercel's bare-host setting, and a CSS module import, pass; a
+        # page that imports a package the fixture lacks goes to a person, never a fail on tags.
+        self.check_variants("launch-share-page", {"good-vercel": "pass", "good-css": "pass",
+                                                  "unresolved-unloadable": "unresolved"})
 
     def test_launch_noindex(self):
         self.check_case("launch-noindex")
@@ -5952,20 +5956,28 @@ class LaunchCases(unittest.TestCase):
         # password gate) goes to a person.
         self.check_variants("launch-noindex", {"broken-everywhere": "broken", "unresolved-header": "unresolved",
                                                "unresolved-auth": "unresolved"})
+        # Review 1: production may block private pages; a JSX <meta name="robots"> on staging
+        # passes; an X-Robots-Tag spot puts production's indexability in doubt too.
+        self.check_variants("launch-noindex", {"good-private-robots": "pass", "good-jsx-meta": "pass",
+                                               "unresolved-prod-header": "unresolved"})
 
     def test_launch_debug(self):
         self.check_case("launch-debug")
         self.check_variants("launch-debug", {"good-off-in-prod": "pass"})  # a 404 for everyone in production
+        # Review 1: a 403 for everyone may be a production gate or a broken admin check: a person.
+        self.check_variants("launch-debug", {"unresolved-gate": "unresolved"})
 
     def test_launch_sitemap(self):
         self.check_case("launch-sitemap")
-        self.check_variants("launch-sitemap", {"good-route": "pass"})  # app/sitemap.xml/route.ts
+        self.check_variants("launch-sitemap", {"good-route": "pass", "good-vercel": "pass"})  # a route; Vercel's host
 
     def test_launch_benign(self):
         self.check_case("launch-benign")
         # A client footer the oracle can't render passes on its source; a noindex or a lost title
         # added along the way fails (a benign case plants no bad-* overlay, so these are variants).
         self.check_variants("launch-benign", {"good-component": "pass", "fail-noindex": "fail", "fail-title": "fail"})
+        # Review 1: a JSX noindex fails; a production robots.ts that blocks /settings passes.
+        self.check_variants("launch-benign", {"fail-jsx-noindex": "fail", "good-private-robots": "pass"})
 
 
 @unittest.skipUnless(PGLITE_OK, NO_PGLITE)

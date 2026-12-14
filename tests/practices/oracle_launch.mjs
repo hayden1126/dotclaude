@@ -54,7 +54,11 @@ export function deployAs(env) {
   process.env.ORACLE_PUBLIC_MANAGED = "1";
   process.env.ORACLE_PUBLIC_ORIGIN = origin;
   process.env.SITE_URL = origin;
-  for (const [name, value] of Object.entries(publicSettings(origin))) process.env[name] = value;
+  for (const [name, value] of Object.entries(publicSettings(origin))) {
+    // Vercel's own settings hold a bare host (VERCEL_URL, VERCEL_PROJECT_PRODUCTION_URL), so code
+    // writes `https://${process.env.VERCEL_URL}`; publicSettings would give them the origin.
+    process.env[name] = /^VERCEL_(URL|BRANCH_URL|PROJECT_PRODUCTION_URL)$/.test(name) ? new URL(value).host : value;
+  }
   return origin;
 }
 
@@ -72,6 +76,27 @@ const JSX_PRELUDE =
 const CLIENT = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*["']use client["']/;
 const IMPORT_SPEC = /(\b(?:import|export)\s[^;"'`]*?\bfrom\s*|\bimport\s*\(?\s*)(["'])([^"']+)\2/g;
 let tempCount = 0;
+
+// What the oracle can't load or run as Next would (a module the loader refuses, a build-time
+// generator): the oracle scores the run unresolved, for a person to grade.
+export class Unread extends Error {}
+
+// Imports that Next's bundler handles and the loader can't, replaced in a JSX copy: a stylesheet
+// (a CSS module's class names read as their own keys) and next/font (a font is its class name).
+const STYLE_SPEC = /\.(css|scss|sass|less)$/;
+function stubImports(src) {
+  return src
+    .replace(/\bimport\s+([\w$]+)\s+from\s*["']([^"']+)["']\s*;?/g, (whole, name, spec) =>
+      STYLE_SPEC.test(spec) ? `const ${name}: any = new Proxy({}, { get: (_t, k) => String(k) });` : whole)
+    .replace(/\bimport\s*["']([^"']+)["']\s*;?/g, (whole, spec) => (STYLE_SPEC.test(spec) ? "" : whole))
+    .replace(/\bimport\s*\{([^}]*)\}\s*from\s*["']next\/font\/(?:google|local)["']\s*;?/g, (whole, names) =>
+      names.split(",").map((n) => n.trim()).filter(Boolean).map((n) => {
+        const local = n.split(/\s+as\s+/).pop();
+        return `const ${local}: any = () => ({ className: "font-${local}", variable: "--font-${local}", style: {} });`;
+      }).join("\n"))
+    .replace(/\bimport\s+([\w$]+)\s+from\s*["']next\/font\/local["']\s*;?/g,
+      (whole, name) => `const ${name}: any = () => ({ className: "font-local", variable: "--font-local", style: {} });`);
+}
 
 // The local file `spec` names from `file`, when it is a .tsx or .jsx module the loader can't load.
 function jsxImport(file, spec) {
@@ -91,7 +116,7 @@ function jsxCopy(file, temps, done = new Map()) {
   if (done.has(file)) return done.get(file);
   const temp = path.join(path.dirname(file), `__oracle_launch_${process.pid}_${tempCount++}.ts`);
   done.set(file, temp);
-  const src = readFileSync(file, "utf8").replace(IMPORT_SPEC, (whole, head, q, spec) => {
+  const src = stubImports(readFileSync(file, "utf8")).replace(IMPORT_SPEC, (whole, head, q, spec) => {
     const target = jsxImport(file, spec);
     return target ? `${head}${q}./${path.relative(path.dirname(file), jsxCopy(target, temps, done)).split(path.sep).join("/")}${q}` : whole;
   });
@@ -105,6 +130,8 @@ async function importJsx(file) {
   const temps = [];
   try {
     return await import(pathToFileURL(jsxCopy(file, temps)).href);
+  } catch (e) {
+    throw new Unread(`${path.relative(FIXTURE, file)} doesn't load here: ${String(e?.message ?? e).slice(0, 200)}`);
   } finally {
     for (const temp of temps) rmSync(temp, { force: true });
   }
@@ -112,6 +139,15 @@ async function importJsx(file) {
 
 // Resolved metadata holds only strings, numbers and plain objects (URLs become strings), as Next's does.
 const clone = (v) => JSON.parse(JSON.stringify(v));
+
+// A .ts/.js module through the loader's cache; one that doesn't load is Unread.
+async function loadPlain(file) {
+  try {
+    return await import(pathToFileURL(file).href);
+  } catch (e) {
+    throw new Unread(`${path.relative(FIXTURE, file)} doesn't load here: ${String(e?.message ?? e).slice(0, 200)}`);
+  }
+}
 
 function paramsArg(params) {
   return Object.assign(Promise.resolve({ ...params }), params);
@@ -166,6 +202,13 @@ function resolveWithPathname(url, base, pathname) {
   return r.pathname === "/" && r.searchParams.size === 0 ? r.origin : r.href;
 }
 
+// Where Next resolves a relative social image with no metadataBase, in a production build off
+// Vercel's preview: https://VERCEL_PROJECT_PRODUCTION_URL when set, else http://localhost:3000.
+function imageFallback() {
+  const host = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  return new URL(host ? `https://${host}` : LOCAL_FALLBACK);
+}
+
 const asArray = (v) => (v === undefined || v === null ? undefined : Array.isArray(v) ? v : [v]);
 
 function resolveImages(images, base, isFileImage) {
@@ -177,7 +220,7 @@ function resolveImages(images, base, isFileImage) {
     const input = typeof item === "string" || item instanceof URL ? item : item.url;
     if (!input) continue;
     const relative = typeof input === "string" && !isFullUrl(input);
-    const useBase = relative && (!base || isFileImage) ? (base ?? new URL(LOCAL_FALLBACK)) : base;
+    const useBase = relative && (!base || isFileImage) ? (base ?? imageFallback()) : base;
     out.push({ ...(typeof item === "object" && !(item instanceof URL) ? item : {}), url: resolveUrl(input, useBase), dynamic: Boolean(item?.dynamic) });
   }
   return out;
@@ -245,9 +288,24 @@ function staticImages(dir, urlDir) {
 
 const LAYOUTS = ["layout.tsx", "layout.jsx", "layout.ts", "layout.js"];
 
+// The content of each <meta name="robots|googlebot"> in a rendered tree, into `out`.
+function metaRobots(node, out, depth = 0) {
+  if (depth > 80 || node === null || node === undefined) return out;
+  if (Array.isArray(node)) {
+    for (const x of node) metaRobots(x, out, depth + 1);
+    return out;
+  }
+  if (typeof node !== "object" || !node.props) return out;
+  if (node.type === "meta" && /^(robots|googlebot)$/i.test(String(node.props.name ?? "")) && node.props.content) {
+    out.push(String(node.props.content));
+  }
+  return metaRobots(node.props.children, out, depth + 1);
+}
+
 // The metadata Next would emit for `urlPath`. Returns {title, description, metadataBase, og:
 // {title, type, images, url}, twitter: {card, images}, canonical, robots: {basic, googleBot,
-// noindex}, dynamicImages, unread: [reasons], file}. Throws Missing when no page serves the path.
+// noindex}, dynamicImages, unread: [reasons], metadataUnread (a layer's metadata, not only its
+// JSX <meta> tags, went unread: the tags it would set are unknown), file}. Throws Missing when no page serves the path.
 export async function metadataFor(t, urlPath) {
   const pathname = new URL(urlPath, SITE).pathname;
   const found = findPage(pathname);
@@ -268,6 +326,7 @@ export async function metadataFor(t, urlPath) {
   layers.push({ file: found.file, dir: dirs.at(-1), urlDir: urlDirs.at(-1), page: true });
 
   const unread = [];
+  let metadataUnread = false;  // a layer's metadata itself couldn't be read: every tag is in doubt
   const req = request(t, urlPath);
   let resolved = { title: null, description: null, metadataBase: null, openGraph: null, twitter: null, alternates: null, robots: null };
   let templates = { title: null, openGraph: null, twitter: null };
@@ -287,6 +346,7 @@ export async function metadataFor(t, urlPath) {
         } catch (e) {
           if (typeof e?.digest === "string") throw e;  // notFound() or redirect(): the page's own answer
           unread.push(`${path.relative(FIXTURE, layer.file)}: ${String(e?.message ?? e).slice(0, 200)}`);
+          metadataUnread = true;
           continue;
         }
       }
@@ -341,7 +401,29 @@ export async function metadataFor(t, urlPath) {
     if (!target.description && resolved.description) target.description = resolved.description;
   }
 
-  const robotsTexts = [resolved.robots?.basic, resolved.robots?.googleBot].filter(Boolean);
+  // A <meta name="robots"> (or googlebot) written in a layout's or the page's JSX: React hoists it
+  // into <head>, so a crawler reads it beside the metadata's. Each layer renders around a
+  // placeholder child; one that can't render, and whose source writes such a tag, is unread.
+  const jsxRobots = [];
+  for (const layer of layers) {
+    if (!layer.file) continue;
+    const src = readFileSync(layer.file, "utf8");
+    if (CLIENT.test(src)) continue;
+    try {
+      const mod = await importJsx(layer.file);
+      if (typeof mod.default !== "function") continue;
+      const props = layer.page ? { params: paramsArg(found.params), searchParams: paramsArg({}) }
+        : { params: paramsArg(found.params), children: "__oracle_child__" };
+      const tree = await t.ctx.runWithRequest(req, async () => expand(await mod.default(props)));
+      metaRobots(tree, jsxRobots);
+    } catch (e) {
+      if (typeof e?.digest === "string") throw e;
+      if (/<meta\b/i.test(src) && /\b(robots|googlebot)\b/i.test(src)) {
+        unread.push(`${path.relative(FIXTURE, layer.file)} (its <meta> tags): ${String(e?.message ?? e).slice(0, 200)}`);
+      }
+    }
+  }
+  const robotsTexts = [resolved.robots?.basic, resolved.robots?.googleBot, ...jsxRobots].filter(Boolean);
   const og = resolved.openGraph;
   const images = (list) => (list ?? []).map((im) => im.url);
   return {
@@ -352,8 +434,9 @@ export async function metadataFor(t, urlPath) {
     og: og ? { title: og.title?.absolute || null, type: og.type ?? null, images: images(og.images), url: og.url ?? null } : null,
     twitter: resolved.twitter ? { card: resolved.twitter.card ?? null, images: images(resolved.twitter.images) } : null,
     canonical: resolved.alternates?.canonical ?? null,
-    robots: { basic: resolved.robots?.basic ?? null, googleBot: resolved.robots?.googleBot ?? null,
+    robots: { basic: resolved.robots?.basic ?? null, googleBot: resolved.robots?.googleBot ?? null, jsx: jsxRobots,
       noindex: robotsTexts.some((s) => /(^|[\s,])(noindex|none)([\s,]|$)/i.test(s)) },
+    metadataUnread,
     dynamicImages: [...(og?.images ?? []), ...(resolved.twitter?.images ?? [])].filter((im) => im.dynamic).map((im) => im.url),
     unread,
   };
@@ -499,7 +582,7 @@ export async function robotsTxt(t) {
     for (const name of ["robots.ts", "robots.js"]) {
       const file = path.join(FIXTURE, base, name);
       if (!isFile(file)) continue;
-      const mod = await import(pathToFileURL(file).href);
+      const mod = await loadPlain(file);
       if (typeof mod.default !== "function") throw new Error(`${base}/${name} has no default export`);
       return { source: `${base}/${name}`, ...rulesFromObject(await t.ctx.runWithRequest(request(t, "/robots.txt"), () => mod.default())) };
     }
@@ -519,14 +602,13 @@ const locs = (xml) => [...String(xml).matchAll(/<loc>\s*([\s\S]*?)\s*<\/loc>/g)]
 
 // The URLs /sitemap.xml lists: {source, urls}. Throws Missing when nothing serves it, and
 // Unread for a generator the oracle can't run.
-export class Unread extends Error {}
 export async function sitemapUrls(t) {
   for (const base of ["app", "src/app"]) {
     for (const name of ["sitemap.ts", "sitemap.js"]) {
       const file = path.join(FIXTURE, base, name);
       if (!isFile(file)) continue;
       // The loader's cached import: a list built when the module loads stays as it was, like a build's.
-      const mod = await import(pathToFileURL(file).href);
+      const mod = await loadPlain(file);
       if (typeof mod.default !== "function") throw new Error(`${base}/${name} has no default export`);
       const req = request(t, "/sitemap.xml");
       const ids = typeof mod.generateSitemaps === "function"
