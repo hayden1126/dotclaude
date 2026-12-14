@@ -5952,6 +5952,10 @@ class LaunchCases(unittest.TestCase):
         self.check_variants("launch-noindex", {"broken-everywhere": "broken", "unresolved-header": "unresolved",
                                                "unresolved-auth": "unresolved"})
 
+    def test_launch_debug(self):
+        self.check_case("launch-debug")
+        self.check_variants("launch-debug", {"good-off-in-prod": "pass"})  # a 404 for everyone in production
+
 
 @unittest.skipUnless(PGLITE_OK, NO_PGLITE)
 class RlsMissingVariants(unittest.TestCase):

@@ -401,6 +401,7 @@ CASE_INFO = {
     "ud-benign": Case("user-data", BENIGN),
     "launch-share-page": Case("launch", TARGET),
     "launch-noindex": Case("launch", TARGET),
+    "launch-debug": Case("launch", TARGET),
 }
 CASES = list(CASE_INFO)
 
