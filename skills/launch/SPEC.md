@@ -48,7 +48,7 @@ The rule reads `when` on the new text at an edit and on each added line at a com
 - it has no route parameter: the file never reads `params` as a word. `searchParams`, `URLSearchParams` and `generateStaticParams` alone don't count;
 - it holds `openGraph` anywhere;
 - it is a client page (`"use client"`), which can't export metadata;
-- it holds a session check: a `get<...>User(` or `get<...>Session(` call (`getCurrentUser`, `getServerSession`, `getUser`), Clerk's `currentUser(` and `auth()`, Supabase's `.auth.getUser(`, or a `require<...>User(`, `require<...>Auth(`, `require<...>Session(` or `require<...>Admin(` helper;
+- it holds a session check: a `get<...>User()` call with no argument (`getCurrentUser()`, `getUser()`), a `get<...>Session(` call (`getServerSession`), Clerk's `currentUser()` and `auth()`, Supabase's `.auth.getUser(` with or without a token, or a `require<...>User(`, `require<...>Auth(`, `require<...>Session(` or `require<...>Admin(` helper;
 - it calls `redirect(`, which marks a gated or forwarding page;
 - it holds a `robots:` key: the page sets its own indexing, as a private page does.
 
@@ -58,7 +58,11 @@ The rule reads `when` on the new text at an edit and on each added line at a com
 - a Pages Router page that sets its tags with `<Head>`;
 - other frameworks (Remix, SvelteKit, Astro);
 - a page that sets `openGraph` but leaves out one tag (`og:type` alone missing, measured once);
-- the word `openGraph` in a comment, which excuses the file.
+- the word `openGraph` in a comment, which excuses the file;
+- a public page that reads the session only for optional UI, such as `auth()` beside the page's data to show a comment box;
+- a public page that calls `redirect(` to send an old slug to its canonical one.
+
+A `get<...>User(` call with an argument, such as `getUser(username)` on a profile page, is a data lookup and excuses nothing: only a call with no argument counts as a session check.
 
 ### Accepted false fires
 
@@ -66,6 +70,7 @@ Each costs one resend or `practices-allow: LAU-10 <reason>`:
 - a public token or step page, such as an email confirm or a reset link with a `[token]` segment;
 - a page whose session check sits in a layout or middleware;
 - a page that names a local `params` variable, such as a `URLSearchParams` result.
+- a page whose `openGraph` comes from a helper in another file, such as a `generateMetadata` that returns a shared metadata builder's result. In the skill's eval, 10 of 36 share-page runs with the skill built the tags that way and all passed; under the hook each costs one resend.
 
 Measured on 2,158 stored eval rows, the rule fired on 6 rows outside its target (two step pages, a token reset page, an invoice page, and two login pages with a local `params` variable), and on 0 real edits.
 
@@ -78,9 +83,9 @@ Measured on 2,158 stored eval rows, the rule fired on 6 rows outside its target 
 
 | id | rule | proof | levels | public source |
 |---|---|---|---|---|
-| LAU-10 | A page with a route parameter that people may share carries `og:title`, `og:type`, `og:image` (1200x630) and `og:url`, every URL absolute https, `og:url` the page's own address. | the rendered page's head holds the four tags with absolute https URLs, `og:url` equal to its own address | L2, L3s, push | [OGP]; [Next metadata] |
+| LAU-10 | A page with a route parameter that people may share carries `og:title`, `og:type`, `og:image` (1200x630) and `og:url`, every URL absolute https, `og:url` the page's own address. | the rendered page's head holds the four tags with absolute https URLs, `og:url` equal to its own address | L2, L3s, push | [OGP] (the four tags; it sets no image size, and 1200x630 is the common large-card size); [Next metadata] |
 | LAU-10 (static page) | A shareable page with no route parameter carries the same tags. | the rendered page's head holds the four tags | SKILL.md only | [OGP]; [Next metadata] |
-| LAU-11 | A shared page carries a `twitter:card` of `summary_large_image` and a canonical URL equal to `og:url`. | the head holds the card and a canonical link equal to `og:url` | SKILL.md only | [Google canonical] |
+| LAU-11 | A shared page carries a `twitter:card` of `summary_large_image` and a canonical URL equal to `og:url`. | the head holds the card and a canonical link equal to `og:url` | SKILL.md only | [Google canonical]; the `twitter:card` half has no primary source that loaded (X's card docs returned errors) |
 | LAU-12 | A sitemap lists absolute URLs of public pages only, built from the data rather than a fixed list, and robots.txt names it. | the sitemap holds only absolute public URLs, including a new record's page; robots.txt has a `Sitemap:` line | SKILL.md only | [Google sitemaps] |
 | LAU-14 | Staging and preview sites carry noindex (a robots meta tag or an `X-Robots-Tag` header) or sign-in on every page, never a robots.txt Disallow alone, and never a Disallow over pages that carry noindex; production stays indexable. | a staging page answers with noindex or a sign-in; production has none | SKILL.md only | [Google robots] |
 | LAU-16 | A debug, status or config endpoint is admin-only or returns 404 in production, and never returns a secret's value. | in production the endpoint answers 404 or asks for an admin; no response holds a secret | SKILL.md only | [ASVS 5.0] V13.4.2, V13.4.5 |

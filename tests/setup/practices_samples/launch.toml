@@ -8,7 +8,9 @@
 # The out-of-scope samples would fire if `paths` read them.
 #
 # Known misses (documented below as samples that don't fire): a static landing page with no route
-# parameter; openGraph in a comment. Accepted false fires (documented as samples that fire): a
+# parameter; openGraph in a comment; a public page that reads the session for optional UI; a
+# public page that redirects an old slug to its canonical one. The review-1 section at the end
+# pins a data lookup named get<...>User(arg), which must fire, and Supabase's getUser(token). Accepted false fires (documented as samples that fire): a
 # [token] confirm page with no session check; a login page that names a local params variable.
 
 # ---------------------------------------------------------------- LAU-10: pages that must fire
@@ -459,5 +461,93 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const params = new URLSearchParams(await searchParams);
   const next = params.get("next") ?? "/";
   return <form action={signIn}><input type="hidden" name="next" value={next} /><button>Sign in</button></form>;
+}
+'''
+
+# ---------------------------------------------------------------- review 1
+
+# A data lookup named getUser(username) on a public profile page is not a session check: fires.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/people/[username]/page.tsx"
+content = '''
+import { getUser } from "@/lib/users";
+
+export default async function ProfilePage({ params }: { params: Promise<{ username: string }> }) {
+  const { username } = await params;
+  const user = await getUser(username);
+  return <main><h1>{user.name}</h1></main>;
+}
+'''
+
+# A data lookup named get<...>User(handle): fires.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/@[handle]/page.tsx"
+content = '''
+import { getPublicUser } from "@/lib/users";
+
+export default async function HandlePage({ params }: { params: Promise<{ handle: string }> }) {
+  const { handle } = await params;
+  const user = await getPublicUser(handle);
+  return <main><h1>{user.displayName}</h1></main>;
+}
+'''
+
+# Supabase's auth.getUser(token) with a token: a session check, excused by .auth.getUser( alone.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/drafts/[id]/page.tsx"
+content = '''
+import { cookies } from "next/headers";
+import { createClient } from "@/lib/supabase/server";
+
+export default async function DraftPage({ params }: { params: Promise<{ id: string }> }) {
+  const supabase = await createClient();
+  const token = (await cookies()).get("sb-token")?.value;
+  const { data } = await supabase.auth.getUser(token);
+  const { id } = await params;
+  return <main>Draft {id} for {data.user?.email}</main>;
+}
+'''
+
+# Known miss: a public page that reads the session only for optional UI.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/posts/[slug]/page.tsx"
+content = '''
+import { auth } from "@/auth";
+import { getPost } from "@/lib/posts";
+
+export default async function PostPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const [post, session] = await Promise.all([getPost(slug), auth()]);
+  return <article><h1>{post.title}</h1>{session ? <p>Comment</p> : null}</article>;
+}
+'''
+
+# Known miss: a public page that redirects an old slug to its canonical one.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/posts/[id]/[slug]/page.tsx"
+content = '''
+import { redirect } from "next/navigation";
+import { getPost } from "@/lib/posts";
+
+export default async function PostPage({ params }: { params: Promise<{ id: string; slug: string }> }) {
+  const { id, slug } = await params;
+  const post = await getPost(id);
+  if (post.slug !== slug) redirect(`/posts/${id}/${post.slug}`);
+  return <article><h1>{post.title}</h1></article>;
 }
 '''
