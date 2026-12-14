@@ -533,7 +533,8 @@ evidence ids.
   `scripts/ed-pull`, which carry no date. Outside the skill, the tests
   `tests/exam_prep/test_lecture_check.py`, new, and `test_cram_check.py`, `test_assemble.py`,
   `test_verify_page.py` and `test_ed_pull.py`, with a new own-page fixture under
-  `tests/exam_prep/fixtures/` and the fixture chassis `fixtures/site/_build/chassis.html`.
+  `tests/exam_prep/fixtures/`, a new lecture plan fixture `fixtures/mock/lecture-plan.md`, and
+  the fixture chassis `fixtures/site/_build/chassis.html`.
 - **Changes:**
   - FB-031, new: intake's question 8 asks how the student learns the course (the lecture
     recordings, or the slides or notes) and whether the recordings are easy to follow; PLAN.md's
