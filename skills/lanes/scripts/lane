@@ -75,10 +75,12 @@ lane's HEAD is pushed; `check` exits 1 naming the files it changes that the queu
 `--merged` skips that check), moves the lane to that branch with the base merged in (straight
 to the merge when it has no conflict, else a switch and then the merge; or a rebase onto the
 base, with init's --next-rebase) and removes .lane-next, refusing first, with nothing changed,
-when that would write a path it can't write here; `drop` removes a clean one, keeping the branch; `wait-release` exits 0 once no
-installed link points into any lane and, where links read the main checkout, that checkout
-holds the queued PR's merge and setup.sh installed from it since; 1 at its timeout. `done` refuses a lane while .lane-next
-stands.
+when that would write a path it can't write here; `drop` removes a clean one, keeping the branch;
+`wait-release`, in a repo that installs from its checkout (or can't tell), exits 0 once no
+installed link points into any lane, nothing holds install.lock and, where links read the main
+checkout, that checkout holds the queued PR's merge and (in dotclaude) setup.sh installed from
+it since; in any other repo it exits 0 at once; 1 at its timeout. `done` refuses a lane while
+.lane-next stands.
 
 The lead is the main-checkout session that last acted as lead: a bare `init`, `new`, `adopt`,
 `open` (not `--print`), `done` or `park` that succeeds from an interactive session in the main checkout,
@@ -2813,8 +2815,15 @@ def cmd_ls(args) -> int | None:
         say(line)
     if line := main_footer(repo):
         say(line)
+    # Only in a repo that installs from its checkout (install_mode, as install_wait): holders
+    # counts a dotclaude lane for every repo, so Sapphire's board named dotclaude's hold.
+    strict, why = install_mode(repo)
+    foreign = ""
     try:
-        held = install_state().holders(repo.main)
+        state = install_state()
+        held = state.holders(repo.main) if strict else []
+        if not is_dotclaude(state, repo):  # say why this repo counts as installing
+            foreign = f"; this repo counts as installing: {why}"
     except Exception as e:  # the board still shows; only the hold line is lost
         warn(f"install hold unknown ({type(e).__name__}: {e})")
         held = []
@@ -2826,7 +2835,8 @@ def cmd_ls(args) -> int | None:
         late = ("; overdue: a PR of that lane merged after this install"
                 if reinstall_overdue(h, merges.get(ids.get(h["root"]))) else "")
         say(f"install: held by {who} (branch {h['branch']}, {n} link{'' if n == 1 else 's'}): "
-            f"the lead's ./setup.sh in {h['main']} releases it{late}")
+            f"the lead's ./setup.sh in {h['main']} releases it{late}"
+            f"{foreign if h['root'] not in ids else ''}")
     # The DA15/DA16 tripwire: a warning like the lines above, so the exit stays 0.
     for reason in lanelib.repo_tamper(repo):
         say(f"git: {reason}")
@@ -9624,18 +9634,26 @@ def linked_by_setup():
         return lambda rel: rel.rsplit("/", 1)[-1] != "__pycache__"
 
 
+def is_dotclaude(state, repo: Repo) -> bool:
+    """Whether repo is a dotclaude checkout: the main checkout's root, or this checkout's own
+    (a lane), holds install-state.py and setup.sh. The lane's tree too: a sync-main's checkout
+    unlinks one of them in main before it writes the new one, and a lane's tree isn't
+    rewritten while it waits."""
+    return state.dotclaude(repo.main) or state.dotclaude(repo.toplevel)
+
+
 def install_mode(repo: Repo) -> tuple[bool, str]:
     """(strict, why): whether the repo installs from its checkout, so that sync-main refuses an
-    untracked file in a dir holding tracked files (Hayden's pick C, 2026-12-01). Decided by what
-    is installed, never by the repo's name: a dotclaude checkout (install-state.py and setup.sh
-    at the main checkout's root), or a link in setup.sh's managed dirs (or a ~/.tmux.conf block
-    line) pointing into the main checkout, any worktree git lists for it, any lane, or the lanes
-    root. Strict when that can't be told: a
-    managed dir that exists but can't be listed, a lane record `lanes` left out (its lane's links
-    would go unseen), or install-state.py failing to load or read."""
+    untracked file in a dir holding tracked files (Hayden's pick C, 2026-12-01), and `lane next
+    wait-release` waits on install holds (install_wait). Decided by what is installed, never by
+    the repo's name: a dotclaude checkout (is_dotclaude), or a link in setup.sh's managed dirs
+    (or a ~/.tmux.conf block line) pointing into the main checkout, any worktree git lists for
+    it, any lane, or the lanes root. Strict when that can't be told: a managed dir that exists
+    but can't be listed, a lane record `lanes` left out (its lane's links would go unseen), or
+    install-state.py failing to load or read."""
     try:
         state = install_state()
-        if state.dotclaude(repo.main):
+        if is_dotclaude(state, repo):
             return True, f"{repo.main} is a dotclaude checkout, which setup.sh installs from"
         if bad := state.unreadable_dirs():
             return True, ("can't tell whether anything is installed from it: "
@@ -11281,13 +11299,30 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
     lane, this one or another (install_state's holders, the board's `install: held by` line);
     or links read the main
     checkout, and either its HEAD doesn't hold head (the queued PR's; the lead's sync-main brings
-    it) or setup.sh last installed from it before that sync (the lead's reinstall follows)."""
+    it) or, in a dotclaude checkout, setup.sh last installed from it before that sync (the lead's
+    reinstall follows).
+    None at once in a repo that doesn't install from its checkout (install_mode): there no
+    install, hold or setup.sh run decides what a fresh session loads, so a dotclaude lane's hold
+    (which holders counts for every repo, to refuse a stray clone's setup.sh) never holds its
+    pass. install_mode is strict when unsure, so then every check below runs. limit: in a repo
+    other than dotclaude that does install from its checkout (or that install_mode can't judge),
+    a dotclaude lane's hold and dotclaude's install.lock still hold the pass; a holder's message
+    then says why the repo counts as installing."""
+    strict, why = install_mode(repo)
+    if not strict:
+        return None
     state = install_state()
+    dotclaude = is_dotclaude(state, repo)
     lanes = {os.path.realpath(x["path"]): x["id"] for x in repo.lanes(shared=True)}
     for h in state.holders(repo.main):  # this lane's hold, or another's: the reinstall ends both
         who = lanes.get(h["root"], h["root"])
-        return (f"lane {lane['id']} still holds the install" if h["root"] == os.path.realpath(
-            repo.toplevel) else f"{'lane ' if h['root'] in lanes else ''}{who} holds the install")
+        if h["root"] == os.path.realpath(repo.toplevel):
+            return f"lane {lane['id']} still holds the install"
+        held = f"{'lane ' if h['root'] in lanes else ''}{who} holds the install"
+        # Another clone's dotclaude lane holding for a repo judged to install too: say why it
+        # was judged so (a hand-made link into it, a left-out record), or the wait reads as the
+        # old bug.
+        return held if dotclaude or h["root"] in lanes else f"{held} ({why})"
     running = ("install.lock is held: a setup.sh run is installing, or a `lane done` is checking "
                "the install")
     if install_running():
@@ -11296,8 +11331,10 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
         synced = synced_at(repo, head)
         if synced is None:
             return f"the main checkout doesn't hold lane {lane['id']}'s merge yet"
+        # The reinstall is setup.sh's, so only a dotclaude checkout has one to wait for:
+        # elsewhere installed_at, which dates only setup.sh's links, would never pass.
         installed = state.installed_at(repo.main)
-        if installed is None or installed < synced - MERGE_SLACK:
+        if dotclaude and (installed is None or installed < synced - MERGE_SLACK):
             return f"the lead's reinstall from main hasn't run since lane {lane['id']}'s merge"
     # Again after the reads: a run that took the lock after the first look may have remade only
     # some links by then, so the newest mtime above passed on a half install. Free now means any
@@ -11533,10 +11570,12 @@ def parser() -> argparse.ArgumentParser:
                    help="skip the check that the base holds the queued PR (a squash merge whose "
                         "lines main changed since; gh shows it MERGED)")
     verbs.add_parser("drop", help="remove a clean .lane-next, keeping its branch")
-    q = verbs.add_parser("wait-release", help="wait until no installed link points into a lane "
-                                              "and, where links read the main checkout, it "
-                                              "holds the lane's merge, installed since; exit 1 "
-                                              "at the timeout")
+    q = verbs.add_parser("wait-release", help="wait until no installed link points into a "
+                                              "lane, nothing holds install.lock and, where "
+                                              "links read the main checkout, it holds the "
+                                              "lane's merge (in dotclaude, installed since); a "
+                                              "repo that doesn't install from its checkout "
+                                              "exits 0 at once; exit 1 at the timeout")
     q.add_argument("--every", type=float, default=NEXT_EVERY, metavar="SECS",
                    help=f"seconds between looks (default {NEXT_EVERY:g})")
     q.add_argument("--timeout", type=float, default=NEXT_TIMEOUT, metavar="SECS",

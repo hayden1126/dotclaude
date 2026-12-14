@@ -726,6 +726,15 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     frontend-ui-discipline moves to `not all and (pointer: coarse)` in practices' PR, with
     headless evidence (practices lane, .lane/artifacts/hover-gate/RESULT.md). Not picked yet;
     exam-prep's CHASSIS change also touches built hubs.
+  - **The gh-publish hook refuses a merge whose pinned sha holds a denylist entry** (bug report
+    from Sapphire's lane docs, session fc6306c3, 2026-12-13; checked by the lead):
+    `hooks/gh_publish_check.py` scans `UNSENT` flag values too (`--match-head-commit`, :215) with a
+    case-folded substring match (`first_hit`, :455), and the private lists hold short hex-only
+    entries, so roughly 1 pinned merge in 400 is refused at random. Fix to build: skip the scan
+    for a `--match-head-commit` value that is pure hex, 7 to 40 long (gh sends it as
+    expectedHeadOid; GitHub shows it nowhere). Not word-boundary matching for published text,
+    which would miss an entry inside a longer word. Until then a refused merge goes to Hayden's
+    own terminal. Not picked yet; small, needs its own lane (no open lane touches the hook).
   - **MCP reads run only on general-purpose** (lane policy-local's live check through another
     repo's lane, 2026-11-17): Explore and researcher list no MCP tools, so a delegated MCP read
     needs general-purpose, which also has every write tool. The policy hook still holds its MCP
@@ -1112,27 +1121,29 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **Lead resume point (2026-12-13 ~23:20Z):** first act: `lane ls` bare. Merge order: practices
-    (its turn now: SEC-07 + GET-safe unsubscribe + hover gate; merge main, tests/practices and
-    tests/setup, trial with its --link flags, push ask, install and smoke, ready), wait-scope
-    #226 (parked), two-machine 3c-2 (draft #228 at aa24417, parked; its trial waits for its turn;
-    tell it at unpark: its merge of main conflicts with pass-gate's #225 only in
-    tests/lanes/test_handover.py's imports, keep both `import shlex` and `import shutil`), lr9
-    (`--private-fix`; draft #229 at 29a9f3b, one squashed commit, trial at f23fea9 green but for
-    delegation's baseline failure; parked 2026-12-13; at its turn it merges main, resolves its
-    SKILL.md and lane conflict with wait-scope, reruns the trial; every dotclaude push asks while
-    it's open). practices' SEC-07 eval done: 0 security
-    fails in 48 runs, $13.10 of $25 (lead read sec07-eval.log); 0 of 20 threw on a missing IP
-    header (last eval 2 of 18); Haiku broken 1/10 (was 2/10), Sonnet 0/10. Logged by practices
-    for a later PR: the eval fixture installs skills inside the repo (a repo grep sees them), and
-    auth-secrets' "fail closed when the secret is unset" line stretched to non-secret config in 1
-    of 10 Haiku runs. Rules: slots trial only, `--wait 3600`, read every trial log; never leave a
-    lane's install hold across a wait on Hayden (the lead runs a 20-minute timer after a merge
-    ask, then reinstalls from main); lanes don't mark ready before install and a smoke that
-    exercises the fix. Open with Hayden: the C: plan in
-    ~/scratch/research/wsl-onedrive-archive-2026-12-13.md (a: compaction, b: ~/shadows VHDX, c:
-    rclone archive); the laptop GPU (11 Brave GPU-process crashes); `Edit(~/.cache/AMD/**)` in
-    settings.machine.json (setup's deny-coverage note). Carry by `git show` of STATUS.md.
+  - **Lead resume point (2026-12-14 ~04:30Z):** first act: `lane ls` bare. Merge order: wait-scope
+    #226 (its turn now, opened from parked: merge main, fresh review of the merge, rerun, trial,
+    push ask, install and smoke from its branch, ready), two-machine 3c-2 (draft #228 at aa24417,
+    parked; its trial waits for its turn; tell it at unpark: its merge of main conflicts with
+    pass-gate's #225 only in tests/lanes/test_handover.py's imports, keep both `import shlex` and
+    `import shutil`), lr9 (`--private-fix`; draft #229 at 29a9f3b, parked; at its turn it merges
+    main, resolves its SKILL.md and lane conflict with wait-scope, reruns the trial; every
+    dotclaude push asks while it's open). practices stays open (Keep open: launch, the planning
+    skill, a small batch PR). Rules: slots trial only, `--wait 3600`, read every trial log; never
+    leave a lane's install hold across a wait on Hayden (the lead runs a 20-30 minute timer after
+    a merge ask, then reinstalls from main); lanes don't mark ready before install and a smoke
+    that exercises the fix. Open with Hayden: whether to open a lane for the gh-publish sha fix
+    (backlog); the C: plan in ~/scratch/research/wsl-onedrive-archive-2026-12-13.md (a:
+    compaction, b: ~/shadows VHDX, c: rclone archive); the laptop GPU (11 Brave GPU-process
+    crashes); `Edit(~/.cache/AMD/**)` in settings.machine.json (setup's deny-coverage note).
+    Carry by `git show` of STATUS.md.
+  - **2026-12-14: #230 (practices: SEC-07 without a CDN header, a GET-safe unsubscribe grader that
+    presses the page's real button, a pointer-based hover gate) merged as 588e500.** Eval: 0
+    security fails in 48 runs, $13.10 of $25; the grader fixes regraded all 64 stored rows at each
+    of 7 grader commits with no verdict change. Trial at 86c7c14: setup 3254, practices 338 OK with
+    lr9 merged. Smoke from 54ba2de: installed text 6/6, live Haiku skill load, user-data hook. The
+    lead reinstalled from main after 30 minutes with the merge ask open, then again after the
+    merge (`lane sync-main 230`, af85748; settings unchanged). practices stays open.
   - **2026-12-13: #225 (pass-gate: the merge/ready gate stops refusing after a lane's /pass,
     `handoff-check --gate`, `lane park`'s launch gate) merged as 9171965.** Trial at c6dd7ff: lanes
     1534, pass 300, setup 3254 OK with lr9 and practices merged. Smoke from its branch: a
