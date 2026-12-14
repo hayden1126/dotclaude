@@ -12,7 +12,8 @@ form (`62:03`, `0:45:00`) or a span that doesn't start before its end; minutes m
 span divided by the speed (1 off passes); a depth label that isn't S33's or holds more than its
 words; an empty Given; a notes id the page lacks, two link bases or one that isn't https://, a link
 in another form; no ## Skip, one with no item or not last (`- none` passes); another heading; a
-`{{` left; no title. With --plain, sections named as text pass and any link fails. Exit 0 with a
+`{{` left; no title. With --plain, sections named as text (`§x.y Title`, joined by `, `) pass;
+any other Notes form or any link fails. Exit 0 with a
 LECTURE PLAN OK line, 1 on a failure, 2 on bad usage: a missing plan or notes page, one that isn't
 UTF-8, an unknown flag."""
 import contextlib
@@ -216,6 +217,17 @@ class LecturePlan(unittest.TestCase):
         # Every other check still holds.
         self.fails(self.plain().replace("(20 min) | Depth: Know cold", "(25 min) | Depth: Know cold"),
                    "the row says 25 min", "1. 2026", "--plain")
+
+    def test_plain_notes_are_section_title_items(self):
+        # With --plain, a Notes field is `§x.y Title` items joined by `, `; anything else fails.
+        rc, out, err = self.run_on(self.plain().replace("§2.2 Section", "§2.2 Walks and paths"), "--plain")
+        self.assertEqual((rc, err), (0, ""), out)
+        message = "Notes is §x.y Title, several joined by `, `, with plain-text notes"
+        for bad in ("see the graphs section", "§1.1", "1.1 Section", "§1.1 Section; §2.1 Basics",
+                    "§1.1 Section,§2.1 Basics", "§1.1 Section, ", "§x Section"):
+            with self.subTest(notes=bad):
+                self.fails(self.plain().replace("Notes: §1.1 Section", f"Notes: {bad}"), message,
+                           "1. 2026", "--plain")
 
     def test_the_skip_section(self):
         text = read(FIXTURE)

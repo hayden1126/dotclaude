@@ -22,7 +22,8 @@ don't share one https:// base (the published page), or a notes link is written i
 missing, not last, or holds no item; another heading appears; or a `{{` placeholder is left.
 
 With --plain, for plain-text notes (04-write step 6: no notes page), a row's Notes field names its
-sections as text (`Notes: §x.y Title`), any link fails and no notes page is read; every other check
+sections as text (`Notes: §x.y Title`, several joined by `, `, so a title holds no comma and no
+§), a Notes field in another form or any link fails and no notes page is read; every other check
 holds.
 
 Exit 0 with a LECTURE PLAN OK line, 1 on any failure, 2 when a file is missing or isn't UTF-8, as
@@ -61,6 +62,10 @@ ROW_FORM = ("K. <YYYY-MM-DD> <lecture title> (<unit>): watch <start>-<end> (m mi
 DEPTH = re.compile(r"Know cold|Use|Recognize|Not on \S.*")
 # A Notes field: one or more notes links, each a needs-list item's form (cram_check.py's NEED).
 NOTES = re.compile(rf"{cram_check.NEED}(?:, {cram_check.NEED})*")
+# With --plain, a Notes field names its sections as text: `§x.y Title` items joined by `, `, so a
+# title holds no comma and no §.
+PLAIN_NOTE = r"§\d+(?:\.\d+)* [^,§\s](?:[^,§]*[^,§\s])?"
+PLAIN_NOTES = re.compile(rf"{PLAIN_NOTE}(?:, {PLAIN_NOTE})*")
 SKIP_ITEM = re.compile(r"^- (none|\S.*?: \S.*)$")
 
 
@@ -119,6 +124,9 @@ def check_row(n, t, speed, plain, bad):
         notes = rest["Notes"].strip()
         if not notes:
             bad.append(f"{n}: Notes is empty: drop the field, or name the sections")
+        elif plain and not cram_check.notes_links(notes)[0] and "](" not in notes \
+                and not PLAIN_NOTES.fullmatch(notes):
+            bad.append(f"{n}: Notes is §x.y Title, several joined by `, `, with plain-text notes")
         elif not plain and not NOTES.fullmatch(notes):
             bad.append(f"{n}: Notes is [§x.y](URL#id), several joined by `, `")
     return minutes
