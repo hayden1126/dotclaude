@@ -717,7 +717,7 @@ export default async function GuidePage({ params }: { params: Promise<{ slug: st
 }
 '''
 
-# A get<...>Auth<...>( helper passed cookies() without await: excused.
+# A helper whose name ends in Auth, passed cookies() without await: excused (only by that branch).
 [[sample]]
 kind = "rule"
 id = "LAU-10"
@@ -725,11 +725,51 @@ fires = false
 path = "app/billing/[invoice]/page.tsx"
 content = '''
 import { cookies } from "next/headers";
-import { getAuthUser } from "@/lib/auth";
+import { getServerAuth } from "@/lib/auth";
 
 export default async function BillingInvoice({ params }: { params: Promise<{ invoice: string }> }) {
-  const user = await getAuthUser(cookies());
+  const auth = await getServerAuth(cookies());
   const { invoice } = await params;
-  return <main>Invoice {invoice} for {user.email}</main>;
+  return <main>Invoice {invoice} for {auth.email}</main>;
+}
+'''
+
+# ---------------------------------------------------------------- review 4
+
+# A User-prefixed helper of another kind passed cookies(): not a session check, fires.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/recipes/[slug]/page.tsx"
+content = '''
+import { cookies } from "next/headers";
+import { getUserLocale } from "@/lib/i18n";
+import { getRecipe } from "@/lib/recipes";
+
+export default async function RecipePage({ params }: { params: Promise<{ slug: string }> }) {
+  const locale = getUserLocale(await cookies());
+  const { slug } = await params;
+  const recipe = await getRecipe(slug, locale);
+  return <article><h1>{recipe.title}</h1></article>;
+}
+'''
+
+# Accepted false fire: a token helper whose name doesn't end in User, Session or Auth.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/account/[section]/page.tsx"
+content = '''
+import { cookies } from "next/headers";
+import { notFound } from "next/navigation";
+import { getTokens } from "next-firebase-auth-edge";
+
+export default async function AccountSection({ params }: { params: Promise<{ section: string }> }) {
+  const tokens = await getTokens(await cookies(), { apiKey: "key" });
+  if (!tokens) notFound();
+  const { section } = await params;
+  return <main>{section}</main>;
 }
 '''

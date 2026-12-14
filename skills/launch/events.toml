@@ -20,8 +20,9 @@
 # Accepted false fires, each costing one resend or practices-allow: a public token or step page
 # (an email confirm, a reset link with a [token] segment); a page whose session check sits in a
 # layout or middleware; a session helper called with a token or other non-cookie argument
-# (getSessionUser(token)); a page that names a local params variable (a URLSearchParams result);
-# a page whose openGraph comes from a metadata helper in another file.
+# (getSessionUser(token)); a session helper whose name doesn't end in User, Session or Auth, passed
+# cookies() (getTokens(cookies())); a page that names a local params variable (a URLSearchParams
+# result); a page whose openGraph comes from a metadata helper in another file.
 # Samples for every form: tests/setup/practices_samples/launch.toml.
 
 skill = "launch"
@@ -38,11 +39,13 @@ gate = [
 #   - a client page ("use client"), which can't export metadata;
 #   - a session check: a get<...>User() call with no argument (getCurrentUser(), getUser()), a
 #     get<...>Session( call, a TypeScript generic allowed before the paren (getServerSession,
-#     getIronSession<T>), a get<...>User/Session/Auth<...>( helper passed cookies(), Clerk's
-#     currentUser(), auth() and auth.protect(, Supabase's .auth.getUser( and .auth.getClaims(, a
-#     require<...>User/Auth/Session/Admin( helper. A get<...>User( call with another argument is a
-#     data lookup (getUser(username) on a profile page), not a session check, so it excuses nothing,
-#     and neither does a helper of another name passed cookies() (getTheme(await cookies()));
+#     getIronSession<T>), a helper whose name ends in User, Session or Auth passed cookies()
+#     (getCurrentUser(cookies())), Clerk's currentUser(), auth() and auth.protect(, Supabase's
+#     .auth.getUser( and .auth.getClaims(, a require<...>User/Auth/Session/Admin( helper. A
+#     get<...>User( call with another argument is a data lookup (getUser(username) on a profile
+#     page), not a session check, so it excuses nothing,
+#     and neither does a helper of another name passed cookies() (getTheme(await cookies()),
+#     getUserLocale(await cookies()));
 #   - redirect(, which marks a gated or forwarding page;
 #   - a robots: key (the page sets its own indexing, as a private page does).
 [[rule]]
@@ -50,5 +53,5 @@ id = "LAU-10"
 paths = ["**/app/**/page.tsx", "**/app/**/page.jsx", "**/app/**/page.ts", "**/app/**/page.js"]
 at = ["edit", "commit"]
 when = '''\bexport\s+default\b'''
-unless = '''(?s)\A(?!.*(?<![A-Za-z])params\b)|\bopenGraph\b|[\"']use client[\"']|\bget\w*User\(\s*\)|\bget\w*Session\s*[<(]|\bget\w*(?:User|Session|Auth)\w*\(\s*(?:await\s+)?cookies\(\s*\)|\bcurrentUser\(\s*\)|\bauth\(\)|\bauth\.protect\(|\.auth\.get(?:User|Claims)\(|\brequire\w*(?:User|Auth|Session|Admin)\w*\(|\bredirect\(|\brobots\s*:'''
+unless = '''(?s)\A(?!.*(?<![A-Za-z])params\b)|\bopenGraph\b|[\"']use client[\"']|\bget\w*User\(\s*\)|\bget\w*Session\s*[<(]|\bget\w*(?:User|Session|Auth)\(\s*(?:await\s+)?cookies\(\s*\)|\bcurrentUser\(\s*\)|\bauth\(\)|\bauth\.protect\(|\.auth\.get(?:User|Claims)\(|\brequire\w*(?:User|Auth|Session|Admin)\w*\(|\bredirect\(|\brobots\s*:'''
 say = "This page has a route parameter and no openGraph metadata, so a shared link to it shows no title card or image. If people may share it, export openGraph from metadata or generateMetadata with og:title, og:type, og:image and og:url, the image and url absolute https (set metadataBase), og:url this page's own address (a layout's openGraph would give it the layout's url), and a twitter card; say so in your reply. If only signed-in users reach this page, or a helper in another file builds its metadata, resend or add `practices-allow: LAU-10 <reason>`."
