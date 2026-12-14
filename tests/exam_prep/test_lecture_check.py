@@ -1,0 +1,271 @@
+"""skills/exam-prep/scripts/lecture_check.py and templates/lecture-plan.md.tmpl (08-practice step 7,
+FB-031).
+
+The fixture lecture plan (tests/exam_prep/fixtures/mock/lecture-plan.md), one row with no Notes
+field and one whose span crosses the hour, passes against the sample hub's assembled notes page,
+and so does the template with its placeholders filled in order; the raw template fails on them.
+Broken one way at a time, the fixture fails naming the line: an intro whose lectures aren't the
+rows, whose minutes aren't the days' sum or whose days aren't the day count; a day whose minutes
+aren't its rows' sum, a day with no rows, out of order or not after the day before; a row out of
+order (rows run on across the days), off the format, indented or outside a day; a time in the wrong
+form (`62:03`, `0:45:00`) or a span that doesn't start before its end; minutes more than 1 off the
+span divided by the speed (1 off passes); a depth label that isn't S33's or holds more than its
+words; an empty Given; a notes id the page lacks, two link bases or one that isn't https://, a link
+in another form; no ## Skip, one with no item or not last (`- none` passes); another heading; a
+`{{` left; no title. With --plain, sections named as text pass and any link fails. Exit 0 with a
+LECTURE PLAN OK line, 1 on a failure, 2 on bad usage: a missing plan or notes page, one that isn't
+UTF-8, an unknown flag."""
+import contextlib
+import importlib.util
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SKILL = os.path.join(REPO, "skills", "exam-prep")
+LECTURE_CHECK = os.path.join(SKILL, "scripts", "lecture_check.py")
+TEMPLATE = os.path.join(SKILL, "templates", "lecture-plan.md.tmpl")
+FIXTURE = os.path.join(REPO, "tests", "exam_prep", "fixtures", "mock", "lecture-plan.md")
+SITE = os.path.join(REPO, "tests", "exam_prep", "fixtures", "site")
+BASE = "https://claude.ai/artifact/00000000-notes"
+OK = "LECTURE PLAN OK: 3 lectures, 70 min at 1.5x over 2 days; 3 links into the notes"
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+class LecturePlan(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        root = os.path.join(cls.tmp, "site")
+        shutil.copytree(SITE, root)
+        spec = importlib.util.spec_from_file_location("assemble", os.path.join(SKILL, "scripts", "assemble.py"))
+        assemble = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(assemble)
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert assemble.main(["--root", root]) == 0
+        cls.notes = os.path.join(root, "_build", "notes.html")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def run_on(self, text, *flags, notes=None):
+        path = os.path.join(self.tmp, "lecture-plan.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        args = [sys.executable, LECTURE_CHECK, path, *flags]
+        if "--plain" not in flags:
+            args += ["--notes", notes or self.notes]
+        r = subprocess.run(args, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout, r.stderr
+
+    def edited(self, *edits, text=None):
+        text = read(FIXTURE) if text is None else text
+        for old, new in edits:
+            self.assertIn(old, text)
+            text = text.replace(old, new, 1)
+        return text
+
+    def fails(self, text, message, line=None, *flags):
+        rc, out, err = self.run_on(text, *flags)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn(message, err)
+        self.assertNotIn("LECTURE PLAN OK", out)
+        if isinstance(line, str):  # the line of the first line holding this marker
+            line = next(k for k, t in enumerate(text.splitlines(), 1) if line in t)
+        if line is not None:
+            self.assertIn(f"lecture-plan.md:{line}: {message}", err)
+
+    def plain(self, text=None):
+        """The fixture with its Notes fields written as text, for plain-text notes."""
+        text = read(FIXTURE) if text is None else text
+        return re.sub(r"\[(§[\d.]+)\]\([^)]*\)", r"\1 Section", text)
+
+    def test_the_fixture_passes(self):
+        rc, out, err = self.run_on(read(FIXTURE))
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(out.strip(), OK)
+
+    def test_the_template_filled_in_order_passes(self):
+        text = read(TEMPLATE)
+        self.assertIn("baseline as of 2026-12-14", text[:200])
+        self.assertIn("FB-031", text[:text.index("-->")])
+        text = text[text.index("-->\n") + 4:]
+        fills = {"{{NOTES URL}}": [BASE] * 3, "{{ID}}": ["sec-1-sums", "sec-2-basics", "sec-2-walks"],
+                 "{{N.K}}": ["1.1", "2.1", "2.2"], "{{YYYY-MM-DD}}": ["2026-03-02", "2026-03-03"],
+                 "{{LECTURE DATE}}": ["2026-02-03", "2026-02-05", "2026-02-10"],
+                 "{{START}}": ["0:00", "5:00", "40:00"], "{{END}}": ["30:00", "35:00", "1:25:00"],
+                 "{{MINUTES}}": ["20", "20", "30"], "{{DAY MINUTES}}": ["40", "30"],
+                 "{{N}}": ["3"], "{{TOTAL MINUTES}}": ["70"], "{{SPEED}}": ["1.5"], "{{DAYS}}": ["2"],
+                 "{{DEPTH LABEL}}": ["Know cold", "Use", "Recognize"]}
+        for slot, values in fills.items():
+            for v in values:
+                self.assertIn(slot, text)
+                text = text.replace(slot, v, 1)
+            self.assertNotIn(slot, text)
+        for slot in set(re.findall(r"\{\{[^{}]+\}\}", text)):
+            text = text.replace(slot, "x")
+        rc, out, err = self.run_on(text)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(out.strip(), OK)
+
+    def test_the_raw_template_fails_on_its_placeholders(self):
+        self.fails(read(TEMPLATE), "a {{ placeholder is left")
+
+    def test_the_intro_counts(self):
+        intro = "3 lectures, 70 min at 1.5x over 2 days."
+        for new, message in (("4 lectures, 70 min at 1.5x over 2 days.", "the intro says 4 lectures, the plan has 3 rows"),
+                             ("3 lectures, 75 min at 1.5x over 2 days.", "the intro says 75 min, the days sum to 70"),
+                             ("3 lectures, 70 min at 1.5x over 3 days.", "the intro says 3 days, the plan has 2")):
+            with self.subTest(new):
+                self.fails(self.edited((intro, new)), message, 3)
+        self.fails(self.edited((intro, "Three lectures to watch.")), "no intro line")
+
+    def test_each_day_rule(self):
+        cases = [
+            (("## Day 1: 2026-03-02 (40 min)", "## Day 1: 2026-03-02 (45 min)"),
+             "the day says 45 min, its rows sum to 40", "## Day 1:"),
+            (("## Day 2: 2026-03-03", "## Day 3: 2026-03-03"), "day 3 where day 2 belongs", "## Day 3:"),
+            (("## Day 2: 2026-03-03", "## Day 2: 2026-03-02"),
+             "day 2's date 2026-03-02 isn't after day 1's (2026-03-02)", "## Day 2:"),
+            (("## Day 2: 2026-03-03", "## Day 2: 2026-03-01"), "day 2's date 2026-03-01 isn't after", "## Day 2:"),
+            (("## Day 2: 2026-03-03", "## Day 2: 2026-02-30"), "2026-02-30 isn't a date", "## Day 2:"),
+            (("## Day 1: 2026-03-02", "## Day one: 2026-03-02"),
+             "a heading that is neither ## Day D: <YYYY-MM-DD> (m min) nor ## Skip", "## Day one:"),
+        ]
+        for edit, message, line in cases:
+            with self.subTest(message):
+                self.fails(self.edited(edit), message, line)
+        text = read(FIXTURE)
+        no_rows = text[:text.index("3. 2026-02-10")] + text[text.index("## Skip"):]
+        self.fails(no_rows.replace("70 min at", "40 min at").replace("3 lectures", "2 lectures"),
+                   "a day with no rows", "## Day 2:")
+        no_days = "\n".join(t for t in text.splitlines() if not t.startswith("## Day"))
+        self.fails(no_days, "no ## Day D: <YYYY-MM-DD> (m min) heading")
+
+    def test_each_row_rule(self):
+        row3 = "3. 2026-02-10 Graphs and walks (Unit 2): watch 40:00-1:25:00 (30 min)"
+        cases = [
+            ((row3, row3.replace("3.", "1.", 1)), "row 1 where row 3 belongs (rows run on across the days)"),
+            ((row3, row3.replace("40:00-1:25:00", "1:25:00-40:00")), "the span 1:25:00-40:00 starts at or after its end"),
+            ((row3, row3.replace("1:25:00", "85:00")), "the time 85:00 is mm:ss under an hour, h:mm:ss from an hour on"),
+            ((row3, row3.replace("40:00", "0:40:00")), "the time 0:40:00 is mm:ss under an hour"),
+            ((row3, row3.replace("40:00", "40:75")), "the time 40:75 is mm:ss under an hour"),
+            ((row3, row3.replace("(30 min)", "(32 min)")), "the row says 32 min, its span at 1.5x takes 30.0"),
+            ((row3, row3.replace("2026-02-10", "2026-13-10")), "2026-13-10 isn't a date"),
+            ((row3, row3.replace(" (Unit 2)", "")), "a row is K. <YYYY-MM-DD> <lecture title> (<unit>)"),
+            ((row3, "   " + row3), "a row is numbered and unindented"),
+            (("| Depth: Use | Given: none | Notes: [§2.1]", "| Depth: Apply | Given: none | Notes: [§2.1]"),
+             "the depth label is Know cold, Use, Recognize or Not on <exam>, its words alone (S33)"),
+            (("| Depth: Use | Given: none | Notes: [§2.1]", "| Depth: Use: walks | Given: none | Notes: [§2.1]"),
+             "the depth label is Know cold"),
+            (("| Given: none | Notes: [§2.1]", "| Given: | Notes: [§2.1]"),
+             "Given is empty: what the exam provides for it, or none"),
+            (("| Given: none | Notes: [§2.1]", "| Notes: [§2.1]"), "a row is K. <YYYY-MM-DD>"),
+            (("| Depth: Use | Given: none | Notes: [§2.1]", "| Given: none | Depth: Use | Notes: [§2.1]"),
+             "a row is K. <YYYY-MM-DD>"),
+            (("| Notes: [§2.1]", "| Notes: §2.1 Basics, [§2.1]"), "Notes is [§x.y](URL#id), several joined by `, `"),
+        ]
+        for edit, message in cases:
+            with self.subTest(message):
+                self.fails(self.edited(edit), message, "Graphs and walks")
+        # One minute off the span over the speed passes; the Notes field is optional on any row.
+        rc, out, err = self.run_on(self.edited((row3, row3.replace("(30 min)", "(31 min)")),
+                                               ("(30 min)\n\n3.", "(31 min)\n\n3."), ("70 min at", "71 min at")))
+        self.assertEqual((rc, err), (0, ""), out)
+        bare = re.sub(r" \| Notes: [^\n]*", "", read(FIXTURE))
+        rc, out, err = self.run_on(bare)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertIn("0 links into the notes", out)
+
+    def test_a_row_outside_a_day(self):
+        row = "9. 2026-02-01 Intro (Unit 0): watch 0:00-15:00 (10 min) | Depth: Recognize | Given: none"
+        self.fails(self.edited(("## Day 1:", row + "\n\n## Day 1:")), "a row outside a day", "9. 2026-02-01")
+        self.fails(self.edited(("- 2026-02-12", row.replace("9.", "4.") + "\n- 2026-02-12")),
+                   "a row outside a day", "4. 2026-02-01")
+        self.fails(self.edited(("## Day 2:", "- 2026-02-08 Extra (Unit 1): watch 0:00-15:00 (10 min)\n\n## Day 2:")),
+                   "a row is K. <YYYY-MM-DD> <lecture title>", "- 2026-02-08")
+
+    def test_the_notes_links(self):
+        self.fails(self.edited(("#sec-2-walks", "#sec-2-walkz")), "#sec-2-walkz isn't an id in the notes page", "3. 2026")
+        self.fails(self.edited((f"{BASE}#sec-1-sums", "https://claude.ai/artifact/other#sec-1-sums")),
+                   "the notes links use 2 bases")
+        self.fails(read(FIXTURE).replace(BASE, "http://localhost/notes.html"),
+                   "isn't the published page's https:// URL")
+        self.fails(self.edited((f"({BASE}#sec-1-sums)", f"(<{BASE}#sec-1-sums>)")),
+                   "a notes link written (<", "1. 2026")
+        self.fails(self.edited(("Watch in order", f"See [the map][m]. Watch in order")),
+                   "a reference-style link or an autolink", "Watch in order")
+
+    def test_plain_text_notes(self):
+        rc, out, err = self.run_on(self.plain(), "--plain")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(out.strip(), "LECTURE PLAN OK: 3 lectures, 70 min at 1.5x over 2 days; sections named as text")
+        self.fails(read(FIXTURE), "a link, with plain-text notes: name the section as text", "1. 2026", "--plain")
+        self.fails(self.plain().replace("§1.1 Section", "[§1.1](https://example.com/notes)"),
+                   "a link, with plain-text notes", "1. 2026", "--plain")
+        # Every other check still holds.
+        self.fails(self.plain().replace("(20 min) | Depth: Know cold", "(25 min) | Depth: Know cold"),
+                   "the row says 25 min", "1. 2026", "--plain")
+
+    def test_the_skip_section(self):
+        text = read(FIXTURE)
+        rc, out, err = self.run_on(text.replace("- 2026-02-12 Weighted graphs (Unit 2): after the exam's last lecture.",
+                                                "- none"))
+        self.assertEqual((rc, err), (0, ""))
+        self.fails(text[:text.index("## Skip")], "no ## Skip section (- none, when nothing is skipped)")
+        self.fails(text[:text.index("- 2026-02-12")], "## Skip has no item", "## Skip")
+        self.fails(self.edited(("- 2026-02-12 Weighted graphs (Unit 2): after", "- 2026-02-12 Weighted graphs (Unit 2) after")),
+                   "a Skip item is - <lecture or span>: <why>, or - none", "- 2026-02-12")
+        skip = text[text.index("## Skip"):]
+        moved = text.replace(skip, "").replace("## Day 2:", skip + "\n## Day 2:")
+        self.fails(moved, "a day after ## Skip", "## Day 2:")
+        self.fails(moved, "## Skip is the last section", "## Skip")
+
+    def test_a_placeholder_and_the_title(self):
+        self.fails(self.edited(("Given: none |", "Given: {{WHAT}} |")), "a {{ placeholder is left", "1. 2026")
+        self.fails("\n\n" + read(FIXTURE).replace("# Lecture plan: GRF101 Midterm 1", "# GRF101", 1),
+                   "the file starts with its # Lecture plan: <exam> title", 3)
+
+    def test_exit_codes(self):
+        self.assertEqual(self.run_on(read(FIXTURE))[0], 0)
+        self.assertEqual(self.run_on(self.edited(("(40 min)", "(41 min)")))[0], 1)
+        rc, _, err = self.run_on(read(FIXTURE), notes=os.path.join(self.tmp, "none.html"))
+        self.assertEqual(rc, 2)
+        self.assertIn("lecture_check: no ", err)
+        latin = os.path.join(self.tmp, "latin.html")
+        with open(latin, "wb") as f:
+            f.write("<p id=\"sec-1\">caf\xe9</p>".encode("latin-1"))
+        rc, _, err = self.run_on(read(FIXTURE), notes=latin)
+        self.assertEqual(rc, 2)
+        self.assertIn("latin.html isn't UTF-8 text", err)
+        r = subprocess.run([sys.executable, LECTURE_CHECK, os.path.join(self.tmp, "absent.md"), "--plain"],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 2)
+        r = subprocess.run([sys.executable, LECTURE_CHECK, "--speed", "2"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 2)
+
+    def test_the_defaults_are_the_hub_roots_paths(self):
+        # Run from the hub root with no arguments, it reads practice/lecture-plan.md and
+        # _build/notes.html, as cram_check.py reads its own.
+        hub = os.path.join(self.tmp, "hub")
+        os.makedirs(os.path.join(hub, "practice"))
+        os.makedirs(os.path.join(hub, "_build"))
+        shutil.copy(FIXTURE, os.path.join(hub, "practice", "lecture-plan.md"))
+        shutil.copy(self.notes, os.path.join(hub, "_build", "notes.html"))
+        r = subprocess.run([sys.executable, LECTURE_CHECK], cwd=hub, capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(r.stdout.strip(), OK)
+
+
+if __name__ == "__main__":
+    unittest.main()

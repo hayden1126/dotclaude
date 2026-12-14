@@ -1,0 +1,33 @@
+<!-- exam-prep template lecture-plan.md.tmpl, baseline as of 2026-12-14; changes only via `12-retro`.
+08-practice step 7 fills it into practice/lecture-plan.md beside the cram order, dropping this
+comment, when PLAN.md's Study line says `lectures` (FB-031: a student who learns from the lecture
+recordings, not the notes), and lecture_check.py checks it. It is a watching plan over the days
+left before the exam: it adds no new text. The intro gives the rows' count, the days' minutes
+summed, the playback speed the student watches at and the day count. Each day is
+`## Day <D>: <YYYY-MM-DD> (<m> min)`, numbered from 1, dates ascending, its minutes its rows' sum.
+Each row, numbered from 1 across the days, names one lecture (or one span of it): the date it was
+given, its title and unit, the span to watch (`mm:ss` under an hour, `h:mm:ss` from an hour on),
+its minutes (the span divided by the speed, within 1), the depth label of the sections it teaches
+(S33: Know cold, Use, Recognize or Not on <exam>, the label's words alone), what the exam provides
+for it (`Given:`, `none` when nothing) and, optionally, `Notes:` links into the published notes,
+each `[§N.K](<notes URL>#<id>)`, the URL STATUS holds for the notes page, several joined by `, `
+(plain-text notes name `§N.K <title>` as text instead, and lecture_check.py runs with --plain).
+The fields are joined by ` | `, so no field holds one. `## Skip` comes last and lists each
+lecture or span left out and why, `- none` when nothing is. The cram order names this file on its
+`**Lecture plan:**` line, with the same minutes and days. -->
+# Lecture plan: {{EXAM}}
+
+{{N}} lectures, {{TOTAL MINUTES}} min at {{SPEED}}x over {{DAYS}} days.
+
+## Day 1: {{YYYY-MM-DD}} ({{DAY MINUTES}} min)
+
+1. {{LECTURE DATE}} {{LECTURE TITLE}} ({{UNIT}}): watch {{START}}-{{END}} ({{MINUTES}} min) | Depth: {{DEPTH LABEL}} | Given: {{WHAT THE EXAM PROVIDES FOR IT, OR none}} | Notes: [§{{N.K}}]({{NOTES URL}}#{{ID}})
+2. {{LECTURE DATE}} {{LECTURE TITLE}} ({{UNIT}}): watch {{START}}-{{END}} ({{MINUTES}} min) | Depth: {{DEPTH LABEL}} | Given: {{WHAT THE EXAM PROVIDES FOR IT, OR none}}
+
+## Day 2: {{YYYY-MM-DD}} ({{DAY MINUTES}} min)
+
+3. {{LECTURE DATE}} {{LECTURE TITLE}} ({{UNIT}}): watch {{START}}-{{END}} ({{MINUTES}} min) | Depth: {{DEPTH LABEL}} | Given: {{WHAT THE EXAM PROVIDES FOR IT, OR none}} | Notes: [§{{N.K}}]({{NOTES URL}}#{{ID}}), [§{{N.K}}]({{NOTES URL}}#{{ID}})
+
+## Skip
+
+- {{LECTURE OR SPAN LEFT OUT}}: {{WHY}}

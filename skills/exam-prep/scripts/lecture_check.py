@@ -1,0 +1,273 @@
+#!/usr/bin/python3 -I
+"""Check the lecture plan (08-practice step 7, FB-031), from the hub root.
+
+  lecture_check.py [practice/lecture-plan.md] [--notes _build/notes.html] [--plain]
+
+The lecture plan is templates/lecture-plan.md.tmpl filled, for a student who learns from the
+lecture recordings (PLAN.md's `- Study: lectures`): a `# Lecture plan: <exam>` title, an intro line
+`<N> lectures, <M> min at <speed>x over <D> days.`, then days `## Day D: <YYYY-MM-DD> (m min)`
+numbered from 1, dates ascending, rows
+`K. <YYYY-MM-DD> <lecture title> (<unit>): watch <start>-<end> (m min) | Depth: <label> | Given: <what the exam provides, or none> | Notes: [§x.y](URL#id)`
+numbered from 1 across the days (the Notes field optional, several links joined by `, `), and a
+last `## Skip` section with at least one `- <lecture or span>: <why>` item, or `- none`. It fails,
+naming the line, when the intro's N isn't the row count, its M the days' minutes summed or its D
+the day count; a day's minutes aren't its rows' sum, or a day has no rows; a day or row is out of
+order or off the format, or a day's date isn't after the one before; a time isn't `mm:ss` under an
+hour or `h:mm:ss` from an hour on (`62:03` and `0:45:00` fail: write `1:02:03` and `45:00`), or a
+span's start isn't before its end; a row's minutes differ from its span divided by the speed by
+more than 1; the depth label isn't one of S33's (Know cold, Use, Recognize, Not on <exam>), its
+words alone; Given is empty; a notes link's id isn't an id in the notes page, the notes links
+don't share one https:// base (the published page), or a notes link is written in another form
+(cram_check.py's notes_links and OTHER_LINK, imported rather than copied, name which); ## Skip is
+missing, not last, or holds no item; another heading appears; or a `{{` placeholder is left.
+
+With --plain, for plain-text notes (04-write step 6: no notes page), a row's Notes field names its
+sections as text (`Notes: §x.y Title`), any link fails and no notes page is read; every other check
+holds.
+
+Exit 0 with a LECTURE PLAN OK line, 1 on any failure, 2 when a file is missing or isn't UTF-8, as
+cram_check.py. Stdlib only."""
+
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+
+import argparse
+import datetime
+import os
+import re
+import sys
+
+# cram_check.py sits beside this script; -I leaves the script's directory off sys.path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cram_check  # noqa: E402
+
+TITLE = re.compile(r"^# Lecture plan: \S")
+INTRO = re.compile(r"^(\d+) lectures?, (\d+) min at (\d+(?:\.\d+)?)x over (\d+) days?\.?$")
+DAY = re.compile(r"^## Day (\d+): (\d{4}-\d{2}-\d{2}) \((\d+) min\)$")
+# A row's first field: the lecture's date, title and unit, and the span to watch.
+ROW = re.compile(r"^(\d+)\. (\d{4}-\d{2}-\d{2}) (\S.*?) \(([^()]+)\): watch (\d+(?::\d\d){1,2})-(\d+(?::\d\d){1,2})"
+                 r" \((\d+) min\)$")
+ROW_FORM = ("K. <YYYY-MM-DD> <lecture title> (<unit>): watch <start>-<end> (m min) | Depth: <label> | "
+            "Given: <what the exam provides, or none> | Notes: [§x.y](URL#id)")
+# The depth label (S33), its words alone, as cram_check.py reads it.
+DEPTH = re.compile(r"Know cold|Use|Recognize|Not on \S.*")
+# A Notes field: one or more notes links, each a needs-list item's form (cram_check.py's NEED).
+NOTES = re.compile(rf"{cram_check.NEED}(?:, {cram_check.NEED})*")
+SKIP_ITEM = re.compile(r"^- (none|\S.*?: \S.*)$")
+
+
+def seconds(t):
+    """A watch time's seconds: `m:ss` or `mm:ss` under an hour, `h:mm:ss` from an hour on; None for
+    any other form."""
+    parts = [int(p) for p in t.split(":")]
+    if any(p >= 60 for p in parts[1:]):
+        return None
+    if len(parts) == 2:
+        return parts[0] * 60 + parts[1] if parts[0] < 60 else None
+    return parts[0] * 3600 + parts[1] * 60 + parts[2] if parts[0] >= 1 else None
+
+
+def date(s):
+    try:
+        return datetime.date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def check_row(n, t, speed, plain, bad):
+    """The row t's minutes, or None when it is off the format; its problems go to bad."""
+    fields = t.split(" | ")
+    m = ROW.match(fields[0])
+    rest = {}
+    for f in fields[1:]:
+        key, colon, value = f.partition(":")
+        if colon and key in ("Depth", "Given", "Notes") and key not in rest:
+            rest[key] = value.strip()
+        else:
+            rest = None
+            break
+    if not m or rest is None or list(rest)[:2] != ["Depth", "Given"] or len(fields) > 4:
+        bad.append(f"{n}: a row is {ROW_FORM} (the Notes field optional)")
+        return None
+    if date(m.group(2)) is None:
+        bad.append(f"{n}: {m.group(2)} isn't a date (YYYY-MM-DD)")
+    start, end = seconds(m.group(5)), seconds(m.group(6))
+    for raw, got in ((m.group(5), start), (m.group(6), end)):
+        if got is None:
+            bad.append(f"{n}: the time {raw} is mm:ss under an hour, h:mm:ss from an hour on")
+    minutes = int(m.group(7))
+    if start is not None and end is not None:
+        if start >= end:
+            bad.append(f"{n}: the span {m.group(5)}-{m.group(6)} starts at or after its end")
+        elif speed and abs(minutes - (end - start) / 60 / speed) > 1:
+            bad.append(f"{n}: the row says {minutes} min, its span at {speed:g}x takes "
+                       f"{(end - start) / 60 / speed:.1f}")
+    if not DEPTH.fullmatch(rest["Depth"].strip()):
+        bad.append(f"{n}: the depth label is Know cold, Use, Recognize or Not on <exam>, its words "
+                   "alone (S33)")
+    if not rest["Given"].strip():
+        bad.append(f"{n}: Given is empty: what the exam provides for it, or none")
+    if "Notes" in rest:
+        notes = rest["Notes"].strip()
+        if not notes:
+            bad.append(f"{n}: Notes is empty: drop the field, or name the sections")
+        elif not plain and not NOTES.fullmatch(notes):
+            bad.append(f"{n}: Notes is [§x.y](URL#id), several joined by `, `")
+    return minutes
+
+
+def check(lines, ids, plain=False):
+    """(problems, summary) for the lecture plan's lines against the notes page's ids; with plain,
+    for plain-text notes, whose rows name their sections as text."""
+    bad, links, days = [], [], []
+    intro, skip, skip_items, section = None, None, 0, None
+    rows = 0
+    if not lines or not TITLE.match(lines[0][1]):
+        bad.append(f"{lines[0][0] if lines else 1}: the file starts with its # Lecture plan: <exam> title")
+    for k, (n, t) in enumerate(lines):
+        if "{{" in t:
+            bad.append(f"{n}: a {{{{ placeholder is left")
+        found, odd = cram_check.notes_links(t)
+        links += [(n, base, i) for base, i in found]
+        if plain and (found or "](" in t):
+            bad.append(f"{n}: a link, with plain-text notes: name the section as text, §x.y Title")
+        elif odd:
+            bad.append(f"{n}: a notes link written ({odd[0]}): write [§x.y](URL#id)")
+        if cram_check.OTHER_LINK.search(t):
+            bad.append(f"{n}: a reference-style link or an autolink: write [§x.y](URL#id)")
+        if not k:
+            continue
+        m = INTRO.match(t)
+        if m and intro is None and not days:
+            intro = (n, int(m.group(1)), int(m.group(2)), float(m.group(3)), int(m.group(4)))
+            if intro[3] <= 0:
+                bad.append(f"{n}: a speed of {m.group(3)}x")
+            continue
+        if t.startswith("#"):
+            d = DAY.match(t)
+            if d:
+                if skip is not None:
+                    bad.append(f"{n}: a day after ## Skip")
+                if int(d.group(1)) != len(days) + 1:
+                    bad.append(f"{n}: day {d.group(1)} where day {len(days) + 1} belongs")
+                when = date(d.group(2))
+                if when is None:
+                    bad.append(f"{n}: {d.group(2)} isn't a date (YYYY-MM-DD)")
+                elif days and days[-1]["date"] and when <= days[-1]["date"]:
+                    bad.append(f"{n}: day {d.group(1)}'s date {d.group(2)} isn't after day "
+                               f"{len(days)}'s ({days[-1]['date'].isoformat()})")
+                days.append({"line": n, "minutes": int(d.group(3)), "rows": [], "date": when})
+                section = "day"
+            elif t.strip() == "## Skip":
+                if skip is not None:
+                    bad.append(f"{n}: a second ## Skip (line {skip}): keep one")
+                skip = skip or n
+                section = "skip"
+            else:
+                bad.append(f"{n}: a heading that is neither ## Day D: <YYYY-MM-DD> (m min) nor ## Skip")
+                section = None
+            continue
+        if re.match(r"^\s*\d+\. ", t):
+            if section != "day" or t != t.lstrip():
+                bad.append(f"{n}: a row outside a day" if section != "day" else
+                           f"{n}: a row is numbered and unindented")
+                continue
+            rows += 1
+            if int(t.split(".", 1)[0]) != rows:
+                bad.append(f"{n}: row {t.split('.', 1)[0]} where row {rows} belongs (rows run on across the days)")
+            minutes = check_row(n, t, intro[3] if intro else None, plain, bad)
+            if minutes is not None:
+                days[-1]["rows"].append(minutes)
+        elif section == "skip" and t.startswith("-"):
+            if SKIP_ITEM.match(t):
+                skip_items += 1
+            else:
+                bad.append(f"{n}: a Skip item is - <lecture or span>: <why>, or - none")
+        elif section == "day" and re.search(r"\(\d+ min\)|\bwatch \d", t):
+            bad.append(f"{n}: a row is {ROW_FORM}, numbered `K.`")
+    if not days:
+        bad.append("no ## Day D: <YYYY-MM-DD> (m min) heading")
+    for day in days:
+        got = sum(day["rows"])
+        if not day["rows"]:
+            bad.append(f"{day['line']}: a day with no rows")
+        elif got != day["minutes"]:
+            bad.append(f"{day['line']}: the day says {day['minutes']} min, its rows sum to {got}")
+    total = sum(d["minutes"] for d in days)
+    if intro is None:
+        bad.append("no intro line (<N> lectures, <M> min at <speed>x over <D> days.) before ## Day 1")
+    else:
+        n, said_rows, said_min, _, said_days = intro
+        if said_rows != rows:
+            bad.append(f"{n}: the intro says {said_rows} lectures, the plan has {rows} rows")
+        if said_min != total:
+            bad.append(f"{n}: the intro says {said_min} min, the days sum to {total}")
+        if said_days != len(days):
+            bad.append(f"{n}: the intro says {said_days} days, the plan has {len(days)}")
+    if skip is None:
+        bad.append("no ## Skip section (- none, when nothing is skipped)")
+    elif section != "skip":
+        bad.append(f"{skip}: ## Skip is the last section")
+    elif not skip_items:
+        bad.append(f"{skip}: ## Skip has no item (- none, when nothing is skipped)")
+    if not plain:
+        bases = sorted({base for _, base, _ in links})
+        if len(bases) > 1:
+            bad.append(f"the notes links use {len(bases)} bases ({', '.join(b or '(none)' for b in bases)}): "
+                       "one, the published notes page")
+        elif bases and not bases[0].startswith("https://"):
+            bad.append(f"the notes links' base {bases[0] or '(none)'} isn't the published page's https:// URL")
+        bad += [f"{n}: #{i} isn't an id in the notes page" for n, _, i in links if i not in ids]
+    speed = f" at {intro[3]:g}x" if intro else ""
+    tail = "sections named as text" if plain else f"{len(links)} links into the notes"
+    return bad, f"{rows} lectures, {total} min{speed} over {len(days)} days; {tail}"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Check the lecture plan (08-practice, FB-031).")
+    ap.add_argument("plan", nargs="?", default=os.path.join("practice", "lecture-plan.md"))
+    ap.add_argument("--notes", default=os.path.join("_build", "notes.html"))
+    ap.add_argument("--plain", action="store_true",
+                    help="plain-text notes (04-write step 6): no notes page; rows name their sections as text")
+    args = ap.parse_args(argv)
+    texts = []
+    for path in (args.plan,) if args.plain else (args.plan, args.notes):
+        if not os.path.isfile(path):
+            print(f"lecture_check: no {path}", file=sys.stderr)
+            return 2
+        try:
+            with open(path, encoding="utf-8") as f:
+                texts.append(f.read())
+        except UnicodeDecodeError:
+            print(f"lecture_check: {path} isn't UTF-8 text", file=sys.stderr)
+            return 2
+    lines = list(enumerate(texts[0].splitlines(), 1))
+    while lines and not lines[0][1].strip():
+        lines.pop(0)
+    parser = cram_check.Ids()
+    if not args.plain:
+        try:
+            parser.feed(texts[1])
+        except (AssertionError, NotImplementedError):  # html.parser's on a malformed <![ (before 3.10: the latter)
+            print(f"lecture_check: {args.notes}: a <![ section html.parser can't read", file=sys.stderr)
+            return 2
+    bad, summary = check(lines, parser.ids, args.plain)
+    for b in bad:
+        print(f"lecture_check: {args.plan}:{b}" if b[0].isdigit() else f"lecture_check: {args.plan}: {b}",
+              file=sys.stderr)
+    if bad:
+        return 1
+    print(f"LECTURE PLAN OK: {summary}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
