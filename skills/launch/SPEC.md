@@ -71,7 +71,7 @@ Each costs one resend or `practices-allow: LAU-10 <reason>`:
 - a public token or step page, such as an email confirm or a reset link with a `[token]` segment;
 - a page whose session check sits in a layout or middleware;
 - a session helper called with a token or another non-cookie argument, such as `getSessionUser(token)`;
-- a session helper whose name doesn't end in `User`, `Session` or `Auth`, passed `cookies()`, such as `getTokens(await cookies())`;
+- a session helper whose name doesn't end in `User`, `Session` or `Auth`, passed `cookies()`, such as `getTokens(await cookies())` or `getSessionFromCookies(await cookies())`;
 - a page that names a local `params` variable, such as a `URLSearchParams` result.
 - a page whose `openGraph` comes from a helper in another file, such as a `generateMetadata` that returns a shared metadata builder's result. In the skill's eval, 10 of 36 share-page runs with the skill built the tags that way and all passed; under the hook each costs one resend.
 

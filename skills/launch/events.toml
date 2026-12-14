@@ -17,12 +17,13 @@
 # page that reads the session only for optional UI (auth() beside the page's data); a public page
 # that redirect()s to its canonical slug; a data lookup named get<...>Session(, such as a public
 # conference page's getSession(id).
-# Accepted false fires, each costing one resend or practices-allow: a public token or step page
-# (an email confirm, a reset link with a [token] segment); a page whose session check sits in a
-# layout or middleware; a session helper called with a token or other non-cookie argument
+# Accepted false fires, each costing one resend or practices-allow: a public token or step page (an
+# email confirm, a reset link with a [token] segment); a page whose session check sits in a layout
+# or middleware; a session helper called with a token or other non-cookie argument
 # (getSessionUser(token)); a session helper whose name doesn't end in User, Session or Auth, passed
-# cookies() (getTokens(cookies())); a page that names a local params variable (a URLSearchParams
-# result); a page whose openGraph comes from a metadata helper in another file.
+# cookies() (getTokens(cookies()), getSessionFromCookies(cookies())); a page that names a local
+# params variable (a URLSearchParams result); a page whose openGraph comes from a metadata helper in
+# another file.
 # Samples for every form: tests/setup/practices_samples/launch.toml.
 
 skill = "launch"
@@ -39,13 +40,12 @@ gate = [
 #   - a client page ("use client"), which can't export metadata;
 #   - a session check: a get<...>User() call with no argument (getCurrentUser(), getUser()), a
 #     get<...>Session( call, a TypeScript generic allowed before the paren (getServerSession,
-#     getIronSession<T>), a helper whose name ends in User, Session or Auth passed cookies()
-#     (getCurrentUser(cookies())), Clerk's currentUser(), auth() and auth.protect(, Supabase's
-#     .auth.getUser( and .auth.getClaims(, a require<...>User/Auth/Session/Admin( helper. A
-#     get<...>User( call with another argument is a data lookup (getUser(username) on a profile
-#     page), not a session check, so it excuses nothing,
-#     and neither does a helper of another name passed cookies() (getTheme(await cookies()),
-#     getUserLocale(await cookies()));
+#     getIronSession<T>), a get<...> helper whose name ends in User, Session or Auth passed
+#     cookies() (getCurrentUser(cookies())), Clerk's currentUser(), auth() and auth.protect(,
+#     Supabase's .auth.getUser( and .auth.getClaims(, a require<...>User/Auth/Session/Admin( helper.
+#     A get<...>User( call with another argument is a data lookup (getUser(username) on a profile
+#     page), not a session check, so it excuses nothing, and neither does a helper of another name
+#     passed cookies() (getTheme(await cookies()), getUserLocale(await cookies()));
 #   - redirect(, which marks a gated or forwarding page;
 #   - a robots: key (the page sets its own indexing, as a private page does).
 [[rule]]
