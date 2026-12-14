@@ -15,7 +15,7 @@ import unittest
 import zlib
 from unittest import mock
 
-from _fixture import LANE, LanesRepo, LiveSessions, lanelib
+from _fixture import LANE, LanesRepo, LiveSessions, fifo_readers, lanelib
 from _http_remote import Remote, helper_script
 from test_cli import load_lane_script
 
@@ -43,6 +43,34 @@ class LsTripwire(LanesRepo):
         self.write(os.path.join(self.common, "info", "grafts"), "")
         out = self.ls().splitlines()
         self.assertTrue(out[-1].startswith("git: info/grafts"), out)
+
+    def test_a_finding_leaves_the_boards_git_out(self):
+        # LR9: a fifo over a loose object the board's git reads (HEAD's commit) would hold that
+        # git; on a finding ls runs none, prints the git lines, and --json refuses.
+        self.lane("new", "chart-fix")
+        sha = self.git("rev-parse", "HEAD").strip()
+        loose = os.path.join(self.common, "objects", sha[:2], sha[2:])
+        self.assertTrue(os.path.isfile(loose), "HEAD's commit is packed: the case needs it loose")
+        os.rename(loose, loose + ".real")
+        self.addCleanup(os.rename, loose + ".real", loose)
+        self.addCleanup(os.unlink, loose)
+        opened = fifo_readers(self, loose)
+        out = self.ls().splitlines()
+        self.assertEqual(out[-1], f"git: objects/{sha[:2]}/{sha[2:]} is a fifo in git's object "
+                                  "store: git, run outside the sandbox, stalls reading it", out)
+        self.assertFalse(any("chart-fix" in x for x in out), out)
+        for args, cwd in ((("ls", "--json"), None),
+                          (("ls", "--check"), self.lane_path("chart-fix"))):
+            with self.subTest(args=args):
+                p = self.run_lane(*args, cwd=cwd)
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn(f"objects/{sha[:2]}/{sha[2:]} is a fifo", p.stderr)
+                self.assertEqual(p.stdout, "")
+                # The lead's handoff gate shows only the last line: it points at `lane ls`.
+                last = p.stderr.strip().splitlines()[-1]
+                self.assertIn("`lane ls`", last)
+                self.assertIn("tripwire found in the shared git dir", last)
+        self.assertEqual(opened, [])
 
     def test_a_commondir_in_the_main_checkouts_git_dir_is_a_git_line(self):
         # git follows a commondir file in the main checkout's .git to another dir, so the common
@@ -994,6 +1022,25 @@ class GateBeforeRefs(LanesRepo):
         self.assertEqual(self.lane_json("chart-fix")["state"], "active")
         os.unlink(link)
         self.lane("new", "api-docs")
+
+    def test_a_fifo_where_a_fetch_puts_an_object_refuses_before_any_git_opens_it(self):
+        # LR9: a fifo at the loose path of an object the remote holds and the shared repo
+        # doesn't yet stalls the fetch that brings it (and any git that reads it), sandbox-off.
+        self.lane("new", "chart-fix")
+        other = os.path.join(self.tmp, "other")
+        self.git("clone", "-q", self.origin, other, cwd=self.tmp)
+        self.commit("NEXT.md", "next\n", cwd=other)
+        self.git("push", "-q", "origin", "main", cwd=other)
+        sha = self.git("rev-parse", "HEAD", cwd=other).strip()
+        opened = fifo_readers(self, os.path.join(self.common, "objects", sha[:2], sha[2:]))
+        for args in (("new", "api-docs"), ("park", "chart-fix"), ("done", "chart-fix")):
+            with self.subTest(args=args):
+                p = self.run_lane(*args)
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn(f"objects/{sha[:2]}/{sha[2:]} is a fifo", p.stderr)
+                self.assertEqual(opened, [])
+        self.assertFalse(os.path.exists(self.lane_path("api-docs")))
+        self.assertEqual(self.lane_json("chart-fix")["state"], "active")
 
     def test_new_checks_again_under_the_lock_before_worktree_add(self):
         # The store's full fetch of the base takes a while; a reflog link planted meanwhile at

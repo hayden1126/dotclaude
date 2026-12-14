@@ -2763,6 +2763,7 @@ def cmd_ls(args) -> int | None:
     if args.check:
         if args.json or args.requests:
             raise LaneError("--check prints one verdict: drop --json and --requests")
+        tamper_gate(repo, LS_LEFT_OUT)  # its board's git, as below (LR9)
         return check_own_lane(repo)
     if args.requests:
         reqs = {}
@@ -2778,6 +2779,16 @@ def cmd_ls(args) -> int | None:
         for r in sorted(reqs, key=lambda x: (len(x), x)):
             mark = "  conflict" if len(reqs[r]) > 1 else ""
             say(f"{r:<10} {', '.join(reqs[r])}{mark}")
+        return
+    # The DA15/DA16 tripwire before the board, whose git reads the shared git dir: a fifo
+    # planted over an object it reads would hold that git (LR9). On a finding none runs.
+    if tamper := lanelib.repo_tamper(repo):
+        if args.json:
+            raise tamper_refusal(repo, tamper, LS_LEFT_OUT)
+        say("board: left out while the shared git dir holds what the git lines below name: its "
+            "git could hang on them. Find out who made each and remove it")
+        for reason in tamper:  # a warning like the board's lines, so the exit stays 0
+            say(f"git: {reason}")
         return
     rows = board(repo)
     warn_left_out(repo)
@@ -2827,9 +2838,6 @@ def cmd_ls(args) -> int | None:
                 if reinstall_overdue(h, merges.get(ids.get(h["root"]))) else "")
         say(f"install: held by {who} (branch {h['branch']}, {n} link{'' if n == 1 else 's'}): "
             f"the lead's ./setup.sh in {h['main']} releases it{late}")
-    # The DA15/DA16 tripwire: a warning like the lines above, so the exit stays 0.
-    for reason in lanelib.repo_tamper(repo):
-        say(f"git: {reason}")
 
 
 def reinstall_overdue(hold: dict, merges: list[float | None] | None) -> bool:
@@ -7993,6 +8001,14 @@ VERIFIED_REL = ".local/state/dotclaude/verified"  # the stores' dir, below the h
 VERIFIED_EDIT = f"Edit(~/{VERIFIED_REL}/**)"  # the two settings rules that keep lanes out of it
 VERIFIED_DENY = f"~/{VERIFIED_REL}"
 SETTINGS_MAX = 1 << 20  # bytes of settings.json store_guard reads
+# The last line of `ls --json` and `ls --check` refusing on a tripwire finding: the lead's handoff
+# gate shows only that line.
+LS_LEFT_OUT = ("The board was left out, since its git could hang on what the tripwire found in the "
+               "shared git dir: a bare `lane ls` prints each finding as a git line")
+# What a git call that outlived its timeout points at (LR9): git blocks on a fifo until a writer
+# comes, and the tripwire's reasons in `lane ls` name one.
+GIT_HELD = ("a slow network is one cause, a fifo planted in the shared git dir another, and "
+            "`lane ls` names any such")
 SYNC_GIT_WAIT = 120  # secs each local git call of sync-main may take
 SYNC_FETCH_WAIT = 600  # secs its fetch from the remote may take
 SYNC_SHA = re.compile(r"[0-9a-f]{40}")
@@ -8116,7 +8132,7 @@ def sgit(args: list[str], cwd: str, env: dict[str, str], what: str,
         p = subprocess.run(["git", *args], cwd=cwd, env=full, capture_output=True, text=True,
                            errors="surrogateescape", timeout=wait, input=input)
     except subprocess.TimeoutExpired:
-        raise LaneError(f"{what}: git {args[0]} gave no answer within {wait:g} s")
+        raise LaneError(f"{what}: git {args[0]} gave no answer within {wait:g} s: {GIT_HELD}")
     if ok is not None and p.returncode not in ok:
         line = (p.stderr.strip().splitlines() or ["unknown error"])[-1]
         raise LaneError(shown(f"{what} failed ({line})"))
@@ -10056,11 +10072,17 @@ def tamper_gate(repo: Repo, then: str) -> None:
     """Refuse on any tripwire finding (lanelib.repo_tamper), then saying what was written.
     sync-main runs it at the start and again right before each update-ref in the shared repo (a
     reflog link planted meanwhile would take that ref's log line sandbox-off: LR4); `new`,
-    `done`, `park` and `handover` at their start, before any git of theirs that moves a ref."""
+    `done`, `park` and `handover` at their start, before any git of theirs that moves a ref;
+    `ls --check` before its board's git (LR9)."""
     if found := lanelib.repo_tamper(repo):
-        raise LaneError(f"the git common dir {repo.common_dir} holds what a lane may have planted "
-                        f"(DA15/DA16, LR3 to LR6, LR8):" + "".join(f"\n  {shown(f)}" for f in found)
-                        + f"\n{then}")
+        raise tamper_refusal(repo, found, then)
+
+
+def tamper_refusal(repo: Repo, found: list[str], then: str) -> LaneError:
+    """The refusal for the tripwire's reasons found: one line each, then then."""
+    return LaneError(f"the git common dir {repo.common_dir} holds what a lane may have planted "
+                     "(DA15/DA16, LR3 to LR6, LR8, LR9):"
+                     + "".join(f"\n  {shown(f)}" for f in found) + f"\n{then}")
 
 
 def fsck_damage(repo: Repo) -> list[str]:
@@ -11659,6 +11681,12 @@ def main(argv=None) -> int:
         return 1
     except subprocess.CalledProcessError as e:
         warn(f"{' '.join(e.cmd)} failed: {(e.stderr or '').strip()}")
+        return 1
+    except subprocess.TimeoutExpired as e:  # a call with no handler of its own (lanelib.git)
+        cmd = [str(c) for c in e.cmd] if isinstance(e.cmd, (list, tuple)) else [str(e.cmd)]
+        why = f": {GIT_HELD}" if os.path.basename(cmd[0]) == "git" else ""
+        warn(shown(f"{' '.join(cmd)} gave no answer within {e.timeout:g} s, so lane stopped "
+                   f"there{why}"))
         return 1
     except OSError as e:  # shutil.Error included: a clean message, never a traceback
         warn(f"{type(e).__name__}: {e}")

@@ -864,9 +864,10 @@ def git_tamper(common_dir: str) -> list[str]:
     `worktree prune` deletes through it) and one anywhere under logs/ or a worktree's logs/ (LR4: a
     reflog write follows it), a symlink directly in common_dir (LR5: a fetch writes FETCH_HEAD
     through it), and a symlink anywhere under refs/ (LR6: update-ref creates a ref file through it).
-    Everywhere but the object stores and lanes/ it flags a fifo, and a symlink no rule above judges
-    (LR8: _type_walk). Nothing below common_dir is followed: each name opens by fd with O_NOFOLLOW
-    (open_dir), so a symlink is a finding in itself. Fails closed: whatever can't be read is a
+    Everywhere but git-lfs's store and lanes/ it flags a fifo, and a symlink no rule above judges
+    (LR8: _type_walk), and in a git dir's objects/ anything but a regular file or a dir (LR9).
+    Nothing below common_dir is followed: each name opens by fd with O_NOFOLLOW (open_dir), so a
+    symlink is a finding in itself. Fails closed: whatever can't be read is a
     finding, never clean. `lane ls`, handoff-check and setup.sh (through this file's `git-tamper`
     command) call it. Each reason comes masked (shown): a replace ref's name and a packed-refs line
     are a lane's to choose."""
@@ -966,11 +967,11 @@ def _top_links(root: int, rel: str) -> list[str]:
     return found
 
 
-# Not walked: the object stores (objects/, git-lfs's store and a submodule's objects/, in
-# _type_skipped), and lanes/, the lane CLI's own store: git never reads it, and the CLI opens
-# each file there non-blocking and checks its type (read_record, lock, open_regular,
-# regular_fd) or makes it fresh (O_EXCL).
-TYPE_SKIP = ("objects", "lfs", "lanes")
+# Not walked: git-lfs's store (no git-lfs on HAYPC to probe what it keeps there), and lanes/,
+# the lane CLI's own store: git never reads it, and the CLI opens each file there non-blocking
+# and checks its type (read_record, lock, open_regular, regular_fd) or makes it fresh (O_EXCL).
+# A git dir's objects/ gets _store_walk's stricter rule instead.
+TYPE_SKIP = ("lfs", "lanes")
 # Read by another check, which already refuses anything but a regular file there.
 TYPE_JUDGED = {("packed-refs",), ("shallow",), ("commondir",), ("info", "attributes"),
                 ("info", "grafts")}
@@ -982,7 +983,8 @@ def _type_walk(root: int, rel: str) -> list[str]:
     a submodule's git dir (git only runs a hook, and the lane CLI's git none) or for an editor's
     lock link (.#name, which git never reads). A dir, a socket (git's fsmonitor keeps one there
     on macOS) and a char device (a sandbox mount over a missing protected path; only root can
-    make one) pass."""
+    make one) pass. LR9: in the objects/ of the common dir or of a submodule's git dir, anything
+    but a regular file or a dir (_store_walk)."""
     found = []
     _type_walk_in(root, [], found)
     return found
@@ -1012,31 +1014,78 @@ def _type_walk_in(dir_fd: int, parts: list[str], found: list[str],
     git_dir = not parts or module
     for n in sorted(os.listdir(dir_fd)):
         here, path = parts + [n], "/".join(parts + [n])
-        if _type_skipped(here) or (module and n == "objects"):
-            continue  # a submodule's object store, left out as objects/ is
+        if _type_skipped(here):
+            continue
         st = _lstat(dir_fd, n)
         if st is None:
             continue
-        if stat.S_ISFIFO(st.st_mode):
+        if git_dir and n == "objects" and stat.S_ISDIR(st.st_mode):
+            _walk_sub(dir_fd, n, here, found, lambda sub: _store_walk(sub, here, found, here))
+        elif stat.S_ISFIFO(st.st_mode):
             found.append(f"{path} is a fifo, which git never makes")
         elif stat.S_ISLNK(st.st_mode):
             if not (_link_judged(here) or in_hooks or n.startswith(".#")):
                 found.append(f"{path} is a symlink: git, run outside the sandbox, reads "
                              "through it")
         elif stat.S_ISDIR(st.st_mode):
-            try:
-                sub = os.open(n, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
-            except FileNotFoundError:
-                continue  # removed since the listing
-            except OSError as e:
-                found.append(f"{path} can't be checked ({e.strerror or e}): counted as tampered")
+            _walk_sub(dir_fd, n, here, found,
+                      lambda sub: _type_walk_in(sub, here, found, git_dir and n == "hooks", base))
+
+
+def _walk_sub(dir_fd: int, name: str, parts: list[str], found: list[str], walk) -> None:
+    """walk(fd) over the dir name under dir_fd, opened without following; a dir that can't be
+    opened or walked is a finding, one removed since the listing is none."""
+    path = "/".join(parts)
+    try:
+        sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        found.append(f"{path} can't be checked ({e.strerror or e}): counted as tampered")
+        return
+    try:
+        walk(sub)
+    except OSError as e:
+        found.append(f"{path} can't be checked ({e.strerror or e}): counted as tampered")
+    finally:
+        os.close(sub)
+
+
+def _store_walk(dir_fd: int, parts: list[str], found: list[str], store: list[str]) -> None:
+    """LR9: each entry at or below a git dir's objects/ (store) that is neither a regular file
+    nor a dir, which git never puts there. git, run sandbox-off, opens a loose object or a pack
+    wherever a fetch or an update-ref needs it: a fifo there stalls it (and a fifo at the path
+    of an object a fetch will bring stays, so every later run stalls too), and a symlink makes
+    it read the object from elsewhere. A submodule store's info/alternates that is not blank is
+    one too, as the common dir's is (_nonblank, which judges that one)."""
+    if len(parts) > 32:
+        raise OSError(errno.ELOOP, f"{'/'.join(parts)} is nested too deep")
+    for n in sorted(os.listdir(dir_fd)):
+        here = parts + [n]
+        st = _lstat(dir_fd, n)
+        if st is None:
+            continue
+        path = "/".join(here)
+        if here == store + ["info", "alternates"]:
+            if store == ["objects"]:
+                continue  # the common dir's: _nonblank judges it, whatever its type
+            if stat.S_ISREG(st.st_mode):
+                if (read_nofollow(dir_fd, n) or b"").strip():
+                    found.append(f"{path} is not empty: {NONBLANK['objects/info/alternates']}")
                 continue
-            try:
-                _type_walk_in(sub, here, found, git_dir and n == "hooks", base)
-            except OSError as e:
-                found.append(f"{path} can't be checked ({e.strerror or e}): counted as tampered")
-            finally:
-                os.close(sub)
+        if stat.S_ISREG(st.st_mode):
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            _walk_sub(dir_fd, n, here, found, lambda sub: _store_walk(sub, here, found, store))
+        elif stat.S_ISFIFO(st.st_mode):
+            found.append(f"{path} is a fifo in git's object store: git, run outside the "
+                         "sandbox, stalls reading it")
+        elif stat.S_ISLNK(st.st_mode):
+            found.append(f"{path} is a symlink in git's object store: git, run outside the "
+                         "sandbox, reads an object through it")
+        else:
+            found.append(f"{path} is neither a file nor a dir, which git never puts in its "
+                         "object store")
 
 
 def _link_judged(parts: list[str]) -> bool:
