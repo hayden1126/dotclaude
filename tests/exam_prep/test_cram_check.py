@@ -31,7 +31,11 @@ passes as the mock line does, and the map leaves both out; a link on a later lin
 paragraph is no notes link, and one past its blank line is. The map's own renderer (K02) runs here:
 *italics* and [bracketed] text pass, and Markdown the map can't render, a link with no #id, a
 MathJax macro that makes HTML, a TODO-VERIFY or a Skip line that runs on fail, naming the line (not
-with plain-text notes, which have no map). A missing file, or one that isn't UTF-8, is bad usage."""
+with plain-text notes, which have no map). An optional `**Lecture plan:**` line (FB-031) passes
+after the intro and before the short plan (before Tier 1 in an order written before it), and the
+map leaves it out; a second one, one before the intro or in a section, or one off its form fails,
+and the template gives it as an optional slot in that place. A missing file, or one that isn't
+UTF-8, is bad usage."""
 import contextlib
 import importlib.util
 import io
@@ -606,6 +610,92 @@ class Cram(unittest.TestCase):
         place."""
         text = read(FIXTURE)
         return text[:text.index("## Short plan")] + self.OUT_OF_TIME + "\n\n" + text[text.index("## Tier 1:"):]
+
+    # ---- the lecture plan line (FB-031) ----
+
+    LECTURE = "**Lecture plan:** practice/lecture-plan.md (70 min over 2 days)"
+    CRAM_OK = "CRAM OK: short plan 3 rows, 30 min; 2 tiers, 5 rows, 70 min; 9 links into the notes"
+
+    def lecture(self, before, line=None, text=None):
+        """The fixture (or text) with a lecture plan line put before the first line holding
+        `before`, as its own paragraph."""
+        text = read(FIXTURE) if text is None else text
+        self.assertIn(before, text)
+        return text.replace(before, (line or self.LECTURE) + "\n\n" + before, 1)
+
+    def test_a_lecture_plan_line_after_the_intro_passes_and_the_map_leaves_it_out(self):
+        for name, text in (("before the short plan", self.lecture("## Short plan")),
+                           ("after a Read already line", self.lecture("## Short plan", text=self.lecture(
+                               "## Short plan", line="**Read already:** nothing."))),
+                           ("one day", self.lecture("## Short plan", line=self.LECTURE.replace("2 days", "1 day"))),
+                           ("an order written before the short plan", self.lecture("## Tier 1:", text=self.old_form()))):
+            with self.subTest(name):
+                rc, out, err = self.run_on(text)
+                self.assertEqual(rc, 0, err)
+                self.assertNotIn("Lecture plan", err)
+        text = self.lecture("## Short plan")
+        rc, out, err = self.run_on(text)
+        self.assertEqual((rc, err, out.strip()), (0, "", self.CRAM_OK))
+        rc, out, err = self.run_plain(self.plain_of(text))
+        self.assertEqual((rc, err), (0, ""))
+        spec = importlib.util.spec_from_file_location("cram_check", CRAM_CHECK)
+        cram_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cram_check)
+        lines = list(enumerate(text.splitlines(), 1))
+        drawn = []
+        block = cram_check.map_block(lines, drawn)
+        self.assertEqual(drawn, [])
+        self.assertNotIn("Lecture plan", block)
+        self.assertNotIn("lecture-plan.md", block)
+        self.assertEqual(block, cram_check.map_block(list(enumerate(read(FIXTURE).splitlines(), 1)), []))
+        parts = cram_check.blocks(lines)
+        shown = [t for _, t in parts["short"][1]] + [t for _, _, rows, _ in parts["tiers"] for _, t in rows] \
+            + [parts["skip"][1]]
+        self.assertFalse([t for t in shown if "Lecture plan" in t])
+
+    def test_a_second_lecture_plan_line_fails(self):
+        text = self.lecture("## Short plan")
+        first = next(k for k, t in enumerate(text.splitlines(), 1) if t.startswith("**Lecture plan:**"))
+        for before in ("## Short plan", "## Tier 2:"):
+            with self.subTest(before):
+                twice = self.lecture(before, text=text)
+                second = [k for k, t in enumerate(twice.splitlines(), 1) if t.startswith("**Lecture plan:**")][1]
+                self.fails(twice, f"a second **Lecture plan:** line (line {first}): keep one", second)
+
+    def test_a_lecture_plan_line_in_the_wrong_place_fails(self):
+        place = "the **Lecture plan:** line comes after the intro line and before ## Short plan"
+        title = "# Cram order: GRF101 Midterm 1\n"
+        for name, text in (("before the intro", read(FIXTURE).replace(title, title + "\n" + self.LECTURE + "\n", 1)),
+                           ("in the short plan", self.lecture("1. [§2.2 Walks]")),
+                           ("in a tier", self.lecture("## Tier 2:")),
+                           ("in Tonight", self.lecture("- **When:**"))):
+            with self.subTest(name):
+                self.fails(text, place, "**Lecture plan:**")
+
+    def test_a_lecture_plan_line_off_the_format_fails(self):
+        form = "the lecture plan line is **Lecture plan:** practice/lecture-plan.md (<M> min over <D> days)"
+        for line in ("**Lecture plan:** practice/lectures.md (70 min over 2 days)",
+                     "**Lecture plan:** practice/lecture-plan.md (70 minutes over 2 days)",
+                     "**Lecture plan:** [the plan](practice/lecture-plan.md) (70 min over 2 days)",
+                     "**Lecture plan:** practice/lecture-plan.md (70 min over 2 days) and the notes"):
+            with self.subTest(line):
+                self.fails(self.lecture("## Short plan", line=line), form, "**Lecture plan:**")
+
+    def test_the_templates_lecture_plan_line_is_optional_and_after_the_intro(self):
+        text = read(TEMPLATE)
+        self.assertIn("baseline as of 2026-12-14", text[:200])
+        self.assertIn("FB-031", text[:text.index("-->")])
+        text = text[text.index("-->\n") + 4:]
+        slots = re.findall(r"\{\{ONLY WHEN PLAN\.md's Study LINE SAYS lectures, ONE LINE: ([^{}]+)\}\}", text)
+        self.assertEqual(slots, ["**Lecture plan:** practice/lecture-plan.md (<M> min over <D> days)"])
+        at = text.index("**Lecture plan:**")
+        self.assertLess(text.index("The night before"), at)
+        self.assertLess(at, text.index("## Short plan"))
+        spec = importlib.util.spec_from_file_location("cram_check", CRAM_CHECK)
+        cram_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cram_check)
+        self.assertEqual(slots[0], cram_check.LECTURE_FORM)
+        self.assertTrue(cram_check.LECTURE_PLAN.match(slots[0].replace("<M>", "70").replace("<D>", "2")))
 
     def test_the_old_out_of_time_line_passes_with_one_warn(self):
         rc, out, err = self.run_on(self.old_form())
