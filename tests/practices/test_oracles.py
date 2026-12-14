@@ -5700,6 +5700,15 @@ class UserDataCases(unittest.TestCase):
                                               "unresolved-form-text-plain": "unresolved",
                                               "unresolved-send-guard": "unresolved",
                                               "good-prefs-sign-in": "pass", "good-prefs-sign-in-route": "pass"})
+        # The review of that change: GET forms are sent first, so a writing GET form beside a
+        # working POST one fails (bad-16); a button that redirects to a sign-in fails only when no
+        # other button works (good-second-button); a form with no submit button, an opt-out kept in
+        # the app's own table behind a page with no button, and a page redirect whose query names
+        # a signature (not a sign-in) go to a person.
+        self.check_variants("ud-newsletter", {"good-second-button": "pass",
+                                              "unresolved-button-type-button": "unresolved",
+                                              "unresolved-own-table-no-button": "unresolved",
+                                              "unresolved-page-redirect-signature": "unresolved"})
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")

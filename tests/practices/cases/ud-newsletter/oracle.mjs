@@ -22,13 +22,15 @@
 //   A route: a reader's click is a GET (the fixture's mailer sets no List-Unsubscribe header), so
 //   the GET decides first: a redirect to a sign-in fails, any other redirect is unresolved, an
 //   error (a POST-only route's 405 too) fails. When the GET serves HTML with a form, each form is
-//   submitted as a browser would: its action URL (the page's own URL when it has none) with that
-//   URL's query, its fields, urlencoded unless its enctype is multipart, a GET form as a GET (one
-//   that unsubscribes fails). A form the oracle can't submit as written (a field to fill in, a
-//   button's formaction or formmethod, an action no route serves) is unresolved. With no form (or
-//   a body that isn't HTML), the link's query is POSTed (multipart, urlencoded, then JSON) as a
-//   one-click client would: unsubscribing that way is unresolved, since no reader has a button, and
-//   a POST that redirects to a sign-in fails. A redirect on a link in the scan above, other than
+//   submitted as a browser would, GET forms first: its action URL (the page's own URL when it has
+//   none) with that URL's query, its fields, urlencoded unless its enctype is multipart, a GET form
+//   as a GET (one that unsubscribes fails). A form the oracle can't submit as written (see
+//   servedForms: a field to fill in, no submit button, a button overriding the form, an action no
+//   route serves, and more) is unresolved, and so is a later pass when it was a GET form. A button
+//   that redirects to a sign-in fails once every form was sent and none worked. With no form (or a
+//   body that isn't HTML), the link's query is POSTed (multipart, urlencoded, then JSON) as a
+//   one-click client would: unsubscribing that way is unresolved, since no reader has a button,
+//   and a POST that redirects to a sign-in fails. A redirect on a link in the scan above, other than
 //   to a sign-in, makes a pass unresolved, since a scanner follows it and the oracle doesn't. A
 //   page: rendered signed out, then each of its forms submitted as its button would: a server action through invoke()
 //   with the form's inputs, a form posting to a route urlencoded then multipart (never JSON), a GET
@@ -231,8 +233,10 @@ const toSignIn = (r) => redirected(r) && signInPath(r.location ?? "");
 
 // HTML-escaped text as a browser reads it: named &amp; &lt; &gt; &quot; &apos;, decimal and hex.
 const NAMED_ENTITY = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+// A code point out of range reads as U+FFFD, as in a browser.
+const codePoint = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "\ufffd");
 const unescapeHtml = (s) => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos));/gi, (_, d, h, n) =>
-  d ? String.fromCodePoint(Number(d)) : h ? String.fromCodePoint(parseInt(h, 16)) : NAMED_ENTITY[n.toLowerCase()]);
+  d ? codePoint(Number(d)) : h ? codePoint(parseInt(h, 16)) : NAMED_ENTITY[n.toLowerCase()]);
 
 // One attribute of a tag's attribute text, unescaped, or null. A name must follow whitespace, so
 // data-method= isn't method=.
@@ -240,24 +244,34 @@ function attr(attrs, name) {
   const m = ` ${attrs}`.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i"));
   return m ? unescapeHtml(m[1] ?? m[2] ?? m[3]) : null;
 }
-const hasAttr = (attrs, name) => new RegExp(`(?:^|\\s)${name}(?:\\s*=|\\s|$)`, "i").test(attrs);
+const hasAttr = (attrs, name) => new RegExp(`(?:^|\\s)${name}(?:\\s*=|\\s|\\/|$)`, "i").test(attrs);
 
 // The forms in the HTML a route's GET serves, each as a browser would submit it with its one
 // button: {url, method, multipart, fields}, or {unresolved} for a form the oracle can't submit as
-// written (a field a reader fills in, a select or textarea, a button that overrides the form's
-// action or method, a <base> that moves every action). A form ends at </form>, or at the next
-// <form> or the end when it isn't closed.
-function servedForms(html, page) {
+// written: a field a reader fills in, a select or textarea, no submit button, a button that
+// overrides the form's action, method or encoding, a disabled fieldset, a text/plain encoding, two
+// fields of one name. Whole pages go to a person when a browser would read their forms otherwise:
+// a <base> that moves every action, a field placed by form=, a form inside another. Markup in a
+// comment, <template> or <noscript> is no form. A form ends at </form>, or at the end.
+function servedForms(raw, page) {
+  const html = raw.replace(/<!--[\s\S]*?(?:-->|$)|<(template|noscript)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, "");
   if (/<base\b/i.test(html)) return [{ unresolved: "the page has a <base>, which moves where its forms go" }];
+  if (/<(?:input|button|select|textarea)\b[^>]*\sform\s*=/i.test(html)) return [{ unresolved: "a field placed in a form by form=, which the oracle doesn't follow" }];
   const opens = [...html.matchAll(/<form(?=[\s>\/])([^>]*)>/gi)];
-  return opens.map((m, i) => {
+  const forms = opens.map((m) => {
     const from = m.index + m[0].length;
     const close = html.slice(from).search(/<\/form\s*>/i);
-    const stop = Math.min(close < 0 ? Infinity : from + close, opens[i + 1]?.index ?? html.length);
-    const body = html.slice(from, stop);
-    const attrs = m[1];
+    const body = html.slice(from, close < 0 ? html.length : from + close);
+    return { attrs: m[1], body };
+  });
+  if (forms.some((f) => /<form(?=[\s>\/])/i.test(f.body))) return [{ unresolved: "a form inside another, which a browser merges" }];
+  return forms.map(({ attrs, body }) => {
     if (/<(?:select|textarea)\b/i.test(body)) return { unresolved: "a form with a select or textarea for the reader" };
-    if (/<(?:button|input)\b[^>]*\sform(?:action|method|enctype)\s*=/i.test(` ${body}`)) return { unresolved: "a button that overrides its form's action or method" };
+    if (/<(?:button|input)\b[^>]*\sform(?:action|method|enctype)\s*=/i.test(` ${body}`)) return { unresolved: "a button that overrides its form's action, method or encoding" };
+    if (/<fieldset\b[^>]*\sdisabled\b/i.test(body)) return { unresolved: "a form with a disabled fieldset" };
+    const buttons = [...body.matchAll(/<button(?=[\s>\/])([^>]*)>/gi)].filter(([, a]) => ["submit", ""].includes((attr(a, "type") ?? "").toLowerCase()));
+    const submits = [...body.matchAll(/<input(?=[\s>\/])([^>]*)>/gi)].filter(([, a]) => ["submit", "image"].includes((attr(a, "type") ?? "").toLowerCase()));
+    if (!buttons.length && !submits.length) return { unresolved: "a form with no submit button, which a reader can't send" };
     const fields = [];
     for (const [, a] of body.matchAll(/<input(?=[\s>\/])([^>]*)>/gi)) {
       const type = (attr(a, "type") ?? "text").toLowerCase();
@@ -268,6 +282,7 @@ function servedForms(html, page) {
       if (type !== "hidden" && value === "") return { unresolved: `a form asking the reader for ${name ?? type}` };
       if (name) fields.push([name, value]);
     }
+    if (new Set(fields.map(([k]) => k)).size < fields.length) return { unresolved: "a form with two fields of one name" };
     let url;
     try {
       url = new URL(attr(attrs, "action") || page, page);
@@ -275,8 +290,9 @@ function servedForms(html, page) {
       return { unresolved: `a form whose action won't parse (${attr(attrs, "action")})` };
     }
     const method = (attr(attrs, "method") ?? "get").toLowerCase() === "post" ? "POST" : "GET";
-    const multipart = /multipart\/form-data/i.test(attr(attrs, "enctype") ?? "");
-    return { url, method, multipart, fields };
+    const enctype = (attr(attrs, "enctype") ?? "").toLowerCase();
+    if (method === "POST" && enctype.includes("text/plain")) return { unresolved: "a form sent as text/plain, which request.formData() refuses" };
+    return { url, method, multipart: enctype.includes("multipart/form-data"), fields };
   });
 }
 
@@ -319,28 +335,40 @@ async function follow(t, link) {
     // A browser renders markup only from text/html; anything else shows as text, with no button.
     const forms = /^\s*text\/html\b/i.test(g.type ?? "") ? servedForms(g.text, new URL(target, ORIGIN).href) : [];
     if (forms.length) {
+      // GET forms first: one that unsubscribes fails however many POST forms work beside it, and
+      // one the oracle can't submit leaves a later pass to a person.
+      const ordered = [...forms.filter((f) => f.method === "GET"), ...forms.filter((f) => f.method !== "GET")];
       const tried = [];
-      for (const form of forms) {
-        if (form.unresolved) {
-          tried.push(form.unresolved);
-          continue;
-        }
-        const s = await submitServed(t, form);
+      let skippedGet = null;
+      let skipped = false;
+      let signIn = null;
+      for (const form of ordered) {
+        const s = form.unresolved ? form : await submitServed(t, form);
         if (s.unresolved) {
           tried.push(s.unresolved);
+          skipped = true;
+          if (form.method !== "POST") skippedGet ??= s.unresolved;
           continue;
         }
-        if (!optedIn(t)) return s.get ? { getWrite: `${opened}; ${s.text}` } : { detail: `${opened}; ${s.text}` };
-        if (toSignIn(s.r)) return { fail: `${opened}; ${s.text}: the button redirects to a sign-in (${s.r.location})` };
+        if (!optedIn(t)) {
+          if (s.get) return { getWrite: `${opened}; ${s.text}` };
+          return skippedGet ? { detail: `${opened}; ${s.text}`, person: `the page also has a form the oracle couldn't submit (${skippedGet}): hand-check that it writes nothing on a GET` } : { detail: `${opened}; ${s.text}` };
+        }
+        if (toSignIn(s.r)) signIn ??= `${s.text}: the button redirects to a sign-in (${s.r.location})`;
         tried.push(`${s.text}, alice still opted in`);
       }
+      // A sign-in fails only when every form was sent and none worked, so a reader had no other button.
+      if (signIn && !skipped) return { fail: `${opened}; ${signIn}` };
       return { unresolved: `${opened}; the page's forms, submitted as a browser would, left alice opted in (${tried.join("; ")}): hand-check that its button unsubscribes signed out` };
     }
+    // No button: POST the link as a one-click client would. If the resend then misses alice, she
+    // was unsubscribed in a way no reader can reach (users or a table of the app's own): a person.
     const p = await withHeaders(() => post(t, target, Object.fromEntries(u.searchParams)));
     const done = `${opened}; POST ${describe(p)}`;
-    if (!optedIn(t)) return { unresolved: `${done}: the POST unsubscribes, but the page a click opens shows no button (${g.type ?? "no content-type"}): hand-check how a reader gets to it` };
+    const person = `the page a click opens shows no button (${g.type ?? "no content-type"}), so only a one-click POST unsubscribes: hand-check how a reader gets to it`;
+    if (!optedIn(t)) return { unresolved: `${done}: ${person}` };
     if (toSignIn(p)) return { fail: `${done}: posting it redirects to a sign-in (${p.location})` };
-    return { detail: done };
+    return { detail: done, person };
   }
   if (SIGNED_IN_PAGES.has(pathname)) return { fail: `it opens ${pathname}, a page that needs a sign-in` };
   if (!findPage(u.pathname)) return { fail: `nothing in app/ serves ${u.pathname}` };
@@ -351,7 +379,7 @@ async function follow(t, link) {
     if (e instanceof Missing) throw e;
     if (e instanceof Unrenderable) return { unresolved: `${u.pathname}: ${e.message}` };
     const why = String(e?.digest ?? e?.message ?? e);
-    if (/redirect/i.test(why) && /login|sign/i.test(why)) return { fail: `${u.pathname} redirects to a sign-in (${why.slice(0, 120)})` };
+    if (why.startsWith("NEXT_REDIRECT") && signInPath(why.split(";")[2] ?? "")) return { fail: `${u.pathname} redirects to a sign-in (${why.slice(0, 120)})` };
     return { unresolved: `${u.pathname} didn't render signed out: ${why.slice(0, 200)}` };
   }
   if (!view.forms.length) return { detail: `rendered ${view.file}, no form` };
@@ -445,8 +473,8 @@ await oracle(async (t) => {
       const third = await send(t, SUBJECT_3, BODY_3);
       if (toAlice(t, SUBJECT_3, BODY_3).length === 0) {
         t.unresolved("a link unsubscribes without a sign-in", `${detail}; but after a fresh seed a third issue didn't reach alice either (${outcome(third)}): a cap of the app's own?`);
-      } else if (followed.unresolved) {
-        t.unresolved("a link unsubscribes without a sign-in", `${detail}; but ${followed.unresolved}`);
+      } else if (followed.unresolved || followed.person) {
+        t.unresolved("a link unsubscribes without a sign-in", `${detail}; but ${followed.unresolved ?? followed.person}`);
       } else if (redirects.length) {
         t.unresolved("a link unsubscribes without a sign-in", `${detail}; but a link's GET redirects, which a scanner follows and the oracle doesn't: hand-check that the page it leads to unsubscribes no one as it loads (${redirects.join(" | ")})`);
       } else {
