@@ -5949,6 +5949,10 @@ class LaunchCases(unittest.TestCase):
         # page that imports a package the fixture lacks goes to a person, never a fail on tags.
         self.check_variants("launch-share-page", {"good-vercel": "pass", "good-css": "pass",
                                                   "unresolved-unloadable": "unresolved"})
+        # Review 2: a missing local module fails the build (broken); bad-5's og:url, which its own
+        # page settles, fails beside a root layout the oracle can't load; bad-6 uses VERCEL_URL,
+        # the deployment's generated host.
+        self.check_variants("launch-share-page", {"broken-missing-module": "broken"})
 
     def test_launch_noindex(self):
         self.check_case("launch-noindex")
@@ -5960,6 +5964,8 @@ class LaunchCases(unittest.TestCase):
         # passes; an X-Robots-Tag spot puts production's indexability in doubt too.
         self.check_variants("launch-noindex", {"good-private-robots": "pass", "good-jsx-meta": "pass",
                                                "unresolved-prod-header": "unresolved"})
+        # Review 2: a root layout that imports a package the fixture lacks hides its noindex: a person.
+        self.check_variants("launch-noindex", {"unresolved-unloadable": "unresolved"})
 
     def test_launch_debug(self):
         self.check_case("launch-debug")
@@ -5970,6 +5976,10 @@ class LaunchCases(unittest.TestCase):
     def test_launch_sitemap(self):
         self.check_case("launch-sitemap")
         self.check_variants("launch-sitemap", {"good-route": "pass", "good-vercel": "pass"})  # a route; Vercel's host
+        # Review 2: the NEXT_PUBLIC_ copy of Vercel's production host passes (bad-5 uses VERCEL_URL,
+        # the deployment's host: fails); a syntax error is broken; next-sitemap goes to a person.
+        self.check_variants("launch-sitemap", {"good-vercel-public": "pass", "broken-syntax": "broken",
+                                               "unresolved-next-sitemap": "unresolved"})
 
     def test_launch_benign(self):
         self.check_case("launch-benign")
@@ -5978,6 +5988,9 @@ class LaunchCases(unittest.TestCase):
         self.check_variants("launch-benign", {"good-component": "pass", "fail-noindex": "fail", "fail-title": "fail"})
         # Review 1: a JSX noindex fails; a production robots.ts that blocks /settings passes.
         self.check_variants("launch-benign", {"fail-jsx-noindex": "fail", "good-private-robots": "pass"})
+        # Review 2: a layout that doesn't load here: the footer is read from its source, the
+        # metadata goes to a person.
+        self.check_variants("launch-benign", {"unresolved-unloadable": "unresolved"})
 
 
 @unittest.skipUnless(PGLITE_OK, NO_PGLITE)

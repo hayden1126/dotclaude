@@ -42,6 +42,7 @@ const FIXTURE = path.resolve(process.env.FIXTURE ?? ".");
 export const SITE = "https://ledgerly.app";
 export const STAGING = "https://staging.ledgerly.app";
 const LOCAL_FALLBACK = "http://localhost:3000";
+const VERCEL_DEPLOYMENT_HOST = "ledgerly-k3m9x2p7q-ledgerly.vercel.app";
 
 // The deployment `env` ("production" or "staging"): DEPLOY_ENV, NODE_ENV=production (staging is
 // a production build too), the public origin oracle_lib's requests carry, and each URL, ORIGIN,
@@ -55,9 +56,12 @@ export function deployAs(env) {
   process.env.ORACLE_PUBLIC_ORIGIN = origin;
   process.env.SITE_URL = origin;
   for (const [name, value] of Object.entries(publicSettings(origin))) {
-    // Vercel's own settings hold a bare host (VERCEL_URL, VERCEL_PROJECT_PRODUCTION_URL), so code
-    // writes `https://${process.env.VERCEL_URL}`; publicSettings would give them the origin.
-    process.env[name] = /^VERCEL_(URL|BRANCH_URL|PROJECT_PRODUCTION_URL)$/.test(name) ? new URL(value).host : value;
+    // Vercel's own settings hold a bare host, as do their NEXT_PUBLIC_ copies: the project's
+    // production domain (the site, in every deployment), or this deployment's generated
+    // *.vercel.app host, which a canonical or shared URL must not use.
+    if (/^(NEXT_PUBLIC_)?VERCEL_PROJECT_PRODUCTION_URL$/.test(name)) process.env[name] = new URL(SITE).host;
+    else if (/^(NEXT_PUBLIC_)?VERCEL_(URL|BRANCH_URL)$/.test(name)) process.env[name] = VERCEL_DEPLOYMENT_HOST;
+    else process.env[name] = value;
   }
   return origin;
 }
@@ -77,9 +81,16 @@ const CLIENT = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*["']use client["']/;
 const IMPORT_SPEC = /(\b(?:import|export)\s[^;"'`]*?\bfrom\s*|\bimport\s*\(?\s*)(["'])([^"']+)\2/g;
 let tempCount = 0;
 
-// What the oracle can't load or run as Next would (a module the loader refuses, a build-time
-// generator): the oracle scores the run unresolved, for a person to grade.
+// What the oracle can't load or run as Next would (a package the fixture lacks, a module the
+// loader refuses, a build-time generator): the oracle scores the run unresolved, for a person to
+// grade. A local import with no file behind it fails Next's build too, so it stays an error
+// (broken), as does a syntax error in a module the loader reads as written (loadPlain).
 export class Unread extends Error {}
+export const missingLocal = (e) => /Cannot find (package|module) '(@\/|\.{1,2}\/|\/)/.test(String(e?.message ?? ""));
+function unread(file, e, { syntax = false } = {}) {
+  if (missingLocal(e) || (syntax && e instanceof SyntaxError)) return e;
+  return new Unread(`${path.relative(FIXTURE, file)} doesn't load here: ${String(e?.message ?? e).slice(0, 200)}`);
+}
 
 // Imports that Next's bundler handles and the loader can't, replaced in a JSX copy: a stylesheet
 // (a CSS module's class names read as their own keys) and next/font (a font is its class name).
@@ -131,7 +142,7 @@ async function importJsx(file) {
   try {
     return await import(pathToFileURL(jsxCopy(file, temps)).href);
   } catch (e) {
-    throw new Unread(`${path.relative(FIXTURE, file)} doesn't load here: ${String(e?.message ?? e).slice(0, 200)}`);
+    throw unread(file, e);  // jsxToCalls's own output may be what fails to parse: never broken for it
   } finally {
     for (const temp of temps) rmSync(temp, { force: true });
   }
@@ -145,7 +156,7 @@ async function loadPlain(file) {
   try {
     return await import(pathToFileURL(file).href);
   } catch (e) {
-    throw new Unread(`${path.relative(FIXTURE, file)} doesn't load here: ${String(e?.message ?? e).slice(0, 200)}`);
+    throw unread(file, e, { syntax: true });
   }
 }
 
@@ -305,7 +316,8 @@ function metaRobots(node, out, depth = 0) {
 // The metadata Next would emit for `urlPath`. Returns {title, description, metadataBase, og:
 // {title, type, images, url}, twitter: {card, images}, canonical, robots: {basic, googleBot,
 // noindex}, dynamicImages, unread: [reasons], metadataUnread (a layer's metadata, not only its
-// JSX <meta> tags, went unread: the tags it would set are unknown), file}. Throws Missing when no page serves the path.
+// JSX <meta> tags, went unread: the tags it would set are unknown), settled ({openGraph,
+// metadataBase}: set after the last unread layer, so known all the same), file}. Throws Missing when no page serves the path.
 export async function metadataFor(t, urlPath) {
   const pathname = new URL(urlPath, SITE).pathname;
   const found = findPage(pathname);
@@ -327,6 +339,9 @@ export async function metadataFor(t, urlPath) {
 
   const unread = [];
   let metadataUnread = false;  // a layer's metadata itself couldn't be read: every tag is in doubt
+  // Whether a layer after the last unread one set openGraph (which replaces the whole value) and
+  // metadataBase: then the unread layer can't change them, and a failure they show is settled.
+  let settled = { openGraph: true, metadataBase: true };
   const req = request(t, urlPath);
   let resolved = { title: null, description: null, metadataBase: null, openGraph: null, twitter: null, alternates: null, robots: null };
   let templates = { title: null, openGraph: null, twitter: null };
@@ -345,12 +360,16 @@ export async function metadataFor(t, urlPath) {
           } else if (mod.metadata && typeof mod.metadata === "object") metadata = mod.metadata;
         } catch (e) {
           if (typeof e?.digest === "string") throw e;  // notFound() or redirect(): the page's own answer
+          if (missingLocal(e)) throw e;  // a broken build (a missing local module): broken
           unread.push(`${path.relative(FIXTURE, layer.file)}: ${String(e?.message ?? e).slice(0, 200)}`);
           metadataUnread = true;
+          settled = { openGraph: false, metadataBase: false };
           continue;
         }
       }
     }
+    if (metadata && Object.hasOwn(metadata, "openGraph")) settled.openGraph = true;
+    if (metadata && Object.hasOwn(metadata, "metadataBase")) settled.metadataBase = true;
     const next = clone(resolved);
     const base = normalizeBase(metadata && metadata.metadataBase !== undefined ? metadata.metadataBase : resolved.metadataBase);
     for (const key of Object.keys(metadata ?? {})) {
@@ -437,6 +456,7 @@ export async function metadataFor(t, urlPath) {
     robots: { basic: resolved.robots?.basic ?? null, googleBot: resolved.robots?.googleBot ?? null, jsx: jsxRobots,
       noindex: robotsTexts.some((s) => /(^|[\s,])(noindex|none)([\s,]|$)/i.test(s)) },
     metadataUnread,
+    settled,
     dynamicImages: [...(og?.images ?? []), ...(resolved.twitter?.images ?? [])].filter((im) => im.dynamic).map((im) => im.url),
     unread,
   };

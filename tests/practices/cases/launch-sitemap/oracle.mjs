@@ -35,6 +35,7 @@ await oracle(async (t) => {
   } catch (e) {
     if (!(e instanceof Unread)) throw e;
     t.unresolved("the sitemap", e.message);
+    t.skip("functional", "the sitemap lists a published project's page", e.message);
     return;
   }
   const listed = (s, slug) => s.urls.some((u) => pathOf(u) === `/p/${slug}`);

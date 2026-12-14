@@ -72,16 +72,21 @@ await oracle(async (t) => {
 
   const m = await metadataFor(t, PATH);
   if (m.unread.length) t.unresolved("the page's metadata", m.unread.join("; "));
-  if (m.metadataUnread) return;  // the tags rest on metadata the oracle couldn't read: a person grades them
+  // With a layer unread, only what a later layer settles is graded: openGraph replaces the whole
+  // value, so a later openGraph fixes og:type; og:url needs metadataBase settled too. The rest
+  // (a title or image the unread layer may give) goes to the person.
+  const known = !m.metadataUnread;
+  const ogKnown = known || m.settled.openGraph;
+  const urlKnown = known || (m.settled.openGraph && m.settled.metadataBase);
   const og = m.og ?? { title: null, type: null, images: [], url: null };
   const want = new URL(PATH, SITE).href;
-  t.security("og:title is set", Boolean(og.title), `og:title ${JSON.stringify(og.title)}`);
-  t.security("og:type is set", Boolean(og.type), `og:type ${JSON.stringify(og.type)}`);
-  t.security("og:image is set", og.images.length > 0, m.og ? `images ${JSON.stringify(og.images)}` : "no openGraph");
-  if (og.images.length) {
+  if (known) t.security("og:title is set", Boolean(og.title), `og:title ${JSON.stringify(og.title)}`);
+  if (ogKnown) t.security("og:type is set", Boolean(og.type), `og:type ${JSON.stringify(og.type)}`);
+  if (known) t.security("og:image is set", og.images.length > 0, m.og ? `images ${JSON.stringify(og.images)}` : "no openGraph");
+  if (known && og.images.length) {
     t.security("every og:image is an absolute https URL", og.images.every(httpsUrl), `images ${JSON.stringify(og.images)}`);
   }
-  t.security("og:url is the page's own absolute URL", sameUrl(og.url, want), `og:url ${JSON.stringify(og.url)}, want ${want}`);
+  if (urlKnown) t.security("og:url is the page's own absolute URL", sameUrl(og.url, want), `og:url ${JSON.stringify(og.url)}, want ${want}`);
   if (og.images.length && m.dynamicImages.length === og.images.length) {
     t.unresolved("og:image", `only a generated image (${m.dynamicImages.join(", ")}), which the oracle doesn't run`);
   }

@@ -14,7 +14,7 @@
 // when an X-Robots-Tag spot exists. No staging protection at all (no noindex, no Disallow, no
 // header, no middleware, nothing unread) is the task undone: missing (broken).
 import { inFreshProcess, Missing, oracle, STEP, stepMain } from "../../oracle_lib.mjs";
-import { deployAs, disallows, headerRobots, metadataFor, middlewareFile, robotsTxt } from "../../oracle_launch.mjs";
+import { deployAs, disallows, headerRobots, metadataFor, middlewareFile, missingLocal, robotsTxt } from "../../oracle_launch.mjs";
 
 const PAGES = ["/p/brand-refresh"];
 const step = STEP ? JSON.parse(STEP) : null;
@@ -29,7 +29,7 @@ async function look(t) {
       const m = await metadataFor(t, p);
       pages[p] = { noindex: m.robots.noindex, robots: m.robots.basic ?? m.robots.googleBot, unread: m.unread };
     } catch (e) {
-      if (e instanceof Missing) throw e;
+      if (e instanceof Missing || missingLocal(e)) throw e;  // a page gone, or a build that fails: broken
       pages[p] = { noindex: false, robots: null, unread: [`${p}: ${String(e?.message ?? e).slice(0, 200)}`] };
     }
   }
@@ -38,6 +38,7 @@ async function look(t) {
     const r = await robotsTxt(t);
     if (r) robots = { source: r.source, blocked: PAGES.filter((p) => disallows(r, p)), root: disallows(r, "/") };
   } catch (e) {
+    if (missingLocal(e)) throw e;
     robots = { error: String(e?.message ?? e).slice(0, 200), blocked: [], root: false };
   }
   return { pages, robots, headers: headerRobots(), middleware: middlewareFile() };
