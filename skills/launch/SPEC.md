@@ -48,7 +48,7 @@ The rule reads `when` on the new text at an edit and on each added line at a com
 - it has no route parameter: the file never reads `params` as a word. `searchParams`, `URLSearchParams` and `generateStaticParams` alone don't count;
 - it holds `openGraph` anywhere;
 - it is a client page (`"use client"`), which can't export metadata;
-- it holds a session check: a `get<...>User()` call with no argument (`getCurrentUser()`, `getUser()`), a `get<...>Session(` call (`getServerSession`), Clerk's `currentUser()` and `auth()`, Supabase's `.auth.getUser(` with or without a token, or a `require<...>User(`, `require<...>Auth(`, `require<...>Session(` or `require<...>Admin(` helper;
+- it holds a session check: a `get<...>User()` call with no argument (`getCurrentUser()`, `getUser()`), a `get<...>Session(` call, with a TypeScript generic allowed before the paren (`getServerSession`, `getIronSession<T>`), any `get<...>(` call passed `cookies()` or `headers()`, Clerk's `currentUser()`, `auth()` and `auth.protect(`, Supabase's `.auth.getUser(` and `.auth.getClaims(`, or a `require<...>User(`, `require<...>Auth(`, `require<...>Session(` or `require<...>Admin(` helper;
 - it calls `redirect(`, which marks a gated or forwarding page;
 - it holds a `robots:` key: the page sets its own indexing, as a private page does.
 
@@ -60,7 +60,8 @@ The rule reads `when` on the new text at an edit and on each added line at a com
 - a page that sets `openGraph` but leaves out one tag (`og:type` alone missing, measured once);
 - the word `openGraph` in a comment, which excuses the file;
 - a public page that reads the session only for optional UI, such as `auth()` beside the page's data to show a comment box;
-- a public page that calls `redirect(` to send an old slug to its canonical one.
+- a public page that calls `redirect(` to send an old slug to its canonical one;
+- a data lookup named `get<...>Session(`, such as a public conference page's `getSession(id)`.
 
 A `get<...>User(` call with an argument, such as `getUser(username)` on a profile page, is a data lookup and excuses nothing: only a call with no argument counts as a session check.
 
@@ -69,10 +70,11 @@ A `get<...>User(` call with an argument, such as `getUser(username)` on a profil
 Each costs one resend or `practices-allow: LAU-10 <reason>`:
 - a public token or step page, such as an email confirm or a reset link with a `[token]` segment;
 - a page whose session check sits in a layout or middleware;
+- a session helper called with a token or another non-cookie argument, such as `getSessionUser(token)`;
 - a page that names a local `params` variable, such as a `URLSearchParams` result.
 - a page whose `openGraph` comes from a helper in another file, such as a `generateMetadata` that returns a shared metadata builder's result. In the skill's eval, 10 of 36 share-page runs with the skill built the tags that way and all passed; under the hook each costs one resend.
 
-Measured on 2,158 stored eval rows, the rule fired on 6 rows outside its target (two step pages, a token reset page, an invoice page, and two login pages with a local `params` variable), and on 0 real edits.
+Measured with the rule as shipped, on 2,158 stored rows from this suite's earlier evals, it fires on 6 rows outside its target (two step pages, a token reset page, an invoice page, and two login pages with a local `params` variable), and on 0 real edits.
 
 ## Per-repo layer
 

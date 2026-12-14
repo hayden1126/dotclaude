@@ -487,7 +487,7 @@ export default async function ProfilePage({ params }: { params: Promise<{ userna
 kind = "rule"
 id = "LAU-10"
 fires = true
-path = "app/@[handle]/page.tsx"
+path = "app/[handle]/page.tsx"
 content = '''
 import { getPublicUser } from "@/lib/users";
 
@@ -549,5 +549,130 @@ export default async function PostPage({ params }: { params: Promise<{ id: strin
   const post = await getPost(id);
   if (post.slug !== slug) redirect(`/posts/${id}/${post.slug}`);
   return <article><h1>{post.title}</h1></article>;
+}
+'''
+
+# ---------------------------------------------------------------- review 2
+
+# A session helper passed cookies(): excused.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/account/orders/[id]/page.tsx"
+content = '''
+import { cookies } from "next/headers";
+import { getCurrentUser } from "@/lib/session";
+
+export default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await getCurrentUser(await cookies());
+  const { id } = await params;
+  return <main>Order {id} for {user.email}</main>;
+}
+'''
+
+# Clerk's auth.protect(): excused.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/dashboard/[team]/page.tsx"
+content = '''
+import { auth } from "@clerk/nextjs/server";
+
+export default async function TeamPage({ params }: { params: Promise<{ team: string }> }) {
+  await auth.protect();
+  const { team } = await params;
+  return <main>Team {team}</main>;
+}
+'''
+
+# Supabase's auth.getClaims(): excused.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/notes/[id]/edit/page.tsx"
+content = '''
+import { createClient } from "@/lib/supabase/server";
+
+export default async function EditNotePage({ params }: { params: Promise<{ id: string }> }) {
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getClaims();
+  const { id } = await params;
+  return <main>Edit note {id} as {data?.claims.email}</main>;
+}
+'''
+
+# iron-session with a TypeScript generic before the paren: excused.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/settings/[tab]/page.tsx"
+content = '''
+import { cookies } from "next/headers";
+import { getIronSession } from "iron-session";
+import { sessionOptions, type SessionData } from "@/lib/session";
+
+export default async function SettingsTab({ params }: { params: Promise<{ tab: string }> }) {
+  const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
+  const { tab } = await params;
+  return <main>{tab} for {session.userId}</main>;
+}
+'''
+
+# Accepted false fire: a session helper called with a token.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/inbox/[thread]/page.tsx"
+content = '''
+import { getSessionUser } from "@/lib/session";
+import { readToken } from "@/lib/token";
+
+export default async function ThreadPage({ params }: { params: Promise<{ thread: string }> }) {
+  const user = await getSessionUser(await readToken());
+  const { thread } = await params;
+  return <main>Thread {thread} for {user.email}</main>;
+}
+'''
+
+# Accepted false fire: openGraph built by a metadata helper in another file.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/blog/[slug]/page.tsx"
+content = '''
+import { buildMetadata } from "@/lib/seo";
+import { getPost } from "@/lib/posts";
+
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  return buildMetadata(await getPost(slug));
+}
+
+export default async function BlogPost({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const post = await getPost(slug);
+  return <article><h1>{post.title}</h1></article>;
+}
+'''
+
+# Known miss: a data lookup named getSession(id) on a public page.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/sessions/[id]/page.tsx"
+content = '''
+import { getSession } from "@/lib/schedule";
+
+export default async function TalkPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const talk = await getSession(id);
+  return <main><h1>{talk.title}</h1></main>;
 }
 '''
