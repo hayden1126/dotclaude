@@ -2822,7 +2822,7 @@ def cmd_ls(args) -> int | None:
     try:
         state = install_state()
         held = state.holders(repo.main) if strict else []
-        if not state.dotclaude(repo.main):  # say why this repo counts as installing
+        if not is_dotclaude(state, repo):  # say why this repo counts as installing
             foreign = f"; this repo counts as installing: {why}"
     except Exception as e:  # the board still shows; only the hold line is lost
         warn(f"install hold unknown ({type(e).__name__}: {e})")
@@ -9634,19 +9634,26 @@ def linked_by_setup():
         return lambda rel: rel.rsplit("/", 1)[-1] != "__pycache__"
 
 
+def is_dotclaude(state, repo: Repo) -> bool:
+    """Whether repo is a dotclaude checkout: the main checkout's root, or this checkout's own
+    (a lane), holds install-state.py and setup.sh. The lane's tree too: a sync-main's checkout
+    unlinks one of them in main before it writes the new one, and a lane's tree isn't
+    rewritten while it waits."""
+    return state.dotclaude(repo.main) or state.dotclaude(repo.toplevel)
+
+
 def install_mode(repo: Repo) -> tuple[bool, str]:
     """(strict, why): whether the repo installs from its checkout, so that sync-main refuses an
     untracked file in a dir holding tracked files (Hayden's pick C, 2026-12-01), and `lane next
-    wait-release` waits on install holds (install_wait). Decided by what
-    is installed, never by the repo's name: a dotclaude checkout (install-state.py and setup.sh
-    at the main checkout's root), or a link in setup.sh's managed dirs (or a ~/.tmux.conf block
-    line) pointing into the main checkout, any worktree git lists for it, any lane, or the lanes
-    root. Strict when that can't be told: a
-    managed dir that exists but can't be listed, a lane record `lanes` left out (its lane's links
-    would go unseen), or install-state.py failing to load or read."""
+    wait-release` waits on install holds (install_wait). Decided by what is installed, never by
+    the repo's name: a dotclaude checkout (is_dotclaude), or a link in setup.sh's managed dirs
+    (or a ~/.tmux.conf block line) pointing into the main checkout, any worktree git lists for
+    it, any lane, or the lanes root. Strict when that can't be told: a managed dir that exists
+    but can't be listed, a lane record `lanes` left out (its lane's links would go unseen), or
+    install-state.py failing to load or read."""
     try:
         state = install_state()
-        if state.dotclaude(repo.main):
+        if is_dotclaude(state, repo):
             return True, f"{repo.main} is a dotclaude checkout, which setup.sh installs from"
         if bad := state.unreadable_dirs():
             return True, ("can't tell whether anything is installed from it: "
@@ -11305,9 +11312,7 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
     if not strict:
         return None
     state = install_state()
-    # The lane's tree too: a sync-main's checkout unlinks setup.sh or install-state.py in main
-    # before it writes the new one, and this lane's tree isn't rewritten while it waits.
-    dotclaude = state.dotclaude(repo.main) or state.dotclaude(repo.toplevel)
+    dotclaude = is_dotclaude(state, repo)
     lanes = {os.path.realpath(x["path"]): x["id"] for x in repo.lanes(shared=True)}
     for h in state.holders(repo.main):  # this lane's hold, or another's: the reinstall ends both
         who = lanes.get(h["root"], h["root"])

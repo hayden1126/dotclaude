@@ -1838,6 +1838,17 @@ class WaitRelease(NextBase):
         self.assertIn(f"{wt} holds the install", p.stderr)
         self.assertNotIn("holds the install (", p.stderr)  # dotclaude: no reason to give
 
+    def test_a_dotclaude_main_mid_checkout_still_waits_on_that_hold(self):
+        # A sync-main's checkout unlinks setup.sh or install-state.py in main for a moment, and
+        # nothing installed points into this repo: the lane's own tree still says dotclaude.
+        wt = self.dotclaude_lane_holds()
+        for f in ("install-state.py", "setup.sh"):  # untracked in the lane only
+            self.write(os.path.join(self.path, f), "#\n")
+        p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(f"{wt} holds the install", p.stderr)
+        self.assertNotIn("holds the install (", p.stderr)  # dotclaude: no reason to give
+
     def test_it_gives_up_at_the_timeout(self):
         self.hold()
         p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")
