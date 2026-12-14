@@ -524,15 +524,15 @@ evidence ids.
 
 - **Files:** `SKILL.md`, `references/CHANGELOG.md`, `references/backlog.md`,
   `references/feedback-log.md`, `references/lessons.md`, `templates/CHASSIS.md`,
-  `templates/MOCK.md`, `templates/PLAN.md.tmpl`, `templates/STYLE.md`,
+  `templates/CONVERT.md`, `templates/MOCK.md`, `templates/PLAN.md.tmpl`, `templates/STYLE.md`,
   `templates/agent-briefs.md`, `templates/cram-order.md.tmpl`, `templates/notes-chassis.html`,
   `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/04-write.md`,
   `workflows/06-site.md`, `workflows/08-practice.md`, `workflows/09-tutor.md` and
   `workflows/11-next-exam.md`, each baseline 2026-12-14; `templates/lecture-plan.md.tmpl`, new,
-  baseline 2026-12-14; `scripts/lecture_check.py`, new, and `scripts/cram_check.py` and
-  `scripts/ed-pull`, which carry no date. Outside the skill, the tests
+  baseline 2026-12-14; `scripts/lecture_check.py`, new, and `scripts/cram_check.py`,
+  `scripts/linkcheck.py` and `scripts/ed-pull`, which carry no date. Outside the skill, the tests
   `tests/exam_prep/test_lecture_check.py`, new, and `test_cram_check.py`, `test_assemble.py`,
-  `test_verify_page.py` and `test_ed_pull.py`, with a new own-page fixture under
+  `test_linkcheck.py`, `test_verify_page.py` and `test_ed_pull.py`, with a new own-page fixture under
   `tests/exam_prep/fixtures/`, a new lecture plan fixture `fixtures/mock/lecture-plan.md`, and
   the fixture chassis `fixtures/site/_build/chassis.html`.
 - **Changes:**
@@ -589,8 +589,42 @@ evidence ids.
   - L78, new: a tmux launcher or VS Code's `code` fails in the Bash sandbox; run it with the
     sandbox off on the first try (O1.G1, O2.G1). L22 gains O2.G12.
   - K04, picked for round 5: STYLE S36, new, a trace answer as a table, one numbered step per
-    row, in the worked example (the Write brief's worked-example line) and the mock key
-    (MOCK.md's key line, under the one-line `Answer:` that `mock_key.py` compares).
+    row, each row the state after that step, in the worked example (the Write brief's
+    worked-example line) and the mock key (MOCK.md's key line, under the one-line `Answer:` that
+    `mock_key.py` compares); CONVERT.md converts such an example's steps as a table
+    (`tbl-wrap`) inside the example, never as `<ol class="steps">` (round 4 review).
+  - FB-127: the pilot is asked, not only described: `00-intake` question 9 and `11-next-exam`
+    question 11, only when the plan uses a format the student hasn't seen, record PLAN.md's new
+    `Pilot:` line (`<unit>, then a stop for comments` or `none`); the pilot's link check is
+    `linkcheck.py --sections <its sections>`, which checks only those sections and prints
+    `PILOT:` for a link to an unwritten one, the full checks once every unit exists (`04-write`
+    step 5, `06-site`); SKILL.md routes a `pilot published` next-step line to the comments, with
+    no stage before them (round 4 review).
+  - FB-031: the lecture plan has one row per lecture, its span `mm:ss` under an hour and
+    `h:mm:ss` from an hour on; a lecture with no transcript keeps its row, the whole lecture, its
+    depth from the notes section its slides map to, named in the reply; intake's question 3 asks
+    for the recordings or caption files; the cram order's `**Lecture plan:**` line is required
+    whenever a plan exists, and `lecture_check.py` checks its M and D against the plan; the
+    Audit brief gains a lecture-plan clause (each row's span and depth against the transcript);
+    `08-practice`'s products table gains the plan; step 7.5's reply names the plan and its Day 1
+    date; a reopen archives the plan; `09-tutor`'s depth answer keys on PLAN.md's `Study:` line
+    (round 4 review).
+  - FB-183: a kept extract (a deck split across exams, its row `in`) stays at the top level, its
+    old exam's blocks mapped `skip (on <old exam>'s page)` so `coverage_check.py` passes; a
+    second own-page reopen moves only top-level files, and an older folder's extract this exam
+    keeps comes back; an archived extract's solutions file moves with it to
+    `_build/solutions/<old-slug>/` (`11-next-exam` step 5 item 4, row 03) (round 4 review).
+  - FB-199: a sit has one record, `tutor.md`'s timed sit and Questions sections, with STATUS
+    keeping its `Tutor:` line and the attempt's misses (`08-practice` step 8.2); a question about
+    an untaken mock during its sit keeps `09-tutor` step 2's rule, one pushback, then the method,
+    never the mock's numbers, and the part is `helped` (round 4 review).
+  - FB-045: `ed-pull` keeps a thread tied to a lecture's recording or video, or to missing or
+    replacement audio or a replacement recording, not every thread that says "recording" or
+    "caption" (`01-ingest`) (round 4 review).
+  - L78: `00-intake`'s `hq-open` launches and `11-next-exam` step 6's say to run with the sandbox
+    off (round 4 review).
+  - Fix, no rule of its own: in Markdown mode `linkcheck.py` counts an anchor written `{#id .rv}`
+    (an id followed by class tags, CONVERT's form) as defined, as `{#id}` (Hayden, 2026-12-14).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and
