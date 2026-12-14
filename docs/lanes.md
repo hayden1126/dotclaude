@@ -1475,7 +1475,7 @@ local files live there.
 An untracked file in a dir holding tracked files refuses only in a repo that installs from its
 checkout, since setup.sh links whole dirs and installs whatever sits in them (Hayden's pick C,
 2026-12-01). That is decided by what is installed, never by the repo's name: a dotclaude checkout
-(`install-state.py` and `setup.sh` at its root), or a link in setup.sh's managed dirs (or a
+(`install-state.py` and `setup.sh` at the main checkout's root or the running lane's), or a link in setup.sh's managed dirs (or a
 `~/.tmux.conf` block line) pointing into the main checkout, a worktree git lists for it, a lane
 or the lanes root. When it can't tell (a managed dir it can't list, a lane record `lane ls`
 leaves out, `install-state.py` failing), it is strict. Elsewhere an untracked file is left as it
