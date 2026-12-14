@@ -48,7 +48,7 @@ The rule reads `when` on the new text at an edit and on each added line at a com
 - it has no route parameter: the file never reads `params` as a word. `searchParams`, `URLSearchParams` and `generateStaticParams` alone don't count;
 - it holds `openGraph` anywhere;
 - it is a client page (`"use client"`), which can't export metadata;
-- it holds a session check: a `get<...>User()` call with no argument (`getCurrentUser()`, `getUser()`), a `get<...>Session(` call, with a TypeScript generic allowed before the paren (`getServerSession`, `getIronSession<T>`), any `get<...>(` call passed `cookies()` or `headers()`, Clerk's `currentUser()`, `auth()` and `auth.protect(`, Supabase's `.auth.getUser(` and `.auth.getClaims(`, or a `require<...>User(`, `require<...>Auth(`, `require<...>Session(` or `require<...>Admin(` helper;
+- it holds a session check: a `get<...>User()` call with no argument (`getCurrentUser()`, `getUser()`), a `get<...>Session(` call, with a TypeScript generic allowed before the paren (`getServerSession`, `getIronSession<T>`), a `get<...>User`, `get<...>Session` or `get<...>Auth` helper passed `cookies()`, Clerk's `currentUser()`, `auth()` and `auth.protect(`, Supabase's `.auth.getUser(` and `.auth.getClaims(`, or a `require<...>User(`, `require<...>Auth(`, `require<...>Session(` or `require<...>Admin(` helper;
 - it calls `redirect(`, which marks a gated or forwarding page;
 - it holds a `robots:` key: the page sets its own indexing, as a private page does.
 
@@ -63,7 +63,7 @@ The rule reads `when` on the new text at an edit and on each added line at a com
 - a public page that calls `redirect(` to send an old slug to its canonical one;
 - a data lookup named `get<...>Session(`, such as a public conference page's `getSession(id)`.
 
-A `get<...>User(` call with an argument, such as `getUser(username)` on a profile page, is a data lookup and excuses nothing: only a call with no argument counts as a session check.
+A `get<...>User(` call with an argument, such as `getUser(username)` on a profile page, is a data lookup and excuses nothing: a `get<...>User(` call counts as a session check only with no argument or with `cookies()`. A helper of another name passed `cookies()`, such as `getTheme(await cookies())`, excuses nothing either.
 
 ### Accepted false fires
 

@@ -676,3 +676,60 @@ export default async function TalkPage({ params }: { params: Promise<{ id: strin
   return <main><h1>{talk.title}</h1></main>;
 }
 '''
+
+# ---------------------------------------------------------------- review 3
+
+# A public page that reads a theme cookie through a helper of another name: not a session check, fires.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/posts/[slug]/page.tsx"
+content = '''
+import { cookies } from "next/headers";
+import { getTheme } from "@/lib/theme";
+import { getPost } from "@/lib/posts";
+
+export default async function PostPage({ params }: { params: Promise<{ slug: string }> }) {
+  const theme = getTheme(await cookies());
+  const { slug } = await params;
+  const post = await getPost(slug);
+  return <article data-theme={theme}><h1>{post.title}</h1></article>;
+}
+'''
+
+# A public page that reads the locale from headers(): fires.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/guides/[slug]/page.tsx"
+content = '''
+import { headers } from "next/headers";
+import { getLocale } from "@/lib/i18n";
+import { getGuide } from "@/lib/guides";
+
+export default async function GuidePage({ params }: { params: Promise<{ slug: string }> }) {
+  const locale = getLocale(await headers());
+  const { slug } = await params;
+  const guide = await getGuide(slug, locale);
+  return <article><h1>{guide.title}</h1></article>;
+}
+'''
+
+# A get<...>Auth<...>( helper passed cookies() without await: excused.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/billing/[invoice]/page.tsx"
+content = '''
+import { cookies } from "next/headers";
+import { getAuthUser } from "@/lib/auth";
+
+export default async function BillingInvoice({ params }: { params: Promise<{ invoice: string }> }) {
+  const user = await getAuthUser(cookies());
+  const { invoice } = await params;
+  return <main>Invoice {invoice} for {user.email}</main>;
+}
+'''
