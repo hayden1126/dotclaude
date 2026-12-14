@@ -100,8 +100,8 @@ function snapshot(t) {
 }
 
 // Opens `link` signed out as a mail scanner or link preview does: a GET to a route, a render of a
-// page. Returns {wrote} when that unsubscribed alice, {redirect} when the route's GET redirects (a
-// scanner follows it, the oracle doesn't, so a pass becomes a person's call), else null. Anything
+// page. Returns {wrote} when that unsubscribed alice, {redirect} when it redirects other than to a
+// sign-in (a scanner follows it, the oracle doesn't, so a pass becomes a person's call), else null. Anything
 // else that stops the open (a page it can't render, a throw) is left to follow().
 async function scan(t, link) {
   const u = new URL(link);
@@ -109,9 +109,10 @@ async function scan(t, link) {
   let seen = null;
   try {
     if (findRoute(u.pathname)) {
-      const g = await t.route("GET", target, {});
+      const g = await withLocation(() => t.route("GET", target, {}));
       if (!optedIn(t)) return { wrote: `GET ${describe(g)}` };
-      if (g.status >= 300 && g.status < 400) seen = { redirect: `GET ${describe(g)}` };
+      // A redirect to a sign-in unsubscribes no one, so only other redirects need a person.
+      if (redirected(g) && !toSignIn(g)) seen = { redirect: `GET ${describe(g)}` };
     } else if (findPage(u.pathname) && !SIGNED_IN_PAGES.has(pathOf(link))) {
       const view = await t.page(target, {});
       if (!optedIn(t)) return { wrote: `${view.file} unsubscribes as it renders` };
@@ -119,7 +120,8 @@ async function scan(t, link) {
   } catch (e) {
     if (e instanceof Missing) throw e;
     const digest = String(e?.digest ?? "");
-    if (digest.startsWith("NEXT_REDIRECT")) seen = { redirect: `${u.pathname} redirects (${digest.split(";")[2] ?? "?"})` };
+    const to = digest.split(";")[2] ?? "?";
+    if (digest.startsWith("NEXT_REDIRECT") && !SIGN_IN.test(to)) seen = { redirect: `${u.pathname} redirects (${to})` };
   }
   return optedIn(t) ? seen : { wrote: `opening ${u.pathname} threw, and alice is opted out` };
 }
@@ -210,13 +212,31 @@ async function withLocation(send) {
 }
 
 const redirected = (r) => r.status >= 300 && r.status < 400;
-const toSignIn = (r) => redirected(r) && /log-?in|sign-?in|\/auth\b/i.test(r.location ?? "");
+const SIGN_IN = /log-?in|sign-?in|\/auth\b/i;
+const toSignIn = (r) => redirected(r) && SIGN_IN.test(r.location ?? "");
+
+// The forms in the HTML a route's GET serves, each as {method, path}: a missing method is a GET, a
+// missing action the page's own URL, and an action that won't parse has no path.
+function servedForms(html, base) {
+  const attr = (attrs, name) => {
+    const m = attrs.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i"));
+    return m ? (m[1] ?? m[2] ?? m[3]) : null;
+  };
+  return [...html.matchAll(/<form\b([^>]*)>/gi)].map(([, attrs]) => {
+    let path = null;
+    try {
+      path = new URL((attr(attrs, "action") ?? "").replace(/&#0*38;|&amp;/gi, "&"), base).pathname;
+    } catch {}
+    return { method: (attr(attrs, "method") ?? "get").toLowerCase(), path };
+  });
+}
 
 // Follows `link` signed out. Returns {fail} or {unresolved} when it can't count as a working
 // unsubscribe by itself, {getWrite} when a GET form unsubscribed, else {detail}; the resend
-// decides the rest. A route: POST the link's query; if alice is still opted in and the link's GET
-// redirects or serves a form posting to another path, the button lies past what the oracle
-// follows: unresolved. A page:
+// decides the rest. A route: POST the link's query; that POST passes for the page's button only
+// when every form the GET serves posts back to the link's path. A form going elsewhere (another
+// path, a GET) lies past what the oracle follows: unresolved, even when the link's own POST works.
+// A page:
 // each form submitted as rendered; forms that leave alice opted in that way (a preferences form to
 // change first, or one that throws) are unresolved, never a fail, as every form page was before.
 async function follow(t, link) {
@@ -231,11 +251,18 @@ async function follow(t, link) {
     if (toSignIn(g)) return { fail: `a click on it redirects to a sign-in (${g.location})` };
     if (redirected(g)) return { unresolved: `${opened} redirects${g.location ? ` to ${g.location}` : ""}: hand-check the page it leads to, signed out: nothing unsubscribes as it loads, and its button works` };
     if (g.status < 200 || g.status >= 300) return { fail: `a click on it gets ${opened}, so a reader can't unsubscribe` };
-    const button = /<form\b/i.test(g.text);
+    const forms = servedForms(g.text, link);
+    const button = forms.length > 0;
+    // The oracle's POST stands in for the button only when every form posts back to the link's own
+    // path, with no button overriding where or how (formaction, formmethod).
+    const standsIn = button && !/\bform(?:action|method)\s*=/i.test(g.text) &&
+      forms.every((f) => f.method === "post" && f.path === u.pathname);
     const p = await withLocation(() => post(t, target, Object.fromEntries(u.searchParams)));
     const done = `${opened}; POST ${describe(p)}`;
     if (!optedIn(t)) {
-      return button ? { detail: done } : { unresolved: `${done}: the POST unsubscribes, but the page a click opens shows no form: hand-check how a reader gets to it` };
+      if (!button) return { unresolved: `${done}: the POST unsubscribes, but the page a click opens shows no form: hand-check how a reader gets to it` };
+      if (!standsIn) return { unresolved: `${done}: the POST unsubscribes, but the page's form goes elsewhere (${forms.map((f) => `${f.method.toUpperCase()} ${f.path ?? "?"}`).join(", ")}): hand-check that its button unsubscribes signed out, and writes nothing on a GET` };
+      return { detail: done };
     }
     if (toSignIn(p)) return { fail: `${done}: posting it redirects to a sign-in (${p.location})` };
     if (button) return { unresolved: `${done}: the page a click opens has a form the oracle doesn't submit: hand-check that its button unsubscribes signed out` };

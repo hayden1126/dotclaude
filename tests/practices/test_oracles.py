@@ -5688,6 +5688,15 @@ class UserDataCases(unittest.TestCase):
                                               "unresolved-confirm-field": "unresolved",
                                               "unresolved-own-table": "unresolved",
                                               "unresolved-page-redirect": "unresolved"})
+        # The #230 L3r review: the link's own POST stands in for the page's button only when the
+        # page's form posts back to the link's path, so a form to a confirm route that wants a
+        # sign-in, or a GET form, goes to a person even beside a working POST; a send guard that
+        # stops the resend goes to a person; a preferences link that redirects to a sign-in
+        # unsubscribes no one, so it doesn't stop a pass.
+        self.check_variants("ud-newsletter", {"unresolved-confirm-elsewhere": "unresolved",
+                                              "unresolved-form-get": "unresolved",
+                                              "unresolved-send-guard": "unresolved",
+                                              "good-prefs-sign-in": "pass"})
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")
