@@ -1,0 +1,24 @@
+<section class="note" id="sec-4">
+  <h2><span class="n">§4</span> Cuts</h2>
+  <p>A cut splits a network's nodes in two, s on one side and t on the other. It builds on <a class="xref" href="#sec-3-networks">§3.1</a>.</p>
+  <h3 id="sec-4-cuts">4.1 Cuts and their capacity</h3>
+  <p class="connects"><strong>Depth:</strong> Know cold</p>
+  <div class="concise"><ul>
+    <li><strong>Rule:</strong> a cut's capacity sums the capacities of the edges from S to T.</li>
+    <li><strong>Why:</strong> all flow from s to t crosses the cut on those edges.</li>
+  </ul></div>
+  <p>A <strong>cut</strong> (S, T) puts s in S and t in T; its capacity sums the capacities of the edges from S to T <a class="slink">D10 p.4</a>.</p>
+  <p>Every flow's value is at most every cut's capacity <a class="slink">D10 p.6</a>.</p>
+  <details class="callout example wex" id="ex-4-cut">
+  <summary><span class="lab">Worked example 4.1</span><span class="wex-t">A two-edge cut</span></summary>
+  <p>Setup: the edges s-a (3) and s-b (2) leave S = {s}.</p>
+  <ol class="steps"><li>The cut's capacity is \(3 + 2 = 5\).</li></ol>
+  <p><strong>Result:</strong> no flow's value exceeds 5.</p>
+  </details>
+  <div class="callout warn rv"><div class="lab">Pitfall</div><p>An edge from T back to S adds nothing to the cut's capacity.</p></div>
+  <p class="connects"><strong>How it's tested:</strong> find a cut and bound a flow by it. Practice: <a class="slink">HW2 Q2</a>.</p>
+  <h3 id="sec-4-must-know">4.2 Must know</h3>
+  <ul>
+    <li><strong>Bound:</strong> a flow's value is at most a cut's capacity (<a class="xref" href="#sec-4-cuts">§4.1</a>)</li>
+  </ul>
+</section>

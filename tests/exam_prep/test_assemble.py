@@ -38,6 +38,12 @@ of order is refused, as is class rv on it. A slide-image figure has its img/ fil
 data URI; one with no citation in its caption, no alt text, a drawing beside it, a data: or other
 src, or a file missing, over IMG_MAX or of the wrong type is refused, and so is an image outside a
 section. The chassis has the pinned figure panel (C5): a dialog, an aria-hidden preview.
+The own-page hub (FB-183; fixtures/own-page), its backbone numbered on from §3 and the earlier
+exam's notes and fragments in an exam1/ subfolder of notes/ and _build/frag/, builds the new
+sections alone (no archived section, step-through or script, a key of only their codes), and
+linkcheck.py (both modes) and notes_size.py read its top-level files alone; a link from a new
+section to an archived one fails linkcheck.py, in the notes and on the page, and a link to the
+earlier page's URL passes.
 The skill repo's synthetic sample hub, the source of the chassis's
 reference screenshots, is the template filled, links the skill's CHASSIS.md and assembles with
 every link resolved; with EXAM_PREP_PLAYWRIGHT set, its page also passes verify_page.mjs, run as a
@@ -62,6 +68,8 @@ CHASSIS_MD = os.path.join(SKILL, "templates", "CHASSIS.md")
 LINKCHECK = os.path.join(SKILL, "scripts", "linkcheck.py")
 VERIFY_PAGE = os.path.join(SKILL, "scripts", "verify_page.mjs")
 SAMPLE = os.path.join(REPO, "tests", "exam_prep", "fixtures", "site")
+OWN_PAGE = os.path.join(REPO, "tests", "exam_prep", "fixtures", "own-page")
+NOTES_SIZE = os.path.join(SKILL, "scripts", "notes_size.py")
 
 _spec = importlib.util.spec_from_file_location("assemble", SCRIPT)
 assemble = importlib.util.module_from_spec(_spec)
@@ -1451,6 +1459,96 @@ class AssembleTest(unittest.TestCase):
         h = self.hub()
         h.remove("_build/chassis.html")
         self.assertEqual(h.run()[0], 2)
+
+
+class OwnPageTest(unittest.TestCase):
+    """The own-page layout (FB-183): a reopened hub whose backbone holds the new exam's sections
+    alone, numbered on from §3, and whose notes/ and _build/frag/ keep the earlier exam's files in
+    an exam1/ subfolder. The scripts read each folder's top level only."""
+
+    EARLIER = "https://claude.ai/artifact/00000000-notes"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.join(tmp.name, "hub")
+        shutil.copytree(OWN_PAGE, self.root)
+        # The fixture is what the design says it is: the earlier exam's files sit in subfolders.
+        self.assertEqual(sorted(os.listdir(os.path.join(self.root, "notes", "exam1"))),
+                         ["01-counting.md", "02-graphs.md"])
+        self.assertIn("sec1.html", os.listdir(os.path.join(self.root, "_build", "frag", "exam1")))
+
+    def script(self, path, *args):
+        r = subprocess.run(["python3", "-I", path, *args], capture_output=True, text=True, timeout=120)
+        return r.returncode, r.stdout + r.stderr
+
+    def build(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = assemble.main(["--root", self.root])
+        self.assertEqual(rc, 0, out.getvalue())
+        return read(os.path.join(self.root, "_build", "notes.html"))
+
+    def edit(self, rel, old, new):
+        path = os.path.join(self.root, rel)
+        text = read(path)
+        self.assertEqual(text.count(old), 1, old)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text.replace(old, new))
+
+    def test_assemble_builds_the_new_sections_alone(self):
+        page = self.build()
+        ids = re.findall(r'<section class="note" id="(sec-\d+)"', page)
+        self.assertEqual(ids, ["sec-3", "sec-4", "sec-5"])  # §3, §4 and the source key after them
+        self.assertNotIn("sec-1-sums", page)
+        self.assertNotIn("fig-2-walk", page)  # the earlier exam's step-through and its script
+        self.assertEqual(sorted(re.findall(r'<tr id="src-([^"]+)">', page)), ["D10", "D9", "HW2"])
+        self.assertEqual(page.count("section.note:nth-of-type("), 3 * 3)  # light, dark, forced dark
+        rc, out = self.script(LINKCHECK, "--html", os.path.join(self.root, "_build", "notes.html"))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("0 unresolved; 0 duplicate ids; 0 citations with no in-page link", out)
+
+    def test_linkcheck_reads_the_new_notes_alone(self):
+        rc, out = self.script(LINKCHECK, "--root", self.root)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("2 files, 7 ids defined, 4 links, registry 7", out)
+        # The archived notes would fail here: they link sections this backbone doesn't hold.
+        self.assertIn("](#sec-2)", read(os.path.join(self.root, "notes", "exam1", "01-counting.md")))
+
+    def test_notes_size_measures_the_new_notes_alone(self):
+        rc, out = self.script(NOTES_SIZE, "--root", self.root)
+        self.assertEqual(rc, 0, out)
+        sections = re.findall(r"^§(\d+) ", out, re.M)
+        self.assertEqual(sections, ["3", "4"])
+        self.assertIn("§3 Flows (notes/03-flows.md):", out)
+        self.assertIn("ceiling 300", out)
+        self.assertNotIn("cap unknown", out)
+        rc, out = self.script(NOTES_SIZE, "--root", self.root, "--section", "1")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("no notes/01-<slug>.md", out)
+
+    def test_a_link_to_an_archived_section_fails_and_the_earlier_pages_url_passes(self):
+        cut = "It builds on [§3.1](#sec-3-networks)."
+        self.edit("notes/04-cuts.md", cut, cut + " Sums come from [§1.1](#sec-1-sums).")
+        rc, out = self.script(LINKCHECK, "--root", self.root)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("BROKEN LINK 04-cuts.md: #sec-1-sums", out)
+        self.edit("notes/04-cuts.md", "(#sec-1-sums)", f"({self.EARLIER}#sec-1-sums)")
+        rc, out = self.script(LINKCHECK, "--root", self.root)
+        self.assertEqual(rc, 0, out)
+        # The page: an in-page link to the archived section is unresolved; the earlier page's URL
+        # is no in-page link.
+        frag = "_build/frag/sec4.html"
+        built = '<a class="xref" href="#sec-3-networks">§3.1</a>.'
+        self.edit(frag, built, built + ' Sums come from <a class="xref" href="#sec-1-sums">§1.1</a>.')
+        self.build()
+        rc, out = self.script(LINKCHECK, "--html", os.path.join(self.root, "_build", "notes.html"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("UNRESOLVED #sec-1-sums (defined 0x)", out)
+        self.edit(frag, 'href="#sec-1-sums"', f'href="{self.EARLIER}#sec-1-sums"')
+        self.build()
+        rc, out = self.script(LINKCHECK, "--html", os.path.join(self.root, "_build", "notes.html"))
+        self.assertEqual(rc, 0, out)
 
 
 if __name__ == "__main__":
