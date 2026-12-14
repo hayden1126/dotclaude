@@ -10,7 +10,7 @@ A **cut** (S, T) puts s in S and t in T; its capacity sums the capacities of the
 
 Every flow's value is at most every cut's capacity [D10 p.6].
 
-> **Worked example 4.1: A two-edge cut** {#ex-4-cut}
+> **Worked example 4.1: A two-edge cut** {#ex-4-cut .rv}
 > Setup: the edges s-a (3) and s-b (2) leave S = {s}.
 > Step 1: the cut's capacity is 3 + 2 = 5.
 > **Result:** no flow's value exceeds 5.
