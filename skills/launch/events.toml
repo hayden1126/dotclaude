@@ -29,7 +29,7 @@
 skill = "launch"
 
 gate = [
-  "Build Open Graph metadata by default on any page people may share: og:title, og:type, og:image and og:url, the image and page URLs absolute https and og:url the page's own address; say so in your reply (LAU-10).",
+  "Build Open Graph metadata by default on any page people may share: og:title, og:type, og:image and og:url as absolute https URLs, og:url the page's own address; say so in your reply (LAU-10).",
 ]
 
 # LAU-10, Open Graph metadata on a page with a route parameter, read in App Router page files.
@@ -54,4 +54,4 @@ paths = ["**/app/**/page.tsx", "**/app/**/page.jsx", "**/app/**/page.ts", "**/ap
 at = ["edit", "commit"]
 when = '''\bexport\s+default\b'''
 unless = '''(?s)\A(?!.*(?<![A-Za-z])params\b)|\bopenGraph\b|[\"']use client[\"']|\bget\w*User\(\s*\)|\bget\w*Session\s*[<(]|\bget\w*(?:User|Session|Auth)\(\s*(?:await\s+)?cookies\(\s*\)|\bcurrentUser\(\s*\)|\bauth\(\)|\bauth\.protect\(|\.auth\.get(?:User|Claims)\(|\brequire\w*(?:User|Auth|Session|Admin)\w*\(|\bredirect\(|\brobots\s*:'''
-say = "This page has a route parameter and no openGraph metadata, so a shared link to it shows no title card or image. If people may share it, export openGraph from metadata or generateMetadata with og:title, og:type, og:image and og:url, the image and url absolute https (set metadataBase), og:url this page's own address (a layout's openGraph would give it the layout's url), and a twitter card; say so in your reply. If only signed-in users reach this page, or a helper in another file builds its metadata, resend or add `practices-allow: LAU-10 <reason>`."
+say = "This page has a route parameter and no openGraph metadata, so a shared link to it shows no title card or image. If people may share it, export openGraph from metadata or generateMetadata with og:title, og:type, og:image and og:url as absolute https URLs (set metadataBase), og:url this page's own address (a layout's openGraph would give it the layout's url), and a twitter card; say so in your reply. If only signed-in users reach this page, or a helper in another file builds its metadata, resend or add `practices-allow: LAU-10 <reason>`."
