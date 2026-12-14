@@ -73,6 +73,11 @@ route:
   goes on from the first unfinished stage. On a reopened hub (PLAN.md's `Reopened from` line) the
   finished exam's outputs are on disk too, so STATUS's `Reopened build:` line says which stage is
   next, not the disk (`11`, "The build on a reopened hub");
+- an approved `PLAN.md` for this exam whose STATUS next-step line starts `pilot published`
+  (FB-127): the build stopped after its pilot unit and is no build to resume. Take the student's
+  comments on the pilot (ask for them when the session opens without them), then run `06-site`'s
+  "A pilot for a new format" from its "On the comments" paragraph, which launches the build again;
+  no stage runs before that (a `09` question the student brings is answered as usual);
 - an approved `PLAN.md` for this exam whose STATUS next-step line starts with a stage and step
   (`08 step 8, the cram night`): that step, and a walk-through, a quiz or a question the student
   brings there runs `09` inside its rules, and a polish pass `10`, between attempts, as does a new

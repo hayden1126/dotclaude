@@ -25,6 +25,9 @@ one line, after the last reading tier, to the first set it lists whose MANIFEST.
 The Study line is `notes` (the default) or `lectures` (`00-intake` question 8, `11-next-exam`
 question 9, FB-031); with `lectures`, its source names the speed the student watches at, and
 `08-practice` step 7 writes a lecture plan beside the cram order.
+The Pilot line is `none` (the default) or the unit the student chose to have built and published
+first (`00-intake` question 9, `11-next-exam` question 11, FB-127): the build stops once that unit
+is published, for the student's comments (`06-site`'s "A pilot").
 
 - Scope authority: {{<WORK: the document or set that mirrors the exam, e.g. PE1> mirrors the exam, so scope and the mocks follow it | full coverage, mock shapes beyond the review}} ({{SOURCE}})
 - Sources: the `in` rows of `MANIFEST.md`; `reserved` and `out` rows are never opened, but for the graded previous exam's `out` row, read once into its shape file (`11-next-exam` step 4, FB-182) ({{SOURCE}})
@@ -32,6 +35,7 @@ question 9, FB-031); with `lectures`, its source names the speed the student wat
 - Review view: {{<N> minutes of reading | none: a sheet is allowed | none: the student declined it}}
 - Notes: {{<N> minutes of reading | none: caps only}}
 - Study: {{notes | lectures}} ({{SOURCE}}{{LECTURES: , watched at <speed>x}})
+- Pilot: {{none | <unit>, then a stop for comments}} ({{SOURCE}})
 - Watch list: {{yes | yes, with the student's links: <URL>, ... | no}} ({{SOURCE}})
 - Mocks: {{none: built on request | <slug>, ...: the mocks the student asked for}} ({{SOURCE}})
 - Timed practice: {{the staff practice papers: <doc ids>; the sets the student hasn't attempted: <doc ids> | none: <why, e.g. no staff papers and every set attempted>}} ({{SOURCE}})

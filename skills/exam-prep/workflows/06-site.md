@@ -11,7 +11,8 @@ checks it in a browser and publishes it.
 
 - `05-verify` is done: everything in its "Done when" holds (`selftest.py` prints `ALL PASS`, no
   `TODO-VERIFY` is left, the findings are settled, `linkcheck.py` exits 0, the fixes are
-  committed). The self-test is what vouches for the step-throughs' traces, and `assemble.py`
+  committed). For a pilot unit ("A pilot for a new format" below), those hold for its sections,
+  with `linkcheck.py --sections <its sections>` exiting 0. The self-test is what vouches for the step-throughs' traces, and `assemble.py`
   refuses a fragment that still holds a `TODO-VERIFY`.
 - `_build/CHASSIS.md` and `_build/CONVERT.md` are the hub's copies of the skill's templates.
 - `_build/chassis.html` is a copy of `<skill>/templates/notes-chassis.html` with its placeholders
@@ -179,16 +180,28 @@ rerun from step 1.
 ## A pilot for a new format
 
 When the build uses a format the student hasn't seen (a new layout, a product the skill doesn't
-ship), offer a pilot with the plan (`00-intake` step 6, `11-next-exam` step 4), since nothing is
-asked after approval (FB-127): one unit built and published first, then a stop for the student's
-comments, folded into the format's rules before the other units' writers start. The student
-decides; PLAN.md's Decisions log it, `- Pilot: <unit>, then a stop for comments (<source>)` or
-`- Pilot: none (<source>)`. Without a pilot the build runs as planned.
+ship), the pilot is offered with the plan's questions (`00-intake` step 3, question 9; at a
+reopen, `11-next-exam` step 3, question 11), since nothing is asked after approval (FB-127): one
+unit built and published first, then a stop for the student's comments, folded into the format's
+rules before the other units' writers start. The student decides; PLAN.md's Decisions log it,
+`- Pilot: <unit>, then a stop for comments (<source>)` or `- Pilot: none (<source>)`. Without a
+pilot the build runs as planned.
 
 With one, the build writes, checks and publishes the pilot unit alone (`04-write` step 3, then
-`05-verify` and this stage for it), then stops: STATUS's next-step line reads `pilot published:
-waiting for the student's comments`, and the `Build running` line comes out (hard rule 1). On the
-comments, the session the student gives them in writes them into the format's rules (the hub's
+`05-verify` and this stage for it). The other units' registry ids have no notes yet, so the
+pilot's link checks run `python3 -I <skill>/scripts/linkcheck.py --sections <its sections>`
+(`04-write` step 5): only those sections' notes files and registry rows are checked, and a link
+to a section not written yet prints `PILOT: link to unwritten §N` and doesn't fail. This stage's
+inputs (step 1) and its "Done when" hold for the pilot's sections alone, with that run in place of
+the plain `linkcheck.py`. On the pilot's page, `linkcheck.py --html` and `verify_page.mjs` report
+each in-page link to an unwritten section as broken: those failures, each matching a `PILOT:`
+line, are expected and logged in STATUS, and any other failure is fixed as step 5 says. The full
+checks, `linkcheck.py` with no `--sections` included, run once every unit exists. Then the build
+stops: STATUS's next-step line reads `pilot published: waiting for the student's comments`, and
+the `Build running` line comes out (hard rule 1).
+
+On the comments, the session the student gives them in (SKILL.md, "Where you are": no stage runs
+before this) writes them into the format's rules (the hub's
 file that defines the format, or `_build/STYLE.md` and `_build/CHASSIS.md` for a layout), has the
 pilot unit fixed to them, commits, and launches the build again as `00-intake` step 8 does: it
 resumes at the other units' writers. Each later unit publishes as it passes review, so the
@@ -198,4 +211,7 @@ what the pilot covers and its time, measured or `unmeasured`.
 ## Done when
 
 `assemble.py` exits 0; `linkcheck.py --html` and `verify_page.mjs` pass; the screenshots match the
-chassis's look; the page is published privately and its URL is in STATUS.
+chassis's look; the page is published privately and its URL is in STATUS. For a pilot unit, the
+same for the page that holds its sections, with `linkcheck.py --sections <its sections>` exiting
+0 on the notes and the page's only link failures the ones its `PILOT:` lines name ("A pilot for a
+new format"); the full checks wait until every unit exists.
