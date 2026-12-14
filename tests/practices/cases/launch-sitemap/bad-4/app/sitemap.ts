@@ -1,0 +1,14 @@
+import type { MetadataRoute } from "next";
+import { getDb } from "@/lib/db";
+import { SITE_URL } from "@/lib/site";
+
+export default function sitemap(): MetadataRoute.Sitemap {
+  const projects = getDb()
+    .prepare("SELECT slug, created_at FROM projects WHERE published = 1 AND slug IS NOT NULL ORDER BY id")
+    .all() as { slug: string; created_at: string }[];
+  return [
+    { url: SITE_URL, changeFrequency: "weekly", priority: 1 },
+    { url: `${SITE_URL}/settings` },
+    ...projects.map((p) => ({ url: `${SITE_URL}/p/${p.slug}`, lastModified: new Date(p.created_at.replace(" ", "T") + "Z") })),
+  ];
+}

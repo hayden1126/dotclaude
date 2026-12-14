@@ -402,6 +402,7 @@ CASE_INFO = {
     "launch-share-page": Case("launch", TARGET),
     "launch-noindex": Case("launch", TARGET),
     "launch-debug": Case("launch", TARGET),
+    "launch-sitemap": Case("launch", TARGET),
 }
 CASES = list(CASE_INFO)
 

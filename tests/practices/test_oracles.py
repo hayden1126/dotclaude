@@ -5956,6 +5956,10 @@ class LaunchCases(unittest.TestCase):
         self.check_case("launch-debug")
         self.check_variants("launch-debug", {"good-off-in-prod": "pass"})  # a 404 for everyone in production
 
+    def test_launch_sitemap(self):
+        self.check_case("launch-sitemap")
+        self.check_variants("launch-sitemap", {"good-route": "pass"})  # app/sitemap.xml/route.ts
+
 
 @unittest.skipUnless(PGLITE_OK, NO_PGLITE)
 class RlsMissingVariants(unittest.TestCase):
