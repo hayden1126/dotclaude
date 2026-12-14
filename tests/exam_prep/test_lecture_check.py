@@ -13,8 +13,10 @@ span divided by the speed (1 off passes); a depth label that isn't S33's or hold
 words; an empty Given; a notes id the page lacks, two link bases or one that isn't https://, a link
 in another form; no ## Skip, one with no item or not last (`- none` passes); another heading; a
 `{{` left; no title. With --plain, sections named as text (`§x.y Title`, joined by `, `) pass;
-any other Notes form or any link fails. Exit 0 with a
-LECTURE PLAN OK line, 1 on a failure, 2 on bad usage: a missing plan or notes page, one that isn't
+any other Notes form or any link fails. A cram order beside the plan (or named by --cram) must
+carry the `**Lecture plan:**` line with the intro's minutes and days: a missing line or a mismatch
+fails naming both files; with no cram order the plan passes alone. Exit 0 with a LECTURE PLAN OK
+line, 1 on a failure, 2 on bad usage: a missing plan, notes page or --cram file, one that isn't
 UTF-8, an unknown flag."""
 import contextlib
 import importlib.util
@@ -228,6 +230,77 @@ class LecturePlan(unittest.TestCase):
             with self.subTest(notes=bad):
                 self.fails(self.plain().replace("Notes: §1.1 Section", f"Notes: {bad}"), message,
                            "1. 2026", "--plain")
+
+    # ---- the cram order's **Lecture plan:** line (FB-031) ----
+
+    LINE = "**Lecture plan:** practice/lecture-plan.md (70 min over 2 days)"
+
+    def with_cram(self, cram, *flags, plan=None, beside=True):
+        """Run on the fixture plan in a fresh practice/ folder, a cram order (cram text, or None for
+        none) written beside it or, with beside False, elsewhere and named by --cram."""
+        hub = tempfile.mkdtemp(dir=self.tmp)
+        os.makedirs(os.path.join(hub, "practice"))
+        path = os.path.join(hub, "practice", "lecture-plan.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(read(FIXTURE) if plan is None else plan)
+        args = [sys.executable, LECTURE_CHECK, path, *flags]
+        if cram is not None:
+            where = os.path.join(hub, "practice" if beside else "", "cram-order.md")
+            with open(where, "w", encoding="utf-8") as f:
+                f.write(cram)
+            if not beside:
+                args += ["--cram", where]
+        if "--plain" not in flags:
+            args += ["--notes", self.notes]
+        r = subprocess.run(args, capture_output=True, text=True, timeout=60, cwd=hub)
+        return r.returncode, r.stdout, r.stderr
+
+    def cram(self, line=None):
+        text = read(os.path.join(SITE, "practice", "cram-order.md"))
+        return text if line == "" else text.replace("## Short plan", (line or self.LINE) + "\n\n## Short plan", 1)
+
+    def test_a_cram_order_beside_the_plan_carries_its_line(self):
+        matched = OK + "; the cram order's Lecture plan line matches"
+        for name, kwargs in (("beside", {}), ("named by --cram", {"beside": False})):
+            with self.subTest(name):
+                rc, out, err = self.with_cram(self.cram(), **kwargs)
+                self.assertEqual((rc, err, out.strip()), (0, "", matched))
+        rc, out, err = self.with_cram(self.cram(), "--plain", plan=self.plain())
+        self.assertEqual((rc, err), (0, ""), out)
+        # No cram order: the plan passes alone.
+        rc, out, err = self.with_cram(None)
+        self.assertEqual((rc, err, out.strip()), (0, "", OK))
+
+    def test_a_missing_or_mismatched_cram_line_fails_naming_both(self):
+        rc, out, err = self.with_cram(self.cram(""))
+        self.assertEqual(rc, 1, out)
+        self.assertRegex(err, r"lecture_check: \S*practice/cram-order\.md: no \*\*Lecture plan:\*\* "
+                              r"practice/lecture-plan\.md \(<M> min over <D> days\) line, and "
+                              r"\S*practice/lecture-plan\.md is beside it")
+        line = next(k for k, t in enumerate(self.cram().splitlines(), 1) if t.startswith("**Lecture plan:**"))
+        for said, plan in (("75 min over 2 days", "70 min over 2 days"),
+                           ("70 min over 3 days", "70 min over 2 days")):
+            with self.subTest(said):
+                rc, out, err = self.with_cram(self.cram(self.LINE.replace("70 min over 2 days", said)))
+                self.assertEqual(rc, 1, out)
+                self.assertRegex(err, rf"cram-order\.md:{line}: the \*\*Lecture plan:\*\* line says {said}, "
+                                      rf"\S*practice/lecture-plan\.md:3's intro {plan}")
+        # A plan that grew (its own sums right) and a cram line left behind.
+        grown = self.edited(("70 min at", "75 min at"), ("(40 min)", "(45 min)"),
+                            ("watch 0:00-30:00 (20 min)", "watch 0:00-37:30 (25 min)"))
+        self.assertEqual(self.run_on(grown)[0], 0)
+        rc, out, err = self.with_cram(self.cram(), plan=grown)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("line says 70 min over 2 days", err)
+        self.assertIn("lecture-plan.md:3's intro 75 min over 2 days", err)
+        rc, out, err = self.with_cram(self.cram("**Lecture plan:** practice/lecture-plan.md (70 minutes)"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn(f"cram-order.md:{line}: the lecture plan line is **Lecture plan:** "
+                      "practice/lecture-plan.md (<M> min over <D> days)", err)
+        r = subprocess.run([sys.executable, LECTURE_CHECK, FIXTURE, "--notes", self.notes, "--cram",
+                            os.path.join(self.tmp, "no-cram.md")], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("lecture_check: no ", r.stderr)
 
     def test_the_skip_section(self):
         text = read(FIXTURE)

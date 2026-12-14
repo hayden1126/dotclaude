@@ -2,6 +2,7 @@
 """Check the lecture plan (08-practice step 7, FB-031), from the hub root.
 
   lecture_check.py [practice/lecture-plan.md] [--notes _build/notes.html] [--plain]
+                   [--cram practice/cram-order.md]
 
 The lecture plan is templates/lecture-plan.md.tmpl filled, for a student who learns from the
 lecture recordings (PLAN.md's `- Study: lectures`): a `# Lecture plan: <exam>` title, an intro line
@@ -20,6 +21,12 @@ words alone; Given is empty; a notes link's id isn't an id in the notes page, th
 don't share one https:// base (the published page), or a notes link is written in another form
 (cram_check.py's notes_links and OTHER_LINK, imported rather than copied, name which); ## Skip is
 missing, not last, or holds no item; another heading appears; or a `{{` placeholder is left.
+
+When a cram order sits beside the plan (cram-order.md in the plan's folder, or the file --cram
+names), it must carry the `**Lecture plan:** practice/lecture-plan.md (<M> min over <D> days)` line
+(cram_check.py checks its form and place), and that line's M and D must equal the plan's intro: a
+missing line, or minutes or days that differ, fails, naming both files' lines. With no cram order
+beside it the plan passes alone; a --cram file that doesn't exist is a usage error.
 
 With --plain, for plain-text notes (04-write step 6: no notes page), a row's Notes field names its
 sections as text (`Notes: §x.y Title`, several joined by `, `, so a title holds no comma and no
@@ -239,24 +246,64 @@ def check(lines, ids, plain=False):
     return bad, f"{rows} lectures, {total} min{speed} over {len(days)} days; {tail}"
 
 
+def cram_line(plan, lines, cram, cram_lines):
+    """The cram order's problems with its **Lecture plan:** line against the plan's intro."""
+    intro = None
+    for n, t in lines[1:]:
+        if DAY.match(t):
+            break
+        m = INTRO.match(t)
+        if m:
+            intro = (n, int(m.group(2)), int(m.group(4)))
+            break
+    found = [(n, t) for n, t in cram_lines if t.startswith("**Lecture plan:**")]
+    if not found:
+        return [f"{cram}: no {cram_check.LECTURE_FORM} line, and {plan} is beside it: add the line, "
+                "its minutes and days as the plan's intro gives them"]
+    n, t = found[0]
+    m = cram_check.LECTURE_PLAN.match(t)
+    if not m:
+        return [f"{cram}:{n}: the lecture plan line is {cram_check.LECTURE_FORM}"]
+    if intro is None:
+        return []  # the plan's own check names the missing intro
+    said = (int(m.group(1)), int(m.group(2)))
+    if said != intro[1:]:
+        return [f"{cram}:{n}: the **Lecture plan:** line says {said[0]} min over {said[1]} days, "
+                f"{plan}:{intro[0]}'s intro {intro[1]} min over {intro[2]} days"]
+    return []
+
+
+def read_text(path):
+    """The file's text, or None after naming the problem (exit 2)."""
+    if not os.path.isfile(path):
+        print(f"lecture_check: no {path}", file=sys.stderr)
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except UnicodeDecodeError:
+        print(f"lecture_check: {path} isn't UTF-8 text", file=sys.stderr)
+        return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Check the lecture plan (08-practice, FB-031).")
     ap.add_argument("plan", nargs="?", default=os.path.join("practice", "lecture-plan.md"))
     ap.add_argument("--notes", default=os.path.join("_build", "notes.html"))
     ap.add_argument("--plain", action="store_true",
                     help="plain-text notes (04-write step 6): no notes page; rows name their sections as text")
+    ap.add_argument("--cram", help="the cram order whose **Lecture plan:** line must match the plan "
+                                   "(default: cram-order.md beside the plan, when it exists)")
     args = ap.parse_args(argv)
+    cram = args.cram
+    if cram is None and os.path.isfile(os.path.join(os.path.dirname(args.plan), "cram-order.md")):
+        cram = os.path.join(os.path.dirname(args.plan), "cram-order.md")
     texts = []
-    for path in (args.plan,) if args.plain else (args.plan, args.notes):
-        if not os.path.isfile(path):
-            print(f"lecture_check: no {path}", file=sys.stderr)
+    for path in ((args.plan,) if args.plain else (args.plan, args.notes)) + ((cram,) if cram else ()):
+        text = read_text(path)
+        if text is None:
             return 2
-        try:
-            with open(path, encoding="utf-8") as f:
-                texts.append(f.read())
-        except UnicodeDecodeError:
-            print(f"lecture_check: {path} isn't UTF-8 text", file=sys.stderr)
-            return 2
+        texts.append(text)
     lines = list(enumerate(texts[0].splitlines(), 1))
     while lines and not lines[0][1].strip():
         lines.pop(0)
@@ -268,9 +315,15 @@ def main(argv=None):
             print(f"lecture_check: {args.notes}: a <![ section html.parser can't read", file=sys.stderr)
             return 2
     bad, summary = check(lines, parser.ids, args.plain)
+    if cram:
+        bad += cram_line(args.plan, lines, cram, list(enumerate(texts[-1].splitlines(), 1)))
+        summary += "; the cram order's Lecture plan line matches"
     for b in bad:
-        print(f"lecture_check: {args.plan}:{b}" if b[0].isdigit() else f"lecture_check: {args.plan}: {b}",
-              file=sys.stderr)
+        if cram and b.startswith(cram + ":"):
+            print(f"lecture_check: {b}", file=sys.stderr)
+        else:
+            print(f"lecture_check: {args.plan}:{b}" if b[0].isdigit() else f"lecture_check: {args.plan}: {b}",
+                  file=sys.stderr)
     if bad:
         return 1
     print(f"LECTURE PLAN OK: {summary}")

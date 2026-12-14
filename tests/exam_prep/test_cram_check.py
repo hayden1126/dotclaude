@@ -634,6 +634,9 @@ class Cram(unittest.TestCase):
                 self.assertEqual(rc, 0, err)
                 self.assertNotIn("Lecture plan", err)
         text = self.lecture("## Short plan")
+        # The line stays optional here: cram_check.py never reads the plan, so an order naming one
+        # that isn't beside it passes (lecture_check.py is the cross-check, from the plan's side).
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "lecture-plan.md")))
         rc, out, err = self.run_on(text)
         self.assertEqual((rc, err, out.strip()), (0, "", self.CRAM_OK))
         rc, out, err = self.run_plain(self.plain_of(text))
