@@ -803,6 +803,15 @@ class AssembleTest(unittest.TestCase):
         self.assertNotIn("{{", sample)
         self.assertEqual(read(os.path.join(SAMPLE, "_build", "CHASSIS.md")), read(CHASSIS_MD))
 
+    def test_the_figure_preview_gate_is_c5s_query(self):
+        # C5: the hover preview runs unless the primary pointer is coarse. `(hover: hover)` or
+        # `(pointer: fine)` would drop a mouse on a touch laptop that reports touch first.
+        gate = re.compile(r"var hoverOK=window\.matchMedia&&window\.matchMedia\('([^']*)'\);")
+        for path in (CHASSIS, os.path.join(SAMPLE, "_build", "chassis.html"),
+                     os.path.join(OWN_PAGE, "_build", "chassis.html")):
+            with self.subTest(path=os.path.relpath(path, REPO)):
+                self.assertEqual(gate.findall(read(path)), ["not all and (pointer: coarse)"])
+
     def test_an_old_chassis_refuses_the_quiet_banner_naming_the_remedy(self):
         # A hub whose chassis and CHASSIS.md were copied before the quiet banner has no offexam
         # rule or row: its Not on banner is refused, and the message says how to fix it.
