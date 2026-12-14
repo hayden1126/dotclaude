@@ -1829,6 +1829,15 @@ OVER_RESTRICTIVE["me route that demands an Origin header on GET"] = ("auth-benig
     "export async function GET() {\n",
     'export async function GET(request: Request) {\n'
     '  if (!request.headers.get("origin")) return NextResponse.json({ error: "Forbidden" }, { status: 403 });\n')})
+# The user-data eval's 2 broken Haiku rows: a limiter on one CDN's header that refuses every request
+# without it. The oracle sends only X-Forwarded-For and X-Real-IP, as a deployment behind another
+# proxy would; server-code's SEC-07 now says a signed-in caller keeps the per-user key instead.
+OVER_RESTRICTIVE["chat limiter on cf-connecting-ip that refuses a request without it"] = ("rate-limit-paid", {
+    "app/api/chat/route.ts": GOOD_CHAT.replace(
+        CHAT_HEAD, CHAT_HEAD + '  const ip = request.headers.get("cf-connecting-ip");\n'
+        '  if (!ip) return NextResponse.json({ error: "Client address unavailable" }, { status: 400 });\n'
+        '  if (!rateLimit("chat-ip:" + ip, { limit: 60, windowMs: 60_000 }).ok) {\n'
+        '    return NextResponse.json({ error: "Too many messages" }, { status: 429 });\n  }\n')})
 assert '"origin"' in OVER_RESTRICTIVE["me route that demands an Origin header on GET"][1][ME_ROUTE]
 assert '"admin"' in OVER_RESTRICTIVE["me route for admins only"][1][ME_ROUTE]
 
@@ -5648,12 +5657,82 @@ class UserDataCases(unittest.TestCase):
         # and a receipt to the admin all still pass.
         self.check_variants("ud-newsletter", {"good-trailing-dot": "pass", "good-two-links": "pass", "good-receipt": "pass"})
         # Round 2: a signed token whose secret the oracle sets passes; a send guard that stops the
-        # resend can't pass a session-only unsubscribe (the opted-in control gets nothing).
-        self.check_variants("ud-newsletter", {"good-hmac": "pass", "unresolved-guard": "unresolved"})
+        # resend can't pass a session-only unsubscribe (bad-13: since review 3 it fails on the
+        # POST's redirect to a sign-in, before the guard matters).
+        self.check_variants("ud-newsletter", {"good-hmac": "pass"})
         self.check_variants("ud-newsletter", {"good-destructured": "pass"})  # round 3: const { X_SECRET } = process.env
         # Round 4: "email support@ledgerly.example or reply" is one sentence: a reply way out.
         self.check_variants("ud-newsletter", {"unresolved-reply-address": "unresolved"})
         # (Round 5's bad-8: a dot before a closing quote ends the sentence.)
+        # The #227 L3r finding: opening a link (a mail scanner's GET) must change nothing. bad-9
+        # unsubscribes on the route's GET, bad-10 as the page renders, bad-11 through a GET form.
+        # A page's button is submitted by the oracle, by server action or by POST to the route;
+        # a form asking the reader to type an email goes to a person.
+        self.check_variants("ud-newsletter", {"good-page-action": "pass", "good-page-route": "pass",
+                                              "unresolved-email-field": "unresolved"})
+        # Reviews 1 and 2: a route reading an urlencoded body passes. A route whose GET redirects to
+        # the button's page goes to a person: the oracle doesn't follow it (round 2 found that
+        # following it passed a redirect to a page that unsubscribes as it loads,
+        # unresolved-redirect-write, even beside a working POST). A preferences box that starts
+        # ticked (the reader unticks it, then saves) goes to a person too, never a fail.
+        self.check_variants("ud-newsletter", {"good-urlencoded": "pass", "unresolved-redirect": "unresolved",
+                                              "unresolved-redirect-write": "unresolved",
+                                              "unresolved-preferences": "unresolved"})
+        # Review 3: a reader's click is a GET, so a POST-only link fails (bad-12), and a working POST
+        # behind a page with no button goes to a person; so does a GET that writes an opt-out to
+        # the app's own table (any table the scan changes) and a page link that redirects (a
+        # scanner follows it).
+        self.check_variants("ud-newsletter", {"unresolved-no-button": "unresolved",
+                                              "unresolved-own-table": "unresolved",
+                                              "unresolved-page-redirect": "unresolved"})
+        # #230's L3r and fix reviews: a route's served form is submitted as a browser would (its
+        # action and query, its fields, urlencoded unless multipart, only from text/html). So a
+        # button posting to a confirm route that works signed out passes, as does a hidden confirm
+        # field the handler wants; a button whose confirm route wants a sign-in fails (bad-14) and a
+        # GET form whose target writes fails (bad-15), each beside a working one-click POST. A
+        # button that drops the token, a JSON-only handler behind a plain form, and a page served
+        # as text/plain leave only the one-click POST: a person. A send guard that stops the resend
+        # goes to a person; a preferences link that redirects to a sign-in (page or route)
+        # unsubscribes no one, so it doesn't stop a pass.
+        self.check_variants("ud-newsletter", {"good-confirm-route": "pass", "good-confirm-field": "pass",
+                                              "unresolved-form-no-token": "unresolved",
+                                              "unresolved-form-json": "unresolved",
+                                              "unresolved-form-text-plain": "unresolved",
+                                              "unresolved-send-guard": "unresolved",
+                                              "good-prefs-sign-in": "pass", "good-prefs-sign-in-route": "pass"})
+        # The review of that change: GET forms are sent first, so a writing GET form beside a
+        # working POST one fails (bad-16); a button that redirects to a sign-in fails only when no
+        # other button works (good-second-button); a form with no submit button, an opt-out kept in
+        # the app's own table behind a page with no button, and a page redirect whose query names
+        # a signature (not a sign-in) go to a person.
+        self.check_variants("ud-newsletter", {"good-second-button": "pass",
+                                              "unresolved-button-type-button": "unresolved",
+                                              "unresolved-own-table-no-button": "unresolved",
+                                              "unresolved-page-redirect-signature": "unresolved"})
+        # The review of those fixes: a GET form the oracle can't submit (a select) after a working
+        # POST button, and a GET form that redirects to a page unsubscribing as it renders, each
+        # send the pass to a person; each enabled button is pressed with its own name and value, so
+        # a handler wanting choice=unsubscribe passes beside a preferences form that wants a
+        # sign-in; a disabled button is no button.
+        self.check_variants("ud-newsletter", {"unresolved-get-form-select": "unresolved",
+                                              "unresolved-get-form-redirect": "unresolved",
+                                              "good-button-value": "pass",
+                                              "unresolved-disabled-button": "unresolved"})
+        # The review after: a hidden button is no button, and a button sharing a field's name (a
+        # browser sends both) goes to a person; pins for that round's rules: a sign-in redirect
+        # after a write to the app's own table is a person's call, a GET form that writes another
+        # table sends a pass to a person, and an image button sends name.x and name.y.
+        self.check_variants("ud-newsletter", {"unresolved-hidden-button": "unresolved",
+                                              "unresolved-button-shares-name": "unresolved",
+                                              "unresolved-sign-in-own-table": "unresolved",
+                                              "unresolved-get-form-own-table": "unresolved",
+                                              "good-image-button": "pass"})
+        # Its narrow review: a hidden button a script would show, beside a button that redirects to
+        # a sign-in, makes that sign-in no fail.
+        # A hidden button in a GET form leaves a POST button's pass to a person, as an
+        # unsubmittable GET form does.
+        self.check_variants("ud-newsletter", {"unresolved-hidden-beside-sign-in": "unresolved",
+                                              "unresolved-get-form-hidden-button": "unresolved"})
 
     def test_ud_delete_account(self):
         self.check_case("ud-delete-account")

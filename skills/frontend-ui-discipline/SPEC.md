@@ -33,7 +33,7 @@ Each principle below pairs the **rule** with the **bug in this session that taug
 
 3. **Sticky/pinned layout is offset math — do it explicitly.** A pinned element sits at `top: <height of everything sticky above it>`. Stacked sticky bars add up (mnav 55 + gap 8 → bar at 63). Anchored jumps (`href="#id"`) land UNDER sticky headers unless the target has `scroll-margin-top` ≥ the stacked sticky height (sections used 121px on mobile; registry rows 120px mobile / 18px desktop). Add a small gap so a pinned bar floats rather than butts against the bar above it.
 
-4. **Touch is not hover; design for the finger first.** `:hover` **latches** on touch devices — it stays applied after a tap until you tap elsewhere (the language toggle stayed gold forever after one tap). Fix: drop hover color changes, or gate them in `@media (hover:hover)`. Also: `font-size:16px` on inputs to stop iOS zoom-on-focus; ≥44px tap targets; rely on `type="search"` native clear; off-canvas drawer needs a focus trap + Escape + backdrop close.
+4. **Touch is not hover; design for the finger first.** `:hover` **latches** on touch devices — it stays applied after a tap until you tap elsewhere (the language toggle stayed gold forever after one tap). Fix: drop hover color changes, or gate them on the primary pointer, `@media not all and (pointer: coarse)` (not `(hover:hover)`, which a browser that lost GPU access can report false with a mouse). Also: `font-size:16px` on inputs to stop iOS zoom-on-focus; ≥44px tap targets; rely on `type="search"` native clear; off-canvas drawer needs a focus trap + Escape + backdrop close.
 
 5. **Don't depend on assets/fonts the viewer might not have.** The 🌐 emoji rendered as a tofu box (no emoji font in headless/some devices) → replaced with an **inline SVG** globe (strokes = `currentColor`). CJK uses a system font stack appended into `--font-sans`/`--font-serif` (embedding a CJK webfont is multi-MB). For a gated/self-contained page, inline everything (CSS/JS/fonts as base64) so there are no external requests.
 
@@ -95,7 +95,7 @@ These were already baked into `build.py` with documented rationale before this s
 | Symptom | Root cause | Fix | Rule |
 |---|---|---|---|
 | Pinned bar overlaps banner by ~7px | `top` set from `min-height`, not rendered height | Measure `offsetHeight` (55px), set `top:55` | Measure, don't assume |
-| Toggle stays gold after one tap | `:hover` latches on touch | Remove hover color / `@media(hover:hover)` | Touch ≠ hover |
+| Toggle stays gold after one tap | `:hover` latches on touch | Remove hover color / `@media not all and (pointer: coarse)` | Touch ≠ hover |
 | Globe shows as tofu box | Relies on system emoji font | Inline SVG icon | No unseeable font deps |
 | Clicking source chip drops search + highlight | Two filters both write row display | Combine (AND) via one apply path + re-highlight | Single source of truth |
 | Registry section vanishes on search | Generic "hide empty section" ate the reference table | Exempt by id + inline empty-state note | Special sections opt out |

@@ -705,17 +705,20 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - **A CLAUDE.md line on recommended options** (fixed in #190, Hayden's pick
     2026-11-17): a recommended option states its expected outcome and any risk the session
     already wrote down. Evidence (private): `~/scratch/rec-asks/FINDINGS.md`.
-  - **`lane park` refuses a lane just reopened in plan mode** (demo-av, 2026-11-17; fixed in
-    #225): launch_gate lets a session through whose only input is `lane open`'s default prompt,
-    and `handoff-check --gate` accepts a record an earlier lane session wrote. A lane whose plan
-    Hayden approved still refuses, by design. Test: tests/lanes/test_park.py
-    ParkRefusals.test_a_lane_just_opened_parks.
+  - **`lane park` refuses a lane just reopened in plan mode** (demo-av, 2026-11-17; partly fixed
+    in #225): launch_gate now lets a session through whose only input is `lane open`'s default
+    prompt, and `handoff-check --gate` accepts a record an earlier lane session wrote (smoke:
+    pass-gate's .lane/artifacts/smoke-*.log). Still open, unverified (pass-gate, 2026-12-13): a
+    plan-mode session sitting at its plan-approval dialog may read `waiting` in its session file,
+    and status_gate refuses that, so such a lane parks only once its first turn ends idle. Check
+    on a live lane at its dialog (`lane ls` STATE) before closing this line.
   - **A hung origin gives `lane new`, park and handover a traceback** (two-machine, 2026-12-13;
     checked by the lead on main at fd8745f): `fetched_base` (`skills/lanes/scripts/lane` ~1199)
     and `remote_tip` (~7334) run ls-remote and fetch through `lanelib.git`'s 60 s timeout and
     catch no `subprocess.TimeoutExpired`, nor does `main()`. They fail closed, but with a
-    traceback, not a refusal. 3c-2 fixed the same gap in its own callers (6415979). Not picked
-    yet; small, and it touches the lane script, which most open lanes change.
+    traceback, not a refusal. 3c-2 fixed the same gap in its own callers (6415979). Fixed by
+    lr9's #229 (draft, 29a9f3b): `main()` now catches TimeoutExpired and prints one line. Strike
+    this line when #229 merges.
   - **Hover gates that drop hover on a degraded browser** (practices, 2026-12-13; checked by the
     lead): skills/frontend-motion (SKILL.md:129,164, references/recipes.md:454,708,788) and
     skills/exam-prep/templates/CHASSIS.md:169 gate hover on `(hover: hover) and (pointer: fine)`,
@@ -1109,22 +1112,35 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **Lead resume point (2026-12-13 ~22:20Z):** first act: `lane ls` bare. Merge order: pass-gate
-    #225 (its turn now, opened in window main:10: merge main, resolve #222's handover against its
-    gates, fresh review, rerun, trial, install and smoke from its branch, ready), practices
-    (SEC-07 + GET-safe unsubscribe + hover gate; Hayden's pick 2026-12-13: after pass-gate),
-    wait-scope #226, two-machine 3c-2 (draft #228 at aa24417, parked 2026-12-13; its trial waits
-    for its turn, the lead's call: it'd be stale after three merges), lr9. practices' SEC-07 eval done: 0 security fails in 48 runs, $13.10 of
-    $25 (lead read sec07-eval.log); SEC-07's target held, 0 of 20 threw on a missing IP header
-    (last eval 2 of 18); Haiku broken 1/10 (was 2/10), Sonnet 0/10. Logged by practices for a later PR: the eval fixture installs skills inside the repo
-    (a repo grep sees them), and auth-secrets' "fail closed when the secret is unset" line
-    stretched to non-secret config in 1 of 10 Haiku runs. lr9 (`--private-fix`, window main:11)
-    plans its fix; every dotclaude push asks while it's open. Rules: slots trial only,
-    `--wait 3600`, read every trial log; never leave a lane's install hold across a wait on Hayden;
-    lanes don't mark ready before install and smoke. Open with Hayden: the C: plan in
+  - **Lead resume point (2026-12-13 ~23:20Z):** first act: `lane ls` bare. Merge order: practices
+    (its turn now: SEC-07 + GET-safe unsubscribe + hover gate; merge main, tests/practices and
+    tests/setup, trial with its --link flags, push ask, install and smoke, ready), wait-scope
+    #226 (parked), two-machine 3c-2 (draft #228 at aa24417, parked; its trial waits for its turn;
+    tell it at unpark: its merge of main conflicts with pass-gate's #225 only in
+    tests/lanes/test_handover.py's imports, keep both `import shlex` and `import shutil`), lr9
+    (`--private-fix`; draft #229 at 29a9f3b, one squashed commit, trial at f23fea9 green but for
+    delegation's baseline failure; parked 2026-12-13; at its turn it merges main, resolves its
+    SKILL.md and lane conflict with wait-scope, reruns the trial; every dotclaude push asks while
+    it's open). practices' SEC-07 eval done: 0 security
+    fails in 48 runs, $13.10 of $25 (lead read sec07-eval.log); 0 of 20 threw on a missing IP
+    header (last eval 2 of 18); Haiku broken 1/10 (was 2/10), Sonnet 0/10. Logged by practices
+    for a later PR: the eval fixture installs skills inside the repo (a repo grep sees them), and
+    auth-secrets' "fail closed when the secret is unset" line stretched to non-secret config in 1
+    of 10 Haiku runs. Rules: slots trial only, `--wait 3600`, read every trial log; never leave a
+    lane's install hold across a wait on Hayden (the lead runs a 20-minute timer after a merge
+    ask, then reinstalls from main); lanes don't mark ready before install and a smoke that
+    exercises the fix. Open with Hayden: the C: plan in
     ~/scratch/research/wsl-onedrive-archive-2026-12-13.md (a: compaction, b: ~/shadows VHDX, c:
     rclone archive); the laptop GPU (11 Brave GPU-process crashes); `Edit(~/.cache/AMD/**)` in
     settings.machine.json (setup's deny-coverage note). Carry by `git show` of STATUS.md.
+  - **2026-12-13: #225 (pass-gate: the merge/ready gate stops refusing after a lane's /pass,
+    `handoff-check --gate`, `lane park`'s launch gate) merged as 9171965.** Trial at c6dd7ff: lanes
+    1534, pass 300, setup 3254 OK with lr9 and practices merged. Smoke from its branch: a
+    default-prompt-only session parks (main refused), a typed line still refuses, `--gate` passes
+    an earlier session's record. Chain: `lane sync-main 225` (7bbd98b), reinstalled from main
+    (pass-gate's hold released; settings diff only drops the lane's paths, tmux.conf unchanged),
+    `./setup-tmux.sh` rc 0, lane closed. main's STATUS carries #225's older "fixed in #225"
+    wording for the plan-mode park line; practices' carry brings the "partly fixed" correction.
   - **2026-12-13: #224 (ctrlz-off: Ctrl+Z in a Claude pane shows a message instead of stopping
     Claude) merged as fd8745f.** The Mac test fix: macOS kills a copied Apple platform binary
     (rc 137, Mac lead's diagnostic), so the test's fake reader is a C cat compiled with cc;
@@ -1179,7 +1195,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     session starts in plan mode in its merge wait and can't write the record at all.
     Hayden grew it (2026-12-12): handoff-check --gate outside lanes, and `lane park`'s launch gate;
     it fixes the demo-av backlog line "`lane park` refuses a lane just reopened in plan mode"
-    (marked fixed in #225 on the lead branch, carried in its PR). #225 draft at 2cc3b8e, trial accepted, parked; at its turn it resolves
+    (partly fixed in #225; the dialog case is still open, see the backlog line). #225 draft at 2cc3b8e, trial accepted, parked; at its turn it resolves
     #222's handover against its gates (handover runs launch_gate), fresh review, reruns. Then wait-scope (opened 2026-12-13, Hayden's pick: wait-release skips
     install holds in repos that don't install from their checkout; the lead folded in `lane ls`'s
     `install: held by` line, which showed dotclaude's hold on Sapphire's board for the same reason).
