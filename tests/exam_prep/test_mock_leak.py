@@ -7,7 +7,7 @@ attributes too, a link among them), a soft hyphen or a comment, in another case,
 break or a no-break space, after a CDATA section's first > outside SVG (terminated or not), in
 an SVG title split by markup or CDATA, or split by a child of SVG text, a <font> tag or any format
 character; so does the key's title or STOP phrase. Another
-mock's key and the values file count too. A value inside a longer word, and a short value, don't
+mock's key and the values file count too (its table row lines parse and aren't searched). A value inside a longer word, and a short value, don't
 count. A Markdown page (the cram order) is read with its emphasis and code marks dropped, both
 ways for underscores, as written and as HTML (a <br>, an entity), its blockquote marks and links
 read as text, each copy counted once, a LaTeX page with its markup, colors, escapes and comments
@@ -301,6 +301,21 @@ class Leak(unittest.TestCase):
         self.assertEqual(rc, 1, out + err)
         self.assertIn("mock-exam1-2-key.md Q1(a): its answer is in the page", out)
         self.assertIn("mock-values-key.md exam1-2 Q3(b): its answer is in the page", out)
+
+    def test_a_values_files_row_lines_parse_and_its_parts_are_still_checked(self):
+        # mock_key.py writes a table answer's rows (K04) after their part's line: they aren't
+        # searched, while the part's own value still is.
+        values = self.write("mock-values-key.md", "# KEY VALUES: the mocks' computed answers\n\n> **STOP.**\n\n"
+                            "## exam1-2\n\n- Q3(b): eleven spanning trees\n- Q3(b).1: 1 | AB | kept edge\n"
+                            "- Q3(b).2: 2 | BC | kept edge\n")
+        page = self.edit("</main>", "<p>1 | AB | kept edge</p></main>")
+        rc, out, err = self.run_on(page, args=[os.path.join(self.tmp.name, "edited.html"), KEY, values])
+        self.assertEqual(rc, 0, out + err)
+        page = self.edit("</main>", "<p>eleven spanning trees</p></main>")
+        rc, out, err = self.run_on(page, args=[os.path.join(self.tmp.name, "edited.html"), KEY, values])
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("mock-values-key.md exam1-2 Q3(b): its answer is in the page", out)
+        self.assertNotIn("Q3(b).", out)
 
     def test_a_values_file_with_no_values_is_fine(self):
         values = self.write("mock-values-key.md", "# KEY VALUES: the mocks' computed answers\n\n> **STOP.**\n\n## proofs\n")

@@ -526,13 +526,13 @@ evidence ids.
   `references/feedback-log.md`, `references/lessons.md`, `templates/CHASSIS.md`,
   `templates/CONVERT.md`, `templates/MOCK.md`, `templates/PLAN.md.tmpl`, `templates/STYLE.md`,
   `templates/agent-briefs.md`, `templates/cram-order.md.tmpl`, `templates/hub-CLAUDE.md.tmpl`,
-  `templates/notes-chassis.html`, `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/04-write.md`,
+  `templates/notes-chassis.html`, `templates/verify-mock-key.py`, `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/04-write.md`,
   `workflows/05-verify.md`, `workflows/06-site.md`, `workflows/07-cheatsheet.md`, `workflows/08-practice.md`, `workflows/09-tutor.md` and
   `workflows/11-next-exam.md`, each baseline 2026-12-14; `templates/lecture-plan.md.tmpl`, new,
   baseline 2026-12-14; `scripts/lecture_check.py`, new, and `scripts/cram_check.py`,
   `scripts/linkcheck.py`, `scripts/mock_leak.py` and `scripts/ed-pull`, which carry no date. Outside the skill, the tests
   `tests/exam_prep/test_lecture_check.py`, new, and `test_cram_check.py`, `test_assemble.py`,
-  `test_linkcheck.py`, `test_mock_leak.py`, `test_verify_page.py` and `test_ed_pull.py`, with a new own-page fixture under
+  `test_linkcheck.py`, `test_mock_key.py`, `test_mock_leak.py`, `test_verify_page.py` and `test_ed_pull.py`, with a new own-page fixture under
   `tests/exam_prep/fixtures/`, a new lecture plan fixture `fixtures/mock/lecture-plan.md`, and
   the fixture chassis `fixtures/site/_build/chassis.html`.
 - **Changes:**
@@ -694,6 +694,14 @@ evidence ids.
   - FB-157: a cram-night Misses tier or lifted hold's reply says the new rows are in
     `practice/cram-order.md`, that the page's map still shows the earlier order, and offers the
     republish (`08-practice` steps 8.4 and 8.6, "Changing the notes or a sheet") (round 4 review).
+  - K04: with a checker, a key's trace table rows are asserted: `value(slug, "Q2(a).N", cells)`
+    per row, the first cell its step, written to `practice/mock-values-key.md` after the part's
+    line and copied from there; `mock_key.py` reads the table right under a part's `Answer:`
+    line (never one in the working) and fails on a row that differs, a row the key lacks, a key
+    row with no value (KEY ROW UNCHECKED) and rows with no part value; a skipped part's rows do
+    nothing, a `reasoned()` part's table isn't compared, and `mock_leak.py` doesn't search row
+    lines (`templates/verify-mock-key.py`, MOCK.md, STYLE S36, `08-practice` step 4, the key
+    recheck brief, K04's As tried) (round 4 review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and

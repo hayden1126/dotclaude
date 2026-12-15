@@ -121,6 +121,14 @@ Conventions: <the tie-break and reporting conventions the answers follow>.
 
 **(a)** Answer: S A B C T, dist(T) = 7
 
+| Step | Finalized | dist |
+|---|---|---|
+| 1 | S | 0 |
+| 2 | A | 2 |
+| 3 | B | 3 |
+
+<one row per step through T, each copied from its `- Q2(a).N:` line>
+
 The finalization order follows the priority queue; ties break alphabetically ([L2 p.4]).
 
 **(b)** Answer: With S to A 1, S to B 2 and B to A -3, A is finalized at 1 before the path S B A of weight -1 is seen.
@@ -145,8 +153,10 @@ The finalization order follows the priority queue; ties break alphabetically ([L
 - When the exam's answer is a table (a trace), the part's answer is that table, one numbered step
   per row, each row the state after that step, right under its `Answer:` line, which keeps the one-line short form `mock_key.py`
   compares (the final order or value); prose steps stay for derivations and proofs (STYLE S36,
-  K04, a trial). No row is worked by hand (hard rule 3, FB-156): with no checker for that trace,
-  the part is a `reasoned()` and its rows are a working cited from its source.
+  K04, a trial). No row is worked by hand (hard rule 3, FB-156): with a checker, each row is a
+  `value()` for its row id (`Q2(a).3`, its Step number), copied from
+  `practice/mock-values-key.md`, and `mock_key.py` asserts it; with no checker for that trace, the
+  part is a `reasoned()` and its rows are a working cited from its source.
 - With no sheet (`07-cheatsheet` skipped), the STOP line says "(75 minutes, no notes)". With no
   checker (PLAN.md's Checker line), its last sentence reads "Every answer is cited from its
   source; `_build/verify/mock_key.py` checks the parts and prints `KEY OK`." instead.

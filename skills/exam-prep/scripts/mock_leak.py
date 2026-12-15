@@ -22,7 +22,8 @@ before the later attempts), so the two phrases aren't searched. Every key counts
 page's own: all the mock pages publish before any attempt. A
 key's answers are its `**(x)** Answer: <value>` lines, each under a `## Question N` heading
 (MOCK.md); the values file mock_key.py writes (practice/mock-values-key.md) has `- Q2(a): <value>`
-lines.
+lines. Its row lines (`- Q2(a).3: 3 | S A | 7`, a table answer's rows) aren't searched: a row's
+cells don't read as one phrase on a page, and the part's own `Answer:` line is searched.
 
 Its result goes to stdout: one line per leak, naming the key and the part and where the page
 holds it (a view and a part id, or none), never the answer (the student may read it before the

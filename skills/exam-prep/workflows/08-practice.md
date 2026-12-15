@@ -141,7 +141,9 @@ as it stands until step 7.5 changes it, and once item 2 has written the first ke
    slugs in MOCKS. With a checker, add per instance an assert that it isn't degenerate (a tie the
    question's stated convention doesn't settle, a step that does nothing, an empty result), testing
    a property and naming the part, never a value, and one `value()` per part the reference can
-   compute, formatted as the key will write it. A trace or table part (most compute parts too) is a
+   compute, formatted as the key will write it. A part whose answer is a table (a trace, STYLE
+   S36) also gets one `value()` per row, for its row id (`Q2(a).3`, the Step number), its cells
+   with the step first, besides its part value for the Answer: line's short form. A trace or table part (most compute parts too) is a
    run on fresh numbers, which the notes never hold: extend the reference when it can't compute
    one, or send the question back (step 3). An extension is a change to the reference: rerun as
    `05-verify` step 5 says, and before trusting it, test it on a worked example a source solves (a
@@ -156,8 +158,9 @@ as it stands until step 7.5 changes it, and once item 2 has written the first ke
    degenerate cases as it works the answer, sending one back (step 3).
 2. `python3 -I _build/verify/mock_key.py` writes every value to `practice/mock-values-key.md`
    and says NO KEY. A failing assert sends that question back for fresh numbers (step 3).
-3. Write each key in MOCK.md's key format. Every computed `Answer:` is copied from
-   `practice/mock-values-key.md`, never worked by hand (hard rule 3). A reasoned part's answer
+3. Write each key in MOCK.md's key format. Every computed `Answer:`, and each row of a table
+   answer (its `- Q2(a).3:` line), is copied from `practice/mock-values-key.md`, never worked by
+   hand (hard rule 3). A reasoned part's answer
    comes from the notes, cited (with no checker, from its cited source, the working shown); a
    true-or-false part's is its verdict with its witness. The key of the mock taken last (the
    harder set, or the one mock) ends with the Variants section: every variant the plan lists that

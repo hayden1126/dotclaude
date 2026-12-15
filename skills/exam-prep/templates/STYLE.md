@@ -152,5 +152,6 @@ from later corrections. A retired rule is struck through and keeps its number. A
   example and the key's answer are that table, one numbered step per row, each row the state after
   that step; prose steps stay for derivations and proofs (K04, a trial). No row is worked by hand
   (hard rule 3, FB-156): a worked example's rows are copied from the checker's run
-  (`_build/verify/examples.out.md`), and with no checker for that trace, a worked example's or a
-  key's rows are a working cited from its source (in the key, the part's `reasoned()`).
+  (`_build/verify/examples.out.md`), a key's rows, with a checker, are row `value()`s
+  (`Q2(a).3`) that `mock_key.py` asserts, and with no checker for that trace, a worked example's
+  or a key's rows are a working cited from its source (in the key, the part's `reasoned()`).

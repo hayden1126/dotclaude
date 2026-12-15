@@ -1072,10 +1072,11 @@ so nothing you report may show a key: part ids only.
   checker now fails. Check each one's answer against the new sources and the notes as they now
   stand.
 - Fix as `08-practice` step 4 says: a computed answer is copied from `practice/mock-values-key.md`
-  after `python3 -I _build/verify/mock_key.py` writes it, never worked by hand; a reasoned answer
-  is cited from the notes. Leave the mock files as they are: a part whose question would need
+  after `python3 -I _build/verify/mock_key.py` writes it, never worked by hand, and so is each row
+  of a table answer: one `value()` per row for its row id (`Q2(a).3`), its row copied from that
+  `- Q2(a).3:` line; a reasoned answer is cited from the notes. Leave the mock files as they are: a part whose question would need
   rewording is reported `question`. Its key's answer goes: its line reads `**(x)** Answer:
-  Skipped tonight: <slug> <part id> needs rewording.` and the working under it is deleted, since
+  Skipped tonight: <slug> <part id> needs rewording.` and the table and working under it are deleted, since
   the student reads the key after the attempt and must not find an answer you judged no longer
   fits (the slug and part id keep the line from being another key's answer, which the leak check
   would flag). Its part id goes into `SKIP` in `_build/verify/mock_key.py` (`{"<slug>":
