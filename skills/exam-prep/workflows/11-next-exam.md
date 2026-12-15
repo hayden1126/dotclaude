@@ -93,7 +93,8 @@ message, hard rule 11), only its per-exam questions, each only when the reading 
    for this exam, any new files, rows still reserved for a later exam, and every row that is
    `out` or was `in` for the finished exam: on this exam, or not. That answer makes the exam
    cumulative or not: a row counts toward it only when this exam's range covers pages or slides
-   the finished exam used. A deck split across exams, `in` for its later range only, doesn't make
+   the finished exam or any earlier one used, an archived exam's included (its ranges are in `git
+   show exam/<slug>:MANIFEST.md`). A deck split across exams, `in` for its later range only, doesn't make
    the exam cumulative. For a row this exam covers only in part, ask for its first and its last
    in-scope slide, each as the PDF page or the printed slide number (FB-024: a deck split
    across exams starts partway). Ask too which question sets the student has attempted in full

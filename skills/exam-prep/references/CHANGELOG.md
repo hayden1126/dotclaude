@@ -646,7 +646,7 @@ evidence ids.
     FB-127's Home gains `w05` and `linkcheck.py`. Per-unit publishing after a pilot is held out
     and goes to the backlog as K88 (round 4 review).
   - FB-183: what counts as cumulative: a row counts only when the new exam's range covers pages or
-    slides the finished exam used, so a deck split across exams, `in` for its later range only,
+    slides the finished exam or any earlier one used, so a deck split across exams, `in` for its later range only,
     doesn't make the exam cumulative; question 10 is asked only for an exam that isn't, and a
     cumulative exam always extends the one page (FB-121, FB-180) (`11-next-exam` questions 2 and
     10, the defaults, step 5 item 4, Common mistakes) (round 4 review).
