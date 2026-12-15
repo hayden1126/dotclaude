@@ -29,7 +29,8 @@ needs a Python module that isn't installed (`markdown`, say), run it with
   plan is approved). A changed file replaces its copy: move the old copy to
   `sources/superseded/<date>-<name>` first, never overwrite it, copy the new one in under the
   same MANIFEST row, log the change in STATUS, and run steps 2 and 3 for it again (once the plan
-  is approved, through "A source added"). Once every file in the zip is skipped or copied in, the
+  is approved, through "A source added"); for an `out` row, an archived exam's (FB-183) among them,
+  the copy and the log are all: nothing is extracted again, since the archive is frozen. Once every file in the zip is skipped or copied in, the
   zip and the unpacked folder follow step 4, as originals do: deleted only when the student wants
   the originals gone, else kept, and STATUS logs which (FB-043). Deleting a zip outside `<root>`
   takes the exact command for the student.
@@ -88,7 +89,9 @@ name that is no doc id (`KEY NAMES NO DOC`), a `for ...` cell naming its own row
 (`KEY NAMES ITS OWN DOC`), a filled cell on a row whose Answers isn't `yes`
 (`KEY WITHOUT ANSWERS`), `sections: ...` on a doc with pages (`SECTIONS KEY ON A PAGED DOC`),
 `p.` or `pp.` on a doc without them (`PAGES KEY ON AN UNPAGED DOC`) and a `for ...` cell naming a
-`pending`, `reserved` or `out` set (`KEY NAMES A SET NOT IN SCOPE`). An answers file solves only
+`pending`, `reserved` or `out` set (`KEY NAMES A SET NOT IN SCOPE`), but for an `out` set whose
+blocks an archived extract holds (`_build/extract/<slug>/`, FB-183) in a cell that also names a
+set in scope: that answers file stays whole (`11-next-exam` step 5 item 4). An answers file solves only
 in-scope sets, since a set that can't be extracted gives its answers no home: drop that set from
 the Key cell and cut its pages from the answers file's Scope, or give the answers file the set's
 Scope (a `pending` set's answers file then waits with it, step 5). An answers file that solves

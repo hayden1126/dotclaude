@@ -96,6 +96,9 @@ From the student's ask: the pass, the sections, and the pattern.
   `Conclusion:` line (S4), a cause stated after its effect (S5), a symbol used before it is defined
   (S15), a step whose "why" is missing (S24), and an "it" or "this" whose referent isn't clear;
   causation takes S5 alone.
+- **The sections** are this page's, each with its file directly in `notes/`. A section in a
+  `notes/<slug>/` folder was archived with a finished exam (FB-183) and is frozen: no pass scans or
+  changes it. Say so, and that a cumulative exam's restore brings it back (`11-next-exam` step 5).
 - **Causation** runs only on an ask: its one past run, four readers, had one real finding.
 - **Numbering** reports departures from S3 and from the backbone's `set-` registry (a recipe
   that isn't numbered steps, a fixed set lettered twice or in a section the registry doesn't

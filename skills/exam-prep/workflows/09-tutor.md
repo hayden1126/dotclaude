@@ -90,7 +90,8 @@ picks it up.
   the next waits until that one is struck through. One tab dispatches: a session opened while
   another tab may still be tutoring (ask the student) logs its patches for that tab.
 - Waiting checks, from the log's `## Waiting checks`: with no build running, offer each check to
-  the student (it runs as Step 6 says) and fill in each waiting MANIFEST.md cell (Step 7).
+  the student (it runs as Step 6 says; a line marked `on a restore of <slug>` waits for that
+  restore, unoffered) and fill in each waiting MANIFEST.md cell (Step 7).
 
 ## Step 2: Pick the mode
 
@@ -135,7 +136,9 @@ Settle it before the first part:
   solutions file"). A block reading `No official solution.` sends the part to the next source.
 - Any other set, with a checker: its values from the reference, before the first part (hard rule 3),
   once `selftest.py` prints `ALL PASS` (`05-verify` step 1) and no build runs (Step 1). Copy
-  `<skill>/templates/verify-set-key.py` to `_build/verify/set_key.py` once, add the set's doc id to
+  `<skill>/templates/verify-set-key.py` to `_build/verify/set_key.py` once (a copy whose `baseline
+  as of` date is before 2026-12-14 fails once a set in its SETS is archived: copy the template over
+  it, its SETS and its calls kept), add the set's doc id to
   SETS, and give each part the reference computes a `value()`, every intermediate value on a line of
   its own, and a part whose answer no arithmetic on its numbers gives a `reasoned()` whose why names
   the method and where the notes state it, never the answer: the student sees the edit. `python3 -I
@@ -162,7 +165,9 @@ Settle it before the first part:
   top level while a later exam's set shares it, so find it by the block's header, never by a fixed
   path, with a command that prints file names only: `grep -rlF '### [<DOC> <part>]'
   _build/solutions/`. The stem block and the answers file's page blocks (`### [<answers doc> p.N]`)
-  are found the same way, the source otherwise settled as above. Its **Read:** pointer is the
+  are found the same way, the source otherwise settled as above: with no official solution, its
+  values come from `set_key.py`, which reads `_build/extract/` and its `<slug>/` folders, a
+  top-level extract winning when both hold the doc. Its **Read:** pointer is the
   subsection the How it's tested table in `git show exam/<slug>:_build/backbone.md` gives the part,
   linked on the earlier page's URL (STATUS's `Earlier exams:` line).
 - A part left to the notes (a proof, a justification), and every part when PLAN.md's Checker line
@@ -220,7 +225,7 @@ One part at a time (FB-160):
 FB-165. The items come from sets whose answers the student may see once they answer:
 
 - the true-or-false parts (their `**Shape:**` line says so) of a set whose official solutions are
-  extracted (Step 3's second source);
+  extracted (Step 3's second source, an archived exam's set found as its archived-set bullet says);
 - a taken mock's `Type: true-false` parts, and the Variants section once the mock whose key holds
   it is taken (`08-practice` step 4.3).
 
@@ -473,7 +478,21 @@ each set's own agent writes only its extract.
 Both run before the next questions check (`05-verify` step 5), so no patch dispatches between
 them: once the row names an unattempted set, the check exits 2 (`no file holds <DOC>, ...`)
 until the solutions files hold the answers file's blocks.
-Then `05-verify`, "Official solutions that arrive late", which adds them to the self-test and
+
+A set archived when a later exam got a page of its own (its extract in `_build/extract/<slug>/`,
+FB-183) takes another path: the answers file's MANIFEST.md row takes the set's Scope, `out`, and is
+copied in and rendered all the same, and one agent writes only the solutions file,
+`_build/solutions/<slug>/<name>.md` beside the archived extract `<name>`, keyed by that extract's
+part ids (the Extract brief with its lines about the extract dropped). The archived extract isn't
+extracted again and doesn't change. A file that also solves a set kept `in` keeps the Scope `in`:
+its own file and the kept sets' stay at the top level as above, and only the archived set's parts
+go beside its extract. The self-test gains the new parts as below. An official answer that
+contradicts an archived note is told to the student with the official answer, shown as below (a
+part they have attempted, or on request), and logged under `## Waiting checks` as `on a restore of
+<slug>: <doc> <part>, §N.M`, never its value: the note is never patched while it is archived, and
+the line runs once `11-next-exam`'s "Restore the archive" has brought the section back.
+
+Then, for either, `05-verify`, "Official solutions that arrive late", which adds them to the self-test and
 diffs every answer against the notes and any `practice/tutor/` values file. That
 check shows answers: the self-test's new lines show in the edit, a failing line prints both values,
 and STATUS records what was wrong; so does 02's fix of a flagged solution line (its step 3.2), in
@@ -482,7 +501,8 @@ Waiting checks` (Step 7): ask, and run them on their go (the edits may show answ
 part is attempted. The self-test's output goes to its file (Step 3), and STATUS records the verdict
 by part only (`HW3: Q1a and Q2a match; Q2b differs, §2.3 fixed`). Show the student the table of
 parts and whether each matched; the official answers themselves only for parts they have attempted,
-or on request (Step 3). Each fix to the notes is offered and dispatched as Step 5 says. The new
+or on request (Step 3). Each fix to the notes is offered and dispatched as Step 5 says (none to an
+archived note, above). The new
 answers row stays `yes`: a set's attempt is marked in that set's own row (Step 7), never in an
 answers file's row, which may solve several sets.
 
@@ -554,7 +574,10 @@ answers file's row, which may solve several sets.
   is offered only once this prints QUESTIONS OK, so every set it overlaps is attempted; a hit
   names a set still unattempted, which the entry then names too and waits for. Then show the
   student its section and its original text, and on their yes dispatch it as Step 5 says.
-  Remove the entry once its patch merges or the student declines it.
+  Remove the entry once its patch merges or the student declines it. An entry whose section is in
+  `notes/<slug>/` (archived when a later exam got a page of its own, FB-183) is shown to the student
+  and not dispatched, since the archive is frozen: it stays in the file until `11-next-exam`'s
+  "Restore the archive" brings its section back, and is offered as a patch then.
 - This bookkeeping (the log, STATUS, MANIFEST.md's Answers cell) and `_build/verify/` are the
   main session's. Every change to the notes' or a sheet's text is a writer's (hard rule 9);
   refitting a sheet after one (`07-cheatsheet` step 4's `--fs`, a block moved between sides) is a

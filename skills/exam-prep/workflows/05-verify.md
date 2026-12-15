@@ -25,7 +25,9 @@ derivations.
   `check`. Set `PARTS` to the number
   `python3 -I <skill>/scripts/extract_check.py --parts` prints from the hub root: one per question
   part whose solutions block holds a `Solution [` line, never a lecture's worked example
-  (FB-100). Add an `example`
+  (FB-100). On a hub with an archived exam (FB-183) it counts the solved parts in
+  `_build/solutions/*.md` and in its `<slug>/` folders, so the self-test keeps every old
+  assertion. Add an `example`
   for each worked example the course itself shows: before any official solutions are out, those
   are what test the reference. `python3 -I _build/verify/selftest.py` must print `ALL PASS` with
   every part covered once before anything uses the reference.
@@ -207,7 +209,9 @@ order (`08-practice`), with the lecture plan beside it, get the same audit when 
   (labelled with that file's block, `[HWS p.N]`) is held under every set that file solves, each
   named in the entry, since that file's row never records an attempt. It is quarantined (hub
   CLAUDE.md), and `09-tutor` offers it back once that set is attempted, or, for a hit from a
-  multi-set answers file's own file, once every set it solves is attempted (its Step 7). A hub
+  multi-set answers file's own file, once every set it solves is attempted (its Step 7). An entry
+  whose section was archived since (`notes/<slug>/`, FB-183) is only shown then, and stays in the
+  file until a restore brings the section back. A hub
   whose CLAUDE.md lacks the
   quarantine line (a hub made before it existed) gets it now, before the first entry is written:
   the `_build/held.md` bullet of `<skill>/templates/hub-CLAUDE.md.tmpl`'s Repo rules, copied as it
@@ -234,8 +238,14 @@ part blocks (a deck split over two extracts may need two), and its own pages, in
 agent writes its extract again in the same wave. Add them to the self-test (and rerun
 `extract_check.py --parts` for `PARTS`), diff every answer against the notes and any solved key,
 and record the verdict in STATUS by doc, page and part (`HW1S p.2, HW1 Q2a: matched`, `HW1S
-p.3, HW1 Q3b: notes changed`): what matched, what was wrong, what changed, never a value, since
+p.3, HW1 Q3b: notes changed`; `archived, waits for a restore` for a note in `notes/<slug>/`): what matched, what was wrong, what changed, never a value, since
 STATUS names none (step 1) (FB-107). One that changes the reference or a convention reruns the examples as in step 5.
+
+For a set archived when a later exam got a page of its own (FB-183), only the solutions file is
+written, at `_build/solutions/<slug>/<name>.md` beside the archived extract, which isn't extracted
+again and doesn't change; the answers file's row takes the set's Scope, `out`, and `--parts` counts
+the new parts. An answer that contradicts an archived note is told to the student and logged for a
+restore, never patched (`09-tutor` step 6).
 
 ## The mock
 
