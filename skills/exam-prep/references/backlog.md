@@ -88,6 +88,7 @@ no hub had it, carried on (`trying (round N+2)`). An item nobody picks stays `op
 | K84 | A script that merges the watch list's ranker outputs into one list per topic, so the main session no longer merges them by hand. | harvest | M2 (skill-fixes) | open |
 | K85 | Fewer false hits from `mock_leak.py`: a common small number, or a formula that differs only in spacing, matches an unattempted set's text and is flagged. | harvest | N1.G5, O1.G8 | open |
 | K87 | A slide-guide format: the exam's slides as figures, marks drawn as an overlay (an overlay form for slide-image figures in CONVERT and `assemble.py`, an overlap screen), a short exam note beside each slide on a wide screen, the lecture watch time in its caption, one bridge line between slides, never restating the marks. **Conflicts:** S11 and FB-115 (a slide image only when a figure is too costly to redraw). | harvest | O1.C9, O1.C12, O1.C13, O1.C14, O1.C15, O2.C24, O2.C28, O2.C29, O2.C30, O2.C31, O2.C32, O2.G16, O1 (skill-fixes) | open |
+| K88 | After a pilot, publish each unit as it passes review, so the student studies while the rest builds: per-unit paths through `05-verify` and `06-site`, republishing the same page with `linkcheck.py --sections` for the units done. | harvest | O2.C26 | open |
 
 ## Low
 

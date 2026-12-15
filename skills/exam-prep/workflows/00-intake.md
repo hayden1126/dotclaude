@@ -78,8 +78,9 @@ written "not recorded", never guessed (FB-025).
 
 ## Step 3: Ask once
 
-Ask everything in one round, before the plan: at most two question dialogs back to back, plus one
-more only for files that arrive while you wait. Nothing is asked after approval (FB-020). Each
+Ask everything in one round, before the plan: at most three question dialogs back to back, each
+of at most four questions (a dialog holds no more), plus one more only for files that arrive while
+you wait. Nothing is asked after approval (FB-020). Each
 question below is asked only when step 2 left it open. A pre-filled answer still goes to the
 student to confirm: put the quote, its date and its source (Ed thread number, file and line) in the
 question text, and list the option it supports first.
@@ -225,7 +226,9 @@ comments once the pilot is published.
 
 Then tell the student, before they leave the build to run: when STATUS's next-step line starts
 `08 step 8, the cram night`, go to the build window, type `/clear` and then "start the cram
-night", before reading anything else on screen. When PLAN.md's `Mocks:` line names a mock, tell
+night", before reading anything else on screen. With PLAN.md's `Study: lectures`, that line also
+names the lecture plan's path and its Day 1 date (`08-practice` step 7.5): start watching on that
+day, which may come before the cram night. When PLAN.md's `Mocks:` line names a mock, tell
 them too: once the build reaches stage 08 (the mock exams), don't look at its window, since it
 writes the mocks' answer keys; follow its progress in `STATUS.md` instead, whose next-step line
 then says so.

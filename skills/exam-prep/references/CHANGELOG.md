@@ -527,7 +527,7 @@ evidence ids.
   `templates/CONVERT.md`, `templates/MOCK.md`, `templates/PLAN.md.tmpl`, `templates/STYLE.md`,
   `templates/agent-briefs.md`, `templates/cram-order.md.tmpl`, `templates/notes-chassis.html`,
   `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/04-write.md`,
-  `workflows/06-site.md`, `workflows/08-practice.md`, `workflows/09-tutor.md` and
+  `workflows/05-verify.md`, `workflows/06-site.md`, `workflows/08-practice.md`, `workflows/09-tutor.md` and
   `workflows/11-next-exam.md`, each baseline 2026-12-14; `templates/lecture-plan.md.tmpl`, new,
   baseline 2026-12-14; `scripts/lecture_check.py`, new, and `scripts/cram_check.py`,
   `scripts/linkcheck.py` and `scripts/ed-pull`, which carry no date. Outside the skill, the tests
@@ -547,10 +547,11 @@ evidence ids.
     from the plan's row and the exam-format statement; `11-next-exam`'s question 9 asks again at
     every reopen, with how the finished exam was studied (O.O, O1.C9, O1.C20, O1.C21, O1.C27,
     O2.C21, O2.C24).
-  - FB-183, new: at a reopen, `11-next-exam`'s question 10 offers the new exam's notes on a page
-    of their own, numbering continued, or on the one page under `Not on` banners. **This changes
-    a default:** step 3's "One notes page, extended" is now the default only when the new exam is
-    cumulative; when it isn't, the default is a page of its own. On its own page, step 5 item 4
+  - FB-183, new: at a reopen whose new exam isn't cumulative, `11-next-exam`'s question 10 offers
+    the new exam's notes on a page of their own, numbering continued, or on the one page under
+    `Not on` banners. **This changes a default:** step 3's "One notes page, extended" stays the
+    only form for a cumulative exam, with no question; when the exam isn't cumulative, the default
+    is a page of its own. On its own page, step 5 item 4
     moves the finished exam's `notes/`, `_build/frag/` and `_build/extract/` files into
     `<old-slug>/` subfolders and trims the backbone to the new exam's sections; `06-site`
     publishes the new page as a new artifact, never over the earlier exam's page, which keeps its
@@ -559,7 +560,7 @@ evidence ids.
     O2 (section 2), O1.G7, O1.G9, O2.G11, O1 (skill-fixes)).
   - FB-127, new: a pilot for a format the student hasn't seen, offered with the plan, never
     imposed: one unit built and published, a stop for comments folded into the format's rules,
-    then the rest, each unit published as it passes review (`06-site`'s "A pilot", `04-write`
+    then the rest, built, checked and published together (`06-site`'s "A pilot", `04-write`
     step 3, the launches in `00-intake` step 8 and `11-next-exam` step 6, SKILL.md hard rule 1)
     (O1.C10, O1.C18, O2.C26).
   - FB-199, new: a part asked about during a timed sit is `helped` and the sit becomes a learning
@@ -624,9 +625,45 @@ evidence ids.
   - L78: `00-intake`'s `hq-open` launches and `11-next-exam` step 6's say to run with the sandbox
     off (round 4 review).
   - Fix, no rule of its own: in Markdown mode `linkcheck.py` counts an anchor written `{#id .rv}`
-    (an id followed by class tags, CONVERT's form) as defined, as `{#id}` (Hayden, 2026-12-14).
+    (an id followed by class tags, CONVERT's form) as defined, as `{#id}` (the maintainer,
+    2026-12-14).
+  - FB-127: the pilot's stop is cleared once: on the comments, `06-site` logs STATUS's `Pilot:
+    <unit> done, comments folded <date>` line and sets the next-step line to `04 step 3, the units
+    after the pilot` (on a reopened hub, `Reopened build:` to `done through 03`); the pilot
+    branches of `04-write`, `05-verify` and `06-site` and SKILL.md's `pilot published` route
+    apply only while that line is absent, so a relaunched build neither stops again nor asks;
+    `11-next-exam` step 5's STATUS reset takes the line out. `05-verify` step 5 and its Done when
+    take `linkcheck.py --sections <its sections>` in place of the full run for a pilot unit.
+    FB-127's Home gains `w05` and `linkcheck.py`. Per-unit publishing after a pilot is held out
+    and goes to the backlog as K88 (round 4 review).
+  - FB-183: what counts as cumulative: a row counts only when the new exam's range covers pages or
+    slides the finished exam used, so a deck split across exams, `in` for its later range only,
+    doesn't make the exam cumulative; question 10 is asked only for an exam that isn't, and a
+    cumulative exam always extends the one page (FB-121, FB-180) (`11-next-exam` questions 2 and
+    10, the defaults, step 5 item 4, Common mistakes) (round 4 review).
+  - FB-045: in a lecture plan, a lecture with no recording goes under `## Skip` with the notes
+    section to read, or the replacement recording found gets its row; the whole-lecture span
+    holds only for a recording with no audio and no transcript whose length is on disk
+    (`08-practice` step 7) (round 4 review).
+  - FB-157: the key gate's leak reword, which removes an untaken mock's answer from a cram order
+    row, is exempt from the cram night's "cram order only" rule: the page is rebuilt and
+    republished then (`08-practice` steps 7.4 and 8.1, "Changing the notes or a sheet") (round 4
+    review).
+  - FB-031: the lecture plan's path and Day 1 date go in STATUS's next-step line, the line the
+    student is told to follow (`08-practice` step 7.5, `00-intake` step 8); with `--plain`, a
+    row's `Notes:` title holds no comma, since items join with `, ` (`08-practice` step 7) (round
+    4 review).
+  - FB-020: a question dialog holds at most four questions, so intake and a reopen ask in at most
+    three dialogs, not two (`00-intake` step 3, `11-next-exam` step 3) (round 4 review).
+  - FB-192: a reopen's question 1 lists the graded work by title and term, never by doc id
+    (`11-next-exam` step 3) (round 4 review).
+  - FB-199: STATUS's `Tutor:` line gains a sit form, `Tutor: <paper> timed sit, learning pass` or
+    `clean` (`09-tutor` step 7, `08-practice` step 8.2) (round 4 review).
+  - SKILL.md's hub layout gains the own page's archives, `notes/<old-slug>/` and
+    `_build/{frag,extract,solutions}/<old-slug>/` (FB-183) (round 4 review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and
   `open` (a slide-guide format; **Conflicts:** S11 and FB-115) (O1.C9, O1.C12 to O1.C15,
-  O2.C24, O2.C28 to O2.C32, O2.G16, O1 (skill-fixes)).
+  O2.C24, O2.C28 to O2.C32, O2.G16, O1 (skill-fixes)); K88 new and `open` (after a pilot, publish
+  each unit as it passes review, held out of FB-127) (O2.C26).

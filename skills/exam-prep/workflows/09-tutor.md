@@ -488,7 +488,8 @@ answers file's row, which may solve several sets.
   pushback, then the method from the notes, never the mock's numbers; the part is then `helped`. A
   part the student marks themselves against the key is logged with their verdict, and for a miss,
   their reason in What went wrong. This section, with the day's Questions section, is the sit's
-  one record: STATUS holds only the `Tutor:` line below and the attempt (`08-practice` step 8.2,
+  one record: STATUS holds only the `Tutor:` line below, in its sit form, and the attempt
+  (`08-practice` step 8.2,
   the misses steps 8.3 and 8.4 read), and the MANIFEST.md Answers cell for a set.
 - **Questions outside a walk-through** (asked during a sit, on the cram night, or alone) go under
   a dated `## Questions (<date>)` section, one per day, never in STATUS: one row per question,
@@ -496,8 +497,9 @@ answers file's row, which may solve several sets.
   and the gap it exposed or `none`. Its Patterns and Pending patches lines are written as the
   gaps surface (Step 5.2 and 5.6, FB-166), not at the session's end (FB-199).
 - STATUS keeps one line, `Tutor: <set> <walk-through or quiz>, next <part>; <N> patches pending
-  (_build/logs/tutor.md)`, current as each part closes. It is never the next-step line: routing
-  and the cram night own that.
+  (_build/logs/tutor.md)`, current as each part closes. A timed sit writes its sit form, `Tutor:
+  <paper> timed sit, learning pass` when the student asked about a part (FB-199), else `Tutor:
+  <paper> timed sit, clean`. It is never the next-step line: routing and the cram night own that.
 - When every part of a set has been attempted or its solution shown, in walk-throughs and quizzes
   together, that set's own MANIFEST.md row records it in its Answers cell, with today's date: a
   set with no key of its own (Answers `no`) becomes `no, attempted YYYY-MM-DD`, and a doc that

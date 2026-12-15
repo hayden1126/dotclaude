@@ -73,8 +73,9 @@ route:
   goes on from the first unfinished stage. On a reopened hub (PLAN.md's `Reopened from` line) the
   finished exam's outputs are on disk too, so STATUS's `Reopened build:` line says which stage is
   next, not the disk (`11`, "The build on a reopened hub");
-- an approved `PLAN.md` for this exam whose STATUS next-step line starts `pilot published`
-  (FB-127): the build stopped after its pilot unit and is no build to resume. Take the student's
+- an approved `PLAN.md` for this exam whose STATUS next-step line starts `pilot published`, and
+  no `Pilot: <unit> done` line in STATUS (FB-127): the build stopped after its pilot unit and is
+  no build to resume. Take the student's
   comments on the pilot (ask for them when the session opens without them), then run `06-site`'s
   "A pilot for a new format" from its "On the comments" paragraph, which launches the build again;
   no stage runs before that (a `09` question the student brings is answered as usual);
@@ -107,6 +108,7 @@ session) when the hub has its own conventions:
 | `_build/` (rest) | extracts, backbone, checker, hub copies of STYLE, CHASSIS, CONVERT, WATCH, page build | tracked |
 | `notes/`, `cheatsheet/`, `practice/` | the products; `practice/*-key.md` and `practice/tutor/` quarantined | tracked |
 | `practice/<exam-slug>/`, `cheatsheet/<exam-slug>/` | a finished exam's products, archived by `11` and frozen; its keys stay quarantined | tracked |
+| `notes/<old-slug>/`, `_build/{frag,extract,solutions}/<old-slug>/` | a finished exam's notes, fragments, extracts and solutions files, archived by `11` when the next exam gets a page of its own (FB-183); the scripts read only each folder's top level | tracked |
 
 ## Stage map
 
@@ -145,7 +147,8 @@ names (00 runs 01's Ed pull; 02 starts 05's checker).
    tab runs within its Step 1's limits, and no session dispatches a notes patch: the build session
    never does, since it can't show the student a change or ask them. A pilot the plan names
    (`06-site`'s "A pilot", FB-127) is the one planned stop: the build ends after the pilot unit
-   is published and is launched again once the student's comments are in.
+   is published and is launched again once the student's comments are in, with a `Pilot: <unit>
+   done` line in STATUS, so the relaunched build neither stops again nor asks.
 2. **Verbatim extraction before writing.** Never WebFetch slides: it returns a summary that drops
    formulas and slide numbers. Fetch raw with curl and render PDFs page by page (FB-040, L01).
 

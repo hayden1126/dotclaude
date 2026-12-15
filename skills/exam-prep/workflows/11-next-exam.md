@@ -80,19 +80,22 @@ update), and the profile. Then MANIFEST.md's rows: each `reserved: <this exam>` 
 (FB-023), and every other row may or may not be: the finished exam's, and a row that went `out`
 at an earlier reopen (a final may cover all of them).
 
-Ask in one round, as `00-intake` step 3 says (at most two question dialogs; a pre-filled answer
-shown with its quote, date and source; options in the message, hard rule 11), only its per-exam
-questions, each only when the reading left it open:
+Ask in one round, as `00-intake` step 3 says (at most three question dialogs of at most four
+questions each; a pre-filled answer shown with its quote, date and source; options in the
+message, hard rule 11), only its per-exam questions, each only when the reading left it open:
 
 1. Scope authority, for this exam (`00-intake` question 1). Before asking which graded work
    mirrors the exam, list the graded work on disk in the question itself: each homework, quiz,
-   practice exam and past exam MANIFEST.md holds, with its doc id and its Answers cell, so the
-   student picks from what the hub has.
+   practice exam and past exam MANIFEST.md holds, by the name the student would use (its title,
+   and its term for a past exam) and whether its answers are on disk, never by doc id (FB-192), so
+   the student picks from what the hub has.
 2. Which files belong to this exam (question 2), the proposed split covering the `reserved` rows
    for this exam, any new files, rows still reserved for a later exam, and every row that is
    `out` or was `in` for the finished exam: on this exam, or not. That answer makes the exam
-   cumulative or not, row by row. For a row this exam covers only in part, ask for its first and
-   its last in-scope slide, each as the PDF page or the printed slide number (FB-024: a deck split
+   cumulative or not: a row counts toward it only when this exam's range covers pages or slides
+   the finished exam used. A deck split across exams, `in` for its later range only, doesn't make
+   the exam cumulative. For a row this exam covers only in part, ask for its first and its last
+   in-scope slide, each as the PDF page or the printed slide number (FB-024: a deck split
    across exams starts partway). Ask too which question sets the student has attempted in full
    since: each such set's own Answers cell becomes `yes, attempted YYYY-MM-DD` for a past exam
    holding its own key, else `no, attempted YYYY-MM-DD`; a separate answers file's row stays
@@ -119,12 +122,12 @@ questions, each only when the reading left it open:
    the finished exam (the lectures, the notes page, the sheet, the practice papers), since that
    answer shows which mode works; it is asked at every reopen, even when the reading settled the
    rest. The graded paper stays question 6's (FB-182).
-10. The page (FB-183): the new exam's notes on a page of their own, numbering continued from the
-   finished exam's last section, or on the one page, the old material under `Not on <exam>`
-   banners. Default: a page of their own when this exam isn't cumulative (question 2 put none of
-   the finished exam's rows `in`), the one page when it is. On its own page the finished exam's
-   sections move to `<old-slug>/` subfolders and the backbone keeps only the new exam's (step 5
-   item 4); the new page is a new artifact, and the finished exam's page keeps its URL and the
+10. The page (FB-183), asked only when this exam isn't cumulative (question 2): the new exam's
+   notes on a page of their own, numbering continued from the finished exam's last section, or on
+   the one page, the old material under `Not on <exam>` banners. Default: a page of their own. A
+   cumulative exam always extends the one page (FB-121, FB-180), and the question isn't asked. On
+   its own page the finished exam's sections move to `<old-slug>/` subfolders and the backbone
+   keeps only the new exam's (step 5 item 4); the new page is a new artifact, and the finished exam's page keeps its URL and the
    content its tag holds, never republished over.
 11. A pilot, for this exam (`00-intake` question 9, FB-127), only when this exam's plan uses a
    format the student hasn't seen (a new layout, a product the skill doesn't ship): one unit built
@@ -134,9 +137,10 @@ questions, each only when the reading left it open:
 Question 5's sheet preferences are the profile's, never asked again. The plan shows these defaults,
 each marked "(default)", beside `00-intake` step 3's own:
 
-- The page, as question 10's default says (FB-183): a page of its own when this exam isn't
-  cumulative, else the one notes page, extended (the new exam's sections follow on in the same
-  notes and page, same URL, its version bumped). Either way the new exam gets its own map, sheets
+- The page (FB-183): for an exam that isn't cumulative, question 10's answer, a page of its own
+  by default; a cumulative exam always gets the one notes page, extended, with no question (the
+  new exam's sections follow on in the same notes and page, same URL, its version bumped). Either
+  way the new exam gets its own map, sheets
   and cram order, and mocks only on request (PLAN.md's `Mocks:` line, FB-198).
 - On the one page, old material this exam doesn't cover stays, under a `Not on <exam>` banner
   (FB-121): a whole section's at its top, part of one at that part. On a page of its own, the old
@@ -194,9 +198,9 @@ Draft each of these in `<root>`, as `00-intake` step 4 does, before showing anyt
   forms. Its `- Notes:` line is question 8's answer, in `00-intake` question 7's forms: `<N>
   minutes of reading`, or `none: caps only`. Its `- Study:` line is question 9's, in `00-intake`
   question 8's forms. Its `- Pilot:` line is question 11's, in `00-intake` question 9's forms, or
-`none` when it wasn't asked. Its Decisions name question 10's page, after the `Reopened from` line:
-  `- Notes page: its own, from §<N> (<source>)` or `- Notes page: the one page, extended
-  (<source>)`.
+  `none` when it wasn't asked. Its Decisions name question 10's page, after the `Reopened from`
+  line: `- Notes page: its own, from §<N> (<source>)` or `- Notes page: the one page, extended
+  (<source>)`, the source `cumulative` when question 10 wasn't asked.
 
 Then `00-intake` steps 5 and 6: audit the plan, show it with the scope rows and the exam facts,
 and refine it. Show also what step 5 will do: the files it archives and the template copies it
@@ -285,8 +289,9 @@ In this order, each item logged as it lands:
    Markdown notes (not `--html`), and in a course with a checker `python3 -I
    _build/verify/compare_notes.py`, which must print `NOTES MATCH`. Log it done, then go on with
    item 4. With no such errors, or none left for here, log the item skipped.
-4. **The own page, then reset STATUS.** With question 10's own page (FB-183), and only then, first
-   move the finished exam's sections, after item 3, so its pass ran on them where they were:
+4. **The own page, then reset STATUS.** With question 10's own page (FB-183; asked only for an
+   exam that isn't cumulative), and only then, first move the finished exam's sections, after
+   item 3, so its pass ran on them where they were:
    `git mv` each top-level file of `notes/*.md`, `_build/frag/*` and `_build/extract/*.md`,
    listed first and moved by name, into an `<old-slug>/` subfolder of its own folder
    (`notes/<old-slug>/`, `_build/frag/<old-slug>/`, `_build/extract/<old-slug>/`). Only files
@@ -307,7 +312,7 @@ In this order, each item logged as it lands:
    numbering continued (row 03). A link
    from a new section to an archived one fails `linkcheck.py`: it links the earlier page's URL
    instead. Log the moves. Then reset STATUS. Take out every line about the finished exam's build, mocks, sheets and cram
-   night: `Stage 08 built`, `Reopened build:`, `Tutor:`, `Polish:`, `Source added:`, `Skip asked:`,
+   night: `Stage 08 built`, `Reopened build:`, `Pilot:`, `Tutor:`, `Polish:`, `Source added:`, `Skip asked:`,
    the final-sheet items, a mock sheet logged as changed or to print again, each `Key checked:`
    and `Reference changed:` line, the `Watch list:` line, the key rechecks' part ids, and any of
    the build's judgment calls still waiting for the student: a `Sheet prune:` line (its sheet is
@@ -721,6 +726,7 @@ back. Either way, `10-polish` step 7.5's patches and checks come last.
 | Keeping the hub's old STYLE or chassis because it "works" | Adopt the skill's current copies; the diff goes to the retro |
 | Renumbering sections to put the new exam first | New sections follow the last; ids never change |
 | Deleting an old section the new exam doesn't cover | On the one page, a section-level `Not on <exam>` banner (FB-121); on a page of its own, step 5 item 4 moves it to `notes/<old-slug>/` |
+| Offering a cumulative exam a page of its own | Not asked: a cumulative exam extends the one page (FB-121, FB-180); a deck split across exams, `in` for its later range only, doesn't make it cumulative |
 | Publishing the new exam's own page over the earlier one | A new artifact; the earlier page keeps its URL and its tag's content (FB-183) |
 | Copying homework due dates into CLAUDE.md | Point to where the course keeps them (FB-181) |
 | Editing a file in the archive | It is frozen: fix the notes and the current sheets |

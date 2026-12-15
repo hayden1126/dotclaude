@@ -40,9 +40,11 @@ coverage matrix maps into it, and the `examples.out.md` parts it uses.
 Load the delegation skill first (FB-003). Fill one brief per writer from
 `<skill>/templates/agent-briefs.md`, section "Write", and spawn them all at once, unnamed (L45),
 each writing its own new file. With a pilot on PLAN.md's `Pilot:` line (`06-site`'s "A pilot",
-FB-127), the pilot unit's writer goes alone first (its link check: step 5's `--sections` run), and the other writers start once the student's
-comments on its published page are folded into the format's rules. The brief's Format section holds the Markdown forms `06-site`'s
-converter reads (headings, steps, lettered sets, worked examples, How it's tested, Pitfall and FIG
+FB-127) and no `Pilot: <unit> done` line in STATUS yet, the pilot unit's writer goes alone first
+(its link check: step 5's `--sections` run), and the other writers start once the student's
+comments on its published page are folded into the format's rules (then STATUS gains that line,
+and this wave is the other units' writers, launched together). The brief's Format section holds
+the Markdown forms `06-site`'s converter reads (headings, steps, lettered sets, worked examples, How it's tested, Pitfall and FIG
 lines). What every writer is held to, beyond STYLE:
 
 - **The backbone is fixed.** Headings, numbers, titles and ids are the backbone's, verbatim: one
@@ -167,10 +169,10 @@ broken link, a registry id no note defines, an id defined twice and a bare `§N.
 numbered section. Its warnings need a decision, not silence: an id outside the registry is added to
 the backbone or removed, and a bare reference to an unnumbered section is checked by eye.
 
-A pilot unit (`06-site`'s "A pilot for a new format", FB-127) is written alone, so the other
-units' registry ids have no notes yet and the plain run fails on them. Its pass runs `python3 -I
-<skill>/scripts/linkcheck.py --sections <its sections>` (`--sections 3` or `--sections 3,4`)
-instead: only those sections' notes files and registry rows are checked, and a link to a section
+A pilot unit (`06-site`'s "A pilot for a new format", FB-127; no `Pilot: <unit> done` line in
+STATUS yet) is written alone, so the other units' registry ids have no notes yet and the plain run
+fails on them. Its pass runs `python3 -I <skill>/scripts/linkcheck.py --sections <its sections>`
+(`--sections 3` or `--sections 3,4`) instead: only those sections' notes files and registry rows are checked, and a link to a section
 whose notes file doesn't exist yet prints `PILOT: link to unwritten §N` and doesn't fail; every
 other failure fails as above. The plain run, over every section, comes once every unit exists.
 
@@ -185,8 +187,9 @@ section file in order (FB-093).
 
 ## Done when
 
-Every backbone section has its file (a pilot run: each of its unit's sections); of the sections this run writes, none is more than 15% over
+Every backbone section has its file (a pilot run, while STATUS holds no `Pilot: <unit> done`
+line: each of its unit's sections); of the sections this run writes, none is more than 15% over
 its ceiling and no Know cold, Use or Recognize subsection more than 15% over its cap (step 4.7),
-an older section on a reopened hub measured and reported only; `linkcheck.py` exits 0 (or, for a plain-text tool, every
-reference was checked; for a pilot unit written alone, `linkcheck.py --sections <its sections>`
-exits 0, step 5); the `TODO-VERIFY` list is in STATUS; the notes are committed.
+an older section on a reopened hub measured and reported only; `linkcheck.py` exits 0 (or, for a
+plain-text tool, every reference was checked; for a pilot unit written alone, `linkcheck.py
+--sections <its sections>` exits 0, step 5); the `TODO-VERIFY` list is in STATUS; the notes are committed.

@@ -11,7 +11,8 @@ checks it in a browser and publishes it.
 
 - `05-verify` is done: everything in its "Done when" holds (`selftest.py` prints `ALL PASS`, no
   `TODO-VERIFY` is left, the findings are settled, `linkcheck.py` exits 0, the fixes are
-  committed). For a pilot unit ("A pilot for a new format" below), those hold for its sections,
+  committed). For a pilot unit ("A pilot for a new format" below, while STATUS holds no `Pilot:
+  <unit> done` line), those hold for its sections,
   with `linkcheck.py --sections <its sections>` exiting 0. The self-test is what vouches for the step-throughs' traces, and `assemble.py`
   refuses a fragment that still holds a `TODO-VERIFY`.
 - `_build/CHASSIS.md` and `_build/CONVERT.md` are the hub's copies of the skill's templates.
@@ -187,7 +188,8 @@ rules before the other units' writers start. The student decides; PLAN.md's Deci
 `- Pilot: <unit>, then a stop for comments (<source>)` or `- Pilot: none (<source>)`. Without a
 pilot the build runs as planned.
 
-With one, the build writes, checks and publishes the pilot unit alone (`04-write` step 3, then
+With one, and while STATUS holds no `Pilot: <unit> done` line (below), the build writes, checks
+and publishes the pilot unit alone (`04-write` step 3, then
 `05-verify` and this stage for it). The other units' registry ids have no notes yet, so the
 pilot's link checks run `python3 -I <skill>/scripts/linkcheck.py --sections <its sections>`
 (`04-write` step 5): only those sections' notes files and registry rows are checked, and a link
@@ -203,15 +205,22 @@ the `Build running` line comes out (hard rule 1).
 On the comments, the session the student gives them in (SKILL.md, "Where you are": no stage runs
 before this) writes them into the format's rules (the hub's
 file that defines the format, or `_build/STYLE.md` and `_build/CHASSIS.md` for a layout), has the
-pilot unit fixed to them, commits, and launches the build again as `00-intake` step 8 does: it
-resumes at the other units' writers. Each later unit publishes as it passes review, so the
-student studies while the rest builds. At launch (`00-intake` step 8, `11-next-exam` step 6), say
-what the pilot covers and its time, measured or `unmeasured`.
+pilot unit fixed to them, and clears the stop in STATUS: it adds the line `Pilot: <unit> done,
+comments folded <date>` and sets the next-step line to `04 step 3, the units after the pilot` (on
+a reopened hub, the `Reopened build:` line to `done through 03`, `11-next-exam`'s "The build on a
+reopened hub"). Then it commits and launches the build again as `00-intake` step 8 does: it
+resumes at the other units' writers. With the `Pilot: <unit> done` line in STATUS, the pilot
+branches (`04-write` steps 3 and 5, `05-verify` step 5, this section and step 1, SKILL.md's
+`pilot published` route) no longer apply, so the relaunched build neither stops nor asks again:
+the other units build, check and publish together, with the full checks, as a build without a
+pilot does. At launch (`00-intake` step 8, `11-next-exam` step 6), say what the pilot covers and
+its time, measured or `unmeasured`.
 
 ## Done when
 
 `assemble.py` exits 0; `linkcheck.py --html` and `verify_page.mjs` pass; the screenshots match the
-chassis's look; the page is published privately and its URL is in STATUS. For a pilot unit, the
+chassis's look; the page is published privately and its URL is in STATUS. For a pilot unit (no
+`Pilot: <unit> done` line in STATUS yet), the
 same for the page that holds its sections, with `linkcheck.py --sections <its sections>` exiting
 0 on the notes and the page's only link failures the ones its `PILOT:` lines name ("A pilot for a
 new format"); the full checks wait until every unit exists.

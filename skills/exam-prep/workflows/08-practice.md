@@ -316,18 +316,21 @@ The night before, the student gets a reading list into the verified notes, never
   (`watch <start>-<end>`, each time `mm:ss` under an hour and `h:mm:ss` from an hour on, as the
   template writes it) and its minutes at the student's speed (PLAN.md's `Study:` line), the rows
   split over the days left before the exam (`## Day <n>: <date> (<m> min)`). A lecture with no
-  transcript (no recording, no audio and no caption file: `01-ingest`, FB-045) still gets its row:
-  its span is the whole lecture, and its depth is the depth label of the notes section its slides
+  recording goes under `## Skip` as `- <lecture>: no recording; read <the notes section>`, unless
+  `01-ingest` found the staff's replacement recording (FB-045), which gets the row in its place. A
+  recording with no audio and no caption file, whose length is on disk, still gets its row: its
+  span is the whole lecture, and its depth is the depth label of the notes section its slides
   map to (the coverage matrix); the reply that hands the plan over (step 7.5) names each such
-  row as having no transcript. Each row carries the depth label of the concept it teaches (S33's words, as
-  a cram row's) and `Given:` what the exam provides for it (a formula, a table), from CLAUDE.md's
+  row as having no transcript. Each row carries the depth label of the concept it teaches (S33's
+  words, as a cram row's) and `Given:` what the exam provides for it (a formula, a table), from CLAUDE.md's
   exam-format statement, or `none`, and may link the notes subsection that covers it (`Notes:`).
   The lectures and spans not worth watching go under `## Skip`, each with why (`- none` when
   there are none). Whenever a lecture plan exists, the cram order carries one line after its
   intro, before `## Short plan`: `**Lecture plan:** practice/lecture-plan.md (<M> min over <D>
   days)`, its M and D the plan's intro's; the notes page's map leaves it out. `python3 -I
   <skill>/scripts/lecture_check.py --notes _build/notes.html` (`--plain` with plain-text notes,
-  and no `--notes`) exits 0: the totals, the day and row numbering, each span's minutes, the depth
+  and no `--notes`: a row's `Notes:` names its sections as text, `§x.y Title` items joined by `, `,
+  so a title written there holds no comma) exits 0: the totals, the day and row numbering, each span's minutes, the depth
   labels, a `Given:` on every row, the notes links and the Skip section, and, once
   `practice/cram-order.md` exists, the cram order's `**Lecture plan:**` line, which must be there
   with the plan's M and D (with no cram order yet, it checks the plan alone). It runs with item 1
@@ -366,7 +369,9 @@ Then:
    after items 1 and 2 for any other later change to the cram order's tiers, rows or skip list
    before the cram night. On the cram night (step 8), a change to the cram order (a Misses tier, a
    lifted hold) is made in the cram order only, and this item runs when the student asks for the
-   page (FB-157, "Changing the notes or a sheet"). A
+   page (FB-157, "Changing the notes or a sheet"). The one exception is the key gate's leak reword
+   (step 8.1): a cram order row reworded so it no longer states an untaken mock's answer is on the
+   published page too, so this item runs at once, rebuilding and republishing the page. A
    change to the cram order inside "Changing the notes or a sheet" (a row that quotes the changed
    fact) needs no run of it: that list's item 3 rebuilds the page once, and the rebuild takes in
    the cram order as it stands. A change to a mock line alone needs no rebuild: the map holds
@@ -375,9 +380,11 @@ Then:
    when's list, up to here) as this stage's opening says, the next-step line kept as step 4 set
    it. The student acts on the new line, so it comes last, after the handoff's own STATUS edits
    and just before its commit: set the next-step line to `08 step 8, the cram night`, with the
-   cram order's path, and replace the `Build running` line with `Stage 08 built: <exam-slug>, <date>` (`09-tutor` step 1 reads the
-   build's end from it); run
-   `mock_leak.py STATUS.md practice/*-key.md` until it prints LEAK OK (a mention of the course's
+   cram order's path, and with a lecture plan its path and Day 1 date too (`08 step 8, the cram
+   night: practice/cram-order.md; lecture plan practice/lecture-plan.md, Day 1 <date>`), since
+   this is the line the student is told to follow and the plan's first day may come first; replace
+   the `Build running` line with `Stage 08 built: <exam-slug>, <date>` (`09-tutor` step 1 reads the
+   build's end from it); run `mock_leak.py STATUS.md practice/*-key.md` until it prints LEAK OK (a mention of the course's
    answer keys is reworded, since the phrase is a key's marker); commit. The last reply is one
    line, nothing above it worth reading: `Stage 08 is built: type /clear, then "start the cram
    night".` With a lecture plan, that line adds its path and its Day 1 date, since its first day
@@ -598,7 +605,8 @@ merge, as that step says.
      or a key's working reworded): no edit this session makes on the cram night, so it goes to the
      writer as a `question` part. A hit step 4.5 lets stand (a page teaching what the part asks,
      or the phrase "answer key") is logged in STATUS by its part as there, once, and a cram order
-     row that states an answer is reworded (step 7.2, then step 7.4): neither makes the gate due.
+     row that states an answer is reworded (step 7.2, then step 7.4 at once, the cram night's
+     "cram order only" rule aside, FB-157): neither makes the gate due.
      Nothing about a leak part is stored: the next gate's leak checks find it again until a writer
      has skipped it. The source check asks whether STATUS gained a finished source or a reference
      change after the mock's `Key checked: <slug> <date> at <sha>` line: `git log --oneline
@@ -686,7 +694,9 @@ merge, as that step says.
    section holds each `helped` part (never a hit or a miss, so never in the misses above) and each
    part the student marks themselves against the key, with their verdict and, for a miss, their
    reason; the questions asked during the sit go under the day's Questions section. STATUS keeps
-   only its `Tutor:` line for them. From here the mock counts as taken.
+   only its `Tutor:` line for them, in its sit form: `Tutor: <paper> timed sit, learning pass`
+   with a `helped` part, else `Tutor: <paper> timed sit, clean` (`09-tutor` step 7). From here the
+   mock counts as taken.
 3. With a sheet, run `07-cheatsheet`, section "The final sheet", with the misses, and the cold
    solver's conventions and final-sheet items STATUS logs for the taken mocks or for no mock: an
    item logged against an untaken mock waits for its attempt. A later mock's misses and items add to
@@ -737,8 +747,10 @@ of the mocks not yet taken (before any attempt, `practice/*-key.md`). The rest r
 
 On the cram night (step 8), a change to the cram order alone (a Misses tier, a lifted hold) is
 made in the cram order only, with step 7's items 1 and 2: the notes page is rebuilt and
-republished when the student asks (FB-157). A notes change that night still rebuilds the page
-(item 3), which takes in the cram order as it stands.
+republished when the student asks (FB-157). The key gate's leak reword (step 8.1), a cram order
+row reworded so it no longer states an untaken mock's answer, is exempt: the published page
+holds that row too, so step 7.4 rebuilds and republishes it then. A notes change that night still
+rebuilds the page (item 3), which takes in the cram order as it stands.
 
 The products, each one the hub has:
 

@@ -1,6 +1,6 @@
 # 05 Verify
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 Nothing reaches the student unverified. Verification has three parts: a checker that computes
 every value the notes print, reviewers who read every section against its sources, and fixes
@@ -212,7 +212,10 @@ order (`08-practice`) get the same audit when they exist.
   MANIFEST.md's Doc id column and fails with no MANIFEST.md (K68), so a fix that cites a source by
   another name is a fidelity failure later.
 - Then rerun `selftest.py` (with a checker) and `linkcheck.py` (plain-text notes: the references
-  by hand, `04-write` step 6). Log in STATUS any finding left unapplied, with why, and any claim
+  by hand, `04-write` step 6). For a pilot unit (`06-site`'s "A pilot for a new format", FB-127;
+  no `Pilot: <unit> done` line in STATUS yet), `linkcheck.py --sections <its sections>` runs in
+  place of the full run (`04-write` step 5), and the full run comes once every unit exists. Log in
+  STATUS any finding left unapplied, with why, and any claim
   refuted, with the evidence.
 
 ## Official solutions that arrive late
@@ -246,4 +249,5 @@ refuted with evidence in STATUS, and every minor one applied or logged there; `m
 --hub .` prints `QUESTIONS OK` on the notes, or `QUESTIONS OK: no unattempted
 set`, logged in STATUS (step 5);
 `linkcheck.py` exits
-0 (plain-text notes: references checked by hand); the fixes are committed.
+0 (plain-text notes: references checked by hand; a pilot unit, step 5: `linkcheck.py --sections
+<its sections>` exits 0 in place of the full run); the fixes are committed.
