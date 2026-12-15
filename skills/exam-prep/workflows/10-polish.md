@@ -98,7 +98,8 @@ From the student's ask: the pass, the sections, and the pattern.
   causation takes S5 alone.
 - **The sections** are this page's, each with its file directly in `notes/`. A section in a
   `notes/<slug>/` folder was archived with a finished exam (FB-183) and is frozen: no pass scans or
-  changes it. Say so, and that a cumulative exam's restore brings it back (`11-next-exam` step 5).
+  changes it. Say so, and that a cumulative exam's restore brings it back (`11-next-exam` step 5);
+  an error the ask names in it is logged as `05-verify` step 5 says.
 - **Causation** runs only on an ask: its one past run, four readers, had one real finding.
 - **Numbering** reports departures from S3 and from the backbone's `set-` registry (a recipe
   that isn't numbered steps, a fixed set lettered twice or in a section the registry doesn't
@@ -174,7 +175,7 @@ step 1 says.
     the plan's `## Skip` with why, its minutes out of its day's total and the intro's, and the rows
     renumbered (a day left with no row goes); a row that names cut and kept material is reworded to
     the kept part, its span and minutes with it. The cram order's `**Lecture plan:**` line takes the
-    new totals, and `lecture_check.py` runs (`08-practice` step 7);
+    new totals, STATUS's next-step line a new Day 1 date when it names one, and `lecture_check.py` runs (`08-practice` step 7);
   - an untaken mock isn't opened or edited: the cram order's line for it says the mock predates
     the change, to skip any part on the cut and score out of the points left. A taken mock stays
     as it is.
@@ -183,11 +184,9 @@ step 1 says.
   product above takes it back by its own stage's rule: the cram order ranks it as `08-practice`
   step 7 ranks every row, from the staff review material, never a mock (FB-196), the lecture plan
   gives a lecture on it its row, place and minutes back (its `## Skip` line goes), and an untaken
-  mock's line drops the skip an earlier cut gave it for that material. A widening into material
-  whose sections are archived (`notes/<slug>/`, FB-183) makes the exam cumulative, so it isn't this
-  pass's either: tell the student that the archived exams come back to this page first, and on their
-  yes hand it to 11 as below, where "Restore the archive" runs before the widening. A widening that needs a
-  source the hub never extracted isn't this pass's: log it as
+  mock's line drops the skip an earlier cut gave it for that material. A widening that needs a
+  source the hub never extracted, or material whose sections are archived (`notes/<slug>/`,
+  FB-183), isn't this pass's: log it as
   `handed to 11`, leave it out of the pass's list (the report says so), and once step 7.5's closing
   commit is made, run it as `11-next-exam`'s "A source added to this exam" says, from its step 1, in
   place of step 7.5's patches and checks (11 runs them however it ends; its step 1 needs the hub

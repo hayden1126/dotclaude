@@ -668,7 +668,9 @@ evidence ids.
     republished then (`08-practice` steps 7.4 and 8.1, "Changing the notes or a sheet") (round 4
     review).
   - FB-031: the lecture plan's path and Day 1 date go in STATUS's next-step line, the line the
-    student is told to follow (`08-practice` step 7.5, `00-intake` step 8); with `--plain`, a
+    student is told to follow (`08-practice` step 7.5, `00-intake` step 8), and the date there moves
+    with the plan's totals (`08-practice`'s "Changing the notes or a sheet", `10-polish` step 3,
+    `11-next-exam`'s "A source added to this exam"); with `--plain`, a
     row's `Notes:` title holds no comma, since items join with `, ` (`08-practice` step 7) (round
     4 review).
   - FB-020: a question dialog holds at most four questions, so intake and a reopen ask in at most
@@ -681,7 +683,7 @@ evidence ids.
     `_build/{frag,extract,solutions}/<old-slug>/` (round 4 review).
   - FB-183: `mock_leak.py` reads only a folder's top level, every directory it is given
     included, so an own page's archived notes never meet the new exam's sets; `05-verify`,
-    `07-cheatsheet` and `08-practice` say it reads the pages directly in `notes/` (round 4
+    `07-cheatsheet`, `08-practice` and FB-191 say it reads the pages directly in `notes/` (round 4
     review).
   - FB-183: an own page's archive, `notes/<old-slug>/` and `_build/{frag,extract,solutions}/<old-slug>/`,
     is frozen as `practice/<old-slug>/` is (SKILL.md's hub layout, the hub CLAUDE.md's archive
@@ -753,7 +755,7 @@ evidence ids.
     table right under `Answer:` may be a table or a row of one, quoted with `>` or not: a separator
     row (with at least one `|`, outer pipes or not, a bare `---` break not counting), a line that
     starts and ends with `|`, or, after the answer table's last row, a line with an unescaped `|` up
-    to the next blank line (Markdown reads it as a row) fails `KEY TABLE`, with or without row values; an answer table row with no row value fails `KEY ROW
+    to the next blank line (the check treats it as a row) fails `KEY TABLE`, with or without row values; an answer table row with no row value fails `KEY ROW
     UNCHECKED` (`templates/verify-mock-key.py`, MOCK.md in full, the short rule in STYLE S36,
     `08-practice` step 4 item 3, the Key recheck brief and K04's As tried) (round 4 review).
   - FB-031: `lecture_check.py` and `cram_check.py` read each line right-stripped (the plan's
@@ -838,10 +840,10 @@ evidence ids.
     extended: each archived exam's notes, section fragments, extracts and solutions files move back
     to the top level, oldest first, a name already there stopping the move; its backbone rows come
     back from its tag, nothing renumbered, the newer Conventions wording winning and each `skip (on
-    <old exam>'s page)` row replaced; links to the earlier page's URL become in-page links; the map
+    <old exam>'s page)` row replaced, a block a later section also uses keeping both sections; links to the earlier page's URL become in-page links; the map
     and the step-throughs are rebuilt, not moved; and the latest page's URL is the one extended.
     Nothing in the archive is edited; two moves bring files back to the top level, this restore and
-    step 5 item 4's return of an extract, with its solutions file, whose row a later exam keeps
+    step 5 item 4's return of an extract, with its solutions file, whose row a later exam has
     `in`, and a late solutions file may be added (below) (`11-next-exam` step 5's "Restore the archive",
     question 10, the defaults, steps 4 and 6, the "Before 01" row, Common mistakes and Done when;
     SKILL.md's hub layout; the hub CLAUDE.md's archive rule) (round 4 review).
@@ -942,25 +944,40 @@ evidence ids.
     level only; a kept Conventions line stated in an archived subsection names it by the earlier
     page's URL, with no backticked id; a recall of an archived section links that URL; a new `set-`
     name is checked against the archived registries; `10-polish` never scans an archived section; a
-    quiz may take an archived set; a revised file of an `out` row is copied and logged only; a
+    quiz may take an archived set; a revised file of an `out` row is copied and logged, an archived
+    exam's doc as `on a restore of <slug>: <doc> revised <date>`, and extracted again only once its
+    extract comes back, its restored sections then read against it (FB-016's check, `08-practice`
+    and `09-tutor` except it from "A source added"); a
     republish never rewrites a link inside the archive (`01-ingest` step 1, `06-site` step 6,
-    `09-tutor` step 4, `10-polish` step 2, `11-next-exam` step 5 item 4 and rows 03 and 04).
+    `09-tutor` step 4, `10-polish` step 2, `11-next-exam` step 5 item 4 and rows 02 to 05).
     FB-183's Home gains `w01`, `w03`, `w10`, `t:manifest`, `t:verify-set-key` and
     `t:verify-selftest` (round 4 review).
   - FB-183: three cases the archive left open. A cram order row names no need on an archived
-    section (`08-practice` step 7); a widening after the build into archived material makes the exam
-    cumulative, so the restore runs first, on the student's yes (`10-polish` step 3, "Restore the
+    section (`08-practice` step 7, `templates/cram-order.md.tmpl`, FB-193); a source added or a
+    widening after the build into archived material leaves the exam on its page: the extract and its
+    solutions files come back to the top level, a new section is written from them, and the archived
+    section stays archived, since whether an exam is cumulative is decided once, at its reopen
+    (`10-polish` step 3, `11-next-exam`'s "A source added to this exam" step 4, "Restore the
     archive"); an error found in an archived note is told to the student and logged `on a restore
-    of <slug>`, as a contradicting official answer is (`05-verify` step 5, `09-tutor` step 5)
-    (round 4 review).
+    of <slug>`, as a contradicting official answer is (`05-verify` step 5, `09-tutor` step 5,
+    `10-polish` step 2) (round 4 review).
   - FB-045: `ed-pull` keeps a thread that says a lecture has no recording ("lecture 12 has no
-    recording", "missing recording", "no lecture recording", "was Tuesday's lecture recorded?",
-    "lecture 12 wasn't recorded"), and still drops "my missing recording" and "the video is missing
+    recording", "lecture 12 doesn't have a recording", "lecture 12 is missing a recording", "missing
+    recording", "no lecture recording", "was Tuesday's lecture recorded?", "lecture 12 wasn't
+    recorded"; a pair of numbers passes too), and still drops "my missing recording" and "the video is missing
     from my submission" (`scripts/ed-pull`, `01-ingest`, FB-045's rule) (round 4 review).
   - K04: after the answer table's last row, `mock_key.py` fails `KEY TABLE` on each line with an
-    unescaped `|` up to the next blank line, a `## ` heading or an `Answer:` line, since Markdown
-    reads it as a row, where one line with no pipe used to end the check
-    (`templates/verify-mock-key.py`, MOCK.md) (round 4 review).
+    unescaped `|` up to the next blank line, a `## ` heading or an `Answer:` line, where one line
+    with no pipe used to end the check, so a blank line goes after the table before a list or prose
+    that holds a pipe (`templates/verify-mock-key.py`, MOCK.md) (round 4 review).
+  - FB-105: the audit of the cram order and the lecture plan opens those two files under `practice/`,
+    which reviewers otherwise never open; its Home gains `w08` and `t:briefs` (round 4 review).
+  - FB-183: while an earlier exam's sections are archived, the Write brief carries the earlier page's
+    URL and the archived sections' numbers, titles and ids, so a writer links one there
+    (`templates/agent-briefs.md`, `04-write` steps 3 and 5) (round 4 review).
+  - FB-183: "A source added to this exam", "A stop", lists the changed files with `git diff
+    --no-renames --name-only`, so a file moved back from the archive is put back at its old path too
+    (`11-next-exam`) (round 4 review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and

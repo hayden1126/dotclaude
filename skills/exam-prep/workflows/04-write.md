@@ -50,7 +50,8 @@ lines). What every writer is held to, beyond STYLE:
 - **The backbone is fixed.** Headings, numbers, titles and ids are the backbone's, verbatim: one
   heading per registry row, carrying its id (`## 3.2 <title> {#sec-3-<slug>}` under the file's
   `# §3 <title>`). A link to a section another writer owns uses that section's backbone id; it
-  resolves once both files exist.
+  resolves once both files exist. An archived section (FB-183) is linked at the earlier page's URL,
+  from the brief's slot for it.
 - **No number by hand** (FB-090). A trace, a computed value or a table of results comes from
   `examples.out.md`. When a value isn't there, the writer writes `TODO-VERIFY: <what to compute,
   from which inputs>` and moves on; `05-verify` fills it from the checker. With no checker there
@@ -154,7 +155,8 @@ The main session runs these, since delegated agents can't run scripts (L07):
 After every file exists, the main session alone makes one pass over all of them (FB-091):
 
 - **Links.** Every recall ("Recall from §4"), forward pointer ("used again in §7.3") and the
-  backbone's "Cross-section links writers should use" becomes a link that names its target (S12).
+  backbone's "Cross-section links writers should use" becomes a link that names its target (S12), an archived
+  section's at the earlier page's URL (FB-183).
 - **Lettering.** The section the backbone names lettered each set, its writer adding an anchor
   per member (`{#set-<name>-a}`, S3). Check that no other section letters it again and that every
   other mention links to the member.

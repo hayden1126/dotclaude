@@ -509,8 +509,8 @@ and offers the checks it held (`09-tutor` step 1's Patches and Waiting checks bu
   its `Build running` line: on a course with Ed, a re-pull, `ed-pull pull`
   (`01-ingest`, "Ed Discussion"), since staff answer late questions the night before (FB-159); the
   MANIFEST.md rows still `pending`, named as still missing; and one question: is anything new or
-  revised on the course site? A new or revised file goes through `11-next-exam`'s "A source added
-  to this exam". A new staff answer that bears on the exam goes through
+  revised on the course site? A new or revised file (but a revised file of an `out` row,
+  `01-ingest` step 1) goes through `11-next-exam`'s "A source added to this exam". A new staff answer that bears on the exam goes through
   `11-next-exam`'s "A source added to this exam", its `Source added:` STATUS line and source log
   included, but for a post that states only the exam's format (its question count, points or
   timing), which is no source added (that section's opening): it updates hub CLAUDE.md's Exam
@@ -839,7 +839,8 @@ The products, each one the hub has:
      and depth labels fixed in `practice/lecture-plan.md`, and, as step 7 writes a row, a lecture
      that entered scope or whose missing recording was replaced given its row, place and minutes
      (its `## Skip` line goes), and one that left scope moved to `## Skip` with why, its minutes
-     out of its day's total. New totals go on the cram order's `**Lecture plan:**` line too. Then
+     out of its day's total. New totals go on the cram order's `**Lecture plan:**` line too, and a
+     new Day 1 date in STATUS's next-step line when it names one. Then
      step 7's `lecture_check.py` run (`--notes _build/notes.html`, or `--plain`), which exits 0,
      and for a row added or moved its item 3's audit, on that row.
    - The watch list, once it exists, after the notes page's rebuild: the rows' ids and tested

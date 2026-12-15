@@ -46,7 +46,7 @@ call (FB-008: read these before concluding something doesn't exist). In the exam
 days, and on the exam morning, the session then opens with the exam-week check (FB-016): on a
 course with Ed, an Ed re-pull (`01-ingest`, "Ed Discussion"); the MANIFEST.md rows still
 `pending`, named as still missing; and one question, whether anything is new or revised on the
-course site. A new or revised file runs `11`'s "A source added to this exam", once no `Build
+course site. A new or revised file (but a revised file of an `out` row, `01` step 1) runs `11`'s "A source added to this exam", once no `Build
 running` line stands. While one stands (a tutor session during a build), the check names the
 `pending` rows and asks its question, but the `ed-pull` re-pull waits too, until the build has
 ended, since the build may be reading the digest. Only the unattended build session (`00-intake` step 8's launch, or a reopen's, `11-next-exam`
@@ -115,7 +115,7 @@ session) when the hub has its own conventions:
 | `_build/` (rest) | extracts, backbone, checker, hub copies of STYLE, CHASSIS, CONVERT, WATCH, page build | tracked |
 | `notes/`, `cheatsheet/`, `practice/` | the products; `practice/*-key.md` and `practice/tutor/` quarantined | tracked |
 | `practice/<exam-slug>/`, `cheatsheet/<exam-slug>/` | a finished exam's products, archived by `11` and frozen; its keys stay quarantined | tracked |
-| `notes/<old-slug>/`, `_build/{frag,extract,solutions}/<old-slug>/` | a finished exam's notes, fragments, extracts and solutions files, archived by `11` when the next exam gets a page of its own (FB-183) and frozen: nothing in it is edited. `11` step 5's two moves bring files back to the top level, the restore to the one page for a cumulative exam ("Restore the archive"), and an extract, with its solutions file, whose row a later exam keeps `in`, on a page of its own or the one page (item 4), and a late solutions file may be added (`09` step 6); the page is built from each folder's top level only | tracked |
+| `notes/<old-slug>/`, `_build/{frag,extract,solutions}/<old-slug>/` | a finished exam's notes, fragments, extracts and solutions files, archived by `11` when the next exam gets a page of its own (FB-183) and frozen: nothing in it is edited. `11` step 5's two moves bring files back to the top level, the restore to the one page at a cumulative exam's reopen ("Restore the archive"), and an extract, with its solutions file, whose row a later exam has `in`, on a page of its own or the one page (item 4), and a late solutions file may be added (`09` step 6); the page is built from each folder's top level only | tracked |
 
 ## Stage map
 

@@ -281,6 +281,10 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   report it in your summary instead.
 - Links use backbone ids only, the text naming the target: `[§{{M}}.K <its title>](#<its id>)`.
   A section another writer owns still links by its id.
+- {{EARLIER PAGE, while an earlier exam's sections are archived (FB-183), else drop this item: These
+  sections are on an earlier page: link one as `[§{{M}}.K <its title>]({{EARLIER PAGE URL}}#<its
+  id>)`, never by its id alone: {{ARCHIVED SECTIONS: each one's number, title and id, from `git show
+  exam/<slug>:_build/backbone.md`}}.}}
 - Cite every fact from the sources: `[D5 p.23]`, `[D2 #/14]`, `[HW1 Q2c]`. A section of another
   document is cited in brackets too (`[W1 §2.1]`).
 - Numbers: {{CHECKER: copy every trace and computed value from examples.out.md. When a value you

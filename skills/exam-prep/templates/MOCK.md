@@ -169,7 +169,8 @@ The finalization order follows the priority queue; ties break alphabetically ([L
   with or without row values: a separator row (with at least one `|`, outer pipes or not; a bare
   `---` break doesn't count), a line that starts and ends with `|`, and, after the
   answer table's last row, each line with an unescaped `|` up to the next blank line (or a `## `
-  heading or an `Answer:` line), since Markdown reads it as a row of the table. A table under `Answer:` written without leading pipes isn't
+  heading or an `Answer:` line): the check treats every line up to the next blank line as a row, so
+  a blank line goes after the table before a list or prose that holds a pipe. A table under `Answer:` written without leading pipes isn't
   read as the answer, so it fails there too.
 - A `reasoned()` part keeps its cited-working table. A compute part's working table goes after a
   prose line, never right under `Answer:`, where it would be read as the answer.

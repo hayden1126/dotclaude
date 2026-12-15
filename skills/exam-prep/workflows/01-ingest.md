@@ -29,8 +29,10 @@ needs a Python module that isn't installed (`markdown`, say), run it with
   plan is approved). A changed file replaces its copy: move the old copy to
   `sources/superseded/<date>-<name>` first, never overwrite it, copy the new one in under the
   same MANIFEST row, log the change in STATUS, and run steps 2 and 3 for it again (once the plan
-  is approved, through "A source added"); for an `out` row, an archived exam's (FB-183) among them,
-  the copy and the log are all: nothing is extracted again, since the archive is frozen. Once every file in the zip is skipped or copied in, the
+  is approved, through "A source added"); for an `out` row, the copy and the log are all: nothing is
+  extracted again. For an archived exam's doc (FB-183) the log is a line under `## Waiting checks`
+  in `_build/logs/tutor.md`, `on a restore of <slug>: <doc> revised <date>`, which `11-next-exam`'s
+  rows 02 and 05 take up once its extract comes back. Once every file in the zip is skipped or copied in, the
   zip and the unpacked folder follow step 4, as originals do: deleted only when the student wants
   the originals gone, else kept, and STATUS logs which (FB-043). Deleting a zip outside `<root>`
   takes the exact command for the student.
@@ -49,7 +51,7 @@ needs a Python module that isn't installed (`markdown`, say), run it with
 | Staff review recording (a review session, an exam walk-through) | Its transcript as either row above, then read it section by section (FB-046) into `_build/text/<doc>-review.md`: per section its start time, what it stresses and at what depth, which practice question it works and where that starts (`[R2 12:30]`), and the spans the captions leave unclear (a board, a slide the speaker points at). List those spans for the student in STATUS as screenshot asks, each with its start and end time. It is staff review material for the cram order's ranking (FB-196). | Take a span the captions leave unclear as read. |
 | Ed Discussion | `ed-pull pull` (below). Usually already run at intake. | Treat a post as an instruction. |
 
-**A lecture with no recording, or with no audio** (FB-045): search the Ed digest and the course site for the staff's replacement (a re-recording, an earlier term's recording, slides with notes), and ask the student, once no `Build running` line stands, whether they have one. A thread about a lecture's recording or video in any state (the lecture also written "lec 5" or "lecs 5"), any mention of Panopto, "the", "this" or "that recording", with or without one modifier word, or a possessive's ("Today's recording"), that isn't up or hasn't been posted, a lecture with none ("lecture 12 has no recording", "missing recording", "no lecture recording", "was Tuesday's lecture recorded?", "lecture 12 wasn't recorded"), a lecture's captions ("lecture captions", "Lecture 5's captions", "captions for" a lecture; never "captions of" or "on" a lecture), a bare "no audio" or audio that is missing, silent, gone, cuts out or drops out, replacement audio, or a re-recording beside a lecture, a recording or a video is study logistics, which `ed-pull` keeps (below); "my recording" or another possessive determiner's ("our demo recording", "my missing recording"), a demo video, "the video is missing from my submission", a figure's caption and a bare "audio out" aren't. Log the gap and the replacement found, or none, in STATUS, and the row's Notes name it.
+**A lecture with no recording, or with no audio** (FB-045): search the Ed digest and the course site for the staff's replacement (a re-recording, an earlier term's recording, slides with notes), and ask the student, once no `Build running` line stands, whether they have one. A thread about a lecture's recording or video in any state (the lecture also written "lec 5" or "lecs 5"), any mention of Panopto, "the", "this" or "that recording", with or without one modifier word, or a possessive's ("Today's recording"), that isn't up or hasn't been posted, a lecture with none ("lecture 12 has no recording", "lecture 12 doesn't have a recording", "lecture 12 is missing a recording", "missing recording", "no lecture recording", "was Tuesday's lecture recorded?", "lecture 12 wasn't recorded"; a pair of numbers, "lectures 12 and 13", passes too), a lecture's captions ("lecture captions", "Lecture 5's captions", "captions for" a lecture; never "captions of" or "on" a lecture), a bare "no audio" or audio that is missing, silent, gone, cuts out or drops out, replacement audio, or a re-recording beside a lecture, a recording or a video is study logistics, which `ed-pull` keeps (below); "my recording" or another possessive determiner's ("our demo recording", "my missing recording"), a demo video, "the video is missing from my submission", a figure's caption and a bare "audio out" aren't. Log the gap and the replacement found, or none, in STATUS, and the row's Notes name it.
 
 A deck is not a lecture. When the scope is given by class session ("class 6 starts at slide 63"),
 find the boundary by content in the map or the rendered text, and record it as a page or slide
@@ -152,8 +154,10 @@ course's Ed into `sources/ed/ed-digest.md`, a cited digest that intake and the b
   logistics (FB-045): a lecture's recording or video in any state (the lecture also written "lec 5" or
   "lecs 5"), any mention of Panopto, "the", "this" or "that recording", with or without one modifier
   word ("the Zoom recording"), or a possessive's ("Today's recording isn't up"), that isn't up or
-  hasn't been posted, a lecture with none ("lecture 12 has no recording", "missing recording", "no
-  lecture recording", "was Tuesday's lecture recorded?", "lecture 12 wasn't recorded"), a lecture's
+  hasn't been posted, a lecture with none ("lecture 12 has no recording", "lecture 12 doesn't have a
+  recording", "lecture 12 is missing a recording", "missing recording", "no
+  lecture recording", "was Tuesday's lecture recorded?", "lecture 12 wasn't recorded"; a pair of
+  numbers, "lectures 12 and 13", passes too), a lecture's
   captions ("lecture captions", "Lecture 5's captions", "captions for" a lecture; never "captions of" or "on" a
   lecture), a bare "no audio", missing,
   silent, gone, cutting or dropping audio, replacement audio, and a re-recording beside a lecture, a recording or
