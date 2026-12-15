@@ -25,8 +25,12 @@ row by row: rows right under the Answer: line pass (emphasis, spacing, a final p
 land in the values file after their part's line; a row that differs fails naming only its row id,
 and so do a row the key lacks, a key row with no value, a row value whose first cell isn't its
 step (or with a cell holding | or a line break), rows with no part value, a row twice and a row of
-a part the mock lacks; a skipped part's rows do nothing, and a table in the working or under a
-reasoned part isn't read."""
+a part the mock lacks, and a key row with a cell dropped or added fails the same way; a table
+answer's row with no step number first is named by its line; a skipped part's rows do nothing,
+and a table in a compute part's working or under a reasoned part isn't read. A trace or table
+part with a value() and no row value fails as KEY TABLE on a table anywhere in its block of the
+key (in the working, or right under its Answer: line without leading pipes); a thematic break
+isn't a table."""
 import importlib.util
 import os
 import re
@@ -186,6 +190,10 @@ class MockKey(unittest.TestCase):
         self.assertIn("> **STOP. Quarantined key.**", values)
         self.assertIn("## exam1\n\n- Q1(a): 6\n- Q1(b): 3\n- Q2(a): S A B C T, dist(T) = 7\n- Q3(a): 2\n", values)
 
+    def key(self):
+        with open(os.path.join(self.hub, "practice", "mock-exam1-key.md"), encoding="utf-8") as f:
+            return f.read()
+
     def tabled(self, table=TABLE):
         self.edit("mock-exam1-key.md", ANSWER_Q2A, ANSWER_Q2A + table)
 
@@ -208,6 +216,14 @@ class MockKey(unittest.TestCase):
                          fill(ROWS))
         self.assertNotIn("through A", out)
         self.assertIn("PASS  exam1 Q2(a).2", out)
+        # A key row with a cell dropped or one added differs too, named by its row id alone.
+        for row in ("| 3 | B |\n", "| 3 | B | 3 through A | x |\n"):
+            with self.subTest(row=row):
+                self.edit("mock-exam1-key.md", re.search(r"\| 3 \|.*\n", self.key()).group(0), row)
+                out = self.fails("FAIL  exam1 Q2(a).3: the key's row isn't the value in "
+                                 "practice/mock-values-key.md", fill(ROWS))
+                self.assertNotIn("through A", out)
+                self.assertNotIn("| x", out)
 
     def test_a_row_the_key_lacks_or_one_with_no_value(self):
         self.tabled(TABLE.replace("| 3 | B | 3  through A. |\n", ""))
@@ -221,7 +237,8 @@ class MockKey(unittest.TestCase):
         self.assertIn("exam1 KEY ROW UNCHECKED Q2(a).4", out)
         # A row whose first cell is no step number is named by its line, never its cells.
         self.edit("mock-exam1-key.md", "| 4 | C | 4 |", "| C | 4 | x |")
-        self.fails("exam1 KEY LINE 32: Q2(a)'s table row has no step number in its first cell", fill(ROWS))
+        self.fails("exam1 KEY LINE 32: Q2(a)'s table row has no step number in its first cell: a table "
+                   "answer's first column is Step, numbered from 1 (STYLE S36)", fill(ROWS))
 
     def test_a_row_value_whose_first_cell_isnt_its_step(self):
         self.tabled()
@@ -269,10 +286,10 @@ class MockKey(unittest.TestCase):
             self.assertNotIn("Q2(a)", f.read())
 
     def test_a_table_in_the_working_or_a_reasoned_parts_isnt_read(self):
-        # Older keys put a trace table in the working, below the Answer: line's paragraph: not the
-        # answer, so not read, and the key still passes with no row value.
-        working = "S 0; A 2; B 3 through A; C 4 through B; T 7 through C ([L3 p.5]).\n"
-        self.edit("mock-exam1-key.md", working, working + TABLE.replace("3  through A.", "9"))
+        # A compute part's working may hold a table: not the answer, so not read, and the key
+        # still passes with no row value.
+        working = "The degrees sum to 12, and each edge adds 2 to the sum ([L2 p.3]).\n"
+        self.edit("mock-exam1-key.md", working, working + "\n| Vertex | Degree |\n|---|---|\n| A | 3 |\n")
         self.assertEqual(self.run_key()[0], 0)
         # A reasoned() part's table is a cited working: not compared, no row unchecked.
         reasoned = "weight -1 is seen.\n"
@@ -280,6 +297,42 @@ class MockKey(unittest.TestCase):
         rc, out = self.run_key()
         self.assertEqual(rc, 0, out)
         self.assertNotIn("Q2(b).", out)
+
+    def test_a_trace_parts_table_with_no_row_value_fails(self):
+        # A trace or table part with a value() and no row value: a table anywhere in its block of
+        # the key was worked by hand (S36). In the working, below the Answer: line's paragraph:
+        message = ("exam1 KEY TABLE Q2(a): line {}: a table in a trace or table part's key with no row "
+                   "value(): its rows go right under the Answer: line, each a value() (STYLE S36)")
+        working = "S 0; A 2; B 3 through A; C 4 through B; T 7 through C ([L3 p.5]).\n"
+        self.edit("mock-exam1-key.md", working, working + TABLE.replace("3  through A.", "9"))
+        out = self.fails(message.format(30))
+        self.assertNotIn("KEY ROW UNCHECKED", out)
+        self.assertNotIn("KEY TABLE Q2(b)", out)
+
+    def test_a_table_with_no_leading_pipes_fails_as_unread(self):
+        # Right under the Answer: line but without leading pipes, so it isn't read as the answer.
+        self.tabled("\nStep | Vertex | Distance\n--- | --- | ---\n1 | S | 0\n")
+        out = self.fails("exam1 KEY TABLE Q2(a): line 28: a table in a trace or table part's key")
+        self.assertNotIn("KEY ROW UNCHECKED", out)
+        # A thematic break (---) holds no |, so it isn't a table.
+        self.edit("mock-exam1-key.md", "--- | --- | ---\n", "---\n")
+        self.assertEqual(self.run_key()[0], 0)
+        # A part with row values keeps its checks: the unread table's rows are lacking.
+        self.edit("mock-exam1-key.md", "---\n1 | S", "--- | --- | ---\n1 | S")
+        out = self.fails("exam1 KEY LACKS Q2(a).1", fill(ROWS))
+        self.assertNotIn("KEY TABLE", out)
+
+    def test_a_table_part_is_held_the_same_and_a_skipped_one_isnt(self):
+        # Q3(a)'s types are compute | table: table counts. Skipped, its table isn't compared.
+        working = "The closed 3-walks from vertex 1 are 1 2 3 1 and 1 3 2 1.\n"
+        self.edit("mock-exam1-key.md", working, working + "\n| Walk |\n|---|\n| 1 2 3 1 |\n")
+        self.fails("exam1 KEY TABLE Q3(a): line 43:")
+        guarded = BODY.replace('    value("exam1", "Q3(a)"', '    if not skipped("exam1", "Q3(a)"):\n'
+                               '        value("exam1", "Q3(a)"')
+        self.edit("mock-exam1-key.md", "**(a)** Answer: 2\n",
+                  "**(a)** Answer: Skipped tonight: exam1 Q3(a) needs rewording.\n")
+        rc, out = self.run_key(fill(guarded, skip='{"exam1": ["Q3(a)"]}'))
+        self.assertEqual(rc, 0, out)
 
     def test_a_skipped_part_is_left_out_and_the_rest_still_checked(self):
         # The key recheck writer's `question` part (08-practice step 8.1): its answer no longer
