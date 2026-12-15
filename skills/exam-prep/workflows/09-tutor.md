@@ -20,8 +20,8 @@ picks it up.
   session always runs it), before the first part, quiz item or answer: on a course with Ed, an Ed re-pull
   (`01-ingest`, "Ed Discussion"); the MANIFEST.md rows still `pending`, named as still missing;
   and one question, whether anything is new or revised on the course site. A new or revised file
-  (but a revised file of a row not in scope, `01-ingest` step 1) goes through `11-next-exam`'s "A source added to this exam", never while a `Build running` line
-  stands (below): tell the student it runs once the build has ended. While that line stands, the
+  goes through `11-next-exam`'s "A source added to this exam" (a revised file of a row not in
+  scope, `01-ingest` step 1 alone), never while a `Build running` line stands (below): tell the student it runs once the build has ended. While that line stands, the
   `ed-pull` re-pull waits too, since the build may be reading the digest: name the `pending` rows
   and ask the question now, and re-pull once the build has ended.
 - STATUS: the notes page's URL and every other artifact's (FB-008), its `Tutor:` line, and

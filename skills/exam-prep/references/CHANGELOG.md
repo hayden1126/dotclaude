@@ -974,13 +974,14 @@ evidence ids.
   - FB-183: "A source added to this exam", "A stop", lists the changed files with `git diff
     --no-renames --name-only`, so a file moved back from the archive is put back at its old path too
     (`11-next-exam`) (round 4 review).
-  - FB-043: a revised file has one rule, in `01-ingest` step 1, and every other step points to it:
-    a doc that already has an extract gets the Notes remark `revised <date>, to check`, and whenever
-    its material is in the exam's scope it is extracted again and the sections that use it are
-    corrected. A revised file of a row not in scope waits, so FB-016's check doesn't send it to "A
-    source added"; a source added that is stopped puts the remark and the old copy's pages back
-    (`08-practice`, `09-tutor`, `10-polish` step 3, `11-next-exam`, the MANIFEST template). FB-043's
-    Home gains `w10`, `w11` and `t:manifest` (round 4 review).
+  - FB-043: a revised file of a row in scope that arrives after the plan is approved has every
+    section that uses it read against its new extract and corrected, where only new material used to
+    be checked; corrected official solutions to a listed set go through `09-tutor` step 6; a source
+    added that is stopped puts the old copy, its pages and its slide images back; a revised file of a
+    row not in scope only replaces its copy, so FB-016's check doesn't send it to "A source added"
+    (`01-ingest` step 1, SKILL.md, `08-practice`, `09-tutor`, `11-next-exam`). FB-043's Home gains
+    `w11`. Material an earlier exam used isn't checked again when a later one brings it back: K89
+    (round 4 review).
   - FB-043: `render_pdf.sh` keeps the PDF's hash in `_build/pages/<doc>/.source` and renders a
     changed PDF's pages again, where it used to skip every page on disk; pages with no `.source`
     are compared with the PDF's once, the text and then the images (`scripts/render_pdf.sh`)
@@ -988,9 +989,13 @@ evidence ids.
   - FB-045: every form in which `ed-pull` names a lecture takes "lec" and a number, or two numbers
     ("lectures 12 and 13"), where some took only "lecture" or one number (`scripts/ed-pull`,
     `01-ingest`, FB-045's rule) (round 4 review).
+  - FB-045: the written list of what `ed-pull` keeps names a lecture, recording or video with no
+    sound and a replacement recording or video, which the script already kept, and stands once in
+    `01-ingest` (FB-045's rule) (round 4 review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and
   `open` (a slide-guide format; **Conflicts:** S11 and FB-115) (O1.C9, O1.C12 to O1.C15,
   O2.C24, O2.C28 to O2.C32, O2.G16, O1 (skill-fixes)); K88 new and `open` (after a pilot, publish
-  each unit as it passes review, held out of FB-127) (O2.C26).
+  each unit as it passes review, held out of FB-127) (O2.C26); K89 new and `open` (old material
+  checked against a revised file when a later exam brings it back) (round 4 review).

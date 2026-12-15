@@ -46,8 +46,8 @@ call (FB-008: read these before concluding something doesn't exist). In the exam
 days, and on the exam morning, the session then opens with the exam-week check (FB-016): on a
 course with Ed, an Ed re-pull (`01-ingest`, "Ed Discussion"); the MANIFEST.md rows still
 `pending`, named as still missing; and one question, whether anything is new or revised on the
-course site. A new or revised file (but a revised file of a row not in scope, `01` step 1) runs `11`'s "A source added to this exam", once no `Build
-running` line stands. While one stands (a tutor session during a build), the check names the
+course site. A new or revised file runs `11`'s "A source added to this exam" (a revised file of a row not
+in scope, `01` step 1 alone), once no `Build running` line stands. While one stands (a tutor session during a build), the check names the
 `pending` rows and asks its question, but the `ed-pull` re-pull waits too, until the build has
 ended, since the build may be reading the digest. Only the unattended build session (`00-intake` step 8's launch, or a reopen's, `11-next-exam`
 step 6's) skips the
@@ -92,8 +92,8 @@ route:
   source (a review session's notes, a late `pending` file: `11`'s "A source added to this exam");
 - else an approved `PLAN.md` for this exam: the first unfinished stage that PLAN.md includes,
   judged by what is on disk (FB-002), or on a reopened hub by the `Reopened build:` line (above);
-  `09` and `10` run when the student asks; a source the plan doesn't name, or a `pending` row's
-  file that arrives after the build, runs `11`'s "A source added to this exam" (official solutions
+  `09` and `10` run when the student asks; a source the plan doesn't name, a revised file of a row in
+  scope, or a `pending` row's file that arrives after the build, runs `11`'s "A source added to this exam" (official solutions
   to a listed set: `09` step 6; a skip of its pipeline asked for, `11`'s "A source added
   unverified").
 
