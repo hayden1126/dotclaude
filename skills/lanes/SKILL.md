@@ -413,7 +413,7 @@ rebases: a carry names the lead's head, and the next carry diffs from it.
 
 **Which session leads.** A main checkout can hold two live sessions: a stray resumed there, or a
 side chat. The lead is the last one to act as lead. A bare `lane init`, `new`, `adopt`, `open` (not
-`--print`), `done` or `park` that succeeds from an interactive session in the main checkout records it in the state
+`--print`), `done`, `park` or `handover` that succeeds from an interactive session in the main checkout records it in the state
 dir, where no lane can write, and `lane lead` takes it on purpose (Hayden: `! lane lead` at its
 prompt). A /clear, a /pass in its pane, or a resume of its session (in another tab, or the tab a
 tmux restart restores) keeps it: the lane-identity hook relinks the record on proof, so a restart

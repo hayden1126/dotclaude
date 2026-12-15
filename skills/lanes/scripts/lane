@@ -83,7 +83,7 @@ it since; in any other repo it exits 0 at once; 1 at its timeout. `done` refuses
 .lane-next stands.
 
 The lead is the main-checkout session that last acted as lead: a bare `init`, `new`, `adopt`,
-`open` (not `--print`), `done` or `park` that succeeds from an interactive session in the main checkout,
+`open` (not `--print`), `done`, `park` or `handover` that succeeds from an interactive session in the main checkout,
 or `lead`, records it in the state dir (lanelib.read_lead). hooks/lane_identity.py runs `lead`
 for a session that proves it continues the recorded lead (lanelib.lead_relink: a resume, a
 /clear or a /pass successor), so the record follows it. `addr lead` picks it among the main
