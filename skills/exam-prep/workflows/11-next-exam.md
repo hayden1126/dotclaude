@@ -715,7 +715,7 @@ read).
   running` stands), so add
   the line `Source added: <doc> <date>: stopped, nothing applied (<the log>)`, put a revised file's
   `revised <date>, to check` remark back on its row (its new copy stays in `sources/`), render its old
-  copy again (`render_pdf.sh sources/superseded/<date>-<name> <doc>` over the row's range), and commit it
+  copy again (`01-ingest` step 2, from `sources/superseded/<date>-<name>`), and commit it
   all at once. HEAD and the disk then hold the hub as at `<sha>`, but the logs, the raw copy in `sources/`
   and the new pages of a row whose range grew (all ignored by git and outside every row's range).
   The student may look back and is told what was put back; then the patches and checks that waited,

@@ -33,8 +33,8 @@ needs a Python module that isn't installed (`markdown`, say), run it with
 - **A revised file** replaces its copy: move the old copy to `sources/superseded/<date>-<name>`
   first, never overwrite it, copy the new one in under the same MANIFEST row, and log the change in
   STATUS. When the doc already has an extract, archived or not, add the remark
-  `revised <date>, to check` to the row's Notes; with none, its first extract comes from the new
-  copy.
+  `revised <date>, to check` to the row's Notes; with none, steps 2 and 3, where already done for
+  it, are done again before its first extract.
   - Whenever a marked doc's material is in this exam's scope, whatever brought it there (already in,
     a widening, a reopen, a restore): run steps 2 and 3 for it again, extract it again, and
     correct every section on the page that uses it, read against the new extract. Then the remark
