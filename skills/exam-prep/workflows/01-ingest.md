@@ -35,9 +35,9 @@ needs a Python module that isn't installed (`markdown`, say), run it with
   STATUS. When its row is in this exam's scope, run steps 2 and 3 for it again, its Scope range moved
   first when its pages shifted (`render_pdf.sh` sees that the PDF changed and renders its pages
   again); once the plan is approved, through `11-next-exam`'s "A source added to this exam", which
-  also extracts it again, crops its slide images again (`04-write` step 4 item 5) and corrects every
-  section on the page that uses it, read against the new extract (corrected official solutions to a
-  listed set: `09-tutor` step 6). A row not in scope gets nothing more. Known limit (K89): material
+  also extracts it again, corrects every section on the page that uses it, read against the new
+  extract (corrected official solutions to a listed set: `09-tutor` step 6), then crops its slide
+  images again (`04-write` step 4 item 5). A row not in scope gets nothing more. Known limit (K89): material
   extracted for an earlier exam isn't checked against a revised file when a reopen or a widening
   brings it back.
 

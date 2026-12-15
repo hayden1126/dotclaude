@@ -742,8 +742,7 @@ happens:
 unchecked, its values quoted from the source and never computed, under an `Unverified` banner, off
 every sheet, out of the mocks, the cram order's reading rows and the lecture plan, and out of `09`'s walk-throughs and
 quizzes while its STATUS line stands) and about how long "A source added" would take for this
-source. For a doc the skip isn't open to, a question doc the student hasn't attempted or the
-answers to one (the addition's item 1 gives the test, and refuses it), the pushback
+source. For a doc the skip isn't open to (the addition's item 1 gives the test, and refuses it), the pushback
 says instead that the skip isn't open to it and why, and offers "A source added".
 Then commit `Skip asked: <file>, <date>, pushback given` in STATUS (while a mock is untaken,
 after `08-practice` step 4's STATUS check with the untaken mocks' keys, as every STATUS write then), and wait, writing no notes. The full path, if
