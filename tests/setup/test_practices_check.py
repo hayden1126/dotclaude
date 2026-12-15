@@ -3008,6 +3008,67 @@ class L3r(BashBase):
                      prompt=f"Review this.\n{self.marker()} demo ..."))
         self.assertIsNone(self.pre("gh pr ready 12"))
 
+    def pre_watching(self, command, sid):
+        """(pre()'s reason, the files each watched() call was given), run in this process with
+        watched() wrapped, gh never found and the handoff gate standing aside."""
+        spy = mock.Mock(wraps=PC.watched)
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "BUDGET", 1e9), mock.patch.object(PC, "GH_PATHS", ()), \
+                mock.patch.object(PC, "handoff_gate_denies", lambda event: False), \
+                mock.patch.object(PC, "watched", spy):
+            try:
+                out = PC.pre_tool_use(self.event(command, "PreToolUse", "b-now",
+                                                 session_id=sid))
+            finally:
+                PC.CRUMB.clear()
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"] if out else None
+        return reason, [sorted(p for p, _ in c.args[1]) for c in spy.call_args_list]
+
+    def test_the_heads_own_marker_clears_before_any_changed_file_is_read(self):
+        # The budget ran out reading the changed files and every marker on a long session, and
+        # the gate asked for a whole review though the head's marker was there. The head's own
+        # marker is now read first, and a hit skips the changed files' read.
+        reason, read = self.pre_watching("gh pr ready", "s-head-0")
+        self.assertIn(f"{self.marker()} Review the changes of main", reason)
+        self.assertIn("app/api/x/route.ts", read[0])  # the spy sees the read when it happens
+        for n, name in enumerate(("Agent", "Task"), 1):
+            with self.subTest(name=name):
+                self.rows([])
+                self.add(use(f"t-{name}", name, prompt=f"Review this.\n{self.marker()} demo ..."))
+                before = self.log()
+                self.assertEqual(self.pre_watching("gh pr ready", f"s-head-{n}"), (None, []))
+                self.assertIn("l3r-reuse", self.log()[len(before):])
+
+    def test_the_heads_own_marker_still_leaves_the_commit_scan(self):
+        self.commit(**{"a.ts": "x({ ...body })\n"})
+        self.review()
+        reason, read = self.pre_watching("gh pr create --title x --body 'Skipped: nothing'",
+                                         "s-head-scan")
+        self.assertEqual(read, [])
+        self.assertIn("a.ts:1", reason)
+        self.assertNotIn("[practices:review:", reason)
+
+    def test_a_budget_spent_in_the_heads_read_goes_on_as_today(self):
+        self.review()
+
+        def spent(ts, head):
+            raise PC.Budget("transcript read")
+
+        with mock.patch.object(PC, "head_reviewed", spent):
+            reason, read = self.pre_watching("gh pr ready", "s-head-budget")
+        self.assertIsNone(reason)  # the full marker read still finds the review
+        self.assertIn("app/api/x/route.ts", read[0])
+        self.assertIn("for the head's own review; going on as if it had none", self.log())
+
+    def test_the_heads_marker_outside_an_agent_prompt_still_asks(self):
+        self.add({"type": "user", "message": {"role": "user", "content": f"{self.marker()} typed"}},
+                 use("t-r", "Read", file_path="notes.md"),
+                 result("t-r", f"{self.marker()} in a result"),
+                 use("t-b", "Bash", command=f"echo '{self.marker()}'"))
+        reason, read = self.pre_watching("gh pr ready", "s-head-rows")
+        self.assertIn(f"{self.marker()} Review the changes of main", reason)
+        self.assertIn("app/api/x/route.ts", read[0])
+
     def test_an_unmarked_agent_or_a_quoted_marker_does_not(self):
         self.add(use("t-rev", "Agent", prompt="Review this."),
                  text(f"{self.marker()} in prose"),

@@ -180,8 +180,14 @@ Each level reads commits, never the index or the working tree:
         the transcript (or the parent's, for a subagent) holds an Agent or Task call whose
         prompt has that head's marker, `[practices:review:<sha12>]`, so a review clears only
         the commit it judged; the reason carries each skill's gate lines and the marker in one
-        block to paste into a reviewer brief. A marker on a commit the head descends from
-        carries over: only a watched file whose PR change differs from the one the nearest
+        block to paste into a reviewer brief. The head's own marker is read first, with that
+        whole marker as the needle, so only rows holding it are parsed: found, the PR is
+        cleared (logged as l3r-reuse) and no changed file is read. Not found, the changed files
+        are matched, then every review marker is read; a budget spent in that read asks for the
+        whole review of what the files showed. One spent in the head's read goes on as not
+        found (logged), so the files' read meets a spent budget and the PR goes unchecked, as
+        when the budget runs out before L3r. A marker on a commit the head descends
+        from carries over: only a watched file whose PR change differs from the one the nearest
         such commit showed counts (review_delta), the delta coming from git. None left keeps the
         clearance (logged as l3r-reuse); otherwise the block asks for that delta alone and
         suggests a smaller reviewer model. So a clean merge of the base is no delta, and a
@@ -2525,6 +2531,15 @@ def review_marks(ts):
             if isinstance(inp.get("prompt"), str) for m in REVIEW_MARK.findall(inp["prompt"])]
 
 
+def head_reviewed(ts, head):
+    """Whether an Agent or Task prompt in the transcripts holds head's own marker. The needle
+    is that whole marker, so only the rows holding it are parsed: on a long session this read
+    is cheap, where review_marks parses every row with any marker."""
+    mark = review_marker(head)
+    return any(isinstance(inp.get("prompt"), str) and mark in inp["prompt"]
+               for t in ts.all() for inp in tool_uses(t, mark.encode(), ("Agent", "Task")))
+
+
 def last_review(repo, marks, head):
     """The nearest of the marked commits that head descends from, or None. A commit the head
     doesn't descend from (a rebased head, a forged marker) clears nothing, and a mark that names
@@ -2614,15 +2629,25 @@ def _l3r(event, ghs, skills, cfg, ts, ctx, bounds, first, blocks_, keys, found, 
         if not mb:
             log("git-skipped", "L3r: the branch shares no history with its base, unchecked")
             continue
-        diff = repo.changes(mb, head)
-        events = [(s, ev) for s in skills.values() for ev in s["events"]
-                  if not is_off(cfg, s, ev["id"])]
-        touched = watched(repo, versions(diff), events, cfg)
         told = (len(blocks_), len(found))
-        touched, prior = carried_over(ts, touched, repo, diff, head, mb, base, events, cfg)
-        if prior and not touched:
-            log("l3r-reuse", f"L3r: {head[:12]} keeps the review of {prior[:12]}: "
-                "nothing a skill watches changed since")
+        try:  # the cheap, deciding read first: a reviewed head needs no changed file read
+            cleared = head_reviewed(ts, head)
+        except Budget as e:
+            log("budget-spent", f"after {BUDGET}s, in the L3r {e} for the head's own review; "
+                "going on as if it had none")
+            cleared = False
+        if cleared:
+            touched, prior = {}, None
+            log("l3r-reuse", f"L3r: {head[:12]} has its own review")
+        else:
+            diff = repo.changes(mb, head)
+            events = [(s, ev) for s in skills.values() for ev in s["events"]
+                      if not is_off(cfg, s, ev["id"])]
+            touched = watched(repo, versions(diff), events, cfg)
+            touched, prior = carried_over(ts, touched, repo, diff, head, mb, base, events, cfg)
+            if prior and not touched:
+                log("l3r-reuse", f"L3r: {head[:12]} keeps the review of {prior[:12]}: "
+                    "nothing a skill watches changed since")
         new = [(s, paths) for s, paths in touched.values()
                if (k := f"L3r|{s['name']}|review|-|{_sha1(head)}") not in state_keys(event)
                and k not in keys]
@@ -2666,12 +2691,11 @@ def watched(repo, files, events, cfg):
 
 
 def carried_over(ts, touched, repo, diff, head, mb, base, events, cfg):
-    """(what still needs a review, the commit last reviewed or None). A budget spent on the way
-    keeps touched whole, so what the head pass found still reaches the deny."""
+    """(what still needs a review, the commit last reviewed or None), for a head with no review
+    of its own (head_reviewed, read first). A budget spent on the way keeps touched whole, so
+    what the head pass found still reaches the deny."""
     try:
         marks = review_marks(ts)
-        if head[:12] in marks:
-            return {}, None
         prior = last_review(repo, marks, head)
         return (review_delta(repo, touched, diff, prior, mb, base, events, cfg), prior) \
             if prior else (touched, None)
