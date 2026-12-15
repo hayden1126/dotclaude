@@ -175,6 +175,11 @@ class LecturePlan(unittest.TestCase):
                    "a day with no rows", "## Day 2:")
         no_days = "\n".join(t for t in text.splitlines() if not t.startswith("## Day"))
         self.fails(no_days, "no ## Day D: <YYYY-MM-DD> (m min) heading")
+        # Trailing whitespace on a day heading doesn't count.
+        for tail in ("  ", "\t"):
+            with self.subTest(tail=repr(tail)):
+                rc, out, err = self.run_on(self.edited(("(40 min)\n", f"(40 min){tail}\n")))
+                self.assertEqual((rc, out.strip(), err), (0, OK, ""))
 
     def test_each_row_rule(self):
         row3 = "3. 2026-02-10 Graphs and walks (Unit 2): watch 40:00-1:25:00 (30 min)"

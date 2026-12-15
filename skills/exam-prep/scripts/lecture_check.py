@@ -178,7 +178,7 @@ def check(lines, ids, plain=False):
                 bad.append(f"{n}: a speed of {m.group(3)}x")
             continue
         if t.startswith("#"):
-            d = DAY.match(t)
+            d = DAY.match(t.rstrip())  # trailing whitespace doesn't count
             if d:
                 if skip is not None:
                     bad.append(f"{n}: a day after ## Skip")
@@ -272,7 +272,7 @@ def cram_line(plan, lines, cram, cram_lines):
     """The cram order's problems with its **Lecture plan:** line against the plan's intro."""
     intro = None
     for n, t in lines[1:]:
-        if DAY.match(t):
+        if DAY.match(t.rstrip()):
             break
         m = INTRO.match(t)
         if m:
