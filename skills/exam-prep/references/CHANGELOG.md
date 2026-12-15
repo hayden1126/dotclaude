@@ -524,13 +524,16 @@ evidence ids.
 
 - **Files:** `SKILL.md`, `references/CHANGELOG.md`, `references/backlog.md`,
   `references/feedback-log.md`, `references/lessons.md`, `templates/CHASSIS.md`,
-  `templates/CONVERT.md`, `templates/MOCK.md`, `templates/PLAN.md.tmpl`, `templates/STYLE.md`,
+  `templates/CONVERT.md`, `templates/MANIFEST.md.tmpl`, `templates/MOCK.md`,
+  `templates/PLAN.md.tmpl`, `templates/STYLE.md`,
   `templates/agent-briefs.md`, `templates/compare-notes.py`, `templates/cram-order.md.tmpl`,
   `templates/hub-CLAUDE.md.tmpl`,
   `templates/notes-chassis.html`, `templates/verify-examples.py`, `templates/verify-mock-key.py`,
-  `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/02-extract.md`, `workflows/04-write.md`,
-  `workflows/05-verify.md`, `workflows/06-site.md`, `workflows/07-cheatsheet.md`, `workflows/08-practice.md`, `workflows/09-tutor.md` and
-  `workflows/11-next-exam.md`, each baseline 2026-12-14; `templates/lecture-plan.md.tmpl`, new,
+  `templates/verify-selftest.py`, `templates/verify-set-key.py`,
+  `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/02-extract.md`,
+  `workflows/03-backbone.md`, `workflows/04-write.md`,
+  `workflows/05-verify.md`, `workflows/06-site.md`, `workflows/07-cheatsheet.md`, `workflows/08-practice.md`, `workflows/09-tutor.md`,
+  `workflows/10-polish.md` and `workflows/11-next-exam.md`, each baseline 2026-12-14; `templates/lecture-plan.md.tmpl`, new,
   baseline 2026-12-14; `scripts/lecture_check.py`, new, and `scripts/assemble.py`,
   `scripts/cram_check.py`, `scripts/extract_check.py`, `scripts/linkcheck.py`,
   `scripts/mock_leak.py` and `scripts/ed-pull`,
@@ -538,7 +541,8 @@ evidence ids.
   `tests/exam_prep/test_lecture_check.py` and `test_own_page_flow.py`, new, and
   `test_cram_check.py`, `test_assemble.py`,
   `test_linkcheck.py`, `test_mock_key.py`, `test_mock_leak.py`, `test_verify_page.py`, `test_ed_pull.py`,
-  `test_extract_check.py`, `test_verify_templates.py` and `test_verify_notes_templates.py`, with a
+  `test_extract_check.py`, `test_set_key.py`, `test_verify_templates.py` and
+  `test_verify_notes_templates.py`, with a
   new own-page fixture under
   `tests/exam_prep/fixtures/`, a new lecture plan fixture `fixtures/mock/lecture-plan.md`, and
   the fixture chassis `fixtures/site/_build/chassis.html`.
@@ -748,8 +752,8 @@ evidence ids.
   - K04: in a trace or table part with a part `value()`, nothing in the part's block but the answer
     table right under `Answer:` may be a table or a row of one, quoted with `>` or not: a separator
     row (with at least one `|`, outer pipes or not, a bare `---` break not counting), a line that
-    starts and ends with `|`, or a line with a `|` right under the answer table's last row fails
-    `KEY TABLE`, with or without row values; an answer table row with no row value fails `KEY ROW
+    starts and ends with `|`, or, after the answer table's last row, a line with an unescaped `|` up
+    to the next blank line (Markdown reads it as a row) fails `KEY TABLE`, with or without row values; an answer table row with no row value fails `KEY ROW
     UNCHECKED` (`templates/verify-mock-key.py`, MOCK.md in full, the short rule in STYLE S36,
     `08-practice` step 4 item 3, the Key recheck brief and K04's As tried) (round 4 review).
   - FB-031: `lecture_check.py` and `cram_check.py` read each line right-stripped (the plan's
@@ -785,8 +789,10 @@ evidence ids.
   - FB-183: in both forms new material goes in new sections after the last, no id or file is
     reused, and new coverage-matrix and How it's tested rows are added; a short addition as a new
     subsection in an old section, the `Diagram-taught: pre-S11` line and row 04's old-section
-    subsection apply to the one page only, so on a page of its own all new material goes in new
-    sections and the old ones stay frozen in `notes/<old-slug>/` (`11-next-exam` rows 03 and 04)
+    subsection apply to the one page only, so on a page of its own the reopen's own material all
+    goes in new sections and the old ones stay frozen in `notes/<old-slug>/`; a source added after
+    the build may add a subsection to a section of this page, never to an archived one
+    (`11-next-exam` rows 03 and 04, "A source added to this exam", "A source added unverified")
     (round 4 review).
   - FB-127: on the relaunch after a pilot (STATUS holds a `Pilot: <unit> done` line), only step
     6's pilot clause and launch prompt apply: no tag, archive or reconcile report again, no `step
@@ -834,9 +840,9 @@ evidence ids.
     back from its tag, nothing renumbered, the newer Conventions wording winning and each `skip (on
     <old exam>'s page)` row replaced; links to the earlier page's URL become in-page links; the map
     and the step-throughs are rebuilt, not moved; and the latest page's URL is the one extended.
-    The frozen-archive rule has two exceptions, both moves back to the top level: this restore, and
+    Nothing in the archive is edited; two moves bring files back to the top level, this restore and
     step 5 item 4's return of an extract, with its solutions file, whose row a later exam keeps
-    `in` (`11-next-exam` step 5's "Restore the archive",
+    `in`, and a late solutions file may be added (below) (`11-next-exam` step 5's "Restore the archive",
     question 10, the defaults, steps 4 and 6, the "Before 01" row, Common mistakes and Done when;
     SKILL.md's hub layout; the hub CLAUDE.md's archive rule) (round 4 review).
   - FB-183: `compare_notes.py` prints `ARCHIVED <id>: in notes/<slug>/` for an archived exam's
@@ -892,6 +898,63 @@ evidence ids.
   - FB-045: `ed-pull` leaves out the student's own recording ("my recording isn't up", after any
     words) and searches a crafted post of many possessives in linear time (`scripts/ed-pull`)
     (round 4 review).
+  - FB-031: the lecture plan is a product wherever the cram order is. A notes page that moves to a
+    new URL rewrites the plan's `Notes:` links and reruns `lecture_check.py` (`06-site` step 6,
+    FB-126); a session under an untaken mock's fence may open it, as the student reads it before
+    the mocks (`08-practice` step 8, `09-tutor` step 1, `10-polish`'s fence, `11-next-exam`'s "A
+    source added", the hub CLAUDE.md); a `10-polish` scope cut moves a cut lecture's row to `##
+    Skip`, its minutes out of the totals; a lecture that enters scope or a missing recording that is
+    replaced gets its row, place and minutes (`08-practice`'s "Changing the notes or a sheet",
+    `11-next-exam`'s "A source added", FB-045); material added unverified stays out of it (FB-013).
+    FB-031's Home gains `w05`, `w06`, `w10`, `t:hub`, `t:manifest`, `t:style` and `t:briefs`, and
+    FB-045's `w11` (round 4 review).
+  - FB-159: a skipped key part loses its table as well as its working, and a key recheck takes
+    every part a failing line of `mock_key.py` names (`FAIL`, `KEY LACKS`, `KEY ROW UNCHECKED`, `KEY
+    LINE`, `KEY TABLE`), a row id counting as its part (the Key recheck brief, `08-practice` steps 4
+    and 8.1) (round 4 review).
+  - FB-183: `extract_check.py --parts` counts the solved parts in an archived exam's
+    `_build/solutions/<slug>/` too, so the self-test keeps every old assertion on a page of its
+    own (`05-verify` step 1, `11-next-exam` row 05, `templates/verify-selftest.py`) (round 4
+    review).
+  - FB-183: the tutor's `set_key.py` reads `_build/extract/<slug>/` too, a top-level extract winning
+    when both hold a doc, so one archived set no longer fails every set; an own page recopies a
+    hub's older copy, its SETS and calls kept (`templates/verify-set-key.py`, `09-tutor` step 3,
+    `11-next-exam` step 5 item 4) (round 4 review).
+  - FB-183: an answers file that solves an archived set and a kept one stays whole at the top
+    level, its Key cell and Scope as they are: `extract_check.py` accepts an `out` set in a Key
+    cell when an archived extract holds its blocks and the cell also names a set in scope
+    (`scripts/extract_check.py`, `01-ingest` step 3, `02-extract`, the MANIFEST template,
+    `11-next-exam` steps 4 and 5) (round 4 review).
+  - FB-183, FB-191: a held passage whose section is archived is shown to the student, not
+    dispatched as a patch, and stays in `_build/held.md` until a restore brings the section back
+    (`09-tutor` step 7, `05-verify` step 5, "Restore the archive", the hub CLAUDE.md) (round 4
+    review).
+  - FB-183: on the one page after an older archive, an extract this exam keeps `in` comes back to
+    the top level with its solutions files and skip rows, and nothing else of the own-page form
+    runs (`11-next-exam` step 5 item 4 and row 03, SKILL.md's hub layout, the hub CLAUDE.md)
+    (round 4 review).
+  - FB-183, FB-107: official solutions that arrive late for an archived set are written as its
+    solutions file alone, `_build/solutions/<slug>/<name>.md`, the answers file's row `out`; the
+    self-test gains the parts, and an answer that contradicts an archived note is told to the
+    student and logged `on a restore of <slug>`, never patched; the build after the restore fixes it
+    (`09-tutor` steps 1 and 6, `05-verify`, `02-extract`, `11-next-exam` row 05) (round 4 review).
+  - FB-183: the stages read once on a hub with an archive: `03-backbone` reads each folder's top
+    level only; a kept Conventions line stated in an archived subsection names it by the earlier
+    page's URL, with no backticked id; a recall of an archived section links that URL; a new `set-`
+    name is checked against the archived registries; `10-polish` never scans an archived section; a
+    quiz may take an archived set; a revised file of an `out` row is copied and logged only; a
+    republish never rewrites a link inside the archive (`01-ingest` step 1, `06-site` step 6,
+    `09-tutor` step 4, `10-polish` step 2, `11-next-exam` step 5 item 4 and rows 03 and 04).
+    FB-183's Home gains `w01`, `w03`, `w10`, `t:manifest`, `t:verify-set-key` and
+    `t:verify-selftest` (round 4 review).
+  - FB-045: `ed-pull` keeps a thread that says a lecture has no recording ("lecture 12 has no
+    recording", "missing recording", "no lecture recording", "was Tuesday's lecture recorded?",
+    "lecture 12 wasn't recorded"), and still drops "my missing recording" and "the video is missing
+    from my submission" (`scripts/ed-pull`, `01-ingest`, FB-045's rule) (round 4 review).
+  - K04: after the answer table's last row, `mock_key.py` fails `KEY TABLE` on each line with an
+    unescaped `|` up to the next blank line, a `## ` heading or an `Answer:` line, since Markdown
+    reads it as a row, where one line with no pipe used to end the check
+    (`templates/verify-mock-key.py`, MOCK.md) (round 4 review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and
