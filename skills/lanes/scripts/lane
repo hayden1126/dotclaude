@@ -9047,7 +9047,8 @@ def raw_git(args: list[str], git_dir: str, what: str, input: bytes = b"",
         p = subprocess.run(["git", *args], cwd=git_dir, env=full, capture_output=True,
                            timeout=SYNC_GIT_WAIT, input=input)
     except subprocess.TimeoutExpired:
-        raise LaneError(f"{what}: git {args[0]} gave no answer within {SYNC_GIT_WAIT:g} s")
+        raise LaneError(f"{what}: git {args[0]} gave no answer within {SYNC_GIT_WAIT:g} s: "
+                        f"{GIT_HELD}")
     if ok is not None and p.returncode not in ok:
         line = (p.stderr.decode(errors="replace").strip().splitlines() or ["unknown error"])[-1]
         raise LaneError(shown(f"{what} failed ({line})"))
@@ -9172,7 +9173,10 @@ def checkout_notes(repo: Repo) -> tuple[LeadNotes | None, str | None]:
     for byte, the ones committed at that branch's tip (a file missing on both sides is equal);
     (None, why) when that can't be vouched for; (None, None) when its STATUS.md names no lead
     branch. A lane can commit onto refs/heads/<lead> or point HEAD anywhere, but never write
-    the checkout's tree, so these bytes are the lead's own."""
+    the checkout's tree, so these bytes are the lead's own. The tripwire runs first: the tip's
+    commit, tree and blobs are read from the shared object store (LR9)."""
+    tamper_gate(repo, "Nothing was published: find out who made each, remove it, then rerun a "
+                "bare `lane sync`")
     files, odd = worktree_notes(repo)
     if odd:
         return None, f"{' and '.join(odd)} in {repo.main} is no regular file"
@@ -10862,7 +10866,9 @@ def tamper_gate(repo: Repo, then: str) -> None:
     sync-main runs it at the start and again right before each update-ref in the shared repo (a
     reflog link planted meanwhile would take that ref's log line sandbox-off: LR4); `new`,
     `done`, `park` and `handover` at their start, before any git of theirs that moves a ref;
-    `ls --check` before its board's git (LR9)."""
+    `ls --check` before its board's git (LR9); `lead` before it pulls the lead's notes and again
+    before it writes them; and every sync that publishes those notes, before it reads them
+    (checkout_notes)."""
     if found := lanelib.repo_tamper(repo):
         raise tamper_refusal(repo, found, then)
 

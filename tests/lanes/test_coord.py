@@ -17,7 +17,7 @@ from unittest import mock
 
 import test_cross_lane  # by module: a class imported by name would have its tests collected here
 import test_park
-from _fixture import LANE, STORE_RULES
+from _fixture import LANE, STORE_RULES, fifo_readers
 from test_cli import load_lane_script
 
 
@@ -791,3 +791,19 @@ class NotesPublish(CoordBase, NotesHelpers):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn(f"blob {oid[:12]}, whose bytes hash to", p.stderr)
         self.assertIsNone(self.device_tip("pc"))
+
+    def test_a_finding_refuses_the_publish_before_any_git_reads_the_notes(self):
+        # LR9: the notes are read from the shared object store, sandbox-off. A fifo over the
+        # lead tip's commit would hold that git, so the tripwire runs first.
+        before = self.published()
+        self.commit("STATUS.md", MAIN_STATUS + "pc's line\n")
+        sha = self.git("rev-parse", "lead").strip()
+        loose = os.path.join(self.common, "objects", sha[:2], sha[2:])
+        os.rename(loose, os.path.join(self.tmp, "real"))
+        opened = fifo_readers(self, loose)
+        p = self.run_lane("sync")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(f"objects/{sha[:2]}/{sha[2:]} is a fifo", p.stderr)
+        self.assertIn("Nothing was published", p.stderr)
+        self.assertEqual(opened, [])
+        self.assertEqual(self.notes("pc"), before)

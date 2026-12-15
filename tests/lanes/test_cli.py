@@ -4276,6 +4276,16 @@ class GitTimeout(unittest.TestCase):
                       str(cm.exception))
         self.assertIn("`lane ls`", str(cm.exception))
 
+    def test_raw_gits_timeout_points_at_lane_ls_too(self):
+        mod = load_lane_script()
+        with mock.patch.object(mod.subprocess, "run",
+                               side_effect=subprocess.TimeoutExpired(["git", "cat-file"], 120)):
+            with self.assertRaises(mod.LaneError) as cm:
+                mod.raw_git(["cat-file", "blob", "0" * 40], "/", "reading the notes")
+        self.assertIn("reading the notes: git cat-file gave no answer within 120 s",
+                      str(cm.exception))
+        self.assertIn("`lane ls`", str(cm.exception))
+
     def test_another_programs_timeout_is_named_alone(self):
         rc, err = self.run_main(subprocess.TimeoutExpired(["tmux", "list-panes"], 2.5))
         self.assertEqual(rc, 1)

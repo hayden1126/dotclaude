@@ -8,11 +8,12 @@ import datetime
 import json
 import os
 import subprocess
+import sys
 import time
 from unittest import mock
 
 import test_cli
-from _fixture import LanesRepo
+from _fixture import LANE, LanesRepo
 from test_cli import load_lane_script
 import test_coord  # by module: a class imported by name would have its tests collected here
 import lanelib  # noqa: E402  (on sys.path once _fixture is imported)
@@ -948,6 +949,35 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
         self.assertIn("the lead is taken on this device only: the claim it stamped was taken "
                       "back", res["err"])
         self.assertFalse(os.path.exists(self.claim_path))
+
+    def test_a_finding_after_the_pull_takes_the_claim_back(self):
+        # LR9: a fifo planted over the lead tip's commit once `lane lead`'s own tripwire checks
+        # passed. The publish checks again before it reads the notes, so it fails at once (no git
+        # waits on the fifo), and the claim no other device saw is taken back.
+        sha = self.tip()
+        loose = os.path.join(self.common, "objects", sha[:2], sha[2:])
+        driver = (
+            "import importlib.machinery, importlib.util, os, sys\n"
+            "loader = importlib.machinery.SourceFileLoader('lane_cli', sys.argv[1])\n"
+            "mod = importlib.util.module_from_spec(\n"
+            "    importlib.util.spec_from_loader('lane_cli', loader))\n"
+            "loader.exec_module(mod)\n"
+            "real = mod.take_notes\n"
+            "def take_notes(repo):\n"
+            "    out = real(repo)\n"
+            "    os.unlink(sys.argv[2])\n"
+            "    os.mkfifo(sys.argv[2])\n"
+            "    return out\n"
+            "mod.take_notes = take_notes\n"
+            "sys.exit(mod.main(['lead']))\n")
+        (pid,), res = self.runs_in_chain([sys.executable, "-c", driver, LANE, loose], [{}])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
+        self.assertIn(f"objects/{sha[:2]}/{sha[2:]} is a fifo", res["err"])
+        self.assertNotIn("gave no answer", res["err"])
+        self.assertIn("the claim it stamped was taken back", res["err"])
+        self.assertFalse(os.path.exists(self.claim_path))
+        self.assertIsNone(self.device_tip("pc"))
 
     def test_a_lane_s_commit_on_the_lead_branch_never_reads_as_this_device_s_notes(self):
         # Review round 2: this device's notes were read at refs/heads/<lead>, which any lane can

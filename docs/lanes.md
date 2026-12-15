@@ -1549,10 +1549,12 @@ its commit, the repo turns on per-worktree config (git would then read a file a 
 can write), or another sync-main holds the store's lock. It also refuses on any tripwire
 finding, checked at the start and again right before each ref it moves in the shared repo.
 
-**The tripwire.** sync-main, `lane new`, `done`, `park` and `handover`, `lane ls`, handoff-check
-and setup.sh each check the shared git dir for signs it may serve content no remote showed
+**The tripwire.** sync-main, `lane new`, `done`, `park` and `handover`, `lane lead` and `lane sync`
+where they read or publish the lead's notes, `lane ls`, handoff-check and setup.sh each check the shared git dir for signs it may serve content no remote showed
 (DA15/DA16). `new`, `done`, `park` and `handover` refuse on a finding before any git of theirs
-moves a ref, `lane ls` prints a `git:` line per finding, handoff-check fails with one FAIL per
+moves a ref, `lane lead` before it pulls the lead's notes and again before it writes them, and a
+sync that publishes those notes before it reads them from the shared object store (nothing is
+pushed then; a lead act's own sync only warns), `lane ls` prints a `git:` line per finding, handoff-check fails with one FAIL per
 finding in a lanes repo, and setup.sh refuses to install. On a finding, `lane ls` prints only its
 `git:` lines, leaving out the board and every line after it (`--json` and `--check` refuse), and
 handoff-check skips its other checks, since their git could hang on a fifo planted over an object
@@ -1616,7 +1618,7 @@ find out who made it before anything else runs git in that repo.
   once, at their start, so their span runs from there to the write. None of this closes it.
 - In the same way, a fifo planted in `objects/` after the last check, at the path of an object
   a fetch is about to bring, stalls that fetch (LR9). The git calls of `new`, `done`, `park`,
-  `handover` and sync-main have timeouts, so the command stops with a line naming the git call
+  `handover`, `lead`, `sync` and sync-main have timeouts, so the command stops with a line naming the git call
   and pointing at `lane ls`, which then shows the fifo.
 - The object stores' walk costs one lstat an entry, and with `gc.auto` at 0 loose objects pile
   up: dotclaude's `objects/` held 25,193 entries on 2026-12-13, walked in about 57 ms (warm
@@ -2152,8 +2154,8 @@ this device holds now: those are an earlier lead period's, so the sync removes t
 which device claimed since, and they never go out as the newest claim's. The warning says what
 the push did: kept, removed, none published before, or nothing pushed. When this device's claim isn't the newest, the sync
 removes its notes. Each blob is hashed again before it goes, and one whose bytes don't hash to
-its name (a loose object a lane planted) refuses the sync, as a file past 1 MiB does: nothing is
-pushed. A ledger whose lanes, claim and notes are unchanged (meta.json's time aside) pushes
+its name (a loose object a lane planted) refuses the sync, as a file past 1 MiB and a tripwire
+finding do: nothing is pushed. A ledger whose lanes, claim and notes are unchanged (meta.json's time aside) pushes
 nothing. The snapshot holds ledgers only, so the notes never reach `coord.json`. After each push
 or pull, the device records the sha256 of both files (its base) in `lead-notes.json` beside the
 claim in the state dir.
