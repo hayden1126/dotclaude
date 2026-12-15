@@ -1550,12 +1550,13 @@ can write), or another sync-main holds the store's lock. It also refuses on any 
 finding, checked at the start and again right before each ref it moves in the shared repo.
 
 **The tripwire.** sync-main, `lane new`, `done`, `park` and `handover`, `lane lead` and `lane sync`
-where they read or publish the lead's notes, `lane ls`, handoff-check and setup.sh each check the shared git dir for signs it may serve content no remote showed
-(DA15/DA16). `new`, `done`, `park` and `handover` refuse on a finding before any git of theirs
-moves a ref, `lane lead` before it pulls the lead's notes and again before it writes them, and a
-sync that publishes those notes before it reads them from the shared object store (nothing is
-pushed then; a lead act's own sync only warns), `lane ls` prints a `git:` line per finding, handoff-check fails with one FAIL per
-finding in a lanes repo, and setup.sh refuses to install. On a finding, `lane ls` prints only its
+where they read or publish the lead's notes, `lane ls`, handoff-check and setup.sh each check the
+shared git dir for signs it may serve content no remote showed (DA15/DA16). `new`, `done`, `park` and `handover` refuse on a finding before any git of theirs
+moves a ref. So does `lane lead` before it fetches the lead's notes, again before it compares them
+with this device's, and again before it writes them, and so does a sync that publishes those
+notes, before it reads them from the shared object store: nothing is pushed then, and the sync
+`lane lead` or a lead act ends with only warns. `lane ls` prints a `git:` line per finding,
+handoff-check fails with one FAIL per finding in a lanes repo, and setup.sh refuses to install. On a finding, `lane ls` prints only its
 `git:` lines, leaving out the board and every line after it (`--json` and `--check` refuse), and
 handoff-check skips its other checks, since their git could hang on a fifo planted over an object
 it reads (LR9). It also flags a symlink directly
@@ -1615,11 +1616,13 @@ find out who made it before anything else runs git in that repo.
   holds the store's lock (which it may wait minutes for), right before its base fetch's ref and
   reflog writes, which then sit behind that check across the network round trip, and again
   under the lanes lock right before `git worktree add -b`. `done`, `park` and `handover` check
-  once, at their start, so their span runs from there to the write. None of this closes it.
+  once, at their start, so their span runs from there to the write. `lead` checks right before it
+  writes the notes it pulled. None of this closes it.
 - In the same way, a fifo planted in `objects/` after the last check, at the path of an object
   a fetch is about to bring, stalls that fetch (LR9). The git calls of `new`, `done`, `park`,
-  `handover`, `lead`, `sync` and sync-main have timeouts, so the command stops with a line naming the git call
-  and pointing at `lane ls`, which then shows the fifo.
+  `handover`, `lead`, `sync` and sync-main have timeouts, so the command stops with a line naming
+  the git call and pointing at `lane ls`, which then shows the fifo. In the sync `lane lead` or a
+  lead act ends with, that line is a warning and the command goes on.
 - The object stores' walk costs one lstat an entry, and with `gc.auto` at 0 loose objects pile
   up: dotclaude's `objects/` held 25,193 entries on 2026-12-13, walked in about 57 ms (warm
   cache). `git repack -d` packs the reachable ones and removes their loose copies, which brings

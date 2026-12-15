@@ -950,10 +950,9 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
                       "back", res["err"])
         self.assertFalse(os.path.exists(self.claim_path))
 
-    def test_a_finding_after_the_pull_takes_the_claim_back(self):
-        # LR9: a fifo planted over the lead tip's commit once `lane lead`'s own tripwire checks
-        # passed. The publish checks again before it reads the notes, so it fails at once (no git
-        # waits on the fifo), and the claim no other device saw is taken back.
+    def lead_with_a_fifo_after(self, func):
+        """`lane lead` run by a fake session, with a fifo planted over the lead tip's commit once
+        func (a function of the CLI's) first returns: (tip, pid, result)."""
         sha = self.tip()
         loose = os.path.join(self.common, "objects", sha[:2], sha[2:])
         driver = (
@@ -962,22 +961,60 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
             "mod = importlib.util.module_from_spec(\n"
             "    importlib.util.spec_from_loader('lane_cli', loader))\n"
             "loader.exec_module(mod)\n"
-            "real = mod.take_notes\n"
-            "def take_notes(repo):\n"
-            "    out = real(repo)\n"
+            "real = getattr(mod, sys.argv[3])\n"
+            "def then_plant(*a, **k):\n"
+            "    out = real(*a, **k)\n"
+            "    setattr(mod, sys.argv[3], real)\n"
             "    os.unlink(sys.argv[2])\n"
             "    os.mkfifo(sys.argv[2])\n"
             "    return out\n"
-            "mod.take_notes = take_notes\n"
+            "setattr(mod, sys.argv[3], then_plant)\n"
             "sys.exit(mod.main(['lead']))\n")
-        (pid,), res = self.runs_in_chain([sys.executable, "-c", driver, LANE, loose], [{}])
-        self.assertEqual(res["rc"], 0, res["err"])
-        self.assertLead(pid)
+        (pid,), res = self.runs_in_chain([sys.executable, "-c", driver, LANE, loose, func], [{}])
         self.assertIn(f"objects/{sha[:2]}/{sha[2:]} is a fifo", res["err"])
         self.assertNotIn("gave no answer", res["err"])
+        return pid, res
+
+    def test_a_finding_after_the_pull_takes_the_claim_back(self):
+        # LR9: a fifo planted once `lane lead`'s own tripwire checks passed. The publish checks
+        # again before it reads the notes, so it fails at once (no git waits on the fifo), and
+        # the claim no other device saw is taken back.
+        pid, res = self.lead_with_a_fifo_after("take_notes")
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid)
         self.assertIn("the claim it stamped was taken back", res["err"])
         self.assertFalse(os.path.exists(self.claim_path))
         self.assertIsNone(self.device_tip("pc"))
+
+    def test_a_finding_after_the_fetch_takes_no_lead(self):
+        # LR9: the first check is as old as the store's lock wait and the fetch by the time the
+        # pull reads this device's notes, so it checks again first.
+        self.mac_notes(self.MAC_STATUS)
+        _, res = self.lead_with_a_fifo_after("coord_sync")
+        self.assertNotTaken(res, "Nothing was written")
+        self.assertEqual(self.read(os.path.join(self.main, "STATUS.md")), test_coord.MAIN_STATUS)
+
+    def test_a_git_timeout_in_the_notes_commit_says_they_are_uncommitted(self):
+        # The files are already written then: the refusal says so, as for any other failure.
+        mod = load_lane_script()
+        real = mod.sgit
+        for verb in ("add", "commit"):
+            with self.subTest(verb=verb):
+                self.mac_notes(self.MAC_STATUS + verb + "\n")
+
+                def hung(args, *a, **k):
+                    if args[0] == verb:
+                        raise mod.LaneError(f"git {verb} gave no answer within 120 s")
+                    return real(args, *a, **k)
+                with mock.patch.dict(os.environ, self.env), \
+                        mock.patch.object(mod, "sgit", hung), \
+                        self.assertRaises(mod.LaneError) as cm:
+                    mod.take_notes(self.repo())
+                for needle in (f"git {verb} gave no answer within 120 s",
+                               "STATUS.md and PLAN.md in", "hold them uncommitted",
+                               "The lead was not taken"):
+                    self.assertIn(needle, str(cm.exception))
+                self.git("restore", "--staged", "--worktree", "STATUS.md", "PLAN.md")
 
     def test_a_lane_s_commit_on_the_lead_branch_never_reads_as_this_device_s_notes(self):
         # Review round 2: this device's notes were read at refs/heads/<lead>, which any lane can

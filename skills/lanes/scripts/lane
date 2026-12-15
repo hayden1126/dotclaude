@@ -6871,7 +6871,11 @@ def pull_notes(repo: Repo, remote: dict, store: str, key: str) -> None:
     remote's. The base tip's notes (base_notes) are the commit the remote names now, never
     refs/remotes/<base>, which any lane can move; when they can't be verified there is no such
     fallback. Refuses before writing anything when both sides changed, when there is no lead
-    branch here, when the main checkout isn't on it, or when either file has changes."""
+    branch here, when the main checkout isn't on it, or when either file has changes. The
+    tripwire runs again first: take_notes' check is as old as the store's lock wait and the fetch,
+    and this reads the shared object store (LR9)."""
+    tamper_gate(repo, "Nothing was written. The lead was not taken: find out who made each, "
+                "remove it, then rerun")
     dev, them = remote["device"], remote["commit"][:12]
     cfg = repo.config()
     base_name = cfg.get("base", "origin/main")
@@ -6961,12 +6965,16 @@ def pull_notes(repo: Repo, remote: dict, store: str, key: str) -> None:
     # the add stages a removal too.
     msg = f"STATUS, PLAN: the lead's notes, taken over at {them}"
     env = checkout_env(repo, **idents)
-    p = sgit(["add", "--", *paths], repo.main, env, "the staging of the lead's notes", ok=None)
-    if p.returncode == 0:
-        p = sgit(["commit", "--quiet", "--no-verify", "--no-gpg-sign", "-m", msg, "--", *paths],
-                 repo.main, env, "the commit of the lead's notes", ok=None)
-    if p.returncode != 0:
-        raise LaneError(shown(f"the commit of {dev}'s lead notes failed ({git_reason(p)}): "
+    try:
+        p = sgit(["add", "--", *paths], repo.main, env, "the staging of the lead's notes", ok=None)
+        if p.returncode == 0:
+            p = sgit(["commit", "--quiet", "--no-verify", "--no-gpg-sign", "-m", msg, "--",
+                      *paths], repo.main, env, "the commit of the lead's notes", ok=None)
+        failed = git_reason(p) if p.returncode != 0 else None
+    except LaneError as e:  # a timeout
+        failed = str(e)
+    if failed is not None:
+        raise LaneError(shown(f"the commit of {dev}'s lead notes failed ({failed}): "
                               f"{' and '.join(paths)} in {repo.main} hold them uncommitted. The "
                               "lead was not taken: commit them or restore them, then rerun"))
     new = common_rev(repo, f"refs/heads/{local.branch}")
@@ -10866,8 +10874,8 @@ def tamper_gate(repo: Repo, then: str) -> None:
     sync-main runs it at the start and again right before each update-ref in the shared repo (a
     reflog link planted meanwhile would take that ref's log line sandbox-off: LR4); `new`,
     `done`, `park` and `handover` at their start, before any git of theirs that moves a ref;
-    `ls --check` before its board's git (LR9); `lead` before it pulls the lead's notes and again
-    before it writes them; and every sync that publishes those notes, before it reads them
+    `ls --check` before its board's git (LR9); `lead` before it fetches the lead's notes, again
+    before it compares them with this device's, and again before it writes them; and every sync that publishes those notes, before it reads them
     (checkout_notes)."""
     if found := lanelib.repo_tamper(repo):
         raise tamper_refusal(repo, found, then)
