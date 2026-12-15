@@ -1,6 +1,6 @@
 # 07 Cheat sheet
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 The sheet the student may bring into the exam: one HTML document printed to PDF, built only when
 the exam rules allow it (FB-130). It condenses the verified notes, organized by task, the way the
@@ -160,7 +160,7 @@ Apply the findings as
 
 - The questions check first (FB-191), before a sheet is published or printed: `05-verify` step
   5's command, `python3 -I <skill>/scripts/mock_leak.py --hub .`, run from `<root>` by the main
-  session, reads every page under `notes/` and the sheets directly in `cheatsheet/` (a LaTeX sheet as its
+  session, reads every page directly in `notes/` and the sheets directly in `cheatsheet/` (a LaTeX sheet as its
   `.tex`; a finished exam's frozen archive, `cheatsheet/<exam-slug>/`, isn't read) and
   prints QUESTIONS OK, or `QUESTIONS OK: no unattempted set` (an exit 2 is fixed and rerun as
   that step says). A sheet copies only the notes, yet

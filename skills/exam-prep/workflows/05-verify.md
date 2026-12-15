@@ -159,7 +159,7 @@ order (`08-practice`) get the same audit when they exist.
   student's word, `09-tutor` Step 7 when its last part is done. A separate answers file's row
   stays `yes` and never records an attempt, since it may solve several sets.
   The main session runs it from `<root>`, since reviewers never open `practice/`:
-  `python3 -I <skill>/scripts/mock_leak.py --hub .`. It checks every page under `notes/` and
+  `python3 -I <skill>/scripts/mock_leak.py --hub .`. It checks every page directly in `notes/` and
   the sheets directly in `cheatsheet/` (once `07-cheatsheet` writes them; a finished exam's
   frozen archive, `cheatsheet/<exam-slug>/`, isn't read), so no page is passed by hand
   either. It reads those attempt

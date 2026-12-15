@@ -527,12 +527,12 @@ evidence ids.
   `templates/CONVERT.md`, `templates/MOCK.md`, `templates/PLAN.md.tmpl`, `templates/STYLE.md`,
   `templates/agent-briefs.md`, `templates/cram-order.md.tmpl`, `templates/notes-chassis.html`,
   `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/04-write.md`,
-  `workflows/05-verify.md`, `workflows/06-site.md`, `workflows/08-practice.md`, `workflows/09-tutor.md` and
+  `workflows/05-verify.md`, `workflows/06-site.md`, `workflows/07-cheatsheet.md`, `workflows/08-practice.md`, `workflows/09-tutor.md` and
   `workflows/11-next-exam.md`, each baseline 2026-12-14; `templates/lecture-plan.md.tmpl`, new,
   baseline 2026-12-14; `scripts/lecture_check.py`, new, and `scripts/cram_check.py`,
-  `scripts/linkcheck.py` and `scripts/ed-pull`, which carry no date. Outside the skill, the tests
+  `scripts/linkcheck.py`, `scripts/mock_leak.py` and `scripts/ed-pull`, which carry no date. Outside the skill, the tests
   `tests/exam_prep/test_lecture_check.py`, new, and `test_cram_check.py`, `test_assemble.py`,
-  `test_linkcheck.py`, `test_verify_page.py` and `test_ed_pull.py`, with a new own-page fixture under
+  `test_linkcheck.py`, `test_mock_leak.py`, `test_verify_page.py` and `test_ed_pull.py`, with a new own-page fixture under
   `tests/exam_prep/fixtures/`, a new lecture plan fixture `fixtures/mock/lecture-plan.md`, and
   the fixture chassis `fixtures/site/_build/chassis.html`.
 - **Changes:**
@@ -661,6 +661,10 @@ evidence ids.
     `clean` (`09-tutor` step 7, `08-practice` step 8.2) (round 4 review).
   - SKILL.md's hub layout gains the own page's archives, `notes/<old-slug>/` and
     `_build/{frag,extract,solutions}/<old-slug>/` (FB-183) (round 4 review).
+  - FB-183: `mock_leak.py` reads only a folder's top level, every directory it is given
+    included, so an own page's archived notes never meet the new exam's sets; `05-verify`,
+    `07-cheatsheet` and `08-practice` say it reads the pages directly in `notes/` (round 4
+    review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and
