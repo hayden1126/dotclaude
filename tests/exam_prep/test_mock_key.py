@@ -29,9 +29,9 @@ a part the mock lacks, and a key row with a cell dropped or added fails the same
 answer's row with no step number first is named by its line; a skipped part's rows do nothing,
 and a table in a compute part's working or under a reasoned part isn't read. A trace or table
 part with a value() fails as KEY TABLE on any table in its block of the key but the answer table
-right under its Answer: line (in the working, after a bold **(i)** working line, or right under
-its Answer: line without leading pipes), with or without row values; a thematic break isn't a
-table."""
+right under its Answer: line (in the working, after a bold **(i)** working line, right under
+its Answer: line without leading pipes, or, for a question's first part, between the question's
+heading and its Answer: line), with or without row values; a thematic break isn't a table."""
 import importlib.util
 import os
 import re
@@ -330,6 +330,25 @@ class MockKey(unittest.TestCase):
                   working + "\n**(i)** First pass:\n\n| Step | Vertex |\n|---|---|\n| 1 | S |\n")
         out = self.fails(KEY_TABLE.format(32))
         self.assertNotIn("KEY TABLE Q2(b)", out)
+
+    def test_a_table_above_a_questions_first_answer_counts_in_its_first_part(self):
+        # Between `## Question 2` and its first Answer: line, a table is in no part's block by
+        # position: it goes to the part that Answer: line names, Q2(a), a trace part with a value.
+        self.edit("mock-exam1-key.md", "## Question 2\n", "## Question 2\n| Step | Vertex |\n|---|---|\n| 1 | S |\n")
+        out = self.fails(KEY_TABLE.format(25))
+        self.assertNotIn("KEY TABLE Q2(b)", out)
+        self.assertNotIn("| S", out)
+
+    def test_a_table_above_a_compute_or_skipped_first_part_passes(self):
+        # Q1(a) is a compute part: its working may hold a table, above its Answer: line too.
+        self.edit("mock-exam1-key.md", "## Question 1\n", "## Question 1\n| Vertex | Degree |\n|---|---|\n| A | 3 |\n")
+        self.assertEqual(self.run_key()[0], 0)
+        # A skipped trace part's table isn't held either.
+        self.edit("mock-exam1-key.md", "## Question 2\n", "## Question 2\n| Step | Vertex |\n|---|---|\n| 1 | S |\n")
+        guarded = BODY.replace('    value("exam1", "Q2(a)"', '    if not skipped("exam1", "Q2(a)"):\n'
+                               '        value("exam1", "Q2(a)"')
+        rc, out = self.run_key(fill(guarded, skip='{"exam1": ["Q2(a)"]}'))
+        self.assertEqual(rc, 0, out)
 
     def test_a_table_with_no_leading_pipes_fails_as_unread(self):
         # Right under the Answer: line but without leading pipes, so it isn't read as the answer.

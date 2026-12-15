@@ -33,8 +33,9 @@ values for a part with none fail (ROWS WITHOUT A VALUE). Each row lands in the v
 cell, its cells split on unescaped | and each compared like an answer. A table further down (in
 the working) isn't read, so for a part whose types include trace or table and that has a value(),
 the only table its block of the key holds is that answer table (the block runs from its Answer:
-line to the next part's Answer: line or `## ` heading, a bold **(i)** working line inside it).
-Any other table there (a |---| separator row, with or without outer pipes) fails as KEY TABLE,
+line to the next part's Answer: line or `## ` heading, a bold **(i)** working line inside it;
+a table between a `## Question N` heading and that question's first Answer: line counts in the
+block of the part that line names, else of the question's (a)). Any other table there (a |---| separator row, with or without outer pipes) fails as KEY TABLE,
 naming its separator row's line, whether or not the part has row values: it was worked by hand.
 A table right under the Answer: line written without leading pipes fails the same way. A
 compute part's working may hold a table. Each row value prints PASS or FAIL with its row id; it
@@ -251,20 +252,32 @@ def key_answers(path):
     working, isn't read), {part id: [the line of each table separator row in its block but the
     answer table's own]} (a |---| row holding a |, with or without outer pipes; the block runs
     from its Answer: line to the next part's Answer: line or `## ` heading, so a bold **(i)**
-    working line doesn't end it), and the key's format problems: a part
+    working line doesn't end it; a separator row between a `## Question N` heading and that
+    question's first Answer: line goes to the part that line names, else to the question's (a)),
+    and the key's format problems: a part
     named twice, an empty answer, an Answer: line outside a bare `## Question N` block
     (mock_leak.py reads the same)."""
     out, rows, seps, bad, q = {}, {}, {}, [], None
     under, table = None, None  # the part whose Answer: line came last; the part whose table this is
     block = None  # the part whose block this line is in
+    # Separator rows above a question's first Answer: line, in no part's block yet: they go to the
+    # part that line names, or to the question's (a) when no Answer: line follows.
+    early = []
     for n, line in enumerate(read_lines(path), 1):
         t = line.strip()
+        if t.startswith("## ") and q and early:
+            seps.setdefault(f"Q{q}(a)", []).extend(early)
+        if t.startswith("## "):
+            early = []
         if t.startswith("## ") or ANSWER.match(t):
             block = None
         # The answer table's own |---| row, right under its header row, is the one table the
         # block may hold.
-        if block and "|" in t and SEPARATOR.match(t) and not (table and table[1] and t.startswith("|")):
-            seps.setdefault(block, []).append(n)
+        if "|" in t and SEPARATOR.match(t) and not (table and table[1] and t.startswith("|")):
+            if block:
+                seps.setdefault(block, []).append(n)
+            elif q:
+                early.append(n)
         if table:
             if t.startswith("|"):
                 if table[1]:
@@ -295,7 +308,12 @@ def key_answers(path):
         if not plain(m.group(2)):
             bad.append(f"KEY EMPTY {pid}: an Answer: line with no answer")
         out[pid] = m.group(2)
+        if early:
+            seps.setdefault(pid, []).extend(early)
+            early = []
         under = block = pid
+    if q and early:
+        seps.setdefault(f"Q{q}(a)", []).extend(early)
     return out, rows, seps, bad
 
 
@@ -329,8 +347,9 @@ def check(slug):
     bad += [f"{slug} {b}" for b in key_bad]
     # A trace or table part's answer is computed row by row: the only table its key holds is the
     # answer table right under its Answer: line. Any other table was worked by hand, wherever it
-    # sits and whether or not the part has row values (one under the Answer: line without
-    # leading pipes isn't read as the answer).
+    # sits in the part's block, or above its question's first Answer: line when it is that
+    # question's first part, and whether or not the part has row values (one under the Answer:
+    # line without leading pipes isn't read as the answer).
     bad += [f"{slug} KEY TABLE {p}: line {n}: a table in a trace or table part's key that isn't read as its "
             "answer: the key holds one table, right under the Answer: line, each row a value() (STYLE S36)"
             for p, lines in seps.items() if p in asserted and TABLED & set(parts.get(p, ())) for n in lines]
