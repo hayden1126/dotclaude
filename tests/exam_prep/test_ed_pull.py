@@ -324,7 +324,9 @@ class Digest(Hub):
         "of" and "on" aren't taken, since "the caption of lecture 4's figure" would then count,
         and a caption form a figure, slide or diagram follows (as a possessive or after of, on,
         for or in) is a figure's caption. Review round 10: a lecture with no recording or one that
-        wasn't recorded counts, and so does a missing recording, but for the student's own. The
+        wasn't recorded counts, and so does a missing recording, but for the student's own. Review
+        round 11: so does one that doesn't have a recording or is missing one, and each of these
+        takes two lecture numbers. The
         caption cases name lecture 4, so they keep its
         scope tag."""
         kept = ["Lecture 12 video: audio cuts out",
@@ -367,7 +369,26 @@ class Digest(Hub):
                 "were lecs 3 recorded",
                 "lecture 12 wasn't recorded",
                 "Lecture 12 wasn\u2019t recorded",
-                "the lecture was not recorded"]
+                "the lecture was not recorded",
+                # Review round 11: "doesn't have" and "is missing", and two lecture numbers.
+                "Lecture 12 doesn't have a recording",
+                "Lecture 12 doesn\u2019t have a recording",
+                "lec 12 did not have any video",
+                "our lectures don't have recordings",
+                "Lecture 12 is missing a recording",
+                "lecture 12 is missing its video",
+                "the lecture is missing the recording",
+                "lecs 12 and 13 are missing videos",
+                "Lectures 12 and 13 have no recordings",
+                "lectures 12-13 have no recordings",
+                "lectures 12\u201313 have no recordings",
+                "lectures 12, 13 have no videos",
+                "lectures 12 & 13 don't have recordings",
+                "Were lectures 12 and 13 recorded?",
+                "were lecs 12-13 recorded",
+                "lectures 12, 13 weren't recorded",
+                "no recordings for lectures 12 and 13",
+                "no recordings of lecs 12-13"]
         dropped = ["submit a recording of your demo",
                    "the figure captions are cut off",
                    "How does the filter change the audio spectrum?",
@@ -390,7 +411,10 @@ class Digest(Hub):
                    "no recording devices at the desks",
                    "no recording of your demo",
                    "was my demo recorded?",
-                   "my demo wasn't recorded"]
+                   "my demo wasn't recorded",
+                   "my demo doesn't have a recording",
+                   "my submission is missing a video",
+                   "demos 12 and 13 have no recordings"]
         for text in kept:
             with self.subTest(kept=text):
                 for t in (thread(1, 1, text, "Thanks.", user=3),
@@ -411,7 +435,8 @@ class Digest(Hub):
         with a timeout, so a regression fails instead of hanging the suite. The "captions for"
         a lecture form is checked the same way, and so is a run of a'a'a' with no possessive in
         it: the bare form's possessive once rescanned it from every letter (one search took 0.58 s
-        at n=5000 and 8.83 s at n=20000)."""
+        at n=5000 and 8.83 s at n=20000). The forms for a lecture with no recording are checked
+        too: many possessives before one, many copies of one cut short, and long numbers."""
         code = (
             "import importlib.machinery, importlib.util, sys, time\n"
             "loader = importlib.machinery.SourceFileLoader('ed_pull', sys.argv[1])\n"
@@ -424,13 +449,20 @@ class Digest(Hub):
             "why = (ed_pull.important(post), ed_pull.important(body), ed_pull.tags_of(crafted),\n"
             "       ed_pull.quote(crafted))\n"
             "print(time.monotonic() - start, why[:3])\n")
-        for crafted in ("recording of " + "today's " * 60 + "x",
-                        "captions for " + "today's " * 60 + "x",
-                        "was " + "today's " * 20000 + "x",
-                        "no recording of " + "today's " * 20000 + "x",
-                        "was " + "a'" * 20000,
-                        "my missing recording " * 20000,
-                        "a'" * 20000):
+        # A lecture's number gives a post the scope tag, never the logistics one here.
+        for crafted, tags in (("recording of " + "today's " * 60 + "x", []),
+                              ("captions for " + "today's " * 60 + "x", []),
+                              ("was " + "today's " * 20000 + "x", []),
+                              ("no recording of " + "today's " * 20000 + "x", []),
+                              ("was " + "a'" * 20000, []),
+                              ("my missing recording " * 20000, []),
+                              ("a'" * 20000, []),
+                              ("today's " * 20000 + "lecture doesn't have a x", []),
+                              ("today's " * 20000 + "lecture is missing a x", []),
+                              ("were " + "today's " * 20000 + "lectures 12 and 13 x", ["scope"]),
+                              ("lectures 12 and 13 don't have any " * 5000, ["scope"]),
+                              ("lectures 12, 13 are missing the " * 5000, ["scope"]),
+                              ("lectures " + "1" * 20000 + "-" + "1" * 20000 + " have no x", ["scope"])):
             try:
                 r = subprocess.run([sys.executable, "-I", "-c", code, SCRIPT], input=crafted,
                                    capture_output=True, text=True, timeout=20)
@@ -439,7 +471,7 @@ class Digest(Hub):
             self.assertEqual(r.returncode, 0, r.stderr)
             took, why = r.stdout.split(" ", 1)
             self.assertLess(float(took), 1.0)
-            self.assertEqual(why.strip(), "([], [], [])")
+            self.assertEqual(why.strip(), f"([], [], {tags})")
 
 
 class Cursor(Hub):
