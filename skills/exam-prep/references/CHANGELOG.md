@@ -947,6 +947,12 @@ evidence ids.
     `09-tutor` step 4, `10-polish` step 2, `11-next-exam` step 5 item 4 and rows 03 and 04).
     FB-183's Home gains `w01`, `w03`, `w10`, `t:manifest`, `t:verify-set-key` and
     `t:verify-selftest` (round 4 review).
+  - FB-183: three cases the archive left open. A cram order row names no need on an archived
+    section (`08-practice` step 7); a widening after the build into archived material makes the exam
+    cumulative, so the restore runs first, on the student's yes (`10-polish` step 3, "Restore the
+    archive"); an error found in an archived note is told to the student and logged `on a restore
+    of <slug>`, as a contradicting official answer is (`05-verify` step 5, `09-tutor` step 5)
+    (round 4 review).
   - FB-045: `ed-pull` keeps a thread that says a lecture has no recording ("lecture 12 has no
     recording", "missing recording", "no lecture recording", "was Tuesday's lecture recorded?",
     "lecture 12 wasn't recorded"), and still drops "my missing recording" and "the video is missing

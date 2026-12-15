@@ -396,7 +396,9 @@ In this order, each item logged as it lands:
 
 ### Restore the archive
 
-Item 4 runs this for a cumulative exam, and only then. An earlier reopen that gave its exam a page
+Item 4 runs this for a cumulative exam, and only then; so does a widening after the build that
+makes the exam cumulative (`10-polish` step 3's scope pass), on the student's yes, with PLAN.md's
+`Notes page:` line set to the one page first, and no STATUS reset after. An earlier reopen that gave its exam a page
 of its own left the exams before it in `<slug>/` folders, their backbone rows trimmed. A cumulative
 exam extends the one page (FB-183), which must hold those sections again, so each archived exam
 comes back whole, whatever part of it this exam covers (the build banners the rest, row 04), oldest first, in
@@ -444,7 +446,7 @@ is a file, a row or a link missed above. `coverage_check.py` waits for row 03, w
 `Diagram-taught` line an old section may lack. Two things waited on the archive, and the build this
 reopen launches or a later tutor session takes them up now that the sections are back: each line
 marked `on a restore of <slug>` under `## Waiting checks` in `_build/logs/tutor.md` (an official
-answer that contradicts a note, `09-tutor` step 6) is fixed at row 05, as `05-verify` step 5 fixes
+answer that contradicts a note, `09-tutor` step 6; an error found in one, `05-verify` step 5) is fixed at row 05, as `05-verify` step 5 fixes
 any finding, and struck through; and each `_build/held.md` entry of a restored section is offered
 as a patch again (`09-tutor` step 7), never by the build. Log `restore done`, then go on with item 4's STATUS
 reset. From here the restored sections are old sections of the one page like any other: the build

@@ -183,7 +183,10 @@ step 1 says.
   product above takes it back by its own stage's rule: the cram order ranks it as `08-practice`
   step 7 ranks every row, from the staff review material, never a mock (FB-196), the lecture plan
   gives a lecture on it its row, place and minutes back (its `## Skip` line goes), and an untaken
-  mock's line drops the skip an earlier cut gave it for that material. A widening that needs a
+  mock's line drops the skip an earlier cut gave it for that material. A widening into material
+  whose sections are archived (`notes/<slug>/`, FB-183) makes the exam cumulative, so it isn't this
+  pass's either: tell the student that the archived exams come back to this page first, and on their
+  yes hand it to 11 as below, where "Restore the archive" runs before the widening. A widening that needs a
   source the hub never extracted isn't this pass's: log it as
   `handed to 11`, leave it out of the pass's list (the report says so), and once step 7.5's closing
   commit is made, run it as `11-next-exam`'s "A source added to this exam" says, from its step 1, in

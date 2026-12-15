@@ -148,7 +148,10 @@ order (`08-practice`), with the lecture plan beside it, get the same audit when 
   fact: the notes, the Must-know line, a pitfall box, the sheet. Grep for the old value or phrase to
   find them (FB-106), and leave a finished exam's whole archive as it is: every `<exam-slug>/`
   subfolder of `notes/`, `_build/frag/`, `_build/extract/`, `_build/solutions/`, `cheatsheet/` and
-  `practice/` is frozen (`11-next-exam` step 5, FB-183). No fix quotes an answer from a
+  `practice/` is frozen (`11-next-exam` step 5, FB-183). An error found in an archived note, by a
+  reviewer, the student or a correction's grep, is told to the student and logged under `## Waiting
+  checks` in `_build/logs/tutor.md` as `on a restore of <slug>: §N.M, <what is wrong>`, never an
+  official answer. No fix quotes an answer from a
   set whose own MANIFEST.md row doesn't say `attempted`.
 - A change to the reference or to a convention reruns `selftest.py` and `examples.py`, then step
   2's comparison of every worked example and every filled `value-` (STATUS's TODO-VERIFY list)

@@ -275,7 +275,9 @@ The night before, the student gets a reading list into the verified notes, never
   need, its minutes cover both); never a row that starts in the middle of a topic without its
   prerequisites. A self-contained subsection names no needs. The `**Read already:**` line lists
   the subsections the student has said they have read (STATUS, a tutor session), or `nothing`; a
-  need on it is met. `cram_check.py` refuses a need that is neither, naming the row and the fix.
+  need on it is met. A need on a section archived when this exam got a page of its own (FB-183) is
+  left out, since the student studied it for the earlier exam and this page has no id for it.
+  `cram_check.py` refuses a need that is neither, naming the row and the fix.
 - Each row links `<notes URL>#<id>`, the published notes page from STATUS (plain-text notes: it
   names `§x.y Title` as text).
 - `## Short plan (<M> min)` comes right after the intro (FB-197): for a night with less time, the
