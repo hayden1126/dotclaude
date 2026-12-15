@@ -815,6 +815,13 @@ evidence ids.
   - FB-183: an own page's first new section is `§<N+1>`, N the finished exam's last section, in
     the Decisions line, step 5 and row 03, so it agrees with `sec-<N+1>` (`11-next-exam` steps 4
     and 5, row 03) (round 4 review).
+  - K04: `mock_key.py`'s KEY TABLE also fails a table between a question's heading and its first
+    `Answer:` line when that first part is a trace or table part with a `value()`
+    (`templates/verify-mock-key.py`) (round 4 review).
+  - FB-045: `ed-pull` keeps a missing recording named as "lec" or "lecs" and a number, or as
+    "the", "this" or "that" recording with one modifier word or a possessive before it
+    ("Today's recording isn't up"), and still drops "my demo recording" (`scripts/ed-pull`)
+    (round 4 review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and
