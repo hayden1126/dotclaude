@@ -975,7 +975,7 @@ def _top_links(root: int, rel: str) -> list[str]:
     return found
 
 
-# Not walked: git-lfs's store (no git-lfs on HAYPC to probe what it keeps there), and lanes/,
+# Not walked: git-lfs's store (no git-lfs on the PC to probe what it keeps there), and lanes/,
 # the lane CLI's own store: git never reads it, and the CLI opens each file there non-blocking
 # and checks its type (read_record, lock, open_regular, regular_fd) or makes it fresh (O_EXCL).
 # A git dir's objects/ gets _store_walk's stricter rule instead.

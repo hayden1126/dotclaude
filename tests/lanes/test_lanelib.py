@@ -1222,7 +1222,7 @@ class GitTamper(unittest.TestCase):
         self.found("objects/ab/cdef is a fifo")
 
     def test_lfs_and_lanes_are_not_walked(self):
-        # lfs/ is git-lfs's store (not probed: no git-lfs on HAYPC); lanes/ is the lane CLI's
+        # lfs/ is git-lfs's store (not probed: no git-lfs on the PC); lanes/ is the lane CLI's
         # own store, which git never reads.
         for rel in ("lfs/objects/ab/cd/ef", "lanes/x/y"):
             path = os.path.join(self.common, rel)
