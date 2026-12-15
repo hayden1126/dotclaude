@@ -318,8 +318,10 @@ class Digest(Hub):
         not-uploaded recording or video and a caption count only as a lecture's (the one bare
         form: "the", "this" or "that recording" that isn't up or posted), and "audio out" alone
         doesn't count. Captions count after a lecture number and as "captions for" a lecture;
-        "of" and "on" aren't taken, since "the caption of lecture 4's figure" would then count.
-        The caption cases name lecture 4, so they keep its scope tag."""
+        "of" and "on" aren't taken, since "the caption of lecture 4's figure" would then count,
+        and a caption form a figure, slide or diagram follows (as a possessive or after of, on,
+        for or in) is a figure's caption. The caption cases name lecture 4, so they keep its
+        scope tag."""
         kept = ["Lecture 12 video: audio cuts out",
                 "the recording for Monday's lecture has no audio",
                 "is there a replacement recording?",
@@ -350,6 +352,8 @@ class Digest(Hub):
                    "my demo video is up",
                    "The caption of lecture 4's figure 2 is wrong",
                    "the caption for lecture 4's figure 2 is wrong",
+                   "the captions for lecture 4's figures are cut off",
+                   "Lecture 4's caption on figure 2 is wrong",
                    "my demo video wasn't uploaded",
                    "the video is missing from my submission",
                    "plug the mic into the audio out jack",
@@ -365,7 +369,7 @@ class Digest(Hub):
                 for t in (thread(1, 1, text, "Thanks.", user=3),
                           thread(1, 1, "A question", text, user=3)):
                     self.assertEqual(ed_pull.important(t), [])
-                self.assertEqual(ed_pull.tags_of(text), ["scope"] if "lecture 4" in text else [])
+                self.assertEqual(ed_pull.tags_of(text), ["scope"] if "lecture 4" in text.lower() else [])
 
     def test_a_crafted_post_is_searched_in_linear_time(self):
         """FB-045: no two alternatives inside a repeated group of the recording terms match the

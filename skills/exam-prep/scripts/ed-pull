@@ -77,19 +77,27 @@ TOKEN_LINE = re.compile(rb"^[ \t]*(?:export[ \t]+)?ED_API_TOKEN=(.*)$")
 # "that recording" that isn't up or hasn't been posted. A caption counts only as a lecture's
 # ("lecture captions", "Lecture 5's captions", "captions for lecture 5", "the captions on the
 # lecture video"; "the caption of lecture 4's figure" doesn't, so "captions of" or "on" a lecture
-# isn't taken). A re-recording and missing sound count only beside a lecture, a recording or a video
+# isn't taken), and never when a figure, slide or diagram follows it, as a possessive or after
+# of, on, for or in ("the captions for lecture 4's figures", "Lecture 4's caption on figure 2"
+# are a figure's caption: _NOT_FIGURE). A re-recording and missing sound count only beside a lecture, a recording or a video
 # ("I re-recorded my demo" and "a sound proof system" don't); audio counts when it is missing,
 # silent, gone, cuts out or drops out, never as a bare "audio out" (a jack).
 # No two alternatives inside a repeated group match the same text (the words before "lecture"
 # are "the", "this", "last", "todays" or one possessive each), so a crafted post of many
 # possessives is searched in linear time, not exponential (FB-045).
 _A = r"['\u2019]"
+# Right after a caption form: no figure, slide or diagram follows (a lecture number between, then
+# a possessive or of, on, for or in). The lookahead holds no repeated group, so the search
+# stays linear.
+_NOT_FIGURE = (r"(?!( \d+)?(" + _A + r"s| (of|on|for|in)( the| this| that| a| its)?) "
+               r"(figures?|slides?|diagrams?)\b)")
 _LECTURE = r"(the |this |last |todays |[\w']+" + _A + r"s )*lectures?"
 _MEDIA = r"(lectures?|recordings?|videos?|panopto)"
 _NOT = r"(is|are|was|were)(n" + _A + r"t| not)|(has|have|had)(n" + _A + r"t| not) been|not"
-RECORDING = (r"lectures? \d+(" + _A + r"s)? (videos?|recordings?|captions?)|lecture(" + _A + r"s)? (videos?|recordings?|captions?)|"
+RECORDING = (r"lectures? \d+(" + _A + r"s)? (videos?|recordings?|captions?" + _NOT_FIGURE + r")|"
+             r"lecture(" + _A + r"s)? (videos?|recordings?|captions?" + _NOT_FIGURE + r")|"
              r"recorded lectures?|panopto|"
-             r"(videos?|recordings?) (for|of|from|on) " + _LECTURE + r"|captions for " + _LECTURE + r"|"
+             r"(videos?|recordings?) (for|of|from|on) " + _LECTURE + r"|captions for " + _LECTURE + _NOT_FIGURE + r"|"
              r"replacement (videos?|recordings?|audio)|"
              r"re-?record(ed|ing) (" + _LECTURE + r"|(the |this |a |that )?(videos?|recordings?))|"
              r"lectures?( \d+)? (was |were |is |has been |have been |got |being |will be )?re-?recorded|"
