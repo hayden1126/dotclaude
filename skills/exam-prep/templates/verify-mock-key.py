@@ -28,25 +28,35 @@ Step number: its cells as a list or a tuple, or a string joined by ` | `, the fi
 (else the call is refused, naming the row id); a cell holding | or a line break is refused. The
 part keeps its own value() for the Answer: line's one-line short form, compared as above; row
 values for a part with none fail (ROWS WITHOUT A VALUE). Each row lands in the values file as
-`- Q2(a).3: 3 | S A | 7`, after its part's line. The key's table is read with its header row and
-|---| separator skipped (a table under a part with a value() whose first line starts with a step
-number, or whose second line isn't a |---| separator, fails, naming its first line: a row would go
-unread), up to the first line not starting with |, each row keyed by its first
-cell, its cells split on unescaped | and each compared like an answer. A table further down (in
-the working) isn't read, so for a part whose types include trace or table and that has a value(),
-the only table its block of the key holds is that answer table (the block runs from its Answer:
-line to the next part's Answer: line or `## ` heading, a bold **(i)** working line inside it;
-a table between a `## Question N` heading and that question's first Answer: line counts in the
-block of the part that line names, else of the question's (a)). Any other table there (a |---| separator row, with or without outer pipes) fails as KEY TABLE,
-naming its separator row's line, whether or not the part has row values: it was worked by hand.
-A table right under the Answer: line written without leading pipes fails the same way. A
-compute part's working may hold a table. Each row value prints PASS or FAIL with its row id; it
-fails when the key has no row with its step (KEY LACKS Q2(a).3), and a key row under a part with
-a value() but no row value fails as KEY ROW UNCHECKED, as does a row with no step number first (named by its line: a table
-answer's first column is Step, numbered from 1). TWICE and NOT IN THE MOCK cover row ids. A
-skipped part's row values do nothing and its table isn't compared; a `reasoned()` part's table
-is a cited working, never compared. reasoned() and SKIP take part ids only. KEY OK adds the row
-count when there are rows.
+`- Q2(a).3: 3 | S A | 7`, after its part's line.
+
+The answer table of a part with a value() has one form: a header row whose first cell is Step (any
+case), a |---| separator row, then one row per step, 1, 2, 3 and on in order, up to the first line
+not starting with |. A table that opens any other way, a compute part's working table put right
+under its Answer: line among them, fails (KEY LINE), naming its first line, and none of its rows is
+read. The first row out of order fails (KEY LINE) too, and no row from it on is read. So a row id
+printed here is only ever a step number, never a first cell that is an answer. A row's cells are
+split on unescaped | and each compared like an answer. Each row value prints PASS or FAIL with its
+row id; it fails when the key has no row with its step (KEY LACKS Q2(a).3, not said of a table KEY
+LINE fails), and a row with no row value fails as KEY ROW UNCHECKED.
+
+In a trace or table part with a value(), nothing else in the part's block of the key may be a
+table or a row of one, whether or not the part has row values: it was worked by hand, and nothing
+here would read it. The block runs from the part's Answer: line to the next part's Answer: line or
+`## ` heading, a bold **(i)** working line inside it; lines between a `## Question N` heading and
+that question's first Answer: line count in the block of the part that line names, else of the
+question's (a). Leading > marks and spaces dropped, each of these outside the answer table fails
+(KEY TABLE): a separator row holding a |, with or without outer pipes; a line that starts and ends
+with |; and a line holding an unescaped | right under the answer table's last row, which Markdown
+reads as one more row. A line in a code block counts like any other. Consecutive such lines fail
+once, naming the separator row's line when they hold one, else their first. A table under Answer:
+written without leading pipes, or quoted, isn't the answer table, so it fails there too. A prose
+line that starts with | and doesn't end with one passes. A compute part's working may hold a table,
+after a prose line.
+
+TWICE and NOT IN THE MOCK cover row ids. A skipped part's row values do nothing and its table isn't
+compared; a `reasoned()` part's table is a cited working, never compared. reasoned() and SKIP take
+part ids only. KEY OK adds the row count when there are rows.
 
 A part whose type is trace, compute or table needs a value (FB-156): an answer that is a number,
 an order or a table is always computed here (where the reference lacks the step, an extension
@@ -93,6 +103,8 @@ TYPE = re.compile(r"^Type:\s*(.*)$")
 ANSWER = re.compile(r"^\*\*\(([a-z])\)\*\* Answer:\s*(.*)$")
 TABLED = {"trace", "table"}
 SEPARATOR = re.compile(r"^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$")
+PIPE = re.compile(r"(?<!\\)\|")  # an unescaped one: a table's cell boundary
+QUOTE = re.compile(r"^[>\s]+")  # a line's leading > marks and spaces
 # A line break of any kind str.splitlines() knows: a value holding one would split in the values
 # file, and a mock line holding one splits differently here and in mockpage.py.
 BREAK = re.compile("[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
@@ -244,69 +256,70 @@ def cells_of(row):
     row = row.strip()[1:]
     if row.endswith("|") and not row.endswith("\\|"):
         row = row[:-1]
-    return [c.strip() for c in re.split(r"(?<!\\)\|", row)]
+    return [c.strip() for c in PIPE.split(row)]
+
+
+def answer_rows(part, table):
+    """({step: its cells}, what is wrong with the table's form or None) for an answer table, as
+    its [(line, text)]: a header row starting with Step, a separator row, then steps 1, 2, 3 and on
+    in order. A table with no such header gives no rows, one out of order the rows before that."""
+    n, head = table[0]
+    if plain(cells_of(head)[0]).lower() != "step" or len(table) < 2 or not SEPARATOR.match(table[1][1]):
+        return {}, (f"KEY LINE {n}: {part}'s answer table needs a header row starting with Step, then a "
+                    "|---| separator row")
+    rows = {}
+    for step, (n, text) in enumerate(table[2:], 1):
+        cells = cells_of(text)
+        if plain(cells[0]) != str(step):
+            return rows, f"KEY LINE {n}: {part}'s steps must run 1, 2, 3, ... in order, one per row"
+        rows[str(step)] = cells
+    return rows, None
 
 
 def key_answers(path):
-    """{part id: the key's answer as written}, {part id: [(line, its cells)]} for the table right
-    under a part's Answer: line (the next non-blank line starts with |; its header row and |---|
-    separator skipped, up to the first line not starting with |; a table further down, in the
-    working, isn't read), {part id: its first line} for each such table whose first cell is a step
-    number or whose second line isn't a separator (that line is read as a row), {part id: [the line
-    of each table separator row in its block but the answer table's own]} (a |---| row holding a |, with or without outer pipes; the block runs
-    from its Answer: line to the next part's Answer: line or `## ` heading, so a bold **(i)**
-    working line doesn't end it; a separator row between a `## Question N` heading and that
-    question's first Answer: line goes to the part that line names, else to the question's (a)),
-    and the key's format problems: a part
-    named twice, an empty answer, an Answer: line outside a bare `## Question N` block
-    (mock_leak.py reads the same)."""
-    out, rows, headless, seps, bad, q = {}, {}, {}, {}, [], None
-    # The part whose Answer: line came last; [the part whose table this is, the table's first line
-    # while its second is still to come, else None].
-    under, table = None, None
+    """{part id: the key's answer as written}, {part id: [(line, text)]} for the answer table right
+    under a part's Answer: line (the next non-blank line starts with |), up to the first line not
+    starting with |, {part id: [a line]} for each run of table lines in its block outside that table
+    (the docstring's KEY TABLE rule), and the key's format problems: a part named twice, an empty
+    answer, an Answer: line outside a bare `## Question N` block (mock_leak.py reads the same)."""
+    out, tables, stray, bad, q = {}, {}, {}, [], None
+    under = None  # the part whose Answer: line is the last non-blank line
+    table = None  # the answer table the last line is in
     block = None  # the part whose block this line is in
-    # Separator rows above a question's first Answer: line, in no part's block yet: they go to the
-    # part that line names, or to the question's (a) when no Answer: line follows.
+    # Runs of table lines above a question's first Answer: line, in no part's block yet: they go to
+    # the part that line names, or to the question's (a) when no Answer: line follows.
     early = []
+    run = None  # [the line that names the run the last line is in, whether it is a separator row]
     for n, line in enumerate(read_lines(path), 1):
         t = line.strip()
-        if t.startswith("## ") and q and early:
-            seps.setdefault(f"Q{q}(a)", []).extend(early)
-        if t.startswith("## "):
-            early = []
-        if t.startswith("## ") or ANSWER.match(t):
-            block = None
-        # The answer table's own |---| row, right under its header row, is the one table the
-        # block may hold.
-        if "|" in t and SEPARATOR.match(t) and not (table and table[1] and t.startswith("|")):
-            if block:
-                seps.setdefault(block, []).append(n)
-            elif q:
-                early.append(n)
-        if table:
-            if table[1] and not (t.startswith("|") and SEPARATOR.match(t)):
-                headless[table[0]] = table[1]
-            table[1] = None
-            if t.startswith("|"):
-                if not SEPARATOR.match(t):
-                    rows[table[0]].append((n, cells_of(t)))
-                continue
-            table = None
-        if under and t.startswith("|"):
-            table, under = [under, n], None
-            rows[table[0]] = []
-            if re.fullmatch(r"[0-9]+", plain(cells_of(t)[0])):
-                headless[table[0]] = n
-                rows[table[0]].append((n, cells_of(t)))
+        if t.startswith("|") and (under or table is not None):
+            if table is None:
+                table = tables[under] = []
+            table.append((n, t))
+            under = None
             continue
+        last_row, table = table is not None, None
         if t:
             under = None
-        if t.startswith("## "):
+        heading, m = t.startswith("## "), ANSWER.match(t)
+        if not heading and not m:
+            bare = QUOTE.sub("", line).strip()
+            separator = "|" in bare and bool(SEPARATOR.match(bare))
+            if not (separator or bare.startswith("|") and bare.endswith("|") or last_row and PIPE.search(bare)):
+                run = None
+            elif run is None:
+                run = [n, separator]
+                (stray.setdefault(block, []) if block else early).append(run)
+            elif separator and not run[1]:
+                run[:] = [n, True]
+            continue
+        run = block = None
+        if heading:
+            if q and early:
+                stray.setdefault(f"Q{q}(a)", []).extend(early)
+            early = []
             m = KEY_QUESTION.match(t)
             q = m.group(1) if m else None
-            continue
-        m = ANSWER.match(t)
-        if not m:
             continue
         if not q:
             bad.append(f"KEY LINE {n}: an Answer: line outside a bare ## Question N block (no title)")
@@ -318,14 +331,12 @@ def key_answers(path):
             bad.append(f"KEY EMPTY {pid}: an Answer: line with no answer")
         out[pid] = m.group(2)
         if early:
-            seps.setdefault(pid, []).extend(early)
+            stray.setdefault(pid, []).extend(early)
             early = []
         under = block = pid
     if q and early:
-        seps.setdefault(f"Q{q}(a)", []).extend(early)
-    if table and table[1]:
-        headless[table[0]] = table[1]
-    return out, rows, headless, seps, bad
+        stray.setdefault(f"Q{q}(a)", []).extend(early)
+    return out, tables, {p: [n for n, _ in runs] for p, runs in stray.items()}, bad
 
 
 def check(slug):
@@ -354,18 +365,13 @@ def check(slug):
     lines = []
     if not os.path.isfile(key):
         return lines, "", bad + [f"NO KEY {os.path.relpath(key, HUB)}: write it from practice/mock-values-key.md"]
-    answers, tables, headless, seps, key_bad = key_answers(key)
+    answers, tables, stray, key_bad = key_answers(key)
     bad += [f"{slug} {b}" for b in key_bad]
-    bad += [f"{slug} KEY LINE {n}: {p}'s answer table needs a header row, then a |---| separator row"
-            for p, n in headless.items() if p in asserted]
     # A trace or table part's answer is computed row by row: the only table its key holds is the
-    # answer table right under its Answer: line. Any other table was worked by hand, wherever it
-    # sits in the part's block, or above its question's first Answer: line when it is that
-    # question's first part, and whether or not the part has row values (one under the Answer:
-    # line without leading pipes isn't read as the answer).
+    # answer table right under its Answer: line, whether or not the part has row values.
     bad += [f"{slug} KEY TABLE {p}: line {n}: a table in a trace or table part's key that isn't read as its "
             "answer: the key holds one table, right under the Answer: line, each row a value() (STYLE S36)"
-            for p, lines in seps.items() if p in asserted and TABLED & set(parts.get(p, ())) for n in lines]
+            for p, ns in stray.items() if p in asserted and TABLED & set(parts.get(p, ())) for n in ns]
     bad += [f"{slug} KEY LACKS {p}" for p in parts if p not in answers]
     bad += [f"{slug} KEY HAS {p}, NOT IN THE MOCK" for p in answers if p not in parts]
     for p, computed in got:
@@ -377,23 +383,18 @@ def check(slug):
                 bad.append(f"{slug} FAIL {p}")
     # A table under a part with a value() is that part's answer, each row asserted; a reasoned()
     # part's table is a cited working, and a skipped part's isn't compared.
-    keyed = {}
-    for p in asserted & set(tables):
-        keyed[p] = {}
-        for n, cells in tables[p]:
-            step = plain(cells[0])
-            if not re.fullmatch(r"[1-9][0-9]*", step):
-                bad.append(f"{slug} KEY LINE {n}: {p}'s table row has no step number in its first cell: "
-                           "a table answer's first column is Step, numbered from 1 (STYLE S36)")
-            elif step in keyed[p]:
-                bad.append(f"{slug} KEY TWICE {p}.{step}")
-            else:
-                keyed[p][step] = cells
+    keyed, broken = {}, set()
+    for p in sorted(asserted & set(tables)):
+        keyed[p], wrong = answer_rows(p, tables[p])
+        if wrong:
+            broken.add(p)
+            bad.append(f"{slug} {wrong}")
     for p, step, cells in got_rows:
         if p not in answers or p not in asserted:
             continue
         if step not in keyed.get(p, {}):
-            bad.append(f"{slug} KEY LACKS {p}.{step}")
+            if p not in broken:
+                bad.append(f"{slug} KEY LACKS {p}.{step}")
             continue
         key_cells = keyed[p][step]
         ok = len(cells) == len(key_cells) and all(
