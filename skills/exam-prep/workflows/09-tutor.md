@@ -279,7 +279,10 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
    not one per question. Each place in that offer, and every pointer to the notes in an answer, is
    the published page's subsection by its number and title, linked `<notes URL>#<id>` (plain-text
    notes: the section named as text), never a source file or a line number: the student reads the
-   page (A3.C2, FB-160). When the notes already say it elsewhere, point there instead, the same way. While a
+   page (A3.C2, FB-160). When the notes already say it elsewhere, point there instead, the same way. A
+   hit only under `notes/<old-slug>/` (a finished exam's sections, archived when this exam got a
+   page of its own, FB-183) is cited as the earlier page's URL from STATUS's `Earlier exams:`
+   line, with the section's number and title; that archive is frozen, so it is never patched. While a
    mock is untaken, a sheet line goes where
    `08-practice` step 8 puts one: into the final sheet once its step 8.3 has built it, and until
    then into STATUS as a final-sheet item for 8.3 (bookkeeping, no writer). Otherwise it goes on the

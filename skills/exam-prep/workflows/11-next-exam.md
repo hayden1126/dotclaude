@@ -122,7 +122,10 @@ message, hard rule 11), only its per-exam questions, each only when the reading 
    the finished exam (the lectures, the notes page, the sheet, the practice papers), since that
    answer shows which mode works; it is asked at every reopen, even when the reading settled the
    rest. The graded paper stays question 6's (FB-182).
-10. The page (FB-183), asked only when this exam isn't cumulative (question 2): the new exam's
+10. The page (FB-183), asked only when this exam isn't cumulative (question 2), so it waits for
+   question 2's answer: it goes in a dialog after that answer, never beside question 2. When a
+   later answer to question 2 (a correction, or a refine at `00-intake` step 6) changes whether
+   the exam is cumulative, it is asked again, or dropped when the exam has become cumulative. The new exam's
    notes on a page of their own, numbering continued from the finished exam's last section, or on
    the one page, the old material under `Not on <exam>` banners. Default: a page of their own. A
    cumulative exam always extends the one page (FB-121, FB-180), and the question isn't asked. On
@@ -200,7 +203,9 @@ Draft each of these in `<root>`, as `00-intake` step 4 does, before showing anyt
   question 8's forms. Its `- Pilot:` line is question 11's, in `00-intake` question 9's forms, or
   `none` when it wasn't asked. Its Decisions name question 10's page, after the `Reopened from`
   line: `- Notes page: its own, from §<N> (<source>)` or `- Notes page: the one page, extended
-  (<source>)`, the source `cumulative` when question 10 wasn't asked.
+  (<source>)`. The source is `cumulative` only when question 2's answer made the exam
+  cumulative, so question 10 wasn't asked; else it is the student, for question 10's answer, or
+  (default).
 
 Then `00-intake` steps 5 and 6: audit the plan, show it with the scope rows and the exam facts,
 and refine it. Show also what step 5 will do: the files it archives and the template copies it
@@ -339,8 +344,10 @@ and the old sections that will carry a banner. On the one page, the notes page k
 its republish replaces the finished exam's version; that version stays in the tag (`git show
 exam/<old-slug>:_build/notes.html`). On a page of its own, the finished exam's page keeps its URL
 and its content, and the new exam's page is a new artifact (row 06). A pilot on PLAN.md's `Pilot:` line
-(question 11, `06-site`'s "A pilot", FB-127): say what it covers and its time, measured or `unmeasured`. Tell the student what `00-intake` step 8 tells them (don't
-watch the build from stage 08 on; the cram night's `/clear`).
+(question 11, `06-site`'s "A pilot", FB-127): say what it covers and its time, measured or `unmeasured`, and that the build stops for their
+comments once the pilot is published, as `00-intake` step 8 says. Tell the student what `00-intake` step 8 tells them (don't
+watch the build from stage 08 on; the cram night's `/clear`; with PLAN.md's `Study: lectures`, the
+lecture plan's path and its Day 1 date in that line, and to start watching on that day).
 
 Then log `step 6 done`, set STATUS's next-step line to stage 01 of this exam, hand off and commit
 (hard rule 10). Launching is the last act, as in `00-intake` step 8 (its `hq-open` run with the sandbox off on
