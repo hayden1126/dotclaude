@@ -536,12 +536,12 @@ evidence ids.
   `workflows/10-polish.md` and `workflows/11-next-exam.md`, each baseline 2026-12-14; `templates/lecture-plan.md.tmpl`, new,
   baseline 2026-12-14; `scripts/lecture_check.py`, new, and `scripts/assemble.py`,
   `scripts/cram_check.py`, `scripts/extract_check.py`, `scripts/linkcheck.py`,
-  `scripts/mock_leak.py` and `scripts/ed-pull`,
+  `scripts/mock_leak.py`, `scripts/render_pdf.sh` and `scripts/ed-pull`,
   which carry no date. Outside the skill, the tests
   `tests/exam_prep/test_lecture_check.py` and `test_own_page_flow.py`, new, and
   `test_cram_check.py`, `test_assemble.py`,
   `test_linkcheck.py`, `test_mock_key.py`, `test_mock_leak.py`, `test_verify_page.py`, `test_ed_pull.py`,
-  `test_extract_check.py`, `test_set_key.py`, `test_verify_templates.py` and
+  `test_extract_check.py`, `test_ingest_scripts.py`, `test_set_key.py`, `test_verify_templates.py` and
   `test_verify_notes_templates.py`, with a
   new own-page fixture under
   `tests/exam_prep/fixtures/`, a new lecture plan fixture `fixtures/mock/lecture-plan.md`, and
@@ -944,14 +944,15 @@ evidence ids.
     level only; a kept Conventions line stated in an archived subsection names it by the earlier
     page's URL, with no backticked id; a recall of an archived section links that URL; a new `set-`
     name is checked against the archived registries; `10-polish` never scans an archived section; a
-    quiz may take an archived set; a revised file of an `out` row is copied and logged, an archived
-    exam's doc as `on a restore of <slug>: <doc> revised <date>`, and extracted again only once its
-    extract comes back, its restored sections then read against it (FB-016's check, `08-practice`
-    and `09-tutor` except it from "A source added"); a
+    quiz may take an archived set; a revised file's row gets the Notes remark `revised <date>, to
+    check`, kept until every section that uses the doc has been read against the new extract; an
+    `out` row's file is rendered and extracted again only at a reopen that has the row `in`
+    (FB-016's check, `08-practice` and `09-tutor` except it from "A source added"; FB-043's Home
+    gains `w11` and `t:manifest`); a
     republish never rewrites a link inside the archive (`01-ingest` step 1, `06-site` step 6,
     `09-tutor` step 4, `10-polish` step 2, `11-next-exam` step 5 item 4 and rows 02 to 05).
-    FB-183's Home gains `w01`, `w03`, `w10`, `t:manifest`, `t:verify-set-key` and
-    `t:verify-selftest` (round 4 review).
+    FB-183's Home gains `w01`, `w03`, `w04`, `w10`, `t:manifest`, `t:cram-order`,
+    `t:verify-set-key` and `t:verify-selftest` (round 4 review).
   - FB-183: three cases the archive left open. A cram order row names no need on an archived
     section (`08-practice` step 7, `templates/cram-order.md.tmpl`, FB-193); a source added or a
     widening after the build into archived material leaves the exam on its page: the extract and its
@@ -972,12 +973,15 @@ evidence ids.
     that holds a pipe (`templates/verify-mock-key.py`, MOCK.md) (round 4 review).
   - FB-105: the audit of the cram order and the lecture plan opens those two files under `practice/`,
     which reviewers otherwise never open; its Home gains `w08` and `t:briefs` (round 4 review).
-  - FB-183: while an earlier exam's sections are archived, the Write brief carries the earlier page's
-    URL and the archived sections' numbers, titles and ids, so a writer links one there
+  - FB-183: while an earlier exam's sections are archived, the Write brief carries each
+    archived section's number, title and full link, on its own page, so a writer links one there
     (`templates/agent-briefs.md`, `04-write` steps 3 and 5) (round 4 review).
   - FB-183: "A source added to this exam", "A stop", lists the changed files with `git diff
     --no-renames --name-only`, so a file moved back from the archive is put back at its old path too
     (`11-next-exam`) (round 4 review).
+  - FB-043: `render_pdf.sh` keeps the PDF's hash in `_build/pages/<doc>/.source` and renders a
+    changed PDF's pages again, where it used to skip every page on disk (`scripts/render_pdf.sh`)
+    (round 4 review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and

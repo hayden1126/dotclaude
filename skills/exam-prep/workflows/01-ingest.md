@@ -26,16 +26,22 @@ needs a Python module that isn't installed (`markdown`, say), run it with
   already there, and compare each file's SHA-256 with its copy in `sources/` (`sha256sum
   <unpacked> sources/<copy>`, one pair at a time). An equal file is skipped. A new file goes in as
   a new source (intake's question 2 for its scope, or `11-next-exam`'s "A source added" once the
-  plan is approved). A changed file replaces its copy: move the old copy to
-  `sources/superseded/<date>-<name>` first, never overwrite it, copy the new one in under the
-  same MANIFEST row, log the change in STATUS, and run steps 2 and 3 for it again (once the plan
-  is approved, through "A source added"); for an `out` row, the copy and the log are all: nothing is
-  extracted again. For an archived exam's doc (FB-183) the log is a line under `## Waiting checks`
-  in `_build/logs/tutor.md`, `on a restore of <slug>: <doc> revised <date>`, which `11-next-exam`'s
-  rows 02 and 05 take up once its extract comes back. Once every file in the zip is skipped or copied in, the
-  zip and the unpacked folder follow step 4, as originals do: deleted only when the student wants
-  the originals gone, else kept, and STATUS logs which (FB-043). Deleting a zip outside `<root>`
-  takes the exact command for the student.
+  plan is approved). A changed file is a revised file (below). Once every file in the zip is
+  skipped or copied in, the zip and the unpacked folder follow step 4, as originals do: deleted
+  only when the student wants the originals gone, else kept, and STATUS logs which (FB-043).
+  Deleting a zip outside `<root>` takes the exact command for the student.
+- **A revised file** replaces its copy: move the old copy to `sources/superseded/<date>-<name>`
+  first, never overwrite it, copy the new one in under the same MANIFEST row, log the change in
+  STATUS, and add the remark `revised <date>, to check` to the row's Notes.
+  - An `in` row: run steps 2 and 3 for it again (once the plan is approved, through
+    `11-next-exam`'s "A source added to this exam", which also extracts it again and corrects this
+    page's sections). `render_pdf.sh` sees that the PDF changed and renders its pages again.
+  - An `out` row waits: nothing more is done now.
+  - At a reopen, `11-next-exam`'s row 02 renders and extracts again each `in` doc whose Notes carry
+    the remark, and its row 05 reads every section on the page that uses the doc against the new
+    extract.
+  - The remark comes off once every section that uses the doc has been read against the new
+    extract. While an archived section (FB-183) uses it, the remark stays, for the restore.
 
 ## Step 2: Adapters, by source type
 

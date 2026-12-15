@@ -104,6 +104,7 @@ Topic cuts: {{none | one line each:}}
 - **Pages** come from `pdfinfo`, which reads a file's metadata, not its pages: a `reserved` row
   gets its count that way and stays unopened. A lecture recording's is `n/a`, its length in Notes
   (`01-ingest` step 2).
-- **A newer copy** of a file (from a new export zip, `01-ingest` step 1) keeps its row; the old
-  copy moves to `sources/superseded/<date>-<name>`, and STATUS logs the change.
+- **A newer copy** of a file (from a new export zip, `01-ingest` step 1) keeps its row, whose
+  Notes gain the remark `revised <date>, to check`; the old copy moves to
+  `sources/superseded/<date>-<name>`, and STATUS logs the change.
 - **Doc ids** are what citations use (`[D4 p.17]`): keep them short, and never renumber one.
