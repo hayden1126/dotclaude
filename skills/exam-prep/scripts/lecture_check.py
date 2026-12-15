@@ -32,7 +32,8 @@ When a cram order sits beside the plan (cram-order.md in the plan's folder, or t
 names), it must carry the `**Lecture plan:** practice/lecture-plan.md (<M> min over <D> days)` line
 (cram_check.py checks its form and place), and that line's M and D must equal the plan's intro: a
 missing line, or minutes or days that differ, fails, naming both files' lines. With no cram order
-beside it the plan passes alone; a --cram file that doesn't exist is a usage error.
+beside it the plan passes alone; a --cram file that doesn't exist is a usage error. Each line of
+the plan and the cram order is read right-stripped, so trailing whitespace never refuses a line.
 
 With --plain, for plain-text notes (04-write step 6: no notes page), a row's Notes field names its
 sections as text (`Notes: §x.y Title`, several joined by `, `, so a title holds no comma and no §),
@@ -178,7 +179,7 @@ def check(lines, ids, plain=False):
                 bad.append(f"{n}: a speed of {m.group(3)}x")
             continue
         if t.startswith("#"):
-            d = DAY.match(t.rstrip())  # trailing whitespace doesn't count
+            d = DAY.match(t)
             if d:
                 if skip is not None:
                     bad.append(f"{n}: a day after ## Skip")
@@ -272,7 +273,7 @@ def cram_line(plan, lines, cram, cram_lines):
     """The cram order's problems with its **Lecture plan:** line against the plan's intro."""
     intro = None
     for n, t in lines[1:]:
-        if DAY.match(t.rstrip()):
+        if DAY.match(t):
             break
         m = INTRO.match(t)
         if m:
@@ -293,6 +294,12 @@ def cram_line(plan, lines, cram, cram_lines):
         return [f"{cram}:{n}: the **Lecture plan:** line says {said[0]} min over {said[1]} days, "
                 f"{plan}:{intro[0]}'s intro {intro[1]} min over {intro[2]} days"]
     return []
+
+
+def numbered(text):
+    """The text's (line number, line) pairs, each line right-stripped: trailing whitespace never
+    refuses a line's form."""
+    return [(n, t.rstrip()) for n, t in enumerate(text.splitlines(), 1)]
 
 
 def read_text(path):
@@ -326,7 +333,7 @@ def main(argv=None):
         if text is None:
             return 2
         texts.append(text)
-    lines = list(enumerate(texts[0].splitlines(), 1))
+    lines = numbered(texts[0])
     while lines and not lines[0][1].strip():
         lines.pop(0)
     parser = cram_check.Ids()
@@ -338,7 +345,7 @@ def main(argv=None):
             return 2
     bad, summary = check(lines, parser.ids, args.plain)
     if cram:
-        bad += cram_line(args.plan, lines, cram, list(enumerate(texts[-1].splitlines(), 1)))
+        bad += cram_line(args.plan, lines, cram, numbered(texts[-1]))
         summary += "; the cram order's Lecture plan line matches"
     for b in bad:
         if cram and b.startswith(cram + ":"):

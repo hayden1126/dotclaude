@@ -36,6 +36,7 @@ An order for a student who learns from the lecture recordings (PLAN.md's `- Stud
 FB-031) may name the lecture plan in one line, `**Lecture plan:** practice/lecture-plan.md (<M> min
 over <D> days)` (lecture_check.py checks that file): at most once, after the intro and before
 ## Short plan (with no short plan, before ## Tier 1), in that form. It is text the map leaves out.
+Each line is checked right-stripped, so trailing whitespace never refuses a line's form.
 A cram order in which no row carries a depth label was written before S33: it passes, with one
 WARN line (PRE_S33, FB-015) naming 10-polish as the pass that adds the labels, and assemble.py's map shows
 its rows without them, so a hub built before the rule still builds.
@@ -234,6 +235,7 @@ def check(lines, ids, plain=False, warnings=None):
     if not lines or not TITLE.match(lines[0][1]):
         bad.append(f"{lines[0][0] if lines else 1}: the file starts with its # Cram order: <exam> title")
     for k, (n, t) in enumerate(lines):
+        t = t.rstrip()  # trailing whitespace never refuses a line's form
         if "{{" in t:
             bad.append(f"{n}: a {{{{ placeholder is left")
         # A practice line links a paper or the mock page, not the notes, so a `#` in its link

@@ -18,7 +18,9 @@ paragraph is not a notes link and passes); no ## Skip, one with no item or not l
 passes); another heading; a `{{` left; no title. With --plain, sections named as text (`§x.y Title`,
 joined by `, `) pass; any other Notes form or a link in Notes fails. A cram order beside the plan
 (or named by --cram) must carry the `**Lecture plan:**` line with the intro's minutes and days: a
-missing line or a mismatch fails naming both files; with no cram order the plan passes alone. Exit 0
+missing line or a mismatch fails naming both files; with no cram order the plan passes alone.
+Trailing whitespace never refuses a line, the intro's and the cram order's Lecture plan line
+among them. Exit 0
 with a LECTURE PLAN OK line, 1 on a failure, 2 on bad usage: a missing plan, notes page or --cram
 file, one that isn't UTF-8, an unknown flag."""
 import contextlib
@@ -100,6 +102,15 @@ class LecturePlan(unittest.TestCase):
         rc, out, err = self.run_on(read(FIXTURE))
         self.assertEqual((rc, err), (0, ""))
         self.assertEqual(out.strip(), OK)
+
+    def test_trailing_whitespace_never_refuses_a_line(self):
+        # Each line is read right-stripped: the intro line with a trailing space, then every line.
+        intro = "3 lectures, 70 min at 1.5x over 2 days."
+        for name, text in (("the intro", self.edited((intro, intro + " "))),
+                           ("every line", re.sub(r"(?m)$", " \t", read(FIXTURE)))):
+            with self.subTest(name):
+                rc, out, err = self.run_on(text)
+                self.assertEqual((rc, err, out.strip()), (0, "", OK))
 
     def test_the_template_says_one_row_per_lecture_and_how_times_read(self):
         comment = re.sub(r"\s+", " ", read(TEMPLATE)[:read(TEMPLATE).index("-->")])
@@ -352,6 +363,10 @@ class LecturePlan(unittest.TestCase):
         # No cram order: the plan passes alone.
         rc, out, err = self.with_cram(None)
         self.assertEqual((rc, err, out.strip()), (0, "", OK))
+
+    def test_a_cram_line_with_trailing_whitespace_matches(self):
+        rc, out, err = self.with_cram(self.cram(self.LINE + " "))
+        self.assertEqual((rc, err, out.strip()), (0, "", OK + "; the cram order's Lecture plan line matches"))
 
     def test_a_missing_or_mismatched_cram_line_fails_naming_both(self):
         rc, out, err = self.with_cram(self.cram(""))

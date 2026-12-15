@@ -34,8 +34,8 @@ MathJax macro that makes HTML, a TODO-VERIFY or a Skip line that runs on fail, n
 with plain-text notes, which have no map). An optional `**Lecture plan:**` line (FB-031) passes
 after the intro and before the short plan (before Tier 1 in an order written before it), and the
 map leaves it out; a second one, one before the intro or in a section, or one off its form fails,
-and the template gives it as an optional slot in that place. A missing file, or one that isn't
-UTF-8, is bad usage."""
+and the template gives it as an optional slot in that place; trailing whitespace on it or on the
+intro line doesn't refuse it. A missing file, or one that isn't UTF-8, is bad usage."""
 import contextlib
 import importlib.util
 import io
@@ -655,6 +655,14 @@ class Cram(unittest.TestCase):
         shown = [t for _, t in parts["short"][1]] + [t for _, _, rows, _ in parts["tiers"] for _, t in rows] \
             + [parts["skip"][1]]
         self.assertFalse([t for t in shown if "Lecture plan" in t])
+
+    def test_trailing_whitespace_never_refuses_the_intro_or_lecture_plan_line(self):
+        intro = "70 minutes in 2 tiers of reading, ranked by points per"
+        for name, text in (("the intro", self.lecture("## Short plan", text=self.edited((intro, intro + " ")))),
+                           ("the lecture plan line", self.lecture("## Short plan", line=self.LECTURE + " "))):
+            with self.subTest(name):
+                rc, out, err = self.run_on(text)
+                self.assertEqual((rc, err, out.strip()), (0, "", self.CRAM_OK))
 
     def test_a_second_lecture_plan_line_fails(self):
         text = self.lecture("## Short plan")
