@@ -406,8 +406,9 @@ the order CLAUDE.md's `Earlier exams:` line gives. `<slug>` is the folder's name
 frozen. For each exam, log each item as it lands (`restored <slug>: files`), so a resume goes on
 there:
 
-1. **The files.** List `notes/<slug>/*.md`, `_build/frag/<slug>/*`, `_build/extract/<slug>/*.md`
-   and `_build/solutions/<slug>/*`, and the top level of each one's own folder. A name that is
+1. **The files.** List them with `git ls-files notes/<slug>/ _build/frag/<slug>/
+   _build/extract/<slug>/ _build/solutions/<slug>/`, which prints nothing for a folder that is empty
+   or gone (a return can leave one so), and list the top level of each one's own folder. A name that is
    already at the top level stops the move: move nothing, show the student both paths, and go on
    once they have said what to do with them. Then `git mv` each listed file by name to the top
    level of its own folder, but for the files a build writes for the whole page, which are rebuilt,
