@@ -305,7 +305,7 @@ In this order, each item logged as it lands:
    Markdown notes (not `--html`), and in a course with a checker `python3 -I
    _build/verify/compare_notes.py`, which must print `NOTES MATCH`. Log it done, then go on with
    item 4. With no such errors, or none left for here, log the item skipped.
-4. **The own page or the restore, then reset STATUS.** With question 10's own page (FB-183; asked
+4. **The own page, the return or the restore, then reset STATUS.** With question 10's own page (FB-183; asked
    only for an exam that isn't cumulative), first archive the finished exam's
    sections, after item 3, so its pass ran on them where they were, in this order, each logged:
    - **The files.** `git mv` each top-level file of `notes/*.md`, `_build/frag/*` and
@@ -353,8 +353,8 @@ In this order, each item logged as it lands:
      block any earlier exam's sections used keeps a coverage-matrix row, its last cell `skip (on
      <that exam>'s page)`. A skip row already there stays as it is, naming its own exam. An extract
      that came back has no rows left: write them from the matrix in `git show
-     exam/<older-slug>:_build/backbone.md`, its own skip rows copied as they are. A kept Conventions line
-     whose stating subsection is archived names it by its number and the earlier page's URL, its
+     exam/<older-slug>:_build/backbone.md`, its own skip rows copied as they are. A kept
+     Conventions line whose stating subsection is archived names it by its number and the earlier page's URL, its
      backticked id taken out, since `linkcheck.py` wants every backticked id of the backbone in the
      notes. The backbone's
      first new section is `§<N+1>`, N the finished exam's last section, numbering continued (row
