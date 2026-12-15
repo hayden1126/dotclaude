@@ -749,6 +749,18 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     (FB-126's link rewrite mostly goes, URLs stop changing); K33 (offline MathJax and fonts) first;
     then migrate past hubs from each STATUS's artifact URLs, deleting artifacts only on Hayden's
     word. Open for Hayden: subdomain vs path, who gets access, migrate old hubs or new only.
+  - **`lane addr lead` across devices names a Remote Control row that may not exist (seen
+    2026-12-15, mac-tests and two-machine):** it says to send to the live row starting
+    `"<key> · "`, but a session can be listed on the other machine under an auto name
+    (`Chat on <host>`), both ways, so the advice finds nobody. The known 2026-12-11 limit, now
+    on the lead's own row. Not from #228 (those lines are unchanged since 823df53). Cause of the
+    stale names unknown; smallest fix is a fallback line in `lane addr` (no such row: look for an
+    auto name and ask that session which checkout it's in). Needs its own review and trial.
+  - **A lock's "since" is when the run queued, not when it got the lock (Sapphire lead,
+    2026-12-15):** `held_locks` builds the holder line once, before any wait, and `space_hold`
+    writes it after the acquire. A run that queued behind an exclusive hold then looks as if it
+    broke in (lowend: listed since 16:54:47Z, acquired 17:09:11Z). Fix: stamp the line at the
+    acquire, with a test. Unowned; `skills/lanes/scripts/lane`.
   - **MCP reads run only on general-purpose** (lane policy-local's live check through another
     repo's lane, 2026-11-17): Explore and researcher list no MCP tools, so a delegated MCP read
     needs general-purpose, which also has every write tool. The policy hook still holds its MCP
@@ -1142,9 +1154,29 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     first recovers it. Admin PowerShell ran `wsl` as another Windows user (DISTRO_NOT_FOUND):
     the WSL commands go in a normal PowerShell, only diskpart needs admin. karaoke, retro-4,
     Sapphire's and Vulcan's leads told it's done. two-machine reopened (window main:12) and told
-    its merge turn (merge main 2666b32, keep both imports in test_handover.py). practices has the
-    go for its tooling trial (89e2e1d, tests/setup + tests/practices, ~30 min) ahead of
-    two-machine's. Lanes keep leaving install holds after the smoke: a backlog fix is open with
+    its merge turn (merge main 2666b32, keep both imports in test_handover.py). practices' tooling
+    trial at 89e2e1d passed (setup 3269 OK, practices 338 OK, exit 0; lead read
+    tooling-trial-1.log); pushed as draft #232; at its turn (fourth) #231 then #232, install on the lead's go.
+    two-machine merged main as 1b90273, carried c5da5a6 as c59026e; trial at 4ff15ad green (lanes
+    1582, setup 3269 OK; delegation's account-switch failure is baseline; lead read the log);
+    reviews of 4ff15ad and d04fff2 (README lists) clean; pushed to d04fff2. Smoke,
+    third try 2026-12-15 at d04fff2 on both machines: steps 1 to 5 PASS (the Mac took the lead
+    with the notes' sha256s equal, the PC took it back with no commit, and a handed-over lane
+    started on the Mac at origin's branch tip). Both machines reinstalled from main; smoke-rb's
+    branch deleted. Log: two-machine's .lane/artifacts/smoke-pr3c2-d04fff2.log. The smoke found two
+    defects in #228's own code, fixed in 04c7c7f: the take-over commit fell back to a
+    hostname-based author when git has no email (it now refuses before writing), and the
+    suggested `git switch -c` set origin/main as the upstream (now `--no-track`). Left: fresh
+    review, carry these notes, full trial on the final head, a short PC smoke of the two fixes,
+    push, ready, merge ask. One setup
+    step for Hayden before #228 merges is in the lead's private memory.
+    mac-tests PR 2 (fix/mac-tests on the Mac, f9ee4245..3c2db945, unpushed) had dropped out of
+    this order: it stays last, after the PC lanes, and waits for the lead's message (told
+    2026-12-15; expect a conflict in tests/lanes/test_sync_main.py).
+    practices also has feat/practices-measure-first at 9ce337c (one rule, Hayden's pick
+    2026-12-15), after #231 and #232, pushed as draft #233; trial green but for the
+    known account-switch failure. practices asked to be parked: its three drafts are scanned
+    clean against both denylists (lead, 2026-12-15) and were never trialled together. Lanes keep leaving install holds after the smoke: a backlog fix is open with
     Hayden. Merge order: two-machine 3c-2 (draft #228 at aa24417,
     parked; its trial waits for its turn; tell it at unpark: its merge of main conflicts with
     pass-gate's #225 only in tests/lanes/test_handover.py's imports, keep both `import shlex` and
