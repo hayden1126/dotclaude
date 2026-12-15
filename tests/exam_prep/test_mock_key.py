@@ -33,7 +33,7 @@ part with a value() fails as KEY TABLE on any table in its block of the key but 
 right under its Answer: line (in the working, after a bold **(i)** working line, right under
 its Answer: line without leading pipes, or, for a question's first part, between the question's
 heading and its Answer: line), with or without row values, and so on a lone row of one: after a
-blank line, right under the table's last row without leading pipes, or quoted; a thematic break
+blank line, under the table's last row without leading pipes (a line with no pipe between too), or quoted; a thematic break
 isn't a table, nor is a prose line that only starts with |."""
 import importlib.util
 import os
@@ -386,6 +386,8 @@ class MockKey(unittest.TestCase):
                 ("two after a blank line", end, end + "| 4 | 4471 | 4 |\n| 5 | T | 7 |\n\n", 33),
                 ("no leading pipe", end, TABLE + "4 | 4471 | 4\n5 | T | 7\n\n", 32),
                 ("quoted under the last row", end, TABLE + "> 4 | 4471 | 4\n\n", 32),
+                ("after a line with no pipe", end, TABLE + "...\n4 | 4471 | 4\n\n", 33),
+                ("no closing pipe, after a line with no pipe", end, TABLE + "...\n| 4 | 4471 | 4\n\n", 33),
                 ("a quoted table", working, working + "\n> | Step | Vertex |\n> |---|---|\n> | 1 | 4471 |\n", 36),
                 ("a nested quote's row", working, working + "\n > > | 4 | 4471 | 4 |\n", 35),
                 ("a quoted table with no outer pipes", working,
@@ -400,7 +402,9 @@ class MockKey(unittest.TestCase):
         # part's Answer: line right under it.
         for name, old, new in (
                 ("prose", working, working + "\n|V| = 5, |E| = 6.\n"),
-                ("an escaped pipe", end, TABLE + "So dist(T \\| S) holds.\n\n")):
+                ("an escaped pipe", end, TABLE + "So dist(T \\| S) holds.\n\n"),
+                ("prose after a blank line", end, TABLE + "...\n\nHere |V| = 5 and |E| = 6.\n\n"),
+                ("a row after a blank line, unpiped", end, TABLE + "\nSo P(T | S) = 1, as 4 | 8 shows.\n\n")):
             with self.subTest(name):
                 self.edit("mock-exam1-key.md", old, new)
                 rc, out = self.run_key(fill(ROWS))

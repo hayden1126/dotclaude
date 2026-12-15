@@ -47,8 +47,9 @@ here would read it. The block runs from the part's Answer: line to the next part
 that question's first Answer: line count in the block of the part that line names, else of the
 question's (a). Leading > marks and spaces dropped, each of these outside the answer table fails
 (KEY TABLE): a separator row holding a |, with or without outer pipes; a line that starts and ends
-with |; and a line holding an unescaped | right under the answer table's last row, which Markdown
-reads as one more row. A line in a code block counts like any other. Consecutive such lines fail
+with |; and a line holding an unescaped | after the answer table's last row, up to the next blank
+line, `## ` heading or Answer: line: Markdown reads every line up to a blank one as one more row,
+so a line with no | between them doesn't end the table. A line in a code block counts like any other. Consecutive such lines fail
 once, naming the separator row's line when they hold one, else their first. A table under Answer:
 written without leading pipes, or quoted, isn't the answer table, so it fails there too. A prose
 line that starts with | and doesn't end with one passes. A compute part's working may hold a table,
@@ -285,6 +286,7 @@ def key_answers(path):
     out, tables, stray, bad, q = {}, {}, {}, [], None
     under = None  # the part whose Answer: line is the last non-blank line
     table = None  # the answer table the last line is in
+    tail = False  # whether no blank line has come since the answer table's last row
     block = None  # the part whose block this line is in
     # Runs of table lines above a question's first Answer: line, in no part's block yet: they go to
     # the part that line names, or to the question's (a) when no Answer: line follows.
@@ -298,14 +300,14 @@ def key_answers(path):
             table.append((n, t))
             under = None
             continue
-        last_row, table = table is not None, None
+        tail, table = bool(t) and (tail or table is not None), None
         if t:
             under = None
         heading, m = t.startswith("## "), ANSWER.match(t)
         if not heading and not m:
             bare = QUOTE.sub("", line).strip()
             separator = "|" in bare and bool(SEPARATOR.match(bare))
-            if not (separator or bare.startswith("|") and bare.endswith("|") or last_row and PIPE.search(bare)):
+            if not (separator or bare.startswith("|") and bare.endswith("|") or tail and PIPE.search(bare)):
                 run = None
             elif run is None:
                 run = [n, separator]
@@ -314,6 +316,7 @@ def key_answers(path):
                 run[:] = [n, True]
             continue
         run = block = None
+        tail = False
         if heading:
             if q and early:
                 stray.setdefault(f"Q{q}(a)", []).extend(early)
