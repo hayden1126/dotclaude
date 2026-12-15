@@ -315,22 +315,25 @@ The night before, the student gets a reading list into the verified notes, never
   from its transcript (`01-ingest`): its date, title and unit, the one span worth watching
   (`watch <start>-<end>`, each time `mm:ss` under an hour and `h:mm:ss` from an hour on, as the
   template writes it) and its minutes at the student's speed (PLAN.md's `Study:` line), the rows
-  split over the days left before the exam (`## Day <n>: <date> (<m> min)`). A lecture with no
+  split over the days left before the exam (`## Day <n>: <date> (<m> min)`), never on a day
+  before the lecture's own date. The intro is one line, before Day 1. A lecture with no
   recording goes under `## Skip` as `- <lecture>: no recording; read <the notes section>`, unless
   `01-ingest` found the staff's replacement recording (FB-045), which gets the row in its place. A
-  recording with no audio and no caption file, whose length is on disk, still gets its row: its
-  span is the whole lecture, and its depth is the depth label of the notes section its slides
+  recording with no transcript, whose length is on disk, still gets its row: one with no audio and
+  no caption file, or one with audio but no caption file and no local speech-to-text tool to
+  transcribe it (FB-045). Its span is the whole lecture, and its depth is the depth label of the notes section its slides
   map to (the coverage matrix); the reply that hands the plan over (step 7.5) names each such
   row as having no transcript. Each row carries the depth label of the concept it teaches (S33's
   words, as a cram row's) and `Given:` what the exam provides for it (a formula, a table), from CLAUDE.md's
   exam-format statement, or `none`, and may link the notes subsection that covers it (`Notes:`).
   The lectures and spans not worth watching go under `## Skip`, each with why (`- none` when
-  there are none). Whenever a lecture plan exists, the cram order carries one line after its
+  there are none). Only `Notes:` links are notes links: a link in `Given:` or under `## Skip` (a
+  formula sheet's PDF, say) is checked against neither the notes page nor its base. Whenever a lecture plan exists, the cram order carries one line after its
   intro, before `## Short plan`: `**Lecture plan:** practice/lecture-plan.md (<M> min over <D>
   days)`, its M and D the plan's intro's; the notes page's map leaves it out. `python3 -I
   <skill>/scripts/lecture_check.py --notes _build/notes.html` (`--plain` with plain-text notes,
   and no `--notes`: a row's `Notes:` names its sections as text, `§x.y Title` items joined by `, `,
-  so a title written there holds no comma) exits 0: the totals, the day and row numbering, each span's minutes, the depth
+  so a title written there holds no comma) exits 0: the one intro line and its totals, the day and row numbering, no lecture on a day before its date, each span's minutes, the depth
   labels, a `Given:` on every row, the notes links and the Skip section, and, once
   `practice/cram-order.md` exists, the cram order's `**Lecture plan:**` line, which must be there
   with the plan's M and D (with no cram order yet, it checks the plan alone). It runs with item 1
@@ -712,7 +715,9 @@ merge, as that step says.
    `## Tier <n>: Misses (<M> min)`, the tiers after it renumbered and the intro's tier count up by
    one. With a sheet, the card's sheet item names the final sheet now, not printed yet. Then step
    7's item 1 again, and while a mock is untaken item 2 with the untaken mocks' keys. The page
-   isn't rebuilt for it: step 7.4 runs when the student asks (FB-157).
+   isn't rebuilt for it: step 7.4 runs when the student asks (FB-157). The reply says the moved
+   rows are in `practice/cram-order.md`, that the page's map still shows the earlier order, and
+   offers the republish.
 5. Commit and hand off as this stage's opening says, then clear each `held: mock first` mark
    (`09-tutor` step 5.5.9), its fields kept, and dispatch the oldest pending patch (`09-tutor` step
    1's Patches bullet).
@@ -729,8 +734,9 @@ merge, as that step says.
    Misses tier when no reading row follows), and the card is left as it is, since a timed practice
    builds no final sheet. The line then moves on to the next set the `Timed practice:` line lists
    whose MANIFEST.md row isn't `attempted`, in the old line's place after the last reading tier, or
-   after the new Misses tier when that tier is the last; with none left, the line is deleted. Then step 7's items 1 and 2 (step 7.4 when the student asks, FB-157); then commit
-   as item 5 says.
+   after the new Misses tier when that tier is the last; with none left, the line is deleted. Then step 7's items 1 and 2 (step 7.4 when the student asks, FB-157), and the
+   reply says what item 4's does: the new rows are in `practice/cram-order.md`, the page's map
+   still shows the earlier order, and the republish is offered; then commit as item 5 says.
 
 ## Changing the notes or a sheet
 
@@ -747,7 +753,9 @@ of the mocks not yet taken (before any attempt, `practice/*-key.md`). The rest r
 
 On the cram night (step 8), a change to the cram order alone (a Misses tier, a lifted hold) is
 made in the cram order only, with step 7's items 1 and 2: the notes page is rebuilt and
-republished when the student asks (FB-157). The key gate's leak reword (step 8.1), a cram order
+republished when the student asks (FB-157). The reply that makes the change says the new rows are
+in `practice/cram-order.md`, that the page's map still shows the earlier order, and offers the
+republish. The key gate's leak reword (step 8.1), a cram order
 row reworded so it no longer states an untaken mock's answer, is exempt: the published page
 holds that row too, so step 7.4 rebuilds and republishes it then. A notes change that night still
 rebuilds the page (item 3), which takes in the cram order as it stands.
@@ -853,7 +861,9 @@ worked examples (step
 cold solver's disagreements are settled and logged, and a changed notes page or mock sheet is
 republished; `mockpage.py`, `mock_leak.py`,
 `linkcheck.py --html` and `verify_page.mjs --views` pass, and you looked at the screenshots; the
-page is published privately and its URL is in STATUS; `cram_check.py` prints CRAM OK; `mock_leak.py`
+page is published privately and its URL is in STATUS; `cram_check.py` prints CRAM OK; with
+PLAN.md's `Study: lectures`, the lecture plan passes `lecture_check.py`, the cram order's
+`**Lecture plan:**` line included (FB-031), and is committed with the cram order; `mock_leak.py`
 prints LEAK OK on the cram order and STATUS, and on the notes and the mock sheet (each that
 exists) every hit is judged and logged (step 4.5); each key but the last one's prints
 LEAK OK with `--no-markers` against the keys taken after it; the audit's findings are applied; the

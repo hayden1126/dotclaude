@@ -525,8 +525,8 @@ evidence ids.
 - **Files:** `SKILL.md`, `references/CHANGELOG.md`, `references/backlog.md`,
   `references/feedback-log.md`, `references/lessons.md`, `templates/CHASSIS.md`,
   `templates/CONVERT.md`, `templates/MOCK.md`, `templates/PLAN.md.tmpl`, `templates/STYLE.md`,
-  `templates/agent-briefs.md`, `templates/cram-order.md.tmpl`, `templates/notes-chassis.html`,
-  `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/04-write.md`,
+  `templates/agent-briefs.md`, `templates/cram-order.md.tmpl`, `templates/hub-CLAUDE.md.tmpl`,
+  `templates/notes-chassis.html`, `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/04-write.md`,
   `workflows/05-verify.md`, `workflows/06-site.md`, `workflows/07-cheatsheet.md`, `workflows/08-practice.md`, `workflows/09-tutor.md` and
   `workflows/11-next-exam.md`, each baseline 2026-12-14; `templates/lecture-plan.md.tmpl`, new,
   baseline 2026-12-14; `scripts/lecture_check.py`, new, and `scripts/cram_check.py`,
@@ -665,6 +665,35 @@ evidence ids.
     included, so an own page's archived notes never meet the new exam's sets; `05-verify`,
     `07-cheatsheet` and `08-practice` say it reads the pages directly in `notes/` (round 4
     review).
+  - FB-183: an own page's archive, `notes/<old-slug>/` and `_build/{frag,extract,solutions}/<old-slug>/`,
+    is frozen as `practice/<old-slug>/` is (SKILL.md's hub layout, the hub CLAUDE.md's archive
+    rule); the Notes patch writer never writes in a subfolder of `notes/` or `_build/frag/`; a
+    tutor answer whose point is only under `notes/<old-slug>/` cites the earlier page's URL from
+    STATUS's `Earlier exams:` line and patches nothing (`09-tutor` step 5). FB-183's Home gains
+    `w09`, `SKILL`, `t:hub`, `t:briefs` and `mock_leak.py` (round 4 review).
+  - FB-183: a reopen's question 10 waits for question 2's answer, in a dialog after it, and is
+    asked again, or dropped, when a changed answer to question 2 changes whether the exam is
+    cumulative; the Decisions line's source is `cumulative` only when question 2's answer made the
+    exam cumulative (`11-next-exam` step 3) (round 4 review).
+  - FB-127: a reopen's launch with a pilot says the build stops for the student's comments once
+    the pilot is published, as `00-intake` step 8 does (`11-next-exam` step 6); FB-127's Home gains
+    `t:plan` (round 4 review).
+  - FB-031: a reopen's launch, pointing at `00-intake` step 8, names the lecture plan's path and
+    Day 1 date too (`11-next-exam` step 6); `08-practice`'s Done when names the lecture plan,
+    `lecture_check.py` passing with the cram order's `**Lecture plan:**` line, with mocks and
+    without; step 7 says a lecture is never planned on a day before its own date, the plan's intro
+    is one line, and only `Notes:` links are notes links (a link in `Given:` or under `## Skip` is
+    not checked against the notes page), as `lecture_check.py` now checks (round 4 review).
+  - FB-045: a recording with audio but no caption file and no local speech-to-text tool has no
+    transcript either, and gets the whole-lecture row from its length on disk, as one with no
+    audio does (`08-practice` step 7) (round 4 review).
+  - K04: no row of a trace table is worked by hand (hard rule 3, FB-156): a worked example's rows
+    are copied from `examples.out.md`, and with no checker for that trace a worked example's or a
+    key's rows are a cited working, in the key the part's `reasoned()` (STYLE S36, MOCK.md, the
+    Write brief, K04's As tried) (round 4 review).
+  - FB-157: a cram-night Misses tier or lifted hold's reply says the new rows are in
+    `practice/cram-order.md`, that the page's map still shows the earlier order, and offers the
+    republish (`08-practice` steps 8.4 and 8.6, "Changing the notes or a sheet") (round 4 review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and
