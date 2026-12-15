@@ -6,11 +6,15 @@ import datetime
 import glob
 import json
 import os
+import shlex
 import shutil
 from unittest import mock
 
 import test_cli  # by module: a class imported by name would have its tests collected here too
 import test_park
+from test_park import said, turn
+
+import lanelib  # on sys.path through _fixture, which test_cli imports
 
 
 class HandoverBase(test_park.ParkBase):
@@ -366,3 +370,43 @@ class HandoverRefusals(HandoverBase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("is no directory", p.stderr)
         self.assertIsNone(self.archived())
+
+
+class HandoverLaunch(HandoverBase):
+    """launch_gate in handover: a session that came after the record and took input besides its
+    launch prompt may hold work the record lacks, and handover ends it and removes its tree."""
+
+    def test_a_session_with_only_its_launch_prompt_hands_over(self):
+        self.after_pass(turn(lanelib.resume_text(".lane/STATUS.md", True, False)),
+                        said("Plan: merge main."))
+        self.lane("handover", "chart-fix")
+        self.assertEqual(self.archived()["state"], "handed-over")
+
+    def test_a_session_hayden_spoke_to_refuses_naming_the_handover_rerun(self):
+        claude = self.after_pass(turn(lanelib.resume_text(".lane/STATUS.md", True, False)),
+                                 turn("drop the second chart too"))
+        p = self.run_lane("handover", "chart-fix")
+        self.assertIn("session sess-after-pass began at", p.stderr)
+        self.assertIn("took 2 inputs since: it may hold work the record lacks", p.stderr)
+        self.assertIn("then rerun `lane handover chart-fix`", p.stderr)
+        self.assertUntouched(p, claude)
+
+    def test_an_input_during_the_gates_refuses(self):
+        # gh answers after the first look at the sessions; the second look, after the survey,
+        # catches an input that arrived meanwhile.
+        claude = self.after_pass(turn(lanelib.resume_text(".lane/STATUS.md", True, False)))
+        log = os.path.join(self.home, ".claude", "projects", "-proj-lanes-chart-fix",
+                           "sess-after-pass.jsonl")
+        wrap = os.path.join(self.tmp, "gh-wrap")
+        os.makedirs(wrap)
+        with open(os.path.join(wrap, "gh"), "w") as f:
+            f.write("#!/bin/sh\n"
+                    f"printf '%s\\n' {shlex.quote(json.dumps(turn('one more thing', at=60)))} >> "
+                    f"{shlex.quote(log)}\n"
+                    f'exec "{self.fake_bin}/gh" "$@"\n')
+        os.chmod(os.path.join(wrap, "gh"), 0o755)
+        self.env["PATH"] = wrap + os.pathsep + self.env["PATH"]
+        p = self.run_lane("handover", "chart-fix")
+        self.assertIn("took 2 inputs since", p.stderr)
+        self.assertIn("then rerun `lane handover chart-fix`", p.stderr)
+        self.assertUntouched(p, claude)

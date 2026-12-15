@@ -403,9 +403,10 @@ Why it works this way:
   result, a compaction summary and an `isMeta` record with no `origin` (a loaded skill's body,
   Stop-hook feedback), plus each `queued_command` attachment (input that arrived mid-turn). A
   tool's result is no turn even with an image beside it (10 such records in the local
-  transcripts), except Hayden's answer to a question dialog (`toolUseResult.answers`) and his
-  refusal of a tool call (`toolDenialKind: user-rejected`). A tally of 300 real transcripts
-  gave the shapes: typed prompts carry `origin.kind` `human`, messages `peer`, background
+  transcripts), except Hayden's answer to a question dialog (`toolUseResult.answers`), his
+  approval of a plan (ExitPlanMode's result, `toolUseResult.plan`, not an agent's,
+  `isAgent`) and his refusal of a tool call (`toolDenialKind: user-rejected`). A tally of 300
+  real transcripts gave the shapes: typed prompts carry `origin.kind` `human`, messages `peer`, background
   notices `task-notification`; `!` commands, slash commands and interrupts carry none. An
   input of a shape not seen yet counts (`auto-continuation`, a usage limit's reset resuming
   work, turned up once in 4,231 transcripts), and a turn or reply whose time can't be read
@@ -896,11 +897,18 @@ remote's own `refs/heads/<branch>` is at, asked with `ls-remote` and fetched, ne
 remote-tracking ref a lane can plant, and with replace refs and grafts off; or of the base's
 commit, the same way, for a lane whose PR merged with nothing new since), or an open PR whose head is
 HEAD or a local commit HEAD is an ancestor of (a PR at any other commit refuses: HEAD's work
-would sit outside it), the plain `handoff-check` (not `--closing`, so a
-`Keep open:` lane parks), no `handoff?` (gh unavailable fails closed), no lock the lane holds
+would sit outside it), `handoff-check --gate` (not `--closing`, so a
+`Keep open:` lane parks; not the plain check, so a lane parks right after a `/pass`, whose new
+session started after the handoff it carries), no live session that came after the record's
+last write (its session file or its first input is later) and took input since besides its
+launch prompt (the one `lane open` or a `/pass` starts it with, matched exactly, passes only as
+the transcript's first and only input), or replied with
+a Waiting on you line since (`launch_gate`, Hayden's picks 2026-12-12; a custom prompt or a
+session started by hand refuses; a resumed session's inputs from before the write don't count;
+a session file or transcript that can't be read refuses), no `handoff?` (gh unavailable fails closed), no lock the lane holds
 (each config lock and `suite`), no install hold, no busy session, then `done`'s survey and
 self-guard. The gates take a while (a fetch, gh, handoff-check), so the session statuses are
-read again from the session files the survey reads: a session that went busy, or one waiting on
+read again from the session files the survey reads, and `launch_gate` runs again on them: a session that went busy, or one waiting on
 a permission dialog or a question, refuses (every other gate can pass mid-turn, and the SIGTERM
 would cut the turn off or lose the question). A parked lane with a session in it reruns them
 all. The pushed, lock and busy gates guard a cooperative lane against mistakes: the lane's own
@@ -927,7 +935,9 @@ another lane and a run with no session above refuse, and so does a run whose ses
 under anything the park would end (another session of the lane whose Bash started it, say):
 that SIGTERM would end the run before its flag, so it refuses before any signal rather than
 leave that session running in a parked lane. The gates are park's, with that session
-left out of the busy and waiting checks (it is mid-turn, running the park). The order differs
+left out of the busy and waiting checks (it is mid-turn, running the park) and out of
+`launch_gate`, which still weighs the lane's other sessions, before the survey and after it; its
+refusal asks for the other session's work in the record (ending that session instead lights `handoff?` on the rerun, once its SessionEnd stamps the end). The order differs
 from the lead's park, because the calling session's end also ends the command: every other
 process of the lane ends first (`end_lane`, sparing the calling session's tree and its pane
 shell, if any), then the flag is written under the lanes lock, the ledger is published (main()'s
@@ -1228,6 +1238,19 @@ see a run there. A look that fails counts as not yet. With no lead, nobody runs 
 the lane tells Hayden and stops. "Holds the merge" means an ancestor, or a merge of the lane's HEAD into it that
 changes nothing (a squash or rebase merge); `lane next adopt` uses the same test, and takes
 `--merged` for a squash merge whose lines main has changed since.
+
+All of that applies only in a repo that installs from its checkout, as `install_mode` judges it
+for sync-main: a dotclaude checkout (read from the lane's root too, since a sync-main's checkout
+briefly unlinks `setup.sh` or `install-state.py` in main), or one with an installed link (or
+`~/.tmux.conf` block line) into its main checkout, a lane, a registered worktree or its lanes
+root, and any repo it can't judge. Any other repo exits 0 at once (lane wait-scope, 2026-12-12),
+and `lane ls` there shows no `install: held by` line. Before that, a Sapphire lane's wait timed
+out at 7000 s on a dotclaude lane's hold, and Sapphire's board named it: `holders` counts any
+dotclaude checkout's lane for every repo, which setup.sh needs to refuse a stray clone, and the
+`install.lock` look read dotclaude's lock whatever the repo. Limit: a repo other than dotclaude
+that does install from its checkout still waits on, and shows, another clone's hold; the wait's
+message and the board line then name why it counts as installing. Such a repo waits for the sync
+but not the reinstall: `installed_at` dates only setup.sh's links, and no setup.sh installs it.
 
 ## Bug reports from other repos (lane bug-route, 2026-10-18)
 
@@ -2001,8 +2024,9 @@ display only.
 
 **Handing a lane over (PR 3c-1, 2026-12-11).** The lead runs a bare `lane handover <id>` from
 the main checkout to move a lane to another device or person. It has `park`'s gates (a clean
-tree, HEAD pushed, a passing handoff-check, no `handoff?`, no lock the lane holds, no install
-hold, no busy or waiting session), where pushed means stricter than `park`'s: HEAD is an
+tree, HEAD pushed, a passing `handoff-check --gate`, no session that came after the record and
+took input besides its launch prompt (`launch_gate`, run again after the survey as `park` runs
+it), no `handoff?`, no lock the lane holds, no install hold, no busy or waiting session), where pushed means stricter than `park`'s: HEAD is an
 ancestor of origin's own `refs/heads/<branch>` (asked with `ls-remote`, then fetched), since the
 receiver's lane starts there; an open PR's head or a HEAD already in the base doesn't
 count, and the refusal names the plain `git push origin <branch>`. Plus `done`'s tamper and worktreeConfig
@@ -2013,7 +2037,7 @@ removes the worktree, and drops the lane's flags, marker and serve records. It n
 branch. As `park`, it sets no `closing` state: a refusal after the signals leaves the lane open,
 and a rerun finishes it. A lane whose worktree is gone (a handover that failed after the
 removal, or a worktree deleted by hand) hands over as `done` closes one: the gates that judge
-the tree or its record (the clean tree, handoff-check, `handoff?` and the worktree checks) are
+the tree or its record (the clean tree, handoff-check, `launch_gate`, `handoff?` and the worktree checks) are
 skipped, no git runs in the missing path, nothing is signalled, and HEAD must still be on
 origin's branch. Its last step publishes the ledger, which drops the lane (its worktree
 is gone). On the receiving device, in a repo opted in with `--push-ok`: a bare `lane sync`,
@@ -2641,7 +2665,12 @@ copied as the link), and skips
   code fails in a lanes repo and only warns in a plain one, where long-lived text has no peer
   to mislead. `--closing`, which `lane done` runs, judges freshness against HEAD's commit only
   and skips approval: after a `/pass`, the idle new session started after the handoff. It also
-  fails on a `Keep open:` item in Next. Every mode fails an unclosed `<!--` or a stray `-->`
+  fails on a `Keep open:` item in Next. `--gate`, which hooks/handoff_gate.py runs before
+  `gh pr ready`, a merge or a non-draft create, keeps every check but dates the record by the
+  session that wrote it: in a lane, the latest `lane.json` `sessions[]` entry that started at or
+  before the write (none fails, and a first-item approval marker is judged against that
+  session's start); outside a lane, HEAD's commit alone, where only a malformed or future
+  marker fails. So the new session a `/pass` starts doesn't stale the handoff it carries. Every mode fails an unclosed `<!--` or a stray `-->`
   outside code, naming its line (`--closing --abandon` skips it). Its unpushed-commit warning follows the checked-out
   branch or detached HEAD (why: the branch switch paragraph under `lane done`), falling back to
   `lane.json`'s branch only when HEAD can't be read or names an invalid branch. It counts the

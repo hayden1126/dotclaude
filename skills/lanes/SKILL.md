@@ -163,8 +163,9 @@ an unregistered worktree: `lane whoami` tells you which.
    practices hook, rule SKIPPED-LINE).
 
    The handoff-gate hook refuses `gh pr ready`, `gh pr merge` and a non-draft `gh pr create` on
-   a lane's PR, from the lane or the main checkout, while `handoff-check` fails on its record or
-   `lane ls` shows `handoff?`: hand off (a delta handoff after a carry or a merge of main) right
+   a lane's PR, from the lane or the main checkout, while `handoff-check --gate` fails on its
+   record (a record any session of the lane wrote after the last commit counts) or `lane ls`
+   shows `handoff?`: hand off (a delta handoff after a carry or a merge of main) right
    before each.
 
    Before marking it ready, run `lane trial --run "<suite>" ...` from the lane, one `--run` per
@@ -248,14 +249,18 @@ an unregistered worktree: `lane whoami` tells you which.
    lead runs `lane park <id>` on that without asking Hayden, since `lane open <id>` undoes it:
    the park ends the lane's sessions and frees its cap slot, and keeps its worktree, branch,
    record and claims. It refuses a dirty tree, a HEAD that is neither pushed nor an open PR's
-   head, a failing `handoff-check`, the `handoff?` flag, a lock the lane holds, the install hold,
-   a tripwire finding in the shared git dir (the `git:` lines on `lane ls`) and a session that
-   is busy or waiting on Hayden, checked again just before the signals.
+   head, a failing `handoff-check --gate`, the `handoff?` flag, a lock the lane holds, the install
+   hold, a tripwire finding in the shared git dir (the `git:` lines on `lane ls`), a session that
+   is busy or waiting on Hayden, and a session that came after the record's last write (a /pass's
+   or `lane open`'s) and took any input since besides its launch prompt (its first and only
+   input), or replied with a
+   Waiting on you line; the last two are checked again just before the signals.
    So send `park me` as the turn's last act, with no question open. When its turn comes, the
    lead's `lane open <id>` unparks it to merge main and merge its PR, even at the cap: one lane
    may go over by one. When the lead's message asks a lane to park itself, the lane runs a bare
-   `lane park --self` from its worktree as the turn's last act: the same gates, its own busy
-   session left out, then the flag, the ledger published and the parked line, and its own
+   `lane park --self` from its worktree as the turn's last act: the same gates, its own
+   session left out of the busy and launch-prompt checks (the lead's message is input after the
+   record), then the flag, the ledger published and the parked line, and its own
    session ends last.
 
    **Using the merge wait** (Hayden's design, 2026-12-01; the reasons: docs/lanes.md). A lane
@@ -364,7 +369,7 @@ an unregistered worktree: `lane whoami` tells you which.
      read again just before the signals (one stopped with Ctrl+Z keeps that status until `fg`);
      `--abandon` never overrides it;
    - a live lane session whose transcript holds a turn newer than the record's last write
-     (any input: Hayden's prompt or dialog answer, a message, a task notice, a `!` or slash
+     (any input: Hayden's prompt, dialog answer or plan approval, a message, a task notice, a `!` or slash
      command), or a reply holding a Waiting on you line, newer than the record's last write
      (one within 3 s before it reads as after), read again just before the signals: it may
      still be working with Hayden. Also a record, or a transcript, that can't say when those
@@ -518,8 +523,8 @@ inherits the lead from it.
         for its turn.
       - **Merged with `Keep open:` in its Next:** whatever line above it gets, and nothing
         about a pass: the lane passes itself once step 3's reinstall releases its install hold
-        (Lifecycle, step 6). A chain stopped before step 3 says so, since the lane's
-        `wait-release` keeps waiting until the reinstall runs.
+        (Lifecycle, step 6). A chain stopped before step 3 says so, since in dotclaude the
+        lane's `wait-release` keeps waiting until the reinstall runs.
 
       A pushed branch merges main rather than rebasing, which would need a force push.
    7. `lane done <id>` once the hand-back gate (step 5) passes, unless the lane's Next has a
@@ -714,7 +719,7 @@ resend passes.
 | Command | What it does |
 |---|---|
 | `lane whoami` | your lane id, `main`, `unregistered` or `plain` (`--json` for scripts) |
-| `lane ls` | the board: branch, ahead/behind, PR, port block, claims, live sessions, context (CTX: `312k*` past the auto-pass soft tier, `523k!` past hard), state (STATE: busy, idle, waiting, shell; message a lane idle past soft to run /pass), tmux window, flags; then any held locks, each pair of lanes whose changed files overlap (with the files), each lane main-touched flags (with the files), a main checkout with two or more live sessions (each one's window, the lead first) or a stopped lead (its window to `fg` it in), and the install hold (`overdue` when the lead's reinstall is late) |
+| `lane ls` | the board: branch, ahead/behind, PR, port block, claims, live sessions, context (CTX: `312k*` past the auto-pass soft tier, `523k!` past hard), state (STATE: busy, idle, waiting, shell; message a lane idle past soft to run /pass), tmux window, flags; then any held locks, each pair of lanes whose changed files overlap (with the files), each lane main-touched flags (with the files), a main checkout with two or more live sessions (each one's window, the lead first) or a stopped lead (its window to `fg` it in), and, in a repo that installs from its checkout, the install hold (`overdue` when the lead's reinstall is late) |
 | `lane ls --requests` | request to lane, from claims only |
 | `lane sync` | bare, on a device set with `lane init --coord-repo <url> --device <name>`: fetch every device's lane ledger from the private coordination repo and push this device's (this repo's live lanes, in a repo with `--push-ok`) as a fast-forward of its branch `device/<name>`; `new`, `adopt`, `open`, `done`, `park` and `handover` do it last and only warn on failure. `lane ls` then shows other devices' lanes as `remote:` lines with ages, offline, and `new` refuses an id another device lists (docs/lanes.md, "Lanes on several devices") |
 | `lane ls --check` | from a lane, bare: exit 0 when its row shows no `handoff?`, or exit 1 and the reason (the after-merge step before `merged #N`); it refuses outside a lane and when gh can't list the lane's merged PRs (sandboxed, offline, or a full list on one branch) |
@@ -722,7 +727,7 @@ resend passes.
 | `lane claim 42` / `lane release 42` | claim or drop a request for your lane |
 | `lane note "<text>"` | append a timestamped line to your record's State |
 | `lane next start <b>` / `check` / `adopt` / `drop` | from a lane, sandboxed, during the merge wait (Lifecycle, step 6): check `<b>` out from the base in `.lane-next/tree` once HEAD is pushed; exit 1 on files the queued PR changes too; after the merge, switch the lane to `<b>`, merge the base (rebase onto it with init's `--next-rebase`) and remove `.lane-next`, refusing first, with nothing changed, when that would write a path the sandbox won't; remove a clean `.lane-next`, keeping `<b>`, or finish a removal cut short |
-| `lane next wait-release` | from a lane, sandboxed, in the background: exit 0 once no installed link points into a lane and, where links read the main checkout, it holds the lane's merge (the lead's sync-main and reinstall ran); 1 at `--timeout` (default 7000 s) |
+| `lane next wait-release` | from a lane, sandboxed, in the background: in a repo that installs from its checkout (dotclaude, one with installed links into it, or one it can't judge), exit 0 once no installed link points into a lane, nothing holds `install.lock` and, where links read the main checkout, it holds the lane's merge (the lead's sync-main ran, and in dotclaude the reinstall); in any other repo, exit 0 at once; 1 at `--timeout` (default 7000 s) |
 | `lane asks` | every lane's open "Asks for Hayden", one list, then the Waiting on you list in the last reply of each lane's newest session not marked ended, marked `(chat, session <id>)` (read from the stop-check hook's record; runs sandboxed) |
 | `lane open <id>` | the lane's session in a new tmux window, in plan mode; `--model`/`--effort` override init's defaults for the launch; `--focus` switches to it, or to the live session's window; `--print` shows the tmux command |
 | `lane addr <id>` / `lane addr lead` | `uds:<socket>`, the SendMessage address of the lane's (or the lead's) one live session; refuses on none or several, except that `lead` picks the recorded lead or its resume among several (and refuses with the way to pick when none is). A stopped session (Ctrl+Z) is never an address: the refusal names its window to `fg` it in. `--repo PATH` looks in the lanes repo whose main checkout holds PATH instead of the cwd's, from any dir: a session in another repo reports a dotclaude bug to what `lane addr --repo ~/dotclaude lead` prints. For a session on another device (the lead, when another device's claim is newer; a lane no record here holds that another device lists) it prints a key, `<project>/lead/<device>` or `<project>/<id>`, instead, and on stderr the device and the send rule: send to the live Remote Control row whose name starts `"<key> · "`. That answer works sandboxed. Bare: it must see other processes |

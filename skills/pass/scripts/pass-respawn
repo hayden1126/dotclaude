@@ -1464,9 +1464,7 @@ def resume_prompt(status_rel: str, in_lane: bool, approved: bool, compact: bool,
                   agents: list[dict] | None = None) -> str:
     """The prompt the next session starts from. An unapproved compact one asks for plan mode,
     held off while agents (live_agents) run, and said both ways when that is unknown (None)."""
-    step = "continue with the approved next step" if approved else "plan the next step"
-    text = (f"Read your lane record {status_rel}, then {step}." if in_lane
-            else f"Read STATUS.md (and PLAN.md if present), then {step}.")
+    text = lanelib.resume_text(status_rel, in_lane, approved)  # `lane park` matches it exactly
     if not compact or approved:
         return text
     if agents is None:

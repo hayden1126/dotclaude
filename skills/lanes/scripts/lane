@@ -75,10 +75,12 @@ lane's HEAD is pushed; `check` exits 1 naming the files it changes that the queu
 `--merged` skips that check), moves the lane to that branch with the base merged in (straight
 to the merge when it has no conflict, else a switch and then the merge; or a rebase onto the
 base, with init's --next-rebase) and removes .lane-next, refusing first, with nothing changed,
-when that would write a path it can't write here; `drop` removes a clean one, keeping the branch; `wait-release` exits 0 once no
-installed link points into any lane and, where links read the main checkout, that checkout
-holds the queued PR's merge and setup.sh installed from it since; 1 at its timeout. `done` refuses a lane while .lane-next
-stands.
+when that would write a path it can't write here; `drop` removes a clean one, keeping the branch;
+`wait-release`, in a repo that installs from its checkout (or can't tell), exits 0 once no
+installed link points into any lane, nothing holds install.lock and, where links read the main
+checkout, that checkout holds the queued PR's merge and (in dotclaude) setup.sh installed from
+it since; in any other repo it exits 0 at once; 1 at its timeout. `done` refuses a lane while
+.lane-next stands.
 
 The lead is the main-checkout session that last acted as lead: a bare `init`, `new`, `adopt`,
 `open` (not `--print`), `done` or `park` that succeeds from an interactive session in the main checkout,
@@ -122,9 +124,10 @@ its worktree, branch, record and claims. Its flag lives beside the config
 its worktree exists, unless it is parked with no session in it (holds_slot); `new` counts slot
 holders, and `open` of a parked lane goes at most one lane over the cap, to merge main and its
 PR. It refuses before any signal, as `done` does, on a dirty tree, a HEAD that is neither
-on the remote branch nor an open PR's head, a failing plain handoff-check, the board's
-handoff?, a lock the lane holds, the install hold, a busy session or one waiting on Hayden,
-or anything in the lane nothing proves its own.
+on the remote branch nor an open PR's head, a failing `handoff-check --gate`, the board's
+handoff?, a lock the lane holds, the install hold, a busy session or one waiting on Hayden, a
+session that came after the record and took input since besides its launch prompt
+(launch_gate), or anything in the lane nothing proves its own.
 """
 # macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
 # python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
@@ -191,10 +194,12 @@ TURN_WORDS = {"human": "Hayden's prompt", "peer": "a message from another sessio
               "task-notification": "a background task's notice",
               "answer": "Hayden's answer to a question dialog",
               "refusal": "Hayden's refusal of a tool call",
+              "approval": "Hayden's approval of a plan",
               None: "an input with no origin: a ! or slash command, or an interrupt"}
 # The end of a turn_gate refusal no message to the lane can clear.
 HAYDEN_ONLY = ("No message to the lane clears this: the lead asks Hayden, and `--abandon` closes "
                "it anyway (it asks)")
+PARK_HAYDEN = "No message to the lane clears this: the lead asks Hayden"  # park has no --abandon
 NO_MERGE_LIST = "gh can't list the lane's merged PRs"  # handoff_why's reason; `ls --check` refuses
 TEE_GRACE = 10.0  # secs run_child keeps reading a teed pipe once its child exits
 TRIAL_GIT_WAIT = 120  # secs each git call of `lane trial` may take
@@ -2849,8 +2854,15 @@ def cmd_ls(args) -> int | None:
         say(line)
     if line := main_footer(repo):
         say(line)
+    # Only in a repo that installs from its checkout (install_mode, as install_wait): holders
+    # counts a dotclaude lane for every repo, so Sapphire's board named dotclaude's hold.
+    strict, why = install_mode(repo)
+    foreign = ""
     try:
-        held = install_state().holders(repo.main)
+        state = install_state()
+        held = state.holders(repo.main) if strict else []
+        if not is_dotclaude(state, repo):  # say why this repo counts as installing
+            foreign = f"; this repo counts as installing: {why}"
     except Exception as e:  # the board still shows; only the hold line is lost
         warn(f"install hold unknown ({type(e).__name__}: {e})")
         held = []
@@ -2862,7 +2874,8 @@ def cmd_ls(args) -> int | None:
         late = ("; overdue: a PR of that lane merged after this install"
                 if reinstall_overdue(h, merges.get(ids.get(h["root"]))) else "")
         say(f"install: held by {who} (branch {h['branch']}, {n} link{'' if n == 1 else 's'}): "
-            f"the lead's ./setup.sh in {h['main']} releases it{late}")
+            f"the lead's ./setup.sh in {h['main']} releases it{late}"
+            f"{foreign if h['root'] not in ids else ''}")
     # The DA15/DA16 tripwire: a warning like the lines above, so the exit stays 0.
     for reason in lanelib.repo_tamper(repo):
         say(f"git: {reason}")
@@ -3216,8 +3229,7 @@ def cmd_open(args) -> None:
     claude = shutil.which("claude")
     if claude is None:
         raise LaneError("claude is not on PATH")
-    prompt = args.prompt or (f"You are lane `{args.id}`. Read your lane record "
-                             f"`{lanelib.record_path(lane)}`, then plan the brief it holds.")
+    prompt = args.prompt or lanelib.open_prompt(lane)
     # The absolute claude path: tmux's PATH lacks ~/.local/bin.
     argv = ["tmux", "new-window", "-P", "-F", "#{session_name}:#{window_index} (#{window_name})",
             "-c", path, "-n", args.id, *([] if args.focus else ["-d"]), "--",
@@ -7647,11 +7659,13 @@ def remote_tip(repo: Repo, remote: str, branch: str, lane_id: str,
 
 
 def handoff_gate(lane_id: str, path: str, rerun: str | None = None) -> None:
-    """The plain `handoff-check` in the lane must pass before `park` (or `handover`) ends its
-    sessions: not --closing, so a lane whose Next says `Keep open:` parks, or moves."""
+    """`handoff-check --gate` in the lane must pass before `park` (or `handover`) ends its
+    sessions: not --closing, so a lane whose Next says `Keep open:` parks, or moves; --gate, not
+    the plain check, so a lane parks right after a /pass, whose new session started after the
+    handoff it carries."""
     rerun = rerun or f"lane park {lane_id}"
     try:
-        p = subprocess.run([sys.executable, "-I", HANDOFF_CHECK, "-C", path],
+        p = subprocess.run([sys.executable, "-I", HANDOFF_CHECK, "--gate", "-C", path],
                            capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as e:
         raise LaneError(f"can't run handoff-check ({e}), so nothing was signalled")
@@ -7661,16 +7675,93 @@ def handoff_gate(lane_id: str, path: str, rerun: str | None = None) -> None:
                         f"{(p.stdout + p.stderr).strip()}")
 
 
+def launch_gate(repo: Repo, lane: dict, sessions: list[dict],
+                rerun: str | None = None) -> None:
+    """Refuse, before any signal, a live lane session (a session file's dict) that came after
+    the record's last write and since then took any input but its launch prompt, or replied with
+    a Waiting on you line. Only inputs after the write count (a resumed session keeps its
+    transcript, inputs from before included), and the launch prompt passes only as the
+    transcript's first and only input ever. It came after when its
+    session file starts later, or its oldest input is later (a /clear keeps the process, so
+    the file's start, but begins a new transcript), than the write less TURN_SLACK, a gap that
+    reads as after. handoff-check --gate takes the record as the lane's whoever wrote it, so a
+    session a /pass or `lane open` started parks while it has done nothing, but one Hayden or
+    the lead has spoken to may hold work the record lacks, and the board's handoff? weighs only
+    ended sessions. A launch prompt equals one launch_prompts names (Hayden's picks,
+    2026-12-12); another prompt (`lane open --prompt`, a
+    session started by hand) refuses. The session that wrote the record is left to the other
+    gates, as before. Start times come from the session files and inputs from the transcripts,
+    Claude Code's own, which sandboxed Bash can't write. park runs it twice: on the sessions it
+    found before its gates, and again on the survey's just before the signals, since the gates
+    take up to minutes; `handover` and `park --self` do the same, and rerun is the command the
+    refusal names (`lane park <id>` by default). From --self the calling session is left out of
+    sessions (it is mid-turn, running the park), and the ask is the other session's handoff:
+    ending it instead lights handoff? on the rerun (a session that ended after the record),
+    once its SessionEnd hook stamps endedAt; one killed unstamped is gone from both checks."""
+    lane_id = lane["id"]
+    rerun = rerun or f"lane park {lane_id}"
+    ask = (f"Have that session hand its work off into the record, then rerun `{rerun}`"
+           if rerun == SELF_PARK else
+           f"Message the lane (`lane addr {lane_id}`): it writes its record, then rerun "
+           f"`{rerun}`")
+    _, mtime = record_text(repo, lane)
+    if mtime is None:
+        raise LaneError(f"lane {lane_id}'s record can't be read, so its sessions' inputs can't be "
+                        f"weighed against it: nothing was signalled. {PARK_HAYDEN}")
+    prompts = lanelib.launch_prompts(lane)
+    for s in sessions:
+        sid, started = sid_of(s), s.get("startedAt")
+        if sid == "?":
+            raise LaneError(shown(f"a session in lane {lane_id} (pid {s.get('pid')}) names no "
+                                  "readable session id, so its inputs can't be read: nothing was "
+                                  f"signalled. {PARK_HAYDEN}"))
+        if isinstance(started, bool) or not isinstance(started, (int, float)):
+            raise LaneError(shown(f"lane {lane_id}'s session {sid} has no readable start in its "
+                                  "session file, so it can't be told from the session that wrote "
+                                  f"the record: nothing was signalled. {PARK_HAYDEN}"))
+        found = lanelib.transcripts_of(sid)
+        if len(found) > 1:
+            raise LaneError(shown(f"lane {lane_id}'s session {sid} has {len(found)} transcripts "
+                                  f"({', '.join(found)}), so its inputs can't be told: nothing "
+                                  f"was signalled. {PARK_HAYDEN}"))
+        cut = mtime - TURN_SLACK
+        try:
+            seen = (lanelib.read_transcript(found[0], cut) if found
+                    else lanelib.Transcript(None, None))
+        except lanelib.TurnUnread as e:
+            raise LaneError(shown(f"lane {lane_id}'s session {sid}'s transcript {found[0]} {e}, "
+                                  f"so nothing was signalled. {PARK_HAYDEN}"))
+        if started / 1000 <= cut and (seen.began is None or seen.began <= cut):
+            continue
+        # Only inputs after the cut count: a resumed session (claude --resume, as claude-restore
+        # reopens a tab) keeps its transcript, with the inputs from before the record.
+        waits = seen.waits is not None and seen.waits > cut
+        launch = seen.turns == 1 and seen.first in prompts  # its first and only input ever
+        if not waits and (seen.after == 0 or (seen.after == 1 and launch)):
+            continue
+        n = seen.after
+        why = ("replied with a Waiting on you line" if waits
+               else f"took {n} input{'' if n == 1 else 's'} since"
+               if seen.first in prompts or seen.turns > n
+               else "started from a prompt that isn't its lane's launch prompt")
+        began = max(started / 1000, seen.began or 0)
+        raise LaneError(shown(
+            f"lane {lane_id}'s session {sid} began at {clock(began)}, after its record's last "
+            f"write at {clock(mtime)}, and {why}: it may hold work the record lacks, so nothing "
+            f"was signalled. {ask}"))
+
+
 def park_gates(repo: Repo, lane: dict, path: str, here: list[dict], verb: str = "park",
                rerun: str | None = None, present: bool = True) -> None:
     """`park`'s gates past lead_only and the git hardening, in order, all before any signal: a
-    clean tree, HEAD pushed, the plain handoff-check, no handoff?, no lock the lane holds, no
-    install hold, no busy or waiting session (here: the live sessions in the lane). `handover`
+    clean tree, HEAD pushed, `handoff-check --gate`, no post-record session that took input
+    besides its launch prompt (launch_gate), no handoff?, no lock the lane holds, no install
+    hold, no busy or waiting session (here: the live sessions in the lane). `handover`
     runs the same ones (verb), with on_origin for pushed_check, and rerun is the command each
     refusal names (`lane <verb> <id>` by default; `lane park --self` from the lane). present
-    False (a handover whose worktree is gone) skips the three that judge the tree and its
+    False (a handover whose worktree is gone) skips the four that judge the tree and its
     record: the clean tree and handoff-check (no git or check runs in a path that is gone),
-    and handoff?, which could read only the mirror, which no session can refresh any more, so
+    launch_gate (its record is gone with the tree, and so is any session in it), and handoff?, which could read only the mirror, which no session can refresh any more, so
     it would only send the lead to `done --abandon`. `done` reads no record of a gone worktree
     either."""
     lane_id = lane["id"]
@@ -7681,6 +7772,7 @@ def park_gates(repo: Repo, lane: dict, path: str, here: list[dict], verb: str = 
     branch, ref = pushed(repo, lane, worktree_heads(repo), rerun)
     if present:
         handoff_gate(lane_id, path, rerun)
+        launch_gate(repo, lane, here, rerun)
         prs = pr_states(repo)
         if prs is None:
             raise LaneError(f"gh can't answer (no network or credential), so lane {lane_id}'s "
@@ -7724,13 +7816,19 @@ def mid_turn(lane_id: str, hits: dict[int, Hit], files: list[dict], verb: str,
     the busy gate's answer before them is stale by the signals, and a session that started or
     took a turn meanwhile would be cut off mid-turn. Waiting is a permission dialog or a
     question to Hayden, which the SIGTERM would lose."""
+    status_gate(lane_id, hit_sessions(hits, files), verb, rerun)
+
+
+def hit_sessions(hits: dict[int, Hit], files: list[dict]) -> list[dict]:
+    """The lane sessions among hits, each as its session file's dict (from the same files survey
+    read; {} when none matches its pid and start) with the sid survey proved."""
     sessions = []
     for h in sorted(hits.values(), key=lambda h: h.proc.pid):
         if h.kind == SESSION:
             s = next((f for f in files if f.get("pid") == h.proc.pid
                       and lanelib.start_matches(lanelib.proc_start_of(f), h.proc.start)), {})
             sessions.append(dict(s, sessionId=h.sid))
-    status_gate(lane_id, sessions, verb, rerun)
+    return sessions
 
 
 def status_gate(lane_id: str, sessions: list[dict], verb: str, rerun: str | None = None) -> None:
@@ -7825,7 +7923,8 @@ def park_self(args) -> None:
     lane.json alone) and the nearest Claude session above this command must be that lane's
     (its session file's cwd in the lane, and survey proves it a lane SESSION). An id, if
     given, must be the lane's own. park's gates run as `lane park`'s, with that session left
-    out of the status checks: it is mid-turn, running this.
+    out of the status checks and launch_gate's two looks: it is mid-turn, running this, and the
+    lead's message that asked for the park is input it took after the record.
 
     Then, in order: every other process of the lane ends (end_lane, sparing the calling
     session's tree and its pane shell), the flag is written under the lanes lock, the ledger
@@ -7918,6 +8017,7 @@ def park_self(args) -> None:
                       f"Run `{SELF_PARK}` from the outermost session of the lane, or the lead "
                       f"parks it with `lane park {lane_id}`")
     mid_turn(lane_id, rest, files, "park", SELF_PARK)
+    launch_gate(repo, lane, hit_sessions(rest, files), SELF_PARK)  # an input during the gates
     try:
         save_proof(repo, lane, path, hits.values())
     except OSError as e:
@@ -8013,6 +8113,7 @@ def cmd_park(args) -> None:
                       "nothing was signalled", refused,
                       f"End or move them, then rerun `lane park {args.id}`")
     mid_turn(args.id, hits, files, "park")
+    launch_gate(repo, lane, hit_sessions(hits, files))  # again: an input during the gates
     if hits:
         try:
             save_proof(repo, lane, path, hits.values())
@@ -8063,8 +8164,9 @@ def cmd_handover(args) -> None:
 
 def hand_over(args) -> None:
     """Hand a lane to another device or person: from the main checkout only (lead_only), with
-    park's gates (a clean tree, HEAD pushed, the plain handoff-check, no handoff?, no lock the
-    lane holds, no install hold, no busy or waiting session) plus the git hardening, tamper_gate,
+    park's gates (a clean tree, HEAD pushed, handoff-check --gate, no post-record session that
+    took input besides its launch prompt (launch_gate, run again after the survey), no
+    handoff?, no lock the lane holds, no install hold, no busy or waiting session) plus the git hardening, tamper_gate,
     worktree_config_refusal and removable's checks, all before any signal. Then it ends the
     lane's sessions as `park` does, archives the record as handed-over (close_record) and
     removes the worktree, keeping the branch: the receiver takes it over with `lane new <id>
@@ -8077,7 +8179,8 @@ def hand_over(args) -> None:
 
     A lane whose worktree is gone (a handover whose close_record failed after the removal, or
     a worktree deleted by hand) hands over too, as `done` closes one: the gates that judge the
-    tree or its record (the clean tree, handoff-check, handoff?, removable, usable_path) are
+    tree or its record (the clean tree, handoff-check, launch_gate, handoff?, removable,
+    usable_path) are
     skipped, no git runs in the missing path, nothing is signalled, and the rest hold, HEAD on
     origin's branch first. The branch is kept as ever."""
     repo = lanes_repo()
@@ -8142,6 +8245,7 @@ def hand_over(args) -> None:
         raise refusal(f"nothing proves these processes in {path} are lane {args.id}'s, so "
                       "nothing was signalled", refused, f"End or move them, then rerun `{rerun}`")
     mid_turn(args.id, hits, files, "handover", rerun)
+    launch_gate(repo, lane, hit_sessions(hits, files), rerun)  # again: an input during the gates
     outside_serves(repo, args.id, path)  # nothing signalled yet: a serve left processes outside
     if hits:
         try:
@@ -10294,18 +10398,26 @@ def linked_by_setup():
         return lambda rel: rel.rsplit("/", 1)[-1] != "__pycache__"
 
 
+def is_dotclaude(state, repo: Repo) -> bool:
+    """Whether repo is a dotclaude checkout: the main checkout's root, or this checkout's own
+    (a lane), holds install-state.py and setup.sh. The lane's tree too: a sync-main's checkout
+    unlinks one of them in main before it writes the new one, and a lane's tree isn't
+    rewritten while it waits."""
+    return state.dotclaude(repo.main) or state.dotclaude(repo.toplevel)
+
+
 def install_mode(repo: Repo) -> tuple[bool, str]:
     """(strict, why): whether the repo installs from its checkout, so that sync-main refuses an
-    untracked file in a dir holding tracked files (Hayden's pick C, 2026-12-01). Decided by what
-    is installed, never by the repo's name: a dotclaude checkout (install-state.py and setup.sh
-    at the main checkout's root), or a link in setup.sh's managed dirs (or a ~/.tmux.conf block
-    line) pointing into the main checkout, any worktree git lists for it, any lane, or the lanes
-    root. Strict when that can't be told: a
-    managed dir that exists but can't be listed, a lane record `lanes` left out (its lane's links
-    would go unseen), or install-state.py failing to load or read."""
+    untracked file in a dir holding tracked files (Hayden's pick C, 2026-12-01), and `lane next
+    wait-release` waits on install holds (install_wait). Decided by what is installed, never by
+    the repo's name: a dotclaude checkout (is_dotclaude), or a link in setup.sh's managed dirs
+    (or a ~/.tmux.conf block line) pointing into the main checkout, any worktree git lists for
+    it, any lane, or the lanes root. Strict when that can't be told: a managed dir that exists
+    but can't be listed, a lane record `lanes` left out (its lane's links would go unseen), or
+    install-state.py failing to load or read."""
     try:
         state = install_state()
-        if state.dotclaude(repo.main):
+        if is_dotclaude(state, repo):
             return True, f"{repo.main} is a dotclaude checkout, which setup.sh installs from"
         if bad := state.unreadable_dirs():
             return True, ("can't tell whether anything is installed from it: "
@@ -11951,13 +12063,30 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
     lane, this one or another (install_state's holders, the board's `install: held by` line);
     or links read the main
     checkout, and either its HEAD doesn't hold head (the queued PR's; the lead's sync-main brings
-    it) or setup.sh last installed from it before that sync (the lead's reinstall follows)."""
+    it) or, in a dotclaude checkout, setup.sh last installed from it before that sync (the lead's
+    reinstall follows).
+    None at once in a repo that doesn't install from its checkout (install_mode): there no
+    install, hold or setup.sh run decides what a fresh session loads, so a dotclaude lane's hold
+    (which holders counts for every repo, to refuse a stray clone's setup.sh) never holds its
+    pass. install_mode is strict when unsure, so then every check below runs. limit: in a repo
+    other than dotclaude that does install from its checkout (or that install_mode can't judge),
+    a dotclaude lane's hold and dotclaude's install.lock still hold the pass; a holder's message
+    then says why the repo counts as installing."""
+    strict, why = install_mode(repo)
+    if not strict:
+        return None
     state = install_state()
+    dotclaude = is_dotclaude(state, repo)
     lanes = {os.path.realpath(x["path"]): x["id"] for x in repo.lanes(shared=True)}
     for h in state.holders(repo.main):  # this lane's hold, or another's: the reinstall ends both
         who = lanes.get(h["root"], h["root"])
-        return (f"lane {lane['id']} still holds the install" if h["root"] == os.path.realpath(
-            repo.toplevel) else f"{'lane ' if h['root'] in lanes else ''}{who} holds the install")
+        if h["root"] == os.path.realpath(repo.toplevel):
+            return f"lane {lane['id']} still holds the install"
+        held = f"{'lane ' if h['root'] in lanes else ''}{who} holds the install"
+        # Another clone's dotclaude lane holding for a repo judged to install too: say why it
+        # was judged so (a hand-made link into it, a left-out record), or the wait reads as the
+        # old bug.
+        return held if dotclaude or h["root"] in lanes else f"{held} ({why})"
     running = ("install.lock is held: a setup.sh run is installing, or a `lane done` is checking "
                "the install")
     if install_running():
@@ -11966,8 +12095,10 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
         synced = synced_at(repo, head)
         if synced is None:
             return f"the main checkout doesn't hold lane {lane['id']}'s merge yet"
+        # The reinstall is setup.sh's, so only a dotclaude checkout has one to wait for:
+        # elsewhere installed_at, which dates only setup.sh's links, would never pass.
         installed = state.installed_at(repo.main)
-        if installed is None or installed < synced - MERGE_SLACK:
+        if dotclaude and (installed is None or installed < synced - MERGE_SLACK):
             return f"the lead's reinstall from main hasn't run since lane {lane['id']}'s merge"
     # Again after the reads: a run that took the lock after the first look may have remade only
     # some links by then, so the newest mtime above passed on a half install. Free now means any
@@ -12207,10 +12338,12 @@ def parser() -> argparse.ArgumentParser:
                    help="skip the check that the base holds the queued PR (a squash merge whose "
                         "lines main changed since; gh shows it MERGED)")
     verbs.add_parser("drop", help="remove a clean .lane-next, keeping its branch")
-    q = verbs.add_parser("wait-release", help="wait until no installed link points into a lane "
-                                              "and, where links read the main checkout, it "
-                                              "holds the lane's merge, installed since; exit 1 "
-                                              "at the timeout")
+    q = verbs.add_parser("wait-release", help="wait until no installed link points into a "
+                                              "lane, nothing holds install.lock and, where "
+                                              "links read the main checkout, it holds the "
+                                              "lane's merge (in dotclaude, installed since); a "
+                                              "repo that doesn't install from its checkout "
+                                              "exits 0 at once; exit 1 at the timeout")
     q.add_argument("--every", type=float, default=NEXT_EVERY, metavar="SECS",
                    help=f"seconds between looks (default {NEXT_EVERY:g})")
     q.add_argument("--timeout", type=float, default=NEXT_TIMEOUT, metavar="SECS",
@@ -12247,11 +12380,14 @@ def parser() -> argparse.ArgumentParser:
                        "only: end its sessions as `done` does and free its cap slot, keeping its "
                        "worktree, branch, record and claims. It refuses before any signal on a "
                        "dirty tree, a HEAD not pushed (nor an open PR's head), a failing "
-                       "handoff-check, a lit handoff?, a lock the lane holds, the install hold, "
-                       "a busy session or one waiting on Hayden, or anything in the lane "
+                       "handoff-check --gate, a lit handoff?, a lock the lane holds, the install "
+                       "hold, a busy session or one waiting on Hayden, a session that came after "
+                       "the record and took input since besides its launch prompt (a /pass's or "
+                       "`lane open`'s), or anything in the lane "
                        "nothing proves its own. `lane open <id>` unparks it, at most one lane over the cap. "
                        "With --self, run from inside the lane, the lane's own session parks it: "
-                       "the same gates, its own session left out of the busy check, the flag "
+                       "the same gates, its own session left out of the busy check and the "
+                       "launch-prompt check (the lane's other sessions still count), the flag "
                        "written and the ledger published, then its own session ended last.")
     p.add_argument("id", nargs="?")
     p.add_argument("--self", action="store_true",
@@ -12261,7 +12397,9 @@ def parser() -> argparse.ArgumentParser:
                                         "keeping its branch",
                        description="Hand a lane over, from the main checkout only: the same "
                        "gates as `park` (a clean tree, HEAD on origin's own branch, a passing "
-                       "handoff-check, no handoff?, no lock or install hold, no busy session), "
+                       "handoff-check --gate, no session that came after the record and took "
+                       "input besides its launch prompt, no handoff?, no lock or install hold, "
+                       "no busy session), "
                        "then its sessions end as `park` ends them, its record is archived as "
                        "handed-over and its worktree removed. The branch is kept. A lane whose "
                        "worktree is gone hands over as `done` closes one, its branch still on "
