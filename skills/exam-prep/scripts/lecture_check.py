@@ -296,12 +296,6 @@ def cram_line(plan, lines, cram, cram_lines):
     return []
 
 
-def numbered(text):
-    """The text's (line number, line) pairs, each line right-stripped: trailing whitespace never
-    refuses a line's form."""
-    return [(n, t.rstrip()) for n, t in enumerate(text.splitlines(), 1)]
-
-
 def read_text(path):
     """The file's text, or None after naming the problem (exit 2)."""
     if not os.path.isfile(path):
@@ -333,7 +327,7 @@ def main(argv=None):
         if text is None:
             return 2
         texts.append(text)
-    lines = numbered(texts[0])
+    lines = cram_check.numbered(texts[0])
     while lines and not lines[0][1].strip():
         lines.pop(0)
     parser = cram_check.Ids()
@@ -345,7 +339,7 @@ def main(argv=None):
             return 2
     bad, summary = check(lines, parser.ids, args.plain)
     if cram:
-        bad += cram_line(args.plan, lines, cram, numbered(texts[-1]))
+        bad += cram_line(args.plan, lines, cram, cram_check.numbered(texts[-1]))
         summary += "; the cram order's Lecture plan line matches"
     for b in bad:
         if cram and b.startswith(cram + ":"):

@@ -35,7 +35,8 @@ with plain-text notes, which have no map). An optional `**Lecture plan:**` line 
 after the intro and before the short plan (before Tier 1 in an order written before it), and the
 map leaves it out; a second one, one before the intro or in a section, or one off its form fails,
 and the template gives it as an optional slot in that place; trailing whitespace on it or on the
-intro line doesn't refuse it. A missing file, or one that isn't UTF-8, is bad usage."""
+intro line doesn't refuse it. A tier's or the short plan's heading with trailing whitespace
+keeps every tier and its rows in the map, as unpadded, so a TODO-VERIFY under it still fails. A missing file, or one that isn't UTF-8, is bad usage."""
 import contextlib
 import importlib.util
 import io
@@ -327,7 +328,7 @@ class Cram(unittest.TestCase):
         cram_check = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cram_check)
         drawn = []
-        block = cram_check.map_block(list(enumerate(text.splitlines(), 1)), drawn)
+        block = cram_check.map_block(cram_check.numbered(text), drawn)
         self.assertEqual(drawn, [])
         item = next(t for t in block.splitlines() if "#sec-1-must-know" in t)
         self.assertTrue(item.endswith("§1.3 Must know</a></li>"), item)
@@ -359,7 +360,7 @@ class Cram(unittest.TestCase):
         cram_check = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cram_check)
         drawn = []
-        block = cram_check.map_block(list(enumerate(old.splitlines(), 1)), drawn)
+        block = cram_check.map_block(cram_check.numbered(old), drawn)
         self.assertEqual(drawn, [])
         item = next(t for t in block.splitlines() if "#sec-1-must-know" in t)
         self.assertIn("<li><b>the range sum and the three rules</b>", item)
@@ -565,7 +566,7 @@ class Cram(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("cram_check", CRAM_CHECK)
         cram_check = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cram_check)
-        parts = cram_check.blocks(list(enumerate(text.replace(mock, self.TIMED, 1).splitlines(), 1)))
+        parts = cram_check.blocks(cram_check.numbered(text.replace(mock, self.TIMED, 1)))
         shown = [t for _, t in parts["short"][1]] + [t for _, _, rows, _ in parts["tiers"] for _, t in rows]
         self.assertFalse([t for t in shown if "timed practice" in t or "Then the mock" in t])
         self.assertTrue(cram_check.PRACTICE_LINE.match(self.TIMED))
@@ -644,13 +645,13 @@ class Cram(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("cram_check", CRAM_CHECK)
         cram_check = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cram_check)
-        lines = list(enumerate(text.splitlines(), 1))
+        lines = cram_check.numbered(text)
         drawn = []
         block = cram_check.map_block(lines, drawn)
         self.assertEqual(drawn, [])
         self.assertNotIn("Lecture plan", block)
         self.assertNotIn("lecture-plan.md", block)
-        self.assertEqual(block, cram_check.map_block(list(enumerate(read(FIXTURE).splitlines(), 1)), []))
+        self.assertEqual(block, cram_check.map_block(cram_check.numbered(read(FIXTURE)), []))
         parts = cram_check.blocks(lines)
         shown = [t for _, t in parts["short"][1]] + [t for _, _, rows, _ in parts["tiers"] for _, t in rows] \
             + [parts["skip"][1]]
@@ -663,6 +664,32 @@ class Cram(unittest.TestCase):
             with self.subTest(name):
                 rc, out, err = self.run_on(text)
                 self.assertEqual((rc, err, out.strip()), (0, "", self.CRAM_OK))
+
+    PADDED = (("## Short plan (30 min)", "## Short plan (30 min) "), ("## Tier 2: Rules (25 min)", "## Tier 2: Rules (25 min) "))
+
+    def test_a_padded_heading_keeps_its_tier_and_rows_in_the_map(self):
+        text = self.edited(*self.PADDED)
+        rc, out, err = self.run_on(text)
+        self.assertEqual((rc, err, out.strip()), (0, "", self.CRAM_OK))
+        spec = importlib.util.spec_from_file_location("cram_check", CRAM_CHECK)
+        cram_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cram_check)
+        parts = cram_check.blocks(cram_check.numbered(text))
+        self.assertEqual([(name, minutes, [t[:2] for _, t in rows]) for name, minutes, rows, _ in parts["tiers"]],
+                         [("Traces and counts", 45, ["1.", "2.", "3."]), ("Rules", 25, ["4.", "5."])])
+        self.assertEqual((parts["short"][0], [t[:2] for _, t in parts["short"][1]]), (30, ["1.", "2.", "3."]))
+        drawn = []
+        self.assertEqual(cram_check.map_block(cram_check.numbered(text), drawn),
+                         cram_check.map_block(cram_check.numbered(read(FIXTURE)), []))
+        self.assertEqual(drawn, [])
+
+    def test_a_todo_verify_under_a_padded_heading_fails(self):
+        # The map renders the padded heading's group, so its TODO-VERIFY is found as an unpadded one's.
+        message = "a TODO-VERIFY is left (05-verify isn't done)"
+        self.fails(self.edited(self.PADDED[0], ("the degree sum and the walk count.", "the degree sum TODO-VERIFY.")),
+                   message, "the degree sum TODO-VERIFY.")
+        self.fails(self.edited(("## Tier 2: Rules (25 min)", "## Tier 2: Rules TODO-VERIFY (25 min) ")),
+                   message, "## Tier 2:")
 
     def test_a_second_lecture_plan_line_fails(self):
         text = self.lecture("## Short plan")

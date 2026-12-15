@@ -15,7 +15,7 @@ them; three columns at most), each citation linked to its row; a code with no
 row, an empty citation or one with its own href, a MANIFEST it can't read, or none when the page
 cites, is refused. With a practice/cram-order.md, the map gets its cram block (an .ecram of the
 short plan first, then the tiers, rows with #id links and depth labels, the Skip line; no mock
-line, no Tonight) and opens; an order with the old Out of time line instead of a short plan builds,
+line, no Tonight) and opens, the same with trailing whitespace on a heading; an order with the old Out of time line instead of a short plan builds,
 the line in the map, with one WARN, and one with both is refused; with none, the map stays closed; a cram order failing cram_check (an unknown id among
 them), a row with no depth label while others have one or Markdown the map can't render (by
 cram_check.py's own renderer, which passes *italics* and [bracketed] text, so cram_check refuses
@@ -934,6 +934,20 @@ class AssembleTest(unittest.TestCase):
         self.assertNotIn("mock", block.lower())
         self.assertNotIn("Bring", block)  # ## Tonight stays out
 
+    def test_a_padded_cram_heading_keeps_its_group_in_the_map(self):
+        def block(cram):
+            h = self.cram_hub(cram)
+            rc, out = h.run()
+            self.assertEqual(rc, 0, out)
+            page = h.page()
+            return page[page.index('class="ecram"'):page.index('class="efound"')]
+        padded = block(CRAM.replace("## Short plan (3 min)", "## Short plan (3 min) ", 1)
+                       .replace("## Tier 2: Widgets (5 min)", "## Tier 2: Widgets (5 min)  ", 1))
+        self.assertIn('<div class="eqh">Tier 2: Widgets (5 min)</div>', padded)
+        short = padded.index('<div class="eqh">Short plan (3 min)</div>')
+        self.assertIn('href="#sec-1-must-know"', padded[short:padded.index('<div class="eqh">Tier 1:')])
+        self.assertEqual(padded, block(CRAM))
+
     def test_the_timed_practice_line_stays_out_of_the_map(self):
         timed = ("**Then timed practice:** Practice exam 2, [pe2.pdf](https://course.example.com/pe2.pdf) "
                  "(60 minutes, 1.2 minutes per point times 50 points).")
@@ -1001,7 +1015,7 @@ class AssembleTest(unittest.TestCase):
             with self.subTest(thing=thing):
                 cram = CRAM.replace("Know cold: Widgets nest", f"Know cold: {thing}")
                 rc, out = self.cram_hub(cram).run()
-                bad, _ = cram_check.check(list(enumerate(cram.splitlines(), 1)), ids.ids)
+                bad, _ = cram_check.check(cram_check.numbered(cram), ids.ids)
                 self.assertEqual(rc != 0, bool(bad), out + "\n".join(bad))
                 for b in bad:
                     self.assertIn(f"practice/cram-order.md:{b}", out)

@@ -220,7 +220,8 @@ def check(lines, ids, plain=False, warnings=None):
     label (a cram order written before S33), PRE_S33 is appended to warnings (a list) instead of
     a problem per row; when some rows carry one, each row without one is a problem. A cram order
     with the old **Out of time?** line and no short plan appends OLD_OUT_OF_TIME to warnings, and one
-    whose Must-know rows carry a label (written before round 3) MUST_KNOW_LABEL, once."""
+    whose Must-know rows carry a label (written before round 3) MUST_KNOW_LABEL, once. lines are
+    numbered()'s, right-stripped, as blocks() and map_block() take them too."""
     row_re, row_form = (PLAIN_ROW, "K. §x.y Title (m min): the one thing") if plain else \
         (ROW, "K. [§x.y Title](URL#id) (m min): the one thing")
     bad, links, tiers, short = [], [], [], None
@@ -235,7 +236,6 @@ def check(lines, ids, plain=False, warnings=None):
     if not lines or not TITLE.match(lines[0][1]):
         bad.append(f"{lines[0][0] if lines else 1}: the file starts with its # Cram order: <exam> title")
     for k, (n, t) in enumerate(lines):
-        t = t.rstrip()  # trailing whitespace never refuses a line's form
         if "{{" in t:
             bad.append(f"{n}: a {{{{ placeholder is left")
         # A practice line links a paper or the mock page, not the notes, so a `#` in its link
@@ -415,6 +415,13 @@ def check(lines, ids, plain=False, warnings=None):
     return bad, f"{head}{len(tiers)} tiers, {lists['tier']['rows']} rows, {total} min; {tail}"
 
 
+def numbered(text):
+    """The text's (line number, line) pairs, each line right-stripped, as check(), blocks() and
+    map_block() read them: trailing whitespace never refuses a line's form, nor drops a heading's
+    rows from the map."""
+    return [(n, t.rstrip()) for n, t in enumerate(text.splitlines(), 1)]
+
+
 def blocks(lines):
     """The parts the notes page's exam-day map shows, from a cram order check() passed (assemble.py
     renders them): {"short": (minutes, [(line, row text)], heading line) or None, "tiers": [(name,
@@ -576,7 +583,7 @@ def main(argv=None):
         except UnicodeDecodeError:
             print(f"cram_check: {path} isn't UTF-8 text", file=sys.stderr)
             return 2
-    lines = list(enumerate(texts[0].splitlines(), 1))
+    lines = numbered(texts[0])
     while lines and not lines[0][1].strip():
         lines.pop(0)
     parser = Ids()
