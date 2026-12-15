@@ -155,9 +155,11 @@ Scope it can't read, any block for a `reserved` doc (FB-023) or for a `pending` 
 arrived: give it a real Scope), or any failure above; 2 with no MANIFEST.md; 0 otherwise. Blocks
 for a doc id MANIFEST lacks, or for an `out` row, are warnings.
 
-`--parts` prints the number of question-part blocks in the solutions files holding a `Solution
-[<doc> <loc>]` line (the self-test's PARTS, verify-selftest.py); an answers file's page blocks and
-a `No official solution.` block never count. With no MANIFEST.md it exits 2 as the check does, so
+`--parts` prints the number of question parts whose block in a solutions file holds a `Solution
+[<doc> <loc>]` line (the self-test's PARTS, verify-selftest.py), in _build/solutions/*.md and
+_build/solutions/*/*.md: a finished exam's archived solutions files (a page of its own, FB-183)
+count, since the self-test keeps their assertions, and a part in both counts once. An answers
+file's page blocks and a `No official solution.` block never count. With no MANIFEST.md it exits 2 as the check does, so
 a wrong root never reads as 0 parts.
 
 `--leak-files` prints the files the questions check (mock_leak.py --hub, which calls
@@ -526,12 +528,12 @@ def files(root, kind):
     return out
 
 
-def archives(root):
-    """files() for each folder right under _build/extract/: the finished exams' extracts, which
-    11-next-exam moves there when the next exam gets a page of its own."""
-    d = os.path.join(root, "_build", "extract")
+def archives(root, kind="extract"):
+    """files() for each folder right under _build/<kind>/: the finished exams' extracts (or
+    solutions files), which 11-next-exam moves there when the next exam gets a page of its own."""
+    d = os.path.join(root, "_build", kind)
     return [f for name in (sorted(os.listdir(d)) if os.path.isdir(d) else [])
-            if os.path.isdir(os.path.join(d, name)) for f in files(root, f"extract/{name}")]
+            if os.path.isdir(os.path.join(d, name)) for f in files(root, f"{kind}/{name}")]
 
 
 def sections(lines):
@@ -916,10 +918,10 @@ def solution_blocks(sols):
 
 
 def parts_count(root):
-    """The self-test's PARTS: the question parts' blocks in the solutions files that hold a
-    `Solution [<doc> <loc>]` line."""
-    parts, _ = solution_blocks(files(root, "solutions"))
-    return sum(has for found in parts.values() for _, _, has, _ in found)
+    """The self-test's PARTS: the question parts with a block holding a `Solution [<doc> <loc>]`
+    line in the solutions files, the archived ones too (the self-test keeps every assertion)."""
+    parts, _ = solution_blocks(files(root, "solutions") + archives(root, "solutions"))
+    return sum(any(has for _, _, has, _ in found) for found in parts.values())
 
 
 def answers_block(doc, loc, row):

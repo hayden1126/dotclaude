@@ -664,6 +664,21 @@ class SolutionsFiles(unittest.TestCase):
         self.assertIn("HW1S: 1 pages in scope, 1 rendered, 1 with a block", out)
         self.assertEqual(self.check("--parts"), (0, "1\n"))
 
+    def test_parts_counts_an_archived_solutions_file(self):
+        # FB-183: step 5 item 4 moves a finished exam's solutions file to _build/solutions/<slug>/,
+        # and the self-test keeps its assertions: PARTS fell short of them ("COVERS 30 OF 10").
+        self.write("_build/solutions/exam1/hw0.md",
+                   "### [HW0 Q1a] Sums\nSolution [HW0 p.2]: 3\n"
+                   "### [HW0 Q1b] Why\nNo official solution.\n### [HW0 p.2] Key\n\"3\"\n")
+        self.assertEqual(self.check("--parts"), (0, "2\n"))
+        # A part in both places is one part, as the self-test names it once.
+        self.write("_build/solutions/exam1/hw1.md", SOLVED)
+        self.assertEqual(self.check("--parts"), (0, "2\n"))
+        # Nothing else of the check reads the archive.
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("HW0", out)
+
     def test_a_solution_left_in_the_extract_fails(self):
         # Must-fail (a): the part's solutions block exists, yet the extract still holds the
         # solution under the part.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Self-test: the reference must reproduce every official solution before anything uses it.
 
-exam-prep template verify-selftest.py, baseline as of 2026-11-12; changes only via `12-retro`.
+exam-prep template verify-selftest.py, baseline as of 2026-12-14; changes only via `12-retro`.
 Copy it to _build/verify/selftest.py and fill the marked parts. Run from the hub root:
 
   python3 -I _build/verify/selftest.py      exit 0 only when every check passes
@@ -12,9 +12,11 @@ notes cite (`HW1 Q2c [HW1S p.3]`), so a FAIL points at the page to read. An offi
 reference can't compute (a proof, an explanation) is a `skip` with its shape. An `example` checks
 a worked example the course itself shows (a slide, a reading): it isn't an official part, but it
 tests the reference before any solutions are out. PARTS is the number of official answer parts:
-the question parts whose block in _build/solutions/ holds a `Solution [<doc> <loc>]` line (a part
-whose block says `No official solution.`, an answers file's page block and a lecture's worked
-example never count), printed from the hub root by:
+the question parts whose block in _build/solutions/*.md or _build/solutions/*/*.md holds a
+`Solution [<doc> <loc>]` line (a part whose block says `No official solution.`, an answers file's
+page block and a lecture's worked example never count). The second is a finished exam's archive
+(its own page, FB-183): its assertions stay in this file, so its parts still count. Printed from
+the hub root by:
 
   python3 -I <skill>/scripts/extract_check.py --parts
 
