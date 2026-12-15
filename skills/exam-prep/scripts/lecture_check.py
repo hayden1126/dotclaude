@@ -129,7 +129,7 @@ def check_row(n, t, speed, plain, bad, links):
     if start is not None and end is not None:
         if start >= end:
             bad.append(f"{n}: the span {m.group(5)}-{m.group(6)} starts at or after its end")
-        elif speed and abs(minutes - (end - start) / 60 / speed) > 1:
+        elif speed and abs(minutes - (end - start) / 60 / speed) > 1 + 1e-9:  # exactly 1 off passes
             bad.append(f"{n}: the row says {minutes} min, its span at {speed:g}x takes "
                        f"{(end - start) / 60 / speed:.1f}")
     if not DEPTH.fullmatch(rest["Depth"].strip()):

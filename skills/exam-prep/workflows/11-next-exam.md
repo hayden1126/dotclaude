@@ -711,8 +711,8 @@ read).
   restored files (only this build wrote it since
   `<sha>`: no attempt starts, no key recheck settles and no tutor tab writes STATUS while `Build
   running` stands), so add
-  the line `Source added: <doc> <date>: stopped, nothing applied (<the log>)`, swap a revised file with its old
-  copy in `sources/superseded/`, render that one again (`01-ingest` step 2) and crop its slide images
+  the line `Source added: <doc> <date>: stopped, nothing applied (<the log>)`, put a revised file's old
+  copy back from `sources/superseded/`, render it again (`01-ingest` step 2) and crop its slide images
   again (`04-write` step 4 item 5), and commit it
   all at once. HEAD and the disk then hold the hub as at `<sha>`, but the logs, the raw copy in `sources/`
   and the new pages of a row whose range grew (all ignored by git and outside every row's range).
@@ -783,7 +783,8 @@ type /clear, then "why did the addition stop?"`, since the student, looking away
    only in item 2's undo, for an attempted set. It refuses too any other question doc the student
    hasn't attempted, whatever its row says: a practice set, homework or past exam that no answers
    row names, Answers `no` included, which the script counts as a set only once a `Q` block of it
-   is extracted, so its notes here would quote unattempted questions unchecked. A refused doc goes to "A source added", which extracts it: the addition ends there
+   is extracted, so its notes here would quote unattempted questions unchecked; and a revised file (`01-ingest`
+   step 1). A refused doc goes to "A source added", which extracts it: the addition ends there
    with nothing added, as its opening says, the `Skip asked` line gaining `; refused: <why>, "A
    source added" takes it` (committed, checked as the pushback's STATUS write) and kept until that
    path's closing commit, and the student told so. Pick the

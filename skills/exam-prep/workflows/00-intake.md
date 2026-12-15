@@ -18,7 +18,7 @@ directory. The first row that matches wins.
 | Intake in progress | `PLAN.md` for this exam reads `Approved: not yet` | Reread the drafts and the hub's files, then continue at step 5. |
 | Next exam | `MANIFEST.md` and an approved `PLAN.md` exist for an earlier exam | Not intake: go to `workflows/11-next-exam.md`. |
 | Own-conventions root | the directory is `<hub>/exam-prep/`, made by the bullet below | `<root>` is this directory. Continue at step 2. |
-| Own conventions, set up | the directory has a `CLAUDE.md` exam-prep didn't write, and `exam-prep/PLAN.md` exists | The work belongs to `exam-prep/`: open a session there with the student's request as its prompt (`hq-open --sub exam-prep <name> "<request>"`, or by hand), and stop here. |
+| Own conventions, set up | the directory has a `CLAUDE.md` exam-prep didn't write, and `exam-prep/PLAN.md` exists | The work belongs to `exam-prep/`: open a session there with the student's request as its prompt (`hq-open --sub exam-prep <name> "<request>"`, with the sandbox off, L78, or by hand), and stop here. |
 | Own conventions | the directory has a `CLAUDE.md` exam-prep didn't write (it lacks the line "An exam-prep hub") | `<root>` will be `<hub>/exam-prep/`, a repo of its own: the bullet below. |
 | New course | anything else: no hub yet, an empty one, or one made ahead with staged sources and a STATUS.md | `<root>` is the hub. |
 

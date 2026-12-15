@@ -233,6 +233,19 @@ class LecturePlan(unittest.TestCase):
         self.assertEqual((rc, err), (0, ""))
         self.assertIn("0 links into the notes", out)
 
+    def test_one_minute_off_passes_at_a_speed_that_divides_unevenly(self):
+        # 33:00 at 1.1x is 30 minutes, 29.999... in floating point.
+        spec = importlib.util.spec_from_file_location("lecture_check", LECTURE_CHECK)
+        lecture_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lecture_check)
+        row = "1. 2026-02-10 Graphs and walks (Unit 2): watch 0:00-33:00 ({} min) | Depth: Use | Given: none"
+        for minutes, message in ((29, None), (31, None), (28, "the row says 28 min"), (32, "the row says 32 min")):
+            with self.subTest(minutes):
+                bad = []
+                lecture_check.check_row(1, row.format(minutes), 1.1, True, bad, [])
+                self.assertEqual(len(bad), 1 if message else 0, bad)
+                self.assertIn(message or "", "".join(bad))
+
     def test_a_lecture_is_not_watched_before_it_is_given(self):
         # A row's lecture date after its day's date fails, naming the row; the same date passes.
         row3 = "3. 2026-02-10 Graphs and walks (Unit 2): watch"

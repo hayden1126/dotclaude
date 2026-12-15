@@ -32,9 +32,10 @@ needs a Python module that isn't installed (`markdown`, say), run it with
   Deleting a zip outside `<root>` takes the exact command for the student.
 - **A revised file** replaces its copy: move the old copy to `sources/superseded/<date>-<name>`
   first, never overwrite it, copy the new one in under the same MANIFEST row, and log the change in
-  STATUS. When its row is in this exam's scope, run steps 2 and 3 for it again (`render_pdf.sh` sees
-  that the PDF changed and renders its pages again); once the plan is approved, through
-  `11-next-exam`'s "A source added to this exam", which also extracts it again and corrects every
+  STATUS. When its row is in this exam's scope, run steps 2 and 3 for it again, its Scope range moved
+  first when its pages shifted (`render_pdf.sh` sees that the PDF changed and renders its pages
+  again); once the plan is approved, through `11-next-exam`'s "A source added to this exam", which
+  also extracts it again, crops its slide images again (`04-write` step 4 item 5) and corrects every
   section on the page that uses it, read against the new extract (corrected official solutions to a
   listed set: `09-tutor` step 6). A row not in scope gets nothing more. Known limit (K89): material
   extracted for an earlier exam isn't checked against a revised file when a reopen or a widening

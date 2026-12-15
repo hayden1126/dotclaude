@@ -976,10 +976,12 @@ evidence ids.
     (`11-next-exam`) (round 4 review).
   - FB-043: a revised file of a row in scope that arrives after the plan is approved has every
     section that uses it read against its new extract and corrected, where only new material used to
-    be checked; corrected official solutions to a listed set go through `09-tutor` step 6; a source
-    added that is stopped puts the old copy, its pages and its slide images back; a revised file of a
-    row not in scope only replaces its copy, so FB-016's check doesn't send it to "A source added"
-    (`01-ingest` step 1, SKILL.md, `08-practice`, `09-tutor`, `11-next-exam`). FB-043's Home gains
+    be checked, its Scope range moved when its pages shifted and its slide images cropped again;
+    corrected official solutions to a listed set go through `09-tutor` step 6, and replace the old
+    answers in the self-test; a source added that is stopped puts the old copy, its pages and its
+    slide images back; "A source added unverified" refuses a revised file; one of a row not in scope
+    only replaces its copy, so FB-016's check doesn't send it to "A source added" (`01-ingest` step 1,
+    SKILL.md, `05-verify`, `08-practice`, `09-tutor`, `11-next-exam`). FB-043's Home gains
     `w11`. Material an earlier exam used isn't checked again when a later one brings it back: K89
     (round 4 review).
   - FB-043: `render_pdf.sh` keeps the PDF's hash in `_build/pages/<doc>/.source` and renders a

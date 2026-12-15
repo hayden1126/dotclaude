@@ -33,7 +33,8 @@ derivations.
   every part covered once before anything uses the reference.
 - A FAIL means a convention the reference doesn't model yet or a misread extract: fix that. An
   expected value changes only when a 300 dpi re-read of its page shows the extract or solutions
-  file misread it (fix that file too), or when the official answer itself is wrong (an erratum).
+  file misread it (fix that file too), or when the official answer itself is wrong (an erratum)
+  or the staff correct it ("Official solutions that arrive late").
   Never change one to match the checker. An erratum is logged in STATUS by doc, page and part
   (`HW1S p.2, HW1 Q2a: erratum`), and the corrected value goes only in the part's block in its
   set's solutions file, on an `Erratum: <the corrected value, and why>` line under the
@@ -242,7 +243,8 @@ agent writes its extract again in the same wave. Add them to the self-test (and 
 `extract_check.py --parts` for `PARTS`), diff every answer against the notes and any solved key,
 and record the verdict in STATUS by doc, page and part (`HW1S p.2, HW1 Q2a: matched`, `HW1S
 p.3, HW1 Q3b: notes changed`; `archived, waits for a restore` for a note in `notes/<slug>/`): what matched, what was wrong, what changed, never a value, since
-STATUS names none (step 1) (FB-107). One that changes the reference or a convention reruns the examples as in step 5.
+STATUS names none (step 1) (FB-107). A corrected copy's answers replace the old ones in the self-test; an erratum
+it settles comes out of the backbone, and any other keeps its `Erratum:` line. One that changes the reference or a convention reruns the examples as in step 5.
 
 For a set archived when a later exam got a page of its own (FB-183), only the solutions file is
 written, at `_build/solutions/<slug>/<name>.md` beside the archived extract, which isn't extracted
