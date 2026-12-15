@@ -6,7 +6,7 @@
 > [[dotclaude-chrome-devtools-wsl]]). Per-effort design lives in the repo's `PLAN.md` or its doc,
 > not only under `~/.claude/plans/`, which the next plan overwrites ([[plan-file-not-durable]]).
 
-Last updated: 2026-12-13
+Last updated: 2026-12-15
 Base: `main`. For branch / PR / push state, run `gh pr list` and `git log main..HEAD` (derive it; not
 stored here).
 Lead branch: `chore/after-pr4` (the lead's STATUS commits; the lane next in merge order carries
@@ -1147,59 +1147,42 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **Lead resume point (2026-12-15 ~01:00Z, after the WSL compaction):** first act: `lane ls` bare.
-    Compaction done: C: 17 to 117 GB free; Docker docker_data.vhdx 124 to 54 GB (build cache
-    pruned 9.6 GB + diskpart); Ubuntu ext4.vhdx only 596.8 to 576.5 GB while df shows 460 GB used,
-    so ~116 GB slack remains (fstrim likely skipped): a later compaction with `sudo fstrim -v /`
-    first recovers it. Admin PowerShell ran `wsl` as another Windows user (DISTRO_NOT_FOUND):
-    the WSL commands go in a normal PowerShell, only diskpart needs admin. karaoke, retro-4,
-    Sapphire's and Vulcan's leads told it's done. two-machine reopened (window main:12) and told
-    its merge turn (merge main 2666b32, keep both imports in test_handover.py). practices' tooling
-    trial at 89e2e1d passed (setup 3269 OK, practices 338 OK, exit 0; lead read
-    tooling-trial-1.log); pushed as draft #232; at its turn (fourth) #231 then #232, install on the lead's go.
-    two-machine merged main as 1b90273, carried c5da5a6 as c59026e; trial at 4ff15ad green (lanes
-    1582, setup 3269 OK; delegation's account-switch failure is baseline; lead read the log);
-    reviews of 4ff15ad and d04fff2 (README lists) clean; pushed to d04fff2. Smoke,
-    third try 2026-12-15 at d04fff2 on both machines: steps 1 to 5 PASS (the Mac took the lead
-    with the notes' sha256s equal, the PC took it back with no commit, and a handed-over lane
-    started on the Mac at origin's branch tip). Both machines reinstalled from main; smoke-rb's
-    branch deleted. Log: two-machine's .lane/artifacts/smoke-pr3c2-d04fff2.log. The smoke found two
-    defects in #228's own code, fixed in 04c7c7f: the take-over commit fell back to a
-    hostname-based author when git has no email (it now refuses before writing), and the
-    suggested `git switch -c` set origin/main as the upstream (now `--no-track`). Left: fresh
-    review, carry these notes, full trial on the final head, a short PC smoke of the two fixes,
-    push, ready, merge ask. One setup
-    step for Hayden before #228 merges is in the lead's private memory.
-    mac-tests PR 2 (fix/mac-tests on the Mac, f9ee4245..3c2db945, unpushed) had dropped out of
-    this order: it stays last, after the PC lanes, and waits for the lead's message (told
-    2026-12-15; expect a conflict in tests/lanes/test_sync_main.py).
-    practices also has feat/practices-measure-first at 9ce337c (one rule, Hayden's pick
-    2026-12-15), after #231 and #232, pushed as draft #233; trial green but for the
-    known account-switch failure. practices asked to be parked: its three drafts are scanned
-    clean against both denylists (lead, 2026-12-15) and were never trialled together. Lanes keep leaving install holds after the smoke: a backlog fix is open with
-    Hayden. Merge order: two-machine 3c-2 (draft #228 at aa24417,
-    parked; its trial waits for its turn; tell it at unpark: its merge of main conflicts with
-    pass-gate's #225 only in tests/lanes/test_handover.py's imports, keep both `import shlex` and
-    `import shutil`), lr9 (`--private-fix`; draft #229 at 29a9f3b, parked; at its turn it merges
-    main, resolves its SKILL.md and lane conflict with wait-scope, reruns the trial; every
-    dotclaude push asks while it's open), exam-prep-retro-4 (opened 2026-12-14 on a hub session's
-    request, Hayden's pick in that session at 19:59Z; one hub-exam, details in the lane's private
-    record; window main:11; files skills/exam-prep/ only). practices stays open (Keep open: launch, the planning
-    skill, a small batch PR). Rules: slots trial only, `--wait 3600`, read every trial log; never
-    leave a lane's install hold across a wait on Hayden (the lead runs a 20-30 minute timer after
-    a merge ask, then reinstalls from main); lanes don't mark ready before install and a smoke
-    that exercises the fix. **C: (2026-12-14):** 9.1 GB free; karaoke deleted 42 old go-live
-    backups (9.9 GB inside the image) and the lead deleted two stale WSL swap files from the 12-09
-    and 12-11 boots (12.9 GB), both on Hayden's OK: 21 GB free. Since 12-13 the Ubuntu ext4.vhdx
-    grew 585.5 to 596.8 GB and Docker's docker_data.vhdx 116 to 124 GB, in bursts. Hayden's picks:
-    compaction after wait-scope merges (lead tells karaoke and the lanes to checkpoint first;
-    Hayden runs `sudo fstrim -v /`, then `wsl --shutdown` and `wsl --manage Ubuntu --compact`);
-    the OneDrive archive of cold karaoke research after that; karaoke keeps one 8 GB shadow at a
-    time until then. Open with Hayden: whether to open a lane for the gh-publish sha fix
-    (backlog); ~/shadows on its own VHDX (research file
-    ~/scratch/research/wsl-onedrive-archive-2026-12-13.md); the laptop GPU (11 Brave GPU-process
-    crashes); `Edit(~/.cache/AMD/**)` in settings.machine.json (setup's deny-coverage note).
-    Carry by `git show` of STATUS.md.
+  - **Lead resume point (2026-12-15 ~21:00Z):** first act: `lane ls` bare.
+    **Merge order:** (1) two-machine #228; (2) lr9 #229; (3) exam-prep-retro-4 (no PR yet);
+    (4) practices #231, #232, #233 in that order; (5) mac-tests PR 2, on the Mac.
+    - **two-machine #228 (PR 3c-2):** its merge turn. Final trial at e50f4d1 exit 0 (lanes 1583,
+      setup 3254 OK; delegation's account-switch failure is the baseline's; lead read the log).
+      Smoke PASS on both machines at d04fff2, then the two fixes it led to passed a PC check at
+      e50f4d1 (no identity: `lane lead` refuses before it writes; the suggested switch sets no
+      upstream). Lead reinstalled from main, no hold stands. Left: carry these notes, push ask,
+      delta handoff, ready, merge ask, all in its window; then the post-merge chain
+      (`lane sync-main 228`). One setup step for Hayden first is in the lead's private memory.
+    - **lr9 #229** (`--private-fix`, draft at 29a9f3b, parked): after #228's chain, `lane open
+      lr9`; it merges main, resolves its conflicts in skills/lanes/SKILL.md and
+      skills/lanes/scripts/lane, gets a fresh review and a three-suite trial. Every dotclaude
+      push asks while it is open.
+    - **exam-prep-retro-4:** review minor-only at e92ea20, unpushed; touches skills/exam-prep and
+      tests/exam_prep only. Cleared 2026-12-15 to run, in order: the non-browser suite, a `lane
+      trial`, then the browser tests, one `lane lock suite` hold per file (test_verify_page in
+      five parts, about 66 min when last measured whole). It pauses between files if told to.
+      Install only on the lead's go.
+    - **practices** (parked, Keep open): #231 at ea3a4e0, #232 at 89e2e1d, #233 at 9ce337c, each
+      trialled alone and scanned clean against both denylists (lead, 2026-12-15), never together;
+      at its turn it trials each on top of the one before. #231's install smoke is in its PR body.
+    - **mac-tests PR 2** (fix/mac-tests, origin/main..3c2db945, 5 commits, unpushed): waits for the
+      lead's message; expect a conflict in tests/lanes/test_sync_main.py. HN1 (private
+      FINDINGS) applies before its first push.
+    - **Rules:** install go only to the lane whose turn it is, one hold at a time; never leave a
+      hold across a wait on Hayden (the lead reinstalls from main after about 30 minutes); read
+      every trial log; no ready before install and a smoke that exercises the fix; `--wait 3600`.
+      A lock's "since" is when the run queued. Sapphire's lead says so before a lane of theirs
+      queues an exclusive quiet hold.
+    - **Open with Hayden:** a lane for HN1 after #228; a lane for the gh-publish sha fix (backlog);
+      the stale-install-hold fix; a later compaction with `sudo fstrim -v /` first (about 116 GB
+      of slack in the Ubuntu image; C: had 117 GB free on 2026-12-14); the OneDrive archive of
+      cold karaoke research and ~/shadows on its own VHDX
+      (~/scratch/research/wsl-onedrive-archive-2026-12-13.md); the laptop GPU (11 Brave
+      GPU-process crashes); `Edit(~/.cache/AMD/**)` in settings.machine.json; a STATUS.md trim.
   - **2026-12-14: #226 (wait-scope: wait-release skips install holds in repos that don't install
     from their checkout; `lane ls`'s `install: held by` line only where it applies) merged as
     2666b32.** Trial at bc07164: lanes 1529 OK; setup 1 timing flake (backlog line), accepted.
