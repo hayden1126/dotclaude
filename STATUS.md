@@ -761,6 +761,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     writes it after the acquire. A run that queued behind an exclusive hold then looks as if it
     broke in (lowend: listed since 16:54:47Z, acquired 17:09:11Z). Fix: stamp the line at the
     acquire, with a test. Unowned; `skills/lanes/scripts/lane`.
+  - **Left open by two-machine (closed 2026-12-15):** its brief's item 5 (timed runs sent to the
+    idle machine: design only, not started), and whether a user's `/rename` should survive
+    hooks/session-title.sh (Hayden's fork).
   - **MCP reads run only on general-purpose** (lane policy-local's live check through another
     repo's lane, 2026-11-17): Explore and researcher list no MCP tools, so a delegated MCP read
     needs general-purpose, which also has every write tool. The policy hook still holds its MCP
@@ -1148,18 +1151,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 ## Notes for next session
 - **Next (lead, main checkout):**
   - **Lead resume point (2026-12-15 ~21:00Z):** first act: `lane ls` bare.
-    **Merge order:** (1) two-machine #228; (2) lr9 #229; (3) exam-prep-retro-4 (no PR yet);
-    (4) practices #231, #232, #233 in that order; (5) mac-tests PR 2, on the Mac.
-    - **two-machine #228 (PR 3c-2):** its merge turn. Final trial at e50f4d1 exit 0 (lanes 1583,
-      setup 3254 OK; delegation's account-switch failure is the baseline's; lead read the log).
-      Smoke PASS on both machines at d04fff2, then the two fixes it led to passed a PC check at
-      e50f4d1 (no identity: `lane lead` refuses before it writes; the suggested switch sets no
-      upstream). Lead reinstalled from main, no hold stands. Left: carry these notes, push ask,
-      delta handoff, ready, merge ask, all in its window; then the post-merge chain
-      (`lane sync-main 228`). One setup step for Hayden first is in the lead's private memory.
-    - **lr9 #229** (`--private-fix`, draft at 29a9f3b, parked): after #228's chain, `lane open
-      lr9`; it merges main, resolves its conflicts in skills/lanes/SKILL.md and
-      skills/lanes/scripts/lane, gets a fresh review and a three-suite trial. Every dotclaude
+    **Merge order:** (1) lr9 #229; (2) exam-prep-retro-4 (no PR yet); (3) practices #231, #232,
+    #233 in that order; (4) mac-tests PR 2, on the Mac. main is at 4ffd981 (#228).
+    - **lr9 #229** (`--private-fix`, draft at 29a9f3b, its merge turn, told
+      2026-12-15): it merges main, resolves its conflicts in skills/lanes/SKILL.md and
+      skills/lanes/scripts/lane (#226 and #228 both changed them), gets a fresh review and a three-suite trial. Every dotclaude
       push asks while it is open.
     - **exam-prep-retro-4:** review minor-only at e92ea20, unpushed; touches skills/exam-prep and
       tests/exam_prep only. Cleared 2026-12-15 to run, in order: the non-browser suite, a `lane
@@ -1170,19 +1166,28 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
       trialled alone and scanned clean against both denylists (lead, 2026-12-15), never together;
       at its turn it trials each on top of the one before. #231's install smoke is in its PR body.
     - **mac-tests PR 2** (fix/mac-tests, origin/main..3c2db945, 5 commits, unpushed): waits for the
-      lead's message; expect a conflict in tests/lanes/test_sync_main.py. HN1 (private
+      lead's message; against 4ffd981 its one conflict is tests/lanes/test_park.py (dry merge,
+      2026-12-15). HN1 (private
       FINDINGS) applies before its first push.
     - **Rules:** install go only to the lane whose turn it is, one hold at a time; never leave a
       hold across a wait on Hayden (the lead reinstalls from main after about 30 minutes); read
       every trial log; no ready before install and a smoke that exercises the fix; `--wait 3600`.
       A lock's "since" is when the run queued. Sapphire's lead says so before a lane of theirs
       queues an exclusive quiet hold.
-    - **Open with Hayden:** a lane for HN1 after #228; a lane for the gh-publish sha fix (backlog);
+    - **Open with Hayden:** a lane for HN1 (proposed);
+      `isolatePeerMachines` (true in both machine files, origin unknown: keep or drop it; dropping
+      it removes the last gate before a session that read hostile content messages the other
+      machine); a lane for the gh-publish sha fix (backlog);
       the stale-install-hold fix; a later compaction with `sudo fstrim -v /` first (about 116 GB
       of slack in the Ubuntu image; C: had 117 GB free on 2026-12-14); the OneDrive archive of
       cold karaoke research and ~/shadows on its own VHDX
       (~/scratch/research/wsl-onedrive-archive-2026-12-13.md); the laptop GPU (11 Brave
       GPU-process crashes); `Edit(~/.cache/AMD/**)` in settings.machine.json; a STATUS.md trim.
+  - **2026-12-15: #228 (two-machine PR 3c-2: the lead's notes travel with the lead claim, and a
+    handed-over lane starts on origin's branch) merged as 4ffd981.** Trial at e50f4d1: lanes 1583,
+    setup 3254 OK. Smoked live on both machines. Chain: `lane sync-main 228` (f1280bd, no
+    difference from main), reinstalled from main with no settings or tmux change, lane closed. The
+    Mac still runs 823df53: it needs a pull and a reinstall to get #228.
   - **2026-12-14: #226 (wait-scope: wait-release skips install holds in repos that don't install
     from their checkout; `lane ls`'s `install: held by` line only where it applies) merged as
     2666b32.** Trial at bc07164: lanes 1529 OK; setup 1 timing flake (backlog line), accepted.
