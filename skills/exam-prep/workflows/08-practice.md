@@ -197,7 +197,9 @@ then rerun this step from item 2, rewrite its answer from the new values, give t
 question to the cold solver again (step 5), and rerun step 6 from item 1 and, once the cram order
 exists, step 7's items 1 and 2. A change to a key alone reruns items 4 and 5, step 6 and step 7's
 item 2. A change to the reference at any later point (a `05-verify` step 5 rerun) reruns items 2
-and 4: a part whose value changed fails item 4, and its answer is rewritten from the new values.
+and 4: each part item 4 names in a failing line (`FAIL`, `KEY LACKS`, `KEY ROW UNCHECKED`, `KEY
+LINE`, `KEY TABLE`; a row id such as `Q2(a).6` counts as its part, `Q2(a)`) has its answer, and its
+table's rows, rewritten from the new values.
 Once `Stage 08 built` stands, a failing part of a mock not yet taken is left as it is, so its answer
 never reaches this session: the change adds `Reference changed: <date> (<what changed, no value>)`
 to STATUS, committed with it (by whichever path made it: `05-verify` step 5 inside a `10-polish`
@@ -659,7 +661,7 @@ merge, as that step says.
      summary and blocked_actions name part ids and file names only, never a value. A `question`
      part (the question itself would need rewording, which the writer may not do) goes into
      `mock_key.py`'s `SKIP`, so KEY OK still holds every other part, and its key's answer becomes
-     `Skipped tonight: <slug> <part id> needs rewording.`, its working deleted, so the student
+     `Skipped tonight: <slug> <part id> needs rewording.`, its table and working deleted, so the student
      opens no answer the writer judged no longer fits; the main session merges the rest and puts
      the skip on that mock's cram order line: skip the part and score out of the points left, as a
      scope cut does (`10-polish` step 3).

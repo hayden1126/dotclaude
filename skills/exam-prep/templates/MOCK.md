@@ -167,8 +167,9 @@ The finalization order follows the priority queue; ties break alphabetically ([L
   part's `Answer:` line or a `## ` heading, and for a question's first part also from its
   `## Question N` heading. In it, outside the answer table, `KEY TABLE` fails, naming the line and
   with or without row values: a separator row (with at least one `|`, outer pipes or not; a bare
-  `---` break doesn't count), a line that starts and ends with `|`, and a line with a `|` right
-  under the answer table's last row. A table under `Answer:` written without leading pipes isn't
+  `---` break doesn't count), a line that starts and ends with `|`, and, after the
+  answer table's last row, each line with an unescaped `|` up to the next blank line (or a `## `
+  heading or an `Answer:` line), since Markdown reads it as a row of the table. A table under `Answer:` written without leading pipes isn't
   read as the answer, so it fails there too.
 - A `reasoned()` part keeps its cited-working table. A compute part's working table goes after a
   prose line, never right under `Answer:`, where it would be read as the answer.

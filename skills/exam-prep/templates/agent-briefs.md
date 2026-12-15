@@ -1072,7 +1072,8 @@ so nothing you report may show a key: part ids only.
   `_build/verify/mock_key.py`, `practice/mock-values-key.md`, the notes (`notes/`, read only) and
   `_build/verify/examples.out.md`.
 - The parts: each part whose `Topic:` is a section a new source changed, and each part the key
-  checker now fails. Check each one's answer against the new sources and the notes as they now
+  checker now names in a failing line (`FAIL`, `KEY LACKS`, `KEY ROW UNCHECKED`, `KEY LINE`, `KEY
+  TABLE`), a row id such as `Q2(a).6` counting as its part, `Q2(a)`. Check each one's answer against the new sources and the notes as they now
   stand.
 - Fix as `08-practice` step 4 says: a computed answer is copied from `practice/mock-values-key.md`
   after `python3 -I _build/verify/mock_key.py` writes it, never worked by hand, and so is each row
@@ -1127,7 +1128,8 @@ part ids only.
   each mock's line from the key checker says KEY OK, a `question` part left out of the run as
   Scope says.
 - The parts: run `python3 -I _build/verify/mock_key.py` first, before any change; each part it
-  reports FAIL on. A part whose instance the new reference makes degenerate (an assert names it)
+  names in a failing line (`FAIL`, `KEY LACKS`, `KEY ROW UNCHECKED`, `KEY LINE`, `KEY TABLE`), a
+  row id such as `Q2(a).6` counting as its part, `Q2(a)`. A part whose instance the new reference makes degenerate (an assert names it)
   would need fresh numbers: report it `question` and skip it as Scope says.
 ```
 
@@ -1143,7 +1145,7 @@ on a page the student reads before the attempt. Its remedy (fresh numbers, a rew
 not yours to make, so tonight each of those parts is skipped.
 
 - Done means, too: each leak part in `SKIP` in `_build/verify/mock_key.py`, its key's answer
-  replaced by the `Skipped tonight` line Scope gives and its working deleted, in the same one
+  replaced by the `Skipped tonight` line Scope gives, its table and working deleted, in the same one
   commit, and reported `question`.
 
 - The leak parts: {{EACH LEAK PART: `<slug> <part id>`, ...}}. Report each `question`, unchecked,
