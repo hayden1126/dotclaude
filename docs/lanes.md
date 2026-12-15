@@ -2167,8 +2167,12 @@ no base tip to fall back on, and a refusal says so:
   theirs in the coordination copy), commit, and rerun `lane lead`.
 
 Before writing anything, it also refuses when the main checkout isn't on the lead branch or
-either file has uncommitted changes (a lead branch moved under the checkout reads as those). A device with no local lead branch (its first take-over)
-is told the exact `git switch -c <lead> origin/main` to run; `lane lead` never switches branches
+either file has uncommitted changes (a lead branch moved under the checkout reads as those), or
+when git has no `user.name` or `user.email` set: git would guess an address from the hostname, and
+the lead branch's commits reach public PRs. `lane sync-main` refuses on that too, before its merge
+commit. A device with no local lead branch (its first take-over)
+is told the exact `git switch --no-track -c <lead> origin/main` to run (tracking origin/main would
+let a plain push aim at main under some `push.default` settings); `lane lead` never switches branches
 itself. Then it takes the lead and syncs, which publishes the notes from here. When the fetch
 fails (offline, or the coordination repo unreachable), the lead is taken on this device only: no
 claim is stamped, so other devices still see their lead and this device publishes no notes over

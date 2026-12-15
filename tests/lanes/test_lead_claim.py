@@ -728,11 +728,11 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
         _, res = self.act(["lead"])
         self.assertEqual(res["rc"], 1, res["out"] + res["err"])
         for needle in ("The lead was not taken", "which this device doesn't have",
-                       "`git switch -c lead origin/main`"):
+                       "`git switch --no-track -c lead origin/main`"):
             self.assertIn(needle, res["err"])
         self.assertIsNone(self.lead())
         self.assertEqual(lanelib.read_claim(self.repo()), old)
-        self.git("switch", "-q", "-c", "lead", "origin/main")
+        self.git("switch", "-q", "--no-track", "-c", "lead", "origin/main")
         before = self.tip()
         pid, res = self.act(["lead"])
         self.assertEqual(res["rc"], 0, res["err"])
@@ -1069,8 +1069,29 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
         self.git("branch", "-q", "-D", "lead")
         _, res = self.act(["lead"])
         self.assertNotTaken(res, "which this device doesn't have",
-                            "`git switch -c lead origin/main`")
+                            "`git switch --no-track -c lead origin/main`")
         self.assertEqual(self.git("branch", "--list", "lead"), "")
+
+    def test_no_email_set_refuses_before_writing(self):
+        # git would guess <user>@<hostname>, and the lead branch's commits reach public PRs
+        # (seen on a device with no user.email, 2026-12-15).
+        self.mac_notes(self.MAC_STATUS)
+        for who in ("AUTHOR", "COMMITTER"):
+            for part in ("NAME", "EMAIL"):
+                self.env.pop(f"GIT_{who}_{part}", None)
+        self.env.pop("EMAIL", None)
+        self.env["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        self.git("config", "user.name", "t")
+        before, text = self.tip(), self.read(os.path.join(self.main, "STATUS.md"))
+        _, res = self.act(["lead"])
+        self.assertNotTaken(res, "set user.name and user.email")
+        self.assertEqual(self.tip(), before)
+        self.assertEqual(self.read(os.path.join(self.main, "STATUS.md")), text)
+        self.git("config", "user.email", "t@example.com")
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertEqual(self.git("log", "-1", "--format=%ae %ce", "lead").strip(),
+                         "t@example.com t@example.com")
 
     def test_notes_that_dont_match_their_meta_refuse(self):
         self.mac_notes(self.MAC_STATUS)

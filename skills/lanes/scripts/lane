@@ -6921,7 +6921,8 @@ def pull_notes(repo: Repo, remote: dict, store: str, key: str) -> None:
     if tip is None:
         raise NotesRefused(f"refusing: {dev}'s lead notes ({remote['branch']} at {them}) go on "
                            f"the lead branch {name}, which this device doesn't have. "
-                           f"Run `git switch -c {name} {base_name}` in {repo.main}, then "
+                           f"Run `git switch --no-track -c {name} {base_name}` in "
+                           f"{repo.main}, then "
                            "rerun `lane lead`. The lead was not taken")
     if on != name:
         raise NotesRefused(shown(f"refusing: {dev}'s lead notes ({remote['branch']} at {them}) "
@@ -6934,7 +6935,10 @@ def pull_notes(repo: Repo, remote: dict, store: str, key: str) -> None:
         raise NotesRefused(dirty_refusal(repo, dev, dirty))
     local = LeadNotes(name, tip, files)
     worktree_config_refusal(repo, None, True, "lead")
-    idents = user_idents(repo.main)
+    try:
+        idents = user_idents(repo.main)
+    except LaneError as e:
+        raise NotesRefused(f"{e}. Nothing was written. The lead was not taken") from None
     tamper_gate(repo, "Nothing was written. The lead was not taken: find out who made each, "
                 "remove it, then rerun")
     if common_rev(repo, f"refs/heads/{local.branch}") != local.commit:
@@ -10267,10 +10271,11 @@ def user_idents(cwd: str) -> dict[str, str]:
     sync_env (no global config). The one git sync-main (and `lane lead`'s pull of the lead's
     notes) runs on the user's config (global and the repo's, under harden_git_env): the
     identity is theirs. It reads config and runs nothing, and only a name, email and date that
-    SYNC_IDENT matches leave it."""
+    SYNC_IDENT matches leave it. useConfigOnly: with no user.email, git would guess one from the
+    hostname, and these commits reach public branches."""
     idents = {}
     for who in ("AUTHOR", "COMMITTER"):
-        p = git(["var", f"GIT_{who}_IDENT"], cwd)
+        p = git(["-c", "user.useConfigOnly=true", "var", f"GIT_{who}_IDENT"], cwd)
         m = SYNC_IDENT.fullmatch(p.stdout.strip()) if p.returncode == 0 else None
         if not m:
             raise LaneError(f"git var GIT_{who}_IDENT gives no identity in {cwd}: set "
