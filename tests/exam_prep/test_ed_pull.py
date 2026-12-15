@@ -16,6 +16,8 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -312,7 +314,10 @@ class Digest(Hub):
         """FB-045: a recording, video, caption or audio counts only in a phrase about a lecture
         or about missing or replacement audio and recordings. Round 4: a lecture number's
         possessive and a recording that isn't up or hasn't been posted count; a re-recording and
-        missing sound count only beside a lecture, a recording or a video."""
+        missing sound count only beside a lecture, a recording or a video. A missing, not-up or
+        not-uploaded recording or video and a caption count only as a lecture's (the one bare
+        form: "the", "this" or "that recording" that isn't up or posted), and "audio out" alone
+        doesn't count. The caption case names lecture 4, so it keeps its scope tag."""
         kept = ["Lecture 12 video: audio cuts out",
                 "the recording for Monday's lecture has no audio",
                 "is there a replacement recording?",
@@ -323,14 +328,24 @@ class Digest(Hub):
                 "the recording is not up",
                 "they re-recorded the lecture",
                 "the recording has no sound",
-                "there is no sound on the video"]
+                "there is no sound on the video",
+                "the lecture captions are out of sync",
+                "the recording of today's lecture is silent",
+                "the recording of today\u2019s lecture is silent",
+                "the recording from todays lecture is silent",
+                "the audio cut out at 10:00"]
         dropped = ["submit a recording of your demo",
                    "the figure captions are cut off",
                    "How does the filter change the audio spectrum?",
                    "I re-recorded my demo for project 2",
                    "Is there no sound proof system for this logic?",
                    "the lecture said there's no sound proof system",
-                   "my demo video is up"]
+                   "my demo video is up",
+                   "The caption of lecture 4's figure 2 is wrong",
+                   "my demo video wasn't uploaded",
+                   "the video is missing from my submission",
+                   "plug the mic into the audio out jack",
+                   "my demo recording isn't up"]
         for text in kept:
             with self.subTest(kept=text):
                 for t in (thread(1, 1, text, "Thanks.", user=3),
@@ -342,7 +357,34 @@ class Digest(Hub):
                 for t in (thread(1, 1, text, "Thanks.", user=3),
                           thread(1, 1, "A question", text, user=3)):
                     self.assertEqual(ed_pull.important(t), [])
-                self.assertEqual(ed_pull.tags_of(text), [])
+                self.assertEqual(ed_pull.tags_of(text), ["scope"] if "lecture 4" in text else [])
+
+    def test_a_crafted_post_is_searched_in_linear_time(self):
+        """FB-045: no two alternatives inside a repeated group of the recording terms match the
+        same text. Before round 4's fix, "today's" matched two of them, so each copy doubled the
+        search: n=20 took 0.25 s, n=60 would never finish. The search runs in a child process
+        with a timeout, so a regression fails instead of hanging the suite."""
+        crafted = "recording of " + "today's " * 60 + "x"
+        code = (
+            "import importlib.machinery, importlib.util, sys, time\n"
+            "loader = importlib.machinery.SourceFileLoader('ed_pull', sys.argv[1])\n"
+            "ed_pull = importlib.util.module_from_spec(importlib.util.spec_from_loader('ed_pull', loader))\n"
+            "loader.exec_module(ed_pull)\n"
+            "post = {'title': sys.argv[2], 'document': 'Thanks.'}\n"
+            "body = {'title': 'A question', 'document': sys.argv[2]}\n"
+            "start = time.monotonic()\n"
+            "why = (ed_pull.important(post), ed_pull.important(body), ed_pull.tags_of(sys.argv[2]),\n"
+            "       ed_pull.quote(sys.argv[2]))\n"
+            "print(time.monotonic() - start, why[:3])\n")
+        try:
+            r = subprocess.run([sys.executable, "-I", "-c", code, SCRIPT, crafted],
+                               capture_output=True, text=True, timeout=20)
+        except subprocess.TimeoutExpired:
+            self.fail("the recording terms took over 20 s on a crafted post of 60 possessives")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        took, why = r.stdout.split(" ", 1)
+        self.assertLess(float(took), 1.0)
+        self.assertEqual(why.strip(), "([], [], [])")
 
 
 class Cursor(Hub):

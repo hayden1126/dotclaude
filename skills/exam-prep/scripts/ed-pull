@@ -70,25 +70,32 @@ TOKEN_LINE = re.compile(rb"^[ \t]*(?:export[ \t]+)?ED_API_TOKEN=(.*)$")
 # recording has no audio, or giving the staff's replacement link, is kept and tagged logistics.
 # A recording, a video, a caption or audio counts only in a phrase tying it to a lecture or to
 # missing or replacement audio, so a demo recording, a figure caption or a course about audio
-# doesn't make a thread important. A re-recording and missing sound count only beside a lecture,
-# a recording or a video ("I re-recorded my demo" and "a sound proof system" don't); a recording
-# that isn't up or hasn't been posted counts, a lecture number's possessive ("Lecture 5's
-# recording") among the phrases.
+# doesn't make a thread important. A lecture's recording or video counts in any state, so a
+# recording or video that is missing, silent, down, isn't up or wasn't uploaded counts only as a
+# lecture's ("Lecture 5's recording isn't up"; "my demo video wasn't uploaded" and "the video is
+# missing from my submission" don't). The one bare form is the course's own: "the", "this" or
+# "that recording" that isn't up or hasn't been posted. A caption counts only as a lecture's
+# ("lecture captions", "the captions on the lecture video"; "the caption of lecture 4's figure"
+# doesn't). A re-recording and missing sound count only beside a lecture, a recording or a video
+# ("I re-recorded my demo" and "a sound proof system" don't); audio counts when it is missing,
+# silent, gone, cuts out or drops out, never as a bare "audio out" (a jack).
+# No two alternatives inside a repeated group match the same text (the words before "lecture"
+# are "the", "this", "last", "todays" or one possessive each), so a crafted post of many
+# possessives is searched in linear time, not exponential (FB-045).
 _A = r"['\u2019]"
-_LECTURE = r"(the |this |last |today" + _A + r"?s |[\w']+" + _A + r"s )*lectures?"
+_LECTURE = r"(the |this |last |todays |[\w']+" + _A + r"s )*lectures?"
 _MEDIA = r"(lectures?|recordings?|videos?|panopto)"
 _NOT = r"(is|are|was|were)(n" + _A + r"t| not)|(has|have|had)(n" + _A + r"t| not) been|not"
 RECORDING = (r"lectures? \d+(" + _A + r"s)? (videos?|recordings?)|lecture(" + _A + r"s)? (videos?|recordings?|captions?)|"
              r"recorded lectures?|panopto|"
-             r"(videos?|recordings?|captions?) (for|of|from|on) " + _LECTURE + r"|"
+             r"(videos?|recordings?) (for|of|from|on) " + _LECTURE + r"|"
              r"replacement (videos?|recordings?|audio)|"
              r"re-?record(ed|ing) (" + _LECTURE + r"|(the |this |a |that )?(videos?|recordings?))|"
              r"lectures?( \d+)? (was |were |is |has been |have been |got |being |will be )?re-?recorded|"
              r"no audio|(missing|without|silent) audio|"
              + _MEDIA + r"( \d+)?( (has|had|have|got|gets|with|plays|played|still))+ no sound|no sound (in|on|for|from|during) (the |this |that |a )?" + _MEDIA + r"|"
-             r"audio (is |was |keeps )?(missing|silent|gone|cuts?( out)?|cut out|drops?( out)?|out)|"
-             r"(recordings?|videos?) ((is |are |was |were )?(missing|silent|down)|"
-             r"(" + _NOT + r") (up|posted|uploaded))")
+             r"audio (is |was |keeps )?(missing|silent|gone|cuts?( out)?|drops?( out)?)|"
+             r"(the|this|that) recordings? (" + _NOT + r") (up|posted)")
 
 # What makes a thread important: the brief's exam-term list.
 TERMS = re.compile(r"\b(exams?|midterms?|finals?|scope|coverage|covered|cheat[- ]?sheets?|crib|"
