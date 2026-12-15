@@ -535,9 +535,11 @@ evidence ids.
   `scripts/cram_check.py`, `scripts/extract_check.py`, `scripts/linkcheck.py`,
   `scripts/mock_leak.py` and `scripts/ed-pull`,
   which carry no date. Outside the skill, the tests
-  `tests/exam_prep/test_lecture_check.py`, new, and `test_cram_check.py`, `test_assemble.py`,
+  `tests/exam_prep/test_lecture_check.py` and `test_own_page_flow.py`, new, and
+  `test_cram_check.py`, `test_assemble.py`,
   `test_linkcheck.py`, `test_mock_key.py`, `test_mock_leak.py`, `test_verify_page.py`, `test_ed_pull.py`,
-  `test_extract_check.py` and `test_verify_notes_templates.py`, with a new own-page fixture under
+  `test_extract_check.py`, `test_verify_templates.py` and `test_verify_notes_templates.py`, with a
+  new own-page fixture under
   `tests/exam_prep/fixtures/`, a new lecture plan fixture `fixtures/mock/lecture-plan.md`, and
   the fixture chassis `fixtures/site/_build/chassis.html`.
 - **Changes:**
@@ -881,7 +883,8 @@ evidence ids.
   - FB-183: an own page takes the archived sections' figures out of `_build/verify/stepthroughs.py`,
     so `06-site` step 2 never writes them back to the top of `_build/frag/`; the restore brings them
     back from the tag (`11-next-exam` step 5 item 4, "Restore the archive" item 4) (round 4 review).
-  - FB-183: a test runs the own-page flow and the restore end to end (round 4 review).
+  - FB-183: a test runs the own-page flow and the restore end to end
+    (`tests/exam_prep/test_own_page_flow.py`) (round 4 review).
   - FB-045: the recording forms `ed-pull` keeps are written out: a lecture as "lec 5" or "lecs 5",
     and "the", "this" or "that recording" with one modifier word or a possessive before it; never
     "my recording" or another possessive determiner's, while "the demo recording isn't up" is kept
