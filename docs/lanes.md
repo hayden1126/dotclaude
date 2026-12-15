@@ -1549,21 +1549,31 @@ its commit, the repo turns on per-worktree config (git would then read a file a 
 can write), or another sync-main holds the store's lock. It also refuses on any tripwire
 finding, checked at the start and again right before each ref it moves in the shared repo.
 
-**The tripwire.** sync-main, `lane new`, `done`, `park` and `handover`, `lane ls`, handoff-check
-and setup.sh each check the shared git dir for signs it may serve content no remote showed
-(DA15/DA16). `new`, `done`, `park` and `handover` refuse on a finding before any git of theirs
-moves a ref, `lane ls` prints a `git:` line per finding, handoff-check fails with one FAIL per
-finding in a lanes repo, and setup.sh refuses to install. It also flags a symlink directly under
-`worktrees/` (an entry there is always a dir, and `git worktree prune` deletes through a link:
+**The tripwire.** sync-main, `lane new`, `done`, `park` and `handover`, `lane lead` and `lane sync`
+where they read or publish the lead's notes, `lane ls`, handoff-check and setup.sh each check the
+shared git dir for signs it may serve content no remote showed (DA15/DA16). `new`, `done`, `park` and `handover` refuse on a finding before any git of theirs
+moves a ref. So does `lane lead` before it fetches the lead's notes, again before it compares them
+with this device's, and again before it writes them, and so does a sync that publishes those
+notes, before it reads them from the shared object store: nothing is pushed then, and the sync
+`lane lead` or a lead act ends with only warns. `lane ls` prints a `git:` line per finding,
+handoff-check fails with one FAIL per finding in a lanes repo, and setup.sh refuses to install. On a finding, `lane ls` prints only its
+`git:` lines, leaving out the board and every line after it (`--json` and `--check` refuse), and
+handoff-check skips its other checks, since their git could hang on a fifo planted over an object
+it reads (LR9). It also flags a symlink directly
+under `worktrees/` (an entry there is always a dir, and `git worktree prune` deletes through a link:
 LR3), one anywhere under `logs/` or a worktree's `logs/` (a reflog write outside the sandbox follows
 it: LR4), one directly in the shared git dir (a fetch writes `FETCH_HEAD` through it: LR5), and one
 anywhere under `refs/` (update-ref creates a ref file through it: LR6). Anywhere in the shared git
-dir but its object stores and `lanes/`, it flags a fifo, which git never makes, and any other
+dir but `lfs/` and `lanes/`, it flags a fifo, which git never makes, and any other
 symlink but one in the shared dir's or a submodule's `hooks/` and an editor's lock link (`.#name`)
 (LR8). A socket, a dir and a char device pass: git keeps a socket of its own there when its
 fsmonitor daemon runs (macOS), and the sandbox's own mounts over protected paths read as char
-devices. The object stores (`objects/`, `lfs/` and a submodule's `objects/`) are not walked, and git
-never reads `lanes/`, the lane CLI's own store. The lane CLI's fetches write no `FETCH_HEAD` at all.
+devices. In the object stores (`objects/` and a submodule's `objects/`) it flags anything but a
+regular file or a dir: git opens a loose object or a pack wherever a fetch or an update-ref needs
+it, so a fifo there stalls it and a link makes it read the object from elsewhere (LR9), and a
+submodule store's `info/alternates` that is not blank, as the shared dir's. git-lfs's
+store (`lfs/`) is not walked, and git never reads `lanes/`, the lane CLI's own store. The
+lane CLI's fetches write no `FETCH_HEAD` at all.
 setup.sh also sets
 `core.useReplaceRefs false`, `gc.auto 0` and `maintenance.auto false` in the global git config:
 `gc --auto`, which a fetch, pull, merge or commit otherwise starts, runs that prune (LR3). The
@@ -1606,7 +1616,19 @@ find out who made it before anything else runs git in that repo.
   holds the store's lock (which it may wait minutes for), right before its base fetch's ref and
   reflog writes, which then sit behind that check across the network round trip, and again
   under the lanes lock right before `git worktree add -b`. `done`, `park` and `handover` check
-  once, at their start, so their span runs from there to the write. None of this closes it.
+  once, at their start, so their span runs from there to the write. `lead` checks right before it
+  writes the notes it pulled. None of this closes it.
+- In the same way, a fifo planted in `objects/` after the last check, at the path of an object
+  a fetch is about to bring, stalls that fetch (LR9). The git calls of `new`, `done`, `park`,
+  `handover`, `lead`, `sync` and sync-main have timeouts, so the command stops with a line naming
+  the git call and pointing at `lane ls`, which then shows the fifo. In the sync `lane lead` or a
+  lead act ends with, that line is a warning and the command goes on.
+- The object stores' walk costs one lstat an entry, and with `gc.auto` at 0 loose objects pile
+  up: dotclaude's `objects/` held 25,193 entries on 2026-12-13, walked in about 57 ms (warm
+  cache). `git repack -d` packs the reachable ones and removes their loose copies, which brings
+  the cost back down; unreachable loose objects stay.
+- git-lfs's store (`lfs/`) is not walked: there was no git-lfs to probe what it keeps there,
+  and a false finding would stop the lead.
 - The setup command runs with the user's environment, and any git it runs finds its config
   through the lane's admin dir pointer under the shared git dir, which a lane can rewrite while
   the setup runs (residual of LR7). Pinning git's common dir for the setup would aim any git it
@@ -2135,8 +2157,8 @@ this device holds now: those are an earlier lead period's, so the sync removes t
 which device claimed since, and they never go out as the newest claim's. The warning says what
 the push did: kept, removed, none published before, or nothing pushed. When this device's claim isn't the newest, the sync
 removes its notes. Each blob is hashed again before it goes, and one whose bytes don't hash to
-its name (a loose object a lane planted) refuses the sync, as a file past 1 MiB does: nothing is
-pushed. A ledger whose lanes, claim and notes are unchanged (meta.json's time aside) pushes
+its name (a loose object a lane planted) refuses the sync, as a file past 1 MiB and a tripwire
+finding do: nothing is pushed. A ledger whose lanes, claim and notes are unchanged (meta.json's time aside) pushes
 nothing. The snapshot holds ledgers only, so the notes never reach `coord.json`. After each push
 or pull, the device records the sha256 of both files (its base) in `lead-notes.json` beside the
 claim in the state dir.

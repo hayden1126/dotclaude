@@ -23,7 +23,7 @@ import unittest
 import zlib
 from unittest import mock
 
-from _fixture import LANE, LanesRepo
+from _fixture import LANE, LanesRepo, fifo_readers
 from _http_remote import Remote, helper_script
 from test_cli import load_lane_script
 
@@ -440,6 +440,19 @@ class SyncMain(LanesRepo):
         self.assertEqual(errors, [])
         self.assertNotEqual(rc, 0, out)
         self.assertIn("refs/remotes/origin/main is a fifo", err)
+
+    def test_a_fifo_where_the_merge_lands_refuses_before_any_git_opens_it(self):
+        # LR9: a fifo at the loose path of the proven merge, which the shared repo doesn't hold
+        # yet, would stall publish()'s fetch of it (and the update-refs to it) sandbox-off.
+        proven = self.land({"hooks/x.sh": REAL})
+        before = self.state()
+        opened = fifo_readers(self, os.path.join(self.common, "objects", proven[:2],
+                                                 proven[2:]))
+        p = self.sync("7")
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertIn(f"objects/{proven[:2]}/{proven[2:]} is a fifo", p.stderr)
+        self.assertEqual(opened, [])
+        self.assertEqual(self.state(), before)
 
     def test_a_fifo_at_config_refuses(self):
         # LR8: a fifo at the shared config is a tripwire finding.

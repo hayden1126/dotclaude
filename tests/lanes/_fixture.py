@@ -33,6 +33,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -124,6 +125,32 @@ def make_socket(path):
         os.rename(bound, path)
     finally:
         shutil.rmtree(short, True)
+
+
+def fifo_readers(case, path):
+    """A FIFO at path (its dir made), watched until the test ends: each time a reader opens it,
+    the time goes in the list returned, and the writer closes at once, so the reader sees an
+    empty file and never hangs. An empty list at the end: nothing opened it."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.mkfifo(path)
+    stop, opened = threading.Event(), []
+
+    def watch():
+        while not stop.is_set():
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError:  # ENXIO: no reader yet; ENOENT: gone
+                time.sleep(0.005)
+                continue
+            opened.append(time.monotonic())
+            os.close(fd)
+            time.sleep(0.05)  # let that reader see EOF and close before the next open
+
+    t = threading.Thread(target=watch, daemon=True)
+    t.start()
+    case.addCleanup(t.join)
+    case.addCleanup(stop.set)
+    return opened
 
 
 def environ_ready(pid):

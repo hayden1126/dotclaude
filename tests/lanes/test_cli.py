@@ -4246,6 +4246,53 @@ class FetchNoRecursion(unittest.TestCase):
             self.assertLess(got.index("maintenance.auto=false"), got.index("fetch"))
 
 
+class GitTimeout(unittest.TestCase):
+    """A git call that outlives its timeout (a fifo planted in the shared git dir after the
+    tripwire ran holds it, LR9) ends lane with a one-line refusal naming it, never a traceback."""
+
+    def run_main(self, exc):
+        mod = load_lane_script()
+        err = io.StringIO()
+        with mock.patch.object(mod, "cmd_whoami", side_effect=exc), \
+                contextlib.redirect_stderr(err):
+            rc = mod.main(["whoami"])
+        return rc, err.getvalue()
+
+    def test_a_git_timeout_is_named_and_points_at_lane_ls(self):
+        rc, err = self.run_main(subprocess.TimeoutExpired(
+            ["git", "-c", "gc.auto=0", "fetch", "--quiet", "origin"], 60))
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(err.strip().splitlines()), 1, err)
+        self.assertIn("git -c gc.auto=0 fetch --quiet origin gave no answer within 60 s", err)
+        self.assertIn("`lane ls`", err)
+
+    def test_sync_mains_git_timeout_points_at_lane_ls_too(self):
+        mod = load_lane_script()
+        with mock.patch.object(mod.subprocess, "run",
+                               side_effect=subprocess.TimeoutExpired(["git", "fetch"], 120)):
+            with self.assertRaises(mod.LaneError) as cm:
+                mod.sgit(["fetch", "origin"], "/", {}, "the fetch of the merge")
+        self.assertIn("the fetch of the merge: git fetch gave no answer within 120 s",
+                      str(cm.exception))
+        self.assertIn("`lane ls`", str(cm.exception))
+
+    def test_raw_gits_timeout_points_at_lane_ls_too(self):
+        mod = load_lane_script()
+        with mock.patch.object(mod.subprocess, "run",
+                               side_effect=subprocess.TimeoutExpired(["git", "cat-file"], 120)):
+            with self.assertRaises(mod.LaneError) as cm:
+                mod.raw_git(["cat-file", "blob", "0" * 40], "/", "reading the notes")
+        self.assertIn("reading the notes: git cat-file gave no answer within 120 s",
+                      str(cm.exception))
+        self.assertIn("`lane ls`", str(cm.exception))
+
+    def test_another_programs_timeout_is_named_alone(self):
+        rc, err = self.run_main(subprocess.TimeoutExpired(["tmux", "list-panes"], 2.5))
+        self.assertEqual(rc, 1)
+        self.assertIn("tmux list-panes gave no answer within 2.5 s", err)
+        self.assertNotIn("lane ls", err)
+
+
 class ExcludedGuardRules(LanesRepo):
     """`new` names the Edit deny rule a lane's worktree needs before the excluded-command guard
     passes its excluded calls; `done` names the ones its removed worktree leaves behind."""
