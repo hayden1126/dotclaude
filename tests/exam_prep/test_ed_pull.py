@@ -310,14 +310,27 @@ class Digest(Hub):
 
     def test_recording_terms_are_tied_to_a_lecture_or_missing_audio(self):
         """FB-045: a recording, video, caption or audio counts only in a phrase about a lecture
-        or about missing or replacement audio and recordings."""
+        or about missing or replacement audio and recordings. Round 4: a lecture number's
+        possessive and a recording that isn't up or hasn't been posted count; a re-recording and
+        missing sound count only beside a lecture, a recording or a video."""
         kept = ["Lecture 12 video: audio cuts out",
                 "the recording for Monday's lecture has no audio",
                 "is there a replacement recording?",
-                "The Panopto link is broken"]
+                "The Panopto link is broken",
+                "Lecture 5's recording isn't up yet",
+                "Lecture 5\u2019s recording isn\u2019t up yet",
+                "the lecture video hasn't been posted",
+                "the recording is not up",
+                "they re-recorded the lecture",
+                "the recording has no sound",
+                "there is no sound on the video"]
         dropped = ["submit a recording of your demo",
                    "the figure captions are cut off",
-                   "How does the filter change the audio spectrum?"]
+                   "How does the filter change the audio spectrum?",
+                   "I re-recorded my demo for project 2",
+                   "Is there no sound proof system for this logic?",
+                   "the lecture said there's no sound proof system",
+                   "my demo video is up"]
         for text in kept:
             with self.subTest(kept=text):
                 for t in (thread(1, 1, text, "Thanks.", user=3),
