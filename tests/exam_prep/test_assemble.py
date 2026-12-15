@@ -810,8 +810,9 @@ class AssembleTest(unittest.TestCase):
         self.assertEqual(read(os.path.join(SAMPLE, "_build", "CHASSIS.md")), read(CHASSIS_MD))
 
     def test_the_figure_preview_gate_is_c5s_query(self):
-        # C5: the hover preview runs unless the primary pointer is coarse. `(hover: hover)` or
-        # `(pointer: fine)` would drop a mouse on a touch laptop that reports touch first.
+        # C5: the hover preview runs unless the primary pointer is coarse. `(hover:hover) and
+        # (pointer:fine)` dropped it, since a browser with a mouse can report no hover (the
+        # CHANGELOG's round 4 entry); the `pointerType` check still keeps touch out.
         gate = re.compile(r"var hoverOK=window\.matchMedia&&window\.matchMedia\('([^']*)'\);")
         for path in (CHASSIS, os.path.join(SAMPLE, "_build", "chassis.html"),
                      os.path.join(OWN_PAGE, "_build", "chassis.html")):
