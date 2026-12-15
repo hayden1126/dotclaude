@@ -317,7 +317,8 @@ class Digest(Hub):
         missing sound count only beside a lecture, a recording or a video. A missing, not-up or
         not-uploaded recording or video and a caption count only as a lecture's (the one bare
         form: "the", "this" or "that recording" that isn't up or posted, one modifier word or a
-        possessive in place of "the" before "recording" taken; "lec" and "lecs" take a lecture
+        possessive in place of "the" before "recording" taken, the modifier never my, your, our,
+        his, her or their, the student's own recording; "lec" and "lecs" take a lecture
         number as "lecture" does), and "audio out" alone
         doesn't count. Captions count after a lecture number and as "captions for" a lecture;
         "of" and "on" aren't taken, since "the caption of lecture 4's figure" would then count,
@@ -362,7 +363,10 @@ class Digest(Hub):
                    "my demo video wasn't uploaded",
                    "the video is missing from my submission",
                    "plug the mic into the audio out jack",
-                   "my demo recording isn't up"]
+                   "my demo recording isn't up",
+                   "I noticed that my recording isn't up",
+                   "I saw that Her recording isn't posted",
+                   "is it fine that our recording was not posted"]
         for text in kept:
             with self.subTest(kept=text):
                 for t in (thread(1, 1, text, "Thanks.", user=3),
@@ -381,7 +385,9 @@ class Digest(Hub):
         same text. Before round 4's fix, "today's" matched two of them, so each copy doubled the
         search: n=20 took 0.25 s, n=60 would never finish. The search runs in a child process
         with a timeout, so a regression fails instead of hanging the suite. The "captions for"
-        a lecture form is checked the same way."""
+        a lecture form is checked the same way, and so is a run of a'a'a' with no possessive in
+        it: the bare form's possessive once rescanned it from every letter (one search took 0.58 s
+        at n=5000 and 8.83 s at n=20000)."""
         code = (
             "import importlib.machinery, importlib.util, sys, time\n"
             "loader = importlib.machinery.SourceFileLoader('ed_pull', sys.argv[1])\n"
@@ -394,12 +400,13 @@ class Digest(Hub):
             "       ed_pull.quote(sys.argv[2]))\n"
             "print(time.monotonic() - start, why[:3])\n")
         for crafted in ("recording of " + "today's " * 60 + "x",
-                        "captions for " + "today's " * 60 + "x"):
+                        "captions for " + "today's " * 60 + "x",
+                        "a'" * 20000):
             try:
                 r = subprocess.run([sys.executable, "-I", "-c", code, SCRIPT, crafted],
                                    capture_output=True, text=True, timeout=20)
             except subprocess.TimeoutExpired:
-                self.fail("the recording terms took over 20 s on a crafted post of 60 possessives")
+                self.fail(f"the recording terms took over 20 s on a crafted post: {crafted[:30]}...")
             self.assertEqual(r.returncode, 0, r.stderr)
             took, why = r.stdout.split(" ", 1)
             self.assertLess(float(took), 1.0)
