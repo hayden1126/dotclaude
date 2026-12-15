@@ -29,7 +29,9 @@ Step number: its cells as a list or a tuple, or a string joined by ` | `, the fi
 part keeps its own value() for the Answer: line's one-line short form, compared as above; row
 values for a part with none fail (ROWS WITHOUT A VALUE). Each row lands in the values file as
 `- Q2(a).3: 3 | S A | 7`, after its part's line. The key's table is read with its header row and
-|---| separator skipped, up to the first line not starting with |, each row keyed by its first
+|---| separator skipped (a table under a part with a value() whose first line starts with a step
+number, or whose second line isn't a |---| separator, fails, naming its first line: a row would go
+unread), up to the first line not starting with |, each row keyed by its first
 cell, its cells split on unescaped | and each compared like an answer. A table further down (in
 the working) isn't read, so for a part whose types include trace or table and that has a value(),
 the only table its block of the key holds is that answer table (the block runs from its Answer:
@@ -249,16 +251,19 @@ def key_answers(path):
     """{part id: the key's answer as written}, {part id: [(line, its cells)]} for the table right
     under a part's Answer: line (the next non-blank line starts with |; its header row and |---|
     separator skipped, up to the first line not starting with |; a table further down, in the
-    working, isn't read), {part id: [the line of each table separator row in its block but the
-    answer table's own]} (a |---| row holding a |, with or without outer pipes; the block runs
+    working, isn't read), {part id: its first line} for each such table whose first cell is a step
+    number or whose second line isn't a separator (that line is read as a row), {part id: [the line
+    of each table separator row in its block but the answer table's own]} (a |---| row holding a |, with or without outer pipes; the block runs
     from its Answer: line to the next part's Answer: line or `## ` heading, so a bold **(i)**
     working line doesn't end it; a separator row between a `## Question N` heading and that
     question's first Answer: line goes to the part that line names, else to the question's (a)),
     and the key's format problems: a part
     named twice, an empty answer, an Answer: line outside a bare `## Question N` block
     (mock_leak.py reads the same)."""
-    out, rows, seps, bad, q = {}, {}, {}, [], None
-    under, table = None, None  # the part whose Answer: line came last; the part whose table this is
+    out, rows, headless, seps, bad, q = {}, {}, {}, {}, [], None
+    # The part whose Answer: line came last; [the part whose table this is, the table's first line
+    # while its second is still to come, else None].
+    under, table = None, None
     block = None  # the part whose block this line is in
     # Separator rows above a question's first Answer: line, in no part's block yet: they go to the
     # part that line names, or to the question's (a) when no Answer: line follows.
@@ -279,16 +284,20 @@ def key_answers(path):
             elif q:
                 early.append(n)
         if table:
+            if table[1] and not (t.startswith("|") and SEPARATOR.match(t)):
+                headless[table[0]] = table[1]
+            table[1] = None
             if t.startswith("|"):
-                if table[1]:
-                    table[1] = False
-                elif not SEPARATOR.match(t):
+                if not SEPARATOR.match(t):
                     rows[table[0]].append((n, cells_of(t)))
                 continue
             table = None
         if under and t.startswith("|"):
-            table, under = [under, True], None
+            table, under = [under, n], None
             rows[table[0]] = []
+            if re.fullmatch(r"[0-9]+", plain(cells_of(t)[0])):
+                headless[table[0]] = n
+                rows[table[0]].append((n, cells_of(t)))
             continue
         if t:
             under = None
@@ -314,7 +323,9 @@ def key_answers(path):
         under = block = pid
     if q and early:
         seps.setdefault(f"Q{q}(a)", []).extend(early)
-    return out, rows, seps, bad
+    if table and table[1]:
+        headless[table[0]] = table[1]
+    return out, rows, headless, seps, bad
 
 
 def check(slug):
@@ -343,8 +354,10 @@ def check(slug):
     lines = []
     if not os.path.isfile(key):
         return lines, "", bad + [f"NO KEY {os.path.relpath(key, HUB)}: write it from practice/mock-values-key.md"]
-    answers, tables, seps, key_bad = key_answers(key)
+    answers, tables, headless, seps, key_bad = key_answers(key)
     bad += [f"{slug} {b}" for b in key_bad]
+    bad += [f"{slug} KEY LINE {n}: {p}'s answer table needs a header row, then a |---| separator row"
+            for p, n in headless.items() if p in asserted]
     # A trace or table part's answer is computed row by row: the only table its key holds is the
     # answer table right under its Answer: line. Any other table was worked by hand, wherever it
     # sits in the part's block, or above its question's first Answer: line when it is that

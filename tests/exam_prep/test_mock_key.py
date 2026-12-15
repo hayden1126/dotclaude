@@ -301,6 +301,40 @@ class MockKey(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertNotIn("Q2(b).", out)
 
+    def test_an_answer_table_with_no_header_or_no_separator_fails(self):
+        # The line after the table's first line was skipped unread as its separator, so a row there
+        # with no value() passed, as did a first row read as the header. Each now fails, named by
+        # the table's first line, and every row is read.
+        needs = "exam1 KEY LINE 27: Q2(a)'s answer table needs a header row, then a |---| separator row"
+        header, separator, row = "| Step | Vertex | Distance |\n", "|---|:---:|---|\n", "| 1 | S | 0 |\n"
+        whole = "\n" + header + separator + row
+        self.assertIn(whole, TABLE)
+        self.tabled()
+        table = whole
+        for name, bad in (("a header, then a row", "\n" + header + row),
+                          ("no header", "\n" + row),
+                          ("no header, a separator second", "\n" + row + separator)):
+            with self.subTest(name):
+                self.edit("mock-exam1-key.md", table, bad)
+                table = bad
+                out = self.fails(needs, fill(ROWS))
+                self.assertIn("PASS  exam1 Q2(a).1\n", out)
+                # Its first row unasserted is no longer passed over.
+                self.fails("exam1 KEY ROW UNCHECKED Q2(a).1", fill(ROWS.replace(
+                    '    value("exam1", "Q2(a).1", [1, "S", dist["S"]])\n', "")))
+        # A header with nothing under it has no separator row either; the twin passes.
+        self.edit("mock-exam1-key.md", TABLE.replace(whole, table), "\n" + header)
+        self.fails(needs)
+        self.edit("mock-exam1-key.md", "\n" + header, TABLE)
+        self.assertEqual(self.run_key(fill(ROWS))[0], 0)
+
+    def test_a_reasoned_parts_table_needs_no_header(self):
+        # A reasoned() part's table is a cited working, never compared, so its form isn't held.
+        answer = re.search(r"\*\*\(b\)\*\* Answer: .*\n", self.key().split("## Question 2")[1]).group(0)
+        self.edit("mock-exam1-key.md", answer, answer + "\n| 1 | A |\n| 2 | B |\n")
+        rc, out = self.run_key()
+        self.assertEqual(rc, 0, out)
+
     def test_a_trace_parts_table_with_no_row_value_fails(self):
         # A trace or table part with a value() and no row value: a table anywhere in its block of
         # the key was worked by hand (S36). In the working, below the Answer: line's paragraph:
