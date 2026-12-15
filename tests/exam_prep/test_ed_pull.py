@@ -316,7 +316,9 @@ class Digest(Hub):
         possessive and a recording that isn't up or hasn't been posted count; a re-recording and
         missing sound count only beside a lecture, a recording or a video. A missing, not-up or
         not-uploaded recording or video and a caption count only as a lecture's (the one bare
-        form: "the", "this" or "that recording" that isn't up or posted), and "audio out" alone
+        form: "the", "this" or "that recording" that isn't up or posted, one modifier word or a
+        possessive in place of "the" before "recording" taken; "lec" and "lecs" take a lecture
+        number as "lecture" does), and "audio out" alone
         doesn't count. Captions count after a lecture number and as "captions for" a lecture;
         "of" and "on" aren't taken, since "the caption of lecture 4's figure" would then count,
         and a caption form a figure, slide or diagram follows (as a possessive or after of, on,
@@ -328,6 +330,9 @@ class Digest(Hub):
                 "The Panopto link is broken",
                 "Lecture 5's recording isn't up yet",
                 "Lecture 5\u2019s recording isn\u2019t up yet",
+                "Lec 5 recording isn't up yet",
+                "Today's recording isn't up",
+                "the Zoom recording isn't up",
                 "the lecture video hasn't been posted",
                 "the recording is not up",
                 "they re-recorded the lecture",

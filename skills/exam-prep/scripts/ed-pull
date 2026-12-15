@@ -72,16 +72,19 @@ TOKEN_LINE = re.compile(rb"^[ \t]*(?:export[ \t]+)?ED_API_TOKEN=(.*)$")
 # missing or replacement audio, so a demo recording, a figure caption or a course about audio
 # doesn't make a thread important. A lecture's recording or video counts in any state, so a
 # recording or video that is missing, silent, down, isn't up or wasn't uploaded counts only as a
-# lecture's ("Lecture 5's recording isn't up"; "my demo video wasn't uploaded" and "the video is
-# missing from my submission" don't). The one bare form is the course's own: "the", "this" or
-# "that recording" that isn't up or hasn't been posted. A caption counts only as a lecture's
-# ("lecture captions", "Lecture 5's captions", "captions for lecture 5", "the captions on the
-# lecture video"; "the caption of lecture 4's figure" doesn't, so "captions of" or "on" a lecture
-# isn't taken), and never when a figure, slide or diagram follows it, as a possessive or after
-# of, on, for or in ("the captions for lecture 4's figures", "Lecture 4's caption on figure 2"
-# are a figure's caption: _NOT_FIGURE). A re-recording and missing sound count only beside a lecture, a recording or a video
-# ("I re-recorded my demo" and "a sound proof system" don't); audio counts when it is missing,
-# silent, gone, cuts out or drops out, never as a bare "audio out" (a jack).
+# lecture's ("Lecture 5's recording isn't up", "Lec 5 recording isn't up"; "my demo video wasn't
+# uploaded" and "the video is missing from my submission" don't). A lecture number may follow "lec"
+# or "lecs" as well as "lecture" or "lectures". The one bare form is the course's own: "the", "this"
+# or "that recording", with one modifier word ("the Zoom recording") or a possessive in its place
+# ("Today's recording"), that isn't up or hasn't been posted ("my demo recording isn't up" doesn't
+# count). A caption counts only as a lecture's ("lecture captions", "Lecture 5's captions",
+# "captions for lecture 5", "the captions on the lecture video"; "the caption of lecture 4's figure"
+# doesn't, so "captions of" or "on" a lecture isn't taken), and never when a figure, slide or
+# diagram follows it, as a possessive or after of, on, for or in ("the captions for lecture 4's
+# figures", "Lecture 4's caption on figure 2" are a figure's caption: _NOT_FIGURE). A re-recording
+# and missing sound count only beside a lecture, a recording or a video ("I re-recorded my demo" and
+# "a sound proof system" don't); audio counts when it is missing, silent, gone, cuts out or drops
+# out, never as a bare "audio out" (a jack).
 # No two alternatives inside a repeated group match the same text (the words before "lecture"
 # are "the", "this", "last", "todays" or one possessive each), so a crafted post of many
 # possessives is searched in linear time, not exponential (FB-045).
@@ -94,7 +97,7 @@ _NOT_FIGURE = (r"(?!( \d+)?(" + _A + r"s| (of|on|for|in)( the| this| that| a| it
 _LECTURE = r"(the |this |last |todays |[\w']+" + _A + r"s )*lectures?"
 _MEDIA = r"(lectures?|recordings?|videos?|panopto)"
 _NOT = r"(is|are|was|were)(n" + _A + r"t| not)|(has|have|had)(n" + _A + r"t| not) been|not"
-RECORDING = (r"lectures? \d+(" + _A + r"s)? (videos?|recordings?|captions?" + _NOT_FIGURE + r")|"
+RECORDING = (r"lec(ture)?s? \d+(" + _A + r"s)? (videos?|recordings?|captions?" + _NOT_FIGURE + r")|"
              r"lecture(" + _A + r"s)? (videos?|recordings?|captions?" + _NOT_FIGURE + r")|"
              r"recorded lectures?|panopto|"
              r"(videos?|recordings?) (for|of|from|on) " + _LECTURE + r"|captions for " + _LECTURE + _NOT_FIGURE + r"|"
@@ -104,7 +107,7 @@ RECORDING = (r"lectures? \d+(" + _A + r"s)? (videos?|recordings?|captions?" + _N
              r"no audio|(missing|without|silent) audio|"
              + _MEDIA + r"( \d+)?( (has|had|have|got|gets|with|plays|played|still))+ no sound|no sound (in|on|for|from|during) (the |this |that |a )?" + _MEDIA + r"|"
              r"audio (is |was |keeps )?(missing|silent|gone|cuts?( out)?|drops?( out)?)|"
-             r"(the|this|that) recordings? (" + _NOT + r") (up|posted)")
+             r"((the|this|that)( \w+)?|[\w']+" + _A + r"s) recordings? (" + _NOT + r") (up|posted)")
 
 # What makes a thread important: the brief's exam-term list.
 TERMS = re.compile(r"\b(exams?|midterms?|finals?|scope|coverage|covered|cheat[- ]?sheets?|crib|"
@@ -115,7 +118,7 @@ CATEGORIES = re.compile(r"exam|midterm|final|logistic|announcement|admin", re.I)
 # Tags, in digest order. An item is listed under every tag it carries, so newest-first holds
 # within each tag.
 TAGS = [
-    ("scope", re.compile(r"\b(scope|cover(s|ed|age)?|up to|through|lectures? \d+|chapters?|"
+    ("scope", re.compile(r"\b(scope|cover(s|ed|age)?|up to|through|lec(ture)?s? \d+|chapters?|"
                          r"topics?|included|not on the (exam|midterm|final)|on the (exam|midterm|final))\b", re.I)),
     ("allowed-materials", re.compile(r"\b(cheat[- ]?sheets?|crib|calculators?|open[- ]book|"
                                      r"closed[- ]book|notes? (are |is )?allowed|allowed|formula sheets?)\b", re.I)),
