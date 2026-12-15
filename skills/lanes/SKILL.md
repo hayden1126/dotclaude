@@ -703,7 +703,7 @@ what").
 
 Before any AskUserQuestion, in a lane or the lead:
 
-1. Check each claim in the ask against the code yourself, not from an agent's report.
+1. Check each claim in the ask against the code yourself, not from an agent's report. A predicted effect is a claim: measure its reach first, or write "unmeasured".
 2. Name every other live lane whose file the ask mentions.
 3. Restate the scope against the brief, and say so if this grows it.
 4. If the user skipped a question, say so before asking its parts again.
