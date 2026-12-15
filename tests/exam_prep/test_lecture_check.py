@@ -181,6 +181,8 @@ class LecturePlan(unittest.TestCase):
              "the depth label is Know cold, Use, Recognize or Not on <exam>, its words alone (S33)"),
             (("| Depth: Use | Given: none | Notes: [§2.1]", "| Depth: Use: walks | Given: none | Notes: [§2.1]"),
              "the depth label is Know cold"),
+            (("| Depth: Use | Given: none | Notes: [§2.1]", "| Depth: Not on Exam 2: skim | Given: none | Notes: [§2.1]"),
+             "the depth label is Know cold"),
             (("| Given: none | Notes: [§2.1]", "| Given: | Notes: [§2.1]"),
              "Given is empty: what the exam provides for it, or none"),
             (("| Given: none | Notes: [§2.1]", "| Notes: [§2.1]"), "a row is K. <YYYY-MM-DD>"),
@@ -195,10 +197,33 @@ class LecturePlan(unittest.TestCase):
         rc, out, err = self.run_on(self.edited((row3, row3.replace("(30 min)", "(31 min)")),
                                                ("(30 min)\n\n3.", "(31 min)\n\n3."), ("70 min at", "71 min at")))
         self.assertEqual((rc, err), (0, ""), out)
+        # Not on <exam>, its words alone, passes.
+        rc, out, err = self.run_on(self.edited(("| Depth: Use | Given: none | Notes: [§2.1]",
+                                                "| Depth: Not on Exam 2 | Given: none | Notes: [§2.1]")))
+        self.assertEqual((rc, err), (0, ""), out)
         bare = re.sub(r" \| Notes: [^\n]*", "", read(FIXTURE))
         rc, out, err = self.run_on(bare)
         self.assertEqual((rc, err), (0, ""))
         self.assertIn("0 links into the notes", out)
+
+    def test_one_row_per_lecture(self):
+        # A second row with the same date and title fails, naming both lines, on the same day and
+        # across days; the same title on another date is another lecture and passes.
+        row2 = "2. 2026-02-05 Counting rules (Unit 1): watch 5:00-35:00 (20 min)"
+        row3 = "3. 2026-02-10 Graphs and walks (Unit 2): watch 40:00-1:25:00 (30 min)"
+        message = ("a second row for the lecture 2026-02-05 Counting rules (line 10): one row per "
+                   "lecture, never split across rows or days")
+        across = self.edited((row3, "3. 2026-02-05 Counting rules (Unit 1): watch 35:00-1:20:00 (30 min)"))
+        self.fails(across, message, "3. 2026-02-05")
+        same_day = self.edited(("## Day 1: 2026-03-02 (40 min)", "## Day 1: 2026-03-02 (60 min)"),
+                               ("70 min at", "90 min at"), ("3 lectures", "4 lectures"),
+                               (row2, row2.replace("5:00-35:00", "35:00-1:05:00")),
+                               ("\n\n## Day 2", "\n" + row2.replace("2.", "3.", 1) + " | Depth: Use | Given: none"
+                                + "\n\n## Day 2"), (row3, row3.replace("3.", "4.", 1)))
+        self.fails(same_day, message, "3. 2026-02-05")
+        self.assertIn("## Day 2", same_day[same_day.index("3. 2026-02-05"):])
+        rc, out, err = self.run_on(across.replace("3. 2026-02-05", "3. 2026-02-06"))
+        self.assertEqual((rc, err), (0, ""), out)
 
     def test_a_row_outside_a_day(self):
         row = "9. 2026-02-01 Intro (Unit 0): watch 0:00-15:00 (10 min) | Depth: Recognize | Given: none"

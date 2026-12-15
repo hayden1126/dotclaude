@@ -16,8 +16,9 @@ the day count; a day's minutes aren't its rows' sum, or a day has no rows; a day
 order or off the format, or a day's date isn't after the one before; a time isn't `mm:ss` under an
 hour or `h:mm:ss` from an hour on (`62:03` and `0:45:00` fail: write `1:02:03` and `45:00`), or a
 span's start isn't before its end; a row's minutes differ from its span divided by the speed by
-more than 1; the depth label isn't one of S33's (Know cold, Use, Recognize, Not on <exam>), its
-words alone; Given is empty; a notes link's id isn't an id in the notes page, the notes links
+more than 1; two rows name the same lecture (its date and title), on one day or across days, since
+a lecture has one row (both lines named); the depth label isn't one of S33's (Know cold, Use,
+Recognize, Not on <exam>), its words alone (`Not on Exam 2: skim` fails); Given is empty; a notes link's id isn't an id in the notes page, the notes links
 don't share one https:// base (the published page), or a notes link is written in another form
 (cram_check.py's notes_links and OTHER_LINK, imported rather than copied, name which); ## Skip is
 missing, not last, or holds no item; another heading appears; or a `{{` placeholder is left.
@@ -65,8 +66,9 @@ ROW = re.compile(r"^(\d+)\. (\d{4}-\d{2}-\d{2}) (\S.*?) \(([^()]+)\): watch (\d+
                  r" \((\d+) min\)$")
 ROW_FORM = ("K. <YYYY-MM-DD> <lecture title> (<unit>): watch <start>-<end> (m min) | Depth: <label> | "
             "Given: <what the exam provides, or none> | Notes: [§x.y](URL#id)")
-# The depth label (S33), its words alone, as cram_check.py reads it.
-DEPTH = re.compile(r"Know cold|Use|Recognize|Not on \S.*")
+# The depth label (S33), its words alone, as cram_check.py reads it: `Not on <exam>` takes no more
+# words after a colon (`Not on Exam 2: skim` fails).
+DEPTH = re.compile(r"Know cold|Use|Recognize|Not on [^:|\s][^:|]*")
 # A Notes field: one or more notes links, each a needs-list item's form (cram_check.py's NEED).
 NOTES = re.compile(rf"{cram_check.NEED}(?:, {cram_check.NEED})*")
 # With --plain, a Notes field names its sections as text: `§x.y Title` items joined by `, `, so a
@@ -144,7 +146,7 @@ def check(lines, ids, plain=False):
     for plain-text notes, whose rows name their sections as text."""
     bad, links, days = [], [], []
     intro, skip, skip_items, section = None, None, 0, None
-    rows = 0
+    rows, seen = 0, {}
     if not lines or not TITLE.match(lines[0][1]):
         bad.append(f"{lines[0][0] if lines else 1}: the file starts with its # Lecture plan: <exam> title")
     for k, (n, t) in enumerate(lines):
@@ -201,6 +203,12 @@ def check(lines, ids, plain=False):
             minutes = check_row(n, t, intro[3] if intro else None, plain, bad)
             if minutes is not None:
                 days[-1]["rows"].append(minutes)
+                m = ROW.match(t.split(" | ")[0])
+                lecture = (m.group(2), m.group(3))
+                if lecture in seen:
+                    bad.append(f"{n}: a second row for the lecture {lecture[0]} {lecture[1]} (line "
+                               f"{seen[lecture]}): one row per lecture, never split across rows or days")
+                seen.setdefault(lecture, n)
         elif section == "skip" and t.startswith("-"):
             if SKIP_ITEM.match(t):
                 skip_items += 1
