@@ -738,7 +738,9 @@ merge, as that step says.
    (the first set PLAN.md's `Timed practice:` line lists whose MANIFEST.md row isn't
    `attempted`), with or without mocks: they bring the paper and the misses (the part, and why it went
    wrong), or `no misses`; its `helped` parts, the parts they marked themselves and the questions
-   they asked go in `_build/logs/tutor.md`, as item 2 says. On their word that they sat it, record the set attempted with today's
+   they asked go in `_build/logs/tutor.md`, as item 2 says. A question during the sit follows
+   `09-tutor` Step 7's timed-sit rule (FB-199): the method from the notes only, until the set is
+   attempted. On their word that they sat it, record the set attempted with today's
    date, as `09-tutor` records an attempt: its own MANIFEST.md row's Answers cell becomes `no,
    attempted YYYY-MM-DD` or `yes, attempted YYYY-MM-DD`, and STATUS logs the attempt and each miss,
    as item 2 does for a mock. From then its official solution may be quoted (S7), and each

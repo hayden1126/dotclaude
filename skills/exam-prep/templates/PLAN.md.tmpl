@@ -27,7 +27,9 @@ question 9, FB-031); with `lectures`, its source names the speed the student wat
 `08-practice` step 7 writes a lecture plan beside the cram order.
 The Pilot line is `none` (the default) or the unit the student chose to have built and published
 first (`00-intake` question 9, `11-next-exam` question 11, FB-127): the build stops once that unit
-is published, for the student's comments (`06-site`'s "A pilot").
+is published, for the student's comments. The stop happens once: STATUS's `Pilot: <unit> done`
+line clears it, and the relaunched build runs the other units without stopping (`06-site`'s "A
+pilot for a new format").
 
 - Scope authority: {{<WORK: the document or set that mirrors the exam, e.g. PE1> mirrors the exam, so scope and the mocks follow it | full coverage, mock shapes beyond the review}} ({{SOURCE}})
 - Sources: the `in` rows of `MANIFEST.md`; `reserved` and `out` rows are never opened, but for the graded previous exam's `out` row, read once into its shape file (`11-next-exam` step 4, FB-182) ({{SOURCE}})
@@ -56,7 +58,7 @@ is published, for the student's comments (`06-site`'s "A pilot").
 | 2 | Notes page | `_build/notes.html`, a private artifact | `verify_page.mjs` passes, URL in STATUS |
 | 3 | Cheat sheet, only if allowed: one exam sheet, or, when the Mocks line names mocks, a mock sheet with nothing derived from the mocks and a final sheet that adds those items after the attempt. With no sheet allowed, the notes page's Review view when the Review view line gives minutes, in place of the sheets | `cheatsheet/`; the Review view: `.rv` tags in `notes/` and `_build/frag/` | `check_pdf.py` passes on each sheet; the Review view: `assemble.py` passes within the Review view line's minutes, `verify_page.mjs` passes in both views, the notes page republished |
 | 4 | Mock exams, quarantined keys, mock pages, {{ONLY IF THE MOCKS LINE NAMES SLUGS}} | `practice/mock-<slug>.md` (slugs `{{EXAM_SLUG}}`, `{{EXAM_SLUG}}-<n>`, `{{EXAM_SLUG}}-harder`), each keyed by `practice/mock-<slug>-key.md` | the key script prints KEY OK for each (with a checker, every computable value asserted); the cold solver's disagreements are settled; `mock_leak.py` prints LEAK OK on each mock page |
-| 5 | Cram order, offered the night before | `practice/cram-order.md` | every item points into the verified notes (a link, or plain-text notes' `§x.y` title); `cram_check.py` prints CRAM OK |
+| 5 | Cram order, offered the night before | `practice/cram-order.md` | every item points into the verified notes (a link, or plain-text notes' `§x.y` title); `cram_check.py` prints CRAM OK; with `Study: lectures`, `practice/lecture-plan.md`, and `lecture_check.py` passes with the cram order beside it |
 | 6 | Checker, {{ONLY IF SOMETHING IS COMPUTABLE}} | `_build/verify/` | its self-test checks every official part (or skips one it can't compute) |
 | 7 | Watch list, {{ONLY IF THE WATCH LIST LINE SAYS YES}} | `practice/videos.json`, `practice/videos.html`, a private artifact | `videos.py` exits 0, `verify_page.mjs` and `verify_videos.mjs` pass (the latter when it has segments), LEAK OK while a mock is untaken, URL in STATUS |
 

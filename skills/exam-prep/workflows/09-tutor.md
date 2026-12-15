@@ -105,7 +105,9 @@ picks it up.
   (answering it spends the rehearsal); asked again, the method from the notes, cited, never worked
   on the mock's numbers: its key, and the reference run on its instance, stay closed until the
   attempt. The same holds for a question asked during the mock's own sit (`08-practice` step 8.1):
-  the part is then `helped` (Step 7).
+  the part is then `helped` (Step 7). A question during a sit on a staff practice paper or a
+  timed-practice set the student hasn't attempted follows Step 7's timed-sit rule (FB-199): the
+  method from the notes, never the part's answer or official solution until the set is attempted.
 
 A question asked inside a walk-through or a quiz is Step 5's: answer it in place, then hold. Don't
 post the next part until the student is done asking (A1.C20).
@@ -491,7 +493,8 @@ answers file's row, which may solve several sets.
   pushback, then the method from the notes, never the mock's numbers; the part is then `helped`.
   On a staff practice paper or a timed-practice set the student hasn't attempted, a mid-sit
   question gets the method from the notes, never the part's answer or its official solution until
-  the set is attempted; the part is then `helped`. A part the student marks themselves against the key is logged with their verdict, and for a miss,
+  the set is attempted; the part is then `helped`. Asked again after the method, the student
+  decides, as FB-163 says: one line of pushback, then the answer; the part stays `helped`. A part the student marks themselves against the key is logged with their verdict, and for a miss,
   their reason in What went wrong. This section, with the day's Questions section, is the sit's
   one record: STATUS holds only the `Tutor:` line below, in its sit form, and the attempt
   (`08-practice` step 8.2,

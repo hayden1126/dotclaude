@@ -681,8 +681,8 @@ evidence ids.
     cumulative; the Decisions line's source is `cumulative` only when question 2's answer made the
     exam cumulative (`11-next-exam` step 3) (round 4 review).
   - FB-127: a reopen's launch with a pilot says the build stops for the student's comments once
-    the pilot is published, as `00-intake` step 8 does (`11-next-exam` step 6); FB-127's Home gains
-    `t:plan` (round 4 review).
+    the pilot is published, while STATUS has no `Pilot: <unit> done` line, as `00-intake` step 8
+    does (`11-next-exam` step 6); FB-127's Home gains `t:plan` (round 4 review).
   - FB-031: a reopen's launch, pointing at `00-intake` step 8, names the lecture plan's path and
     Day 1 date too (`11-next-exam` step 6); `08-practice`'s Done when names the lecture plan,
     `lecture_check.py` passing with the cram order's `**Lecture plan:**` line, with mocks and
@@ -772,8 +772,29 @@ evidence ids.
     caption on figure 2"), as it drops any figure's caption (`scripts/ed-pull`); FB-045's Home gains
     `t:lecture-plan` (round 4 review).
   - FB-031: a depth question is written "a question about how deep a topic is tested" (`09-tutor`
-    step 5, FB-031's rule); `11-next-exam` row 03's own-page clause ends "the cut-line clauses
-    above apply to the one page only" (round 4 review).
+    step 5, FB-031's rule) (round 4 review).
+  - FB-183: `11-next-exam` row 03's own-page clause ends "the cut-line clauses above apply to the
+    one page only" (round 4 review).
+  - FB-183: in both forms new material goes in new sections after the last, no id or file is
+    reused, and new coverage-matrix and How it's tested rows are added; a short addition as a new
+    subsection in an old section, the `Diagram-taught: pre-S11` line and row 04's old-section
+    subsection apply to the one page only, so on a page of its own all new material goes in new
+    sections and the old ones stay frozen in `notes/<old-slug>/` (`11-next-exam` rows 03 and 04)
+    (round 4 review).
+  - FB-127: on the relaunch after a pilot (STATUS holds a `Pilot: <unit> done` line), only step
+    6's pilot clause and launch prompt apply: no tag, archive or reconcile report again, no `step
+    6 done` log, and the next-step line stays `04 step 3, the units after the pilot`
+    (`11-next-exam` step 6) (round 4 review).
+  - FB-127: PLAN.md's Pilot line says the stop happens once: STATUS's `Pilot: <unit> done` line
+    clears it (`templates/PLAN.md.tmpl`, `06-site`'s "A pilot for a new format") (round 4
+    review).
+  - FB-199: a question during a sit on a staff practice paper or a timed-practice set the student
+    hasn't attempted follows `09-tutor` step 7's rule, from step 2's routes and `08-practice` step
+    8.6; asked again after the method, the student decides as FB-163 says (one line of pushback,
+    then the answer), and the part is `helped` (`09-tutor` steps 2 and 7) (round 4 review).
+  - FB-031: PLAN.md's row 5 Done when adds, with `Study: lectures`, `practice/lecture-plan.md`
+    and `lecture_check.py` passing with the cram order beside it, as `08-practice`'s Done when
+    says (`templates/PLAN.md.tmpl`) (round 4 review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and
