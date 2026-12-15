@@ -317,7 +317,9 @@ class Digest(Hub):
         missing sound count only beside a lecture, a recording or a video. A missing, not-up or
         not-uploaded recording or video and a caption count only as a lecture's (the one bare
         form: "the", "this" or "that recording" that isn't up or posted), and "audio out" alone
-        doesn't count. The caption case names lecture 4, so it keeps its scope tag."""
+        doesn't count. Captions count after a lecture number and as "captions for" a lecture;
+        "of" and "on" aren't taken, since "the caption of lecture 4's figure" would then count.
+        The caption cases name lecture 4, so they keep its scope tag."""
         kept = ["Lecture 12 video: audio cuts out",
                 "the recording for Monday's lecture has no audio",
                 "is there a replacement recording?",
@@ -330,6 +332,11 @@ class Digest(Hub):
                 "the recording has no sound",
                 "there is no sound on the video",
                 "the lecture captions are out of sync",
+                "Lecture 5 captions are out of sync",
+                "Lecture 5's captions are missing",
+                "Lecture 5\u2019s captions are missing",
+                "the captions for lecture 5 are missing",
+                "are there captions for today's lecture?",
                 "the recording of today's lecture is silent",
                 "the recording of today\u2019s lecture is silent",
                 "the recording from todays lecture is silent",
@@ -342,6 +349,7 @@ class Digest(Hub):
                    "the lecture said there's no sound proof system",
                    "my demo video is up",
                    "The caption of lecture 4's figure 2 is wrong",
+                   "the caption for lecture 4's figure 2 is wrong",
                    "my demo video wasn't uploaded",
                    "the video is missing from my submission",
                    "plug the mic into the audio out jack",
@@ -363,8 +371,8 @@ class Digest(Hub):
         """FB-045: no two alternatives inside a repeated group of the recording terms match the
         same text. Before round 4's fix, "today's" matched two of them, so each copy doubled the
         search: n=20 took 0.25 s, n=60 would never finish. The search runs in a child process
-        with a timeout, so a regression fails instead of hanging the suite."""
-        crafted = "recording of " + "today's " * 60 + "x"
+        with a timeout, so a regression fails instead of hanging the suite. The "captions for"
+        a lecture form is checked the same way."""
         code = (
             "import importlib.machinery, importlib.util, sys, time\n"
             "loader = importlib.machinery.SourceFileLoader('ed_pull', sys.argv[1])\n"
@@ -376,15 +384,17 @@ class Digest(Hub):
             "why = (ed_pull.important(post), ed_pull.important(body), ed_pull.tags_of(sys.argv[2]),\n"
             "       ed_pull.quote(sys.argv[2]))\n"
             "print(time.monotonic() - start, why[:3])\n")
-        try:
-            r = subprocess.run([sys.executable, "-I", "-c", code, SCRIPT, crafted],
-                               capture_output=True, text=True, timeout=20)
-        except subprocess.TimeoutExpired:
-            self.fail("the recording terms took over 20 s on a crafted post of 60 possessives")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        took, why = r.stdout.split(" ", 1)
-        self.assertLess(float(took), 1.0)
-        self.assertEqual(why.strip(), "([], [], [])")
+        for crafted in ("recording of " + "today's " * 60 + "x",
+                        "captions for " + "today's " * 60 + "x"):
+            try:
+                r = subprocess.run([sys.executable, "-I", "-c", code, SCRIPT, crafted],
+                                   capture_output=True, text=True, timeout=20)
+            except subprocess.TimeoutExpired:
+                self.fail("the recording terms took over 20 s on a crafted post of 60 possessives")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            took, why = r.stdout.split(" ", 1)
+            self.assertLess(float(took), 1.0)
+            self.assertEqual(why.strip(), "([], [], [])")
 
 
 class Cursor(Hub):

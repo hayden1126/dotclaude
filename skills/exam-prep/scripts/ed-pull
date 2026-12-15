@@ -75,8 +75,9 @@ TOKEN_LINE = re.compile(rb"^[ \t]*(?:export[ \t]+)?ED_API_TOKEN=(.*)$")
 # lecture's ("Lecture 5's recording isn't up"; "my demo video wasn't uploaded" and "the video is
 # missing from my submission" don't). The one bare form is the course's own: "the", "this" or
 # "that recording" that isn't up or hasn't been posted. A caption counts only as a lecture's
-# ("lecture captions", "the captions on the lecture video"; "the caption of lecture 4's figure"
-# doesn't). A re-recording and missing sound count only beside a lecture, a recording or a video
+# ("lecture captions", "Lecture 5's captions", "captions for lecture 5", "the captions on the
+# lecture video"; "the caption of lecture 4's figure" doesn't, so "captions of" or "on" a lecture
+# isn't taken). A re-recording and missing sound count only beside a lecture, a recording or a video
 # ("I re-recorded my demo" and "a sound proof system" don't); audio counts when it is missing,
 # silent, gone, cuts out or drops out, never as a bare "audio out" (a jack).
 # No two alternatives inside a repeated group match the same text (the words before "lecture"
@@ -86,9 +87,9 @@ _A = r"['\u2019]"
 _LECTURE = r"(the |this |last |todays |[\w']+" + _A + r"s )*lectures?"
 _MEDIA = r"(lectures?|recordings?|videos?|panopto)"
 _NOT = r"(is|are|was|were)(n" + _A + r"t| not)|(has|have|had)(n" + _A + r"t| not) been|not"
-RECORDING = (r"lectures? \d+(" + _A + r"s)? (videos?|recordings?)|lecture(" + _A + r"s)? (videos?|recordings?|captions?)|"
+RECORDING = (r"lectures? \d+(" + _A + r"s)? (videos?|recordings?|captions?)|lecture(" + _A + r"s)? (videos?|recordings?|captions?)|"
              r"recorded lectures?|panopto|"
-             r"(videos?|recordings?) (for|of|from|on) " + _LECTURE + r"|"
+             r"(videos?|recordings?) (for|of|from|on) " + _LECTURE + r"|captions for " + _LECTURE + r"|"
              r"replacement (videos?|recordings?|audio)|"
              r"re-?record(ed|ing) (" + _LECTURE + r"|(the |this |a |that )?(videos?|recordings?))|"
              r"lectures?( \d+)? (was |were |is |has been |have been |got |being |will be )?re-?recorded|"
