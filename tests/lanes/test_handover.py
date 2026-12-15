@@ -7,6 +7,7 @@ import glob
 import json
 import os
 import shlex
+import shutil
 from unittest import mock
 
 import test_cli  # by module: a class imported by name would have its tests collected here too
@@ -54,8 +55,31 @@ class Handover(HandoverBase):
         self.assertIn("lane chart-fix handed over; archived to", out)
         self.assertIn("branch chart-fix kept", out)
         # Not opted in: the branch is the id, so the receiver names it.
-        self.assertIn("then `lane new chart-fix --branch chart-fix --reuse-branch`", out)
+        # No ledger lists lanes in a repo not opted in, so the receiver has nothing to sync.
+        self.assertIn("On the receiving device: `lane new chart-fix --branch chart-fix "
+                      "--reuse-branch`", out)
+        self.assertNotIn("lane sync", out)
         self.assertEqual(json.loads(self.lane("ls", "--json")), [])
+
+    def test_the_receiver_s_lane_starts_on_origins_branch_in_a_repo_not_opted_in(self):
+        # Not opted in, `new` asks origin for the branch only with --reuse-branch, and then
+        # starts there, as in an opted-in repo (test_coord.HandoverMoves).
+        self.ready()
+        head = self.git("rev-parse", "HEAD", cwd=self.path).strip()
+        base = self.git("rev-parse", "origin/main").strip()
+        self.assertNotEqual(head, base)
+        out = self.lane("handover", "chart-fix")
+        self.assertTrue(out.rstrip().endswith("`lane new chart-fix --branch chart-fix "
+                                              "--reuse-branch` in its main checkout"), out)
+        # The receiver is another device: no local branch of that name (one would make `worktree
+        # add -b` refuse, as it always has).
+        self.git("branch", "-D", "chart-fix")
+        out = self.lane("new", "chart-fix", "--branch", "chart-fix", "--reuse-branch")
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.path).strip(), head)
+        self.assertIn(f"from origin/chart-fix ({head[:12]})", out)
+        self.assertNotIn("git merge", out)
+        rec = self.lane_json("chart-fix")
+        self.assertEqual((rec["base_sha"], rec.get("reused")), (base, True))
 
     def test_a_lane_with_nothing_running_hands_over(self):
         self.ready()
@@ -126,7 +150,6 @@ class Handover(HandoverBase):
         out = self.lane("handover", "chart-fix")
         self.assertIn("branch feat kept", out)
         self.assertIn("--branch feat --reuse-branch", out)
-        self.assertIn("origin/feat", out)
         self.assertEqual(self.archived()["state"], "handed-over")
         self.assertEqual(self.git("rev-parse", "feat").strip(), head)
 
@@ -191,6 +214,20 @@ class Handover(HandoverBase):
         self.assertEqual(self.archived()["state"], "handed-over")
         self.assertEqual(self.git("rev-parse", "chart-fix").strip(), head)
 
+    def test_a_locked_registration_names_handover(self):
+        # Lead L1: remove_worktree's refusals named `done` when handover called it. The tree is
+        # gone (a drive not mounted), so removable's own lock check never runs: git refuses a
+        # locked worktree there too, and so does the removal.
+        self.ready()
+        self.git("worktree", "lock", self.path)
+        shutil.rmtree(self.path)
+        p = self.run_lane("handover", "chart-fix")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("worktree is locked, so `handover` won't remove it", p.stderr)
+        self.assertIn("rerun `lane handover chart-fix`", p.stderr)
+        self.assertNotIn("done", p.stderr)
+        self.assertIsNone(self.archived())
+
     def test_cmd_handover_releases_the_finishing_lock(self):
         self.ready()
         lane_mod = test_cli.load_lane_script()
@@ -199,6 +236,21 @@ class Handover(HandoverBase):
             with self.assertRaises(lane_mod.LaneError):
                 lane_mod.cmd_handover(None)
         self.assertEqual(lane_mod.DONE_HELD, [])
+
+
+class HandoverLeads(HandoverBase, test_cli.LeadChain):
+    """handover is a lead act (LEAD_ACTS), as done and park are: lead_only, so only the lead runs
+    it, and one that succeeds records its session as the lead (test_cli.LeadAct)."""
+
+    def test_a_handover_takes_the_lead(self):
+        self.ready()
+        _, res = self.act(["handover", "nope"])
+        self.assertEqual(res["rc"], 1)
+        self.assertIsNone(self.lead())  # a refused one never takes it
+        pid, res = self.act(["handover", "chart-fix"], sid="sess-main-0002")
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertLead(pid, "sess-main-0002")
+        self.assertEqual(self.archived()["state"], "handed-over")
 
 
 class HandoverRefusals(HandoverBase):
@@ -213,13 +265,13 @@ class HandoverRefusals(HandoverBase):
         self.assertUntouched(p, claude)
 
     def test_head_in_the_base_but_not_on_origins_branch(self):
-        # park's pushed_check passes a HEAD the base holds; the receiver merges origin/<branch>,
-        # so handover needs HEAD on that branch itself.
+        # park's pushed_check passes a HEAD the base holds; the receiver's lane starts on
+        # origin/<branch>, so handover needs HEAD on that branch itself.
         self.ready(push=False)
         self.git("push", "-q", "origin", "chart-fix:main", cwd=self.path)
         (claude,) = self.claude()
         p = self.run_lane("handover", "chart-fix")
-        self.assertIn("is not on origin/chart-fix, which the receiver merges", p.stderr)
+        self.assertIn("is not on origin/chart-fix, where the receiver's lane starts", p.stderr)
         self.assertIn("`git push origin chart-fix`", p.stderr)
         self.assertIn("rerun `lane handover chart-fix`", p.stderr)
         self.assertUntouched(p, claude)
