@@ -76,14 +76,15 @@ TOKEN_LINE = re.compile(rb"^[ \t]*(?:export[ \t]+)?ED_API_TOKEN=(.*)$")
 # uploaded" and "the video is missing from my submission" don't). So does one a lecture never had:
 # "lecture 12 has no recording", "lec 12 had no video", "no recording for Monday's lecture", "was
 # Tuesday's lecture recorded?", "lecture 12 wasn't recorded", "lecture 12 doesn't have a recording",
-# "lecture 12 is missing a recording", each with one lecture number, two ("lectures 12 and 13",
-# "lectures 12-13", "lectures 12, 13") or none. "Missing recording" needs no lecture
-# beside it, since a thread's title rarely names one ("Missing recording from 11/3"), but never
-# counts after my, your, our, his, her or their, the student's own; a bare "no recording" isn't
-# taken ("no recording devices in the exam"). A lecture number may follow "lec" or "lecs" as well
-# as "lecture" or "lectures". The other bare form is the course's own: "the", "this" or "that
-# recording", with one modifier word ("the Zoom recording") or a possessive in its place ("Today's
-# recording"), that isn't up or hasn't been posted ("my demo recording isn't up" doesn't count).
+# "lecture 12 is missing a recording". Every form that names a lecture is built on _LECTURE_N, so
+# each takes one lecture number, two ("lectures 12 and 13", "lectures 12-13", "lectures 12, 13")
+# or none, and a number may follow "lec" or "lecs" as well as "lecture" or "lectures". "Missing
+# recording" needs no lecture beside it, since a thread's title rarely names one ("Missing
+# recording from 11/3"), but never counts after my, your, our, his, her or their, the student's
+# own; a bare "no recording" isn't taken ("no recording devices in the exam"). The other bare form
+# is the course's own: "the", "this" or "that recording", with one modifier word ("the Zoom
+# recording") or a possessive in its place ("Today's recording"), that isn't up or hasn't been
+# posted ("my demo recording isn't up" doesn't count).
 # The modifier is never one of those six words: "I noticed that my recording isn't up" is the
 # student's own recording. A caption counts only as a lecture's ("lecture captions", "Lecture 5's captions",
 # "captions for lecture 5", "the captions on the lecture video"; "the caption of lecture 4's figure"
@@ -99,34 +100,34 @@ TOKEN_LINE = re.compile(rb"^[ \t]*(?:export[ \t]+)?ED_API_TOKEN=(.*)$")
 # one \w+ and its 's: a class holding the apostrophe too would rescan a run of a'a'a' from each of
 # its letters, in quadratic time.
 _A = r"['\u2019]"
-# Right after a caption form: no figure, slide or diagram follows (a lecture number between, then
-# a possessive or of, on, for or in). The lookahead holds no repeated group, so the search
-# stays linear.
-_NOT_FIGURE = (r"(?!( \d+)?(" + _A + r"s| (of|on|for|in)( the| this| that| a| its)?) "
-               r"(figures?|slides?|diagrams?)\b)")
-_LECTURE = r"(the |this |last |todays |[\w']+" + _A + r"s )*lectures?"
 # One lecture number, or two ("12 and 13", "12, 13", "12 & 13", "12-13", the hyphen or an en dash).
-_NUMBERS = r"\d+(( and |, | & |[-\u2013])\d+)?"
+_SECOND = r"( and |, | & |[-\u2013])\d+"
+_NUMBERS = r"\d+(" + _SECOND + r")?"
 # A lecture by its number, two by theirs, or the bare word.
 _LECTURE_N = r"(lec(ture)?s? " + _NUMBERS + r"|lectures?)"
-_MEDIA = r"(lectures?|recordings?|videos?|panopto)"
+_LECTURE = r"(the |this |last |todays |[\w']+" + _A + r"s )*" + _LECTURE_N
+# Right after a caption form: no figure, slide or diagram follows (the lecture numbers the form
+# left unread between, then a possessive or of, on, for or in). The lookahead holds no repeated
+# group, so the search stays linear.
+_NOT_FIGURE = (r"(?!( \d+)?(" + _SECOND + r")?(" + _A + r"s| (of|on|for|in)( the| this| that| a| its)?) "
+               r"(figures?|slides?|diagrams?)\b)")
+_MEDIA = r"(" + _LECTURE_N + r"|(recordings?|videos?|panopto)( \d+)?)"
 _NOT = r"(is|are|was|were)(n" + _A + r"t| not)|(has|have|had)(n" + _A + r"t| not) been|not"
-RECORDING = (r"lec(ture)?s? \d+(" + _A + r"s)? (videos?|recordings?|captions?" + _NOT_FIGURE + r")|"
-             r"lecture(" + _A + r"s)? (videos?|recordings?|captions?" + _NOT_FIGURE + r")|"
-             r"recorded lectures?|panopto|"
+RECORDING = (_LECTURE_N + r"(" + _A + r"s)? (videos?|recordings?|captions?" + _NOT_FIGURE + r")|"
+             r"recorded " + _LECTURE_N + r"|panopto|"
              r"(videos?|recordings?) (for|of|from|on) " + _LECTURE + r"|captions for " + _LECTURE + _NOT_FIGURE + r"|"
              r"replacement (videos?|recordings?|audio)|"
              r"re-?record(ed|ing) (" + _LECTURE + r"|(the |this |a |that )?(videos?|recordings?))|"
-             r"lectures?( \d+)? (was |were |is |has been |have been |got |being |will be )?re-?recorded|"
+             + _LECTURE_N + r" (was |were |is |has been |have been |got |being |will be )?re-?recorded|"
              + _LECTURE_N + r" (has|have|had) no (recordings?|videos?)|"
              + _LECTURE_N + r" (does|do|did)(n" + _A + r"t| not) have (a |any )?(recordings?|videos?)|"
              + _LECTURE_N + r" (is|are) missing (a |its |the )?(recordings?|videos?)|"
              + r"".join(rf"(?<!\b{own} )" for own in ("my", "your", "our", "his", "her", "their"))
-             + r"missing recordings?|no recordings? (for|of|from) (" + _LECTURE + r"|lecs? \d+)|"
-             r"(was|were) (" + _LECTURE + r"( " + _NUMBERS + r")?|lec(ture)?s? " + _NUMBERS + r") recorded|"
+             + r"missing recordings?|no recordings? (for|of|from) " + _LECTURE + r"|"
+             r"(was|were) " + _LECTURE + r" recorded|"
              + _LECTURE_N + r" (" + _NOT + r") recorded|"
              r"no audio|(missing|without|silent) audio|"
-             + _MEDIA + r"( \d+)?( (has|had|have|got|gets|with|plays|played|still))+ no sound|no sound (in|on|for|from|during) (the |this |that |a )?" + _MEDIA + r"|"
+             + _MEDIA + r"( (has|had|have|got|gets|with|plays|played|still))+ no sound|no sound (in|on|for|from|during) (the |this |that |a )?" + _MEDIA + r"|"
              r"audio (is |was |keeps )?(missing|silent|gone|cuts?( out)?|drops?( out)?)|"
              r"((the|this|that)( (?!(my|your|our|his|her|their)\b)\w+)?|\w+" + _A + r"s) recordings? (" + _NOT + r") (up|posted)")
 

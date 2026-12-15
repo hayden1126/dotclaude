@@ -16,6 +16,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -326,9 +327,9 @@ class Digest(Hub):
         for or in) is a figure's caption. Review round 10: a lecture with no recording or one that
         wasn't recorded counts, and so does a missing recording, but for the student's own. Review
         round 11: so does one that doesn't have a recording or is missing one, and each of these
-        takes two lecture numbers. The
-        caption cases name lecture 4, so they keep its
-        scope tag."""
+        takes two lecture numbers. Review round 12: every form that names a lecture takes two
+        numbers, and "lec" as "lecture". The caption cases name lecture 4, so they keep its scope
+        tag."""
         kept = ["Lecture 12 video: audio cuts out",
                 "the recording for Monday's lecture has no audio",
                 "is there a replacement recording?",
@@ -388,7 +389,25 @@ class Digest(Hub):
                 "were lecs 12-13 recorded",
                 "lectures 12, 13 weren't recorded",
                 "no recordings for lectures 12 and 13",
-                "no recordings of lecs 12-13"]
+                "no recordings of lecs 12-13",
+                # Review round 12: every form that names a lecture, with two numbers and with "lec".
+                *(form.format(lecture) for lecture in ("Lectures 12 and 13", "lec 12", "lecs 12-13") for form in (
+                    "{} recordings aren't up",
+                    "{}'s captions are missing",
+                    "{} were re-recorded",
+                    "{} re-recorded",
+                    "they re-recorded {}",
+                    "a recorded {} would help",
+                    "the video for {} is blurry",
+                    "captions for {} are missing",
+                    "{} have no recordings",
+                    "{} don't have a video",
+                    "{} are missing recordings",
+                    "no recordings for {}",
+                    "were {} recorded",
+                    "{} weren't recorded",
+                    "{} have no sound",
+                    "there is no sound in {}"))]
         dropped = ["submit a recording of your demo",
                    "the figure captions are cut off",
                    "How does the filter change the audio spectrum?",
@@ -400,6 +419,11 @@ class Digest(Hub):
                    "the caption for lecture 4's figure 2 is wrong",
                    "the captions for lecture 4's figures are cut off",
                    "Lecture 4's caption on figure 2 is wrong",
+                   "the captions for lectures 4 and 5's figures are cut off",
+                   "the captions for lectures 4-5's figures are cut off",
+                   "the caption for lec 4's figure 2 is wrong",
+                   "Lectures 4 and 5's captions on the slides are wrong",
+                   "demos 12 and 13 were re-recorded",
                    "my demo video wasn't uploaded",
                    "the video is missing from my submission",
                    "plug the mic into the audio out jack",
@@ -426,7 +450,7 @@ class Digest(Hub):
                 for t in (thread(1, 1, text, "Thanks.", user=3),
                           thread(1, 1, "A question", text, user=3)):
                     self.assertEqual(ed_pull.important(t), [])
-                self.assertEqual(ed_pull.tags_of(text), ["scope"] if "lecture 4" in text.lower() else [])
+                self.assertEqual(ed_pull.tags_of(text), ["scope"] if re.search("lec(ture)?s? 4", text, re.I) else [])
 
     def test_a_crafted_post_is_searched_in_linear_time(self):
         """FB-045: no two alternatives inside a repeated group of the recording terms match the
@@ -462,7 +486,10 @@ class Digest(Hub):
                               ("were " + "today's " * 20000 + "lectures 12 and 13 x", ["scope"]),
                               ("lectures 12 and 13 don't have any " * 5000, ["scope"]),
                               ("lectures 12, 13 are missing the " * 5000, ["scope"]),
-                              ("lectures " + "1" * 20000 + "-" + "1" * 20000 + " have no x", ["scope"])):
+                              ("lectures " + "1" * 20000 + "-" + "1" * 20000 + " have no x", ["scope"]),
+                              ("captions for lectures " + "1" * 20000 + "-" + "1" * 20000 + "'s slides", ["scope"]),
+                              ("re-recorded " + "today's " * 20000 + "lec and x", []),
+                              ("lectures 12 and 13 have still got " * 5000, ["scope"])):
             try:
                 r = subprocess.run([sys.executable, "-I", "-c", code, SCRIPT], input=crafted,
                                    capture_output=True, text=True, timeout=20)
