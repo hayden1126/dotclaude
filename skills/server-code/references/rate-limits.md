@@ -82,9 +82,10 @@ The client IP must come from the platform or proxy you trust, in the one header 
 
 Never fall back to a shared placeholder such as `"unknown"`. When the header is missing, every request would land in one `ip:unknown` bucket: a global limit that answers 429 to everyone. Instead:
 - the IP is unknown but the user is signed in: skip the IP key, and the per-user key carries the limit;
-- neither is known: use one deliberately low global bucket for anonymous traffic, so it can't run up the bill, and fix the IP header so this path stops firing.
+- neither is known, on login, signup, reset or OTP: key on the email or phone being tried, so one caller can't lock everyone out of signing in;
+- neither is known, anywhere else: use one deliberately low global bucket for anonymous traffic, so it can't run up the bill, and fix the IP header so this path stops firing.
 
-Either way the per-IP key is gone, so say so loudly: warn once at startup when the header isn't configured, and once on the first request that arrives without it. Without the header, limits are per user only, and every anonymous caller shares the one low bucket.
+Either way the per-IP key is gone, so say so loudly: warn once at startup when the header isn't configured, and once on the first request that arrives without it. Without the header, limits are per user or per account tried, and every other anonymous caller shares the one low bucket.
 
 ```ts
 // The one header your platform or proxy sets and overwrites, e.g. "cf-connecting-ip".

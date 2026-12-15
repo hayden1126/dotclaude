@@ -424,6 +424,14 @@ class Repo:
         claim the lead."""
         return self.config_path.removesuffix(".toml") + ".claim.json"
 
+    @property
+    def notes_base_path(self) -> str:
+        """The lead notes' base (read_notes_base): the sha256 of STATUS.md and PLAN.md as this
+        device last published or pulled them, which an explicit `lane lead` compares both sides
+        with. Beside the claim, for its reason: a lane that could write it could make another
+        device's notes overwrite the lead's own."""
+        return self.config_path.removesuffix(".toml") + ".lead-notes.json"
+
     def closing_path(self, lane_id: str) -> str:
         """Where `lane done` records the pane shells it proved lane lane_id's for a rerun (the
         CLI's save_proof), beside the config: `done` signals by it, so only a bare command may
@@ -3322,6 +3330,36 @@ def read_claim(repo: Repo) -> str | None:
     except (ValueError, RecursionError):
         return None
     return claim_stamp(rec.get("at")) if isinstance(rec, dict) else None
+
+
+NOTES_FILES = ("STATUS.md", "PLAN.md")  # the lead's notes, which travel with the lead
+NOTES_BASE_MAX = 512  # bytes of a notes base; a longer one is no base
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def write_notes_base(repo: Repo, hashes: dict) -> None:
+    """Atomic, as write_claim. hashes: each of NOTES_FILES to its sha256 hex, or None (no such
+    file)."""
+    write_json(repo.notes_base_path, {name: hashes.get(name) for name in NOTES_FILES})
+
+
+def read_notes_base(repo: Repo) -> dict | None:
+    """The notes this device last published or pulled ({name: sha256 hex or None} for each of
+    NOTES_FILES), or None when the base is missing, a link, too long, not JSON, nested past
+    json's reach or of another shape."""
+    data = read_head(repo.notes_base_path, NOTES_BASE_MAX + 1)
+    if data is None or len(data) > NOTES_BASE_MAX:
+        return None
+    try:
+        rec = json.loads(data)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(rec, dict) or set(rec) != set(NOTES_FILES):
+        return None
+    if not all(v is None or (isinstance(v, str) and SHA256_RE.fullmatch(v))
+               for v in rec.values()):
+        return None
+    return {name: rec[name] for name in NOTES_FILES}
 
 
 def read_lead(repo: Repo) -> dict | None:
