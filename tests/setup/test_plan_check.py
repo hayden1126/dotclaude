@@ -472,6 +472,15 @@ class Paths(Base):
         reason = self.decide("## Research\nresearch/my notes.md (the record)\n")
         self.assertIn("(path not found: research/my).", reason)
 
+    def test_a_marked_path_with_trailing_words(self):
+        self.research_file("research/my notes.md")
+        for line in ("`research/my notes.md` (the record)", "`research/my notes.md`: the notes",
+                     "[notes](<research/my notes.md>) (the record)"):
+            with self.subTest(line=line):
+                self.assertIsNone(self.decide(f"## Research\n{line}\n"))
+        self.assertIn("(path not found: research/gone.md).",
+                      self.decide("## Research\n`research/gone.md` (saved later)\n"))
+
     def test_only_one_trailing_mark_is_dropped(self):
         self.research_file()
         self.assertIsNone(self.decide("## Research\nresearch/notes.md.\n"))

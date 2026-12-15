@@ -13,17 +13,17 @@ What it checks, in order:
            carry emphasis (`**none needed:** why`), and its label may end in `:`, `-`, an en or
            em dash, `,`, `;`, `.`, `(` or a plain space (`None needed - a typo fix`). A path may
            also be a markdown link's target; it is absolute, `~/...`, or relative to the project
-           dir (CLAUDE_PROJECT_DIR, else the payload's cwd). A bare path may carry trailing
-           words (`<path> (the record below)`): when the whole line is no file, its first
-           whitespace-delimited token is tried, less one trailing `.`, `,`, `;` or `:`, and a
-           deny names that token. So a path with spaces holds bare only as the whole line, else
-           in backticks or as a link. Only the first line counts, so with
-           several paths the first must hold. With several Research sections, only those at the
-           shallowest Research heading level count (a step's own `### Research` under the plan's
-           `## Research` is plan text): a valid path in any of them allows, else the last valid
-           skip is a skip, else the last one's problem is the reason. One exception: a plan whose
-           first heading is an H1 "Research" that is no valid section, with an H2 Research
-           below, is titled Research, and that H1 is dropped first.
+           dir (CLAUDE_PROJECT_DIR, else the payload's cwd). A bare path may carry trailing words
+           (`<path> (the record below)`): when the whole line is no file, its first
+           whitespace-delimited token is tried, less one trailing `.`, `,`, `;` or `:`, and a deny
+           names that token. A link or backticked path may lead trailing words too. So a path with
+           spaces holds bare only as the whole line, else in backticks or as a link. Only the first
+           line counts, so with several paths the first must hold. With several Research sections,
+           only those at the shallowest Research heading level count (a step's own `### Research`
+           under the plan's `## Research` is plan text): a valid path in any of them allows, else
+           the last valid skip is a skip, else the last one's problem is the reason. One exception:
+           a plan whose first heading is an H1 "Research" that is no valid section, with an H2
+           Research below, is titled Research, and that H1 is dropped first.
   skip     The section says `none needed: <why>`, and the plan text outside the section names a
            scope trigger (TRIGGERS): denied once, marker [practices:RESEARCH:skip], listing the
            words found. The model researches and links the file, or resends unchanged to confirm
@@ -231,7 +231,8 @@ def none_needed(line):
 
 def path_of(line):
     """(the paths the line may name, in the order tried, whether it is marked as one). A marked
-    line, a link target or backticks around the whole line, names one path. An unmarked line
+    line, a link target or backticks around the whole line or leading it before trailing words,
+    names one path. An unmarked line
     names itself, then its first whitespace-delimited token without one trailing `.`, `,`, `;`
     or `:` when that differs, so `<path> (the record below)` names <path>, while a path with
     spaces holds only as the whole line, in backticks or as a link."""
@@ -239,6 +240,13 @@ def path_of(line):
     if m:
         return [m.group(1)], True
     m = re.fullmatch(r"`([^`]+)`[.,;]?", line)
+    if m:
+        return [m.group(1).strip()], True
+    # a link or backticked path that leads the line, words after it: the lead is the path
+    m = LINK.match(line)
+    if m and line[m.end():m.end() + 1].isspace():
+        return [m.group(1)], True
+    m = re.match(r"`([^`]+)`[.,;:]?(?=\s)", line)
     if m:
         return [m.group(1).strip()], True
     words = line.split()
