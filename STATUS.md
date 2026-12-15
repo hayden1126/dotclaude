@@ -764,6 +764,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - **Left open by two-machine (closed 2026-12-15):** its brief's item 5 (timed runs sent to the
     idle machine: design only, not started), and whether a user's `/rename` should survive
     hooks/session-title.sh (Hayden's fork).
+  - **Ctrl-C during `lane lead`'s publish keeps an unpublished claim (lr9's review, 2026-12-15;
+    traced in the code, not reproduced):** `cmd_lead` takes the claim back only when
+    `publish_claim` returns False, not on KeyboardInterrupt, so the next sync would publish a
+    claim no other device saw. From #228. Fix: roll back on any exit that isn't a success, with a
+    test. Unowned; `skills/lanes/scripts/lane`.
   - **MCP reads run only on general-purpose** (lane policy-local's live check through another
     repo's lane, 2026-11-17): Explore and researcher list no MCP tools, so a delegated MCP read
     needs general-purpose, which also has every write tool. The policy hook still holds its MCP
