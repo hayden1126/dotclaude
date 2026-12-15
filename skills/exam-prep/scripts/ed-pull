@@ -73,12 +73,17 @@ TOKEN_LINE = re.compile(rb"^[ \t]*(?:export[ \t]+)?ED_API_TOKEN=(.*)$")
 # doesn't make a thread important. A lecture's recording or video counts in any state, so a
 # recording or video that is missing, silent, down, isn't up or wasn't uploaded counts only as a
 # lecture's ("Lecture 5's recording isn't up", "Lec 5 recording isn't up"; "my demo video wasn't
-# uploaded" and "the video is missing from my submission" don't). A lecture number may follow "lec"
-# or "lecs" as well as "lecture" or "lectures". The one bare form is the course's own: "the", "this"
-# or "that recording", with one modifier word ("the Zoom recording") or a possessive in its place
-# ("Today's recording"), that isn't up or hasn't been posted ("my demo recording isn't up" doesn't
-# count). The modifier is never my, your, our, his, her or their: "I noticed that my recording
-# isn't up" is the student's own recording. A caption counts only as a lecture's ("lecture captions", "Lecture 5's captions",
+# uploaded" and "the video is missing from my submission" don't). So does one a lecture never had:
+# "lecture 12 has no recording", "lec 12 had no video", "no recording for Monday's lecture", "was
+# Tuesday's lecture recorded?", "lecture 12 wasn't recorded". "Missing recording" needs no lecture
+# beside it, since a thread's title rarely names one ("Missing recording from 11/3"), but never
+# counts after my, your, our, his, her or their, the student's own; a bare "no recording" isn't
+# taken ("no recording devices in the exam"). A lecture number may follow "lec" or "lecs" as well
+# as "lecture" or "lectures". The other bare form is the course's own: "the", "this" or "that
+# recording", with one modifier word ("the Zoom recording") or a possessive in its place ("Today's
+# recording"), that isn't up or hasn't been posted ("my demo recording isn't up" doesn't count).
+# The modifier is never one of those six words: "I noticed that my recording isn't up" is the
+# student's own recording. A caption counts only as a lecture's ("lecture captions", "Lecture 5's captions",
 # "captions for lecture 5", "the captions on the lecture video"; "the caption of lecture 4's figure"
 # doesn't, so "captions of" or "on" a lecture isn't taken), and never when a figure, slide or
 # diagram follows it, as a possessive or after of, on, for or in ("the captions for lecture 4's
@@ -98,6 +103,8 @@ _A = r"['\u2019]"
 _NOT_FIGURE = (r"(?!( \d+)?(" + _A + r"s| (of|on|for|in)( the| this| that| a| its)?) "
                r"(figures?|slides?|diagrams?)\b)")
 _LECTURE = r"(the |this |last |todays |[\w']+" + _A + r"s )*lectures?"
+# A lecture by its number, or the bare word.
+_LECTURE_N = r"(lec(ture)?s? \d+|lectures?)"
 _MEDIA = r"(lectures?|recordings?|videos?|panopto)"
 _NOT = r"(is|are|was|were)(n" + _A + r"t| not)|(has|have|had)(n" + _A + r"t| not) been|not"
 RECORDING = (r"lec(ture)?s? \d+(" + _A + r"s)? (videos?|recordings?|captions?" + _NOT_FIGURE + r")|"
@@ -107,6 +114,11 @@ RECORDING = (r"lec(ture)?s? \d+(" + _A + r"s)? (videos?|recordings?|captions?" +
              r"replacement (videos?|recordings?|audio)|"
              r"re-?record(ed|ing) (" + _LECTURE + r"|(the |this |a |that )?(videos?|recordings?))|"
              r"lectures?( \d+)? (was |were |is |has been |have been |got |being |will be )?re-?recorded|"
+             + _LECTURE_N + r" (has|have|had) no (recordings?|videos?)|"
+             + r"".join(rf"(?<!\b{own} )" for own in ("my", "your", "our", "his", "her", "their"))
+             + r"missing recordings?|no recordings? (for|of|from) (" + _LECTURE + r"|lecs? \d+)|"
+             r"(was|were) (" + _LECTURE + r"( \d+)?|lec(ture)?s? \d+) recorded|"
+             + _LECTURE_N + r" (" + _NOT + r") recorded|"
              r"no audio|(missing|without|silent) audio|"
              + _MEDIA + r"( \d+)?( (has|had|have|got|gets|with|plays|played|still))+ no sound|no sound (in|on|for|from|during) (the |this |that |a )?" + _MEDIA + r"|"
              r"audio (is |was |keeps )?(missing|silent|gone|cuts?( out)?|drops?( out)?)|"

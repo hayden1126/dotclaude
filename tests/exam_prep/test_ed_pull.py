@@ -323,7 +323,9 @@ class Digest(Hub):
         doesn't count. Captions count after a lecture number and as "captions for" a lecture;
         "of" and "on" aren't taken, since "the caption of lecture 4's figure" would then count,
         and a caption form a figure, slide or diagram follows (as a possessive or after of, on,
-        for or in) is a figure's caption. The caption cases name lecture 4, so they keep its
+        for or in) is a figure's caption. Review round 10: a lecture with no recording or one that
+        wasn't recorded counts, and so does a missing recording, but for the student's own. The
+        caption cases name lecture 4, so they keep its
         scope tag."""
         kept = ["Lecture 12 video: audio cuts out",
                 "the recording for Monday's lecture has no audio",
@@ -348,7 +350,24 @@ class Digest(Hub):
                 "the recording of today's lecture is silent",
                 "the recording of today\u2019s lecture is silent",
                 "the recording from todays lecture is silent",
-                "the audio cut out at 10:00"]
+                "the audio cut out at 10:00",
+                # Review round 10: a lecture that was never recorded.
+                "Lecture 12 has no recording",
+                "lec 12 had no video",
+                "our lectures have no recordings",
+                "Missing recording from 11/3",
+                "two missing recordings",
+                "missing lecture recording",
+                "no lecture recordings this week",
+                "there is no recording for Monday\u2019s lecture",
+                "no recordings of lec 12",
+                "no recording from the last lecture",
+                "Was Tuesday's lecture recorded?",
+                "was lecture 12 recorded",
+                "were lecs 3 recorded",
+                "lecture 12 wasn't recorded",
+                "Lecture 12 wasn\u2019t recorded",
+                "the lecture was not recorded"]
         dropped = ["submit a recording of your demo",
                    "the figure captions are cut off",
                    "How does the filter change the audio spectrum?",
@@ -366,7 +385,12 @@ class Digest(Hub):
                    "my demo recording isn't up",
                    "I noticed that my recording isn't up",
                    "I saw that Her recording isn't posted",
-                   "is it fine that our recording was not posted"]
+                   "is it fine that our recording was not posted",
+                   *(f"{own} missing recording counts as late" for own in ("My", "your", "our", "his", "her", "their")),
+                   "no recording devices at the desks",
+                   "no recording of your demo",
+                   "was my demo recorded?",
+                   "my demo wasn't recorded"]
         for text in kept:
             with self.subTest(kept=text):
                 for t in (thread(1, 1, text, "Thanks.", user=3),
@@ -393,17 +417,22 @@ class Digest(Hub):
             "loader = importlib.machinery.SourceFileLoader('ed_pull', sys.argv[1])\n"
             "ed_pull = importlib.util.module_from_spec(importlib.util.spec_from_loader('ed_pull', loader))\n"
             "loader.exec_module(ed_pull)\n"
-            "post = {'title': sys.argv[2], 'document': 'Thanks.'}\n"
-            "body = {'title': 'A question', 'document': sys.argv[2]}\n"
+            "crafted = sys.stdin.read()  # 20000 possessives are too long for an argument\n"
+            "post = {'title': crafted, 'document': 'Thanks.'}\n"
+            "body = {'title': 'A question', 'document': crafted}\n"
             "start = time.monotonic()\n"
-            "why = (ed_pull.important(post), ed_pull.important(body), ed_pull.tags_of(sys.argv[2]),\n"
-            "       ed_pull.quote(sys.argv[2]))\n"
+            "why = (ed_pull.important(post), ed_pull.important(body), ed_pull.tags_of(crafted),\n"
+            "       ed_pull.quote(crafted))\n"
             "print(time.monotonic() - start, why[:3])\n")
         for crafted in ("recording of " + "today's " * 60 + "x",
                         "captions for " + "today's " * 60 + "x",
+                        "was " + "today's " * 20000 + "x",
+                        "no recording of " + "today's " * 20000 + "x",
+                        "was " + "a'" * 20000,
+                        "my missing recording " * 20000,
                         "a'" * 20000):
             try:
-                r = subprocess.run([sys.executable, "-I", "-c", code, SCRIPT, crafted],
+                r = subprocess.run([sys.executable, "-I", "-c", code, SCRIPT], input=crafted,
                                    capture_output=True, text=True, timeout=20)
             except subprocess.TimeoutExpired:
                 self.fail(f"the recording terms took over 20 s on a crafted post: {crafted[:30]}...")
