@@ -18,13 +18,16 @@ What it checks, in order:
            whitespace-delimited token is tried when it looks like a path (absolute, `~`, `./`, or
            holding a `/`), less one trailing `.`, `,`, `;` or `:`, and a deny names that token. A
            link or backticked path may lead trailing words too. So a path with spaces holds bare
-           only as the whole line, else in backticks or as a link. Only the first line counts, so
-           with several paths the first must hold. With several Research sections, only those at the
-           shallowest Research heading level count (a step's own `### Research` under the plan's `##
-           Research` is plan text): a valid path in any of them allows, else the last valid skip is
-           a skip, else the last one's problem is the reason. One exception: a plan whose first
-           heading is an H1 "Research" that is no valid section, with an H2 Research below, is
-           titled Research, and that H1 is dropped first.
+           only as the whole line, else in backticks or as a link. Known limits of that fallback: a
+           root file with no `/` (`NOTES.md (x)`) isn't tried, so name it bare or in backticks; and
+           prose that starts with an existing file's path (`hooks/x.py: pending`) allows, as a bare
+           existing path always has. Only the first line counts, so with several paths the first
+           must hold. With several Research sections, only those at the shallowest Research heading
+           level count (a step's own `### Research` under the plan's `## Research` is plan text): a
+           valid path in any of them allows, else the last valid skip is a skip, else the last one's
+           problem is the reason. One exception: a plan whose first heading is an H1 "Research" that
+           is no valid section, with an H2 Research below, is titled Research, and that H1 is
+           dropped first.
   skip     The section says `none needed: <why>`, and the plan text outside the section names a
            scope trigger (TRIGGERS): denied once, marker [practices:RESEARCH:skip], listing the
            words found. The model researches and links the file, or resends unchanged to confirm
@@ -224,9 +227,11 @@ def unwrap(line):
 def none_needed(line):
     """None when line isn't a skip; else its why (empty when it gives none). Emphasis around
     the label or the whole line is dropped: `**none needed:** why`, `__none needed__: why`,
-    `*none needed: why*`, and so are backticks around the label alone (`none needed`: why)."""
-    line = re.sub(r"^`(none[ -]needed)`", r"\1", line, flags=re.I)
-    m = NONE_NEEDED.match(re.sub(r"^(?:\*{1,2}|_{1,2})", "", line))
+    `*none needed: why*`, and so are backticks around the label alone, its separator inside
+    or out (`none needed`: why, `none needed:` why, **`none needed`**: why)."""
+    line = re.sub(r"^(?:\*{1,2}|_{1,2})", "", line)
+    line = re.sub(r"^`(none[ -]needed[ \t]?[:\-–—,;.]?)`", r"\1", line, flags=re.I)
+    m = NONE_NEEDED.match(line)
     if not m:
         return None
     return re.sub(r"(?:\*{1,2}|_{1,2})$", "", m.group(1).strip())
@@ -291,8 +296,8 @@ def quote(text):
 
 def judge_one(plan, found, project):
     """One Research section's verdict, as judge's. A path line allows when any path it names
-    (path_of) is a research file; else the deny names the last one tried, the token on an
-    unmarked line with trailing words."""
+    (path_of) is a research file; else the deny names the last one tried: on an unmarked line
+    with trailing words, the first word when it looks like a path, else the whole line."""
     first, start, end, _ = found
     if not first:
         return "missing", "The plan's Research section is empty."

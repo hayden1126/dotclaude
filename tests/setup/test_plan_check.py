@@ -488,6 +488,14 @@ class Paths(Base):
             with self.subTest(line=line):
                 self.assertIn("is neither", self.decide(f"## Research\n{line}\n"))
 
+    def test_known_limits_of_the_first_word(self):
+        # a root file with no / isn't tried with trailing words: bare or backticked holds
+        self.research_file("NOTES.md")
+        self.assertIn("is neither", self.decide("## Research\nNOTES.md (the record)\n"))
+        for line in ("NOTES.md", "`NOTES.md` (the record)"):
+            with self.subTest(line=line):
+                self.assertIsNone(self.decide(f"## Research\n{line}\n"))
+
     def test_a_link_then_a_colon_and_words(self):
         self.research_file()
         self.assertIsNone(self.decide("## Research\n[notes](research/notes.md): the record\n"))
@@ -501,7 +509,9 @@ class Paths(Base):
         # review 1: the old pattern backtracked quadratically on a long unclosed link; with a
         # bare target holding no space, a match never rescans, so a long line costs one pass
         line = "[a](x" + " " * 50000 + '"' + "y" * 50000
+        start = time.monotonic()
         self.assertIsNone(PC.LINK.match(line))
+        self.assertLess(time.monotonic() - start, 1.0)
         # the change that makes it linear: a bare target holds no space (bracket it instead)
         self.assertIsNone(PC.LINK.fullmatch("[a](research/my notes.md)"))
         self.assertEqual(PC.LINK.fullmatch("[a](<research/my notes.md>)").group(1),
@@ -517,7 +527,11 @@ class Paths(Base):
     def test_skip_lines_are_not_paths(self):
         self.research_file("none")
         self.assertIsNone(self.decide("## Research\nnone needed: a typo fix\n"))
-        self.assertIsNone(self.decide("## Research\n`none needed`: a typo fix\n"))
+        for line in ("`none needed`: a typo fix", "`none needed:` a typo fix",
+                     "**`none needed`**: a typo fix", "`None needed -` a typo fix"):
+            with self.subTest(line=line):
+                self.assertIsNone(self.decide(f"## Research\n{line}\n"))
+        self.assertIn("empty why", self.decide("## Research\n`none needed:` 42\n"))
         self.assertIn("empty why", self.decide("## Research\nnone needed: 42\n"))
         self.assertIn("[practices:RESEARCH:skip]",
                       self.decide(SKIP_PLAN.format("Add a new endpoint.")))
