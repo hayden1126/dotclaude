@@ -31,14 +31,15 @@ values for a part with none fail (ROWS WITHOUT A VALUE). Each row lands in the v
 `- Q2(a).3: 3 | S A | 7`, after its part's line. The key's table is read with its header row and
 |---| separator skipped, up to the first line not starting with |, each row keyed by its first
 cell, its cells split on unescaped | and each compared like an answer. A table further down (in
-the working) isn't read, so for a part whose types include trace or table and that has a value()
-but no row value, a table anywhere in its block of the key (from its Answer: line to the next
-**(x)** part line or `## ` heading; a |---| separator row, with or without outer pipes) fails as
-KEY TABLE, naming the separator row's line: it was worked by hand. A table right under the
-Answer: line written without leading pipes fails the same way. A compute part's working may hold
-a table. Each row value prints PASS or FAIL with its row id; it fails when the key has no row
-with its step (KEY LACKS Q2(a).3), and a key row under a part with a value() but no row value
-fails as KEY ROW UNCHECKED, as does a row with no step number first (named by its line: a table
+the working) isn't read, so for a part whose types include trace or table and that has a value(),
+the only table its block of the key holds is that answer table (the block runs from its Answer:
+line to the next part's Answer: line or `## ` heading, a bold **(i)** working line inside it).
+Any other table there (a |---| separator row, with or without outer pipes) fails as KEY TABLE,
+naming its separator row's line, whether or not the part has row values: it was worked by hand.
+A table right under the Answer: line written without leading pipes fails the same way. A
+compute part's working may hold a table. Each row value prints PASS or FAIL with its row id; it
+fails when the key has no row with its step (KEY LACKS Q2(a).3), and a key row under a part with
+a value() but no row value fails as KEY ROW UNCHECKED, as does a row with no step number first (named by its line: a table
 answer's first column is Step, numbered from 1). TWICE and NOT IN THE MOCK cover row ids. A
 skipped part's row values do nothing and its table isn't compared; a `reasoned()` part's table
 is a cited working, never compared. reasoned() and SKIP take part ids only. KEY OK adds the row
@@ -87,7 +88,6 @@ ROW_ID = re.compile(r"(Q[1-9][0-9]*\([a-z]\))\.([1-9][0-9]*)")
 PART = re.compile(r"^\*\*\(([a-z])\) \(\d+ pts?\)\*\*")
 TYPE = re.compile(r"^Type:\s*(.*)$")
 ANSWER = re.compile(r"^\*\*\(([a-z])\)\*\* Answer:\s*(.*)$")
-KEY_PART = re.compile(r"^\*\*\([a-z]\)\*\*")
 TABLED = {"trace", "table"}
 SEPARATOR = re.compile(r"^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$")
 # A line break of any kind str.splitlines() knows: a value holding one would split in the values
@@ -248,9 +248,10 @@ def key_answers(path):
     """{part id: the key's answer as written}, {part id: [(line, its cells)]} for the table right
     under a part's Answer: line (the next non-blank line starts with |; its header row and |---|
     separator skipped, up to the first line not starting with |; a table further down, in the
-    working, isn't read), {part id: the line of the first table separator row anywhere in its
-    block} (a |---| row holding a |, with or without outer pipes; the block runs from its Answer:
-    line to the next **(x)** part line or `## ` heading), and the key's format problems: a part
+    working, isn't read), {part id: [the line of each table separator row in its block but the
+    answer table's own]} (a |---| row holding a |, with or without outer pipes; the block runs
+    from its Answer: line to the next part's Answer: line or `## ` heading, so a bold **(i)**
+    working line doesn't end it), and the key's format problems: a part
     named twice, an empty answer, an Answer: line outside a bare `## Question N` block
     (mock_leak.py reads the same)."""
     out, rows, seps, bad, q = {}, {}, {}, [], None
@@ -258,10 +259,12 @@ def key_answers(path):
     block = None  # the part whose block this line is in
     for n, line in enumerate(read_lines(path), 1):
         t = line.strip()
-        if t.startswith("## ") or KEY_PART.match(t):
+        if t.startswith("## ") or ANSWER.match(t):
             block = None
-        if block and "|" in t and SEPARATOR.match(t):
-            seps.setdefault(block, n)
+        # The answer table's own |---| row, right under its header row, is the one table the
+        # block may hold.
+        if block and "|" in t and SEPARATOR.match(t) and not (table and table[1] and t.startswith("|")):
+            seps.setdefault(block, []).append(n)
         if table:
             if t.startswith("|"):
                 if table[1]:
@@ -324,13 +327,13 @@ def check(slug):
         return lines, "", bad + [f"NO KEY {os.path.relpath(key, HUB)}: write it from practice/mock-values-key.md"]
     answers, tables, seps, key_bad = key_answers(key)
     bad += [f"{slug} {b}" for b in key_bad]
-    # A trace or table part's answer is computed row by row: a table in its key with no row
-    # value() was worked by hand, wherever it sits (one under the Answer: line without leading
-    # pipes isn't read as the answer).
-    row_parts = {p for p, _, _ in got_rows}
-    bad += [f"{slug} KEY TABLE {p}: line {n}: a table in a trace or table part's key with no row value(): "
-            "its rows go right under the Answer: line, each a value() (STYLE S36)"
-            for p, n in seps.items() if p in asserted and TABLED & set(parts.get(p, ())) and p not in row_parts]
+    # A trace or table part's answer is computed row by row: the only table its key holds is the
+    # answer table right under its Answer: line. Any other table was worked by hand, wherever it
+    # sits and whether or not the part has row values (one under the Answer: line without
+    # leading pipes isn't read as the answer).
+    bad += [f"{slug} KEY TABLE {p}: line {n}: a table in a trace or table part's key that isn't read as its "
+            "answer: the key holds one table, right under the Answer: line, each row a value() (STYLE S36)"
+            for p, lines in seps.items() if p in asserted and TABLED & set(parts.get(p, ())) for n in lines]
     bad += [f"{slug} KEY LACKS {p}" for p in parts if p not in answers]
     bad += [f"{slug} KEY HAS {p}, NOT IN THE MOCK" for p in answers if p not in parts]
     for p, computed in got:
