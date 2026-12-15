@@ -204,7 +204,7 @@ handoff skill's own `gh pr ready` as an unrequested commit, so `test_settings.py
 that every `gh pr` or `gh run` step CLAUDE.md, a skill or an agent names has a rule. Also
 allowed, because the classifier once refused a CI watch with no reason given: the read-only
 `gh pr checks`, `view`, `list`, `status` and `diff`, and `gh run list`, `view` and `watch`.
-`lane ls`, `port ls`, `port who`, `new`, `adopt`, `open`, `done`, `park`, `go`, `sync`, `sync-main`, `addr` and `lead` are allowed too, behind the excluded-command guard
+`lane ls`, `port ls`, `port who`, `new`, `adopt`, `open`, `done`, `park`, `handover`, `go`, `sync`, `sync-main`, `addr` and `lead` are allowed too, behind the excluded-command guard
 (docs/lanes.md S3).
 Read-only git (`status`, `log`, `diff`, `show`, `rev-parse`; the classifier once refused one as an
 "unrequested commit") is allowed too, with the pipe filters `head`, `tail`, `wc` and `grep`, since
@@ -226,7 +226,7 @@ force-push and a `reset --hard` on a dirty tree when the prompt named them.
 must cover, and `test_settings.py` ties it to `settings.json` in both directions. It holds the
 credential barrier (`git push` to `origin`, `fetch`, `pull`, `ls-remote`, and `gh`'s `pr`, `run`,
 `issue`, `api` and `search` with its read-only `repo`, `release` and `auth status` forms), our
-wrappers (`lane init`, `new`, `adopt`, `ls`, `port ls`, `port who`, `open`, `done`, `park`, `go`, `sync`, `sync-main`, `addr`, `lead`, `pass-respawn`, `delegation-ledger`,
+wrappers (`lane init`, `new`, `adopt`, `ls`, `port ls`, `port who`, `open`, `done`, `park`, `handover`, `go`, `sync`, `sync-main`, `addr`, `lead`, `pass-respawn`, `delegation-ledger`,
 `codex-delegate`, `ed-pull`), `claude`, the read-only tmux verbs (`ls`, `list-sessions`, `list-windows`,
 `list-panes`, `list-clients`, `list-keys`, `list-commands`, `capture-pane`, `display`, `show`,
 `show-options`, `show-environment`, `show-messages`, `show-hooks`), read-only codex (`login status`,
@@ -1198,7 +1198,7 @@ and status single-writer:
   that lane's live session. A session's ListAgents name is its tab title, which changes most
   turns, and a pass gives it a new socket, so resolve the address just before each send.
   With two live sessions in the main checkout, `lane addr lead` prints the lead's: the last one
-  to run a bare `lane init`, `new`, `adopt`, `open` (not `--print`), `done` or `park` that succeeds,
+  to run a bare `lane init`, `new`, `adopt`, `open` (not `--print`), `done`, `park` or `handover` that succeeds,
   or `lane lead` to take it on
   purpose (`! lane lead` at its prompt). `lane ls` names both, with their windows.
   `--repo PATH` looks in the lanes repo whose main checkout holds PATH instead of the cwd's,
