@@ -48,12 +48,13 @@ that question's first Answer: line count in the block of the part that line name
 question's (a). Leading > marks and spaces dropped, each of these outside the answer table fails
 (KEY TABLE): a separator row holding a |, with or without outer pipes; a line that starts and ends
 with |; and a line holding an unescaped | after the answer table's last row, up to the next blank
-line, `## ` heading or Answer: line: Markdown reads every line up to a blank one as one more row,
-so a line with no | between them doesn't end the table. A line in a code block counts like any other. Consecutive such lines fail
-once, naming the separator row's line when they hold one, else their first. A table under Answer:
-written without leading pipes, or quoted, isn't the answer table, so it fails there too. A prose
-line that starts with | and doesn't end with one passes. A compute part's working may hold a table,
-after a prose line.
+line, `## ` heading or Answer: line. The check treats every line up to the next blank line as a
+row, as Markdown does for a plain line, so a line with no | between them doesn't end the table: a
+blank line goes after the table before a list or prose that holds a |. A line in a code block
+counts like any other. Consecutive such lines fail once, naming the separator row's line when they
+hold one, else their first. A table under Answer: written without leading pipes, or quoted, isn't
+the answer table, so it fails there too. A prose line that starts with | and doesn't end with one
+passes. A compute part's working may hold a table, after a prose line.
 
 TWICE and NOT IN THE MOCK cover row ids. A skipped part's row values do nothing and its table isn't
 compared; a `reasoned()` part's table is a cited working, never compared. reasoned() and SKIP take
