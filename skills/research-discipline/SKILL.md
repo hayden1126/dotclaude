@@ -27,3 +27,5 @@ If you catch yourself adding a specific library name or version to a query, rewr
 A plan presented for approval carries a `## Research` heading whose first line is either the path to the saved research file or `none needed: <why>`. Where dotclaude's hooks are installed, one refuses a plan without it, and refuses once a `none needed` plan that names a scope trigger, so the skip is a choice and not an oversight.
 
 Research is due when the plan has a decision record, adds a dependency, service, endpoint or table across a trust boundary, or changes sign-in, permissions or the data model. Then meet the bar in `references/bar.md`: at least two researchers on separate questions, briefed from `references/brief-template.md`, every decision-changing claim checked by you, and a saved file that marks what you checked against what was only reported. `references/example.md` shows the file's shape.
+
+In plan mode only the plan file is writable: keep the research in a `## Research notes` section of the plan, name the plan file's own path on the Research line, and copy the notes to a durable file after approval.
