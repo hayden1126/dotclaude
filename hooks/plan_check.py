@@ -13,7 +13,11 @@ What it checks, in order:
            carry emphasis (`**none needed:** why`), and its label may end in `:`, `-`, an en or
            em dash, `,`, `;`, `.`, `(` or a plain space (`None needed - a typo fix`). A path may
            also be a markdown link's target; it is absolute, `~/...`, or relative to the project
-           dir (CLAUDE_PROJECT_DIR, else the payload's cwd). Only the first line counts, so with
+           dir (CLAUDE_PROJECT_DIR, else the payload's cwd). A bare path may carry trailing
+           words (`<path> (the record below)`): when the whole line is no file, its first
+           whitespace-delimited token is tried, less one trailing `.`, `,`, `;` or `:`, and a
+           deny names that token. So a path with spaces holds bare only as the whole line, else
+           in backticks or as a link. Only the first line counts, so with
            several paths the first must hold. With several Research sections, only those at the
            shallowest Research heading level count (a step's own `### Research` under the plan's
            `## Research` is plan text): a valid path in any of them allows, else the last valid
@@ -226,12 +230,22 @@ def none_needed(line):
 
 
 def path_of(line):
-    """(the path the line names, whether it is marked as one: a link target or backticks)."""
+    """(the paths the line may name, in the order tried, whether it is marked as one). A marked
+    line, a link target or backticks around the whole line, names one path. An unmarked line
+    names itself, then its first whitespace-delimited token without one trailing `.`, `,`, `;`
+    or `:` when that differs, so `<path> (the record below)` names <path>, while a path with
+    spaces holds only as the whole line, in backticks or as a link."""
     m = LINK.fullmatch(line)
     if m:
-        return m.group(1), True
+        return [m.group(1)], True
     m = re.fullmatch(r"`([^`]+)`[.,;]?", line)
-    return (m.group(1).strip(), True) if m else (line, False)
+    if m:
+        return [m.group(1).strip()], True
+    words = line.split()
+    token = words[0] if words else line
+    if len(token) > 1 and token[-1] in ".,;:":
+        token = token[:-1]
+    return ([line, token] if token != line else [line]), False
 
 
 def looks_like_path(path):
@@ -264,7 +278,9 @@ def quote(text):
 
 
 def judge_one(plan, found, project):
-    """One Research section's verdict, as judge's."""
+    """One Research section's verdict, as judge's. A path line allows when any path it names
+    (path_of) is a research file; else the deny names the last one tried, the token on an
+    unmarked line with trailing words."""
     first, start, end, _ = found
     if not first:
         return "missing", "The plan's Research section is empty."
@@ -276,10 +292,12 @@ def judge_one(plan, found, project):
                                "(empty why).")
         lines = plan.splitlines()
         return "skip", "\n".join(lines[:start] + lines[end:])
-    path, marked = path_of(line)
-    full = resolve(path, project)
-    if full and is_research_file(full):
-        return "allow", full
+    paths, marked = path_of(line)
+    for path in paths:
+        full = resolve(path, project)
+        if full and is_research_file(full):
+            return "allow", full
+    path = paths[-1]
     if marked or looks_like_path(path):
         return "missing", ("The plan's Research section names a path that isn't a non-empty "
                            f"file (path not found: {quote(path)}).")
