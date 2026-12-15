@@ -336,7 +336,8 @@ The night before, the student gets a reading list into the verified notes, never
   days)`, its M and D the plan's intro's; the notes page's map leaves it out. `python3 -I
   <skill>/scripts/lecture_check.py --notes _build/notes.html` (`--plain` with plain-text notes,
   and no `--notes`: a row's `Notes:` names its sections as text, `§x.y Title` items joined by `, `,
-  so a title written there holds no comma) exits 0: the one intro line and its totals, the day and row numbering, no lecture on a day before its date, each span's minutes, the depth
+  so a title written there holds no comma; only a link in a row's `Notes:` fails, never one in
+  `Given:` or under `## Skip`) exits 0: the one intro line and its totals, the day and row numbering, no lecture on a day before its date, each span's minutes, the depth
   labels, a `Given:` on every row, the notes links and the Skip section, and, once
   `practice/cram-order.md` exists, the cram order's `**Lecture plan:**` line, which must be there
   with the plan's M and D (with no cram order yet, it checks the plan alone). It runs with item 1
