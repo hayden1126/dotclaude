@@ -949,7 +949,7 @@ class HubQuestions(unittest.TestCase):
 
 class OwnPageArchive(unittest.TestCase):
     """Round 4 (FB-183): on a page of its own, the finished exam's notes, fragments and extracts sit
-    in `<old-slug>/` subfolders, and every script reads only a folder's top level. On a copy of the
+    in `<old-slug>/` subfolders, and mock_leak.py reads only a folder's top level. On a copy of the
     own-page fixture, whose HW2 is unattempted, archived notes (notes/exam1/) that copy HW2's
     question pass `--hub .`, while the same copy in a top-level notes file fails; a directory
     named to --questions or --pages stands for its own files, not its archive's."""

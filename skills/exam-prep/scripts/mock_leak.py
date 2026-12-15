@@ -493,8 +493,9 @@ class Text:
 
 
 def top_files(d):
-    """The page and question files directly in the folder d, never a subfolder's: every script
-    reads only a folder's top level (11-next-exam's archive, `<old-slug>/`, sits a level down)."""
+    """The page and question files directly in the folder d, never a subfolder's: this
+    check reads a named folder's top level alone, so a finished exam's files, which 11-next-exam
+    archives a level down in `<old-slug>/`, are read only when that folder is named."""
     return sorted(os.path.join(d, f) for f in os.listdir(d)
                   if f.lower().endswith(SUFFIXES) and os.path.isfile(os.path.join(d, f)))
 

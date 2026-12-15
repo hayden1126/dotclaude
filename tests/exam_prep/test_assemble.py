@@ -1494,7 +1494,8 @@ class AssembleTest(unittest.TestCase):
 class OwnPageTest(unittest.TestCase):
     """The own-page layout (FB-183): a reopened hub whose backbone holds the new exam's sections
     alone, numbered on from §3, and whose notes/ and _build/frag/ keep the earlier exam's files in
-    an exam1/ subfolder. The scripts read each folder's top level only."""
+    an exam1/ subfolder. Every check below reads each folder's top level, and not the earlier exam's
+    sections; extract_check.py alone also looks an archived extract up, for a solutions block's home."""
 
     EARLIER = "https://claude.ai/artifact/00000000-notes"
 
@@ -1562,9 +1563,10 @@ class OwnPageTest(unittest.TestCase):
 
     def test_an_archived_sets_solutions_left_at_the_top_level_fail_no_such_part(self):
         # HW1 is Exam 1's alone: its row is `out` and its extract moved into _build/extract/exam1/.
-        # extract_check.py reads the top level only, so the solutions file left in
-        # _build/solutions/ names parts no extract has: NO SUCH PART, a failure. Moving the
-        # solutions file into _build/solutions/exam1/ too clears it. The run keeps D8's and HW1's
+        # extract_check.py checks top-level extracts and solutions files only, so the solutions file
+        # left in _build/solutions/ names parts no top-level extract has: NO SUCH PART, a failure.
+        # It finds them in the archived extract, so it says to move the file there, not to rename
+        # or delete official solutions; the move clears it. The run keeps D8's and HW1's
         # rows alone and renders D8's pages, so nothing else fails.
         with open(os.path.join(self.root, "MANIFEST.md"), "w", encoding="utf-8") as f:
             f.write("| Doc id | File | Pages | Scope | Answers | Key |\n|---|---|---|---|---|---|\n"
@@ -1579,7 +1581,8 @@ class OwnPageTest(unittest.TestCase):
         self.assertIn("warning: blocks for HW1, whose MANIFEST.md scope is 'out (Exam 1)'", out)
         for line, part in ((3, "Q1a"), (6, "Q1b")):
             self.assertIn(f"_build/solutions/hw1.md:{line}: NO SUCH PART: [HW1 {part}] has no block in any "
-                          "extract", out)
+                          "extract; move this file to _build/solutions/exam1/, beside its archived extract\n", out)
+        self.assertNotIn("delete the block", out)
         os.makedirs(os.path.join(self.root, "_build", "solutions", "exam1"))
         os.rename(os.path.join(self.root, "_build", "solutions", "hw1.md"),
                   os.path.join(self.root, "_build", "solutions", "exam1", "hw1.md"))

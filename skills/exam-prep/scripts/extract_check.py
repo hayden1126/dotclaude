@@ -1114,8 +1114,12 @@ def solutions_check(root, rows, idle=frozenset()):
         doc, q = key
         rel, n = found[0][:2]
         if not any(part_homes(f[0], key) for f in found):
-            out.append(f"{rel}:{n}: NO SUCH PART: [{doc} {q}] has no block in any extract; name "
-                       "the extract's part in the header, or delete the block")
+            # A finished exam's part, its extract archived: the file is official text that belongs
+            # beside it, never to be renamed or deleted.
+            fix = (f"move this file to _build/solutions/{oldparts[key][0].rsplit('/', 1)[0]}/, beside "
+                   "its archived extract" if key in oldparts else
+                   "name the extract's part in the header, or delete the block")
+            out.append(f"{rel}:{n}: NO SUCH PART: [{doc} {q}] has no block in any extract; {fix}")
             bad = True
         if len(found) > 1:
             others = ", ".join(f"{r}:{k}" for r, k, _, _ in found[1:])
