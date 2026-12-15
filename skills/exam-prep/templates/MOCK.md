@@ -145,7 +145,8 @@ The finalization order follows the priority queue; ties break alphabetically ([L
 - When the exam's answer is a table (a trace), the part's answer is that table, one numbered step
   per row, each row the state after that step, right under its `Answer:` line, which keeps the one-line short form `mock_key.py`
   compares (the final order or value); prose steps stay for derivations and proofs (STYLE S36,
-  K04, a trial).
+  K04, a trial). No row is worked by hand (hard rule 3, FB-156): with no checker for that trace,
+  the part is a `reasoned()` and its rows are a working cited from its source.
 - With no sheet (`07-cheatsheet` skipped), the STOP line says "(75 minutes, no notes)". With no
   checker (PLAN.md's Checker line), its last sentence reads "Every answer is cited from its
   source; `_build/verify/mock_key.py` checks the parts and prints `KEY OK`." instead.

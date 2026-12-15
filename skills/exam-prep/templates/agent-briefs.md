@@ -255,7 +255,7 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   it applies (`> Step 2 (recipe step 3): ...`) (K05, a trial). When the exam's answer to what
   the example drills is a table (a trace), the steps are that table inside the quote, one
   numbered step per row (`> | Step | <columns> |`), each row the state after that step, before
-  the Result line; prose steps stay for
+  the Result line, each row copied as the Numbers line below says, never worked by hand; prose steps stay for
   derivations and proofs (STYLE S36, K04, a trial). A construction
   outside an example ends with an unquoted `**Conclusion:**` line, after a blank line.
 - Each subsection but the Must-know list ends with `**How it's tested:** <the answer shape>.
@@ -972,7 +972,8 @@ meanwhile and merges your branch when you report.
 ## Scope
 - Work in: your worktree of {{ROOT}}. Write only inside `notes/`, `_build/frag/` and
   `cheatsheet/`{{PAGE:, plus the rebuilt `_build/notes.html`}}; never in a subfolder of
-  `cheatsheet/`: each holds a finished exam's sheets, frozen.
+  `notes/`, `_build/frag/` or `cheatsheet/`: each holds a finished exam's notes, fragments or
+  sheets, frozen (FB-183).
 - The change, exactly as the student approved it, in the notes, a sheet or both:
   - {{NOTES: `notes/{{FILE}}`, {{WHERE: after the line that starts "<its first words>" |
     replacing the sentence "<old>"}}: {{NEW TEXT}}}}
@@ -989,7 +990,7 @@ meanwhile and merges your branch when you report.
     HEAD -- notes/ _build/frag/ cheatsheet/` LISTS}}.}}
 - Every copy (FB-106): search `notes/`, `_build/frag/` and `cheatsheet/` for {{THE OLD PHRASE OR
   FACT}}, and make the same change wherever the fact is stated (a Must-know line, a pitfall box, a
-  sheet line), except in a subfolder of `cheatsheet/`. A wrong fact is fixed on both sheets; a line
+  sheet line), except in a subfolder of `notes/`, `_build/frag/` or `cheatsheet/`. A wrong fact is fixed on both sheets; a line
   a mock prompted goes on the final sheet only.
 - The exam-day map's cram block is generated: `assemble.py` renders it from
   `practice/cram-order.md` on every build, and it lives in no fragment. Never write a cram block or
