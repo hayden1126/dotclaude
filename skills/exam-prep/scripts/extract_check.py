@@ -76,8 +76,9 @@ question block). A finished exam's extract one level down, `_build/extract/<old-
 page of its own, FB-183), counts too for the blocks of a shared solutions file, one also holding a
 block of a doc some top-level extract holds, since that file can't move to the archive whole. A
 file holding the finished exam's blocks alone moves with its extract: left behind, it fails as if
-the extract weren't there. Nothing else reads an archived extract: it covers no page and needs no
-solutions block.
+the extract weren't there. An `out` set's question block there also lets an answers file's Key cell
+go on naming the set beside one still in scope (KEY NAMES A SET NOT IN SCOPE, below). Nothing else
+reads an archived extract: it covers no page and needs no solutions block.
 - a part's block: the solutions file named as the extract holding its own question block (either
   one when two extracts hold it).
 - a stem's block (`### [<doc> Q3 stem]`, official text a question's parts share): any home of its
@@ -120,9 +121,12 @@ stem of one is a block of that row, as in an extract. It fails, naming the file 
   naming a set whose Scope is `pending`, `reserved` or `out` (an answers row that is itself not
   in scope solves nothing and isn't checked): its fix is `drop it from the Key cell and cut its
   pages from <doc>'s Scope, or give <doc> the same Scope`, or only `give <doc> the same Scope`
-  when the Key names that set alone (dropping it would leave the Key empty). For an in-scope row
-  the `Unverified:` skip doesn't cover, the two that need its blocks too: KEY SECTION NOT FOUND,
-  and ANSWERS WITH NO PAIRING, a doc with its own key and no question block in any extract.
+  when the Key names that set alone (dropping it would leave the Key empty). It isn't said of an
+  `out` set whose question blocks an archived extract holds (a finished exam's, FB-183) while the
+  Key names a set that isn't `out`: the answers file stays whole at the top level for that set,
+  its Key cell and Scope as they are. For an in-scope row the `Unverified:` skip doesn't cover,
+  the two that need its blocks too: KEY SECTION NOT FOUND, and ANSWERS WITH NO PAIRING, a doc
+  with its own key and no question block in any extract.
 It warns, by file and line, outside a code fence in a solved doc's extract block (or before the
 first block of a file holding one), for a person to read: on a loose `Solution:` line (a `####
 Solution` heading, `Solutions:`), and on an answer line, one starting (after list or quote marks)
@@ -1183,12 +1187,12 @@ def solutions_check(root, rows, idle=frozenset()):
     return out, bad
 
 
-def key_check(doc, row, rows, qdocs, keyed, homes, form_only=False):
+def key_check(doc, row, rows, qdocs, keyed, homes, archived, form_only=False):
     """The failures of an in-scope row's Key cell (read_key()). `qdocs` is question_docs(),
     `homes` set_homes(), and `keyed` {doc: the locators of its blocks in any of its home solutions
     files}: a key section is found there only, by its name or a block of it (key_section(),
-    `Marking scheme Q1`, a deck's `#/5/0` under `#/5`). `form_only` leaves out the two checks
-    that need the doc's blocks (KEY SECTION NOT FOUND, ANSWERS WITH NO PAIRING), for a row an
+    `Marking scheme Q1`, a deck's `#/5/0` under `#/5`). `archived` is question_docs() of the
+    archives(). `form_only` leaves out the two checks that need the doc's blocks (KEY SECTION NOT FOUND, ANSWERS WITH NO PAIRING), for a row an
     `Unverified:` line skips: every other failure reads MANIFEST.md alone."""
     key = row["key"]
     form = key["form"]
@@ -1210,12 +1214,18 @@ def key_check(doc, row, rows, qdocs, keyed, homes, form_only=False):
         # An in-scope answers file solving a set that isn't in scope: its official text would
         # have no home the questions check reads (block_home()). When the Key names only that
         # set, dropping it would leave the Key empty (NO KEY), so the fix is the Scope alone.
-        out += [f"{doc}: KEY NAMES A SET NOT IN SCOPE: {word} is {rows[word]['kind']}: "
+        # A finished exam's set, its extract archived, is spared while the Key names a set that
+        # isn't out: the file stays whole at the top level for that one (11-next-exam step 5).
+        kinds = {word: rows[word]["kind"] for word in key["docs"] & set(rows)}
+        spared = {word for word, kind in kinds.items() if kind == "out" and word in archived}
+        if all(kind == "out" for word, kind in kinds.items() if word != doc):
+            spared = set()
+        out += [f"{doc}: KEY NAMES A SET NOT IN SCOPE: {word} is {kinds[word]}: "
                 + (f"give {doc} the same Scope" if key["docs"] - {doc} == {word} else
                    f"drop it from the Key cell and cut its pages from {doc}'s Scope, or give "
                    f"{doc} the same Scope")
-                for word in sorted(key["docs"] & set(rows))
-                if rows[word]["kind"] in ("pending", "reserved", "out")]
+                for word in sorted(set(kinds) - spared)
+                if kinds[word] in ("pending", "reserved", "out")]
         return out
     out = []
     # Only a PDF has pages a locator names; a deck's Pages column holds its slide count.
@@ -1427,7 +1437,8 @@ def main(argv=None):
     lines, bad = solutions_check(args.root, rows, idle)
     extracts = files(args.root, "extract")
     qdocs = question_docs(extracts)
-    homes, every = set_homes(extracts), set_homes(extracts + archives(args.root))
+    old = archives(args.root)
+    homes, every, archived = set_homes(extracts), set_homes(extracts + old), question_docs(old)
     keyed = {}
     for rel, sol in files(args.root, "solutions"):
         for _, _, m in sections(sol):
@@ -1442,13 +1453,13 @@ def main(argv=None):
         if row["kind"] not in ("in", "concepts"):
             continue
         if doc in idle:
-            for line in key_check(doc, row, rows, qdocs, keyed, homes, form_only=True):
+            for line in key_check(doc, row, rows, qdocs, keyed, homes, archived, form_only=True):
                 print(line)
                 bad = True
             print(f"{doc}: unverified, added without an extract (STATUS `Unverified:` line, "
                   "FB-013): not checked until it has a block")
             continue
-        for line in key_check(doc, row, rows, qdocs, keyed, homes):
+        for line in key_check(doc, row, rows, qdocs, keyed, homes, archived):
             print(line)
             bad = True
         b = found.get(doc) or empty
