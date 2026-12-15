@@ -529,8 +529,9 @@ evidence ids.
   `templates/notes-chassis.html`, `templates/verify-mock-key.py`, `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/04-write.md`,
   `workflows/05-verify.md`, `workflows/06-site.md`, `workflows/07-cheatsheet.md`, `workflows/08-practice.md`, `workflows/09-tutor.md` and
   `workflows/11-next-exam.md`, each baseline 2026-12-14; `templates/lecture-plan.md.tmpl`, new,
-  baseline 2026-12-14; `scripts/lecture_check.py`, new, and `scripts/cram_check.py`,
-  `scripts/linkcheck.py`, `scripts/mock_leak.py` and `scripts/ed-pull`, which carry no date. Outside the skill, the tests
+  baseline 2026-12-14; `scripts/lecture_check.py`, new, and `scripts/assemble.py`,
+  `scripts/cram_check.py`, `scripts/linkcheck.py`, `scripts/mock_leak.py` and `scripts/ed-pull`,
+  which carry no date. Outside the skill, the tests
   `tests/exam_prep/test_lecture_check.py`, new, and `test_cram_check.py`, `test_assemble.py`,
   `test_linkcheck.py`, `test_mock_key.py`, `test_mock_leak.py`, `test_verify_page.py` and `test_ed_pull.py`, with a new own-page fixture under
   `tests/exam_prep/fixtures/`, a new lecture plan fixture `fixtures/mock/lecture-plan.md`, and
@@ -629,9 +630,9 @@ evidence ids.
     "caption" (`01-ingest`, FB-045's rule) (round 4 review).
   - L78: `00-intake`'s `hq-open` launches and `11-next-exam` step 6's say to run with the sandbox
     off (round 4 review).
-  - Fix, no rule of its own: in Markdown mode `linkcheck.py` counts an anchor written `{#id .rv}`
-    (an id followed by class tags, CONVERT's form) as defined, as `{#id}` (the maintainer,
-    2026-12-14).
+  - FB-143: in Markdown mode `linkcheck.py` counts an anchor written `{#id .rv}` (an id followed
+    by class tags, CONVERT's form for the Review view's marker) as defined, as `{#id}`; a fix, no
+    change to the rule (the maintainer, 2026-12-14).
   - FB-127: the pilot's stop is cleared once: on the comments, `06-site` logs STATUS's `Pilot:
     <unit> done, comments folded <date>` line and sets the next-step line to `04 step 3, the units
     after the pilot` (on a reopened hub, `Reopened build:` to `done through 03`); the pilot
@@ -664,8 +665,8 @@ evidence ids.
     (`11-next-exam` step 3) (round 4 review).
   - FB-199: STATUS's `Tutor:` line gains a sit form, `Tutor: <paper> timed sit, learning pass` or
     `clean` (`09-tutor` step 7, `08-practice` step 8.2) (round 4 review).
-  - SKILL.md's hub layout gains the own page's archives, `notes/<old-slug>/` and
-    `_build/{frag,extract,solutions}/<old-slug>/` (FB-183) (round 4 review).
+  - FB-183: SKILL.md's hub layout gains the own page's archives, `notes/<old-slug>/` and
+    `_build/{frag,extract,solutions}/<old-slug>/` (round 4 review).
   - FB-183: `mock_leak.py` reads only a folder's top level, every directory it is given
     included, so an own page's archived notes never meet the new exam's sets; `05-verify`,
     `07-cheatsheet` and `08-practice` say it reads the pages directly in `notes/` (round 4
@@ -799,6 +800,21 @@ evidence ids.
     (`cram_check.numbered()`, which `lecture_check.py` reuses), so a tier or short plan heading
     with trailing spaces keeps its group and rows in the map, as it passes the check (round 4
     review).
+  - FB-031: the lecture-plan audit checks each row's span against the lecture's extract,
+    `_build/extract/<name>.md`, whose blocks carry their times, and never opens `_build/text/`,
+    whose transcripts keep the worked answers `02-extract` moves out (FB-056); its
+    `{{TRANSCRIPTS}}` slot goes (`templates/agent-briefs.md`'s Audit variant, `08-practice` step
+    7) (round 4 review).
+  - FB-199: `08-practice` step 8.6 and `09-tutor` step 2 end the timed-sit rule as step 7 does:
+    asked again after the method, the student decides (FB-163) and the part is `helped` (round 4
+    review).
+  - FB-199: on a mock, a mid-sit question gets one line of pushback and, asked again, the method
+    from the notes; a part becomes `helped` once it is answered (on a mock, after the second ask),
+    and STATUS's sit form keys on a `helped` part, as `08-practice` step 8.2 does (`09-tutor` step
+    7) (round 4 review).
+  - FB-183: an own page's first new section is `§<N+1>`, N the finished exam's last section, in
+    the Decisions line, step 5 and row 03, so it agrees with `sec-<N+1>` (`11-next-exam` steps 4
+    and 5, row 03) (round 4 review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and

@@ -480,15 +480,15 @@ often than any other. Every line must be true, carry its conditions, and point w
   line per meaning. This list sits outside the report's word limit; each `undefined` line is a
   finding too. | OTHER CONDENSATION: drop this item}}
 - {{LECTURE PLAN: Then audit {{ROOT}}/practice/lecture-plan.md, the lecture plan: for each row,
-  read its lecture's transcript, {{ROOT}}/_build/text/<doc>.md ({{TRANSCRIPTS: one per lecture the
-  plan names}}), and report a span that starts after the lecture reaches its concept or ends before
-  it is done, a span on material the exam doesn't cover, a depth label that differs from the notes
-  section the row teaches (its `Notes:` link, or the section its slides map to), and a `Given:`
-  that the exam-format statement doesn't support. A row whose lecture has no transcript is checked
-  for its depth only. The plan's rows name lectures only, so never open the transcript of a staff
-  review recording (a review session, an exam walk-through: its {{ROOT}}/_build/text/<doc>.md or
-  <doc>-review.md): one that works a set the student hasn't attempted shows its answers (FB-056).
-  | NO LECTURE PLAN: drop this item}}
+  read its lecture's extract, {{ROOT}}/_build/extract/<name>.md (the Answers line's extract list
+  names one per lecture the plan names), whose blocks carry their times (`[R4 12:30]`), and report
+  a span that starts after the lecture reaches its concept or ends before it is done, a span on
+  material the exam doesn't cover, a depth label that differs from the notes section the row
+  teaches (its `Notes:` link, or the section its slides map to), and a `Given:` that the
+  exam-format statement doesn't support. A row whose lecture has no transcript has no extract
+  either: it is checked for its depth only. You never open anything under {{ROOT}}/_build/text/:
+  a lecture or a staff review that works a homework part keeps that answer in its transcript,
+  though `02-extract` moved the block out of the extract (FB-056). | NO LECTURE PLAN: drop this item}}
 - Answers: read no official answer. Read a source in its extract,
   {{ROOT}}/_build/extract/<name>.md ({{EXTRACT FILES: the extracts above}}), which holds its
   questions without their answers; the official solutions live in {{ROOT}}/_build/solutions/,
@@ -496,10 +496,9 @@ often than any other. Every line must be true, carry its conditions, and point w
 - Out of scope: open nothing under {{ROOT}}/practice/ but {{CONDENSATION}} itself when it lives
   there, and {{ROOT}}/practice/lecture-plan.md with the lecture-plan item (never a `*-key.md`
   file or the mock), not {{ROOT}}/_build/verify/mock_key.py, nothing under
-  {{ROOT}}/_build/solutions/, and no file MANIFEST.md marks `reserved`. A search (Grep, Glob)
+  {{ROOT}}/_build/solutions/ or {{ROOT}}/_build/text/, and no file MANIFEST.md marks `reserved`. A search (Grep, Glob)
   stays inside the notes, {{CONDENSATION}} and {{ROOT}}/_build/extract/ (with the lecture-plan
-  item, the plan and the transcripts it names under {{ROOT}}/_build/text/ too): one over {{ROOT}}
-  or all of {{ROOT}}/_build/ returns answer lines.
+  item, the plan too): one over {{ROOT}} or all of {{ROOT}}/_build/ returns answer lines.
 ```
 
 ## Cold read (stage 05)

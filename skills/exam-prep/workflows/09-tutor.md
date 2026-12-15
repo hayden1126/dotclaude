@@ -107,7 +107,8 @@ picks it up.
   attempt. The same holds for a question asked during the mock's own sit (`08-practice` step 8.1):
   the part is then `helped` (Step 7). A question during a sit on a staff practice paper or a
   timed-practice set the student hasn't attempted follows Step 7's timed-sit rule (FB-199): the
-  method from the notes, never the part's answer or official solution until the set is attempted.
+  method from the notes, never the part's answer or official solution until the set is attempted;
+  asked again after the method, the student decides (FB-163) and the part is `helped`.
 
 A question asked inside a walk-through or a quiz is Step 5's: answer it in place, then hold. Don't
 post the next part until the student is done asking (A1.C20).
@@ -487,10 +488,11 @@ answers file's row, which may solve several sets.
   rule 4); a pending line keeps its approved text exactly.
 - **A timed sit** (a mock, a staff practice paper, a set on the timed practice line) logs its own
   section the same way, `## <paper> timed sit (<date>)`. A part the student asks about during the
-  sit becomes `helped`, and the sit a learning pass: say so in the reply, answer the question
-  (Step 5), and offer the next paper they haven't attempted as the clean timed one (FB-199). On a
-  mock, which stays untaken until the sit ends, Step 2's untaken-mock rule holds first: one line of
-  pushback, then the method from the notes, never the mock's numbers; the part is then `helped`.
+  sit becomes `helped` once it is answered (on a mock, after the second ask), and the sit a
+  learning pass: say so in the reply, answer the question (Step 5), and offer the next paper they
+  haven't attempted as the clean timed one (FB-199). On a mock, which stays untaken until the sit
+  ends, Step 2's untaken-mock rule holds first: one line of pushback; asked again, the method from
+  the notes, never the mock's numbers; the part is then `helped`.
   On a staff practice paper or a timed-practice set the student hasn't attempted, a mid-sit
   question gets the method from the notes, never the part's answer or its official solution until
   the set is attempted; the part is then `helped`. Asked again after the method, the student
@@ -508,7 +510,7 @@ answers file's row, which may solve several sets.
   gaps surface (Step 5.2 and 5.6, FB-166), not at the session's end (FB-199).
 - STATUS keeps one line, `Tutor: <set> <walk-through or quiz>, next <part>; <N> patches pending
   (_build/logs/tutor.md)`, current as each part closes. A timed sit writes its sit form, `Tutor:
-  <paper> timed sit, learning pass` when the student asked about a part (FB-199), else `Tutor:
+  <paper> timed sit, learning pass` with a `helped` part (FB-199), else `Tutor:
   <paper> timed sit, clean`. It is never the next-step line: routing and the cram night own that.
 - When every part of a set has been attempted or its solution shown, in walk-throughs and quizzes
   together, that set's own MANIFEST.md row records it in its Answers cell, with today's date: a

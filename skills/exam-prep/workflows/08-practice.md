@@ -348,8 +348,8 @@ The night before, the student gets a reading list into the verified notes, never
   `practice/cram-order.md` exists, the cram order's `**Lecture plan:**` line, which must be there
   with the plan's M and D (with no cram order yet, it checks the plan alone). It runs with item 1
   below, and again after any change to the plan or that line; item 3's audit takes in the plan
-  too (its lecture-plan clause: each row's span and depth against the transcript and the section
-  it links).
+  too (its lecture-plan clause: each row's span against the lecture's extract, its depth against
+  the section it links).
 
 Then:
 
@@ -366,9 +366,11 @@ Then:
 3. A fresh reviewer audits it from the Review brief's "Audit" variant (`05-verify` step 4,
    FB-105), its `{{EXTRACT FILES}}` slot filled as that step says: every row's one thing against
    the section it links. With a lecture plan, the same brief keeps the variant's lecture-plan
-   clause (`templates/agent-briefs.md`): its scope opens `practice/lecture-plan.md` and the
-   lectures' transcripts under `_build/text/`, and it checks each row's span and depth against the
-   transcript and the section it links. A finding on a row is fixed in the cram order or the
+   clause (`templates/agent-briefs.md`): its scope opens `practice/lecture-plan.md`, its
+   `{{EXTRACT FILES}}` slot adds each plan lecture's extract under `_build/extract/`, and it checks
+   each row's span against that extract's timed blocks and its depth against the section it links.
+   It never opens `_build/text/`: a transcript keeps a worked homework answer that `02-extract`
+   moved out of the extract (FB-056). A finding on a row is fixed in the cram order or the
    lecture plan; one on the notes goes through "Changing the notes or a sheet". Then 1 and 2
    again, and `lecture_check.py` after a fix to the plan.
 4. **Rebuild and republish the notes page** (K02). The cram order is published at the top of the
@@ -740,7 +742,7 @@ merge, as that step says.
    wrong), or `no misses`; its `helped` parts, the parts they marked themselves and the questions
    they asked go in `_build/logs/tutor.md`, as item 2 says. A question during the sit follows
    `09-tutor` Step 7's timed-sit rule (FB-199): the method from the notes only, until the set is
-   attempted. On their word that they sat it, record the set attempted with today's
+   attempted; asked again after the method, the student decides (FB-163) and the part is `helped`. On their word that they sat it, record the set attempted with today's
    date, as `09-tutor` records an attempt: its own MANIFEST.md row's Answers cell becomes `no,
    attempted YYYY-MM-DD` or `yes, attempted YYYY-MM-DD`, and STATUS logs the attempt and each miss,
    as item 2 does for a mock. From then its official solution may be quoted (S7), and each
