@@ -48,8 +48,9 @@ DECK = """<!doctype html>
 """
 
 
-def make_pdf(path, pages):
-    """A minimal valid PDF, one Helvetica text page per entry (lines split on newlines)."""
+def make_pdf(path, pages, draw=""):
+    """A minimal valid PDF, one Helvetica text page per entry (lines split on newlines), with the
+    drawing operators `draw` on its last page."""
     n = len(pages)
     objs = ["<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [%s] /Count %d >>"
@@ -57,7 +58,7 @@ def make_pdf(path, pages):
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     for i, text in enumerate(pages):
         body = " ".join(f"({line}) Tj T*" for line in text.split("\n"))
-        stream = f"BT /F1 12 Tf 72 720 Td 14 TL {body} ET"
+        stream = f"BT /F1 12 Tf 72 720 Td 14 TL {body} ET" + (f" {draw}" if i == n - 1 else "")
         objs.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
                     f"/Resources << /Font << /F1 3 0 R >> >> /Contents {5 + 2 * i} 0 R >>")
         objs.append(f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream")
@@ -327,6 +328,10 @@ class RenderPdf(unittest.TestCase):
                     found.append(os.path.relpath(path, self.path()))
         return sorted(found)
 
+    def temp_files(self):
+        return [name for _, _, names in os.walk(self.path()) for name in names
+                if name.startswith(".") and name != ".source"]
+
     def text(self, n):
         with open(self.path("text", "D1", f"p-{n:03d}.txt"), encoding="utf-8") as f:
             return f.read()
@@ -393,7 +398,49 @@ class RenderPdf(unittest.TestCase):
                 self.assertEqual(self.page_files(kept=True), [] if changed else self.files_of(1, 2, 3))
                 self.assertEqual(self.page_files(), self.files_of(*range(1, len(pages or "abc") + 1)))
                 self.assertEqual(self.source(), self.sha256())
-                self.assertEqual([n for n in os.listdir(self.path("text", "D1")) if n.startswith(".")], [])
+                self.assertEqual(self.temp_files(), [])
+
+    def test_a_revised_drawing_from_before_the_hash_was_kept(self):
+        """With no .source and the same text (a scan has none), the images tell. A page with only
+        an image at another dpi is compared at that one."""
+        before, after = "72 72 100 100 re f", "300 72 100 100 re f"
+        for what, runs, draw, changed in [
+                ("the same PDF", [((), None)], before, False),
+                ("a moved drawing", [((), None)], after, True),
+                ("the same PDF, at 50 dpi only", [((), 50)], before, False),
+                ("a moved drawing, at 50 dpi only", [((), 50)], after, True),
+                ("the same PDF, its last page at 50 dpi only", [(("1", "2"), None), (("3", "3"), 50)], before, False),
+                ("a moved drawing, its page at 50 dpi only", [(("1", "2"), None), (("3", "3"), 50)], after, True)]:
+            with self.subTest(what):
+                shutil.rmtree(self.path(), ignore_errors=True)
+                make_pdf(self.pdf, ["", "", ""], before)
+                for args, dpi in runs:
+                    self.render(*args, dpi=dpi)
+                os.remove(self.path("pages", "D1", ".source"))
+                self.mark_old()
+                old = self.page_files()
+                make_pdf(self.pdf, ["", "", ""], draw)
+                self.assertEqual(self.CHANGED + "3 old pages removed\n" in self.render(), changed)
+                self.assertEqual(self.page_files(kept=True), [] if changed else old)
+                self.assertEqual(self.source(), self.sha256())
+                self.assertEqual(self.temp_files(), [])
+
+    def test_a_run_killed_while_comparing_images_ends_right_when_rerun(self):
+        make_pdf(self.pdf, ["", "", ""], "72 72 100 100 re f")
+        self.render()
+        os.remove(self.path("pages", "D1", ".source"))
+        self.mark_old()
+        make_pdf(self.pdf, ["", "", ""], "300 72 100 100 re f")
+        bin_dir = tempfile.mkdtemp(dir=self.tmp.name)
+        with open(os.path.join(bin_dir, "pdftoppm"), "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\n{shutil.which("pdftoppm")} "$@"\nkill -9 $PPID\n')
+        os.chmod(os.path.join(bin_dir, "pdftoppm"), 0o755)
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"])
+        self.assertEqual(self.run_script(self.pdf, "D1", env=env).returncode, -9)
+        self.assertNotEqual(self.temp_files(), [])
+        self.assertIn(self.CHANGED + "3 old pages removed\n", self.render())
+        self.assertEqual(self.page_files(kept=False), self.files_of(1, 2, 3))
+        self.assertEqual(self.temp_files(), [])
 
     def test_one_page_at_300_dpi_after_a_change_removes_every_old_page(self):
         self.render()
@@ -442,7 +489,7 @@ class RenderPdf(unittest.TestCase):
                 bin_dir = tempfile.mkdtemp(dir=self.tmp.name)
                 with open(os.path.join(bin_dir, tool), "w", encoding="utf-8") as f:
                     # rm's other call, on the temp file of the comparison, goes through.
-                    f.write(f'#!/bin/sh\ncase "$*" in *.compare.tmp) exec {shutil.which(tool)} "$@";; esac\n'
+                    f.write(f'#!/bin/sh\ncase "$*" in *.compare.tmp*) exec {shutil.which(tool)} "$@";; esac\n'
                             "kill -9 $PPID\n")
                 os.chmod(os.path.join(bin_dir, tool), 0o755)
                 env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"])

@@ -12,8 +12,9 @@
 # sha256 of the PDF the doc's pages came from (in that folder whatever the dpi). When the file's
 # hash differs, every p-NNN.png of the doc, at every dpi, and every p-NNN.txt is removed first,
 # with a message; a crop-NNN stays and is named there, to be made again. Pages rendered before
-# .source existed are compared with the PDF's own text, page by page: all equal means the same
-# file. Known limit, for those only: a change in a page's images alone doesn't show in its text.
+# .source existed are compared once with the PDF's own, the text first, then the images (a revised
+# scan has no text to differ): all equal means the same file. Another poppler version may draw the
+# same PDF differently, which then counts as changed: that costs one extra render of the doc.
 #
 # usage: render_pdf.sh <file.pdf> <doc-id> [first last]
 set -euo pipefail
@@ -71,7 +72,20 @@ if [[ ! -e $base/.source ]]; then
         pdftotext -layout -f "$n" -l "$n" "$pdf" "$text/.compare.tmp"
         if ! cmp -s "$text/.compare.tmp" "$file"; then known=changed; break; fi
     done
-    rm -f "$text/.compare.tmp"
+    for (( i = 0; i < ${#old[@]}; i++ )); do
+        [[ $known != changed ]] || break
+        file=${old[i]} n=${numbers[i]} at=100
+        [[ $file == *.png ]] || continue
+        if [[ $file =~ @([0-9]+)dpi/ ]]; then
+            at=${BASH_REMATCH[1]}
+            # The page's 100 dpi image, where there is one, is enough.
+            [[ ! -f $base/${file##*/} ]] || continue
+        fi
+        pdftoppm -r "$at" -png -f "$n" -l "$n" -singlefile "$pdf" "$base/.compare.tmp"
+        cmp -s "$base/.compare.tmp.png" "$file" || known=changed
+    done
+    # A killed run's are removed here too: with no .source, the rerun comes this way again.
+    rm -f "$text/.compare.tmp" "$base/.compare.tmp.png"
     # "changed" is no file's hash, so a run killed during the removal below goes on with it when
     # rerun, though the pages left by then may all equal the new PDF's.
     record "$known"
