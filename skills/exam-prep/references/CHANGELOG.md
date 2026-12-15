@@ -621,8 +621,8 @@ evidence ids.
     never the mock's numbers, and the part is `helped` (round 4 review).
   - FB-045: `ed-pull` keeps a thread about a lecture's recording or video in any state, any
     mention of Panopto, "the", "this" or "that recording" that isn't up or hasn't been posted, a
-    lecture's captions (a numbered lecture's too: "Lecture 5 captions", "captions for lecture 5"),
-    a bare "no audio" or audio that is missing, silent, gone, cuts out or drops out, replacement
+    lecture's captions ("lecture captions", "Lecture 5's captions", "captions for" a lecture;
+    never "captions of" or "on" a lecture), a bare "no audio" or audio that is missing, silent, gone, cuts out or drops out, replacement
     audio, or a re-recording beside a lecture, a recording or a video; never a demo recording or
     video, a figure's caption or a bare "audio out", nor every thread that says "recording" or
     "caption" (`01-ingest`, FB-045's rule) (round 4 review).
@@ -732,13 +732,19 @@ evidence ids.
     recording does, unless the staff's replacement gets its row; only a recording with audio but
     no caption file and no local speech-to-text tool keeps a whole-lecture row (`08-practice`
     step 7, `templates/lecture-plan.md.tmpl`, FB-045's rule) (round 4 review).
-  - FB-045: `ed-pull` keeps a numbered lecture's captions ("Lecture 5 captions ...", "captions
-    for lecture 5") (`scripts/ed-pull`) (round 4 review).
-  - K04: `mock_key.py` fails a trace or table part whose key holds a table with no row values
-    (`KEY TABLE`), and its refusal of a table row with no step number names the Step column
-    (`templates/verify-mock-key.py`, MOCK.md, STYLE S36, `08-practice` step 4 item 3) (round 4
-    review).
-  - FB-031: `lecture_check.py` takes a Day heading with trailing spaces (round 4 review).
+  - FB-045: `ed-pull` keeps a lecture's captions as "lecture N('s) captions", "lecture('s)
+    captions" and "captions for <a lecture>", never "caption of" or "on" a lecture, so a figure's
+    caption stays dropped (`scripts/ed-pull`) (round 4 review).
+  - K04: `mock_key.py` fails `KEY TABLE` on a part with a part `value()` and no row values whose
+    types include trace or table, when its block (its `Answer:` line to the next `**(x)**` part
+    line or `## ` heading) holds a table, a separator row with at least one `|`, outer pipes or
+    not (a bare `---` break doesn't count), naming the separator row's line; such a table right
+    under the `Answer:` line also fails `KEY ROW UNCHECKED` per row. Its refusal of a table row
+    with no step number reads "<part>'s table row has no step number in its first cell: a table
+    answer's first column is Step, numbered from 1 (STYLE S36)" (`templates/verify-mock-key.py`,
+    MOCK.md, STYLE S36, `08-practice` step 4 item 3) (round 4 review).
+  - FB-031: `lecture_check.py` reads a Day heading and the cram order's `**Lecture plan:**` line
+    right-stripped, so trailing spaces pass (round 4 review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and
