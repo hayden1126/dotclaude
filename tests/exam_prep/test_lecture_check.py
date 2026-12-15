@@ -9,8 +9,9 @@ rows, whose minutes aren't the days' sum or whose days aren't the day count; a d
 aren't its rows' sum, a day with no rows, out of order or not after the day before; a row out of
 order (rows run on across the days), off the format, indented or outside a day; a time in the wrong
 form (`62:03`, `0:45:00`) or a span that doesn't start before its end; minutes more than 1 off the
-span divided by the speed (1 off passes); a depth label that isn't S33's or holds more than its
-words; an empty Given; a notes id the page lacks, two link bases or one that isn't https://, a link
+span divided by the speed (1 off passes); a second row for one lecture (its date and title), on
+the same day or across days, naming both lines; a depth label that isn't S33's or holds more than
+its words (`Not on Exam 2: skim`); an empty Given; a notes id the page lacks, two link bases or one that isn't https://, a link
 in another form; no ## Skip, one with no item or not last (`- none` passes); another heading; a
 `{{` left; no title. With --plain, sections named as text (`§x.y Title`, joined by `, `) pass;
 any other Notes form or any link fails. A cram order beside the plan (or named by --cram) must
