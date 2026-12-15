@@ -5,20 +5,22 @@ The fixture lecture plan (tests/exam_prep/fixtures/mock/lecture-plan.md), one ro
 field and one whose span crosses the hour, passes against the sample hub's assembled notes page,
 and so does the template with its placeholders filled in order; the raw template fails on them.
 Broken one way at a time, the fixture fails naming the line: an intro whose lectures aren't the
-rows, whose minutes aren't the days' sum or whose days aren't the day count; a day whose minutes
-aren't its rows' sum, a day with no rows, out of order or not after the day before; a row out of
-order (rows run on across the days), off the format, indented or outside a day; a time in the wrong
-form (`62:03`, `0:45:00`) or a span that doesn't start before its end; minutes more than 1 off the
-span divided by the speed (1 off passes); a second row for one lecture (its date and title), on
-the same day or across days, naming both lines; a depth label that isn't S33's or holds more than
-its words (`Not on Exam 2: skim`); an empty Given; a notes id the page lacks, two link bases or one that isn't https://, a link
-in another form; no ## Skip, one with no item or not last (`- none` passes); another heading; a
-`{{` left; no title. With --plain, sections named as text (`§x.y Title`, joined by `, `) pass;
-any other Notes form or any link fails. A cram order beside the plan (or named by --cram) must
-carry the `**Lecture plan:**` line with the intro's minutes and days: a missing line or a mismatch
-fails naming both files; with no cram order the plan passes alone. Exit 0 with a LECTURE PLAN OK
-line, 1 on a failure, 2 on bad usage: a missing plan, notes page or --cram file, one that isn't
-UTF-8, an unknown flag."""
+rows, whose minutes aren't the days' sum or whose days aren't the day count, or a second intro line;
+a day whose minutes aren't its rows' sum, a day with no rows, out of order or not after the day
+before; a row out of order (rows run on across the days), off the format, indented or outside a day;
+a time in the wrong form (`62:03`, `0:45:00`) or a span that doesn't start before its end; minutes
+more than 1 off the span divided by the speed (1 off passes); a lecture dated after its day (the
+same date passes); a second row for one lecture (its date and title), on the same day or across
+days, naming both lines; a depth label that isn't S33's or holds more than its words
+(`Not on Exam 2: skim`); an empty Given; in a Notes field, a notes id the page lacks, two link bases
+or one that isn't https://, a link in another form (a link in Given, under ## Skip or in the intro's
+paragraph is not a notes link and passes); no ## Skip, one with no item or not last (`- none`
+passes); another heading; a `{{` left; no title. With --plain, sections named as text (`§x.y Title`,
+joined by `, `) pass; any other Notes form or a link in Notes fails. A cram order beside the plan
+(or named by --cram) must carry the `**Lecture plan:**` line with the intro's minutes and days: a
+missing line or a mismatch fails naming both files; with no cram order the plan passes alone. Exit 0
+with a LECTURE PLAN OK line, 1 on a failure, 2 on bad usage: a missing plan, notes page or --cram
+file, one that isn't UTF-8, an unknown flag."""
 import contextlib
 import importlib.util
 import io
@@ -144,6 +146,14 @@ class LecturePlan(unittest.TestCase):
                 self.fails(self.edited((intro, new)), message, 3)
         self.fails(self.edited((intro, "Three lectures to watch.")), "no intro line")
 
+    def test_one_intro_line(self):
+        # A second line in the intro's form fails, naming it, before the days or after them.
+        intro = "3 lectures, 70 min at 1.5x over 2 days."
+        message = "a second intro line (line 3): keep one"
+        self.fails(self.edited((intro, intro + "\n\n" + intro.replace("70", "75"))), message, 5)
+        text = self.edited(("## Skip", intro + "\n\n## Skip"))
+        self.fails(text, message, [k for k, t in enumerate(text.splitlines(), 1) if t == intro][-1])
+
     def test_each_day_rule(self):
         cases = [
             (("## Day 1: 2026-03-02 (40 min)", "## Day 1: 2026-03-02 (45 min)"),
@@ -207,6 +217,17 @@ class LecturePlan(unittest.TestCase):
         self.assertEqual((rc, err), (0, ""))
         self.assertIn("0 links into the notes", out)
 
+    def test_a_lecture_is_not_watched_before_it_is_given(self):
+        # A row's lecture date after its day's date fails, naming the row; the same date passes.
+        row3 = "3. 2026-02-10 Graphs and walks (Unit 2): watch"
+        self.fails(self.edited((row3, row3.replace("2026-02-10", "2026-03-04"))),
+                   "the lecture 2026-03-04 is after day 2's date (2026-03-03): a lecture is watched "
+                   "on or after the day it is given", "3. 2026-03-04")
+        self.fails(self.edited(("1. 2026-02-03", "1. 2026-03-03")),
+                   "the lecture 2026-03-03 is after day 1's date (2026-03-02)", "1. 2026-03-03")
+        rc, out, err = self.run_on(self.edited((row3, row3.replace("2026-02-10", "2026-03-03"))))
+        self.assertEqual((rc, err), (0, ""), out)
+
     def test_one_row_per_lecture(self):
         # A second row with the same date and title fails, naming both lines, on the same day and
         # across days; the same title on another date is another lecture and passes.
@@ -242,8 +263,28 @@ class LecturePlan(unittest.TestCase):
                    "isn't the published page's https:// URL")
         self.fails(self.edited((f"({BASE}#sec-1-sums)", f"(<{BASE}#sec-1-sums>)")),
                    "a notes link written (<", "1. 2026")
-        self.fails(self.edited(("Watch in order", f"See [the map][m]. Watch in order")),
-                   "a reference-style link or an autolink", "Watch in order")
+        self.fails(self.edited(("| Notes: [§2.1]", "| Notes: [§2.1][m], [§2.1]")),
+                   "a reference-style link or an autolink", "3. 2026")
+
+    def test_only_notes_fields_hold_notes_links(self):
+        """A link in Given, under ## Skip or in the intro's paragraph (a formula sheet's PDF with
+        #page=2, a reference-style link) isn't a notes link: no id, base or form check reads it,
+        with or without --plain. The same link in a Notes field fails."""
+        pdf = "[the formula sheet](https://example.edu/sheet.pdf#page=2)"
+        text = self.edited(("Given: the three rules' names, on the cover page", f"Given: {pdf}"),
+                           ("after the exam's last lecture.", f"after the exam's last lecture; see {pdf}."),
+                           ("Watch in order", "See [the map][m] and <https://example.edu/map>. Watch in order"))
+        rc, out, err = self.run_on(text)
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertIn("3 links into the notes", out)
+        rc, out, err = self.run_on(self.plain(text), "--plain")
+        self.assertEqual((rc, err), (0, ""), out)
+        self.fails(self.edited(("| Notes: [§1.1]", f"| Notes: {pdf}, [§1.1]")),
+                   "#page=2 isn't an id in the notes page", "1. 2026")
+        self.fails(self.edited(("| Notes: [§1.1]", f"| Notes: {pdf}, [§1.1]")),
+                   "the notes links use 2 bases")
+        self.fails(self.edited(("Given: none | Notes: [§1.1]", f"Given: none | Notes: {pdf}")),
+                   "a link, with plain-text notes", "1. 2026", "--plain")
 
     def test_plain_text_notes(self):
         rc, out, err = self.run_on(self.plain(), "--plain")

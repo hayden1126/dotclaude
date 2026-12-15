@@ -5,23 +5,28 @@
                    [--cram practice/cram-order.md]
 
 The lecture plan is templates/lecture-plan.md.tmpl filled, for a student who learns from the
-lecture recordings (PLAN.md's `- Study: lectures`): a `# Lecture plan: <exam>` title, an intro line
+lecture recordings (PLAN.md's `- Study: lectures`): a `# Lecture plan: <exam>` title, one intro line
 `<N> lectures, <M> min at <speed>x over <D> days.`, then days `## Day D: <YYYY-MM-DD> (m min)`
 numbered from 1, dates ascending, rows
 `K. <YYYY-MM-DD> <lecture title> (<unit>): watch <start>-<end> (m min) | Depth: <label> | Given: <what the exam provides, or none> | Notes: [§x.y](URL#id)`
 numbered from 1 across the days (the Notes field optional, several links joined by `, `), and a
-last `## Skip` section with at least one `- <lecture or span>: <why>` item, or `- none`. It fails,
-naming the line, when the intro's N isn't the row count, its M the days' minutes summed or its D
-the day count; a day's minutes aren't its rows' sum, or a day has no rows; a day or row is out of
-order or off the format, or a day's date isn't after the one before; a time isn't `mm:ss` under an
-hour or `h:mm:ss` from an hour on (`62:03` and `0:45:00` fail: write `1:02:03` and `45:00`), or a
-span's start isn't before its end; a row's minutes differ from its span divided by the speed by
-more than 1; two rows name the same lecture (its date and title), on one day or across days, since
-a lecture has one row (both lines named); the depth label isn't one of S33's (Know cold, Use,
-Recognize, Not on <exam>), its words alone (`Not on Exam 2: skim` fails); Given is empty; a notes link's id isn't an id in the notes page, the notes links
-don't share one https:// base (the published page), or a notes link is written in another form
-(cram_check.py's notes_links and OTHER_LINK, imported rather than copied, name which); ## Skip is
-missing, not last, or holds no item; another heading appears; or a `{{` placeholder is left.
+last `## Skip` section with at least one `- <lecture or span>: <why>` item, or `- none`. Notes links
+go only in a row's Notes field, and only those are read as notes links: a link in Given or under
+## Skip (a formula sheet's PDF with `#page=2`, say) is never checked against the notes page or its
+base. It fails, naming the line, when a second line has the intro's form; the intro's N isn't the
+row count, its M the days' minutes summed or its D the day count; a day's minutes aren't its rows'
+sum, or a day has no rows; a day or row is out of order or off the format, or a day's date isn't
+after the one before; a time isn't `mm:ss` under an hour or `h:mm:ss` from an hour on (`62:03` and
+`0:45:00` fail: write `1:02:03` and `45:00`), or a span's start isn't before its end; a row's
+lecture date is after its day's date (a lecture is watched on or after the day it is given); a row's
+minutes differ from its span divided by the speed by more than 1; two rows name the same lecture
+(its date and title), on one day or across days, since a lecture has one row (both lines named); the
+depth label isn't one of S33's (Know cold, Use, Recognize, Not on <exam>), its words alone (`Not on
+Exam 2: skim` fails); Given is empty; a Notes field's link id isn't an id in the notes page, the
+Notes fields' links don't share one https:// base (the published page), or a Notes field holds a
+link in another form (cram_check.py's notes_links and OTHER_LINK, imported rather than copied, name
+which); ## Skip is missing, not last, or holds no item; another heading appears; or a `{{`
+placeholder is left.
 
 When a cram order sits beside the plan (cram-order.md in the plan's folder, or the file --cram
 names), it must carry the `**Lecture plan:** practice/lecture-plan.md (<M> min over <D> days)` line
@@ -30,8 +35,8 @@ missing line, or minutes or days that differ, fails, naming both files' lines. W
 beside it the plan passes alone; a --cram file that doesn't exist is a usage error.
 
 With --plain, for plain-text notes (04-write step 6: no notes page), a row's Notes field names its
-sections as text (`Notes: §x.y Title`, several joined by `, `, so a title holds no comma and no
-§), a Notes field in another form or any link fails and no notes page is read; every other check
+sections as text (`Notes: §x.y Title`, several joined by `, `, so a title holds no comma and no §),
+a Notes field in another form or holding a link fails and no notes page is read; every other check
 holds.
 
 Exit 0 with a LECTURE PLAN OK line, 1 on any failure, 2 when a file is missing or isn't UTF-8, as
@@ -96,8 +101,10 @@ def date(s):
         return None
 
 
-def check_row(n, t, speed, plain, bad):
-    """The row t's minutes, or None when it is off the format; its problems go to bad."""
+def check_row(n, t, speed, plain, bad, links):
+    """The row t's minutes, or None when it is off the format; its problems go to bad, its Notes
+    field's notes links to links as (line, base, id). Only the Notes field holds notes links: a
+    link in Given (a formula sheet's PDF, say) is not one."""
     fields = t.split(" | ")
     m = ROW.match(fields[0])
     rest = {}
@@ -131,10 +138,17 @@ def check_row(n, t, speed, plain, bad):
         bad.append(f"{n}: Given is empty: what the exam provides for it, or none")
     if "Notes" in rest:
         notes = rest["Notes"].strip()
+        found, odd = cram_check.notes_links(notes)
+        links += [(n, base, i) for base, i in found]
+        if plain and (found or "](" in notes):
+            bad.append(f"{n}: a link, with plain-text notes: name the section as text, §x.y Title")
+        elif odd:
+            bad.append(f"{n}: a notes link written ({odd[0]}): write [§x.y](URL#id)")
+        if cram_check.OTHER_LINK.search(notes):
+            bad.append(f"{n}: a reference-style link or an autolink: write [§x.y](URL#id)")
         if not notes:
             bad.append(f"{n}: Notes is empty: drop the field, or name the sections")
-        elif plain and not cram_check.notes_links(notes)[0] and "](" not in notes \
-                and not PLAIN_NOTES.fullmatch(notes):
+        elif plain and not found and "](" not in notes and not PLAIN_NOTES.fullmatch(notes):
             bad.append(f"{n}: Notes is §x.y Title, several joined by `, `, with plain-text notes")
         elif not plain and not NOTES.fullmatch(notes):
             bad.append(f"{n}: Notes is [§x.y](URL#id), several joined by `, `")
@@ -152,18 +166,13 @@ def check(lines, ids, plain=False):
     for k, (n, t) in enumerate(lines):
         if "{{" in t:
             bad.append(f"{n}: a {{{{ placeholder is left")
-        found, odd = cram_check.notes_links(t)
-        links += [(n, base, i) for base, i in found]
-        if plain and (found or "](" in t):
-            bad.append(f"{n}: a link, with plain-text notes: name the section as text, §x.y Title")
-        elif odd:
-            bad.append(f"{n}: a notes link written ({odd[0]}): write [§x.y](URL#id)")
-        if cram_check.OTHER_LINK.search(t):
-            bad.append(f"{n}: a reference-style link or an autolink: write [§x.y](URL#id)")
         if not k:
             continue
         m = INTRO.match(t)
-        if m and intro is None and not days:
+        if m and intro is not None:
+            bad.append(f"{n}: a second intro line (line {intro[0]}): keep one")
+            continue
+        if m and not days:
             intro = (n, int(m.group(1)), int(m.group(2)), float(m.group(3)), int(m.group(4)))
             if intro[3] <= 0:
                 bad.append(f"{n}: a speed of {m.group(3)}x")
@@ -200,11 +209,16 @@ def check(lines, ids, plain=False):
             rows += 1
             if int(t.split(".", 1)[0]) != rows:
                 bad.append(f"{n}: row {t.split('.', 1)[0]} where row {rows} belongs (rows run on across the days)")
-            minutes = check_row(n, t, intro[3] if intro else None, plain, bad)
+            minutes = check_row(n, t, intro[3] if intro else None, plain, bad, links)
             if minutes is not None:
                 days[-1]["rows"].append(minutes)
                 m = ROW.match(t.split(" | ")[0])
                 lecture = (m.group(2), m.group(3))
+                given, day = date(m.group(2)), days[-1]
+                if given and day["date"] and given > day["date"]:
+                    bad.append(f"{n}: the lecture {m.group(2)} is after day {len(days)}'s date "
+                               f"({day['date'].isoformat()}): a lecture is watched on or after the "
+                               "day it is given")
                 if lecture in seen:
                     bad.append(f"{n}: a second row for the lecture {lecture[0]} {lecture[1]} (line "
                                f"{seen[lecture]}): one row per lecture, never split across rows or days")
