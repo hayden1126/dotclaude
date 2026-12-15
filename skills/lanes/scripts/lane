@@ -8300,7 +8300,7 @@ SETTINGS_MAX = 1 << 20  # bytes of settings.json store_guard reads
 SYNC_GIT_WAIT = 120  # secs each local git call of sync-main may take
 SYNC_FETCH_WAIT = 600  # secs its fetch from the remote may take
 SYNC_SHA = re.compile(r"[0-9a-f]{40}")
-SYNC_IDENT = re.compile(r"(.*) <([^<>\n]*)> (\d+ [+-]\d{4})")
+SYNC_IDENT = re.compile(r"(.+) <([^<>\n]+)> (\d+ [+-]\d{4})")
 SYNC_SHOWN = 10  # paths or fsck lines a refusal names
 # unpack-trees' refusals, which read-tree prints before it writes anything (git's own message
 # forms, its first error line); any other failure may come while it writes
@@ -10272,7 +10272,9 @@ def user_idents(cwd: str) -> dict[str, str]:
     notes) runs on the user's config (global and the repo's, under harden_git_env): the
     identity is theirs. It reads config and runs nothing, and only a name, email and date that
     SYNC_IDENT matches leave it. useConfigOnly: with no user.email, git would guess one from the
-    hostname, and these commits reach public branches."""
+    hostname, and these commits reach public branches. It refuses $EMAIL alone too, and with only
+    author.email or committer.email set git gives the other an empty address, which SYNC_IDENT
+    refuses."""
     idents = {}
     for who in ("AUTHOR", "COMMITTER"):
         p = git(["-c", "user.useConfigOnly=true", "var", f"GIT_{who}_IDENT"], cwd)

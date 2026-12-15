@@ -1074,7 +1074,8 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
 
     def test_no_email_set_refuses_before_writing(self):
         # git would guess <user>@<hostname>, and the lead branch's commits reach public PRs
-        # (seen on a device with no user.email, 2026-12-15).
+        # (seen on a device with no user.email, 2026-12-15). Where the hostname has no dot, git
+        # refuses to guess, so there this passes without useConfigOnly too.
         self.mac_notes(self.MAC_STATUS)
         for who in ("AUTHOR", "COMMITTER"):
             for part in ("NAME", "EMAIL"):
@@ -1087,6 +1088,12 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
         self.assertNotTaken(res, "set user.name and user.email")
         self.assertEqual(self.tip(), before)
         self.assertEqual(self.read(os.path.join(self.main, "STATUS.md")), text)
+        # With author.email alone, git gives the committer an empty address and exits 0.
+        self.git("config", "author.email", "t@example.com")
+        _, res = self.act(["lead"])
+        self.assertNotTaken(res, "set user.name and user.email")
+        self.assertEqual(self.tip(), before)
+        self.git("config", "--unset", "author.email")
         self.git("config", "user.email", "t@example.com")
         _, res = self.act(["lead"])
         self.assertEqual(res["rc"], 0, res["err"])
