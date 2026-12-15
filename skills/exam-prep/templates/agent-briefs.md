@@ -997,7 +997,8 @@ meanwhile and merges your branch when you report.
 - The exam-day map's cram block is generated: `assemble.py` renders it from
   `practice/cram-order.md` on every build, and it lives in no fragment. Never write a cram block or
   an `open` attribute into `_build/frag/examnav.html` (`assemble.py` refuses both); a cram row that
-  states the old fact is the main session's to fix after the merge.
+  states the old fact, or a lecture plan row (`practice/lecture-plan.md`), is the main session's to
+  fix after the merge.
 - A worked example or pitfall tagged `.rv` (the Review view, `_build/CONVERT.md`) keeps its tag in
   the notes and in the fragment. When `assemble.py` fails on the Review view's minutes after your
   change, stop and report it, blocked: the main session untags (`07-cheatsheet`, "Tag the
@@ -1239,7 +1240,8 @@ session settles each finding.
 - Work in: {{ROOT}} and {{DIFF FILE}}, read only.
 - Read the approved list in {{LOG}}, with each item's logged outcome (a reword logged as `changed`
   is the approved text now), and the change in {{DIFF FILE}}: the pass's changes to the notes, the
-  fragments, the sheets' sources, MANIFEST.md, the backbone, the chassis and the cram order. An item
+  fragments, the sheets' sources, MANIFEST.md, the backbone, the chassis, the cram order and the
+  lecture plan. An item
   whose outcome the log puts in STATUS (a final-sheet item added or struck) or the tutor log (a line
   dropped) is checked in {{ROOT}}/STATUS.md or {{ROOT}}/_build/logs/tutor.md. After a length
   pass, a worked example the list approves cutting goes with its `ex-` id and its sections in

@@ -136,7 +136,7 @@ things), check every condensation against the sources: here
 the Must-know checklists, one reviewer per two or three sections, from the brief's "Audit"
 variant (FB-105), its `{{EXTRACT FILES}}` slot filled with the extracts its sections cite
 (`_build/extract/`, which hold no answer; FB-056). The cheat sheet (`07-cheatsheet`) and the cram
-order (`08-practice`) get the same audit when they exist.
+order (`08-practice`), with the lecture plan beside it, get the same audit when they exist.
 
 ## Step 5: Apply the fixes
 

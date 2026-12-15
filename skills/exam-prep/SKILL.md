@@ -165,8 +165,8 @@ names (00 runs 01's Ed pull; 02 starts 05's checker).
    hasn't attempted or an answers file that solves one: that goes through "A source added", which
    extracts it, since the questions check needs its extract. Where the ask comes decides when, and
    whether, either happens: `11-next-exam`'s "A source added unverified" (FB-013). Material under
-   that banner stays off every sheet and the Review view, out of the mocks' plan and the cram
-   order's reading rows, and
+   that banner stays off every sheet and the Review view, out of the mocks' plan, the cram
+   order's reading rows and the lecture plan, and
    out of `09`'s walk-throughs and quizzes while its `Unverified:` STATUS line stands.
 3. **No hand-computed values.** Every trace, number and key answer comes from a checker that first
    reproduces the official solutions (FB-090, FB-100). When PLAN.md's Checker line says nothing

@@ -35,7 +35,8 @@ picks it up.
   or none). While one is, `08-practice` step 8's rules bind the tutor: it opens no untaken mock's
   key, `practice/mock-values-key.md` or `_build/verify/mock_key.py`, and keeps every search inside
   `notes/`, `cheatsheet/`, `_build/frag/`, `_build/extract/` and `_build/solutions/` (which hold
-  no mock), but for Step 5.5.4's grep of `practice/cram-order.md`; every STATUS write is followed
+  no mock), but for `practice/cram-order.md` and `practice/lecture-plan.md` (Steps 5.1 and 5.5.4),
+  which the student reads before the mocks; every STATUS write is followed
   by that stage's STATUS check with the untaken mocks' keys
   (its step 4's opening); every notes or sheet change runs its "Changing the notes or a sheet"; a
   one-line sheet addition goes where its step 8 says (Step 5.2); and the next-step line stays as it
@@ -320,7 +321,7 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
    the call, and tell the student to go on (FB-167), and while a mock is untaken, that the next mock
    waits until you say this patch is done (Step 5.5.9). Every patch runs `08-practice`'s
    "Changing the notes or a sheet", the one list of what a change does to each published product:
-   its item 2 (but the cram order) and item 3's rebuild of the notes page by the writer, the rest
+   its item 2 (but the cram order and the lecture plan) and item 3's rebuild of the notes page by the writer, the rest
    at the merge (Step 5.5), item 1 included while a mock is untaken, since the hub without the
    patch is its baseline. The patch's paths, in every git command below, are `notes/ _build/frag/
    cheatsheet/`.
@@ -366,9 +367,12 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
       notes page's browser check in the background so the next answer isn't held, its result and
       the patched section's screenshots seen. Once the cram order exists, the cram row first: the
       writer never opens `practice/`, so the main session greps `practice/cram-order.md` for the
-      patch's old phrase (its one read under `practice/`, Step 1) and, when a row quotes the changed
+      patch's old phrase and, when a row quotes the changed
       fact, fixes the row itself and runs `08-practice` step 7's items 1 and 2; only then the notes
-      page's rebuild, which renders the fixed row into the map (`06-site` step 4). A sheet's refit is the main session's (Step 7), and
+      page's rebuild, which renders the fixed row into the map (`06-site` step 4). With a lecture
+      plan, it greps `practice/lecture-plan.md` the same way, and fixes a row that quotes the fact
+      or a depth label the patch changed after that rebuild, as that item 3 says (these two files are
+      its only reads under `practice/`, Step 1). A sheet's refit is the main session's (Step 7), and
       a LaTeX sheet is read as its `.tex` here; the student compiles it only at item 8, after the
       leak compare.
    5. That section's item 4: the questions check when the stat named `notes/` or `cheatsheet/`,

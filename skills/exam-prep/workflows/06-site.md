@@ -154,13 +154,17 @@ rerun from step 1.
   takes the URL's place, and the old URL stays on a line of its own marked `stale since <date>:
   <why>`, so no session republishes there or sends the student to it (FB-118, L30).
 - A republish to a new artifact rewrites every link to the old URL (FB-126): `grep -rlsF '<old
-  URL>' notes/ practice/cram-order.md practice/videos.json _build/frag/ STATUS.md` (`-s`: a hub
-  with no watch list has no `practice/videos.json`) lists the
-  files that hold it (the cram order's rows, a cross-link between pages, the watch list's
+  URL>' notes/ practice/cram-order.md practice/lecture-plan.md practice/videos.json _build/frag/
+  STATUS.md` (`-s`: a hub with no watch list has no `practice/videos.json`, and one without
+  `Study: lectures` no `practice/lecture-plan.md`) lists the
+  files that hold it (the cram order's rows, the lecture plan's `Notes:` links, a cross-link
+  between pages, the watch list's
   `notes_url`, from which `videos.py` renders every notes link); replace it with the new URL in
-  each, the old URL's `stale since` line in STATUS kept as it is, then rebuild each page whose
+  each, but never in a finished exam's `<slug>/` subfolder, which is frozen (FB-183), the old
+  URL's `stale since` line in STATUS kept as it is. Then rebuild each page whose
   files changed (step 5 for the notes page; `python3 -I <skill>/scripts/videos.py` for the watch
-  list, `08-practice`'s "Watch list" item 6) and republish it. The report lists every republished artifact's
+  list, `08-practice`'s "Watch list" item 6) and republish it, and with a lecture plan run
+  `lecture_check.py` again (`08-practice` step 7). The report lists every republished artifact's
   link, the new one first.
 - To open a file or folder for the student (a screenshot, a PDF), on WSL run `explorer.exe
   "$(wslpath -w <path>)"` with the sandbox off, since it starts a Windows program; its exit status

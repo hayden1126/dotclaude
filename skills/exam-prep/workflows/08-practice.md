@@ -569,9 +569,11 @@ mock's section of the values file alone, and step 8.1's key recheck writer opens
 worktree), and keeps every search inside `notes/`, `cheatsheet/`,
 `_build/frag/`, `_build/extract/` and `_build/solutions/` (which hold no mock), and
 `practice/cram-order.md`, which
-step 7.2 keeps free of answers: one over the hub root prints key lines. The writer `09-tutor` step
+step 7.2 keeps free of answers, and `practice/lecture-plan.md`, which names lectures, spans and
+depth labels, never an answer: one over the hub root prints key lines. The writer `09-tutor` step
 5 dispatches (the "Notes patch" brief) makes the change of "Changing the notes or a sheet" item 2,
-but in the cram order, which the main session fixes at the merge (`09-tutor` step 5.5.4), and, for
+but in the cram order and the lecture plan, which the main session fixes at the merge (`09-tutor`
+step 5.5.4), and, for
 the notes, item 3's rebuild, fenced from `practice/`, from
 `_build/verify/` but `examples.out.md` (its numbers come from there, and it holds no mock instance:
 step 3.4) and from any search over the hub root; the main session runs the other items and the
@@ -789,7 +791,7 @@ The products, each one the hub has:
 | The notes page, its Review view included | `notes/NN-*.md`, `_build/frag/sec<N>.html`, `_build/notes.html` (plain-text notes: `notes/combined.md`) | the notes change, or the cram order's tiers, rows or skip list, which its map renders |
 | Each sheet | `cheatsheet/<exam-slug>-mock.html` and `-final.html` (or `.tex`), never a subfolder of `cheatsheet/` | a fact it copies changes, or a line is added |
 | The cram order | `practice/cram-order.md`, which `assemble.py` renders into the notes page's map (`06-site` step 4) | a row quotes the changed fact, or its tiers, rows or skip list change |
-| The lecture plan | `practice/lecture-plan.md` (PLAN.md's `Study: lectures`, FB-031) | a notes id a row's `Notes:` link names changes or goes, a depth label a row carries changes, or the cram order's `**Lecture plan:**` line changes |
+| The lecture plan | `practice/lecture-plan.md` (PLAN.md's `Study: lectures`, FB-031) | a notes id a row's `Notes:` link names changes or goes, the notes page's URL changes (`06-site` step 6), a depth label a row carries changes, a lecture or its recording enters or leaves scope, a missing recording is replaced (its row leaves `## Skip` and gets its place and minutes, FB-045), or the cram order's `**Lecture plan:**` line changes |
 | The watch list | `practice/videos.json`, `practice/videos.html` (PLAN.md's `Watch list: yes`) | a notes id a row links changes or goes, or a How it's tested line a row's tested line comes from (W27) changes |
 | The checks | the questions check (FB-191), and the leak compare | the questions check, on a change to the notes or a sheet; the leak compare, on every change while a mock is untaken |
 
@@ -797,7 +799,8 @@ The products, each one the hub has:
    (`_build/notes.html`; plain-text notes: `notes/combined.md`) and on each sheet the student
    reads before that attempt. Keep the hit lines.
 2. **Make the change** as `05-verify` step 5 says, in every copy of the fact: search `notes/`,
-   `_build/frag/`, `cheatsheet/` and `practice/cram-order.md` for the old phrase, and leave a
+   `_build/frag/`, `cheatsheet/`, `practice/cram-order.md` and, with a lecture plan,
+   `practice/lecture-plan.md` for the old phrase, and leave a
    finished exam's whole archive as it is: every `<exam-slug>/` subfolder of `notes/`,
    `_build/frag/`, `_build/extract/`, `_build/solutions/`, `cheatsheet/` and `practice/` is frozen
    (`11-next-exam` step 5, FB-183). A new number or trace comes from the checker (`examples.py`,
@@ -829,8 +832,12 @@ The products, each one the hub has:
      7's item 1, and while a mock is untaken its item 2. A change to a mock line alone rebuilds no
      page: the map holds none.
    - The lecture plan, once it exists, after the notes page's rebuild: the rows' `Notes:` links
-     and depth labels fixed in `practice/lecture-plan.md`, then step 7's `lecture_check.py` run
-     (`--notes _build/notes.html`, or `--plain`), which exits 0.
+     and depth labels fixed in `practice/lecture-plan.md`, and, as step 7 writes a row, a lecture
+     that entered scope or whose missing recording was replaced given its row, place and minutes
+     (its `## Skip` line goes), and one that left scope moved to `## Skip` with why, its minutes
+     out of its day's total. New totals go on the cram order's `**Lecture plan:**` line too. Then
+     step 7's `lecture_check.py` run (`--notes _build/notes.html`, or `--plain`), which exits 0,
+     and for a row added or moved its item 3's audit, on that row.
    - The watch list, once it exists, after the notes page's rebuild: the rows' ids and tested
      lines fixed in `practice/videos.json`, then "Watch list" item 6 (`videos.py` exits 0, the
      page's checks, and its leak check while a mock is untaken).

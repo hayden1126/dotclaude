@@ -129,7 +129,7 @@ from later corrections. A retired rule is struck through and keeps its number. A
   memorization or format statement, or marked inferred with the reason. Where the exam-format
   statement says which is which, each section's Must-know list ends with two list items, a
   "Written from memory:" line and then a "Provided on the exam:" line, inside the list, where the
-  Review view shows them. The notes, the cram order and the exam-day map
+  Review view shows them. The notes, the cram order, the lecture plan and the exam-day map
   carry the same label.
 - **S34. The concise box.** Each subsection but the Must-know list opens with a concise box: the
   rule in a few labelled bullets, read first, with the long explanation behind it (FB-094). Under the
