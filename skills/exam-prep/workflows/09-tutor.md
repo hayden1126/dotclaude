@@ -262,7 +262,7 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
    what the notes hold, or not at
    all.
 
-   A "how much do I need to know" question, when PLAN.md reads `Study: lectures` and
+   A question about how deep a topic is tested, when PLAN.md reads `Study: lectures` and
    `practice/lecture-plan.md` exists (FB-031): cite the lecture plan's row for the lecture that
    teaches it, its depth label and its `Given:` (what the exam provides), and the exam-format
    statement in hub CLAUDE.md they rest on (hard rule 8); with none recorded, say so. A plan on
@@ -488,8 +488,10 @@ answers file's row, which may solve several sets.
   sit becomes `helped`, and the sit a learning pass: say so in the reply, answer the question
   (Step 5), and offer the next paper they haven't attempted as the clean timed one (FB-199). On a
   mock, which stays untaken until the sit ends, Step 2's untaken-mock rule holds first: one line of
-  pushback, then the method from the notes, never the mock's numbers; the part is then `helped`. A
-  part the student marks themselves against the key is logged with their verdict, and for a miss,
+  pushback, then the method from the notes, never the mock's numbers; the part is then `helped`.
+  On a staff practice paper or a timed-practice set the student hasn't attempted, a mid-sit
+  question gets the method from the notes, never the part's answer or its official solution until
+  the set is attempted; the part is then `helped`. A part the student marks themselves against the key is logged with their verdict, and for a miss,
   their reason in What went wrong. This section, with the day's Questions section, is the sit's
   one record: STATUS holds only the `Tutor:` line below, in its sit form, and the attempt
   (`08-practice` step 8.2,

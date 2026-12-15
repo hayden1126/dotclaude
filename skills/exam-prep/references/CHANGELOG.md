@@ -543,8 +543,8 @@ evidence ids.
     order (each in-scope lecture's date, unit, span worth watching and minutes, split over the
     days left, with its concept's depth and what the exam provides), checked by the new
     `lecture_check.py`, and the cram order takes an optional `**Lecture plan:**` line, which
-    `cram_check.py` checks and the map leaves out; `09-tutor` answers "how much do I need to know"
-    from the plan's row and the exam-format statement; `11-next-exam`'s question 9 asks again at
+    `cram_check.py` checks and the map leaves out; `09-tutor` answers a question about how deep a
+    topic is tested from the plan's row and the exam-format statement; `11-next-exam`'s question 9 asks again at
     every reopen, with how the finished exam was studied (O.O, O1.C9, O1.C20, O1.C21, O1.C27,
     O2.C21, O2.C24).
   - FB-183, new: at a reopen whose new exam isn't cumulative, `11-next-exam`'s question 10 offers
@@ -602,8 +602,9 @@ evidence ids.
     step 5, `06-site`); SKILL.md routes a `pilot published` next-step line to the comments, with
     no stage before them (round 4 review).
   - FB-031: the lecture plan has one row per lecture, its span `mm:ss` under an hour and
-    `h:mm:ss` from an hour on; a lecture with no transcript keeps its row, the whole lecture, its
-    depth from the notes section its slides map to, named in the reply; intake's question 3 asks
+    `h:mm:ss` from an hour on; a recording with audio but no caption file and no local
+    speech-to-text tool keeps its row, the whole lecture, its depth from the notes section its
+    slides map to, named in the reply; intake's question 3 asks
     for the recordings or caption files; the cram order's `**Lecture plan:**` line is required
     whenever a plan exists, and `lecture_check.py` checks its M and D against the plan; the
     Audit brief gains a lecture-plan clause (each row's span and depth against the transcript);
@@ -647,8 +648,8 @@ evidence ids.
     10, the defaults, step 5 item 4, Common mistakes) (round 4 review).
   - FB-045: in a lecture plan, a lecture with no recording goes under `## Skip` with the notes
     section to read, or the replacement recording found gets its row; the whole-lecture span
-    holds only for a recording with no transcript whose length is on disk (`08-practice` step 7)
-    (round 4 review).
+    holds only for a recording with audio but no caption file and no local speech-to-text tool,
+    its length on disk (`08-practice` step 7) (round 4 review).
   - FB-157: the key gate's leak reword, which removes an untaken mock's answer from a cram order
     row, is exempt from the cram night's "cram order only" rule: the page is rebuilt and
     republished then (`08-practice` steps 7.4 and 8.1, "Changing the notes or a sheet") (round 4
@@ -735,16 +736,44 @@ evidence ids.
   - FB-045: `ed-pull` keeps a lecture's captions as "lecture N('s) captions", "lecture('s)
     captions" and "captions for <a lecture>", never "caption of" or "on" a lecture, so a figure's
     caption stays dropped (`scripts/ed-pull`) (round 4 review).
-  - K04: `mock_key.py` fails `KEY TABLE` on a part with a part `value()` and no row values whose
-    types include trace or table, when its block (its `Answer:` line to the next `**(x)**` part
-    line or `## ` heading) holds a table, a separator row with at least one `|`, outer pipes or
-    not (a bare `---` break doesn't count), naming the separator row's line; such a table right
-    under the `Answer:` line also fails `KEY ROW UNCHECKED` per row. Its refusal of a table row
+  - K04: in a trace or table part with a part `value()`, the only table `mock_key.py` lets its
+    key hold is the answer table right under `Answer:`: any other table in the part's block (its
+    `Answer:` line to the next part's `Answer:` line or a `## ` heading; a separator row with at
+    least one `|`, outer pipes or not, a bare `---` break not counting) fails `KEY TABLE`, with or
+    without row values, naming the separator row's line; an answer table row with no row value
+    fails `KEY ROW UNCHECKED`. Its refusal of a table row
     with no step number reads "<part>'s table row has no step number in its first cell: a table
     answer's first column is Step, numbered from 1 (STYLE S36)" (`templates/verify-mock-key.py`,
     MOCK.md, STYLE S36, `08-practice` step 4 item 3) (round 4 review).
-  - FB-031: `lecture_check.py` reads a Day heading and the cram order's `**Lecture plan:**` line
-    right-stripped, so trailing spaces pass (round 4 review).
+  - FB-031: `lecture_check.py` and `cram_check.py` read each line right-stripped (the plan's
+    intro line, a Day heading, the cram order's `**Lecture plan:**` line), so trailing spaces
+    pass (round 4 review).
+  - FB-127: a session launched with `00-intake` step 8's or `11-next-exam` step 6's prompt on a
+    `Pilot: <unit> done` line is the build itself: it adds its `Build running` line and goes on
+    from `04` step 3, never launching another build (SKILL.md, "Where you are") (round 4 review).
+  - FB-127: the launch says the build stops for the student's comments once the pilot is
+    published only while STATUS holds no `Pilot: <unit> done` line; the relaunch says the
+    remaining units build and publish without stopping (`00-intake` step 8, `11-next-exam` step
+    6, `06-site`'s "A pilot for a new format") (round 4 review).
+  - FB-031: a reopen's question 3 asks for the recordings only after question 9's answer, the
+    reopen's study mode, as question 10 waits for question 2 (`11-next-exam` step 3) (round 4
+    review).
+  - FB-199: during a timed sit on a staff practice paper or a timed-practice set the student
+    hasn't attempted, a question gets the method from the notes, never the part's answer or its
+    official solution until the set is attempted, and the part is `helped` (`09-tutor` step 7);
+    the final sheet adds the sit's `helped` parts, labelled `helped` (`07-cheatsheet` step 2),
+    and FB-199's Home gains `w07` (round 4 review).
+  - K04: `KEY TABLE` exempts only the answer table right under `Answer:`, so a hand-worked table
+    beside an asserted answer table fails, and a part's block ends at the next part's `Answer:`
+    line, not at a bold working line such as `**(i)**` (`templates/verify-mock-key.py`,
+    MOCK.md, STYLE S36, `08-practice` step 4 item 3, K04's As tried) (round 4 review).
+  - FB-045: `ed-pull` drops a figure's or slide's caption after "captions for" a lecture or
+    "Lecture N's caption" ("the captions for lecture 4's figures", "Lecture 4's caption on figure
+    2"), as it drops any figure's caption (`scripts/ed-pull`); FB-045's Home gains
+    `t:lecture-plan` (round 4 review).
+  - FB-031: a depth question is written "a question about how deep a topic is tested" (`09-tutor`
+    step 5, FB-031's rule); `11-next-exam` row 03's own-page clause ends "the cut-line clauses
+    above apply to the one page only" (round 4 review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and

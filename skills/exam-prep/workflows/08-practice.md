@@ -162,7 +162,8 @@ as it stands until step 7.5 changes it, and once item 2 has written the first ke
    answer (its `- Q2(a).3:` line), is copied from `practice/mock-values-key.md`, never worked by
    hand (hard rule 3). A table answer goes right under its part's `Answer:` line, leading pipes,
    its first column Step numbered from 1, each row a `value()` for `Q2(a).N`; a trace or table
-   part holds no other table unless it has row values (`KEY TABLE` fails it), and a compute part's
+   part with a part `value()` holds no other table in its block, with or without row values
+   (`KEY TABLE` fails it), a `reasoned()` part keeps its cited-working table, and a compute part's
    working table goes after a prose line, never right under `Answer:`. A reasoned part's answer
    comes from the notes, cited (with no checker, from its cited source, the working shown); a
    true-or-false part's is its verdict with its witness. The key of the mock taken last (the

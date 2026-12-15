@@ -161,13 +161,13 @@ The finalization order follows the priority queue; ties break alphabetically ([L
   reads it: each line starts with a pipe (leading pipes), its first column is Step, numbered from
   1 (a row with no step number first is refused, naming the Step column), and each row is a
   `value()` for `Q2(a).N`, N its Step number. A table written without leading pipes isn't read. In
-  a trace or table part, no table appears in the key unless the part has row values: a part with
-  a part `value()` and no row values whose block (its `Answer:` line to the next `**(x)**` part
-  line or `## ` heading) holds a table (a separator row with at least one `|`, outer pipes or
-  not; a bare `---` break doesn't count) fails `KEY TABLE`, naming the separator row's line, and
-  such a table right under `Answer:` also fails `KEY ROW UNCHECKED` per row. A compute part's
-  working table goes after a prose line, never right under `Answer:`, where it would be read as
-  the answer.
+  a trace or table part with a part `value()`, the only table its key holds is that answer table,
+  right under `Answer:`: any other table in the part's block (its `Answer:` line to the next
+  part's `Answer:` line or a `## ` heading; a separator row with at least one `|`, outer pipes or
+  not, while a bare `---` break doesn't count) fails `KEY TABLE`, naming the separator row's line,
+  with or without row values, and each row of the answer table with no row value fails `KEY ROW
+  UNCHECKED`. A `reasoned()` part keeps its cited-working table. A compute part's working table
+  goes after a prose line, never right under `Answer:`, where it would be read as the answer.
 - With no sheet (`07-cheatsheet` skipped), the STOP line says "(75 minutes, no notes)". With no
   checker (PLAN.md's Checker line), its last sentence reads "Every answer is cited from its
   source; `_build/verify/mock_key.py` checks the parts and prints `KEY OK`." instead.

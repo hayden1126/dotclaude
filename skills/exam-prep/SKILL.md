@@ -83,7 +83,9 @@ route:
   next-step line `04 step 3, the units after the pilot` and no `Build running` line (FB-127): the
   pilot's comments are folded and the relaunch didn't happen. Launch the build in its own session
   (`00-intake` step 8, or on a reopened hub `11-next-exam` step 6's prompt), as `06-site`'s "A
-  pilot for a new format" says; never run `04` step 3 in the student's session;
+  pilot for a new format" says; never run `04` step 3 in the student's session. A session
+  launched with one of those two prompts is that build: it adds its `Build running` line and goes
+  on from `04` step 3, as the "a build is running" bullet says;
 - an approved `PLAN.md` for this exam whose STATUS next-step line starts with a stage and step
   (`08 step 8, the cram night`): that step, and a walk-through, a quiz or a question the student
   brings there runs `09` inside its rules, and a polish pass `10`, between attempts, as does a new

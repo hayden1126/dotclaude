@@ -208,17 +208,17 @@ On the comments, the session the student gives them in (SKILL.md, "Where you are
 before this) writes them into the format's rules (the hub's
 file that defines the format, or `_build/STYLE.md` and `_build/CHASSIS.md` for a layout), has the
 pilot unit fixed to them, and clears the stop in STATUS: it adds the line `Pilot: <unit> done,
-comments folded <date>` and sets the next-step line to `04 step 3, the units after the pilot` (on
-a reopened hub, the `Reopened build:` line to `done through 03`, `11-next-exam`'s "The build on a
-reopened hub"). Then it commits and launches the build again in its own session, as `00-intake`
+comments folded <date>` and sets the next-step line to `04 step 3, the units after the pilot`,
+and, on a reopened hub, also sets the `Reopened build:` line to `done through 03` (`11-next-exam`'s
+"The build on a reopened hub"). Then it commits and launches the build again in its own session, as `00-intake`
 step 8 does (on a reopened hub, with `11-next-exam` step 6's prompt): it resumes at the other
 units' writers. It never runs `04-write` step 3 itself; a session that finds the line with no
 build running launches it (SKILL.md, "Where you are"). With the `Pilot: <unit> done` line in STATUS, the pilot
 branches (`04-write` steps 3 and 5, `05-verify` step 5, this section and step 1, SKILL.md's
 `pilot published` route) no longer apply, so the relaunched build neither stops nor asks again:
 the other units build, check and publish together, with the full checks, as a build without a
-pilot does. At launch (`00-intake` step 8, `11-next-exam` step 6), say what the pilot covers and
-its time, measured or `unmeasured`.
+pilot does. At this relaunch (`00-intake` step 8, `11-next-exam` step 6), say that the remaining
+units build and publish without stopping, never that the build stops for comments.
 
 ## Done when
 

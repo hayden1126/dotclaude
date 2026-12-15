@@ -203,7 +203,8 @@ mock parts the held items would spoil, says to add them.
 
 1. Copy `<exam-slug>-mock.html` (or the student's `.tex`) to `<exam-slug>-final.html` (or
    `.tex`). A later mock's misses start from the final sheet already built, never a new copy.
-2. Add the mock-derived items (the student's misses, and the cold solver's conventions and the
+2. Add the mock-derived items (the student's misses, the sit's `helped` parts, each labelled
+   `helped` (FB-199), and the cold solver's conventions and the
    final-sheet items `08-practice` logged in STATUS for the mocks taken so far or for no mock),
    each verified like any other item. Room comes first from space a scope cut freed and left
    blank (below), then from lowering `--fs` toward the floor, then from replacing items the

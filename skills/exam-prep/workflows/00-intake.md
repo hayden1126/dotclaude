@@ -221,8 +221,10 @@ it: give the student the prompt in a code block and ask them to start a fresh se
 with it (or `/clear`, then paste it).
 
 With a pilot on PLAN.md's `Pilot:` line (question 9, `06-site`'s "A pilot", FB-127), say in the same message
-what the pilot covers and its time, measured or `unmeasured`, and that the build stops for their
-comments once the pilot is published.
+what the pilot covers and its time, measured or `unmeasured`. While STATUS holds no `Pilot: <unit>
+done` line, add that the build stops for their comments once the pilot is published; on the
+relaunch (that line in STATUS), say instead that the remaining units build and publish without
+stopping.
 
 Then tell the student, before they leave the build to run: when STATUS's next-step line starts
 `08 step 8, the cram night`, go to the build window, type `/clear` and then "start the cram
