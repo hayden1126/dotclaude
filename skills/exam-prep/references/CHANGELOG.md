@@ -945,8 +945,9 @@ evidence ids.
     page's URL, with no backticked id; a recall of an archived section links that URL; a new `set-`
     name is checked against the archived registries; `10-polish` never scans an archived section; a
     quiz may take an archived set; a revised file's row gets the Notes remark `revised <date>, to
-    check`, kept until every section that uses the doc has been read against the new extract; an
-    `out` row's file is rendered and extracted again only at a reopen that has the row `in`
+    check`, kept until every section that uses the doc has been read against the new extract, through
+    a reopen's new rows and a stopped source added too; an `out` row's file is rendered and extracted
+    again only at a reopen that has the row in scope
     (FB-016's check, `08-practice` and `09-tutor` except it from "A source added"; FB-043's Home
     gains `w11` and `t:manifest`); a
     republish never rewrites a link inside the archive (`01-ingest` step 1, `06-site` step 6,

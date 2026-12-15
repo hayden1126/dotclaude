@@ -64,8 +64,8 @@ _build/verify/compare_notes.py --self-test` must print `SELF-TEST OK`: it plants
 and a swapped visit order into a copy of the notes (a hand-written first version passed both).
 Then `python3 -I _build/verify/compare_notes.py` must print `NOTES MATCH`; each line it prints
 otherwise names the file and line, the subsection, the example and the values, but for an
-`ARCHIVED <id>: in notes/<slug>/` line: an earlier exam's example or value, its notes archived when
-this exam got a page of its own (FB-183), neither compared nor a failure. It reads a trace's
+`ARCHIVED <id>: in notes/<slug>/` line: an earlier exam's example or value, its notes archived
+(FB-183), neither compared nor a failure. It reads a trace's
 names only in backticks, as CONVERT.md keeps them, and skips a step's `(recipe step N)` tag (K05),
 which is no value. An `ex-` section of `examples.out.md` that
 holds only its id line (a writer-built example, a proof or a sketch, nothing to compute) is not

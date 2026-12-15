@@ -33,11 +33,11 @@ needs a Python module that isn't installed (`markdown`, say), run it with
 - **A revised file** replaces its copy: move the old copy to `sources/superseded/<date>-<name>`
   first, never overwrite it, copy the new one in under the same MANIFEST row, log the change in
   STATUS, and add the remark `revised <date>, to check` to the row's Notes.
-  - An `in` row: run steps 2 and 3 for it again (once the plan is approved, through
+  - A row in scope: run steps 2 and 3 for it again (once the plan is approved, through
     `11-next-exam`'s "A source added to this exam", which also extracts it again and corrects this
     page's sections). `render_pdf.sh` sees that the PDF changed and renders its pages again.
   - An `out` row waits: nothing more is done now.
-  - At a reopen, `11-next-exam`'s row 02 renders and extracts again each `in` doc whose Notes carry
+  - At a reopen, `11-next-exam`'s row 02 renders and extracts again each doc in scope whose Notes carry
     the remark, and its row 05 reads every section on the page that uses the doc against the new
     extract.
   - The remark comes off once every section that uses the doc has been read against the new
