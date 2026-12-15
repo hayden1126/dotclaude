@@ -341,7 +341,7 @@ In this order, each item logged as it lands:
 ## Step 6: Launch the build
 
 On the relaunch after a pilot (STATUS holds a `Pilot: <unit> done` line, `06-site`'s "A pilot for
-a new format", FB-127), only the report's pilot clause and the launch prompt below apply: no tag,
+a new format", FB-127), only the report's pilot clause, what the student is told and the launch prompt below apply: no tag,
 archive or reconcile report again, no `step 6 done` log, and STATUS's next-step line stays `04
 step 3, the units after the pilot`.
 

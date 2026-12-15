@@ -795,6 +795,10 @@ evidence ids.
   - FB-031: PLAN.md's row 5 Done when adds, with `Study: lectures`, `practice/lecture-plan.md`
     and `lecture_check.py` passing with the cram order beside it, as `08-practice`'s Done when
     says (`templates/PLAN.md.tmpl`) (round 4 review).
+  - FB-031: `cram_check.py` and `assemble.py` read the cram order right-stripped once
+    (`cram_check.numbered()`, which `lecture_check.py` reuses), so a tier or short plan heading
+    with trailing spaces keeps its group and rows in the map, as it passes the check (round 4
+    review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and
