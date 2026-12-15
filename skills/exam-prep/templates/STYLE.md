@@ -154,4 +154,6 @@ from later corrections. A retired rule is struck through and keeps its number. A
   (hard rule 3, FB-156): a worked example's rows are copied from the checker's run
   (`_build/verify/examples.out.md`), a key's rows, with a checker, are row `value()`s
   (`Q2(a).3`) that `mock_key.py` asserts, and with no checker for that trace, a worked example's
-  or a key's rows are a working cited from its source (in the key, the part's `reasoned()`).
+  or a key's rows are a working cited from its source (in the key, the part's `reasoned()`). A
+  key's table goes right under the part's `Answer:` line, leading pipes, Step first and numbered
+  from 1 (a trace or table part's table with no row values fails as `KEY TABLE`, MOCK.md).

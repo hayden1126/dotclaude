@@ -493,7 +493,9 @@ answers file's row, which may solve several sets.
   their reason in What went wrong. This section, with the day's Questions section, is the sit's
   one record: STATUS holds only the `Tutor:` line below, in its sit form, and the attempt
   (`08-practice` step 8.2,
-  the misses steps 8.3 and 8.4 read), and the MANIFEST.md Answers cell for a set.
+  the misses steps 8.3 and 8.4 read), and the MANIFEST.md Answers cell for a set. Steps 8.3 and
+  8.4 also read this section's `helped` parts, each labelled `helped`: a part the student needed
+  help on is a weak spot, as a miss is, though it is never a miss in STATUS.
 - **Questions outside a walk-through** (asked during a sit, on the cram night, or alone) go under
   a dated `## Questions (<date>)` section, one per day, never in STATUS: one row per question,
   `| Question | Section | Gap |`, the question in a few words, the subsection the answer cites

@@ -157,6 +157,13 @@ The finalization order follows the priority queue; ties break alphabetically ([L
   `value()` for its row id (`Q2(a).3`, its Step number), copied from
   `practice/mock-values-key.md`, and `mock_key.py` asserts it; with no checker for that trace, the
   part is a `reasoned()` and its rows are a working cited from its source.
+- A table right under a valued part's `Answer:` line is that part's answer, and `mock_key.py`
+  reads it: each line starts with a pipe (leading pipes), its first column is Step, numbered from
+  1, and each row is a `value()` for `Q2(a).N`, N its Step number. A table written without leading
+  pipes isn't read. In a trace or table part, no other table appears in the key unless the part
+  has row values: a table anywhere in its block with no row `value()` fails as `KEY TABLE`. A
+  compute part's working table goes after a prose line, never right under `Answer:`, where it
+  would be read as the answer.
 - With no sheet (`07-cheatsheet` skipped), the STOP line says "(75 minutes, no notes)". With no
   checker (PLAN.md's Checker line), its last sentence reads "Every answer is cited from its
   source; `_build/verify/mock_key.py` checks the parts and prints `KEY OK`." instead.

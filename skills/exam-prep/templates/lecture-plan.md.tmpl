@@ -14,10 +14,12 @@ Not on <exam>, the label's words alone), what the exam provides for it (`Given:`
 nothing) and, optionally, `Notes:` links into the published notes, each `[§N.K](<notes URL>#<id>)`,
 the URL STATUS holds for the notes page, several joined by `, ` (plain-text notes name
 `§N.K <title>` as text instead, several joined by `, `, and lecture_check.py runs with --plain).
-Notes links go only in the Notes field: lecture_check.py reads only those as notes links, so a link
+A staff review recording is never a row: the cram order ranks it. Notes links go only in the Notes field: lecture_check.py reads only those as notes links, so a link
 in Given or under `## Skip` (a formula sheet's PDF with `#page=2`, say) is never checked against the
 notes page. The fields are joined by ` | `, so no field holds one. `## Skip` comes last and lists
-each lecture or span left out and why, `- none` when nothing is. The cram order names this file on
+each lecture or span left out and why, `- none` when nothing is: a lecture with no recording, or
+whose recording has no audio and no caption file, goes there unless the staff's replacement
+recording gets its row (FB-045). The cram order names this file on
 its `**Lecture plan:**` line, with the same minutes and days (lecture_check.py checks that line when
 the cram order sits beside the plan). -->
 # Lecture plan: {{EXAM}}

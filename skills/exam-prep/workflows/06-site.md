@@ -166,10 +166,12 @@ rerun from step 1.
   "$(wslpath -w <path>)"` with the sandbox off, since it starts a Windows program; its exit status
   1 is normal, not a failure (L76).
 - A reopen that put the new exam's notes on a page of their own (`11-next-exam` question 10,
-  FB-183) publishes that page as a new private artifact, its sharing checked as above, never over
-  the earlier exam's page: that page keeps its URL, on STATUS's `Earlier exams:` line, and the
-  content its tag holds. It is no republish to a new artifact, so no link to the earlier page is
-  rewritten.
+  FB-183) publishes that page as a new private artifact, its sharing checked as above, only while
+  STATUS has no notes page line for this exam. Once it has one (the relaunch after a pilot, which
+  published the first, or a later patch), the page republishes to that URL, as the first bullet
+  says. Never over the earlier exam's page: that page keeps its URL, on STATUS's `Earlier exams:`
+  line, and the content its tag holds. The first publish is no republish to a new artifact, so no
+  link to the earlier page is rewritten.
 - Publish from the session that built the page. A republish from another session must first read
   the whole live copy, in chunks, and diff it against the build (FB-122, L30). If the
   auto-mode classifier refuses an Artifact call once, repeat the identical call once (L31).
@@ -208,8 +210,10 @@ file that defines the format, or `_build/STYLE.md` and `_build/CHASSIS.md` for a
 pilot unit fixed to them, and clears the stop in STATUS: it adds the line `Pilot: <unit> done,
 comments folded <date>` and sets the next-step line to `04 step 3, the units after the pilot` (on
 a reopened hub, the `Reopened build:` line to `done through 03`, `11-next-exam`'s "The build on a
-reopened hub"). Then it commits and launches the build again as `00-intake` step 8 does: it
-resumes at the other units' writers. With the `Pilot: <unit> done` line in STATUS, the pilot
+reopened hub"). Then it commits and launches the build again in its own session, as `00-intake`
+step 8 does (on a reopened hub, with `11-next-exam` step 6's prompt): it resumes at the other
+units' writers. It never runs `04-write` step 3 itself; a session that finds the line with no
+build running launches it (SKILL.md, "Where you are"). With the `Pilot: <unit> done` line in STATUS, the pilot
 branches (`04-write` steps 3 and 5, `05-verify` step 5, this section and step 1, SKILL.md's
 `pilot published` route) no longer apply, so the relaunched build neither stops nor asks again:
 the other units build, check and publish together, with the full checks, as a build without a

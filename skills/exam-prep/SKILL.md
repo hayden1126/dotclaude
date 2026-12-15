@@ -79,6 +79,11 @@ route:
   comments on the pilot (ask for them when the session opens without them), then run `06-site`'s
   "A pilot for a new format" from its "On the comments" paragraph, which launches the build again;
   no stage runs before that (a `09` question the student brings is answered as usual);
+- an approved `PLAN.md` for this exam whose STATUS holds a `Pilot: <unit> done` line, the
+  next-step line `04 step 3, the units after the pilot` and no `Build running` line (FB-127): the
+  pilot's comments are folded and the relaunch didn't happen. Launch the build in its own session
+  (`00-intake` step 8, or on a reopened hub `11-next-exam` step 6's prompt), as `06-site`'s "A
+  pilot for a new format" says; never run `04` step 3 in the student's session;
 - an approved `PLAN.md` for this exam whose STATUS next-step line starts with a stage and step
   (`08 step 8, the cram night`): that step, and a walk-through, a quiz or a question the student
   brings there runs `09` inside its rules, and a polish pass `10`, between attempts, as does a new

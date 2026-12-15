@@ -485,7 +485,10 @@ often than any other. Every line must be true, carry its conditions, and point w
   it is done, a span on material the exam doesn't cover, a depth label that differs from the notes
   section the row teaches (its `Notes:` link, or the section its slides map to), and a `Given:`
   that the exam-format statement doesn't support. A row whose lecture has no transcript is checked
-  for its depth only. | NO LECTURE PLAN: drop this item}}
+  for its depth only. The plan's rows name lectures only, so never open the transcript of a staff
+  review recording (a review session, an exam walk-through: its {{ROOT}}/_build/text/<doc>.md or
+  <doc>-review.md): one that works a set the student hasn't attempted shows its answers (FB-056).
+  | NO LECTURE PLAN: drop this item}}
 - Answers: read no official answer. Read a source in its extract,
   {{ROOT}}/_build/extract/<name>.md ({{EXTRACT FILES: the extracts above}}), which holds its
   questions without their answers; the official solutions live in {{ROOT}}/_build/solutions/,

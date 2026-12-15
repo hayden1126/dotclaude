@@ -160,7 +160,10 @@ as it stands until step 7.5 changes it, and once item 2 has written the first ke
    and says NO KEY. A failing assert sends that question back for fresh numbers (step 3).
 3. Write each key in MOCK.md's key format. Every computed `Answer:`, and each row of a table
    answer (its `- Q2(a).3:` line), is copied from `practice/mock-values-key.md`, never worked by
-   hand (hard rule 3). A reasoned part's answer
+   hand (hard rule 3). A table answer goes right under its part's `Answer:` line, leading pipes,
+   its first column Step numbered from 1, each row a `value()` for `Q2(a).N`; a trace or table
+   part holds no other table unless it has row values (`KEY TABLE` fails it), and a compute part's
+   working table goes after a prose line, never right under `Answer:`. A reasoned part's answer
    comes from the notes, cited (with no checker, from its cited source, the working shown); a
    true-or-false part's is its verdict with its witness. The key of the mock taken last (the
    harder set, or the one mock) ends with the Variants section: every variant the plan lists that
@@ -319,12 +322,14 @@ The night before, the student gets a reading list into the verified notes, never
   (`watch <start>-<end>`, each time `mm:ss` under an hour and `h:mm:ss` from an hour on, as the
   template writes it) and its minutes at the student's speed (PLAN.md's `Study:` line), the rows
   split over the days left before the exam (`## Day <n>: <date> (<m> min)`), never on a day
-  before the lecture's own date. The intro is one line, before Day 1. A lecture with no
+  before the lecture's own date. The rows name lectures only: a staff review recording is ranked
+  in the cram order (FB-196), never a plan row. The intro is one line, before Day 1. A lecture with no
   recording goes under `## Skip` as `- <lecture>: no recording; read <the notes section>`, unless
   `01-ingest` found the staff's replacement recording (FB-045), which gets the row in its place. A
-  recording with no transcript, whose length is on disk, still gets its row: one with no audio and
-  no caption file, or one with audio but no caption file and no local speech-to-text tool to
-  transcribe it (FB-045). Its span is the whole lecture, and its depth is the depth label of the notes section its slides
+  recording with no audio and no caption file goes there the same way, as `- <lecture>: no audio;
+  read <the notes section>`, unless `01-ingest` found the replacement, which gets the row. Only a
+  recording with audio but no caption file and no local speech-to-text tool to transcribe it,
+  whose length is on disk, keeps a whole-lecture row with no transcript (FB-045). Its span is the whole lecture, and its depth is the depth label of the notes section its slides
   map to (the coverage matrix); the reply that hands the plan over (step 7.5) names each such
   row as having no transcript. Each row carries the depth label of the concept it teaches (S33's
   words, as a cram row's) and `Given:` what the exam provides for it (a formula, a table), from CLAUDE.md's
@@ -696,7 +701,9 @@ merge, as that step says.
    attempt: this step's opening reported them.
 2. Record the attempt in STATUS: the mock, then each miss (the part, and why it went wrong), or
    `no misses`, or `misses: from the walk-through` while `09-tutor` walks the student through it
-   (its log's misses replace that before step 3). Steps 8.3 and 8.4 read these misses. The rest
+   (its log's misses replace that before step 3). Steps 8.3 and 8.4 read these misses, and the
+   sit's `helped` parts from its tutor log section, each labelled `helped`: a part the student
+   needed help on is a weak spot, as a miss is. The rest
    of the sit goes in `_build/logs/tutor.md`, never STATUS (`09-tutor` step 7, FB-199): the sit's
    section holds each `helped` part (never a hit or a miss, so never in the misses above) and each
    part the student marks themselves against the key, with their verdict and, for a miss, their
@@ -704,7 +711,8 @@ merge, as that step says.
    only its `Tutor:` line for them, in its sit form: `Tutor: <paper> timed sit, learning pass`
    with a `helped` part, else `Tutor: <paper> timed sit, clean` (`09-tutor` step 7). From here the
    mock counts as taken.
-3. With a sheet, run `07-cheatsheet`, section "The final sheet", with the misses, and the cold
+3. With a sheet, run `07-cheatsheet`, section "The final sheet", with the misses and the `helped`
+   parts (item 2, each labelled `helped`), and the cold
    solver's conventions and final-sheet items STATUS logs for the taken mocks or for no mock: an
    item logged against an untaken mock waits for its attempt. A later mock's misses and items add to
    the final sheet already built. While a mock is untaken, the final sheet's first build and every
@@ -712,8 +720,8 @@ merge, as that step says.
    the first build, its baseline has no hits). It starts once no polish pass runs and no patch is
    open (`09-tutor` step 5, "One open patch"), and a patch approved meanwhile waits until its work
    is committed.
-4. In the cram order, delete the taken mock's line and move a section the misses point at to the
-   first reading rows after it, before the next mock's line (renumbered, its tier's minutes and
+4. In the cram order, delete the taken mock's line and move a section the misses or the `helped`
+   parts (item 2) point at to the first reading rows after it, before the next mock's line (renumbered, its tier's minutes and
    the intro's total adjusted), since the student has read the rows above it. With no reading row
    there (the next line is another mock's, or the list ends), they go in a new tier in that place,
    `## Tier <n>: Misses (<M> min)`, the tiers after it renumbered and the intro's tier count up by
@@ -734,7 +742,7 @@ merge, as that step says.
    attempted YYYY-MM-DD` or `yes, attempted YYYY-MM-DD`, and STATUS logs the attempt and each miss,
    as item 2 does for a mock. From then its official solution may be quoted (S7), and each
    `_build/held.md` entry that names it is offered back as `09-tutor` says. Then, of item 4, only
-   the move: the sections the misses point at go to the first reading rows after the line (a new
+   the move: the sections the misses or its `helped` parts point at go to the first reading rows after the line (a new
    Misses tier when no reading row follows), and the card is left as it is, since a timed practice
    builds no final sheet. The line then moves on to the next set the `Timed practice:` line lists
    whose MANIFEST.md row isn't `attempted`, in the old line's place after the last reading tier, or
