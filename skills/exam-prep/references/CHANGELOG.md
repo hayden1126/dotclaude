@@ -527,7 +527,8 @@ evidence ids.
   `templates/CONVERT.md`, `templates/MOCK.md`, `templates/PLAN.md.tmpl`, `templates/STYLE.md`,
   `templates/agent-briefs.md`, `templates/compare-notes.py`, `templates/cram-order.md.tmpl`,
   `templates/hub-CLAUDE.md.tmpl`,
-  `templates/notes-chassis.html`, `templates/verify-mock-key.py`, `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/04-write.md`,
+  `templates/notes-chassis.html`, `templates/verify-examples.py`, `templates/verify-mock-key.py`,
+  `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/02-extract.md`, `workflows/04-write.md`,
   `workflows/05-verify.md`, `workflows/06-site.md`, `workflows/07-cheatsheet.md`, `workflows/08-practice.md`, `workflows/09-tutor.md` and
   `workflows/11-next-exam.md`, each baseline 2026-12-14; `templates/lecture-plan.md.tmpl`, new,
   baseline 2026-12-14; `scripts/lecture_check.py`, new, and `scripts/assemble.py`,
@@ -615,11 +616,12 @@ evidence ids.
     `08-practice`'s products table gains the plan; step 7.5's reply names the plan and its Day 1
     date; a reopen archives the plan; `09-tutor`'s depth answer keys on PLAN.md's `Study:` line
     (round 4 review).
-  - FB-183: a kept extract (a deck split across exams, its row `in`) stays at the top level, its
-    old exam's blocks mapped `skip (on <old exam>'s page)` so `coverage_check.py` passes; a
+  - FB-183: a kept extract (a deck split across exams, its row `in`) stays at the top level; a
     second own-page reopen moves only top-level files, and an older folder's extract this exam
-    keeps comes back; an archived extract's solutions file moves with it to
-    `_build/solutions/<old-slug>/` (`11-next-exam` step 5 item 4, row 03) (round 4 review).
+    keeps comes back; in a kept or returned extract, each block any earlier exam's sections used is
+    mapped `skip (on <that exam>'s page)`, a skip row already there kept, so `coverage_check.py`
+    passes for a deck split over three exams too (`11-next-exam` step 5 item 4, row 03) (round 4
+    review).
   - FB-199: a sit has one record, `tutor.md`'s timed sit and Questions sections, with STATUS
     keeping its `Tutor:` line and the attempt's misses (`08-practice` step 8.2); a question about
     an untaken mock during its sit keeps `09-tutor` step 2's rule, one pushback, then the method,
@@ -741,16 +743,13 @@ evidence ids.
   - FB-045: `ed-pull` keeps a lecture's captions as "lecture N('s) captions", "lecture('s)
     captions" and "captions for <a lecture>", never "caption of" or "on" a lecture, so a figure's
     caption stays dropped (`scripts/ed-pull`) (round 4 review).
-  - K04: in a trace or table part with a part `value()`, the only table `mock_key.py` lets its
-    key hold is the answer table right under `Answer:`: any other table in the part's block (its
-    `Answer:` line to the next part's `Answer:` line or a `## ` heading, and for a question's first
-    part also from its `## Question N` heading; a separator row with at
-    least one `|`, outer pipes or not, a bare `---` break not counting) fails `KEY TABLE`, with or
-    without row values, naming the separator row's line; an answer table row with no row value
-    fails `KEY ROW UNCHECKED`. Its refusal of a table row
-    with no step number reads "<part>'s table row has no step number in its first cell: a table
-    answer's first column is Step, numbered from 1 (STYLE S36)" (`templates/verify-mock-key.py`,
-    MOCK.md, STYLE S36, `08-practice` step 4 item 3) (round 4 review).
+  - K04: in a trace or table part with a part `value()`, nothing in the part's block but the answer
+    table right under `Answer:` may be a table or a row of one, quoted with `>` or not: a separator
+    row (with at least one `|`, outer pipes or not, a bare `---` break not counting), a line that
+    starts and ends with `|`, or a line with a `|` right under the answer table's last row fails
+    `KEY TABLE`, with or without row values; an answer table row with no row value fails `KEY ROW
+    UNCHECKED` (`templates/verify-mock-key.py`, MOCK.md in full, the short rule in STYLE S36,
+    `08-practice` step 4 item 3, the Key recheck brief and K04's As tried) (round 4 review).
   - FB-031: `lecture_check.py` and `cram_check.py` read each line right-stripped (the plan's
     intro line, a Day heading, the cram order's `**Lecture plan:**` line), so trailing spaces
     pass (round 4 review).
@@ -833,24 +832,30 @@ evidence ids.
     back from its tag, nothing renumbered, the newer Conventions wording winning and each `skip (on
     <old exam>'s page)` row replaced; links to the earlier page's URL become in-page links; the map
     and the step-throughs are rebuilt, not moved; and the latest page's URL is the one extended.
-    The frozen-archive rule excepts this restore (`11-next-exam` step 5's "Restore the archive",
+    The frozen-archive rule has two exceptions, both moves back to the top level: this restore, and
+    step 5 item 4's return of an extract, with its solutions file, whose row a later exam keeps
+    `in` (`11-next-exam` step 5's "Restore the archive",
     question 10, the defaults, steps 4 and 6, the "Before 01" row, Common mistakes and Done when;
     SKILL.md's hub layout; the hub CLAUDE.md's archive rule) (round 4 review).
   - FB-183: `compare_notes.py` prints `ARCHIVED <id>: in notes/<slug>/` for an archived exam's
     examples and values, neither comparing them nor failing on them, so an own page's `05-verify`
-    reaches `NOTES MATCH` with every old assertion kept; a hub copy made before that is copied
-    again, its `FILLED` and `NAME` kept. The last line counts the archived ones apart, and a worked
+    reaches `NOTES MATCH` with every old assertion kept. The last line counts the archived ones apart, and a worked
     example with a class tag after its id (`{#ex-... .rv}`) is now read, where it failed `NOT IN THE
     NOTES` (`templates/compare-notes.py`, `05-verify` step 2, `11-next-exam` row 05) (round 4
     review).
-  - FB-183: a solutions file that holds a kept set's blocks beside an archived set's stays at the
-    top level, and `extract_check.py` finds the archived blocks' home in `_build/extract/<slug>/`;
-    a file holding only archived blocks still fails there, since it moves with its extract. The page
-    is built from each folder's top level only (`scripts/extract_check.py`, `11-next-exam` step 5
-    item 4, SKILL.md's hub layout) (round 4 review).
-  - FB-183: a walk-through of an archived exam's set reads its extract and solutions file under
-    `_build/extract/<slug>/` and `_build/solutions/<slug>/`, and points to the earlier page
-    (`09-tutor` step 3) (round 4 review).
+  - FB-183: one rule for which solutions files an own page archives: a file at the top of
+    `_build/solutions/` moves to `_build/solutions/<old-slug>/` once no set whose extract stays at
+    the top level has a block in it (an answers file's own file holds one of each set its Key cell
+    names), and stays whole until then; an extract that comes back brings back the files holding its
+    blocks. `extract_check.py` finds a shared file's archived blocks' home in
+    `_build/extract/<slug>/`, and tells a file left at the top level with only archived blocks to
+    move to `_build/solutions/<slug>/`, never to have its blocks deleted. The page is built from each
+    folder's top level only (`scripts/extract_check.py`, `11-next-exam` step 5 item 4, `02-extract`'s
+    "The solutions file" and step 3, SKILL.md's hub layout) (round 4 review).
+  - FB-183: a walk-through of an archived exam's set reads its extract under
+    `_build/extract/<slug>/`, finds its solutions file by the block's header, at the top level or in
+    any `_build/solutions/<slug>/`, and points to the earlier page (`09-tutor` step 3) (round 4
+    review).
   - FB-199: one rule, stated alike everywhere, for when a sit's part becomes `helped`: once it is
     answered, on a staff paper or a timed-practice set when the method is given, on a mock after
     the second ask (the first gets one line of pushback); asked again after the method, the student
@@ -859,9 +864,24 @@ evidence ids.
   - K04: a part's block is stated alike everywhere: from its `Answer:` line to the next part's
     `Answer:` line or a `## ` heading, and for a question's first part also from its `## Question
     N` heading (MOCK.md, STYLE S36, `08-practice` step 4 item 3) (round 4 review).
-  - K04: `mock_key.py` fails (`KEY LINE`) a valued part's answer table without its header row or its
-    `|---|` separator row (`templates/verify-mock-key.py`, MOCK.md, STYLE S36, `08-practice` step 4 item
-    3, K04's As tried) (round 4 review).
+  - K04: `mock_key.py` fails (`KEY LINE`) the table right under a valued part's `Answer:` line unless
+    it opens with a header row whose first cell is `Step`, then a `|---|` separator row, and its
+    steps run 1, 2, 3 and on in order, one per row, so a compute part's working table put there is
+    refused without its cells being named (`templates/verify-mock-key.py`, MOCK.md, STYLE S36,
+    `08-practice` step 4 item 3, the Key recheck brief, K04's As tried) (round 4 review).
+  - FB-106: a correction fixes every copy of the fact but leaves a finished exam's whole archive as it
+    is: its subfolders of `notes/`, `_build/frag/`, `_build/extract/`, `_build/solutions/`,
+    `cheatsheet/` and `practice/` (`05-verify` step 5, `08-practice`'s "Changing the notes or a
+    sheet" item 2, which `10-polish` and `09-tutor`'s patches follow) (round 4 review).
+  - FB-183: `examples.py` keeps an archived exam's sections on a page of its own: it accepts an `ex-`
+    id that a worked example in `notes/<slug>/` carries, where it refused one the trimmed backbone
+    lacks and never wrote its output. Before the backbone is trimmed, a hub's older `examples.py` and
+    `compare_notes.py` are copied again, their filled parts kept (`templates/verify-examples.py`,
+    `11-next-exam` step 5 item 4 and row 05, `05-verify` step 1) (round 4 review).
+  - FB-183: an own page takes the archived sections' figures out of `_build/verify/stepthroughs.py`,
+    so `06-site` step 2 never writes them back to the top of `_build/frag/`; the restore brings them
+    back from the tag (`11-next-exam` step 5 item 4, "Restore the archive" item 4) (round 4 review).
+  - FB-183: a test runs the own-page flow and the restore end to end (round 4 review).
   - FB-045: the recording forms `ed-pull` keeps are written out: a lecture as "lec 5" or "lecs 5",
     and "the", "this" or "that recording" with one modifier word or a possessive before it; never
     "my recording" or another possessive determiner's, while "the demo recording isn't up" is kept

@@ -161,13 +161,11 @@ as it stands until step 7.5 changes it, and once item 2 has written the first ke
 3. Write each key in MOCK.md's key format. Every computed `Answer:`, and each row of a table
    answer (its `- Q2(a).3:` line), is copied from `practice/mock-values-key.md`, never worked by
    hand (hard rule 3). A table answer goes right under its part's `Answer:` line, leading pipes,
-   a header row and a `|---|` separator row (either one missing fails `KEY LINE`), its first column
-   Step numbered from 1, each row a `value()` for `Q2(a).N`; a trace or table
-   part with a part `value()` holds no other table in its block (from its `Answer:` line to the next
-   part's `Answer:` line or a `## ` heading, and for a question's first part also from its
-   `## Question N` heading), with or without row values
-   (`KEY TABLE` fails it), a `reasoned()` part keeps its cited-working table, and a compute part's
-   working table goes after a prose line, never right under `Answer:`. A reasoned part's answer
+   each row a `value()` for `Q2(a).N`: a header row whose first cell is `Step`, a `|---|` separator
+   row, then steps 1, 2, 3 and on in order (else `KEY LINE`). In a trace or table part with a part
+   `value()`, nothing else in the part's block may be a table or a row of one (`KEY TABLE`). A
+   `reasoned()` part keeps its cited-working table, and a compute part's working table goes after a
+   prose line, never right under `Answer:`. MOCK.md gives the rule in full. A reasoned part's answer
    comes from the notes, cited (with no checker, from its cited source, the working shown); a
    true-or-false part's is its verdict with its witness. The key of the mock taken last (the
    harder set, or the one mock) ends with the Variants section: every variant the plan lists that
@@ -799,8 +797,10 @@ The products, each one the hub has:
    (`_build/notes.html`; plain-text notes: `notes/combined.md`) and on each sheet the student
    reads before that attempt. Keep the hit lines.
 2. **Make the change** as `05-verify` step 5 says, in every copy of the fact: search `notes/`,
-   `_build/frag/`, `cheatsheet/` and `practice/cram-order.md` for the old phrase, and leave a subfolder of `cheatsheet/` as it is (a
-   finished exam's frozen archive). A new number or trace comes from the checker (`examples.py`,
+   `_build/frag/`, `cheatsheet/` and `practice/cram-order.md` for the old phrase, and leave a
+   finished exam's whole archive as it is: every `<exam-slug>/` subfolder of `notes/`,
+   `_build/frag/`, `_build/extract/`, `_build/solutions/`, `cheatsheet/` and `practice/` is frozen
+   (`11-next-exam` step 5, FB-183). A new number or trace comes from the checker (`examples.py`,
    `05-verify` step 2), never by hand. A wrong fact on a sheet is corrected on both sheets. While a
    mock is untaken, the change teaches a method in general or with an example of its own, never a
    mock's instance, and a line the mock prompted goes into the final sheet only (FB-133), logged in

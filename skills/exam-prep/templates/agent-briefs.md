@@ -1076,7 +1076,10 @@ so nothing you report may show a key: part ids only.
 - Fix as `08-practice` step 4 says: a computed answer is copied from `practice/mock-values-key.md`
   after `python3 -I _build/verify/mock_key.py` writes it, never worked by hand, and so is each row
   of a table answer: one `value()` per row for its row id (`Q2(a).3`), its row copied from that
-  `- Q2(a).3:` line; a reasoned answer is cited from the notes. Leave the mock files as they are: a part whose question would need
+  `- Q2(a).3:` line, the table right under `Answer:` with a header row whose first cell is `Step`, a
+  `|---|` separator row and its steps 1, 2, 3 and on in order, and in a trace or table part with a
+  `value()` no other table or table row in the part's block (`_build/MOCK.md` gives the rule in
+  full); a reasoned answer is cited from the notes. Leave the mock files as they are: a part whose question would need
   rewording is reported `question`. Its key's answer goes: its line reads `**(x)** Answer:
   Skipped tonight: <slug> <part id> needs rewording.` and the table and working under it are deleted, since
   the student reads the key after the attempt and must not find an answer you judged no longer

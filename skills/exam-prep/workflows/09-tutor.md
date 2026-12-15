@@ -155,12 +155,13 @@ Settle it before the first part:
   until its `value()` replaces the call, and the other parts go first. A set whose official
   solutions give final answers only gets values here too when the student's partial work needs its
   intermediate values.
-- A set archived when a later exam got a page of its own (`11-next-exam` step 5 item 4): neither
-  its extract nor its solutions file is at the top level, so read the part's text from
-  `_build/extract/<slug>/<name>.md` and its official solution from
-  `_build/solutions/<slug>/<name>.md` (the answers file's own file, when it solves several sets, is
-  in the same `<slug>/` folder, or still at the top level when this exam keeps it), `<slug>` the
-  archived exam's, the source otherwise settled as above. Its **Read:** pointer is the
+- A set archived when a later exam got a page of its own (`11-next-exam` step 5 item 4): its
+  extract is at `_build/extract/<slug>/<name>.md`, `<slug>` the archived exam's, and the part's text
+  is read there. Its solutions file may be in any `_build/solutions/<slug>/` folder, or still at the
+  top level while a later exam's set shares it, so find it by the block's header, never by a fixed
+  path, with a command that prints file names only: `grep -rlF '### [<DOC> <part>]'
+  _build/solutions/`. The stem block and the answers file's page blocks (`### [<answers doc> p.N]`)
+  are found the same way, the source otherwise settled as above. Its **Read:** pointer is the
   subsection the How it's tested table in `git show exam/<slug>:_build/backbone.md` gives the part,
   linked on the earlier page's URL (STATUS's `Earlier exams:` line).
 - A part left to the notes (a proof, a justification), and every part when PLAN.md's Checker line

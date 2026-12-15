@@ -40,7 +40,9 @@ derivations.
   scan read the backbone, and STATUS too names no value.
 - Worked examples come from `<skill>/templates/verify-examples.py`, copied to
   `_build/verify/examples.py` (`03-backbone`, step 7). It writes `examples.out.md` and replaces
-  it only when the run succeeds and covers every worked example the backbone lists.
+  it only when the run succeeds and covers every worked example the backbone lists. On a page of its
+  own (FB-183) it keeps an archived exam's sections too, whose ids only `notes/<slug>/` carries
+  (`11-next-exam` row 05).
 - When PLAN.md's Checker line says nothing in the course is computable, there is no reference,
   self-test or `examples.py`. Skip to step 3: reviewers check every value against its cited
   source and redo the working of each worked example the writers built, and the cold solver
@@ -142,8 +144,9 @@ order (`08-practice`) get the same audit when they exist.
   by re-reading the cited page (FB-108). A reviewer has been wrong too.
 - The main session applies every fix, one at a time (FB-108). A correction fixes every copy of the
   fact: the notes, the Must-know line, a pitfall box, the sheet. Grep for the old value or phrase to
-  find them (FB-106), and leave a finished exam's archive (`practice/<exam-slug>/`,
-  `cheatsheet/<exam-slug>/`, `11-next-exam`) as it is: it is frozen. No fix quotes an answer from a
+  find them (FB-106), and leave a finished exam's whole archive as it is: every `<exam-slug>/`
+  subfolder of `notes/`, `_build/frag/`, `_build/extract/`, `_build/solutions/`, `cheatsheet/` and
+  `practice/` is frozen (`11-next-exam` step 5, FB-183). No fix quotes an answer from a
   set whose own MANIFEST.md row doesn't say `attempted`.
 - A change to the reference or to a convention reruns `selftest.py` and `examples.py`, then step
   2's comparison of every worked example and every filled `value-` (STATUS's TODO-VERIFY list)

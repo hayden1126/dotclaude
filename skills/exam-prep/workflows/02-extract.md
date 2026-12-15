@@ -1,6 +1,6 @@
 # 02 Extract
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 Extraction turns every in-scope page into verbatim text and data, organized by source unit (a deck,
 a homework), never by topic: the topic order comes in `03-backbone` (FB-050). Its output,
@@ -74,6 +74,10 @@ whose range covers that slide:
   solves several sets; it holds those pages in full, as any answers page's block is written;
 - a doc holding its own key: its key page or key section blocks sit in the file beside its own
   extract.
+
+On a hub reopened with a page of its own (FB-183), an archived exam's solutions files sit one level
+down, in `_build/solutions/<slug>/`, but for a file that a set still at the top level shares, which
+stays at the top level whole (`11-next-exam` step 5 item 4).
 
 `extract_check.py` fails a block anywhere else (`WRONG SOLUTIONS FILE`, step 3). A block whose
 home can't be computed, since no extract holds a block of its set (a stem's, a single-set
@@ -170,7 +174,10 @@ STATUS).
      extract and none in any solutions file. The agent that wrote the set's solutions file, or the
      main session, adds it, as the line says:
      `NO SOLUTION BLOCK: write its solution or "No official solution." under ### [<doc> <part>] in _build/solutions/<name>.md`;
-   - `NO SUCH PART`: a solutions block names a part no extract has;
+   - `NO SUCH PART`: a solutions block names a part no extract has. Name the extract's part in the
+     header, or delete the block; but when the part is in an archived exam's extract
+     (`_build/extract/<slug>/`), the line says to move the file to `_build/solutions/<slug>/`: its
+     official solutions are never deleted (`11-next-exam` step 5 item 4);
    - `ANSWERS FILE ID ON A QUESTION: [HW1S Q1 stem] names the answers file HW1S; label it with the set it solves ([HW1 Q1 stem])`:
      a stem or part block labelled with a separate answers file's id. A question's block always
      carries its set's id, never the answers file's: relabel it as the line says;

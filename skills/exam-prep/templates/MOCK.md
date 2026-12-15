@@ -157,19 +157,21 @@ The finalization order follows the priority queue; ties break alphabetically ([L
   `value()` for its row id (`Q2(a).3`, its Step number), copied from
   `practice/mock-values-key.md`, and `mock_key.py` asserts it; with no checker for that trace, the
   part is a `reasoned()` and its rows are a working cited from its source.
-- A table right under a valued part's `Answer:` line is that part's answer, and `mock_key.py`
-  reads it: each line starts with a pipe (leading pipes), a header row and a `|---|` separator row
-  come first (either one missing fails `KEY LINE`), its first column is Step, numbered from
-  1 (a row with no step number first is refused, naming the Step column), and each row is a
-  `value()` for `Q2(a).N`, N its Step number. A table written without leading pipes isn't read. In
-  a trace or table part with a part `value()`, the only table its key holds is that answer table,
-  right under `Answer:`: any other table in the part's block (its `Answer:` line to the next
+- The table right under the `Answer:` line of any part with a `value()` is that part's answer, and
+  `mock_key.py` reads it. Each of its lines starts with a pipe (leading pipes). It opens with a
+  header row whose first cell is `Step`, then a `|---|` separator row, and its steps run 1, 2, 3 and
+  on in order, one per row: `KEY LINE` fails a table that breaks either rule. Each row is a `value()`
+  for `Q2(a).N`, N its Step number, and one with no row value fails `KEY ROW UNCHECKED`.
+- In a trace or table part with a part `value()`, nothing else in the part's block may be a table or
+  a row of one, quoted with `>` or not. The block runs from the part's `Answer:` line to the next
   part's `Answer:` line or a `## ` heading, and for a question's first part also from its
-  `## Question N` heading; a separator row with at least one `|`, outer pipes or
-  not, while a bare `---` break doesn't count) fails `KEY TABLE`, naming the separator row's line,
-  with or without row values, and each row of the answer table with no row value fails `KEY ROW
-  UNCHECKED`. A `reasoned()` part keeps its cited-working table. A compute part's working table
-  goes after a prose line, never right under `Answer:`, where it would be read as the answer.
+  `## Question N` heading. In it, outside the answer table, `KEY TABLE` fails, naming the line and
+  with or without row values: a separator row (with at least one `|`, outer pipes or not; a bare
+  `---` break doesn't count), a line that starts and ends with `|`, and a line with a `|` right
+  under the answer table's last row. A table under `Answer:` written without leading pipes isn't
+  read as the answer, so it fails there too.
+- A `reasoned()` part keeps its cited-working table. A compute part's working table goes after a
+  prose line, never right under `Answer:`, where it would be read as the answer.
 - With no sheet (`07-cheatsheet` skipped), the STOP line says "(75 minutes, no notes)". With no
   checker (PLAN.md's Checker line), its last sentence reads "Every answer is cited from its
   source; `_build/verify/mock_key.py` checks the parts and prints `KEY OK`." instead.
