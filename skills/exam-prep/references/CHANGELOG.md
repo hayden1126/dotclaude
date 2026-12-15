@@ -981,8 +981,12 @@ evidence ids.
     --no-renames --name-only`, so a file moved back from the archive is put back at its old path too
     (`11-next-exam`) (round 4 review).
   - FB-043: `render_pdf.sh` keeps the PDF's hash in `_build/pages/<doc>/.source` and renders a
-    changed PDF's pages again, where it used to skip every page on disk (`scripts/render_pdf.sh`)
+    changed PDF's pages again, where it used to skip every page on disk; pages with no `.source`
+    are compared with the PDF's once, the text and then the images (`scripts/render_pdf.sh`)
     (round 4 review).
+  - FB-045: every form in which `ed-pull` names a lecture takes "lec" and a number, or two numbers
+    ("lectures 12 and 13"), where some took only "lecture" or one number (`scripts/ed-pull`,
+    `01-ingest`, FB-045's rule) (round 4 review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4
   had it, its change left in; K85 gains O1.G8; K70 gains O1.C37 and O1 (section 2); K87 new and
