@@ -72,7 +72,12 @@ block per question part of a solved doc holding a `Solution [<doc> <loc>]: ...` 
 `No official solution.`. Every block in _build/solutions/ holding official text has one home
 file (set_homes(), block_home()), and fails WRONG SOLUTIONS FILE anywhere else. A doc's homes are
 the solutions files named as the extracts holding any block of it (a page, section, slide or
-question block):
+question block). A finished exam's extract one level down, `_build/extract/<old-slug>/<name>.md` (a
+page of its own, FB-183), counts too for the blocks of a shared solutions file, one also holding a
+block of a doc some top-level extract holds, since that file can't move to the archive whole. A
+file holding the finished exam's blocks alone moves with its extract: left behind, it fails as if
+the extract weren't there. Nothing else reads an archived extract: it covers no page and needs no
+solutions block.
 - a part's block: the solutions file named as the extract holding its own question block (either
   one when two extracts hold it).
 - a stem's block (`### [<doc> Q3 stem]`, official text a question's parts share): any home of its
@@ -507,7 +512,7 @@ def loc_pages(loc):
 
 
 def files(root, kind):
-    """[(path relative to root, its lines)] for each .md file under _build/<kind>/, sorted."""
+    """[(path relative to root, its lines)] for each .md file right under _build/<kind>/, sorted."""
     d = os.path.join(root, "_build", kind)
     out = []
     for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
@@ -519,6 +524,14 @@ def files(root, kind):
             except UnicodeDecodeError:
                 raise ValueError(f"{rel} isn't UTF-8 text") from None
     return out
+
+
+def archives(root):
+    """files() for each folder right under _build/extract/: the finished exams' extracts, which
+    11-next-exam moves there when the next exam gets a page of its own."""
+    d = os.path.join(root, "_build", "extract")
+    return [f for name in (sorted(os.listdir(d)) if os.path.isdir(d) else [])
+            if os.path.isdir(os.path.join(d, name)) for f in files(root, f"extract/{name}")]
 
 
 def sections(lines):
@@ -542,15 +555,21 @@ def question_docs(extracts):
 def set_homes(extracts):
     """{doc: [the names of the extracts holding any block of it (a page, section, slide or
     question block), in file order]}: a doc's home solutions files are _build/solutions/ under
-    those names."""
+    those names. An archives() extract's name keeps its folder (`exam1/hw1.md`), where its
+    solutions file moves with it, and is_home() takes the file left at the top level too."""
     out = {}
     for rel, lines in extracts:
-        name = rel.rsplit("/", 1)[1]
+        name = rel.split("/", 2)[2]
         for _, _, m in sections(lines):
             names = out.setdefault(m.group("doc"), [])
             if name not in names:
                 names.append(name)
     return out
+
+
+def is_home(rel, names):
+    """Whether the solutions file `rel` is named as one of the extracts in `names` (set_homes())."""
+    return rel.rsplit("/", 1)[1] in {name.rsplit("/", 1)[-1] for name in names}
 
 
 def block_home(m, rows, homes):
@@ -1021,7 +1040,7 @@ def solutions_check(root, rows, idle=frozenset()):
             if q and PART.fullmatch(q):
                 have.add((doc, q))
                 at.setdefault((doc, q), (rel, start + 1, name))
-                homes.setdefault((doc, q), set()).add(name)
+                homes.setdefault((doc, q), []).append(name)
             row = rows.get(doc) or {}
             if answers_cite(doc, loc, rows):
                 # It goes to its home (block_home()): this extract's own solutions file when that
@@ -1073,6 +1092,19 @@ def solutions_check(root, rows, idle=frozenset()):
                             target)
                 if w:
                     out.append(w)
+    # A finished exam's extracts name homes too, for the blocks of a shared file alone: one also
+    # holding a block of a doc a top-level extract holds, so it can't move to the archive whole.
+    old = archives(root)
+    everyhome, oldparts = set_homes(extracts + old), {}
+    for rel, lines in old:
+        for _, _, m in sections(lines):
+            if m.group("q") and PART.fullmatch(m.group("q")):
+                oldparts.setdefault((m.group("doc"), m.group("q")), []).append(rel.split("/", 2)[2])
+    shared = {rel for rel, lines in sols
+              if any(m.group("doc") in sethomes for _, _, m in sections(lines))}
+
+    def part_homes(rel, key):
+        return homes.get(key, []) + (oldparts.get(key, []) if rel in shared else [])
     parts, stems = solution_blocks(sols)
     # A question block labelled with an answers file's id fails ANSWERS FILE ID ON A QUESTION
     # alone (below), not as a part or a stem.
@@ -1081,7 +1113,7 @@ def solutions_check(root, rows, idle=frozenset()):
     for key, found in sorted(parts.items()):
         doc, q = key
         rel, n = found[0][:2]
-        if key not in have:
+        if not any(part_homes(f[0], key) for f in found):
             out.append(f"{rel}:{n}: NO SUCH PART: [{doc} {q}] has no block in any extract; name "
                        "the extract's part in the header, or delete the block")
             bad = True
@@ -1092,9 +1124,10 @@ def solutions_check(root, rows, idle=frozenset()):
             bad = True
         for r, k, _, ok in found:
             # A part's block sits beside the extract holding its question block.
-            if key in have and r.rsplit("/", 1)[1] not in homes[key]:
+            names = part_homes(r, key)
+            if names and not is_home(r, names):
                 out.append(f"{r}:{k}: WRONG SOLUTIONS FILE: [{doc} {q}] belongs in "
-                           f"_build/solutions/{at[key][2]}, beside its extract")
+                           f"_build/solutions/{names[0]}, beside its extract")
                 bad = True
             if not ok:
                 out.append(f"{r}:{k}: EMPTY SOLUTIONS BLOCK: [{doc} {q}] holds neither a "
@@ -1105,7 +1138,8 @@ def solutions_check(root, rows, idle=frozenset()):
         # parts (`Q3a`, `Q3.1`, not `Q31`) lacks a block of its own, or no part has a question
         # block.
         base = stem.split()[0]
-        mine = [k for k in have if k[0] == doc and k[1].startswith(base)
+        mine = [k for k in {**homes, **(oldparts if rel in shared else {})}
+                if k[0] == doc and k[1].startswith(base)
                 and not k[1][len(base):len(base) + 1].isdigit()]
         if not mine or any(k not in parts for k in mine):
             out.append(f"warning: {rel}:{n}: a solutions block for the stem [{doc} {stem}]: each "
@@ -1120,7 +1154,7 @@ def solutions_check(root, rows, idle=frozenset()):
                 out.append(f"{rel}:{start + 1}: {misnamed}")
                 bad = True
                 continue
-            home = block_home(m, rows, sethomes)
+            home = block_home(m, rows, everyhome if rel in shared else sethomes)
             if not home:
                 continue
             names, why = home
@@ -1129,7 +1163,7 @@ def solutions_check(root, rows, idle=frozenset()):
                 out.append(f"{rel}:{start + 1}: NO HOME FILE: {block} has no home: no extract "
                            f"holds a block of {why}; extract {why} first")
                 bad = True
-            elif rel.rsplit("/", 1)[1] not in names:
+            elif not is_home(rel, names):
                 out.append(f"{rel}:{start + 1}: WRONG SOLUTIONS FILE: {block} belongs in "
                            f"_build/solutions/{names[0]}, {why}")
                 bad = True
@@ -1268,8 +1302,8 @@ def leak_files(root, rows=None):
     """(unattempted(), [(kind, path)], the reasons it can't read a doc it must (unread())) for the
     questions check (mock_leak.py --hub), each path relative to root, sorted by path, each once.
     `questions`: every extract holding any block of an unattempted set (set_homes()), every
-    existing home solutions file of one, and each multi-set answers file's own
-    _build/solutions/<doc id lower>.md, when it exists, while any set it names is unattempted; a
+    existing home solutions file of one (one named as an archives() extract too), and each
+    multi-set answers file's own _build/solutions/<doc id lower>.md, when it exists, while any set it names is unattempted; a
     file serving an attempted set too is listed (fail closed). Also `questions` (r21-1 #1): the
     rendered text (rendered_text()), when it exists, of each unattempted set, and of each in-scope
     answers file whose `for` key names one, with no page or slide coverage (no_coverage(): a Word
@@ -1290,12 +1324,13 @@ def leak_files(root, rows=None):
     sets = unattempted(rows, extracts)
     if not sets:
         return sets, [], []
-    homes = set_homes(extracts)
+    homes, every = set_homes(extracts), set_homes(extracts + archives(root))
     questions = set()
     for doc in sets:
         for name in homes.get(doc, ()):
             questions.add(f"_build/extract/{name}")
-            questions.add(f"_build/solutions/{name}")
+        for name in every.get(doc, ()):
+            questions.add(f"_build/solutions/{name.rsplit('/', 1)[-1]}")
     solving = {}  # {each in-scope answers file whose `for` key names an unattempted set: those sets}
     for doc, row in rows.items():
         named = sorted(row["key"]["docs"] & set(sets)) if key_of(row) == "for" else []
@@ -1386,11 +1421,11 @@ def main(argv=None):
     lines, bad = solutions_check(args.root, rows, idle)
     extracts = files(args.root, "extract")
     qdocs = question_docs(extracts)
-    homes = set_homes(extracts)
+    homes, every = set_homes(extracts), set_homes(extracts + archives(args.root))
     keyed = {}
     for rel, sol in files(args.root, "solutions"):
         for _, _, m in sections(sol):
-            if rel.rsplit("/", 1)[1] in homes.get(m.group("doc"), ()):
+            if m.group("doc") in homes and is_home(rel, every[m.group("doc")]):
                 keyed.setdefault(m.group("doc"), []).append(locator(m))
     for doc, row in rows.items():
         if row["kind"] not in KINDS:
