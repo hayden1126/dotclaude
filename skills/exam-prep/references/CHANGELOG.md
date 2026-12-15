@@ -525,12 +525,14 @@ evidence ids.
 - **Files:** `SKILL.md`, `references/CHANGELOG.md`, `references/backlog.md`,
   `references/feedback-log.md`, `references/lessons.md`, `templates/CHASSIS.md`,
   `templates/CONVERT.md`, `templates/MOCK.md`, `templates/PLAN.md.tmpl`, `templates/STYLE.md`,
-  `templates/agent-briefs.md`, `templates/cram-order.md.tmpl`, `templates/hub-CLAUDE.md.tmpl`,
+  `templates/agent-briefs.md`, `templates/compare-notes.py`, `templates/cram-order.md.tmpl`,
+  `templates/hub-CLAUDE.md.tmpl`,
   `templates/notes-chassis.html`, `templates/verify-mock-key.py`, `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/04-write.md`,
   `workflows/05-verify.md`, `workflows/06-site.md`, `workflows/07-cheatsheet.md`, `workflows/08-practice.md`, `workflows/09-tutor.md` and
   `workflows/11-next-exam.md`, each baseline 2026-12-14; `templates/lecture-plan.md.tmpl`, new,
   baseline 2026-12-14; `scripts/lecture_check.py`, new, and `scripts/assemble.py`,
-  `scripts/cram_check.py`, `scripts/linkcheck.py`, `scripts/mock_leak.py` and `scripts/ed-pull`,
+  `scripts/cram_check.py`, `scripts/extract_check.py`, `scripts/linkcheck.py`,
+  `scripts/mock_leak.py` and `scripts/ed-pull`,
   which carry no date. Outside the skill, the tests
   `tests/exam_prep/test_lecture_check.py`, new, and `test_cram_check.py`, `test_assemble.py`,
   `test_linkcheck.py`, `test_mock_key.py`, `test_mock_leak.py`, `test_verify_page.py` and `test_ed_pull.py`, with a new own-page fixture under
@@ -564,8 +566,8 @@ evidence ids.
     then the rest, built, checked and published together (`06-site`'s "A pilot", `04-write`
     step 3, the launches in `00-intake` step 8 and `11-next-exam` step 6, SKILL.md hard rule 1)
     (O1.C10, O1.C18, O2.C26).
-  - FB-199, new: a part asked about during a timed sit is `helped` and the sit becomes a learning
-    pass, the next unattempted paper offered as the clean one; questions outside a walk-through
+  - FB-199, new: a part asked about during a timed sit becomes `helped` once it is answered and the
+    sit becomes a learning pass, the next unattempted paper offered as the clean one; questions outside a walk-through
     go under a dated `## Questions (<date>)` section of the tutor log, never STATUS; a part the
     student marks themselves is logged with their verdict and reason (`09-tutor` step 7,
     `08-practice` step 8). FB-166 and K70 gain the gap's evidence: no Patterns or Pending line
@@ -622,11 +624,12 @@ evidence ids.
     an untaken mock during its sit keeps `09-tutor` step 2's rule, one pushback, then the method,
     never the mock's numbers, and the part is `helped` (round 4 review).
   - FB-045: `ed-pull` keeps a thread about a lecture's recording or video in any state, any
-    mention of Panopto, "the", "this" or "that recording" that isn't up or hasn't been posted, a
+    mention of Panopto, "the", "this" or "that recording" that isn't up or hasn't been posted (the
+    forms with a modifier word or a possessive are in a later bullet), a
     lecture's captions ("lecture captions", "Lecture 5's captions", "captions for" a lecture;
     never "captions of" or "on" a lecture), a bare "no audio" or audio that is missing, silent, gone, cuts out or drops out, replacement
-    audio, or a re-recording beside a lecture, a recording or a video; never a demo recording or
-    video, a figure's caption or a bare "audio out", nor every thread that says "recording" or
+    audio, or a re-recording beside a lecture, a recording or a video; never the student's own
+    recording, a demo video, a figure's caption or a bare "audio out", nor every thread that says "recording" or
     "caption" (`01-ingest`, FB-045's rule) (round 4 review).
   - L78: `00-intake`'s `hq-open` launches and `11-next-exam` step 6's say to run with the sandbox
     off (round 4 review).
@@ -739,7 +742,8 @@ evidence ids.
     caption stays dropped (`scripts/ed-pull`) (round 4 review).
   - K04: in a trace or table part with a part `value()`, the only table `mock_key.py` lets its
     key hold is the answer table right under `Answer:`: any other table in the part's block (its
-    `Answer:` line to the next part's `Answer:` line or a `## ` heading; a separator row with at
+    `Answer:` line to the next part's `Answer:` line or a `## ` heading, and for a question's first
+    part also from its `## Question N` heading; a separator row with at
     least one `|`, outer pipes or not, a bare `---` break not counting) fails `KEY TABLE`, with or
     without row values, naming the separator row's line; an answer table row with no row value
     fails `KEY ROW UNCHECKED`. Its refusal of a table row
@@ -792,7 +796,7 @@ evidence ids.
   - FB-199: a question during a sit on a staff practice paper or a timed-practice set the student
     hasn't attempted follows `09-tutor` step 7's rule, from step 2's routes and `08-practice` step
     8.6; asked again after the method, the student decides as FB-163 says (one line of pushback,
-    then the answer), and the part is `helped` (`09-tutor` steps 2 and 7) (round 4 review).
+    then the answer), and the part stays `helped` (`09-tutor` steps 2 and 7) (round 4 review).
   - FB-031: PLAN.md's row 5 Done when adds, with `Study: lectures`, `practice/lecture-plan.md`
     and `lecture_check.py` passing with the cram order beside it, as `08-practice`'s Done when
     says (`templates/PLAN.md.tmpl`) (round 4 review).
@@ -806,7 +810,7 @@ evidence ids.
     `{{TRANSCRIPTS}}` slot goes (`templates/agent-briefs.md`'s Audit variant, `08-practice` step
     7) (round 4 review).
   - FB-199: `08-practice` step 8.6 and `09-tutor` step 2 end the timed-sit rule as step 7 does:
-    asked again after the method, the student decides (FB-163) and the part is `helped` (round 4
+    asked again after the method, the student decides (FB-163) and the part stays `helped` (round 4
     review).
   - FB-199: on a mock, a mid-sit question gets one line of pushback and, asked again, the method
     from the notes; a part becomes `helped` once it is answered (on a mock, after the second ask),
@@ -821,6 +825,43 @@ evidence ids.
   - FB-045: `ed-pull` keeps a missing recording named as "lec" or "lecs" and a number, or as
     "the", "this" or "that" recording with one modifier word or a possessive before it
     ("Today's recording isn't up"), and still drops "my demo recording" (`scripts/ed-pull`)
+    (round 4 review).
+  - FB-183: a cumulative exam after an own-page exam restores the archive before the one page is
+    extended: each archived exam's notes, section fragments, extracts and solutions files move back
+    to the top level, oldest first, a name already there stopping the move; its backbone rows come
+    back from its tag, nothing renumbered, the newer Conventions wording winning and each `skip (on
+    <old exam>'s page)` row replaced; links to the earlier page's URL become in-page links; the map
+    and the step-throughs are rebuilt, not moved; and the latest page's URL is the one extended.
+    The frozen-archive rule excepts this restore (`11-next-exam` step 5's "Restore the archive",
+    question 10, the defaults, steps 4 and 6, the "Before 01" row, Common mistakes and Done when;
+    SKILL.md's hub layout; the hub CLAUDE.md's archive rule) (round 4 review).
+  - FB-183: `compare_notes.py` prints `ARCHIVED <id>: in notes/<slug>/` for an archived exam's
+    examples and values, neither comparing them nor failing on them, so an own page's `05-verify`
+    reaches `NOTES MATCH` with every old assertion kept; a hub copy made before that is copied
+    again, its `FILLED` and `NAME` kept (`templates/compare-notes.py`, `05-verify` step 2,
+    `11-next-exam` row 05) (round 4 review).
+  - FB-183: `extract_check.py` finds a solutions block's home in an archived exam's extract folder,
+    `_build/extract/<slug>/` (`scripts/extract_check.py`) (round 4 review).
+  - FB-183: a walk-through of an archived exam's set reads its extract and solutions file under
+    `_build/extract/<slug>/` and `_build/solutions/<slug>/`, and points to the earlier page
+    (`09-tutor` step 3) (round 4 review).
+  - FB-199: one rule, stated alike everywhere, for when a sit's part becomes `helped`: once it is
+    answered, on a staff paper or a timed-practice set when the method is given, on a mock after
+    the second ask (the first gets one line of pushback); asked again after the method, the student
+    decides (FB-163) and the part stays `helped`; a sit with no `helped` part is clean (`09-tutor`
+    steps 2 and 7, `08-practice` step 8 items 1, 2 and 6) (round 4 review).
+  - K04: a part's block is stated alike everywhere: from its `Answer:` line to the next part's
+    `Answer:` line or a `## ` heading, and for a question's first part also from its `## Question
+    N` heading (MOCK.md, STYLE S36, `08-practice` step 4 item 3) (round 4 review).
+  - K04: `mock_key.py` fails (`KEY LINE`) an answer table without its header row or its `|---|`
+    separator row (`templates/verify-mock-key.py`, MOCK.md, STYLE S36, `08-practice` step 4 item
+    3, K04's As tried) (round 4 review).
+  - FB-045: the recording forms `ed-pull` keeps are written out: a lecture as "lec 5" or "lecs 5",
+    and "the", "this" or "that recording" with one modifier word or a possessive before it; never
+    "my recording" or another possessive determiner's, while "the demo recording isn't up" is kept
+    (`01-ingest`, FB-045's rule) (round 4 review).
+  - FB-045: `ed-pull` leaves out the student's own recording ("my recording isn't up", after any
+    words) and searches a crafted post of many possessives in linear time (`scripts/ed-pull`)
     (round 4 review).
 - **Retired:** none.
 - **Backlog:** K04 `trying (round 5)`, applied as S36; K05 `trying (round 5)`, no hub of round 4

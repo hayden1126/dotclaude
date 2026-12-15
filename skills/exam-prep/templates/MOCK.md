@@ -158,12 +158,14 @@ The finalization order follows the priority queue; ties break alphabetically ([L
   `practice/mock-values-key.md`, and `mock_key.py` asserts it; with no checker for that trace, the
   part is a `reasoned()` and its rows are a working cited from its source.
 - A table right under a valued part's `Answer:` line is that part's answer, and `mock_key.py`
-  reads it: each line starts with a pipe (leading pipes), its first column is Step, numbered from
+  reads it: each line starts with a pipe (leading pipes), a header row and a `|---|` separator row
+  come first (either one missing fails `KEY LINE`), its first column is Step, numbered from
   1 (a row with no step number first is refused, naming the Step column), and each row is a
   `value()` for `Q2(a).N`, N its Step number. A table written without leading pipes isn't read. In
   a trace or table part with a part `value()`, the only table its key holds is that answer table,
   right under `Answer:`: any other table in the part's block (its `Answer:` line to the next
-  part's `Answer:` line or a `## ` heading; a separator row with at least one `|`, outer pipes or
+  part's `Answer:` line or a `## ` heading, and for a question's first part also from its
+  `## Question N` heading; a separator row with at least one `|`, outer pipes or
   not, while a bare `---` break doesn't count) fails `KEY TABLE`, naming the separator row's line,
   with or without row values, and each row of the answer table with no row value fails `KEY ROW
   UNCHECKED`. A `reasoned()` part keeps its cited-working table. A compute part's working table

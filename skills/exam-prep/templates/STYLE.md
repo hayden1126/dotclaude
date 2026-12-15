@@ -155,7 +155,8 @@ from later corrections. A retired rule is struck through and keeps its number. A
   (`_build/verify/examples.out.md`), a key's rows, with a checker, are row `value()`s
   (`Q2(a).3`) that `mock_key.py` asserts, and with no checker for that trace, a worked example's
   or a key's rows are a working cited from its source (in the key, the part's `reasoned()`). A
-  key's table goes right under the part's `Answer:` line, leading pipes, Step first and numbered
-  from 1. In a trace or table part with a part `value()`, that answer table is the only table in
-  its key: any other table in the part's block fails `KEY TABLE`, with or without row values
-  (MOCK.md); a `reasoned()` part keeps its cited-working table.
+  key's table goes right under the part's `Answer:` line, leading pipes, a header row and a
+  `|---|` separator row, then the rows, Step first and numbered from 1. In a trace or table part with a part `value()`, that answer table is the only table in
+  its key: any other table in the part's block (from its `Answer:` line to the next part's
+  `Answer:` line or a `## ` heading, and for a question's first part also from its `## Question N`
+  heading) fails `KEY TABLE`, with or without row values (MOCK.md); a `reasoned()` part keeps its cited-working table.

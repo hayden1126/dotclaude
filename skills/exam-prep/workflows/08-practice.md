@@ -161,8 +161,11 @@ as it stands until step 7.5 changes it, and once item 2 has written the first ke
 3. Write each key in MOCK.md's key format. Every computed `Answer:`, and each row of a table
    answer (its `- Q2(a).3:` line), is copied from `practice/mock-values-key.md`, never worked by
    hand (hard rule 3). A table answer goes right under its part's `Answer:` line, leading pipes,
-   its first column Step numbered from 1, each row a `value()` for `Q2(a).N`; a trace or table
-   part with a part `value()` holds no other table in its block, with or without row values
+   a header row and a `|---|` separator row (either one missing fails `KEY LINE`), its first column
+   Step numbered from 1, each row a `value()` for `Q2(a).N`; a trace or table
+   part with a part `value()` holds no other table in its block (from its `Answer:` line to the next
+   part's `Answer:` line or a `## ` heading, and for a question's first part also from its
+   `## Question N` heading), with or without row values
    (`KEY TABLE` fails it), a `reasoned()` part keeps its cited-working table, and a compute part's
    working table goes after a prose line, never right under `Answer:`. A reasoned part's answer
    comes from the notes, cited (with no checker, from its cited source, the working shown); a
@@ -590,7 +593,8 @@ merge, as that step says.
    say the sit is now a learning pass, answer with the method from the notes, cited, as `09-tutor`
    step 5 does, never worked on the mock's numbers, its key closed, and offer the next paper they
    haven't attempted (a mock not taken, else the timed practice line's set) as the clean timed one.
-   The part is then `helped`, never a hit or a miss. The sit is logged in `_build/logs/tutor.md` as `09-tutor` step 7 says: its `## <paper> timed sit
+   The part becomes `helped` once that second ask is answered, never a hit or a miss; a sit with no
+   `helped` part is clean. The sit is logged in `_build/logs/tutor.md` as `09-tutor` step 7 says: its `## <paper> timed sit
    (<date>)` section holds each `helped` part and each part the student marks themselves, and the
    question goes under that day's `## Questions (<date>)` section.
 
@@ -708,7 +712,9 @@ merge, as that step says.
    sit's `helped` parts from its tutor log section, each labelled `helped`: a part the student
    needed help on is a weak spot, as a miss is. The rest
    of the sit goes in `_build/logs/tutor.md`, never STATUS (`09-tutor` step 7, FB-199): the sit's
-   section holds each `helped` part (never a hit or a miss, so never in the misses above) and each
+   section holds each `helped` part (one answered during the sit: on a mock, after the second ask;
+   on a staff paper or a timed-practice set, once the method is given; never a hit or a miss, so
+   never in the misses above) and each
    part the student marks themselves against the key, with their verdict and, for a miss, their
    reason; the questions asked during the sit go under the day's Questions section. STATUS keeps
    only its `Tutor:` line for them, in its sit form: `Tutor: <paper> timed sit, learning pass`
@@ -742,7 +748,8 @@ merge, as that step says.
    wrong), or `no misses`; its `helped` parts, the parts they marked themselves and the questions
    they asked go in `_build/logs/tutor.md`, as item 2 says. A question during the sit follows
    `09-tutor` Step 7's timed-sit rule (FB-199): the method from the notes only, until the set is
-   attempted; asked again after the method, the student decides (FB-163) and the part is `helped`. On their word that they sat it, record the set attempted with today's
+   attempted. The part becomes `helped` once the method is given; asked again after it, the student
+   decides (FB-163) and the part stays `helped`. A sit with no `helped` part is clean. On their word that they sat it, record the set attempted with today's
    date, as `09-tutor` records an attempt: its own MANIFEST.md row's Answers cell becomes `no,
    attempted YYYY-MM-DD` or `yes, attempted YYYY-MM-DD`, and STATUS logs the attempt and each miss,
    as item 2 does for a mock. From then its official solution may be quoted (S7), and each

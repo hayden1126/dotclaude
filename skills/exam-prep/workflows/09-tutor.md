@@ -105,10 +105,11 @@ picks it up.
   (answering it spends the rehearsal); asked again, the method from the notes, cited, never worked
   on the mock's numbers: its key, and the reference run on its instance, stay closed until the
   attempt. The same holds for a question asked during the mock's own sit (`08-practice` step 8.1):
-  the part is then `helped` (Step 7). A question during a sit on a staff practice paper or a
+  the part becomes `helped` once the second ask is answered (Step 7). A question during a sit on a staff practice paper or a
   timed-practice set the student hasn't attempted follows Step 7's timed-sit rule (FB-199): the
-  method from the notes, never the part's answer or official solution until the set is attempted;
-  asked again after the method, the student decides (FB-163) and the part is `helped`.
+  method from the notes, never the part's answer or official solution until the set is attempted.
+  The part becomes `helped` once the method is given; asked again after it, the student decides
+  (FB-163) and the part stays `helped`.
 
 A question asked inside a walk-through or a quiz is Step 5's: answer it in place, then hold. Don't
 post the next part until the student is done asking (A1.C20).
@@ -154,6 +155,14 @@ Settle it before the first part:
   until its `value()` replaces the call, and the other parts go first. A set whose official
   solutions give final answers only gets values here too when the student's partial work needs its
   intermediate values.
+- A set archived when a later exam got a page of its own (`11-next-exam` step 5 item 4): neither
+  its extract nor its solutions file is at the top level, so read the part's text from
+  `_build/extract/<slug>/<name>.md` and its official solution from
+  `_build/solutions/<slug>/<name>.md` (the answers file's own file, when it solves several sets, is
+  in the same `<slug>/` folder, or still at the top level when this exam keeps it), `<slug>` the
+  archived exam's, the source otherwise settled as above. Its **Read:** pointer is the
+  subsection the How it's tested table in `git show exam/<slug>:_build/backbone.md` gives the part,
+  linked on the earlier page's URL (STATUS's `Earlier exams:` line).
 - A part left to the notes (a proof, a justification), and every part when PLAN.md's Checker line
   says nothing is computable: the rule or method the notes state, cited, and the rubric.
 
@@ -477,8 +486,8 @@ answers file's row, which may solve several sets.
 - `_build/logs/tutor.md` holds one section per walk-through or quiz, `## HW2 walk-through (<date>)`
   or `## Quiz: HW1, mock exam1-1 (<date>)`: its answer source, then a table, one row per part, `|
   Part | State | What went wrong | Patch |`, with State one of `right`, `partial`, `wrong`,
-  `hinted`, `solution shown`, `reset`, `waiting`, `open` or `helped` (a part the student asked
-  about during a timed sit, FB-199); a quiz's rows hold the verdict and the reasoning instead, and
+  `hinted`, `solution shown`, `reset`, `waiting`, `open` or `helped` (a part
+  answered during a timed sit, as "A timed sit" below says, FB-199); a quiz's rows hold the verdict and the reasoning instead, and
   its scores close it. The section ends `Next: <part>`. The log ends with
   three sections, kept last: `## Patterns` (Step 5.6), `## Pending patches` (Step 5.3) and `##
   Waiting checks` (Step 6, and a MANIFEST.md cell held during the build: the set and what waits),
@@ -488,15 +497,18 @@ answers file's row, which may solve several sets.
   rule 4); a pending line keeps its approved text exactly.
 - **A timed sit** (a mock, a staff practice paper, a set on the timed practice line) logs its own
   section the same way, `## <paper> timed sit (<date>)`. A part the student asks about during the
-  sit becomes `helped` once it is answered (on a mock, after the second ask), and the sit a
-  learning pass: say so in the reply, answer the question (Step 5), and offer the next paper they
-  haven't attempted as the clean timed one (FB-199). On a mock, which stays untaken until the sit
-  ends, Step 2's untaken-mock rule holds first: one line of pushback; asked again, the method from
-  the notes, never the mock's numbers; the part is then `helped`.
-  On a staff practice paper or a timed-practice set the student hasn't attempted, a mid-sit
-  question gets the method from the notes, never the part's answer or its official solution until
-  the set is attempted; the part is then `helped`. Asked again after the method, the student
-  decides, as FB-163 says: one line of pushback, then the answer; the part stays `helped`. A part the student marks themselves against the key is logged with their verdict, and for a miss,
+  sit becomes `helped` once it is answered, and the sit a learning pass: say so in the reply, answer
+  the question (Step 5), and offer the next paper they haven't attempted as the clean timed one
+  (FB-199). A sit with no `helped` part is clean.
+  - On a mock, which stays untaken until the sit ends, Step 2's untaken-mock rule holds: the first
+    ask gets one line of pushback, and the part isn't `helped` yet; the second ask gets the method
+    from the notes, never the mock's numbers, and the part is `helped`.
+  - On a staff practice paper or a timed-practice set the student hasn't attempted, the first ask
+    gets the method from the notes, never the part's answer or its official solution until the set
+    is attempted, and the part is `helped`. Asked again after the method, the student decides, as
+    FB-163 says: one line of pushback, then the answer; the part stays `helped`.
+
+  A part the student marks themselves against the key is logged with their verdict, and for a miss,
   their reason in What went wrong. This section, with the day's Questions section, is the sit's
   one record: STATUS holds only the `Tutor:` line below, in its sit form, and the attempt
   (`08-practice` step 8.2,
