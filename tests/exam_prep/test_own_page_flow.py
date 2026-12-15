@@ -14,8 +14,14 @@ answers file, HWS, solves the archived set and a kept one, so it stays whole at 
 its Key cell as it was. Then the hub is restored for a cumulative exam as "Restore the archive" says
 (the files, the backbone's rows from the finished exam's backbone, the links, FILLED), and the same
 scripts pass again, with no `ARCHIVED` line. In both states a fault in the new exam's part of the hub
-still fails its check. `verify_page.mjs` reads the built page and `--steps`' file alone, and needs a
-browser, so it isn't run here."""
+still fails its check.
+
+A second run covers archived material that enters the exam after the own page is built: one archived
+extract comes back to the top level with its solutions file, its blocks get matrix rows, and a new
+section with new ids teaches from it, while the archived notes stay where they are. The same
+scripts pass, then the restore runs on that hub, where the returned files are already at the top
+level and a block both sections use names both in its row, and they pass again. `verify_page.mjs`
+reads the built page and `--steps`' file alone, and needs a browser, so it isn't run here."""
 import os
 import re
 import shutil
@@ -136,9 +142,86 @@ Words: 300
 
 """
 TAG_ROWS = """| D1 (all) | | 1.1, 1.2 |
-| HW1 Q1 | | 1.1, 1.2 |
+| HW1 Q1a | | 1.1 |
+| HW1 Q1b | | 1.2 |
 | D8 pp.1-3 | | 2.1 |
 """
+MATRIX_HEAD = "| Source block range | → | Subsection |\n|---|---|---|\n"
+
+# The section a build adds when the archived HW1 enters the exam after the own page is built: new
+# ids, taught from HW1's returned extract, its example's inputs fresh.
+RANGES = """# §5 Ranges
+
+A range sum adds consecutive integers.
+
+## 5.1 Summing a range {#sec-5-range}
+
+**Depth:** Use
+
+> **In short:**
+> - **Rule:** multiply the count of terms by the sum of the two ends, then halve it.
+> - **Trap:** the count includes both ends.
+
+A **range sum** adds every integer from a to b, both ends included [HW1 p.1].
+
+> **Worked example 5.1: Summing 4 to 9** {#ex-5-range .rv}
+> Setup: the range 4 to 9.
+> Step 1: The range has 6 terms.
+> Step 2: The ends sum to 4 + 9 = 13.
+> Step 3: The sum is 6 x 13 / 2 = 39.
+> **Result:** 39.
+
+**How it's tested:** compute a range sum. Practice: [HW1 Q1a].
+
+## 5.2 Must know {#sec-5-must-know}
+
+- **Range sum:** the count times the sum of the ends, halved ([§5.1](#sec-5-range))
+"""
+RANGES_HTML = """<section class="note" id="sec-5">
+  <h2><span class="n">§5</span> Ranges</h2>
+  <p>A range sum adds consecutive integers.</p>
+  <h3 id="sec-5-range">5.1 Summing a range</h3>
+  <p class="connects"><strong>Depth:</strong> Use</p>
+  <div class="concise"><ul>
+    <li><strong>Rule:</strong> multiply the count of terms by the sum of the two ends, then halve it.</li>
+    <li><strong>Trap:</strong> the count includes both ends.</li>
+  </ul></div>
+  <p>A <strong>range sum</strong> adds every integer from a to b, both ends included <a class="slink">HW1 p.1</a>.</p>
+  <details class="callout example wex rv" id="ex-5-range">
+  <summary><span class="lab">Worked example 5.1</span><span class="wex-t">Summing 4 to 9</span></summary>
+  <p>Setup: the range 4 to 9.</p>
+  <ol class="steps"><li>The range has 6 terms.</li><li>The ends sum to 4 + 9 = 13.</li><li>The sum is 6 x 13 / 2 = 39.</li></ol>
+  <p><strong>Result:</strong> 39.</p>
+  </details>
+  <p class="connects"><strong>How it's tested:</strong> compute a range sum. Practice: <a class="slink">HW1 Q1a</a>.</p>
+  <h3 id="sec-5-must-know">5.2 Must know</h3>
+  <ul>
+    <li><strong>Range sum:</strong> the count times the sum of the ends, halved (<a class="xref" href="#sec-5-range">§5.1</a>)</li>
+  </ul>
+</section>
+"""
+RANGES_REGISTRY = """## §5 Ranges (`sec-5`, file `notes/05-ranges.md`, full)
+
+Words: 300
+
+| § | Title | id | Sources | Practice | How it's tested |
+|---|---|---|---|---|---|
+| 5.1 | Summing a range | `sec-5-range` | HW1 p.1 | HW1 Q1a | compute a sum |
+| 5.2 | Must know | `sec-5-must-know` | summary | | checklist |
+
+- Worked examples: `ex-5-range` Worked example 5.1: "Summing 4 to 9".
+
+"""
+RANGES_EXAMPLE = '''    section("ex-5-range", "Summing 4 to 9")
+    a, b = 4, 9
+    n, ends = b - a + 1, a + b
+    assert n * ends // 2 == sum(range(a, b + 1)), "the pairing rule"
+    emit(f"Range {a} to {b}.")
+    emit(f"{n} terms")
+    emit(f"{a} + {b} = {ends}")
+    emit(f"{n} x {ends} / 2 = {n * ends // 2}")
+    emit(f"\\n**Result:** {n * ends // 2}")
+'''
 
 
 def blocks(doc, pages):
@@ -247,16 +330,16 @@ class OwnPageFlow(unittest.TestCase):
         """passes() for a script of the skill's scripts/ folder."""
         return self.passes(os.path.join(SKILL, "scripts", name), *args)
 
-    def run_scripts(self, docs, unread, sections):
+    def run_scripts(self, docs, unread, sections, examples=("ex-1-range", "value-codes", "ex-4-cut")):
         """Every check the flow runs, each passing, with each doc of `docs` checked against its
         extract, none of `unread` named, and the page, the fragments and the notes read for
-        `sections` alone; compare_notes.py's output."""
+        `sections` alone, and the checker's output holding `examples`; compare_notes.py's output."""
         out = self.path("_build/verify/examples.out.md")
         if os.path.exists(out):
             os.remove(out)
-        self.assertIn("wrote examples.out.md, 3 sections", self.passes("_build/verify/examples.py"))
+        self.assertIn(f"wrote examples.out.md, {len(examples)} sections", self.passes("_build/verify/examples.py"))
         self.assertEqual(re.findall(r"^## ([\w-]+):", self.read("_build/verify/examples.out.md"), re.M),
-                         ["ex-1-range", "value-codes", "ex-4-cut"])
+                         list(examples))
         self.assertIn("SELF-TEST OK", self.passes("_build/verify/compare_notes.py", "--self-test"))
         compared = self.passes("_build/verify/compare_notes.py")
         extracts = self.passes(os.path.join(SKILL, "scripts", "extract_check.py"))
@@ -282,10 +365,10 @@ class OwnPageFlow(unittest.TestCase):
         self.script("linkcheck.py", "--html", "_build/notes.html")
         return compared
 
-    def faults_fail(self):
+    def faults_fail(self, *more):
         """In this state too, a real fault fails its check: a kept set's part with no solutions
-        block, an archived part the self-test or set_key.py no longer asserts, and a kept set's
-        question copied into the notes."""
+        block, an archived part the self-test or set_key.py no longer asserts, a kept set's
+        question copied into the notes, and each of `more` in the same form."""
         scripts = os.path.join(SKILL, "scripts")
         for rel, old, new, run, message in (
                 ("_build/solutions/hw2.md", HW2_SOLUTIONS[HW2_SOLUTIONS.index("### [HW2 Q2]"):], "",
@@ -295,8 +378,9 @@ class OwnPageFlow(unittest.TestCase):
                 ("_build/verify/set_key.py", '    value("HW1", "Q1b", str(9 * 9))\n', "",
                  ["_build/verify/set_key.py"], "HW1 NO SHAPE Q1b"),
                 ("notes/03-flows.md", "# §3 Flows\n", f"# §3 Flows\n\n{QUESTION}\n",
-                 [os.path.join(scripts, "mock_leak.py"), "--hub", "."], "notes/03-flows.md")):
-            with self.subTest(rel):
+                 [os.path.join(scripts, "mock_leak.py"), "--hub", "."], "notes/03-flows.md"),
+                *more):
+            with self.subTest(rel, message=message):
                 good = self.read(rel)
                 self.edit(rel, old, new)
                 rc, out = self.run_one(*run)
@@ -306,9 +390,12 @@ class OwnPageFlow(unittest.TestCase):
 
     def restore(self):
         """"Restore the archive" for the one archived exam, its items 1 to 4, then the step-through
-        the next build writes again (06-site step 2)."""
+        the next build writes again (06-site step 2). A file an earlier return brought back is at the
+        top level already, and a folder it emptied is gone, as git leaves it."""
         for folder in FOLDERS:
             old = f"{folder}/exam1"
+            if not os.path.isdir(self.path(old)):
+                continue
             for name in sorted(os.listdir(self.path(old))):
                 if REBUILT.fullmatch(name):
                     os.remove(self.path(f"{old}/{name}"))
@@ -317,7 +404,7 @@ class OwnPageFlow(unittest.TestCase):
                 os.rename(self.path(f"{old}/{name}"), self.path(f"{folder}/{name}"))
             os.rmdir(self.path(old))
         self.edit("_build/backbone.md", "## §3 Flows", TAG_SECTIONS + "## §3 Flows")
-        self.edit("_build/backbone.md", "| D8 pp.1-3 | | skip (on Exam 1's page) |\n", TAG_ROWS)
+        self.restore_rows()
         self.edit("notes/04-cuts.md", f"({EARLIER}#sec-1-sums)", "(#sec-1-sums)")
         self.edit("_build/frag/sec4.html", f'<a href="{EARLIER}#sec-1-sums">', '<a class="xref" href="#sec-1-sums">')
         self.edit("_build/verify/compare_notes.py", '"notes/exam1/01-counting.md"', '"notes/01-counting.md"')
@@ -325,6 +412,34 @@ class OwnPageFlow(unittest.TestCase):
             shutil.copy(os.path.join(SITE, "_build", "frag", name), self.path(f"_build/frag/{name}"))
         # Step 4: the cumulative exam's MANIFEST.md takes the old rows back in.
         self.write("MANIFEST.md", self.read("MANIFEST.md").replace("| out (Exam 1) |", "| in |"))
+
+    def restore_rows(self):
+        """The tag's matrix rows put back: one replaces a skip row for its blocks, and joins its
+        sections to those of a later section's row for them."""
+        for row in reversed(TAG_ROWS.splitlines(keepends=True)):
+            blocks_cell, sections = re.fullmatch(r"\| (.+) \| \| (.+) \|\n", row).groups()
+            now = re.search(rf"(?m)^\| {re.escape(blocks_cell)} \| \| (.+) \|\n", self.read("_build/backbone.md"))
+            if now is None:
+                self.edit("_build/backbone.md", MATRIX_HEAD, MATRIX_HEAD + row)
+            elif now.group(1).startswith("skip "):
+                self.edit("_build/backbone.md", now.group(0), row)
+            else:
+                self.edit("_build/backbone.md", now.group(0), f"| {blocks_cell} | | {sections}, {now.group(1)} |\n")
+
+    def return_hw1(self):
+        """The archived HW1 enters the exam after the own page is built: its extract comes back
+        with its solutions file (step 5 item 4's return) and its row goes back `in`, its blocks get
+        matrix rows, and a new section teaches from it. The archived notes stay."""
+        for folder in ("_build/extract", "_build/solutions"):
+            os.rename(self.path(f"{folder}/exam1/hw1.md"), self.path(f"{folder}/hw1.md"))
+        os.rmdir(self.path("_build/solutions/exam1"))
+        self.edit("MANIFEST.md", "| 2 | out (Exam 1) | no, attempted |", "| 2 | in | no, attempted |")
+        self.edit("_build/backbone.md", "| D8 pp.1-3 |",
+                  "| HW1 Q1a | | 5.1 |\n| HW1 Q1b | | skip (on Exam 1's page) |\n| D8 pp.1-3 |")
+        self.edit("_build/backbone.md", "## Cross-section links", RANGES_REGISTRY + "## Cross-section links")
+        self.write("notes/05-ranges.md", RANGES)
+        self.write("_build/frag/sec5.html", RANGES_HTML)
+        self.edit("_build/verify/examples.py", EXAMPLES, EXAMPLES + RANGES_EXAMPLE)
 
     def test_the_own_page_then_the_restore(self):
         new, old = ["D8", "D9", "D10", "HW2", "HWS"], ["D1", "HW1"]
@@ -337,6 +452,37 @@ class OwnPageFlow(unittest.TestCase):
         self.assertEqual(self.run_scripts(new + old, [], ["1", "2", "3", "4"]),
                          "NOTES MATCH: 2 worked examples, 1 values\n")
         self.faults_fail()
+
+    def test_archived_material_enters_after_the_build_then_the_restore(self):
+        examples = ["ex-1-range", "value-codes", "ex-4-cut", "ex-5-range"]
+        # The new section is compared with the checker like any other, though it teaches what an
+        # archived one does.
+        wrong = ("notes/05-ranges.md", "> **Result:** 39.", "> **Result:** 38.",
+                 ["_build/verify/compare_notes.py"], "ex-5-range: the notes print 38 where the checker has 39")
+        coverage = [os.path.join(SKILL, "scripts", "coverage_check.py")]
+        docs = ["D8", "D9", "D10", "HW1", "HW2", "HWS"]
+        self.return_hw1()
+        self.assertEqual(self.run_scripts(docs, ["D1:"], ["3", "4", "5"], examples),
+                         "ARCHIVED ex-1-range: in notes/exam1/\n"
+                         "ARCHIVED value-codes: in notes/exam1/\n"
+                         "NOTES MATCH: 2 worked examples, 0 values, 2 archived\n")
+        self.assertEqual(sorted(os.listdir(self.path("notes/exam1"))), ["01-counting.md", "02-graphs.md"])
+        # A returned block needs its row, the ones the new section leaves out too.
+        self.faults_fail(wrong, ("_build/backbone.md", "| HW1 Q1b | | skip (on Exam 1's page) |\n", "",
+                                 coverage, "HW1 Q1b"))
+        with self.subTest("the extract came back without its solutions file"):
+            os.makedirs(self.path("_build/solutions/exam1"))
+            os.rename(self.path("_build/solutions/hw1.md"), self.path("_build/solutions/exam1/hw1.md"))
+            rc, out = self.run_one(os.path.join(SKILL, "scripts", "extract_check.py"))
+            self.assertEqual(rc, 1, out)
+            self.assertIn("NO SOLUTION BLOCK", out)
+            os.rename(self.path("_build/solutions/exam1/hw1.md"), self.path("_build/solutions/hw1.md"))
+            os.rmdir(self.path("_build/solutions/exam1"))
+        self.restore()
+        self.assertIn("\n| HW1 Q1a | | 1.1, 5.1 |\n| HW1 Q1b | | 1.2 |\n", self.read("_build/backbone.md"))
+        self.assertEqual(self.run_scripts(["D1", *docs], [], ["1", "2", "3", "4", "5"], examples),
+                         "NOTES MATCH: 3 worked examples, 1 values\n")
+        self.faults_fail(wrong, ("_build/backbone.md", "| HW1 Q1a | | 1.1, 5.1 |\n", "", coverage, "HW1 Q1a"))
 
     def test_an_archived_example_is_compared_again_once_restored(self):
         # The archive's values aren't read; after the restore a wrong one fails.
