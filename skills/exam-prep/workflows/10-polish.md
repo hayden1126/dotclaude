@@ -185,7 +185,7 @@ step 1 says.
   step 7 ranks every row, from the staff review material, never a mock (FB-196), the lecture plan
   gives a lecture on it its row, place and minutes back (its `## Skip` line goes), and an untaken
   mock's line drops the skip an earlier cut gave it for that material. A widening that needs a
-  source the hub never extracted, or material whose sections are archived (`notes/<slug>/`,
+  source the hub never extracted or one marked `revised <date>, to check` (`01-ingest` step 1), or material whose sections are archived (`notes/<slug>/`,
   FB-183), isn't this pass's: log it as
   `handed to 11`, leave it out of the pass's list (the report says so), and once step 7.5's closing
   commit is made, run it as `11-next-exam`'s "A source added to this exam" says, from its step 1, in

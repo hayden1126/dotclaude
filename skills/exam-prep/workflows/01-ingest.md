@@ -31,17 +31,18 @@ needs a Python module that isn't installed (`markdown`, say), run it with
   only when the student wants the originals gone, else kept, and STATUS logs which (FB-043).
   Deleting a zip outside `<root>` takes the exact command for the student.
 - **A revised file** replaces its copy: move the old copy to `sources/superseded/<date>-<name>`
-  first, never overwrite it, copy the new one in under the same MANIFEST row, log the change in
-  STATUS, and add the remark `revised <date>, to check` to the row's Notes.
-  - A row in scope: run steps 2 and 3 for it again (once the plan is approved, through
-    `11-next-exam`'s "A source added to this exam", which also extracts it again and corrects this
-    page's sections). `render_pdf.sh` sees that the PDF changed and renders its pages again.
-  - An `out` row waits: nothing more is done now.
-  - At a reopen, `11-next-exam`'s row 02 renders and extracts again each doc in scope whose Notes carry
-    the remark, and its row 05 reads every section on the page that uses the doc against the new
-    extract.
-  - The remark comes off once every section that uses the doc has been read against the new
-    extract. While an archived section (FB-183) uses it, the remark stays, for the restore.
+  first, never overwrite it, copy the new one in under the same MANIFEST row, and log the change in
+  STATUS. When the doc already has an extract, archived or not, add the remark
+  `revised <date>, to check` to the row's Notes; with none, its first extract comes from the new
+  copy.
+  - Whenever a marked doc's material is in this exam's scope, whatever brought it there (already in,
+    a widening, a reopen, a restore): run steps 2 and 3 for it again, extract it again, and
+    correct every section on the page that uses it, read against the new extract. Then the remark
+    comes off, but stays while an archived section (FB-183) uses the doc, for the restore. Once the
+    plan is approved, this runs as `11-next-exam`'s "A source added to this exam", or in a reopen's
+    build.
+  - A row not in scope (`out` or `reserved`) waits: nothing more is done now.
+  - `render_pdf.sh` sees that the PDF changed and renders its pages again.
 
 ## Step 2: Adapters, by source type
 

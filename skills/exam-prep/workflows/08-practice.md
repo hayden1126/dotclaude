@@ -509,7 +509,7 @@ and offers the checks it held (`09-tutor` step 1's Patches and Waiting checks bu
   its `Build running` line: on a course with Ed, a re-pull, `ed-pull pull`
   (`01-ingest`, "Ed Discussion"), since staff answer late questions the night before (FB-159); the
   MANIFEST.md rows still `pending`, named as still missing; and one question: is anything new or
-  revised on the course site? A new or revised file (but a revised file of an `out` row,
+  revised on the course site? A new or revised file (but a revised file of a row not in scope,
   `01-ingest` step 1) goes through `11-next-exam`'s "A source added to this exam". A new staff answer that bears on the exam goes through
   `11-next-exam`'s "A source added to this exam", its `Source added:` STATUS line and source log
   included, but for a post that states only the exam's format (its question count, points or

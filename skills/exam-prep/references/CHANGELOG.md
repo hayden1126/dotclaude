@@ -944,14 +944,8 @@ evidence ids.
     level only; a kept Conventions line stated in an archived subsection names it by the earlier
     page's URL, with no backticked id; a recall of an archived section links that URL; a new `set-`
     name is checked against the archived registries; `10-polish` never scans an archived section; a
-    quiz may take an archived set; a revised file's row gets the Notes remark `revised <date>, to
-    check`, kept until every section that uses the doc has been read against the new extract, through
-    a reopen's new rows and a stopped source added too; an `out` row's file is rendered and extracted
-    again only at a reopen that has the row in scope
-    (FB-016's check, `08-practice` and `09-tutor` except it from "A source added"; FB-043's Home
-    gains `w11` and `t:manifest`); a
-    republish never rewrites a link inside the archive (`01-ingest` step 1, `06-site` step 6,
-    `09-tutor` step 4, `10-polish` step 2, `11-next-exam` step 5 item 4 and rows 02 to 05).
+    quiz may take an archived set; a republish never rewrites a link inside the archive (`06-site`
+    step 6, `09-tutor` step 4, `10-polish` step 2, `11-next-exam` step 5 item 4 and rows 03 to 05).
     FB-183's Home gains `w01`, `w03`, `w04`, `w10`, `t:manifest`, `t:cram-order`,
     `t:verify-set-key` and `t:verify-selftest` (round 4 review).
   - FB-183: three cases the archive left open. A cram order row names no need on an archived
@@ -980,6 +974,13 @@ evidence ids.
   - FB-183: "A source added to this exam", "A stop", lists the changed files with `git diff
     --no-renames --name-only`, so a file moved back from the archive is put back at its old path too
     (`11-next-exam`) (round 4 review).
+  - FB-043: a revised file has one rule, in `01-ingest` step 1, and every other step points to it:
+    a doc that already has an extract gets the Notes remark `revised <date>, to check`, and whenever
+    its material is in the exam's scope it is extracted again and the sections that use it are
+    corrected. A revised file of a row not in scope waits, so FB-016's check doesn't send it to "A
+    source added"; a source added that is stopped puts the remark and the old copy's pages back
+    (`08-practice`, `09-tutor`, `10-polish` step 3, `11-next-exam`, the MANIFEST template). FB-043's
+    Home gains `w10`, `w11` and `t:manifest` (round 4 review).
   - FB-043: `render_pdf.sh` keeps the PDF's hash in `_build/pages/<doc>/.source` and renders a
     changed PDF's pages again, where it used to skip every page on disk; pages with no `.source`
     are compared with the PDF's once, the text and then the images (`scripts/render_pdf.sh`)
