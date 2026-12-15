@@ -115,7 +115,7 @@ session) when the hub has its own conventions:
 | `_build/` (rest) | extracts, backbone, checker, hub copies of STYLE, CHASSIS, CONVERT, WATCH, page build | tracked |
 | `notes/`, `cheatsheet/`, `practice/` | the products; `practice/*-key.md` and `practice/tutor/` quarantined | tracked |
 | `practice/<exam-slug>/`, `cheatsheet/<exam-slug>/` | a finished exam's products, archived by `11` and frozen; its keys stay quarantined | tracked |
-| `notes/<old-slug>/`, `_build/{frag,extract,solutions}/<old-slug>/` | a finished exam's notes, fragments, extracts and solutions files, archived by `11` when the next exam gets a page of its own (FB-183) and frozen, until `11` restores them to the one page for a cumulative exam ("Restore the archive"); the scripts read only each folder's top level | tracked |
+| `notes/<old-slug>/`, `_build/{frag,extract,solutions}/<old-slug>/` | a finished exam's notes, fragments, extracts and solutions files, archived by `11` when the next exam gets a page of its own (FB-183) and frozen, until `11` restores them to the one page for a cumulative exam ("Restore the archive"); the page is built from each folder's top level only | tracked |
 
 ## Stage map
 

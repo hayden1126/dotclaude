@@ -315,8 +315,11 @@ In this order, each item logged as it lands:
    level (`git mv`). Each extract that moves into `_build/extract/<old-slug>/` takes its
    solutions file with it, `_build/solutions/<name>.md` to `_build/solutions/<old-slug>/`, so the
    archive stays whole; a kept extract's solutions file stays at the top level beside it, and one
-   that comes back brings its solutions file back too. The skill's scripts read only each folder's
-   top level, so the new page holds only the new sections. Then trim `_build/backbone.md` to what
+   that comes back brings its solutions file back too. A solutions file that holds a kept set's
+   blocks beside an archived set's stays at the top level whole: `extract_check.py` finds the
+   archived blocks' home in `_build/extract/<old-slug>/`. The page is built from each folder's top
+   level only, so it holds only the new sections, and `compare_notes.py` marks an archived exam's
+   examples `ARCHIVED` (row 05). Then trim `_build/backbone.md` to what
    the new exam keeps: its Conventions and Notation, and none of the old sections' registry,
    coverage matrix or How it's tested rows (the tag keeps them), but for a kept extract's blocks:
    each block the finished exam's sections used keeps a coverage-matrix row, its last cell `skip

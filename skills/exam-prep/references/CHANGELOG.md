@@ -535,7 +535,8 @@ evidence ids.
   `scripts/mock_leak.py` and `scripts/ed-pull`,
   which carry no date. Outside the skill, the tests
   `tests/exam_prep/test_lecture_check.py`, new, and `test_cram_check.py`, `test_assemble.py`,
-  `test_linkcheck.py`, `test_mock_key.py`, `test_mock_leak.py`, `test_verify_page.py` and `test_ed_pull.py`, with a new own-page fixture under
+  `test_linkcheck.py`, `test_mock_key.py`, `test_mock_leak.py`, `test_verify_page.py`, `test_ed_pull.py`,
+  `test_extract_check.py` and `test_verify_notes_templates.py`, with a new own-page fixture under
   `tests/exam_prep/fixtures/`, a new lecture plan fixture `fixtures/mock/lecture-plan.md`, and
   the fixture chassis `fixtures/site/_build/chassis.html`.
 - **Changes:**
@@ -559,7 +560,7 @@ evidence ids.
     `<old-slug>/` subfolders and trims the backbone to the new exam's sections; `06-site`
     publishes the new page as a new artifact, never over the earlier exam's page, which keeps its
     URL and its tag's content. FB-121 and FB-180 now say they hold for the one-page form. The
-    scripts read only each folder's top level, which the new fixture tests (O1.C11, O2.C27,
+    page is built from each folder's top level only, which the new fixture tests (O1.C11, O2.C27,
     O2 (section 2), O1.G7, O1.G9, O2.G11, O1 (skill-fixes)).
   - FB-127, new: a pilot for a format the student hasn't seen, offered with the plan, never
     imposed: one unit built and published, a stop for comments folded into the format's rules,
@@ -838,10 +839,15 @@ evidence ids.
   - FB-183: `compare_notes.py` prints `ARCHIVED <id>: in notes/<slug>/` for an archived exam's
     examples and values, neither comparing them nor failing on them, so an own page's `05-verify`
     reaches `NOTES MATCH` with every old assertion kept; a hub copy made before that is copied
-    again, its `FILLED` and `NAME` kept (`templates/compare-notes.py`, `05-verify` step 2,
-    `11-next-exam` row 05) (round 4 review).
-  - FB-183: `extract_check.py` finds a solutions block's home in an archived exam's extract folder,
-    `_build/extract/<slug>/` (`scripts/extract_check.py`) (round 4 review).
+    again, its `FILLED` and `NAME` kept. The last line counts the archived ones apart, and a worked
+    example with a class tag after its id (`{#ex-... .rv}`) is now read, where it failed `NOT IN THE
+    NOTES` (`templates/compare-notes.py`, `05-verify` step 2, `11-next-exam` row 05) (round 4
+    review).
+  - FB-183: a solutions file that holds a kept set's blocks beside an archived set's stays at the
+    top level, and `extract_check.py` finds the archived blocks' home in `_build/extract/<slug>/`;
+    a file holding only archived blocks still fails there, since it moves with its extract. The page
+    is built from each folder's top level only (`scripts/extract_check.py`, `11-next-exam` step 5
+    item 4, SKILL.md's hub layout) (round 4 review).
   - FB-183: a walk-through of an archived exam's set reads its extract and solutions file under
     `_build/extract/<slug>/` and `_build/solutions/<slug>/`, and points to the earlier page
     (`09-tutor` step 3) (round 4 review).
@@ -853,8 +859,8 @@ evidence ids.
   - K04: a part's block is stated alike everywhere: from its `Answer:` line to the next part's
     `Answer:` line or a `## ` heading, and for a question's first part also from its `## Question
     N` heading (MOCK.md, STYLE S36, `08-practice` step 4 item 3) (round 4 review).
-  - K04: `mock_key.py` fails (`KEY LINE`) an answer table without its header row or its `|---|`
-    separator row (`templates/verify-mock-key.py`, MOCK.md, STYLE S36, `08-practice` step 4 item
+  - K04: `mock_key.py` fails (`KEY LINE`) a valued part's answer table without its header row or its
+    `|---|` separator row (`templates/verify-mock-key.py`, MOCK.md, STYLE S36, `08-practice` step 4 item
     3, K04's As tried) (round 4 review).
   - FB-045: the recording forms `ed-pull` keeps are written out: a lecture as "lec 5" or "lecs 5",
     and "the", "this" or "that recording" with one modifier word or a possessive before it; never
