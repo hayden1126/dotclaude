@@ -767,9 +767,9 @@ evidence ids.
     beside an asserted answer table fails, and a part's block ends at the next part's `Answer:`
     line, not at a bold working line such as `**(i)**` (`templates/verify-mock-key.py`,
     MOCK.md, STYLE S36, `08-practice` step 4 item 3, K04's As tried) (round 4 review).
-  - FB-045: `ed-pull` drops a figure's or slide's caption after "captions for" a lecture or
-    "Lecture N's caption" ("the captions for lecture 4's figures", "Lecture 4's caption on figure
-    2"), as it drops any figure's caption (`scripts/ed-pull`); FB-045's Home gains
+  - FB-045: `ed-pull` drops a caption form that a figure, slide or diagram follows, as a
+    possessive or after of, on, for or in ("the captions for lecture 4's figures", "Lecture 4's
+    caption on figure 2"), as it drops any figure's caption (`scripts/ed-pull`); FB-045's Home gains
     `t:lecture-plan` (round 4 review).
   - FB-031: a depth question is written "a question about how deep a topic is tested" (`09-tutor`
     step 5, FB-031's rule); `11-next-exam` row 03's own-page clause ends "the cut-line clauses
