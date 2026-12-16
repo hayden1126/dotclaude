@@ -1,4 +1,4 @@
-<!-- exam-prep template notes-chassis.html. Baseline as of 2026-12-11; changes only via `12-retro`.
+<!-- exam-prep template notes-chassis.html. Baseline as of 2026-12-14; changes only via `12-retro`.
      The hub copy is _build/chassis.html: fill its placeholders there and drop this comment.
      Layout: a fixed left rail (section and subsection contents with scroll-spy) beside one reading
      column of sections. Math renders with MathJax SVG. Callouts: definition, worked example,
@@ -733,7 +733,7 @@
     });
   }
   // the preview: a mouse that rests on a figure link for 300 ms, on a wide screen; never on touch
-  var hoverOK=window.matchMedia&&window.matchMedia('(hover:hover) and (pointer:fine)');
+  var hoverOK=window.matchMedia&&window.matchMedia('not all and (pointer: coarse)');
   if(peek){
     document.addEventListener('pointerover',function(e){
       if(e.pointerType!=='mouse'||!(hoverOK&&hoverOK.matches)||window.innerWidth<=900) return;

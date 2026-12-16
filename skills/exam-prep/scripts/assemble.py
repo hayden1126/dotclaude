@@ -1084,7 +1084,7 @@ def build(root, warnings=None, info=None):
     if os.path.isfile(cram) and nav:
         try:
             with open(cram, encoding="utf-8") as f:
-                lines = list(enumerate(f.read().splitlines(), 1))
+                lines = cram_check.numbered(f.read())  # right-stripped, as check() and map_block() read it
         except (OSError, UnicodeDecodeError) as e:
             problems.append(f"{CRAM}: {e}")
             lines = None

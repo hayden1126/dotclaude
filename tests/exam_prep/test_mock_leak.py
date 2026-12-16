@@ -7,7 +7,7 @@ attributes too, a link among them), a soft hyphen or a comment, in another case,
 break or a no-break space, after a CDATA section's first > outside SVG (terminated or not), in
 an SVG title split by markup or CDATA, or split by a child of SVG text, a <font> tag or any format
 character; so does the key's title or STOP phrase. Another
-mock's key and the values file count too. A value inside a longer word, and a short value, don't
+mock's key and the values file count too (its table row lines parse and aren't searched). A value inside a longer word, and a short value, don't
 count. A Markdown page (the cram order) is read with its emphasis and code marks dropped, both
 ways for underscores, as written and as HTML (a <br>, an entity), its blockquote marks and links
 read as text, each copy counted once, a LaTeX page with its markup, colors, escapes and comments
@@ -19,6 +19,7 @@ line outside a bare ## Question N block (a titled heading, Variants, before any 
 refused, and so is bad usage (a file that isn't UTF-8 among it): exit 2, on stderr. The result,
 each hit and the LEAK or LEAK OK line, goes to stdout."""
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -300,6 +301,21 @@ class Leak(unittest.TestCase):
         self.assertEqual(rc, 1, out + err)
         self.assertIn("mock-exam1-2-key.md Q1(a): its answer is in the page", out)
         self.assertIn("mock-values-key.md exam1-2 Q3(b): its answer is in the page", out)
+
+    def test_a_values_files_row_lines_parse_and_its_parts_are_still_checked(self):
+        # mock_key.py writes a table answer's rows (K04) after their part's line: they aren't
+        # searched, while the part's own value still is.
+        values = self.write("mock-values-key.md", "# KEY VALUES: the mocks' computed answers\n\n> **STOP.**\n\n"
+                            "## exam1-2\n\n- Q3(b): eleven spanning trees\n- Q3(b).1: 1 | AB | kept edge\n"
+                            "- Q3(b).2: 2 | BC | kept edge\n")
+        page = self.edit("</main>", "<p>1 | AB | kept edge</p></main>")
+        rc, out, err = self.run_on(page, args=[os.path.join(self.tmp.name, "edited.html"), KEY, values])
+        self.assertEqual(rc, 0, out + err)
+        page = self.edit("</main>", "<p>eleven spanning trees</p></main>")
+        rc, out, err = self.run_on(page, args=[os.path.join(self.tmp.name, "edited.html"), KEY, values])
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("mock-values-key.md exam1-2 Q3(b): its answer is in the page", out)
+        self.assertNotIn("Q3(b).", out)
 
     def test_a_values_file_with_no_values_is_fine(self):
         values = self.write("mock-values-key.md", "# KEY VALUES: the mocks' computed answers\n\n> **STOP.**\n\n## proofs\n")
@@ -930,6 +946,72 @@ class HubQuestions(unittest.TestCase):
                 self.assertEqual((rc, out), (2, ""), err)
                 self.assertIn(message, err)
 
+
+class OwnPageArchive(unittest.TestCase):
+    """Round 4 (FB-183): on a page of its own, the finished exam's notes, fragments and extracts sit
+    in `<old-slug>/` subfolders, and mock_leak.py reads only a folder's top level. On a copy of the
+    own-page fixture, whose HW2 is unattempted, archived notes (notes/exam1/) that copy HW2's
+    question pass `--hub .`, while the same copy in a top-level notes file fails; a directory
+    named to --questions or --pages stands for its own files, not its archive's."""
+
+    QUESTION = "Find the largest flow that the network below can carry from its source to its sink."
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.join(tmp.name, "hub")
+        # The fixture's archived notes are symlinks into the sample hub: copied as files, so a
+        # write here never reaches the fixture.
+        shutil.copytree(os.path.join(REPO, "tests", "exam_prep", "fixtures", "own-page"), self.root)
+        self.write("_build/extract/hw2.md", f"### [HW2 Q1a] Flows\nPages: [HW2 p.1]\n\"{self.QUESTION}\"\n")
+
+    def write(self, rel, text, append=False):
+        path = os.path.join(self.root, rel)
+        old = ""
+        if append:
+            with open(path, encoding="utf-8") as f:
+                old = f.read()
+        if os.path.lexists(path):
+            os.remove(path)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(old + text)
+        return path
+
+    def run_leak(self, *args):
+        r = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "mock_leak.py"), *args],
+                           capture_output=True, text=True, timeout=60, cwd=self.root)
+        return r.returncode, r.stdout, r.stderr
+
+    def test_archived_notes_are_never_checked_against_the_new_exams_sets(self):
+        self.write("notes/exam1/01-counting.md", f"\nRecall: {self.QUESTION}\n", append=True)
+        rc, out, err = self.run_leak("--hub", ".")
+        self.assertEqual((rc, err), (0, ""), out)
+        # The two top-level notes files, not the archive's two, against HW2's extract.
+        self.assertEqual(out, "QUESTIONS OK: 2 pages checked against 1 question files\n")
+        # Its twin: the same copy in a top-level notes file fails.
+        flows = self.write("notes/03-flows.md", f"\nRecall: {self.QUESTION}\n", append=True)
+        rc, out, err = self.run_leak("--hub", ".")
+        self.assertEqual((rc, err), (1, ""), out)
+        self.assertIn(f"{os.path.relpath(flows, self.root)}:", out.replace("./", ""))
+        self.assertNotIn("exam1", out)
+
+    def test_a_named_directory_stands_for_its_own_files_alone(self):
+        # --questions: an archived extract's copy in a page counts only when its folder is named.
+        sentence = "Sum every integer in the range from three to seven, then double it."
+        self.write("_build/extract/exam1/hw1.md", f"\n\"{sentence}\"\n", append=True)
+        page = self.write("notes/05-probe.md", f"# §5 Probe\n\n{sentence}\n")
+        rc, out, err = self.run_leak("--questions", "_build/extract", "--pages", page)
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertEqual(out, "QUESTIONS OK: 1 pages checked against 2 question files\n")
+        rc, out, err = self.run_leak("--questions", "_build/extract/exam1", "--pages", page)
+        self.assertEqual((rc, err), (1, ""), out)
+        # --pages: an archived notes file's copy counts only when its folder is named.
+        self.write("notes/exam1/01-counting.md", f"\nRecall: {self.QUESTION}\n", append=True)
+        rc, out, err = self.run_leak("--questions", "_build/extract/hw2.md", "--pages", "notes")
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertEqual(out, "QUESTIONS OK: 3 pages checked against 1 question files\n")
+        rc, out, err = self.run_leak("--questions", "_build/extract/hw2.md", "--pages", "notes/exam1")
+        self.assertEqual((rc, err), (1, ""), out)
 
 if __name__ == "__main__":
     unittest.main()

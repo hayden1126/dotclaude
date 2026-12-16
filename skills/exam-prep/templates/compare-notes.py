@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 r"""The notes against the checker: every value a worked example prints, compared by script.
 
-exam-prep template compare-notes.py, baseline as of 2026-12-11; changes only via `12-retro`.
+exam-prep template compare-notes.py, baseline as of 2026-12-14; changes only via `12-retro`.
 Copy it to _build/verify/compare_notes.py and fill the marked part. Run from the hub root:
 
   python3 -I _build/verify/compare_notes.py --self-test   first: exit 0 only on SELF-TEST OK
   python3 -I _build/verify/compare_notes.py               exit 0 only on NOTES MATCH
 
 A worked example in notes/*.md is the blockquote that opens `> **Worked example N.K: <title>**
-{#ex-...}`. It is compared with the `## ex-...:` section of _build/verify/examples.out.md that
-has its id. The values compared are numbers, wherever they stand, and names: a word NAME matches
+{#ex-...}` (class tags such as `.rv` may follow the id). It is compared with the `## ex-...:`
+section of _build/verify/examples.out.md that has its id. The values compared are numbers, wherever they stand, and names: a word NAME matches
 (`S`, `G2`), in backticks in the notes (CONVERT.md keeps a trace's names as code, so a bare
 capital is prose) and anywhere in the checker's output. Left out on both sides: the heading line,
 `{#id}` anchors, citations, link targets, FIG markers, a `Step N:` label and its K05 tag `(recipe step N)`, in any case, a list number, a `§N.K`,
@@ -27,6 +27,12 @@ file each was copied into. The section's `**Result:**` line (the whole section w
 must appear in that file, its values in the same order. A `value-` section FILLED lacks, an `ex-`
 section no worked example carries, a worked example with no section, and a TODO-VERIFY left in
 the notes each fail too.
+
+On a page of its own (FB-183) a finished exam's notes sit one level down, in notes/<old-slug>/,
+while examples.out.md keeps its sections. An `ex-` section only such a file's worked example
+carries, and a `value-` section whose FILLED file is one of them (named by its path there, or by
+the top-level path it moved from), is archived: it prints `ARCHIVED <id>: in notes/<slug>/`, is
+not compared and never fails. An id in neither place still fails.
 
 --self-test plants the two errors a hand-written comparison once passed, a changed number and
 two swapped entries of a visit order, into an in-memory copy of a built-in sample and of the
@@ -49,7 +55,7 @@ FILLED = {}
 # names states otherwise (q0, AB), and keep ordinary words out of it.
 NAME = re.compile(r"[A-Z][0-9]*'?")
 
-EXAMPLE = re.compile(r"^\s*>\s*\*\*Worked example\s+[\d.]+\s*:.*?\{#(ex-[\w-]+)\}")
+EXAMPLE = re.compile(r"^\s*>\s*\*\*Worked example\s+[\d.]+\s*:.*?\{#(ex-[\w-]+)(?:\s+\.[\w-]+)*\s*\}")
 SECTION = re.compile(r"^## ((?:ex|value)-[\w-]+)\s*:")
 SUBSECTION = re.compile(r"^##\s+(\d+(?:\.\d+)*)\s")
 CONCLUSION = re.compile(r"^(?:\s*>)*\s*\*\*Conclusion:\*\*")
@@ -222,9 +228,27 @@ def id_only(lines):
     return not any(l.strip() for l in lines)
 
 
-def compare(notes, out_text, filled, checked=None):
+def archived(notes, old_notes, secs, filled):
+    """{section id: its notes/<slug>/ folder} for each section of a finished exam, whose notes sit
+    in `old_notes` ({path: text}, one level down): an `ex-` id a worked example there carries and
+    none in `notes` does, and a `value-` id whose FILLED path is there, or was a top-level file
+    that moved there."""
+    here = {b.id for path in notes for b in blocks(path, notes[path])}
+    out = {}
+    for path in sorted(old_notes):
+        folder, name = path.rsplit("/", 1)
+        ids = {b.id for b in blocks(path, old_notes[path])} - here
+        ids |= {sid for sid, at in filled.items()
+                if at == path or (at == f"notes/{name}" and at not in notes)}
+        for sid in ids & set(secs):
+            out.setdefault(sid, folder + "/")
+    return out
+
+
+def compare(notes, out_text, filled, checked=None, old=()):
     """Every difference between the notes ({path: text}) and examples.out.md, a line each. A
-    worked example whose section holds only its id line is not compared; it goes on `checked`."""
+    worked example whose section holds only its id line is not compared; it goes on `checked`.
+    The sections in `old` (archived()) are skipped."""
     problems = []
     secs = checker_sections(out_text)
     seen = set()
@@ -245,6 +269,8 @@ def compare(notes, out_text, filled, checked=None):
             else:
                 problems += compare_example(b, secs[b.id])
     for sid, lines in secs.items():
+        if sid in old:
+            continue
         if sid.startswith("ex-") and sid not in seen:
             problems.append(f"examples.out.md {sid}: NOT IN THE NOTES: no worked example "
                             f"carries {{#{sid}}}")
@@ -415,20 +441,25 @@ def self_test(hub_notes, hub_out):
     return 1 if fails else 0
 
 
-def load():
+def read_notes(*pattern):
     notes = {}
-    for p in sorted(glob.glob(os.path.join(HUB, "notes", "*.md"))):
+    for p in sorted(glob.glob(os.path.join(HUB, "notes", *pattern))):
         with open(p, encoding="utf-8") as f:
             notes[os.path.relpath(p, HUB).replace(os.sep, "/")] = f.read()
+    return notes
+
+
+def load():
+    """(this exam's notes, the finished exams' one level down, examples.out.md or None)."""
     out = None
     if os.path.isfile(OUT_PATH):
         with open(OUT_PATH, encoding="utf-8") as f:
             out = f.read()
-    return notes, out
+    return read_notes("*.md"), read_notes("*", "*.md"), out
 
 
 def main(argv):
-    notes, out = load()
+    notes, old_notes, out = load()
     if argv == ["--self-test"]:
         return self_test(notes, out)
     if argv:
@@ -441,14 +472,16 @@ def main(argv):
         print("compare_notes.py: no notes/*.md")
         return 1
     checked = []
-    problems = compare(notes, out, FILLED, checked)
-    for p in checked + problems:
-        print(p)
     secs = checker_sections(out)
-    n_ex = sum(s.startswith("ex-") for s in secs)
-    n_val = sum(s.startswith("value-") for s in secs)
+    old = archived(notes, old_notes, secs, FILLED)
+    problems = compare(notes, out, FILLED, checked, old)
+    for p in [f"ARCHIVED {sid}: in {old[sid]}" for sid in secs if sid in old] + checked + problems:
+        print(p)
+    n_ex = sum(s.startswith("ex-") for s in secs if s not in old)
+    n_val = sum(s.startswith("value-") for s in secs if s not in old)
     by_hand = f" ({len(checked)} reviewer-checked)" if checked else ""
-    print(f"NOTES MATCH: {n_ex} worked examples{by_hand}, {n_val} values" if not problems
+    kept = f", {len(old)} archived" if old else ""
+    print(f"NOTES MATCH: {n_ex} worked examples{by_hand}, {n_val} values{kept}" if not problems
           else f"{len(problems)} DIFFERENCES")
     return 1 if problems else 0
 

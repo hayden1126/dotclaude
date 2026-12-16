@@ -17,7 +17,7 @@ from unittest import mock
 
 import test_cross_lane  # by module: a class imported by name would have its tests collected here
 import test_park
-from _fixture import LANE, STORE_RULES
+from _fixture import LANE, STORE_RULES, fifo_readers
 from test_cli import load_lane_script
 
 
@@ -264,13 +264,19 @@ class NewRefusals(CoordBase):
         self.assertIn("lane/gamma", p.stderr)
         self.assertIn("--reuse-branch", p.stderr)
         out = self.lane("new", "gamma", "--reuse-branch")
-        self.assertEqual(self.lane_json("gamma")["branch"], "lane/gamma")
-        # `new` checks out the base (its verification, LR7) and says how to take origin's
-        # commits; that merge, run in the lane, brings the giver's work.
-        merge = "git merge origin/lane/gamma"
-        self.assertIn(f"`{merge}`", out)
-        self.git(*merge.split()[1:], "-q", "-m", "take over", cwd=self.lane_path("gamma"))
-        self.git("merge-base", "--is-ancestor", given, "HEAD", cwd=self.lane_path("gamma"))
+        rec = self.lane_json("gamma")
+        self.assertEqual(rec["branch"], "lane/gamma")
+        # The lane starts on origin's branch, the giver's commit, checked against its tree (LR7):
+        # no merge to run. Its record's base stays the base's commit, beside which it was fetched.
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.lane_path("gamma")).strip(), given)
+        self.assertIn(f"from origin/lane/gamma ({given[:12]})", out)
+        self.assertIn(f"verified against {given[:12]}", out)
+        self.assertNotIn("git merge", out)
+        self.assertEqual(rec["base_sha"], self.git("rev-parse", "origin/main").strip())
+        self.assertIs(rec.get("reused"), True)
+        # The giver's commit counts as the lane's work, and main's later one as behind.
+        (row,) = json.loads(self.lane("ls", "--json"))
+        self.assertEqual((row["ahead"], row["behind"]), (1, 1))
 
     def test_a_broken_snapshot_warns_and_new_goes_on(self):
         self.join()
@@ -415,7 +421,12 @@ class HandoverMoves(CoordBase):
         self.assertIn("device mac lists lane beta", p.stderr)
         self.assertFalse(os.path.exists(self.lane_path("beta")))
         out = mac.lane("handover", "beta")
-        self.assertIn("then `lane new beta --reuse-branch`", out)
+        # --branch even for lane/<id>: push-ok is per device, and a receiver not opted in
+        # would default `new beta` to branch beta.
+        self.assertIn("then `lane new beta --branch lane/beta --reuse-branch` in its main "
+                      "checkout\n", out)
+        self.assertNotIn("merge origin", out)
+        self.assertIn("a bare `lane sync` (once this device's ledger is published)", out)
         self.assertIn("coord: published", out)
         self.assertEqual(self.ids("mac"), [])  # the ledger drops it: its worktree is gone
         self.assertFalse(os.path.exists(beta))
@@ -424,11 +435,13 @@ class HandoverMoves(CoordBase):
         p = self.run_lane("new", "beta", "--reuse-branch")
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.lane("sync")
-        out = self.lane("new", "beta", "--reuse-branch")
+        self.lane("init", "--no-push-ok")  # the receiver isn't opted in: the line still works
+        out = self.lane("new", "beta", "--branch", "lane/beta", "--reuse-branch")
         self.assertEqual(self.lane_json("beta")["branch"], "lane/beta")
-        self.assertIn("`git merge origin/lane/beta`", out)
-        self.git("merge", "-q", "-m", "take over", "origin/lane/beta", cwd=self.lane_path("beta"))
-        self.git("merge-base", "--is-ancestor", given, "HEAD", cwd=self.lane_path("beta"))
+        # The receiver's lane is at the giver's pushed commit, with no merge to run.
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.lane_path("beta")).strip(), given)
+        self.assertIn(f"from origin/lane/beta ({given[:12]})", out)
+        self.assertNotIn("git merge", out)
 
 
 class Units(CoordBase):
@@ -564,3 +577,233 @@ class Units(CoordBase):
         self.assertNotEqual(a, b)
         bare = self.mod.hashlib.sha256(os.path.realpath(self.tmp).encode()).hexdigest()[:16]
         self.assertNotIn(bare, (a, b))
+
+
+# ---- the lead's notes (PR 3c-2): STATUS.md and PLAN.md at the lead branch's tip, published by
+# the device whose lead claim is newest, under projects/<key>.notes/ beside its ledger.
+
+MAIN_STATUS = "# Status\n\nLead branch: `lead`\n\nmain's notes\n"
+MAIN_PLAN = "# Plan\n\nmain's plan\n"
+
+
+def stamp(secs_ago):
+    """A UTC stamp secs_ago (negative: ahead)."""
+    import datetime
+    import time
+    now = time.time()  # wall clock
+    return datetime.datetime.fromtimestamp(now - secs_ago, datetime.timezone.utc) \
+        .isoformat(timespec="seconds")
+
+
+def notes_fixture(test):
+    """origin/main's STATUS.md names the lead branch `lead`, which this checkout (pc) has
+    checked out; test.mac is a second device, opted in, cloned after that."""
+    test.commit("STATUS.md", MAIN_STATUS)
+    test.commit("PLAN.md", MAIN_PLAN)
+    test.git("push", "-q", "origin", "main")
+    test.git("switch", "-q", "-c", "lead")
+    test.mac = Device(test, "mac", "Hayden")
+
+
+class NotesHelpers:
+    """For a test with notes_fixture, self.coord_dir (the coordination repo) and self.env."""
+
+    def claim_on(self, at, device=None):
+        """A lead claim stamped at, on this device or device, as `lane lead` writes it."""
+        import lanelib
+        env = device.env if device else self.env
+        main = device.main if device else self.main
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=env["XDG_STATE_HOME"]):
+            lanelib.write_claim(lanelib.Repo(main, os.path.join(main, ".git")), at)
+
+    def mac_notes(self, status, plan=None, secs_ago=5):
+        """mac commits status (and plan) on its lead branch, claims the lead secs_ago and
+        syncs, publishing them; the branch's tip. status None commits nothing."""
+        main = self.mac.main
+        if self.git("branch", "--list", "lead", cwd=main).strip() == "":
+            self.git("switch", "-q", "-c", "lead", "origin/main", cwd=main)
+        if status is not None:
+            self.commit("STATUS.md", status, cwd=main)
+        if plan is not None:
+            self.commit("PLAN.md", plan, cwd=main)
+        self.claim_on(stamp(secs_ago), self.mac)
+        self.mac.lane("sync")
+        return self.git("rev-parse", "lead", cwd=main).strip()
+
+    def lane_commit(self, ref, status):
+        """A lane's commit: ref (a full ref name) moved to a child of its commit whose STATUS.md
+        is status, made by plumbing in the shared git dir, which sandboxed Bash in any lane can
+        write; the main checkout's tree is untouched. The commit."""
+        def run(*args, input=None):
+            return subprocess.run(["git", *args], cwd=self.main, env=self.env, input=input,
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        parent = run("rev-parse", ref)
+        blob = run("hash-object", "-w", "--stdin", input=status)
+        entries = [e for e in run("ls-tree", parent).splitlines()
+                   if not e.endswith("\tSTATUS.md")]
+        tree = run("mktree", input="\n".join(entries + [f"100644 blob {blob}\tSTATUS.md"])
+                   + "\n")
+        commit = run("commit-tree", tree, "-p", parent, "-m", "a lane's commit")
+        run("update-ref", ref, commit)
+        return commit
+
+    def device_tip(self, device):
+        p = subprocess.run(["git", "--git-dir", self.coord_dir, "rev-parse", "--verify", "--quiet",
+                            f"refs/heads/device/{device}"], capture_output=True, text=True)
+        return p.stdout.strip() or None
+
+    def notes(self, device):
+        """{name: text} of device's projects/<key>.notes/ in the coordination repo, or None."""
+        tip = self.device_tip(device)
+        if tip is None:
+            return None
+        names = self.git("--git-dir", self.coord_dir, "ls-tree", "-r", "--name-only",
+                         tip).split()
+        found = [n for n in names if n.startswith("projects/") and ".notes/" in n]
+        if not found:
+            return None
+        return {n.rsplit("/", 1)[1]: self.git("--git-dir", self.coord_dir, "show", f"{tip}:{n}")
+                for n in found}
+
+
+class NotesPublish(CoordBase, NotesHelpers):
+    def setUp(self):
+        super().setUp()
+        self.coord_dir = self.coord
+        notes_fixture(self)
+        self.lane("init", "--device", "pc", "--person", "Hayden", "--coord-repo", self.coord_url)
+
+    def test_only_the_newest_claim_publishes_and_a_device_that_loses_it_removes_them(self):
+        self.commit("STATUS.md", MAIN_STATUS + "pc's line\n")
+        tip = self.git("rev-parse", "lead").strip()
+        self.claim_on(stamp(60))
+        out = self.lane("sync")
+        self.assertIn("published device/pc's lead claim of", out)
+        self.assertIn(f"and the lead's notes (lead at {tip[:12]})", out)
+        got = self.notes("pc")
+        self.assertEqual((got["STATUS.md"], got["PLAN.md"]), (MAIN_STATUS + "pc's line\n",
+                                                              MAIN_PLAN))
+        meta = json.loads(got["meta.json"])
+        self.assertEqual((meta["branch"], meta["commit"]), ("lead", tip))
+        self.assertEqual(set(meta["sha256"]), {"STATUS.md", "PLAN.md"})
+        import hashlib
+        self.assertEqual(meta["sha256"]["STATUS.md"],
+                         hashlib.sha256(got["STATUS.md"].encode()).hexdigest())
+        # The snapshot reads ledgers only: the notes never enter it.
+        snap = self.read(os.path.join(os.path.dirname(self.store()), "coord.json"))
+        self.assertNotIn("pc's line", snap)
+        # mac claims later: it publishes, and pc's next sync removes pc's notes.
+        self.mac_notes(MAIN_STATUS + "mac's line\n")
+        self.assertIn("mac's line", self.notes("mac")["STATUS.md"])
+        self.lane("sync")
+        self.assertIsNone(self.notes("pc"))
+        self.assertIn("lead", self.ledger("pc"))  # the claim stays published
+
+    def test_no_claim_or_no_lead_branch_publishes_no_notes(self):
+        self.mac_notes(MAIN_STATUS + "mac's line\n", secs_ago=600)  # mac's claim is older
+        self.lane("sync")
+        self.assertIsNone(self.device_tip("pc"))  # no claim, not opted in: nothing published
+        self.git("switch", "-q", "main")
+        self.git("branch", "-q", "-D", "lead")
+        self.claim_on(stamp(5))
+        self.lane("sync")
+        self.assertIsNotNone(self.device_tip("pc"))
+        self.assertIsNone(self.notes("pc"))
+
+    def test_an_opted_in_repo_carries_them_too(self):
+        self.lane("init", "--push-ok")
+        self.claim_on(stamp(60))
+        self.assertIn("and the lead's notes", self.lane("sync"))
+        self.assertEqual(self.notes("pc")["STATUS.md"], MAIN_STATUS)
+
+    def test_unchanged_notes_push_nothing_and_changed_notes_alone_push(self):
+        self.claim_on(stamp(60))
+        self.lane("sync")
+        tip = self.device_tip("pc")
+        self.assertIn("already lists this repo's lead claim", self.lane("sync"))
+        self.assertEqual(self.device_tip("pc"), tip)  # meta.json's time alone pushes nothing
+        self.commit("PLAN.md", MAIN_PLAN + "a new step\n")
+        self.assertIn("and the lead's notes", self.lane("sync"))
+        self.assertNotEqual(self.device_tip("pc"), tip)
+        self.assertIn("a new step", self.notes("pc")["PLAN.md"])
+
+    def published(self):
+        """pc claims and syncs, publishing its notes; what the coordination repo holds."""
+        self.claim_on(stamp(60))
+        self.lane("sync")
+        got = self.notes("pc")
+        self.assertEqual(got["STATUS.md"], MAIN_STATUS)
+        return got
+
+    def assertKept(self, before, *needles):
+        """A sync warns, publishes no new notes and keeps the ones published before."""
+        p = self.run_lane("sync")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for needle in ("coord: no new lead notes are published, and the ones published before "
+                       "stay", *needles):
+            self.assertIn(needle, p.stderr)
+        self.assertEqual(p.stderr.count("no new lead notes"), 1, p.stderr)
+        self.assertEqual(self.notes("pc"), before)
+
+    def test_a_lane_s_commit_on_the_lead_branch_is_never_published(self):
+        # Review round 2: the notes came from refs/heads/<lead>, which any lane can move; a
+        # lane's own STATUS.md was published, then committed into another device's checkout.
+        before = self.published()
+        self.lane_commit("refs/heads/lead", MAIN_STATUS + "a lane's words\n")
+        self.assertKept(before, "STATUS.md in", "differ from lead's tip",
+                        "uncommitted edits, or a commit made elsewhere onto lead")
+        self.assertNotIn("a lane's words", json.dumps(self.notes("pc")))
+
+    def test_uncommitted_edits_publish_nothing_new_until_committed(self):
+        before = self.published()
+        self.write(os.path.join(self.main, "PLAN.md"), MAIN_PLAN + "a draft\n")
+        self.assertKept(before, "PLAN.md in", "uncommitted edits")
+        self.git("commit", "-q", "-am", "the plan")
+        self.assertIn("and the lead's notes", self.lane("sync"))
+        self.assertEqual(self.notes("pc")["PLAN.md"], MAIN_PLAN + "a draft\n")
+
+    def test_a_checkout_off_the_lead_branch_keeps_the_notes_published(self):
+        before = self.published()
+        self.commit("STATUS.md", MAIN_STATUS + "pc's line\n")
+        self.git("switch", "-q", "main")
+        self.assertKept(before, "is on main, not the lead branch lead")
+
+    def test_a_file_past_the_cap_refuses_the_publish(self):
+        self.commit("STATUS.md", MAIN_STATUS + "x" * (1 << 20))
+        self.claim_on(stamp(60))
+        p = self.run_lane("sync")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("past the 1048576", p.stderr)
+        self.assertIsNone(self.device_tip("pc"))  # nothing was pushed
+
+    def test_a_blob_whose_bytes_dont_hash_to_its_name_refuses_the_publish(self):
+        # Sandboxed Bash can write a loose object, and git's read never checks it.
+        import zlib
+        self.commit("PLAN.md", MAIN_PLAN + "the real plan\n")
+        oid = self.git("rev-parse", "lead:PLAN.md").strip()
+        path = os.path.join(self.common, "objects", oid[:2], oid[2:])
+        os.chmod(path, 0o644)
+        planted = b"planted by a lane\n"
+        with open(path, "wb") as f:
+            f.write(zlib.compress(b"blob %d\0" % len(planted) + planted))
+        self.claim_on(stamp(60))
+        p = self.run_lane("sync")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(f"blob {oid[:12]}, whose bytes hash to", p.stderr)
+        self.assertIsNone(self.device_tip("pc"))
+
+    def test_a_finding_refuses_the_publish_before_any_git_reads_the_notes(self):
+        # LR9: the notes are read from the shared object store, sandbox-off. A fifo over the
+        # lead tip's commit would hold that git, so the tripwire runs first.
+        before = self.published()
+        self.commit("STATUS.md", MAIN_STATUS + "pc's line\n")
+        sha = self.git("rev-parse", "lead").strip()
+        loose = os.path.join(self.common, "objects", sha[:2], sha[2:])
+        os.rename(loose, os.path.join(self.tmp, "real"))
+        opened = fifo_readers(self, loose)
+        p = self.run_lane("sync")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(f"objects/{sha[:2]}/{sha[2:]} is a fifo", p.stderr)
+        self.assertIn("Nothing was published", p.stderr)
+        self.assertEqual(opened, [])
+        self.assertEqual(self.notes("pc"), before)

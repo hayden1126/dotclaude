@@ -35,7 +35,8 @@ used to read as a jump of the page), and a declared font no shown text uses is n
 while one some text uses still must load. --views on a page with no view bar is bad usage. The sample's theme chrome (CHASSIS.md, C2 to C4) passes, and its page
 broken to give the root a transparent or unset scrollbar track, put a worded theme button in the
 rail, unfix the theme icon, let T flip the theme with Ctrl held or typed in an input, drop the T
-key, or show or hide the full-screen buttons against what the frame grants, fails."""
+key, or show or hide the full-screen buttons against what the frame grants, fails. A page whose first section is §3 (the own-page layout, FB-183) passes, and its Review
+view's scroll-spy marks that first section."""
 import contextlib
 import importlib.util
 import io
@@ -51,6 +52,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 VERIFY_PAGE = os.path.join(REPO, "skills", "exam-prep", "scripts", "verify_page.mjs")
 ASSEMBLE = os.path.join(REPO, "skills", "exam-prep", "scripts", "assemble.py")
 SAMPLE = os.path.join(REPO, "tests", "exam_prep", "fixtures", "site")
+OWN_PAGE = os.path.join(REPO, "tests", "exam_prep", "fixtures", "own-page")
 MOCK = os.path.join(REPO, "tests", "exam_prep", "fixtures", "mock")
 MOCKPAGE = os.path.join(REPO, "skills", "exam-prep", "scripts", "mockpage.py")
 NODE = shutil.which("node")
@@ -827,6 +829,40 @@ class ViewsTest(unittest.TestCase):
         r, _ = self.run_views("buttons", page)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("--views: 1 view buttons", r.stdout)
+
+
+@unittest.skipUnless(os.environ.get("EXAM_PREP_PLAYWRIGHT"),
+                     "set EXAM_PREP_PLAYWRIGHT (and allow MathJax's and the fonts' hosts) to run "
+                     "the browser checks")
+class OwnPageTest(unittest.TestCase):
+    """The own-page layout (FB-183): a page whose first section is §3, the earlier exam's files in
+    subfolders the build never reads. Run with no --spy, verify_page.mjs spies its own default
+    targets, the page's first section among them, and in every viewport, the Review view's
+    included, the scroll-spy marks #sec-3 there."""
+
+    def test_the_review_views_spy_marks_the_first_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, "hub")
+            shutil.copytree(OWN_PAGE, root)
+            spec = importlib.util.spec_from_file_location("assemble", ASSEMBLE)
+            assemble = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(assemble)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(assemble.main(["--root", root]), 0)
+            page = os.path.join(root, "_build", "notes.html")
+            with open(page, encoding="utf-8") as f:
+                self.assertEqual(re.findall(r'<section class="note" id="(sec-\d+)"', f.read())[0], "sec-3")
+            r = subprocess.run([NODE, VERIFY_PAGE, page, os.path.join(tmp, "shots"), "--no-long-jump"],
+                               capture_output=True, text=True, timeout=600)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("ALL CHECKS PASS", r.stdout)
+            views = dict(re.findall(r"^\[(\d+-\w+(?:-review)?)\]\n(.*?)(?=^\[|\Z)", r.stdout, re.S | re.M))
+            review = [tag for tag in views if tag.endswith("-review")]
+            self.assertEqual(sorted(review), ["1280-dark-review", "1280-light-review", "390-dark-review",
+                                              "390-light-review"])
+            for tag, block in views.items():
+                with self.subTest(tag):
+                    self.assertIn("  spy ok #sec-3\n", block)
 
 
 if __name__ == "__main__":

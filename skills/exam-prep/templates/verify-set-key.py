@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""A practice set's computed answers, for the tutor: every value it grades with comes from the reference.
 
-exam-prep template verify-set-key.py, baseline as of 2026-11-12; changes only via `12-retro`.
+exam-prep template verify-set-key.py, baseline as of 2026-12-14; changes only via `12-retro`.
 Copy it to _build/verify/set_key.py and fill the marked part. Run from the hub root:
 
   python3 -I _build/verify/set_key.py      exit 0 only with a SET OK line per set
@@ -10,6 +10,9 @@ SETS names each set by its doc id in MANIFEST.md (`HW3`): a homework, a recitati
 exam the student walks through (09-tutor) with no official solutions to grade against. Its parts
 are the extracts' question blocks, `### [HW3 Q2a] <title>` in _build/extract/*.md (a stem's and a
 page's blocks and fenced code aside), and each block's `**Shape:**` line says what the part asks.
+A set of a finished exam whose notes got a page of their own (FB-183) has its extract one level
+down, in _build/extract/<old-slug>/*.md: its blocks are read there, so its SETS entry keeps passing,
+but only for a set with no question heading in a top-level extract.
 For each part the reference can compute, `value("HW3", "Q2a", text)` gives its answer with every
 intermediate value the reference gives, one per line (a trace's steps, a table's rows), so the
 tutor can check partial work step by step (FB-162). Every part needs a value, or a
@@ -38,7 +41,7 @@ output and error point at the null device while values() runs, a child process's
 or reasoned() call whose doc isn't in SETS or whose part isn't a part id like Q2a (arguments
 swapped) is refused, naming its line, never its arguments, and so is text holding a character
 UTF-8 can't write, and so is a module of this folder imported outside values(), where what it
-prints at import would reach the terminal. It fails when a value names a part no extract has or
+prints at import would reach the terminal. It fails when a value names a part its extracts lack or
 names one twice, and stops, naming the file, at an extract that isn't UTF-8 text or whose code
 fence never closes. SET OK prints only when the whole run passes."""
 import contextlib
@@ -143,12 +146,24 @@ def values():
 
 
 def extract_parts():
+    """read_parts() of the top-level extracts, with each set in SETS that has no question heading
+    there read from the finished exams' archived extracts, one folder down."""
+    parts, odd = read_parts("*.md")
+    archived = set(SETS) - set(parts) - set(odd)
+    if archived:  # else the archive isn't opened: a fault in it can't stop this exam's sets
+        for found, old in zip((parts, odd), read_parts("*", "*.md")):
+            found.update({doc: old[doc] for doc in archived & set(old)})
+    return parts, odd
+
+
+def read_parts(*pattern):
     """({doc: {part: its Shape lines}}, {doc: [file:line of a question heading that is no part]})
-    from every extract's question blocks, read line by line as extract_check.py reads them. A
-    part's Shape lines come from each of its blocks, a wrapped one joined up to a blank line or the
-    next field; a line inside fenced code is the part's text."""
+    from the question blocks of every extract `pattern` names under _build/extract/, read line by
+    line as extract_check.py reads them. A part's Shape lines come from each of its blocks, a
+    wrapped one joined up to a blank line or the next field; a line inside fenced code is the
+    part's text."""
     parts, odd = {}, {}
-    for path in sorted(glob.glob(os.path.join(EXTRACTS, "*.md"))):
+    for path in sorted(glob.glob(os.path.join(EXTRACTS, *pattern))):
         rel = os.path.relpath(path, HUB)
         try:
             with open(path, encoding="utf-8") as f:
@@ -201,11 +216,13 @@ def check(doc, parts, odd):
     bad = [f"{doc} BAD HEADING {at}: a ### [{doc} Q..] heading that is neither a part id like Q2a nor a stem"
            for at in odd]
     if not parts:
-        return "", bad + [f"{doc}: no question blocks in _build/extract/ (### [{doc} Q..] headings)"]
+        return "", bad + [f"{doc}: no question blocks in _build/extract/ or its <slug>/ folders "
+                         f"(### [{doc} Q..] headings)"]
     got = [p for p, _ in VALUES.get(doc, [])]
     named = got + [p for p, _ in REASONED.get(doc, [])] + PENDING.get(doc, [])
     bad += [f"{doc} TWICE {p}" for p in sorted({p for p in named if named.count(p) > 1})]
-    bad += [f"{doc} NOT A PART {p}: no ### [{doc} {p}] block in _build/extract/" for p in sorted(set(named) - set(parts))]
+    bad += [f"{doc} NOT A PART {p}: no ### [{doc} {p}] block in _build/extract/ or its <slug>/ folders"
+            for p in sorted(set(named) - set(parts))]
     bad += [f"{doc} NO SHAPE {p}: its block has no **Shape:** line (the extract brief's format): add it, "
             "or give the part a value() or a reasoned()" for p, shapes in parts.items() if not shapes and p not in named]
     bad += [f"{doc} UNCHECKED {p}: add a value(), or a reasoned() with why (only a proof, a justification, a "

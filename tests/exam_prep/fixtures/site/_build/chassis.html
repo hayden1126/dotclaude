@@ -727,7 +727,7 @@
     });
   }
   // the preview: a mouse that rests on a figure link for 300 ms, on a wide screen; never on touch
-  var hoverOK=window.matchMedia&&window.matchMedia('(hover:hover) and (pointer:fine)');
+  var hoverOK=window.matchMedia&&window.matchMedia('not all and (pointer: coarse)');
   if(peek){
     document.addEventListener('pointerover',function(e){
       if(e.pointerType!=='mouse'||!(hoverOK&&hoverOK.matches)||window.innerWidth<=900) return;

@@ -32,6 +32,11 @@ one such line: `nothing`, or the subsections the student has read, as links); ot
 fails, naming the line and the need, with the fix: a row for it before this one, inside the tier's
 budget, or this row starting at it. A need's link is a notes link like any other, so an id the
 notes page lacks fails. A row with no needs list is a self-contained subsection, and passes.
+An order for a student who learns from the lecture recordings (PLAN.md's `- Study: lectures`,
+FB-031) may name the lecture plan in one line, `**Lecture plan:** practice/lecture-plan.md (<M> min
+over <D> days)` (lecture_check.py checks that file): at most once, after the intro and before
+## Short plan (with no short plan, before ## Tier 1), in that form. It is text the map leaves out.
+Each line is checked right-stripped, so trailing whitespace never refuses a line's form.
 A cram order in which no row carries a depth label was written before S33: it passes, with one
 WARN line (PRE_S33, FB-015) naming 10-polish as the pass that adds the labels, and assemble.py's map shows
 its rows without them, so a hub built before the rule still builds.
@@ -122,6 +127,10 @@ NEEDS = {False: re.compile(rf"(.*?\S)\s+needs: ({NEED}(?:, {NEED})*)\.?"),
 # What reads as a needs list, so one off the format is refused rather than read as the one thing.
 NEEDS_HINT = re.compile(r"\bneeds:\s*\[?§", re.I)
 READ = re.compile(r"^\*\*Read already:\*\*\s*(.*)$")
+# The lecture plan line (FB-031): after the intro, before the short plan, once; text the map leaves
+# out (blocks() never reads it).
+LECTURE_PLAN = re.compile(r"^\*\*Lecture plan:\*\* practice/lecture-plan\.md \((\d+) min over (\d+) days?\)\.?$")
+LECTURE_FORM = "**Lecture plan:** practice/lecture-plan.md (<M> min over <D> days)"
 NEEDS_FORM = {False: "needs: [§x.y](URL#id), [§p.q](URL#id)", True: "needs: §x.y, §p.q"}
 # A cram order written before S33 carries no label on any row; it builds, with this warning.
 PRE_S33 = ("no row carries an S33 depth label (Know cold, Use, Recognize or Not on <exam>): a cram "
@@ -211,7 +220,8 @@ def check(lines, ids, plain=False, warnings=None):
     label (a cram order written before S33), PRE_S33 is appended to warnings (a list) instead of
     a problem per row; when some rows carry one, each row without one is a problem. A cram order
     with the old **Out of time?** line and no short plan appends OLD_OUT_OF_TIME to warnings, and one
-    whose Must-know rows carry a label (written before round 3) MUST_KNOW_LABEL, once."""
+    whose Must-know rows carry a label (written before round 3) MUST_KNOW_LABEL, once. lines are
+    numbered()'s, right-stripped, as blocks() and map_block() take them too."""
     row_re, row_form = (PLAIN_ROW, "K. §x.y Title (m min): the one thing") if plain else \
         (ROW, "K. [§x.y Title](URL#id) (m min): the one thing")
     bad, links, tiers, short = [], [], [], None
@@ -219,6 +229,7 @@ def check(lines, ids, plain=False, warnings=None):
     labelled, unlabelled, must_labelled = 0, [], []
     practice = False  # inside a practice line's paragraph
     read, read_line = {}, None
+    lecture_line = None
     # The short plan's rows and the tiers' are two reading lists: each numbers its rows from 1,
     # reads each section once, and meets a row's needs from its own earlier rows.
     lists = {"short": {"rows": 0, "seen": {}, "wants": []}, "tier": {"rows": 0, "seen": {}, "wants": []}}
@@ -256,6 +267,16 @@ def check(lines, ids, plain=False, warnings=None):
             continue
         if t.startswith("**Skip:**"):
             skip = True
+        if t.startswith("**Lecture plan:**"):
+            if lecture_line is not None:
+                bad.append(f"{n}: a second **Lecture plan:** line (line {lecture_line}): keep one")
+            elif not LECTURE_PLAN.match(t):
+                bad.append(f"{n}: the lecture plan line is {LECTURE_FORM}")
+            elif intro is None or short is not None or tiers or section is not None:
+                bad.append(f"{n}: the **Lecture plan:** line comes after the intro line and before "
+                           "## Short plan")
+            lecture_line = lecture_line or n
+            continue
         r = READ.match(t)
         if r:
             items = read_already(r.group(1), plain)
@@ -392,6 +413,13 @@ def check(lines, ids, plain=False, warnings=None):
     tail = "sections named as text" if plain else f"{len(links)} links into the notes"
     head = f"short plan {len(short['rows'])} rows, {short['minutes']} min; " if short else ""
     return bad, f"{head}{len(tiers)} tiers, {lists['tier']['rows']} rows, {total} min; {tail}"
+
+
+def numbered(text):
+    """The text's (line number, line) pairs, each line right-stripped, as check(), blocks() and
+    map_block() read them: trailing whitespace never refuses a line's form, nor drops a heading's
+    rows from the map."""
+    return [(n, t.rstrip()) for n, t in enumerate(text.splitlines(), 1)]
 
 
 def blocks(lines):
@@ -555,7 +583,7 @@ def main(argv=None):
         except UnicodeDecodeError:
             print(f"cram_check: {path} isn't UTF-8 text", file=sys.stderr)
             return 2
-    lines = list(enumerate(texts[0].splitlines(), 1))
+    lines = numbered(texts[0])
     while lines and not lines[0][1].strip():
         lines.pop(0)
     parser = Ids()

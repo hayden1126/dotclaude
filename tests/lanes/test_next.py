@@ -5,6 +5,7 @@ handoff-check)."""
 import argparse
 import contextlib
 import fcntl
+import io
 import json
 import os
 import shlex
@@ -1726,9 +1727,132 @@ class WaitRelease(NextBase):
         p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("lane other holds the install", p.stderr)
+        self.assertNotIn("holds the install (", p.stderr)  # a lane of this repo: no reason
         os.remove(link)
         p = self.next("wait-release", "--every", "0.1", "--timeout", "5")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def dotclaude_lane_holds(self):
+        """A separate dotclaude clone's lane holds the install: a link under ~/.claude into a
+        linked worktree whose root has install-state.py and setup.sh (install-state.py's
+        holders() counts it for every repo, so setup.sh refuses a stray clone)."""
+        repo, wt = os.path.join(self.tmp, "dotclaude2"), os.path.join(self.tmp, "dotclaude2-wt")
+        self.git("init", "-q", "-b", "main", repo, cwd=self.tmp)
+        for rel in ("install-state.py", "setup.sh", "hooks/a.sh"):
+            self.write(os.path.join(repo, rel), "#\n")
+        self.git("add", "-A", cwd=repo)
+        self.git("commit", "-qm", "files", cwd=repo)
+        self.git("worktree", "add", "-q", "-b", "wt", wt, cwd=repo)
+        hooks = os.path.join(self.home, ".claude", "hooks")
+        os.makedirs(hooks, exist_ok=True)
+        os.symlink(os.path.join(wt, "hooks", "a.sh"), os.path.join(hooks, "a.sh"))
+        return wt
+
+    def test_a_repo_that_installs_nothing_ignores_a_dotclaude_lanes_hold(self):
+        # A Sapphire lane's wait-release timed out on dotclaude lane two-machine's hold: nothing
+        # installed points into this repo, so no install can hold its pass.
+        self.dotclaude_lane_holds()
+        wait = ("wait-release", "--every", "0.1", "--timeout", "0.5")
+        p = self.next(*wait)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("holds no install", p.stdout)
+        # Nor does a setup.sh run in dotclaude (its install.lock).
+        state = os.path.join(self.env["XDG_STATE_HOME"], "dotclaude")
+        os.makedirs(state, exist_ok=True)
+        with open(os.path.join(state, "install.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = self.next(*wait)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        # A link made by hand into this main makes it count as installing: the hold waits again,
+        # and says why this repo counts, so it doesn't read as the old bug.
+        tool = os.path.join(self.home, ".local", "bin", "tool")
+        os.makedirs(os.path.dirname(tool), exist_ok=True)
+        os.symlink(os.path.join(self.main, "tool"), tool)
+        p = self.next(*wait)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("dotclaude2-wt holds the install (installed from: ~/.local/bin/tool",
+                      p.stderr)
+        # With the hold gone, the link reads the main checkout: the pass waits for the sync.
+        os.remove(os.path.join(self.home, ".claude", "hooks", "a.sh"))
+        p = self.next(*wait)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("the main checkout doesn't hold lane chart-fix's merge yet", p.stderr)
+        # No setup.sh installs this repo, so no reinstall can date the link: the sync is enough.
+        self.merge_queued(squash=True)
+        p = self.next(*wait)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_the_board_names_that_hold_only_where_the_repo_installs(self):
+        # The same root cause on `lane ls`: Sapphire's board named dotclaude lane two-machine's
+        # hold and "the lead's ./setup.sh in ~/dotclaude releases it".
+        wt = self.dotclaude_lane_holds()
+
+        def install_lines():
+            return [x for x in self.lane("ls").splitlines() if x.startswith("install: ")]
+        self.assertEqual(install_lines(), [])
+        # A link made by hand into this main: it counts as installing, and the line says why.
+        tool = os.path.join(self.home, ".local", "bin", "tool")
+        os.makedirs(os.path.dirname(tool), exist_ok=True)
+        os.symlink(os.path.join(self.main, "tool"), tool)
+        (line,) = install_lines()
+        self.assertIn(f"install: held by {wt} (branch wt, 1 link)", line)
+        self.assertIn("; this repo counts as installing: installed from: ~/.local/bin/tool", line)
+        # A dotclaude main: the hold shows, as before, with no reason.
+        os.remove(tool)
+        for f in ("install-state.py", "setup.sh"):  # untracked at the root
+            self.write(os.path.join(self.main, f), "#\n")
+        (line,) = install_lines()
+        self.assertIn(f"install: held by {wt} (branch wt, 1 link)", line)
+        self.assertNotIn("counts as installing", line)
+        # A lane of this repo holding a repo other than dotclaude: no reason, as before.
+        for f in ("install-state.py", "setup.sh"):
+            os.remove(os.path.join(self.main, f))
+        os.remove(os.path.join(self.home, ".claude", "hooks", "a.sh"))
+        self.hold()
+        (line,) = install_lines()
+        self.assertIn("install: held by lane chart-fix (branch chart-fix, 1 link)", line)
+        self.assertNotIn("counts as installing", line)
+        # install-state.py failing to load: the board still shows, with a warning for the line.
+        lane_mod = test_cli.load_lane_script()
+        cwd = os.getcwd()
+        os.chdir(self.main)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    mock.patch.object(lane_mod, "install_state", side_effect=RuntimeError("boom")), \
+                    mock.patch.object(lane_mod, "warn") as warned, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                lane_mod.cmd_ls(lane_mod.parser().parse_args(["ls"]))
+        finally:
+            os.chdir(cwd)
+        self.assertIn("install hold unknown (RuntimeError: boom)",
+                      [c.args[0] for c in warned.call_args_list])
+
+    def test_a_dotclaude_main_still_waits_on_that_hold(self):
+        # setup.sh from this main refuses while the clone's lane holds, so the lead's reinstall
+        # can't run: the pass waits.
+        wt = self.dotclaude_lane_holds()
+        for f in ("install-state.py", "setup.sh"):  # untracked at the root
+            self.write(os.path.join(self.main, f), "#\n")
+        p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(f"{wt} holds the install", p.stderr)
+        self.assertNotIn("holds the install (", p.stderr)  # dotclaude: no reason to give
+
+    def test_a_dotclaude_main_mid_checkout_still_waits_on_that_hold(self):
+        # A sync-main's checkout unlinks setup.sh or install-state.py in main for a moment, and
+        # nothing installed points into this repo: the lane's own tree still says dotclaude.
+        wt = self.dotclaude_lane_holds()
+        for f in ("install-state.py", "setup.sh"):  # untracked in the lane only
+            self.write(os.path.join(self.path, f), "#\n")
+        p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(f"{wt} holds the install", p.stderr)
+        self.assertNotIn("holds the install (", p.stderr)  # dotclaude: no reason to give
+        # The lane's board shows the hold too, with no reason.
+        (line,) = [x for x in self.lane("ls", cwd=self.path).splitlines()
+                   if x.startswith("install: ")]
+        self.assertIn(f"install: held by {wt} (branch wt, 1 link)", line)
+        self.assertNotIn("counts as installing", line)
 
     def test_it_gives_up_at_the_timeout(self):
         self.hold()
@@ -1740,6 +1864,8 @@ class WaitRelease(NextBase):
         # The installed links read the main checkout: a pass before the lead's sync-main moves it
         # to the merge, or before the reinstall after it (new links, settings), would start on
         # old files. setup.sh makes every link anew, so a link's own mtime dates the install.
+        for f in ("install-state.py", "setup.sh"):  # a dotclaude main: setup.sh reinstalls it
+            self.write(os.path.join(self.main, f), "#\n")
         link = os.path.join(self.home, ".claude", "CLAUDE.md")
         os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
         old = time.time() - 3600  # wall clock
@@ -1776,10 +1902,28 @@ class WaitRelease(NextBase):
         p = self.next(*wait)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def test_a_main_mid_checkout_still_waits_for_the_reinstall(self):
+        # A sync-main's checkout unlinks setup.sh or install-state.py before it writes the new
+        # one: the main checkout reads as no dotclaude checkout for that moment. The lane's own
+        # tree isn't rewritten while it waits, so it says the repo is dotclaude.
+        for f in ("install-state.py", "setup.sh"):  # untracked in the lane only
+            self.write(os.path.join(self.path, f), "#\n")
+        link = os.path.join(self.home, ".claude", "CLAUDE.md")
+        os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
+        old = time.time() - 3600  # wall clock
+        os.utime(link, (old, old), follow_symlinks=False)
+        self.merge_queued(squash=True)
+        p = self.next("wait-release", "--every", "0.1", "--timeout", "0.5")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("the lead's reinstall from main hasn't run since lane chart-fix's merge",
+                      p.stderr)
+
     def test_a_run_that_starts_during_the_reads_holds_the_pass(self):
         # The lock's first look comes before the link reads: a reinstall that takes it right
         # after and remakes one link by the time installed_at reads makes the newest mtime new
         # on a half install. The look after the reads catches it.
+        for f in ("install-state.py", "setup.sh"):  # a dotclaude main: installed_at is read
+            self.write(os.path.join(self.main, f), "#\n")
         link = os.path.join(self.home, ".claude", "CLAUDE.md")
         os.symlink(os.path.join(self.main, "CLAUDE.md"), link)
         old = time.time() - 3600  # wall clock

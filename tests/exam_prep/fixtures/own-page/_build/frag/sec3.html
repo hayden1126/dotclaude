@@ -1,0 +1,18 @@
+<section class="note" id="sec-3">
+  <h2><span class="n">§3</span> Flows</h2>
+  <p>A flow sends units along a network's edges from a source to a sink. <a class="xref" href="#sec-4">§4 Cuts</a> bounds it from above.</p>
+  <h3 id="sec-3-networks">3.1 Networks</h3>
+  <p class="connects"><strong>Depth:</strong> Use</p>
+  <div class="concise"><ul>
+    <li><strong>Rule:</strong> every node but s and t passes on all the flow it takes in.</li>
+    <li><strong>Trap:</strong> an edge into s takes value away from the flow.</li>
+  </ul></div>
+  <p>A <strong>network</strong> is a directed graph with a source s, a sink t and a capacity on each edge <a class="slink">D9 p.2</a>.</p>
+  <p>A <strong>flow</strong> gives each edge a value from 0 to its capacity, and every node but s and t passes on all it takes in <a class="slink">D9 p.3</a>.</p>
+  <div class="callout warn rv"><div class="lab">Pitfall</div><p>A flow's value counts the edges leaving s; an edge into s takes value away.</p></div>
+  <p class="connects"><strong>How it's tested:</strong> check a flow against the capacities. Practice: <a class="slink">HW2 Q1</a>.</p>
+  <h3 id="sec-3-must-know">3.2 Must know</h3>
+  <ul>
+    <li><strong>Flow rule:</strong> in equals out at every node but s and t (<a class="xref" href="#sec-3-networks">§3.1</a>)</li>
+  </ul>
+</section>

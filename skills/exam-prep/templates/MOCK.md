@@ -1,6 +1,6 @@
 # MOCK: the mock exam and key format
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 A hub keeps a copy in `_build/MOCK.md`. Every mock writer follows it exactly: `mockpage.py` reads
 the mock line by line and refuses anything outside this format, naming the line, and
@@ -121,6 +121,14 @@ Conventions: <the tie-break and reporting conventions the answers follow>.
 
 **(a)** Answer: S A B C T, dist(T) = 7
 
+| Step | Finalized | dist |
+|---|---|---|
+| 1 | S | 0 |
+| 2 | A | 2 |
+| 3 | B | 3 |
+
+<one row per step through T, each copied from its `- Q2(a).N:` line>
+
 The finalization order follows the priority queue; ties break alphabetically ([L2 p.4]).
 
 **(b)** Answer: With S to A 1, S to B 2 and B to A -3, A is finalized at 1 before the path S B A of weight -1 is seen.
@@ -142,6 +150,30 @@ The finalization order follows the priority queue; ties break alphabetically ([L
   writes: a value, an order, a verdict with its witness. Working and citations follow below it.
 - A computable answer's value is copied from `practice/mock-values-key.md`, which
   `mock_key.py` writes, never worked by hand (hard rule 3).
+- When the exam's answer is a table (a trace), the part's answer is that table, one numbered step
+  per row, each row the state after that step, right under its `Answer:` line, which keeps the one-line short form `mock_key.py`
+  compares (the final order or value); prose steps stay for derivations and proofs (STYLE S36,
+  K04, a trial). No row is worked by hand (hard rule 3, FB-156): with a checker, each row is a
+  `value()` for its row id (`Q2(a).3`, its Step number), copied from
+  `practice/mock-values-key.md`, and `mock_key.py` asserts it; with no checker for that trace, the
+  part is a `reasoned()` and its rows are a working cited from its source.
+- The table right under the `Answer:` line of any part with a `value()` is that part's answer, and
+  `mock_key.py` reads it. Each of its lines starts with a pipe (leading pipes). It opens with a
+  header row whose first cell is `Step`, then a `|---|` separator row, and its steps run 1, 2, 3 and
+  on in order, one per row: `KEY LINE` fails a table that breaks either rule. Each row is a `value()`
+  for `Q2(a).N`, N its Step number, and one with no row value fails `KEY ROW UNCHECKED`.
+- In a trace or table part with a part `value()`, nothing else in the part's block may be a table or
+  a row of one, quoted with `>` or not. The block runs from the part's `Answer:` line to the next
+  part's `Answer:` line or a `## ` heading, and for a question's first part also from its
+  `## Question N` heading. In it, outside the answer table, `KEY TABLE` fails, naming the line and
+  with or without row values: a separator row (with at least one `|`, outer pipes or not; a bare
+  `---` break doesn't count), a line that starts and ends with `|`, and, after the
+  answer table's last row, each line with an unescaped `|` up to the next blank line (or a `## `
+  heading or an `Answer:` line): the check treats every line up to the next blank line as a row, so
+  a blank line goes after the table before a list or prose that holds a pipe. A table under `Answer:` written without leading pipes isn't
+  read as the answer, so it fails there too.
+- A `reasoned()` part keeps its cited-working table. A compute part's working table goes after a
+  prose line, never right under `Answer:`, where it would be read as the answer.
 - With no sheet (`07-cheatsheet` skipped), the STOP line says "(75 minutes, no notes)". With no
   checker (PLAN.md's Checker line), its last sentence reads "Every answer is cited from its
   source; `_build/verify/mock_key.py` checks the parts and prints `KEY OK`." instead.

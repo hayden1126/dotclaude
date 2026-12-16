@@ -10,7 +10,7 @@ import time
 import types
 import unittest
 
-from _fixture import HANDOFF_CHECK, REPO, LanesRepo
+from _fixture import HANDOFF_CHECK, REPO, LanesRepo, fifo_readers
 
 import lanelib  # on sys.path through _fixture
 
@@ -657,6 +657,22 @@ class Lane(Check):
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL  git: shallow exists", out)
         self.assertIn("FAIL  git: objects/info/alternates is not empty", out)
+
+    def test_a_finding_stops_the_check_before_its_git_reads_objects(self):
+        # LR9: a fifo over a loose object git status reads (HEAD's commit) would hold that git;
+        # on a tripwire finding the check runs no git of its own and fails with the finding.
+        self.finish()
+        sha = self.git("rev-parse", "HEAD", cwd=self.path).strip()
+        loose = os.path.join(self.common, "objects", sha[:2], sha[2:])
+        self.assertTrue(os.path.isfile(loose), "HEAD's commit is packed: the case needs it loose")
+        os.rename(loose, loose + ".real")
+        self.addCleanup(os.rename, loose + ".real", loose)
+        self.addCleanup(os.unlink, loose)
+        opened = fifo_readers(self, loose)
+        code, out = self.check(cwd=self.path)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"FAIL  git: objects/{sha[:2]}/{sha[2:]} is a fifo", out)
+        self.assertEqual(opened, [])
 
     def test_a_commondir_in_the_main_checkouts_git_dir_fails(self):
         # DA15/DA16: git takes a commondir file in the main checkout's own .git too, and then

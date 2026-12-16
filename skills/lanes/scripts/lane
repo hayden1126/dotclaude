@@ -75,13 +75,15 @@ lane's HEAD is pushed; `check` exits 1 naming the files it changes that the queu
 `--merged` skips that check), moves the lane to that branch with the base merged in (straight
 to the merge when it has no conflict, else a switch and then the merge; or a rebase onto the
 base, with init's --next-rebase) and removes .lane-next, refusing first, with nothing changed,
-when that would write a path it can't write here; `drop` removes a clean one, keeping the branch; `wait-release` exits 0 once no
-installed link points into any lane and, where links read the main checkout, that checkout
-holds the queued PR's merge and setup.sh installed from it since; 1 at its timeout. `done` refuses a lane while .lane-next
-stands.
+when that would write a path it can't write here; `drop` removes a clean one, keeping the branch;
+`wait-release`, in a repo that installs from its checkout (or can't tell), exits 0 once no
+installed link points into any lane, nothing holds install.lock and, where links read the main
+checkout, that checkout holds the queued PR's merge and (in dotclaude) setup.sh installed from
+it since; in any other repo it exits 0 at once; 1 at its timeout. `done` refuses a lane while
+.lane-next stands.
 
 The lead is the main-checkout session that last acted as lead: a bare `init`, `new`, `adopt`,
-`open` (not `--print`), `done` or `park` that succeeds from an interactive session in the main checkout,
+`open` (not `--print`), `done`, `park` or `handover` that succeeds from an interactive session in the main checkout,
 or `lead`, records it in the state dir (lanelib.read_lead). hooks/lane_identity.py runs `lead`
 for a session that proves it continues the recorded lead (lanelib.lead_relink: a resume, a
 /clear or a /pass successor), so the record follows it. `addr lead` picks it among the main
@@ -1830,8 +1832,9 @@ def cmd_new(args) -> None:
     # LR7: git checks the lane out from the shared object store, which any lane's sandbox can
     # write, then the setup command runs in it sandbox-off, and the session `lane open` starts
     # there loads its .claude/ config, whose hooks run sandbox-off too. So base_sha (ls-remote's
-    # answer, the trust root) is first fetched into a fresh store no lane can write, and the new
-    # checkout must match its tree. The store's guard comes first: without the rules that keep
+    # answer, the trust root), or with --reuse-branch the tip ls-remote gives for origin's lane
+    # branch, is first fetched into a fresh store no lane can write, and the new checkout must
+    # match its tree. The store's guard comes first: without the rules that keep
     # lanes out of it, nothing is created. The lane's finishing lock (finishing), taken before
     # its pending marker, is held to the end, so no `adopt` finishes the lane meanwhile.
     with contextlib.ExitStack() as finishing_hold:
@@ -1855,16 +1858,37 @@ def cmd_new(args) -> None:
                                     "that PR as this lane's. Name another with --branch, or pass "
                                     "--reuse-branch")
             # Another device's lane, or one handed over: never two lanes on one branch. Asked
-            # with --reuse-branch too, which takes it over: the lane starts at the base (its
-            # check, LR7, is against the base's tree) and merges origin's branch itself.
-            taken = opted and on_remote(repo, cfg, branch)
-            if taken and not args.reuse_branch:
+            # with --reuse-branch too, in any repo, which takes it over: the lane starts at the
+            # tip ls-remote names (tip), fetched beside the base into the store, and its check
+            # (LR7) is against that tip's tree, unless the tip is already in the base or is the
+            # head of a merged or closed PR and no open one (reused_stale). The record's
+            # base_sha stays the base's commit.
+            remote = base_parts(repo, cfg)[0]
+            tip = branch_tip(repo, cfg, branch) if opted or args.reuse_branch else None
+            if tip and not args.reuse_branch:
                 raise LaneError(f"origin already has branch {branch}: another device's lane, or "
                                 "one handed over. Pick another id, or pass --reuse-branch to "
                                 f"take it over. {NO_LANE}")
+            # The shared store must hold it for `worktree add` (its bytes are checked below).
+            if tip and rev(repo, tip) != tip:
+                raise LaneError(f"the fetch didn't bring {remote}/{branch}'s commit {tip[:12]}: "
+                                f"it was pushed meanwhile, or {remote}'s fetch refspec doesn't "
+                                f"cover {branch}. {NO_LANE} Rerun")
+            # A reused name's tip is stale when it is a merged or closed PR's head and no open
+            # one's (reused_stale): a squash-merged or closed PR's branch origin kept, whose tip
+            # is in no way in the base (the ancestry check below misses it).
+            stale = reused_stale(repo, remote, branch, tip) if tip else None
             config = fresh_store(vstore, NO_LANE)
             vstore.recheck(NO_LANE)
-            fill_new_store(repo, vstore.path, *base_parts(repo, cfg), base_sha)
+            in_base = fill_new_store(repo, vstore.path, *base_parts(repo, cfg), base_sha,
+                                     (branch, tip) if tip else None)
+            # A tip already in the base (an old PR's branch origin kept, on a reused name)
+            # would start the lane behind it: the base instead, verified against it.
+            if tip and in_base and not stale:
+                stale = (f"  {remote}/{branch}'s tip {tip[:12]} is already in {base}: the lane "
+                         "starts at the base")
+            start, label = ((tip, f"{remote}/{branch} ({tip[:12]})") if tip and not stale else
+                            (base_sha, f"{base} ({base_sha[:12]})"))
             # Bounded: it holds the stores' lock meanwhile, which every other `new` waits on.
             with lanes_lock(repo, f"{NO_LANE} Rerun once it is released"):
                 check_unregistered(repo, args.id)
@@ -1917,7 +1941,7 @@ def cmd_new(args) -> None:
                                     f"couldn't be written ({e.strerror or e}). {NO_LANE}")
                 # From the commit, not the ref name: no upstream is set, and no ref rewritten
                 # since the fetch can choose the tree.
-                p = git(["worktree", "add", "-b", branch, path, base_sha], repo.toplevel)
+                p = git(["worktree", "add", "-b", branch, path, start], repo.toplevel)
                 if p.returncode != 0:
                     with contextlib.suppress(OSError):  # no lane: a kept one only stalls `open`
                         drop_mark(vstore.dfd, repo, args.id)
@@ -1927,7 +1951,7 @@ def cmd_new(args) -> None:
                 lanelib.write_lane_json(repo, args.id, lane)
                 # Before anything else is written in the tree. .worktreeinclude's copies come
                 # after, from the main checkout, which no lane's sandbox can write.
-                verify_new(repo, lane, vstore, config, base_sha, f"{base} ({base_sha[:12]})")
+                verify_new(repo, lane, vstore, config, start, label)
                 lane = pinned_update(repo, lane, lambda x: x.update(setup_failed="copy"))
                 copied = lane_files(repo, lane,
                                     {ph: getattr(args, attr) for attr, ph in BRIEF.items()})
@@ -1935,19 +1959,16 @@ def cmd_new(args) -> None:
                 # whatever its record says: no session starts in the tree while the marker vouches
                 # for it (finished_lane).
                 lane = pinned_update(repo, lane, lambda x: x.update(setup_failed="setup"))
-        say(f"lane {args.id}: branch {branch} from {base} ({base_sha[:12]}), "
-            f"{lanelib.ports_text(lane)}")
-        say(f"  checkout verified against {base_sha[:12]} as fetched into {vstore.path}")
+        say(f"lane {args.id}: branch {branch} from {label}, {lanelib.ports_text(lane)}")
+        if stale:
+            say(stale)
+        say(f"  checkout verified against {start[:12]} as fetched into {vstore.path}")
         if copied:
             say(f"  copied {len(copied)} file(s) from .worktreeinclude")
         say(f"  record {lanelib.record_path(lane)}")
         run_setup(repo, lane)
         check_worktree(lane, seed_ask=True)  # after the setup, which may set core.hooksPath
         lane = finished_lane(repo, lane)
-        if taken:
-            remote = base_parts(repo, cfg)[0]
-            say(f"  {branch} starts at the base; origin's {branch} holds the giver's commits: "
-                f"in the lane, run `git merge {remote}/{branch}` (fetched just now)")
         say(f"cd {lane['path']} && claude")
 
 
@@ -2146,6 +2167,26 @@ def pr_states(repo: Repo) -> PRs | None:
         stamps = [lanelib.parse_iso(r.get("createdAt")) for r in rows]
         horizon = float("inf") if None in stamps else min(stamps)
     return PRs(label, merges, horizon)
+
+
+def reused_stale(repo: Repo, remote: str, branch: str, tip: str) -> str | None:
+    """For `new --reuse-branch` when origin has branch at tip: None when the lane may start at
+    tip, else the line saying why it starts at the base. tip is stale only when it is the head
+    of a merged or closed PR and of no open one: a branch pushed past its merged PR's head (a
+    Keep-open lane's follow-ups, handed over before the next PR) is live, and a same-named PR
+    from a fork, with another head, decides nothing. gh can't answer: the base, with the merge
+    that brings the giver's commits."""
+    rows, why = branch_prs(repo, branch, "all")
+    if rows is None:
+        return shown(f"  can't ask GitHub whether {remote}/{branch} is an open PR's ({why}): the "
+                     f"lane starts at the base; `git merge {remote}/{branch}` in it brings the "
+                     "giver's commits")
+    heads = [r for r in rows if r.get("headRefOid") == tip]
+    if not heads or any(str(r.get("state")).upper() == "OPEN" for r in heads):
+        return None
+    pr = heads[0]  # newest first, as gh lists them
+    return shown(f"  {remote}/{branch} ({tip[:12]}) is the head of #{pr.get('number')}, which is "
+                 f"{str(pr.get('state')).lower()}: the lane starts at the base")
 
 
 def branch_prs(repo: Repo, branch: str, state: str) -> tuple[list[dict] | None, str]:
@@ -2763,6 +2804,7 @@ def cmd_ls(args) -> int | None:
     if args.check:
         if args.json or args.requests:
             raise LaneError("--check prints one verdict: drop --json and --requests")
+        tamper_gate(repo, LS_LEFT_OUT)  # its board's git, as below (LR9)
         return check_own_lane(repo)
     if args.requests:
         reqs = {}
@@ -2778,6 +2820,16 @@ def cmd_ls(args) -> int | None:
         for r in sorted(reqs, key=lambda x: (len(x), x)):
             mark = "  conflict" if len(reqs[r]) > 1 else ""
             say(f"{r:<10} {', '.join(reqs[r])}{mark}")
+        return
+    # The DA15/DA16 tripwire before the board, whose git reads the shared git dir: a fifo
+    # planted over an object it reads would hold that git (LR9). On a finding none runs.
+    if tamper := lanelib.repo_tamper(repo):
+        if args.json:
+            raise tamper_refusal(repo, tamper, LS_LEFT_OUT)
+        say("board: left out while the shared git dir holds what the git lines below name: its "
+            "git could hang on them. Find out who made each and remove it")
+        for reason in tamper:  # a warning like the board's lines, so the exit stays 0
+            say(f"git: {reason}")
         return
     rows = board(repo)
     warn_left_out(repo)
@@ -2813,8 +2865,15 @@ def cmd_ls(args) -> int | None:
         say(line)
     if line := main_footer(repo):
         say(line)
+    # Only in a repo that installs from its checkout (install_mode, as install_wait): holders
+    # counts a dotclaude lane for every repo, so Sapphire's board named dotclaude's hold.
+    strict, why = install_mode(repo)
+    foreign = ""
     try:
-        held = install_state().holders(repo.main)
+        state = install_state()
+        held = state.holders(repo.main) if strict else []
+        if not is_dotclaude(state, repo):  # say why this repo counts as installing
+            foreign = f"; this repo counts as installing: {why}"
     except Exception as e:  # the board still shows; only the hold line is lost
         warn(f"install hold unknown ({type(e).__name__}: {e})")
         held = []
@@ -2826,10 +2885,8 @@ def cmd_ls(args) -> int | None:
         late = ("; overdue: a PR of that lane merged after this install"
                 if reinstall_overdue(h, merges.get(ids.get(h["root"]))) else "")
         say(f"install: held by {who} (branch {h['branch']}, {n} link{'' if n == 1 else 's'}): "
-            f"the lead's ./setup.sh in {h['main']} releases it{late}")
-    # The DA15/DA16 tripwire: a warning like the lines above, so the exit stays 0.
-    for reason in lanelib.repo_tamper(repo):
-        say(f"git: {reason}")
+            f"the lead's ./setup.sh in {h['main']} releases it{late}"
+            f"{foreign if h['root'] not in ids else ''}")
 
 
 def reinstall_overdue(hold: dict, merges: list[float | None] | None) -> bool:
@@ -5200,7 +5257,7 @@ def drop_admin_dirs(lane_id: str, wt_fd: int, admins: list[tuple[str, str]]) -> 
                        f"never reached its cleanup): {tree}"))
 
 
-def remove_worktree(repo: Repo, lane_id: str, path: str, wt_fd: int) -> None:
+def remove_worktree(repo: Repo, lane_id: str, path: str, wt_fd: int, verb: str = "done") -> None:
     """Remove lane lane_id's worktree at path (real) and its registration, as a plain `git
     worktree remove` would, but by fd. Run sandbox-off, git deletes by path: through a lane
     path swapped for a symlink it deleted another worktree whole (git 2.43, 2026-10-24), and it
@@ -5215,7 +5272,8 @@ def remove_worktree(repo: Repo, lane_id: str, path: str, wt_fd: int) -> None:
     by rmtree's fd walk, which never follows a link, so a removal that fails partway leaves
     nothing at the lane's path for the rerun's gates, and the rerun finishes it. Then the admin
     dir and any tree a trial left, by name under wt_fd, opened before either. Refuses before
-    deleting anything unless exactly one admin dir names the lane."""
+    deleting anything unless exactly one admin dir names the lane. verb is the command that
+    removes it (`done`, or `handover`), which every refusal names."""
     gitdir = os.path.join(path, ".git")
     base = os.path.join(repo.common_dir, "worktrees")
     own = [name for name, text in admin_dirs(wt_fd)
@@ -5225,7 +5283,7 @@ def remove_worktree(repo: Repo, lane_id: str, path: str, wt_fd: int) -> None:
            and os.path.realpath(os.path.join(base, name, text.rstrip(" \t\n\r"))) == gitdir]
     if len(own) != 1:
         raise LaneError(f"{len(own) or 'no'} admin dirs under git's worktrees dir name lane "
-                        f"{lane_id}'s worktree, so `done` can't tell its registration and "
+                        f"{lane_id}'s worktree, so `{verb}` can't tell its registration and "
                         "removed nothing: `git worktree list` shows what git has")
     # removable checked the lock where the tree exists; git refuses a locked one that is gone
     # too (a drive not mounted, say), and prune keeps it.
@@ -5241,9 +5299,9 @@ def remove_worktree(repo: Repo, lane_id: str, path: str, wt_fd: int) -> None:
     finally:
         os.close(afd)
     if locked:
-        raise LaneError(f"lane {lane_id}'s worktree is locked, so `done` won't remove it: unlock "
-                        "it (`git worktree list` names the locked one), then rerun "
-                        f"`lane done {lane_id}`")
+        raise LaneError(f"lane {lane_id}'s worktree is locked, so `{verb}` won't remove it: "
+                        "unlock it (`git worktree list` names the locked one), then rerun "
+                        f"`lane {verb} {lane_id}`")
     trials = trial_admin_dirs(repo, lane_id, path, wt_fd)
     remove_tree(lane_id, path, move=True)
     try:
@@ -5369,15 +5427,29 @@ def trial_lanes(repo: Repo, me: dict, ids: list[str],
     return [x for x in live if not ids or x["id"] in ids]
 
 
-def on_remote(repo: Repo, cfg: dict, branch: str) -> bool:
-    """Whether the base's remote has branch, asked now (`ls-remote`)."""
+def branch_tip(repo: Repo, cfg: dict, branch: str) -> str | None:
+    """The commit the base's remote has branch at, asked now (`ls-remote`), or None when it has
+    no such branch. `new --reuse-branch` starts the lane there, so this answer is a trust root,
+    as fetched_base's is (LR7): only the exact ref counts, and an answer that isn't one sha
+    refuses."""
     remote = base_parts(repo, cfg)[0]
     head = f"refs/heads/{branch}"
-    p = git(["ls-remote", remote, head], repo.toplevel)
+    try:
+        p = git(["ls-remote", remote, head], repo.toplevel)
+    except subprocess.TimeoutExpired as e:  # a remote that hangs, as one that refuses
+        raise LaneError(shown(f"ls-remote {remote} {head} timed out after {e.timeout:g} s. "
+                              f"{NO_LANE}"))
     if p.returncode != 0:
         line = (p.stderr.strip().splitlines() or ["unknown error"])[-1]
-        raise LaneError(f"ls-remote {remote} {head} failed ({line}). {NO_LANE}")
-    return any(f[1:] == [head] for f in map(str.split, p.stdout.splitlines()))
+        raise LaneError(shown(f"ls-remote {remote} {head} failed ({line}). {NO_LANE}"))
+    # ls-remote matches a pattern against a ref's tail (a/refs/heads/x matches too).
+    shas = [f[0] for f in map(str.split, p.stdout.splitlines()) if f[1:] == [head]]
+    if not shas:
+        return None
+    if len(shas) != 1 or not lanelib.SHA_RE.fullmatch(shas[0]):
+        raise LaneError(f"ls-remote {remote} {head} gave no single commit "
+                        f"({p.stdout[:200]!r}). {NO_LANE}")
+    return shas[0]
 
 
 def trial_remotes(repo: Repo, me: dict, ids: list[str]) -> list[tuple[str, str]]:
@@ -6572,11 +6644,12 @@ def sid_of(session: dict) -> str:
     return sid if isinstance(sid, str) and lanelib.SID.fullmatch(sid) else "?"
 
 
-LEAD_ACTS = ("init", "new", "adopt", "open", "done", "park")  # each, when it succeeds, takes the lead
+# each, when it succeeds, takes the lead
+LEAD_ACTS = ("init", "new", "adopt", "open", "done", "park", "handover")
 LEAD_HINT = ("No lead picked: the lead takes it with a bare `lane lead` (Hayden: `! lane lead` at "
-             "the lead's prompt), or any bare lane new, open, adopt, done or park it runs. After a tmux "
-             "restart, a restored tab that resumes the lead's session keeps the lead; otherwise "
-             "the lead must act again")
+             "the lead's prompt), or any bare lane new, open, adopt, done, park or handover it "
+             "runs. After a tmux restart, a restored tab that resumes the lead's session keeps "
+             "the lead; otherwise the lead must act again")
 SANDBOXED_LEAD = ("sandboxed: the Claude session above this command is out of sight, and the "
                   "state dir is read-only. Run it as a bare `lane lead` (excludedCommands runs "
                   "that outside the sandbox)")
@@ -6655,10 +6728,14 @@ def cmd_lead(args) -> None:
     """Hand the lead to the session that runs this, for `addr lead`, the board's footer and the
     tab bar to name. An explicit `lane lead` (no --expect-sid) also stamps the lead claim
     (lanelib.write_claim) and, on a device with a coordination repo, syncs to publish it, so
-    another device's `addr lead` points here; that sync only warns when it fails. The
+    another device's `addr lead` points here. When that sync fails, the claim is taken back to
+    what it was before the stamp (none: removed), and the lead is taken on this device only.
+    Before any of that, on such a device, it takes the lead's notes the device that held the
+    newest claim published (take_notes), and refuses, taking nothing, when they can't be taken.
+    When the fetch fails, it takes the lead on this device only and stamps no claim. The
     --expect-sid form is the lane-identity hook's heal of the same lead on a resume: it moves
-    the record and never re-stamps the claim, or a resume on one device would take the lead
-    back from another that claimed it since."""
+    the record and never re-stamps the claim or pulls notes, or a resume on one device would
+    take the lead back from another that claimed it since."""
     if not lanelib.pids_visible():
         raise LaneError(SANDBOXED_LEAD)
     repo = lanes_repo()
@@ -6666,18 +6743,254 @@ def cmd_lead(args) -> None:
     if args.expect_sid is not None and rec["sessionId"] != args.expect_sid:
         raise LaneError(shown(f"session {rec['sessionId']} runs this, not {args.expect_sid}: "
                               "the lead stays where it was"))
+    checked = take_notes(repo) if args.expect_sid is None else True
     try:
         lanelib.write_lead(repo, rec)
     except OSError as e:
         raise LaneError(f"can't write {repo.lead_path} ({e.strerror})")
     say(shown(f"lead of {repo.main}: session {rec['sessionId']} in {window_label(session)}"))
-    if args.expect_sid is None:
+    if not checked:
+        warn(local_lead("no claim was stamped"))
+    elif args.expect_sid is None:
+        old = lanelib.read_claim(repo)
         try:
             lanelib.write_claim(repo, claim_after(repo, rec["at"]))
         except OSError as e:
             raise LaneError(f"the lead is recorded, but its claim for other devices isn't: "
                             f"can't write {repo.claim_path} ({e.strerror})")
-        publish_claim(repo)
+        if not publish_claim(repo):
+            # A claim no other device saw would win this device's later syncs, which would
+            # then publish notes over theirs, never read (review round 2): taken back.
+            try:
+                if old is None:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(repo.claim_path)
+                else:
+                    lanelib.write_claim(repo, old)
+            except OSError as e:
+                raise LaneError(f"the lead is recorded, but its claim, never published, can't "
+                                f"be taken back: {repo.claim_path} ({e.strerror}). Rerun `lane "
+                                "lead` once the sync works")
+            warn(local_lead("the claim it stamped was taken back" if old is None else
+                            "its claim is back to the one stamped before"))
+
+
+def local_lead(how: str) -> str:
+    """The warning of a `lane lead` that took the lead on this device only, how saying what
+    became of its claim (Hayden's "Local lead only", 2026-12-13)."""
+    return (f"coord: the lead is taken on this device only: {how}, so other devices still see "
+            "their lead and this one publishes no notes over theirs. Rerun `lane lead` once the "
+            "sync works, to claim the lead and pull their notes")
+
+
+def take_notes(repo: Repo) -> bool:
+    """An explicit `lane lead`'s pull of the lead's notes, before it takes the lead: with a
+    coordination repo, fetch (coord_sync, publishing nothing) and read the notes the newest
+    claim's device published, when that claim is another device's, not this one's own
+    (remote_notes). Then compare them (remote) with this device's lead-branch notes (local) and
+    the notes it last published or pulled (base: lanelib.read_notes_base, else the base tip's):
+    remote absent, equal to local or to base: nothing to pull; local equal to base (or to the
+    base tip's): commit remote on the lead branch (pull_notes); else refuse, since both sides
+    changed. Every refusal (NotesRefused) comes before the lead is taken. False when the notes couldn't be checked (an unreadable machine config, a failed
+    fetch): the caller then takes the lead on this device only and stamps no claim (Hayden's
+    "Local lead only", 2026-12-13), so nothing it publishes later passes over notes it never
+    read. True otherwise, no coordination repo included."""
+    try:
+        coord = coord_config()
+    except LaneError as e:
+        warn(f"coord: the lead's notes weren't checked ({e})")
+        return False
+    if coord is None:
+        return True
+    harden_git_env(repo)
+    tamper_gate(repo, "The lead was not taken: find out who made each, remove it, then rerun")
+    got: dict = {}
+
+    def after(held: StoreDir, config: bytes | None, devices: dict, key: str) -> None:
+        try:
+            held.intact(config, "Nothing was read")
+        except LaneError as e:
+            raise NotesRefused(f"{e}. The lead was not taken")
+        got.update(remote=remote_notes(held.path, repo, coord, devices, key),
+                   store=held.path, key=key)
+    try:
+        coord_sync(repo, coord, publish=False, after=after)
+    except NotesRefused:
+        raise
+    except (LaneError, OSError, lanelib.Untrusted, subprocess.SubprocessError) as e:
+        warn(f"coord: the lead's notes weren't checked ({e})")
+        return False
+    if got.get("remote") is not None:
+        pull_notes(repo, got["remote"], got["store"], got["key"])
+    return True
+
+
+def notes_head(repo: Repo) -> str | None:
+    """The branch the main checkout has checked out, or None (a detached HEAD)."""
+    p = sgit(["symbolic-ref", "-q", "HEAD"], repo.main, checkout_env(repo), "reading HEAD",
+             ok=(0, 1))
+    ref = p.stdout.strip()
+    return ref.removeprefix("refs/heads/") if p.returncode == 0 and \
+        ref.startswith("refs/heads/") else None
+
+
+def write_notes(repo: Repo, files: dict[str, bytes], paths: list[str]) -> None:
+    """Put files in the main checkout as each of paths (one files lacks is removed): each
+    through a fresh temp (O_EXCL, O_NOFOLLOW) renamed over it by fd, so no link at the name is
+    written through."""
+    dfd = os.open(repo.main, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for name in paths:
+            if name not in files:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(name, dir_fd=dfd)
+                continue
+            tmp = f".lane-notes-{os.getpid()}-{time.monotonic_ns()}"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         0o644, dir_fd=dfd)
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(files[name])
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp, dir_fd=dfd)
+                raise
+    finally:
+        os.close(dfd)
+
+
+def pull_notes(repo: Repo, remote: dict, store: str, key: str) -> None:
+    """take_notes' comparison, and the pull when this device's notes are its base, or the base
+    tip's (nothing unmerged to lose): remote's files written in the main checkout, staged and
+    committed by path on the lead branch, then the base recorded. This device's notes are the
+    main checkout's working tree when it has the lead branch checked out (no lane writes that),
+    else the branch's tip; the lead branch is the one the checkout's STATUS.md names, else
+    remote's. The base tip's notes (base_notes) are the commit the remote names now, never
+    refs/remotes/<base>, which any lane can move; when they can't be verified there is no such
+    fallback. Refuses before writing anything when both sides changed, when there is no lead
+    branch here, when the main checkout isn't on it, or when either file has changes. The
+    tripwire runs again first: take_notes' check is as old as the store's lock wait and the fetch,
+    and this reads the shared object store (LR9)."""
+    tamper_gate(repo, "Nothing was written. The lead was not taken: find out who made each, "
+                "remove it, then rerun")
+    dev, them = remote["device"], remote["commit"][:12]
+    cfg = repo.config()
+    base_name = cfg.get("base", "origin/main")
+    files, odd = worktree_notes(repo)
+    name = lead_name(files.get("STATUS.md")) if "STATUS.md" not in odd else None
+    if name is None and lanelib.BRANCH_RE.fullmatch(remote["branch"]) \
+            and lanelib.valid_branch(remote["branch"]):
+        name = remote["branch"]
+    if name is None:
+        raise NotesRefused(shown(f"neither {repo.main}'s STATUS.md nor {dev}'s notes name a lead "
+                                 f"branch this device takes ({remote['branch']!r}). The lead was "
+                                 "not taken"))
+    tip = common_rev(repo, f"refs/heads/{name}")
+    on = notes_head(repo)
+    got: list = []
+
+    def on_base() -> tuple[dict[str, str | None] | None, str]:
+        """The base tip's notes' hashes, verified (base_notes), or (None, why): asked once."""
+        if not got:
+            found, why = base_notes(repo)
+            got.append((notes_hashes(found) if found is not None else None, why))
+        return got[0]
+    dirty: list[str] = []
+    if tip is None:
+        mine = on_base()[0]
+    elif on == name and not odd:
+        mine = notes_hashes(files)
+        dirty = notes_changed(files, commit_notes(repo, tip, name))
+    else:
+        mine = notes_hashes(commit_notes(repo, tip, name))
+    theirs = notes_hashes(remote["files"])
+    last = lanelib.read_notes_base(repo) or on_base()[0]
+    if theirs in (mine, last):
+        return
+    if dirty:
+        raise NotesRefused(dirty_refusal(repo, dev, dirty))
+    where = f"{name} at {tip[:12]}" if tip else f"{base_name} (no lead branch here)"
+    # Notes equal to the base tip's lose nothing to a pull either: the last ones published or
+    # pulled may have been merged since (the lead branch then deleted, main's notes moved on).
+    if mine != last and (mine is None or mine != on_base()[0]):
+        when = sgit(["show", "-s", "--format=%cI", tip], repo.common_dir,
+                    sync_env(repo.common_dir), "reading the commit time").stdout.strip() \
+            if tip else "?"
+        show = f"git --git-dir {store} show {COORD_REFS}{dev}:projects/{key}.notes/STATUS.md"
+        unread = "" if on_base()[0] is not None else \
+            (f" ({base_name}'s notes, which would lose nothing to a pull, couldn't be read from "
+             f"the commit the remote names now: {on_base()[1]})")
+        raise NotesRefused(shown(
+            f"refusing: the lead's notes changed on both devices since this one last published "
+            f"or pulled them{unread}. Here: {where}, committed {when}. On {dev}: "
+            f"{remote['branch']} at {them}, published {remote['at']}. The lead was not taken. "
+            f"Make this device's STATUS.md and PLAN.md on {name} hold both sides (theirs, as "
+            f"fetched: `{show}`, and PLAN.md the same way), commit, then rerun `lane lead`; or "
+            f"let {dev} keep the lead"))
+    if tip is None:
+        raise NotesRefused(f"refusing: {dev}'s lead notes ({remote['branch']} at {them}) go on "
+                           f"the lead branch {name}, which this device doesn't have. "
+                           f"Run `git switch --no-track -c {name} {base_name}` in "
+                           f"{repo.main}, then "
+                           "rerun `lane lead`. The lead was not taken")
+    if on != name:
+        raise NotesRefused(shown(f"refusing: {dev}'s lead notes ({remote['branch']} at {them}) "
+                                 f"go on the lead branch {name}, but the main checkout "
+                                 f"{repo.main} is on {on or 'a detached HEAD'}. Switch it to "
+                                 f"{name}, then rerun `lane lead`. The lead was not taken"))
+    p = sgit(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--",
+              *lanelib.NOTES_FILES], repo.main, checkout_env(repo), "git status")
+    if dirty := sorted({e[3:] for e in p.stdout.split("\0") if len(e) > 3}):
+        raise NotesRefused(dirty_refusal(repo, dev, dirty))
+    local = LeadNotes(name, tip, files)
+    worktree_config_refusal(repo, None, True, "lead")
+    try:
+        idents = user_idents(repo.main)
+    except LaneError as e:
+        raise NotesRefused(f"{e}. Nothing was written. The lead was not taken") from None
+    tamper_gate(repo, "Nothing was written. The lead was not taken: find out who made each, "
+                "remove it, then rerun")
+    if common_rev(repo, f"refs/heads/{local.branch}") != local.commit:
+        raise NotesRefused(f"{local.branch} moved meanwhile: nothing was written, rerun `lane "
+                           "lead`")
+    paths = [n for n in lanelib.NOTES_FILES if n in remote["files"]
+             or tree_file(repo.common_dir, local.commit, n) is not None]
+    write_notes(repo, remote["files"], paths)
+    # No device name: in a repo opted in with --push-ok the lead branch may be pushed under the
+    # standing OK, and device names stay off public GitHub. Staged first: the only-mode commit
+    # refuses a path neither the index nor HEAD knows (a PLAN.md new to the lead branch), and
+    # the add stages a removal too.
+    msg = f"STATUS, PLAN: the lead's notes, taken over at {them}"
+    env = checkout_env(repo, **idents)
+    try:
+        p = sgit(["add", "--", *paths], repo.main, env, "the staging of the lead's notes", ok=None)
+        if p.returncode == 0:
+            p = sgit(["commit", "--quiet", "--no-verify", "--no-gpg-sign", "-m", msg, "--",
+                      *paths], repo.main, env, "the commit of the lead's notes", ok=None)
+        failed = git_reason(p) if p.returncode != 0 else None
+    except LaneError as e:  # a timeout
+        failed = str(e)
+    if failed is not None:
+        raise LaneError(shown(f"the commit of {dev}'s lead notes failed ({failed}): "
+                              f"{' and '.join(paths)} in {repo.main} hold them uncommitted. The "
+                              "lead was not taken: commit them or restore them, then rerun"))
+    new = common_rev(repo, f"refs/heads/{local.branch}")
+    if new is None or notes_hashes(commit_notes(repo, new, local.branch)) != theirs:
+        raise LaneError(f"{local.branch} doesn't hold {dev}'s lead notes after the commit: look "
+                        "at what moved it. The lead was not taken")
+    write_base(repo, LeadNotes(local.branch, new, remote["files"]))
+    say(f"lead notes: committed {dev}'s STATUS.md and PLAN.md ({remote['branch']} at {them}) on "
+        f"{local.branch} as {new[:12]}")
+
+
+def dirty_refusal(repo: Repo, dev: str, names: list[str]) -> str:
+    """pull_notes' refusal of uncommitted changes to names in the main checkout."""
+    return (f"refusing: {repo.main} has uncommitted changes to "
+            f"{' and '.join(map(shown, names))}, where {dev}'s lead notes would go. Commit or "
+            "drop them, then rerun `lane lead`. The lead was not taken")
 
 
 def claim_after(repo: Repo, at: str) -> str:
@@ -6703,29 +7016,31 @@ def claim_after(repo: Repo, at: str) -> str:
         .isoformat(timespec="seconds")
 
 
-def publish_claim(repo: Repo) -> None:
+def publish_claim(repo: Repo) -> bool:
     """`lane lead`'s last step on a device with a coordination repo: sync, publishing the claim
     (coord_sync does in any repo). When the sync brought another device's claim newer than the
     one just stamped (its clock ahead), the claim is stamped past it (claim_after) and synced
-    once more, never again. A failure only warns: the lead is taken here either way."""
+    once more, never again. False when a sync failed, or pushed no claim because the ledger
+    there names another checkout (it warns why): cmd_lead then takes the claim back. True otherwise, with no coordination repo too."""
     try:
         coord = coord_config()
         if coord is None:
-            return
-        for line in coord_sync(repo, coord, publish=True):
+            return True
+        for line in coord_sync(repo, coord, publish=True, claim_strict=True):
             say(line)
         snap = coord_snapshot(coord)
         mine = lanelib.read_claim(repo)
         if snap is None or mine is None:
-            return
+            return True
         top = newest_claim(repo, coord, snap)
         if top and not top["own"]:
             lanelib.write_claim(repo, claim_after(repo, mine))
-            for line in coord_sync(repo, coord, publish=True):
+            for line in coord_sync(repo, coord, publish=True, claim_strict=True):
                 say(line)
     except (LaneError, OSError, lanelib.Untrusted, subprocess.SubprocessError) as e:
-        warn(f"coord: the lead claim isn't published ({e}). The lead is taken here: rerun a bare "
-             "`lane sync`")
+        warn(f"coord: the lead claim isn't published ({e})")
+        return False
+    return True
 
 
 def close_record(repo: Repo,
@@ -6848,7 +7163,7 @@ def close_record(repo: Repo,
                         lanelib.update_lane(repo, lane_id,
                                             lambda x: x.update(handoverBranch=keep_branch))
                 try:
-                    remove_worktree(repo, lane_id, path, wt_fd)
+                    remove_worktree(repo, lane_id, path, wt_fd, verb)
                 except BaseException:
                     # Refused with the tree still at its path (renamed aside only once nothing
                     # refuses): the lane stays, so its judged branch goes again.
@@ -7295,7 +7610,7 @@ def on_origin(repo: Repo, lane: dict, heads: dict[str, tuple[str, str]],
               rerun: str) -> tuple[str, str]:
     """`handover`'s pushed_check: refuse unless the lane's HEAD is an ancestor of the commit
     origin's own refs/heads/<branch> is at (remote_tip: asked with ls-remote, then fetched),
-    since the receiver merges origin/<branch>. pushed_check's other passes (an open PR's head,
+    since the receiver's lane starts there. pushed_check's other passes (an open PR's head,
     maybe a fork's; HEAD already in the base; a base on another remote) leave that branch
     without HEAD. (branch, ref) as lane_head gives them."""
     lane_id = lane["id"]
@@ -7310,9 +7625,9 @@ def on_origin(repo: Repo, lane: dict, heads: dict[str, tuple[str, str]],
     if tip and git(["merge-base", "--is-ancestor", "--end-of-options", head, tip],
                    repo.toplevel).returncode == 0:
         return branch, ref
-    raise LaneError(shown(f"lane {lane_id}'s HEAD {head[:12]} is not on origin/{branch}, which the "
-                          f"receiver merges: push it from the lane's own session (`git push origin "
-                          f"{branch}`), then rerun `{rerun}`"))
+    raise LaneError(shown(f"lane {lane_id}'s HEAD {head[:12]} is not on origin/{branch}, where the "
+                          f"receiver's lane starts: push it from the lane's own session (`git "
+                          f"push origin {branch}`), then rerun `{rerun}`"))
 
 
 def holds_head(repo: Repo, oid, head: str) -> bool:
@@ -7875,10 +8190,12 @@ def hand_over(args) -> None:
     worktree_config_refusal and removable's checks, all before any signal. Then it ends the
     lane's sessions as `park` does, archives the record as handed-over (close_record) and
     removes the worktree, keeping the branch: the receiver takes it over with `lane new <id>
-    --reuse-branch` after a `lane sync`. Like `park`, no `closing` state: a refusal after the
-    signals leaves the lane open for a rerun, and close_record's own last look refuses a
-    session started meanwhile. It holds the lane's finishing lock as `done` does, and main()
-    publishes the ledger after it, which drops the lane (its worktree is gone).
+    --branch <branch> --reuse-branch` (after a `lane sync` in an opted-in repo), which starts at
+    origin's branch.
+    Like `park`, no `closing` state: a refusal after the signals leaves the lane open for a
+    rerun, and close_record's own last look refuses a session started meanwhile. It holds the
+    lane's finishing lock as `done` does, and main() publishes the ledger after it, which drops
+    the lane (its worktree is gone).
 
     A lane whose worktree is gone (a handover whose close_record failed after the removal, or
     a worktree deleted by hand) hands over too, as `done` closes one: the gates that judge the
@@ -7978,11 +8295,14 @@ def hand_over_close(repo: Repo, lane: dict, path: str, heads: dict[str, tuple[st
                            "handover", branch)
     closed_cleanup(repo, lane_id, path, marked)
     say(f"lane {lane_id} handed over; archived to {archive}; branch {branch} kept")
-    take = (f"lane new {lane_id} --reuse-branch" if branch == f"lane/{lane_id}" else
-            f"lane new {lane_id} --branch {branch} --reuse-branch")
-    say(shown(f"On the receiving device: a bare `lane sync` (once this device's ledger is "
-              f"published), then `{take}` in its main checkout, and merge origin/{branch} in the "
-              "new lane as `new` says"))
+    # --branch always: whether `new` defaults to lane/<id> is the receiving device's opt-in
+    # (--push-ok is per device), not this one's.
+    take = f"lane new {lane_id} --branch {branch} --reuse-branch"
+    # Only an opted-in repo's ledger lists lanes, and only there does the receiver's `new` check
+    # it, so elsewhere there is nothing to sync first.
+    sync = ("a bare `lane sync` (once this device's ledger is published), then "
+            if repo.config().get("push-ok") is True else "")
+    say(shown(f"On the receiving device: {sync}`{take}` in its main checkout"))
     orphaned_rules(lane_id, path)
 
 
@@ -7993,10 +8313,18 @@ VERIFIED_REL = ".local/state/dotclaude/verified"  # the stores' dir, below the h
 VERIFIED_EDIT = f"Edit(~/{VERIFIED_REL}/**)"  # the two settings rules that keep lanes out of it
 VERIFIED_DENY = f"~/{VERIFIED_REL}"
 SETTINGS_MAX = 1 << 20  # bytes of settings.json store_guard reads
+# The last line of `ls --json` and `ls --check` refusing on a tripwire finding: the lead's handoff
+# gate shows only that line.
+LS_LEFT_OUT = ("The board was left out, since its git could hang on what the tripwire found in the "
+               "shared git dir: a bare `lane ls` prints each finding as a git line")
+# What a git call that outlived its timeout points at (LR9): git blocks on a fifo until a writer
+# comes, and the tripwire's reasons in `lane ls` name one.
+GIT_HELD = ("a slow network is one cause, a fifo planted in the shared git dir another, and "
+            "`lane ls` names any such")
 SYNC_GIT_WAIT = 120  # secs each local git call of sync-main may take
 SYNC_FETCH_WAIT = 600  # secs its fetch from the remote may take
 SYNC_SHA = re.compile(r"[0-9a-f]{40}")
-SYNC_IDENT = re.compile(r"(.*) <([^<>\n]*)> (\d+ [+-]\d{4})")
+SYNC_IDENT = re.compile(r"(.+) <([^<>\n]+)> (\d+ [+-]\d{4})")
 SYNC_SHOWN = 10  # paths or fsck lines a refusal names
 # unpack-trees' refusals, which read-tree prints before it writes anything (git's own message
 # forms, its first error line); any other failure may come while it writes
@@ -8116,7 +8444,7 @@ def sgit(args: list[str], cwd: str, env: dict[str, str], what: str,
         p = subprocess.run(["git", *args], cwd=cwd, env=full, capture_output=True, text=True,
                            errors="surrogateescape", timeout=wait, input=input)
     except subprocess.TimeoutExpired:
-        raise LaneError(f"{what}: git {args[0]} gave no answer within {wait:g} s")
+        raise LaneError(f"{what}: git {args[0]} gave no answer within {wait:g} s: {GIT_HELD}")
     if ok is not None and p.returncode not in ok:
         line = (p.stderr.strip().splitlines() or ["unknown error"])[-1]
         raise LaneError(shown(f"{what} failed ({line})"))
@@ -8446,21 +8774,36 @@ def fill_store(repo: Repo, store: str, remote: str, base: str, branch: str, pinn
         raise LaneError(f"{branch} moved from {pinned[:12]} meanwhile: nothing was written, rerun")
 
 
-def fill_new_store(repo: Repo, store: str, remote: str, branch: str, base_sha: str) -> None:
+def fill_new_store(repo: Repo, store: str, remote: str, branch: str, base_sha: str,
+                   reused: tuple[str, str] | None = None) -> bool:
     """For `lane new` (LR7): fetch the base branch in full from the remote into the store,
     through index-pack's hash checks, with the credential keys (credential_config). base_sha,
-    from ls-remote, must be on it as fetched."""
+    from ls-remote, must be on it as fetched. reused, (lane branch, its tip from ls-remote) for a
+    `new --reuse-branch` that starts on origin's branch, has that branch fetched in the same
+    fetch to its own ref, and the tip must be on it as fetched: the checkout is then compared
+    with the tip's tree, never the base's. True when that tip is already in the base as fetched
+    (an old, merged PR's branch origin kept), which the store alone answers, since no lane
+    writes it: the lane then starts at the base, as before origin's branch counted."""
     env = sync_env(store)
     url = remote_url(repo, remote)
-    sgit(["fetch", *FETCH_FLAGS, "--no-tags", "--end-of-options", url,
-          f"+refs/heads/{branch}:refs/remotes/base"], store,
+    specs, what = [f"+refs/heads/{branch}:refs/remotes/base"], f"{remote}/{branch}"
+    if reused:
+        specs.append(f"+refs/heads/{reused[0]}:refs/remotes/lane")
+        what += f" and {remote}/{reused[0]}"
+    sgit(["fetch", *FETCH_FLAGS, "--no-tags", "--end-of-options", url, *specs], store,
          sync_env(store, config=credential_config()),
-         f"the fetch of {remote}/{branch} from {url}", wait=SYNC_FETCH_WAIT)
-    on = sgit(["merge-base", "--is-ancestor", base_sha, "refs/remotes/base"], store, env,
-              "the ancestry check", ok=None)
-    if on.returncode != 0:
-        raise LaneError(f"{base_sha[:12]} is not on {remote}/{branch} as the remote serves it "
-                        "now (force-pushed meanwhile?): rerun")
+         f"the fetch of {what} from {url}", wait=SYNC_FETCH_WAIT)
+    for sha, ref, name in ((base_sha, "refs/remotes/base", branch),
+                           *([(reused[1], "refs/remotes/lane", reused[0])] if reused else [])):
+        on = sgit(["merge-base", "--is-ancestor", sha, ref], store, env, "the ancestry check",
+                  ok=None)
+        if on.returncode != 0:
+            raise LaneError(f"{sha[:12]} is not on {remote}/{name} as the remote serves it now "
+                            "(force-pushed meanwhile?): rerun")
+    if not reused:
+        return False
+    return sgit(["merge-base", "--is-ancestor", reused[1], "refs/remotes/base"], store, env,
+                "the ancestry check", ok=(0, 1)).returncode == 0
 
 
 # ---- cross-device coordination ------------------------------------------------------------
@@ -8677,15 +9020,422 @@ def coord_read(store: str) -> dict[str, dict[str, dict]]:
     return out
 
 
+# The lead's notes (PR 3c-2): STATUS.md and PLAN.md as the main checkout holds them, committed at
+# the lead branch's tip, travel with the lead claim, under projects/<key>.notes/ on the device's
+# branch of the coordination repo, beside the ledger. coord_read takes only *.json names, so they
+# never enter the snapshot. Only the device whose claim is newest publishes them; an explicit
+# `lane lead` pulls them. Every ref (refs/heads/*, refs/remotes/*, HEAD) sits in the shared git
+# dir, which any lane's sandbox can write, so what is published is the main checkout's
+# working tree, which no lane can write, and only while the lead branch's tip holds the same.
+
+NOTES_MAX = 1 << 20  # bytes of one notes file published or pulled
+NOTES_META = "meta.json"  # beside the notes: {branch, commit, claim, at, sha256}
+KEEP_NOTES = "keep"  # coord_push's notes: leave the ones this device's branch holds as they are
+
+
+class NotesRefused(LaneError):
+    """The lead's notes can't be published or taken as they stand: never a warning."""
+
+
+class LeadNotes(NamedTuple):
+    """The lead branch (from the main checkout's STATUS.md `Lead branch:` line), its tip and the
+    notes there: each of lanelib.NOTES_FILES present as a file, by name, to its bytes."""
+    branch: str
+    commit: str | None
+    files: dict[str, bytes]
+
+
+def raw_git(args: list[str], git_dir: str, what: str, input: bytes = b"",
+            ok: tuple[int, ...] | None = (0,)) -> subprocess.CompletedProcess:
+    """sgit in git_dir under sync_env(git_dir), in bytes: stdout as git wrote it (a blob's
+    bytes, no newline translation), input to its stdin."""
+    full = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    full.update(LC_ALL="C", GIT_TERMINAL_PROMPT="0", **sync_env(git_dir))
+    try:
+        p = subprocess.run(["git", *args], cwd=git_dir, env=full, capture_output=True,
+                           timeout=SYNC_GIT_WAIT, input=input)
+    except subprocess.TimeoutExpired:
+        raise LaneError(f"{what}: git {args[0]} gave no answer within {SYNC_GIT_WAIT:g} s: "
+                        f"{GIT_HELD}")
+    if ok is not None and p.returncode not in ok:
+        line = (p.stderr.decode(errors="replace").strip().splitlines() or ["unknown error"])[-1]
+        raise LaneError(shown(f"{what} failed ({line})"))
+    return p
+
+
+def tree_file(git_dir: str, treeish: str, name: str) -> str | None:
+    """The blob id of treeish's top-level name when it is a regular file (mode 100644 or
+    100755), else None. Objects only."""
+    p = sgit(["ls-tree", "-z", "--end-of-options", treeish, name], git_dir, sync_env(git_dir),
+             f"reading {name}", ok=(0, 128))
+    for record in filter(None, p.stdout.split("\0") if p.returncode == 0 else []):
+        meta, tab, got = record.partition("\t")
+        parts = meta.split(" ")
+        if tab and got == name and len(parts) == 3 and parts[1] == "blob" \
+                and parts[0] in ("100644", "100755"):
+            return parts[2]
+    return None
+
+
+def capped_blob(git_dir: str, oid: str, what: str) -> bytes:
+    """Blob oid's bytes, refused past NOTES_MAX."""
+    size = sgit(["cat-file", "-s", oid], git_dir, sync_env(git_dir), f"reading {what}", ok=None)
+    if size.returncode or not size.stdout.strip().isdigit():
+        raise NotesRefused(f"{what} (blob {oid[:12]}) can't be read")
+    if int(size.stdout) > NOTES_MAX:
+        raise NotesRefused(f"{what} is {int(size.stdout)} bytes, past the {NOTES_MAX} a file of "
+                           "the lead's notes may hold")
+    return raw_git(["cat-file", "blob", oid], git_dir, f"reading {what}").stdout
+
+
+def commit_notes(repo: Repo, commit: str, label: str) -> dict[str, bytes]:
+    """commit's notes (each of lanelib.NOTES_FILES that is a regular file there) from the shared
+    repo's objects. Each blob is hashed again (`hash-object --stdin`, never written), and one
+    whose bytes don't hash to its name refuses: sandboxed Bash can write a loose object, and
+    git's read never checks it."""
+    files = {}
+    for name in lanelib.NOTES_FILES:
+        oid = tree_file(repo.common_dir, commit, name)
+        if oid is None:
+            continue
+        data = capped_blob(repo.common_dir, oid, f"{label}'s {name}")
+        again = raw_git(["hash-object", "--no-filters", "--stdin"], repo.common_dir,
+                        f"hashing {label}'s {name}", input=data).stdout.decode().strip()
+        if again != oid:
+            raise NotesRefused(f"{label}'s {name} is blob {oid[:12]}, whose bytes hash to "
+                               f"{again[:12]}: an object a lane may have planted in "
+                               f"{repo.common_dir} (git fsck names it). Find out who wrote it")
+        files[name] = data
+    return files
+
+
+def notes_hashes(files: dict[str, bytes]) -> dict[str, str | None]:
+    """Each of lanelib.NOTES_FILES to the sha256 hex of its bytes in files, or None."""
+    return {name: hashlib.sha256(files[name]).hexdigest() if name in files else None
+            for name in lanelib.NOTES_FILES}
+
+
+def common_rev(repo: Repo, ref: str) -> str | None:
+    """The commit ref names in the shared repo, read from its common dir, or None."""
+    p = sgit(["rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}"],
+             repo.common_dir, sync_env(repo.common_dir), f"reading {ref}", ok=(0, 1))
+    sha = p.stdout.strip()
+    return sha if p.returncode == 0 and lanelib.SHA_RE.fullmatch(sha) else None
+
+
+def lead_name(status: bytes | None) -> str | None:
+    """The branch a STATUS.md's `Lead branch:` line names, when it is a plain one
+    (lanelib.BRANCH_RE, as lead_status takes it), else None."""
+    try:
+        text = status.decode() if status is not None else ""
+    except UnicodeDecodeError:
+        return None
+    m = LEAD_LINE_RE.search(text)
+    name = m.group(1) if m else None
+    return name if name and lanelib.BRANCH_RE.fullmatch(name) and lanelib.valid_branch(name) \
+        else None
+
+
+def worktree_notes(repo: Repo) -> tuple[dict[str, bytes], list[str]]:
+    """The main checkout's working-tree notes: each of lanelib.NOTES_FILES that is a regular file
+    there, by name to its bytes, and the names that are there but no regular file (a link, which
+    is never followed: each opens by name under the checkout's dir fd with O_NOFOLLOW). Refused
+    past NOTES_MAX. No lane's sandbox can write the main checkout's tree."""
+    files, odd = {}, []
+    dfd = os.open(repo.main, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for name in lanelib.NOTES_FILES:
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                             dir_fd=dfd)
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                if e.errno != errno.ELOOP:
+                    raise NotesRefused(f"{name} in {repo.main} can't be read ({e.strerror})")
+                odd.append(name)
+                continue
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    odd.append(name)
+                    continue
+                chunks, left = [], NOTES_MAX + 1
+                while left > 0 and (chunk := os.read(fd, left)):
+                    chunks.append(chunk)
+                    left -= len(chunk)
+            finally:
+                os.close(fd)
+            data = b"".join(chunks)
+            if len(data) > NOTES_MAX:
+                raise NotesRefused(f"{name} in {repo.main} is past the {NOTES_MAX} bytes a file "
+                                   "of the lead's notes may hold")
+            files[name] = data
+    finally:
+        os.close(dfd)
+    return files, odd
+
+
+def checkout_notes(repo: Repo) -> tuple[LeadNotes | None, str | None]:
+    """The notes a sync publishes, from the main checkout: (notes, None) when it has the lead
+    branch its STATUS.md names checked out (notes_head) and its STATUS.md and PLAN.md are, byte
+    for byte, the ones committed at that branch's tip (a file missing on both sides is equal);
+    (None, why) when that can't be vouched for; (None, None) when its STATUS.md names no lead
+    branch. A lane can commit onto refs/heads/<lead> or point HEAD anywhere, but never write
+    the checkout's tree, so these bytes are the lead's own. The tripwire runs first: the tip's
+    commit, tree and blobs are read from the shared object store (LR9)."""
+    tamper_gate(repo, "Nothing was published: find out who made each, remove it, then rerun a "
+                "bare `lane sync`")
+    files, odd = worktree_notes(repo)
+    if odd:
+        return None, f"{' and '.join(odd)} in {repo.main} is no regular file"
+    name = lead_name(files.get("STATUS.md"))
+    if name is None:
+        return None, None
+    on = notes_head(repo)
+    if on != name:
+        return None, (f"the main checkout {repo.main} is on {on or 'a detached HEAD'}, not the "
+                      f"lead branch {name}")
+    tip = common_rev(repo, f"refs/heads/{name}")
+    if tip is None:
+        return None, f"the lead branch {name} has no commit"
+    if (changed := notes_changed(files, commit_notes(repo, tip, name))):
+        return None, (f"{' and '.join(changed)} in {repo.main} differ from {name}'s tip "
+                      f"{tip[:12]}: uncommitted edits, or a commit made elsewhere onto {name}")
+    return LeadNotes(name, tip, files), None
+
+
+def notes_changed(a: dict[str, bytes], b: dict[str, bytes]) -> list[str]:
+    """The names of lanelib.NOTES_FILES whose bytes (or presence) differ between a and b."""
+    return [n for n in lanelib.NOTES_FILES if a.get(n) != b.get(n)]
+
+
+def verified_object(repo: Repo, oid: str, kind: str, what: str) -> bytes:
+    """Object oid of kind from the shared store, its bytes hashed again (`hash-object
+    --no-filters -t <kind> --stdin`, never written) and refused (Unverified) unless they hash to
+    oid: sandboxed Bash can write a loose object, and git's read never checks it. Refused past
+    NOTES_MAX, or when the store lacks it."""
+    env = sync_env(repo.common_dir)
+    size = sgit(["cat-file", "-s", oid], repo.common_dir, env, f"reading {what}", ok=None)
+    if size.returncode or not size.stdout.strip().isdigit():
+        raise Unverified(f"{what} ({kind} {oid[:12]}) isn't in {repo.common_dir}")
+    if int(size.stdout) > NOTES_MAX:
+        raise Unverified(f"{what} is past {NOTES_MAX} bytes")
+    p = raw_git(["cat-file", kind, oid], repo.common_dir, f"reading {what}", ok=None)
+    if p.returncode:
+        raise Unverified(f"{what} ({oid[:12]}) is no {kind}")
+    again = raw_git(["hash-object", "--no-filters", "-t", kind, "--stdin"], repo.common_dir,
+                    f"hashing {what}", input=p.stdout, ok=None)
+    if again.returncode or again.stdout.decode(errors="replace").strip() != oid:
+        raise Unverified(f"{what} is {kind} {oid[:12]}, whose bytes don't hash to it: an object "
+                         f"a lane may have planted in {repo.common_dir}")
+    return p.stdout
+
+
+class Unverified(Exception):
+    """An object verified_object refused."""
+
+
+def base_notes(repo: Repo) -> tuple[dict[str, bytes] | None, str]:
+    """(notes, "") of the commit the base's remote has its branch at now (`ls-remote`, the exact
+    ref only, as fetched_base and branch_tip take it), read from the shared store with the
+    commit, its root tree and each notes blob verified (verified_object); else (None, why): the
+    remote can't be asked, the store lacks the commit, or an object doesn't hash to its name.
+    refs/remotes/<base> is never read: any lane can move it."""
+    cfg = repo.config()
+    try:
+        remote, branch = base_parts(repo, cfg)
+    except LaneError as e:
+        return None, str(e)
+    head = f"refs/heads/{branch}"
+    try:
+        p = git(["ls-remote", remote, head], repo.toplevel)
+    except subprocess.TimeoutExpired as e:  # a remote that hangs, as one that refuses
+        return None, shown(f"ls-remote {remote} {head} timed out after {e.timeout:g} s")
+    if p.returncode != 0:
+        line = (p.stderr.strip().splitlines() or ["unknown error"])[-1]
+        return None, shown(f"ls-remote {remote} {head} failed ({line})")
+    shas = [f[0] for f in map(str.split, p.stdout.splitlines()) if f[1:] == [head]]
+    if len(shas) != 1 or not lanelib.SHA_RE.fullmatch(shas[0]):
+        return None, f"ls-remote {remote} {head} gave no single commit"
+    sha = shas[0]
+    label = f"{remote}/{branch} at {sha[:12]}"
+    try:
+        commit = verified_object(repo, sha, "commit", label)
+        m = re.match(rb"tree ([0-9a-f]{40})\n", commit)
+        if m is None:
+            raise Unverified(f"{label} names no tree")
+        tree = verified_object(repo, m.group(1).decode(), "tree", f"{label}'s tree")
+        files, at = {}, 0
+        while at < len(tree):  # entries: <mode> SP <name> NUL <20-byte id>
+            sp, nul = tree.index(b" ", at), tree.index(b"\0", at)
+            mode, name, oid = tree[at:sp], tree[sp + 1:nul], tree[nul + 1:nul + 21].hex()
+            at = nul + 21
+            got = name.decode(errors="replace")
+            if got in lanelib.NOTES_FILES and mode in (b"100644", b"100755"):
+                files[got] = verified_object(repo, oid, "blob", f"{label}'s {got}")
+    except (Unverified, ValueError) as e:
+        return None, str(e) if isinstance(e, Unverified) else f"{label}'s tree can't be parsed"
+    return files, ""
+
+
+def notes_payload(notes: LeadNotes, claim: str) -> dict[str, bytes]:
+    """The files of projects/<key>.notes/: the notes and their meta.json."""
+    meta = {"branch": notes.branch, "commit": notes.commit, "claim": claim,
+            "at": lanelib.now_iso(),
+            "sha256": {k: v for k, v in notes_hashes(notes.files).items() if v}}
+    return {**notes.files, NOTES_META: (json.dumps(meta, indent=2) + "\n").encode()}
+
+
+def notes_same(store: str, env: dict[str, str], old: tuple[str, str, str] | None,
+               new: str | None) -> bool:
+    """Whether the notes tree entry old (a projects/ entry, or None) holds what tree new (or
+    None: no notes) does, meta.json's publish time aside."""
+    if old is None or new is None:
+        return old is None and new is None
+    if old[1] != "tree":
+        return False
+    a, b = coord_tree(store, env, old[2]), coord_tree(store, env, new)
+    if {k: v for k, v in a.items() if k != NOTES_META} \
+            != {k: v for k, v in b.items() if k != NOTES_META}:
+        return False
+    metas = [coord_blob(store, env, t[NOTES_META][2]) if NOTES_META in t else None
+             for t in (a, b)]
+    a_meta, b_meta = (None if m is None else {k: v for k, v in m.items() if k != "at"}
+                      for m in metas)
+    return a_meta == b_meta
+
+
+def remote_notes(store: str, repo: Repo, coord: Coord, devices: dict, key: str) -> dict | None:
+    """The notes the device whose claim is the newest published, as the store holds them:
+    {device, branch, commit, at, files}, or None when it published none, or when that claim is
+    this device's own or no device claims the lead. newest_claim ranks this device's claim with
+    the others', so a device that took the lead since never pulls an older lead's notes, which
+    stay on that device's branch until its next sync. Each file must hash to the sha256 its
+    meta.json lists (and the two must list the same files), or the take refuses."""
+    top = newest_claim(repo, coord, {"devices": devices})
+    if top is None or top["own"]:
+        return None
+    dev = top["device"]
+    env = sync_env(store)
+    entries = coord_tree(store, env, f"{COORD_REFS}{dev}:projects/{key}.notes")
+    if not entries:
+        return None
+
+    def bad(why: str) -> NotesRefused:
+        return NotesRefused(shown(f"device {dev}'s lead notes in the coordination repo {why}. The "
+                                  f"lead was not taken: have {dev} rerun a bare `lane sync`, then "
+                                  "rerun `lane lead`"))
+    meta_entry = entries.get(NOTES_META)
+    meta = coord_blob(store, env, meta_entry[2]) \
+        if meta_entry and meta_entry[1] == "blob" else None
+    sums = meta.get("sha256") if meta else None
+    if not (meta and isinstance(meta.get("branch"), str)
+            and lanelib.BRANCH_RE.fullmatch(meta["branch"])
+            and isinstance(meta.get("commit"), str) and lanelib.SHA_RE.fullmatch(meta["commit"])
+            and lanelib.claim_stamp(meta.get("at"))
+            and isinstance(sums, dict) and set(sums) <= set(lanelib.NOTES_FILES)
+            and all(isinstance(v, str) and lanelib.SHA256_RE.fullmatch(v)
+                    for v in sums.values())):
+        raise bad("have no meta.json of the shape `lane sync` writes")
+    files = {}
+    for name in lanelib.NOTES_FILES:
+        entry = entries.get(name)
+        if (entry is None) != (name not in sums):
+            raise bad(f"and their meta.json disagree on {name}")
+        if entry is None:
+            continue
+        if entry[1] != "blob":
+            raise bad(f"hold a {name} that is no file")
+        data = capped_blob(store, entry[2], f"{dev}'s {name}")
+        if hashlib.sha256(data).hexdigest() != sums[name]:
+            raise bad(f"hold a {name} whose sha256 isn't the one their meta.json lists")
+        files[name] = data
+    if "STATUS.md" not in files:
+        raise bad("hold no STATUS.md")
+    return {"device": dev, "branch": meta["branch"], "commit": meta["commit"], "at": meta["at"],
+            "files": files}
+
+
+def publish_notes(repo: Repo, coord: Coord, store: str,
+                  claim: str | None) -> tuple[LeadNotes | None, str | None]:
+    """What this sync does with the lead's notes, when this device's claim is the newest by
+    every device's ledger as just fetched (newest_claim's rule, before the push):
+    checkout_notes' answer, (notes, None) to publish them, (None, why) to keep the ones published
+    before as they are, (None, None) when the checkout's STATUS.md names no lead branch. Not the
+    newest claim, or none: (None, None), and the push removes this device's notes."""
+    if not claim:
+        return None, None
+    top = newest_claim(repo, coord, {"devices": coord_read(store)})
+    if top is None or not top["own"]:
+        return None, None
+    return checkout_notes(repo)
+
+
+def kept_notes_state(repo: Repo, coord: Coord, store: str, key: str,
+                     claim: str | None) -> tuple[str, str | None]:
+    """What becomes of the notes this device's branch holds when the main checkout can't vouch
+    for new ones: ("none", None) when it holds none; ("keep", None) when they went out under
+    the claim this device holds now (publish_notes has just found it the newest), or no other
+    device has claimed since the claim in their meta.json; else ("remove", the device that
+    claimed at or after it). Notes whose meta.json can't be read count as superseded by any
+    other device's claim."""
+    env = sync_env(store)
+    entries = coord_tree(store, env, f"{COORD_REFS}{coord.device}:projects/{key}.notes")
+    if not entries:
+        return "none", None
+    meta = entries.get("meta.json")
+    data = coord_blob(store, env, meta[2]) if meta and meta[1] == "blob" else None
+    stamp = lanelib.claim_stamp(data.get("claim")) if isinstance(data, dict) else None
+    if stamp is not None and stamp == claim:
+        return "keep", None
+    since = lanelib.parse_iso(stamp) if stamp else None
+    others = remote_leads(repo, coord, {"devices": coord_read(store)}, key)
+    newer = [x for x in others if since is None or lanelib.parse_iso(x["at"]) >= since]
+    if not newer:
+        return "keep", None
+    return "remove", max(newer, key=lambda x: lanelib.parse_iso(x["at"]))["device"]
+
+
+def notes_kept_warning(why: str, state: tuple[str, str | None], pushed: bool | None) -> None:
+    """coord_sync's one warning when the main checkout can't vouch for new notes (why), saying
+    what the push did with the ones this device published before (kept_notes_state)."""
+    fix = ("Commit STATUS.md and PLAN.md on the lead branch in the main checkout, then rerun a "
+           "bare `lane sync`")
+    if state[0] == "none":
+        done = "and none were published before"
+    elif pushed is None:  # refused: the branch is as it was (the claim's own line says why)
+        done = "and nothing was pushed"
+    elif state[0] == "keep":
+        done = "and the ones published before stay"
+    else:
+        done = (f"and the ones published before are removed: device {state[1]} claimed the lead "
+                "after they were published")
+    warn(shown(f"coord: no new lead notes are published, {done}: {why}. {fix}"))
+
+
+def write_base(repo: Repo, notes: LeadNotes) -> None:
+    """Record notes as the ones this device last published or pulled (lanelib.write_notes_base),
+    after the push or the commit that made them so."""
+    try:
+        lanelib.write_notes_base(repo, notes_hashes(notes.files))
+    except OSError as e:
+        raise LaneError(f"can't write {repo.notes_base_path} ({e.strerror}): rerun a bare "
+                        "`lane sync`")
+
+
 def coord_push(store: str, coord: Coord, key: str, ledger: dict,
-               only_ours: bool = False, not_theirs: bool = False) -> bool | None:
+               only_ours: bool = False, not_theirs: bool = False,
+               notes: dict[str, bytes] | str | None = None) -> bool | None:
     """Commit ledger as projects/<key>.json on top of this device's branch as last fetched and
     push it to device/<device>, never forced; False (nothing pushed) when the ledger there
-    already lists the same lanes. A refused push (another writer moved the branch since the
-    fetch) raises, with the store's ref unmoved. only_ours pushes nothing unless the branch holds
-    a file for key that this ledger's checkout wrote (an empty ledger replaces only that);
-    not_theirs pushes nothing when it holds one another checkout wrote (another clone of the
-    project on this device publishes there). Either refusal returns None."""
+    already lists the same lanes and holds the same notes. notes (notes_payload's files) go in
+    projects/<key>.notes/; None removes that dir, and KEEP_NOTES leaves it as the branch holds
+    it (coord_sync decides, kept_notes_state). A refused push (another writer moved the
+    branch since the fetch) raises, with the store's ref unmoved. only_ours pushes nothing
+    unless the branch holds a file for key that this ledger's checkout wrote (an empty ledger
+    replaces only that); not_theirs pushes nothing when it holds one another checkout wrote
+    (another clone of the project on this device publishes there). Either refusal returns
+    None."""
     env = sync_env(store)
     ref = COORD_REFS + coord.device
     tip = sgit(["rev-parse", "--verify", "--quiet", ref], store, env, "reading this device's "
@@ -8698,17 +9448,31 @@ def coord_push(store: str, coord: Coord, key: str, ledger: dict,
         return None
     if not_theirs and old is not None and old.get("checkout") != ledger.get("checkout"):
         return None
-    if old is not None and {k: v for k, v in old.items() if k != "updated"} == ledger:
-        return False
-    text = ledger_text(ledger)
-    blob = sgit(["hash-object", "-w", "--stdin"], store, env, "writing the ledger",
-                input=text).stdout.strip()
-    files[name] = ("100644", "blob", blob)
 
     def mktree(entries):
         body = "".join(f"{m} {t} {s}\t{n}\0" for n, (m, t, s) in sorted(entries.items()))
         return sgit(["mktree", "-z"], store, env, "writing the ledger's tree",
                     input=body).stdout.strip()
+    notes_name = f"{key}.notes"
+    notes_tree = None
+    if notes == KEEP_NOTES:
+        kept = files.get(notes_name)
+        notes_tree = kept[2] if kept and kept[1] == "tree" else None
+    elif notes is not None:
+        notes_tree = mktree({n: ("100644", "blob", raw_git(
+            ["hash-object", "-w", "--stdin"], store, "writing the lead's notes",
+            input=data).stdout.decode().strip()) for n, data in notes.items()})
+    if old is not None and {k: v for k, v in old.items() if k != "updated"} == ledger \
+            and notes_same(store, env, files.get(notes_name), notes_tree):
+        return False
+    text = ledger_text(ledger)
+    blob = sgit(["hash-object", "-w", "--stdin"], store, env, "writing the ledger",
+                input=text).stdout.strip()
+    files[name] = ("100644", "blob", blob)
+    if notes_tree is None:
+        files.pop(notes_name, None)
+    else:
+        files[notes_name] = ("040000", "tree", notes_tree)
     root["projects"] = ("040000", "tree", mktree(files))
     who = coord.person or coord.device
     ident = {f"GIT_{r}_{f}": v for r in ("AUTHOR", "COMMITTER")
@@ -8730,15 +9494,23 @@ def coord_push(store: str, coord: Coord, key: str, ledger: dict,
     return True
 
 
-def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
+def coord_sync(repo: Repo, coord: Coord, publish: bool, after=None,
+               claim_strict: bool = False) -> list[str]:
     """Fetch every device's branch into the store, push this device's ledger for repo when
     publish, and write the snapshot. The lines to say. An opted-in repo (--push-ok) publishes
     its lanes and this device's lead claim (lanelib.read_claim); one not opted in publishes the
     claim alone with no lanes, when there is one, so another device's `addr lead` finds the
-    lead in any repo, and else empties a ledger this checkout left there."""
+    lead in any repo, and else empties a ledger this checkout left there. Either carries the
+    lead's notes (publish_notes) when this device's claim is the newest and the main checkout
+    vouches for them, keeps the ones it published before when it doesn't, and else removes
+    them. after, when given, runs last under the store's lock as after(held, config, devices,
+    key): an explicit `lane lead` reads the notes it takes there. claim_strict (`lane lead`'s
+    publish_claim) raises, once the snapshot is written, when a claim this device holds wasn't
+    published because the ledger there names another checkout: other callers only say so."""
     url, key = own_project(repo)
     opted = repo.config().get("push-ok") is True
     lines = []
+    refused = None
     with store_guard(COORD_STORE, "lane sync", store_wait()) as held:
         # Read under the lock: a sync that waited for it while a `lane lead` stamped (and
         # pushed) a newer claim would otherwise push the older claim back over it.
@@ -8753,14 +9525,30 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
              sync_env(held.path, config=credential_config()),
              f"the fetch of {coord.url}", wait=SYNC_FETCH_WAIT)
         salt = coord_salt(held)
+        # Before any push: notes that refuse (past the cap, a planted blob) push nothing.
+        notes, kept = publish_notes(repo, coord, held.path, claim) if publish else (None, None)
+        why_kept, kept_state = kept, None
+        if kept:
+            # The notes this device's branch holds go out again under the claim pushed now,
+            # unless another device has claimed the lead since they were published: they are
+            # then an earlier lead period's, and another device's `lane lead` would pull them
+            # over newer ones (a take-over whose own push failed leaves them behind).
+            kept_state = kept_notes_state(repo, coord, held.path, key, claim)
+            if kept_state[0] != "keep":
+                kept = None
+        payload = notes_payload(notes, claim) if notes and claim else \
+            KEEP_NOTES if kept else None
+        with_notes = f" and the lead's notes ({notes.branch} at {notes.commit[:12]})" \
+            if notes and notes.commit else ""
+        pushed = None
         if publish and opted:
             held.intact(config, "Nothing was pushed: rerun")
             ledger = coord_ledger(repo, coord, url, salt, lead=claim)
             n = len(ledger["lanes"])
             with_claim = " and the lead claim" if claim else ""
-            if coord_push(held.path, coord, key, ledger):
+            if pushed := coord_push(held.path, coord, key, ledger, notes=payload):
                 lines.append(f"coord: published device/{coord.device} ({n} lane"
-                             f"{'' if n == 1 else 's'} of {key}{with_claim})")
+                             f"{'' if n == 1 else 's'} of {key}{with_claim}{with_notes})")
             else:
                 lines.append(f"coord: device/{coord.device} already lists this repo's lanes"
                              f"{with_claim}")
@@ -8773,12 +9561,14 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
                      "checkout": checkout_id(repo, salt), "lanes": []}
             if claim:
                 pushed = coord_push(held.path, coord, key, {**empty, "lead": claim},
-                                    not_theirs=True)
+                                    not_theirs=True, notes=payload)
                 if pushed:
-                    lines.append(f"coord: published device/{coord.device}'s lead claim of {key}")
+                    lines.append(f"coord: published device/{coord.device}'s lead claim of {key}"
+                                 f"{with_notes}")
                 elif pushed is None:
                     # checkout_id can't tell another clone from this one under a new path or
                     # salt, so the line names both and the way to take the ledger back.
+                    refused = len(lines)
                     lines.append(f"coord: the lead claim isn't published: device/{coord.device}'s "
                                  f"ledger of {key} names another checkout: another clone of this "
                                  "project on this device (keep one clone per project per "
@@ -8792,14 +9582,22 @@ def coord_sync(repo: Repo, coord: Coord, publish: bool) -> list[str]:
                 else:
                     lines.append(f"coord: device/{coord.device} already lists this repo's lead "
                                  "claim")
-            elif coord_push(held.path, coord, key, empty, only_ours=True):
+            elif pushed := coord_push(held.path, coord, key, empty, only_ours=True):
                 lines.append(f"coord: emptied device/{coord.device}'s ledger of {key}: this repo "
                              "is no longer opted in")
             lines.append("coord: this repo isn't opted in (`lane init --push-ok`), so its lanes "
                          "aren't published")
+        if pushed is not None and notes and payload:  # False: it holds these already
+            write_base(repo, notes)
+        if kept_state:  # said after the push, as what it did
+            notes_kept_warning(why_kept, kept_state, pushed)
         devices = coord_read(held.path)
         snap = {"url": coord.url, "fetched": lanelib.now_iso(), "devices": devices}
         lanelib.write_at(held.dfd, COORD_SNAPSHOT, fit_snapshot(snap, lines))
+        if after is not None:
+            after(held, config, devices, key)
+    if claim_strict and refused is not None:
+        raise LaneError(lines[refused].removeprefix("coord: the lead claim isn't published: "))
     others = sorted(d for d in devices if d != coord.device)
     lines.append(f"coord: fetched {len(others)} other device{'' if len(others) == 1 else 's'}"
                  + (f" ({', '.join(others)})" if others else ""))
@@ -9046,9 +9844,10 @@ def cmd_sync(args) -> None:
 
 
 def publish_ledger() -> None:
-    """`new`, `adopt`, `open`, `done` and `park`'s last step in a repo opted in with --push-ok,
-    on a device with a coordination repo: sync and publish. A failure only warns: the lane
-    stands as the command left it."""
+    """`new`, `adopt`, `open` (an unpark), `done`, `park` and `handover`'s last step in a repo
+    opted in with --push-ok, on a device with a coordination repo: sync and publish. `park
+    --self` publishes from park_self, before its own session ends, so main() skips it
+    here. A failure only warns: the lane stands as the command left it."""
     try:
         coord = coord_config()
         repo = lanes_repo()
@@ -9487,23 +10286,33 @@ def predict(repo: Repo, store: str, branch: str, pinned: str, proven: str, label
     tree = sgit(["write-tree"], store, ienv, "writing the merge").stdout.strip()
     os.unlink(index)
     drift_refusal(store, tree, proven, branch, label)
-    idents = {}
-    # The one git sync-main runs on the user's config (global and the repo's, under
-    # harden_git_env): the identity is theirs. It reads config and runs nothing, and only a
-    # name, email and date that SYNC_IDENT matches leave it.
-    for who in ("AUTHOR", "COMMITTER"):
-        p = git(["var", f"GIT_{who}_IDENT"], repo.toplevel)
-        m = SYNC_IDENT.fullmatch(p.stdout.strip()) if p.returncode == 0 else None
-        if not m:
-            raise LaneError(f"git var GIT_{who}_IDENT gives no identity in {repo.toplevel}: set "
-                            "user.name and user.email")
-        idents.update({f"GIT_{who}_NAME": m[1], f"GIT_{who}_EMAIL": m[2],
-                       f"GIT_{who}_DATE": m[3]})
+    idents = user_idents(repo.toplevel)
     msg = f"Merge {label} into {branch}\n\nlane sync-main: {proven}, its tree verified."
     merge = sgit(["commit-tree", tree, "-p", pinned, "-p", proven, "-m", msg], store,
                  dict(env, **idents), "commit-tree").stdout.strip()
     sgit(["update-ref", "refs/heads/merged", merge], store, env, "setting refs/heads/merged")
     return merge
+
+
+def user_idents(cwd: str) -> dict[str, str]:
+    """The user's author and committer identity as GIT_* variables, for a commit made under
+    sync_env (no global config). The one git sync-main (and `lane lead`'s pull of the lead's
+    notes) runs on the user's config (global and the repo's, under harden_git_env): the
+    identity is theirs. It reads config and runs nothing, and only a name, email and date that
+    SYNC_IDENT matches leave it. useConfigOnly: with no user.email, git would guess one from the
+    hostname, and these commits reach public branches. It refuses $EMAIL alone too, and with only
+    author.email or committer.email set git gives the other an empty address, which SYNC_IDENT
+    refuses."""
+    idents = {}
+    for who in ("AUTHOR", "COMMITTER"):
+        p = git(["-c", "user.useConfigOnly=true", "var", f"GIT_{who}_IDENT"], cwd)
+        m = SYNC_IDENT.fullmatch(p.stdout.strip()) if p.returncode == 0 else None
+        if not m:
+            raise LaneError(f"git var GIT_{who}_IDENT gives no identity in {cwd}: set "
+                            "user.name and user.email")
+        idents.update({f"GIT_{who}_NAME": m[1], f"GIT_{who}_EMAIL": m[2],
+                       f"GIT_{who}_DATE": m[3]})
+    return idents
 
 
 def store_blobs(store: str, shas: list[str]) -> dict[str, bytes]:
@@ -9624,18 +10433,26 @@ def linked_by_setup():
         return lambda rel: rel.rsplit("/", 1)[-1] != "__pycache__"
 
 
+def is_dotclaude(state, repo: Repo) -> bool:
+    """Whether repo is a dotclaude checkout: the main checkout's root, or this checkout's own
+    (a lane), holds install-state.py and setup.sh. The lane's tree too: a sync-main's checkout
+    unlinks one of them in main before it writes the new one, and a lane's tree isn't
+    rewritten while it waits."""
+    return state.dotclaude(repo.main) or state.dotclaude(repo.toplevel)
+
+
 def install_mode(repo: Repo) -> tuple[bool, str]:
     """(strict, why): whether the repo installs from its checkout, so that sync-main refuses an
-    untracked file in a dir holding tracked files (Hayden's pick C, 2026-12-01). Decided by what
-    is installed, never by the repo's name: a dotclaude checkout (install-state.py and setup.sh
-    at the main checkout's root), or a link in setup.sh's managed dirs (or a ~/.tmux.conf block
-    line) pointing into the main checkout, any worktree git lists for it, any lane, or the lanes
-    root. Strict when that can't be told: a
-    managed dir that exists but can't be listed, a lane record `lanes` left out (its lane's links
-    would go unseen), or install-state.py failing to load or read."""
+    untracked file in a dir holding tracked files (Hayden's pick C, 2026-12-01), and `lane next
+    wait-release` waits on install holds (install_wait). Decided by what is installed, never by
+    the repo's name: a dotclaude checkout (is_dotclaude), or a link in setup.sh's managed dirs
+    (or a ~/.tmux.conf block line) pointing into the main checkout, any worktree git lists for
+    it, any lane, or the lanes root. Strict when that can't be told: a managed dir that exists
+    but can't be listed, a lane record `lanes` left out (its lane's links would go unseen), or
+    install-state.py failing to load or read."""
     try:
         state = install_state()
-        if state.dotclaude(repo.main):
+        if is_dotclaude(state, repo):
             return True, f"{repo.main} is a dotclaude checkout, which setup.sh installs from"
         if bad := state.unreadable_dirs():
             return True, ("can't tell whether anything is installed from it: "
@@ -10056,11 +10873,19 @@ def tamper_gate(repo: Repo, then: str) -> None:
     """Refuse on any tripwire finding (lanelib.repo_tamper), then saying what was written.
     sync-main runs it at the start and again right before each update-ref in the shared repo (a
     reflog link planted meanwhile would take that ref's log line sandbox-off: LR4); `new`,
-    `done`, `park` and `handover` at their start, before any git of theirs that moves a ref."""
+    `done`, `park` and `handover` at their start, before any git of theirs that moves a ref;
+    `ls --check` before its board's git (LR9); `lead` before it fetches the lead's notes, again
+    before it compares them with this device's, and again before it writes them; and every sync that publishes those notes, before it reads them
+    (checkout_notes)."""
     if found := lanelib.repo_tamper(repo):
-        raise LaneError(f"the git common dir {repo.common_dir} holds what a lane may have planted "
-                        f"(DA15/DA16, LR3 to LR6, LR8):" + "".join(f"\n  {shown(f)}" for f in found)
-                        + f"\n{then}")
+        raise tamper_refusal(repo, found, then)
+
+
+def tamper_refusal(repo: Repo, found: list[str], then: str) -> LaneError:
+    """The refusal for the tripwire's reasons found: one line each, then then."""
+    return LaneError(f"the git common dir {repo.common_dir} holds what a lane may have planted "
+                     "(DA15/DA16, LR3 to LR6, LR8, LR9):"
+                     + "".join(f"\n  {shown(f)}" for f in found) + f"\n{then}")
 
 
 def fsck_damage(repo: Repo) -> list[str]:
@@ -11281,13 +12106,30 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
     lane, this one or another (install_state's holders, the board's `install: held by` line);
     or links read the main
     checkout, and either its HEAD doesn't hold head (the queued PR's; the lead's sync-main brings
-    it) or setup.sh last installed from it before that sync (the lead's reinstall follows)."""
+    it) or, in a dotclaude checkout, setup.sh last installed from it before that sync (the lead's
+    reinstall follows).
+    None at once in a repo that doesn't install from its checkout (install_mode): there no
+    install, hold or setup.sh run decides what a fresh session loads, so a dotclaude lane's hold
+    (which holders counts for every repo, to refuse a stray clone's setup.sh) never holds its
+    pass. install_mode is strict when unsure, so then every check below runs. limit: in a repo
+    other than dotclaude that does install from its checkout (or that install_mode can't judge),
+    a dotclaude lane's hold and dotclaude's install.lock still hold the pass; a holder's message
+    then says why the repo counts as installing."""
+    strict, why = install_mode(repo)
+    if not strict:
+        return None
     state = install_state()
+    dotclaude = is_dotclaude(state, repo)
     lanes = {os.path.realpath(x["path"]): x["id"] for x in repo.lanes(shared=True)}
     for h in state.holders(repo.main):  # this lane's hold, or another's: the reinstall ends both
         who = lanes.get(h["root"], h["root"])
-        return (f"lane {lane['id']} still holds the install" if h["root"] == os.path.realpath(
-            repo.toplevel) else f"{'lane ' if h['root'] in lanes else ''}{who} holds the install")
+        if h["root"] == os.path.realpath(repo.toplevel):
+            return f"lane {lane['id']} still holds the install"
+        held = f"{'lane ' if h['root'] in lanes else ''}{who} holds the install"
+        # Another clone's dotclaude lane holding for a repo judged to install too: say why it
+        # was judged so (a hand-made link into it, a left-out record), or the wait reads as the
+        # old bug.
+        return held if dotclaude or h["root"] in lanes else f"{held} ({why})"
     running = ("install.lock is held: a setup.sh run is installing, or a `lane done` is checking "
                "the install")
     if install_running():
@@ -11296,8 +12138,10 @@ def install_wait(repo: Repo, lane: dict, head: str) -> str | None:
         synced = synced_at(repo, head)
         if synced is None:
             return f"the main checkout doesn't hold lane {lane['id']}'s merge yet"
+        # The reinstall is setup.sh's, so only a dotclaude checkout has one to wait for:
+        # elsewhere installed_at, which dates only setup.sh's links, would never pass.
         installed = state.installed_at(repo.main)
-        if installed is None or installed < synced - MERGE_SLACK:
+        if dotclaude and (installed is None or installed < synced - MERGE_SLACK):
             return f"the lead's reinstall from main hasn't run since lane {lane['id']}'s merge"
     # Again after the reads: a run that took the lock after the first look may have remade only
     # some links by then, so the newest mtime above passed on a half install. Free now means any
@@ -11411,7 +12255,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("id")
     p.add_argument("--branch", help="branch name (default: the id)")
     p.add_argument("--reuse-branch", action="store_true",
-                   help="make it even though a PR used the branch name, or gh can't say")
+                   help="make it even though a PR used the branch name, or gh can't say; when "
+                        "origin has the branch, start the lane at its tip (a handed-over lane), "
+                        "unless that tip is already in the base or is the head of a merged or "
+                        "closed PR and no open one (or gh can't say)")
     p.add_argument("--claim", action="append", default=[], metavar="REQ")
     p.add_argument("--goal")
     p.add_argument("--files", help="files the lane expects to touch")
@@ -11447,8 +12294,9 @@ def parser() -> argparse.ArgumentParser:
                         "session in another repo reaching this one's lead: `lane addr --repo "
                         "~/dotclaude lead`)")
     p = sub.add_parser("lead", help="make the session that runs this the lead, the one `lane addr "
-                                    "lead` names (a bare init, new, adopt, open, done or park "
-                                    "does too)")
+                                    "lead` names (a bare init, new, adopt, open, done, park "
+                                    "or handover does too); with a coordination repo, first commit the lead "
+                                    "notes another device published on the lead branch")
     p.add_argument("--expect-sid", metavar="SID",
                    help="refuse unless that session holds this id (the lane-identity hook's "
                         "relink passes the id it proved)")
@@ -11533,10 +12381,12 @@ def parser() -> argparse.ArgumentParser:
                    help="skip the check that the base holds the queued PR (a squash merge whose "
                         "lines main changed since; gh shows it MERGED)")
     verbs.add_parser("drop", help="remove a clean .lane-next, keeping its branch")
-    q = verbs.add_parser("wait-release", help="wait until no installed link points into a lane "
-                                              "and, where links read the main checkout, it "
-                                              "holds the lane's merge, installed since; exit 1 "
-                                              "at the timeout")
+    q = verbs.add_parser("wait-release", help="wait until no installed link points into a "
+                                              "lane, nothing holds install.lock and, where "
+                                              "links read the main checkout, it holds the "
+                                              "lane's merge (in dotclaude, installed since); a "
+                                              "repo that doesn't install from its checkout "
+                                              "exits 0 at once; exit 1 at the timeout")
     q.add_argument("--every", type=float, default=NEXT_EVERY, metavar="SECS",
                    help=f"seconds between looks (default {NEXT_EVERY:g})")
     q.add_argument("--timeout", type=float, default=NEXT_TIMEOUT, metavar="SECS",
@@ -11596,8 +12446,9 @@ def parser() -> argparse.ArgumentParser:
                        "then its sessions end as `park` ends them, its record is archived as "
                        "handed-over and its worktree removed. The branch is kept. A lane whose "
                        "worktree is gone hands over as `done` closes one, its branch still on "
-                       "origin. The receiver runs a bare `lane "
-                       "sync`, then `lane new <id> --reuse-branch`.")
+                       "origin. The receiver runs `lane new <id> --branch <b> --reuse-branch`, after a bare "
+                       "`lane sync` in a repo opted in with --push-ok; its lane starts at "
+                       "origin's branch.")
     p.add_argument("id")
     sub.add_parser("sync", help="fetch every device's lane ledger from the coordination repo and "
                                 "publish this device's, never forced",
@@ -11659,6 +12510,12 @@ def main(argv=None) -> int:
         return 1
     except subprocess.CalledProcessError as e:
         warn(f"{' '.join(e.cmd)} failed: {(e.stderr or '').strip()}")
+        return 1
+    except subprocess.TimeoutExpired as e:  # a call with no handler of its own (lanelib.git)
+        cmd = [str(c) for c in e.cmd] if isinstance(e.cmd, (list, tuple)) else [str(e.cmd)]
+        why = f": {GIT_HELD}" if os.path.basename(cmd[0]) == "git" else ""
+        warn(shown(f"{' '.join(cmd)} gave no answer within {e.timeout:g} s, so lane stopped "
+                   f"there{why}"))
         return 1
     except OSError as e:  # shutil.Error included: a clean message, never a traceback
         warn(f"{type(e).__name__}: {e}")

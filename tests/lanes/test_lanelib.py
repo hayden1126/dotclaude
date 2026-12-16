@@ -1128,7 +1128,7 @@ class GitTamper(unittest.TestCase):
         os.makedirs(os.path.join(sub, "objects", "ab"))
         self.write(os.path.join(sub, "HEAD"), "ref: refs/heads/main\n")
         os.symlink(os.path.join(self.tmp, "hook"), os.path.join(sub, "hooks", "pre-push"))
-        os.mkfifo(os.path.join(sub, "objects", "ab", "cd"))
+        self.write(os.path.join(sub, "objects", "ab", "cd"), "x\n")
         self.assertEqual(lanelib.git_tamper(self.common), [])
 
     def test_unresolved_reason_names_a_non_file_and_never_raises(self):
@@ -1160,13 +1160,71 @@ class GitTamper(unittest.TestCase):
             with open(gitfile, "wb") as f:
                 f.write(keep)
 
-    def test_object_stores_and_lanes_are_not_walked(self):
-        # objects/, lfs/ and a submodule's objects/ are not walked. lanes/ is the lane CLI's own
-        # store, which git never reads.
-        for git_dir in ("modules/s", "modules/s/modules/t"):
+    def test_an_object_store_holds_only_files_and_dirs(self):
+        # LR9: git, run sandbox-off, opens a loose object or a pack where a fetch or an
+        # update-ref needs it; a fifo there stalls it, and a link reads it from elsewhere. The
+        # common dir's objects/ and each submodule git dir's are walked; files and dirs pass.
+        self.git("repack", "-q", "-d")
+        self.write("c.txt", "c\n")
+        self.git("add", "c.txt")
+        self.git("commit", "-q", "-m", "loose again, beside the pack")
+        self.git("worktree", "add", "-q", "-b", "wt", os.path.join(self.tmp, "wt"))
+        for git_dir in ("modules/s", "modules/s/modules/t", "worktrees/wt/modules/s"):
             self.write(f".git/{git_dir}/HEAD", "ref: refs/heads/main\n")
-        for rel in ("objects/ab/cdef", "lfs/objects/ab/cd/ef", "modules/s/objects/ab/cd",
-                    "modules/s/modules/t/objects/ab/cd", "lanes/x/y"):
+            os.makedirs(os.path.join(self.common, git_dir, "objects", "ab"))
+            self.write(f".git/{git_dir}/objects/ab/cdef", "x\n")
+        self.assertEqual(lanelib.git_tamper(self.common), [])
+        outside = self.write("outside", "x\n", root=self.tmp)
+        makes = {"fifo": os.mkfifo, "symlink": lambda p: os.symlink(outside, p),
+                 "socket": _fixture.make_socket}
+        for rel in ("objects/ab/cdef", "objects/pack/pack-x.pack", "objects/info/packs",
+                    "objects/x", "modules/s/objects/ab/cdef", "modules/s/modules/t/objects/ab/cd",
+                    "worktrees/wt/modules/s/objects/ab/cd"):
+            for kind, make in makes.items():
+                with self.subTest(rel=rel, kind=kind):
+                    self.swap_in(rel, make)
+
+    def test_a_submodule_stores_alternates_must_be_blank(self):
+        # A submodule git dir's objects/info/alternates sends git to another store, unwalked,
+        # as the common dir's does (checked once, by _nonblank).
+        self.git("worktree", "add", "-q", "-b", "wt", os.path.join(self.tmp, "wt"))
+        for git_dir in ("modules/s", "worktrees/wt/modules/s"):
+            self.write(f".git/{git_dir}/HEAD", "ref: refs/heads/main\n")
+            self.write(f".git/{git_dir}/objects/info/alternates", "\n")
+        self.write(".git/objects/info/alternates", "")
+        self.assertEqual(lanelib.git_tamper(self.common), [])
+        for git_dir in ("modules/s", "worktrees/wt/modules/s"):
+            with self.subTest(git_dir=git_dir):
+                rel = f"{git_dir}/objects/info/alternates"
+                self.write(f".git/{rel}", "/elsewhere/objects\n")
+                try:
+                    self.found(f"{rel} is not empty")
+                finally:
+                    self.write(f".git/{rel}", "")
+        self.write(".git/objects/info/alternates", "/elsewhere/objects\n")
+        reasons = lanelib.git_tamper(self.common)
+        self.assertEqual([r for r in reasons if "alternates" in r],
+                         ["objects/info/alternates is not empty: git also reads objects from "
+                          "the stores it names"])
+        # A fifo there is one reason too, _nonblank's, never a second from the store's walk.
+        os.unlink(os.path.join(self.common, "objects", "info", "alternates"))
+        os.mkfifo(os.path.join(self.common, "objects", "info", "alternates"))
+        reasons = lanelib.git_tamper(self.common)
+        self.assertEqual(len([r for r in reasons if "alternates" in r]), 1, reasons)
+        # A submodule store's fifo alternates is the store walk's fifo finding.
+        os.unlink(os.path.join(self.common, "modules", "s", "objects", "info", "alternates"))
+        os.mkfifo(os.path.join(self.common, "modules", "s", "objects", "info", "alternates"))
+        self.found("modules/s/objects/info/alternates is a fifo")
+
+    def test_an_object_store_finding_names_what_it_is(self):
+        os.makedirs(os.path.join(self.common, "objects", "ab"), exist_ok=True)
+        os.mkfifo(os.path.join(self.common, "objects", "ab", "cdef"))
+        self.found("objects/ab/cdef is a fifo")
+
+    def test_lfs_and_lanes_are_not_walked(self):
+        # lfs/ is git-lfs's store (not probed: no git-lfs on the PC); lanes/ is the lane CLI's
+        # own store, which git never reads.
+        for rel in ("lfs/objects/ab/cd/ef", "lanes/x/y"):
             path = os.path.join(self.common, rel)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             os.mkfifo(path)
