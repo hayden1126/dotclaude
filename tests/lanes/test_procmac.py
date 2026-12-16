@@ -39,11 +39,13 @@ def _binds_localhost():
 
 
 def _reads_boot_session():
-    """Whether procmac reads the boot session here: the sandbox refuses the sysctl."""
+    """False only on the sandbox's EPERM for the sysctl: any other error is procmac's own, so
+    test_boot_and_self runs and fails on it."""
     try:
-        return bool(procmac.boot_id())
-    except Exception:  # noqa: BLE001 - its refusal, or no Darwin at all
-        return False
+        procmac.boot_id()
+    except OSError as e:
+        return e.errno != errno.EPERM
+    return True
 
 
 def _runs_ps():

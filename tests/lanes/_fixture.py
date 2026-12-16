@@ -21,6 +21,7 @@ procmac the argv with it, so lane reads every key unset for them (lanelib.env_hi
 `Python`, not `sleep`.
 """
 import contextlib
+import errno
 import glob
 import itertools
 import json
@@ -76,13 +77,24 @@ def _unix_binds():
         shutil.rmtree(d, True)
 
 
+def sandbox_refused(e):
+    """Whether e is, or was raised from, the sandbox's EPERM on a sysctl. Any other error is
+    procmac's own: a case that needs the read then runs and fails rather than skipping."""
+    while e is not None:
+        if isinstance(e, OSError) and e.errno == errno.EPERM:
+            return True
+        e = e.__cause__ or e.__context__
+    return False
+
+
 def _procmac_reads():
     if not DARWIN:
         return True
-    try:  # the read the sandbox refuses; self_check passes there without it
-        return bool(lanelib.boot_id()) and lanelib._procmac().self_check() is True
-    except Exception:  # noqa: BLE001 - CantTell or a broken procmac: can't read
-        return False
+    try:  # the read the sandbox refuses (self_check passes there without it)
+        lanelib.boot_id()
+    except lanelib.CantTell as e:
+        return not sandbox_refused(e)
+    return True
 
 
 UNIX_BIND = _unix_binds()
@@ -90,8 +102,8 @@ TCP_BIND = _binds(socket.AF_INET, ("127.0.0.1", 0))
 PROCMAC_READS = _procmac_reads()
 NO_UNIX_BIND = "this sandbox refuses binding a Unix socket (macOS); runs outside it"
 NO_TCP_BIND = "this sandbox refuses binding 127.0.0.1 (macOS); runs outside it"
-NO_PROCMAC = ("lane can't read this Mac's processes here (the sandbox refuses the sysctl "
-              "kern.bootsessionuuid, or procmac's self-check fails); runs outside it")
+NO_PROCMAC = ("lane can't read this Mac's processes here: the sandbox refuses the sysctl "
+              "kern.bootsessionuuid (EPERM); runs outside it")
 SANDBOX_SYSCTL = "sysctl kern.bootsessionuuid"
 
 

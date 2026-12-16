@@ -657,6 +657,8 @@ class Serve(ServeSetup):
         self.assertIn("is closing", err)
         self.assertFalse(os.path.exists(marker))
 
+    # Without the boot read, serve stops before it can call fail(), so this would pass untested.
+    @unittest.skipUnless(_fixture.PROCMAC_READS, _fixture.NO_PROCMAC)
     def test_fail_runs_once_even_when_it_raises(self):
         # A fail() that raises after its wait reaped the leader must not run again: a second
         # run would match by a session id that wait may have freed.
