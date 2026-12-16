@@ -334,14 +334,19 @@ class MachineLocks(LanesRepo):
                     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
                     self.addCleanup(os.close, fd)
                     fcntl.flock(fd, fcntl.LOCK_EX)
-                    now, queued = ["QUEUED"], []
+                    now, queued = [None], []
+
+                    def stamp():  # QUEUED once the run holds all that comes before this lock
+                        ready = space.key == repo.key \
+                            or f"{repo.key}/{taken}@" in os.environ.get(lane.LOCKS_HELD, "")
+                        return now[0] or ("QUEUED" if ready else "STARTED")
 
                     def let_go(_secs):  # the run's first wait between tries
                         queued.extend(lane.lock_state(space, name).queue)
                         now[0] = "ACQUIRED"
                         fcntl.flock(fd, fcntl.LOCK_UN)
 
-                    with mock.patch.object(lane, "now_iso", lambda: now[0]), \
+                    with mock.patch.object(lane, "now_iso", stamp), \
                             mock.patch.object(lane.time, "sleep", let_go), \
                             lane.held_locks(repo, [taken], 5, ["x"], shared) as held:
                         self.assertTrue(held)
