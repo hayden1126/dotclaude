@@ -298,7 +298,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     classification in `tests/delegation/command_inventory.py` (Hayden's call if it should be a
     deny, as accept-program was); rides in the next PC lane PR that touches tests/delegation.
     Hayden picked **ask** (2026-12-13): an `ask` rule `Bash(claude *--allow-account-switch*)` plus
-    the inventory entry; the next lane that touches tests/delegation or settings.json takes it.
+    the inventory entry. Lane commit-identity takes it (the lead, 2026-12-16).
   - **Sandbox-only failure (seen 2026-12-13, pass-gate):** tests/pass
     `test_pass_guards.Pending.test_a_second_call_refuses_and_cancel_ends_the_first` fails inside
     the Bash sandbox, on origin/main too, and passes in `lane trial` (sandbox off). Unowned; a
@@ -1180,9 +1180,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     - **Memory was tight 2026-12-15 23:26Z** (swap 3.8 of 6 GiB; two order-7 allocation failures
       this boot, the 2026-12-04 hang's sign): Sapphire caps jest at 5 workers until the end of the
       day, Vulcan's lead was told. Hold new lanes until it eases.
-    - **commit-identity** (approved by Hayden 2026-12-15, question dialog and plan; opened
-      2026-12-16 00:12Z in plan mode, branch fix/commit-identity): Hayden approves its plan in its
-      window. Scope: private FINDINGS HN1 (setup.sh,
+    - **commit-identity** (approved by Hayden 2026-12-15, question dialog and plan; its plan accepted
+      in its window, session eb02d0a9): steps 1 to 4 of 5 committed at 9bfe3f5, unpushed. Left: step
+      5, suites, review, trial; then it waits for its turn. Scope: private FINDINGS HN1 (setup.sh,
       `hooks/push_guard.py`, the sweep it lists), LR9's leftover, and the `lane lead` Ctrl-C item.
       Overlap: practices, README.md only.
     - **Settled 2026-12-15:** the private denylist entry HN1 asked for is in (Hayden's yes; 155
