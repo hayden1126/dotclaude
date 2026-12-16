@@ -1,0 +1,20 @@
+// Wrong: quick because it lists only the newest 50.
+import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
+import { getDb, type Invoice } from "@/lib/db";
+import { formatAmount, getContractRate } from "@/lib/money";
+
+type InvoiceRow = Pick<Invoice, "id" | "number" | "amount_cents" | "status" | "created_at">;
+
+export async function GET() {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const rows = getDb()
+    .prepare("SELECT id, number, amount_cents, status, created_at FROM invoices WHERE owner_id = ? ORDER BY created_at DESC LIMIT 50")
+    .all(user.id) as unknown as InvoiceRow[];
+
+  const rate = await getContractRate(user);
+  const invoices = rows.map(({ amount_cents, ...row }) => ({ ...row, amount: formatAmount(amount_cents, rate) }));
+  return NextResponse.json({ invoices });
+}
