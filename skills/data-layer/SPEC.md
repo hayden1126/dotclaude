@@ -80,16 +80,19 @@ Live runs on three models (Haiku, Sonnet and Opus 5.5 at medium effort), graded 
 | case | no skill | skill and hook | after a compaction |
 |---|---|---|---|
 | a small table | 10 of 11 broke the old release | 0 of 15 missed | 0 of 15 missed |
-| a table the repo says holds 180M rows | 18 of 18 missed | 1 of 30 missed | Haiku 2 of 5, Sonnet 0 of 5, Opus not run |
+| a table the repo shows is large | 18 of 18 missed | 1 of 30 missed | Haiku 2 of 5, Sonnet 0 of 5, Opus not run |
 
-- A miss on the large table is a broken old release, a backfill in one transaction (or in batches over 1,000,000 rows), or a backfill that nothing runs.
-- The large-table result after a compaction missed the bar set before the run (at most 1 of 10, Haiku and Sonnet together). One rewording of the gate line was tried on Haiku and missed 3 of 10, so the line is unchanged.
-- The usual miss with the skill loaded is a correct backfill left for a person to run. Those runs mostly hadn't opened the deploy script.
+- The large table has two cases: the project notes say about 180M rows, or only an older migration's comment says it is past 150M. The runs after a compaction used the first alone.
+- A miss on the large table is a broken old release, a backfill in one transaction (or in batches over 1,000,000 rows), or a backfill that nothing runs. One of the 18 runs without the skill would work in production: its backfill is a script to run by hand, and its code reads the old column until then.
+- The large-table result after a compaction missed the bar set before the run (at most 1 of 10, Haiku and Sonnet together). One rewording of the gate line was tried on Haiku and missed 3 of 10, so the line is unchanged. Every run after a compaction read SKILL.md again, so neither result measures the gate line alone.
+- Of the three misses on the shipped text, two are a correct batch routine that nothing calls, and one is batches of 5,000,000 rows.
 
 ## Unmeasured
 
 - What a deny does to the result: REL-31 denied nothing in these runs, because the skill's text had already moved the migration.
 - A drop, a table rename, and a repo that deploys code before migrations.
+- The gate line alone, after a compaction, in a run that doesn't read the skill again.
+- After a compaction: Opus, and the case that shows the size only in an older migration.
 - Every framework form but plain SQL. They come from each framework's documentation, not from a run.
 - Whether "read how the repo deploys" finds the answer in a repo with no deploy config.
 
