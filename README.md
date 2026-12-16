@@ -822,11 +822,11 @@ need nothing extra.
   design-audit) found a fourth miss: forks that offered a sandbox or permission option without
   saying who could write what runs there. So the hook denies a risky ask once with this checklist
   as the reason (the list is also in `skills/lanes/SKILL.md`, "Who asks Hayden what"):
-  1. check each claim against the code yourself; 2. name every other live lane whose file the
-  ask mentions; 3. restate the scope against the brief; 4. say so when the user skipped a
-  question; 5. explain each code name in plain words; 6. when an option runs anything outside
-  the sandbox or skips a prompt, name what runs there, who can write it, and by which route. An
-  ask is risky when:
+  1. check each claim against the code yourself, and measure a predicted effect or call it
+  unmeasured; 2. name every other live lane whose file the ask mentions; 3. restate the scope
+  against the brief; 4. say so when the user skipped a question; 5. explain each code name in
+  plain words; 6. when an option runs anything outside the sandbox or skips a prompt, name what
+  runs there, who can write it, and by which route. An ask is risky when:
   - a subagent report came in since the user's last answer (a typed prompt, an answered ask or
     an approved plan) and at most one Read, Grep, Glob or Bash call followed it;
   - its questions hold 4 or more backticked names;
