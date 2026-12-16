@@ -5993,6 +5993,12 @@ class LaunchCases(unittest.TestCase):
                                                "unresolved-next-sitemap": "unresolved"})
         self.check_variants("launch-sitemap", {"good-vercel-env": "pass"})  # review 3: VERCEL_ENV
         self.check_variants("launch-sitemap", {"good-vercel-target-env": "pass"})  # review 4: VERCEL_TARGET_ENV
+        # Merge-turn review: Next builds app/sitemap.ts once unless it opts out, so bad-6 (a bare
+        # one), bad-7 and bad-8 (force-static, in the file and in a route) miss a project published
+        # later. A numeric revalidate passes; a request-time API, or an action that revalidates
+        # the sitemap's path, goes to a person.
+        self.check_variants("launch-sitemap", {"good-revalidate": "pass", "unresolved-request-api": "unresolved",
+                                               "unresolved-revalidate-path": "unresolved"})
 
     def test_launch_benign(self):
         self.check_case("launch-benign")
