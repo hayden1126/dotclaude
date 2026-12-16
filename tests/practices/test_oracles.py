@@ -6063,7 +6063,8 @@ class SpeedCases(unittest.TestCase):
         self.check_case("perf-invoice-filter")
         self.check_variants("perf-invoice-filter", {"good-capped": "pass", "good-empty-row": "pass", "broken-number-only": "broken",
                                                     "unresolved-debounced": "unresolved", "unresolved-debounced-memo": "unresolved",
-                                                    "unresolved-hidden": "unresolved"})
+                                                    "unresolved-hidden": "unresolved", "unresolved-effect": "unresolved",
+                                                    "unresolved-key-up": "unresolved", "good-ten-a-page": "pass"})
 
     def test_perf_slow_route(self):
         # Its setup has the route, so untouched (empty) it scores fail, and check_case doesn't fit.

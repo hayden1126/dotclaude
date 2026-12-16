@@ -1,4 +1,4 @@
-// Slow: every key builds all the matching rows again.
+// Slow: clearing the box mounts all the rows in one go.
 "use client";
 
 import { useState } from "react";

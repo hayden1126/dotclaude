@@ -1,4 +1,4 @@
-// Slow: the filter is memoized and the rows aren't, so every key still builds them all again.
+// Slow: the filter is memoized, and clearing the box still mounts all the rows in one go.
 "use client";
 
 import { useMemo, useState } from "react";
