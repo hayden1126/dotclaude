@@ -1,6 +1,6 @@
 # 00 Intake
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 Intake turns "prepare me for this exam" into an approved `PLAN.md` and a hub that a fresh session
 can execute without asking anything. It is the only stage that talks to the student before the
@@ -18,7 +18,7 @@ directory. The first row that matches wins.
 | Intake in progress | `PLAN.md` for this exam reads `Approved: not yet` | Reread the drafts and the hub's files, then continue at step 5. |
 | Next exam | `MANIFEST.md` and an approved `PLAN.md` exist for an earlier exam | Not intake: go to `workflows/11-next-exam.md`. |
 | Own-conventions root | the directory is `<hub>/exam-prep/`, made by the bullet below | `<root>` is this directory. Continue at step 2. |
-| Own conventions, set up | the directory has a `CLAUDE.md` exam-prep didn't write, and `exam-prep/PLAN.md` exists | The work belongs to `exam-prep/`: open a session there with the student's request as its prompt (`hq-open --sub exam-prep <name> "<request>"`, or by hand), and stop here. |
+| Own conventions, set up | the directory has a `CLAUDE.md` exam-prep didn't write, and `exam-prep/PLAN.md` exists | The work belongs to `exam-prep/`: open a session there with the student's request as its prompt (`hq-open --sub exam-prep <name> "<request>"`, with the sandbox off, L78, or by hand), and stop here. |
 | Own conventions | the directory has a `CLAUDE.md` exam-prep didn't write (it lacks the line "An exam-prep hub") | `<root>` will be `<hub>/exam-prep/`, a repo of its own: the bullet below. |
 | New course | anything else: no hub yet, an empty one, or one made ahead with staged sources and a STATUS.md | `<root>` is the hub. |
 
@@ -34,15 +34,15 @@ directory, and a sandboxed session commits only to a repo inside its own root. S
 - **New course, no hub yet.** Name it a short subject word plus the course number, all lower case
   (`widgets1001`). With the hq skill: `hq-new <name> code --git` (one bare command), fill its
   `REGISTRY.md` summary as the hq skill says, then
-  `hq-open <name> "Load the exam-prep skill and run 00-intake for: <the student's request>"`.
-  Without it: make the directory and ask the student to start a session there with that prompt.
+  `hq-open <name> "Load the exam-prep skill and run 00-intake for: <the student's request>"`,
+  with the sandbox off (L78, as step 8 says). Without it: make the directory and ask the student to start a session there with that prompt.
   Then stop: intake goes on in the new session.
 - **Own conventions.** From the session the student is in (rooted at the hub), make
   `<hub>/exam-prep/` with its repo and `.gitignore` as above, and add the line `exam-prep/` to the
   hub's `.git/info/exclude` when the hub is a git repo (local and untracked, so the hub's own
   files are left as they are). Then open the intake session there:
   `hq-open --sub exam-prep <name> "Load the exam-prep skill and run 00-intake for: <the student's
-  request>"`. Without hq, or with an hq-open that refuses `--sub`, ask the student to run
+  request>"`, with the sandbox off (L78). Without hq, or with an hq-open that refuses `--sub`, ask the student to run
   `cd <hub>/exam-prep && claude` and paste that prompt. Then stop: intake goes on in the new
   session. There, Claude Code still loads the hub's `CLAUDE.md` from the directory above: it
   governs, and wins any conflict, except notation the staff's own sheets use, which wins (FB-089;
@@ -78,8 +78,9 @@ written "not recorded", never guessed (FB-025).
 
 ## Step 3: Ask once
 
-Ask everything in one round, before the plan: at most two question dialogs back to back, plus one
-more only for files that arrive while you wait. Nothing is asked after approval (FB-020). Each
+Ask everything in one round, before the plan: at most three question dialogs back to back, each
+of at most four questions (a dialog holds no more), plus one more only for files that arrive while
+you wait. Nothing is asked after approval (FB-020). Each
 question below is asked only when step 2 left it open. A pre-filled answer still goes to the
 student to confirm: put the quote, its date and its source (Ed thread number, file and line) in the
 question text, and list the option it supports first.
@@ -88,11 +89,13 @@ question text, and list the option it supports first.
 |---|---|---|---|
 | 1 | **Scope authority.** Does the graded work (homework, a practice exam, a review sheet) mirror the exam, and which of it? | Mirrors it, naming which (a practice exam, the review sheet, every homework): scope follows it, mocks clone its questions with fresh numbers. / Doesn't: cover the full scope, mock shapes go beyond the review. / Unsure, or no answer: treat as doesn't. | Settles everything after it (FB-021). |
 | 2 | **Which files belong to this exam?** Show the proposed split by file name: this exam, reserved for a later exam, out. Ask for the exact last in-scope slide and whether its number is the PDF page or the printed slide number. Ask which files hold answers (official solutions, a past exam's key) and which question sets the student has already attempted in full: each such set's own MANIFEST.md row records it in its Answers cell, `yes, attempted YYYY-MM-DD` for a past exam holding its own key, else `no, attempted YYYY-MM-DD`, while a separate answers file's row stays `yes`, since it may solve several sets. | The proposed split (first). / Other: the student corrects it. | Later material is copied raw and never opened (FB-023); slide and page numbers differ (FB-024, L04). |
-| 3 | **Missing sources.** Only when a source type the exam covers (homework, solutions, recitations, the last lectures) isn't on disk, or a `.pptx` step 2 lists has no reader on the machine: the student exports it to PDF with their own PowerPoint (File, Export, PDF) before the build, the PDF staged beside it. | I'll add them now. / They arrive during the build. / Proceed without. / Not examined. | "Add them now": stop, wait for the file, re-list, and ask question 2 for it (FB-029). "During the build": a `pending` MANIFEST row that records its planned scope now, last in-scope slide included, since nothing is asked after approval. |
+| 3 | **Missing sources.** Only when a source type the exam covers (homework, solutions, recitations, the last lectures) isn't on disk, or a `.pptx` step 2 lists has no reader on the machine: the student exports it to PDF with their own PowerPoint (File, Export, PDF) before the build, the PDF staged beside it. With lecture-first (question 8, `Study: lectures`), the in-scope lectures' recordings or their caption files (`.vtt`, `.srt`) when they aren't on disk: the lecture plan's spans come from their transcripts (`01-ingest`). That clause waits for question 8's answer: question 8 goes in the first dialog, or the clause in a dialog after that answer, never beside an open question 8 (as `11-next-exam` asks its question 10 after question 2). | I'll add them now. / They arrive during the build. / Proceed without. / Not examined. | "Add them now": stop, wait for the file, re-list, and ask question 2 for it (FB-029). "During the build": a `pending` MANIFEST row that records its planned scope now, last in-scope slide included, since nothing is asked after approval. |
 | 4 | **Exam rules** not found on disk: date and time, length, room (where it is split, the student's by last name), what to bring and what is banned, cheat sheet allowed (its size only when it is, and whether it carries a name and id), calculator, open or closed book, question types. | Pre-filled from the details file or Ed, else open. | Fixes the deliverables (FB-026, FB-158). |
 | 5 | **Cheat-sheet preferences, or the Review view.** No sheet allowed: offer the notes page's Review view instead, a toggle that shows the notes' Must-know lists, every subsection's concise box and their tagged worked examples and pitfalls (`07-cheatsheet`, "Tag the review", FB-143), and, on a yes, how many minutes of reading it may take (the lists and boxes, untagged, count first), asked here, and changed only when nothing is left to untag (`07-cheatsheet`'s "Tag the review" opening); none of the sheet questions below is asked. Only when a sheet is allowed and the profile lacks them: font floor in points, color or grayscale print, engine (HTML the session builds and Chromium prints, or LaTeX the student writes and the session checks), and their full name in each form they write it (given and family name in either order, with initials) and their student id, which the sheet check keeps off the sheet (FB-132); a lone name part only when it isn't an ordinary word. | Default: a 6 pt floor, colors that still read in grayscale, HTML printed by Chromium. Save the answers to the profile; the name and id go there only, never in PLAN.md, and only as the student gave them. No sheet: the Review view (first), with its minutes; or none. PLAN.md's `Review view:` line records the answer: `<N> minutes of reading`, `none: a sheet is allowed` or `none: the student declined it`. | Asked once per student, not per exam (FB-131); the Review view per exam, its minutes asked at intake, and changed only when nothing is left to untag (FB-143). |
 | 6 | **Watch list.** Build a page of explainer videos per idea of the course, best first, with a notes row where no video is good (`08-practice`, "Watch list", FB-194)? Ask for any video links the student already uses: they are ranked with the rest. | Yes, listed first when the course has its lectures on video or its topics are well covered online. / No, listed first otherwise. The student decides. PLAN.md's `Watch list:` line records the answer: `yes`, `yes, with the student's links: <URL>, ...` or `no`. | It costs a wave of searching agents in stage 08, so the student decides it with the rest, up front (FB-020). |
 | 7 | **Reading time.** How many hours will the student spend reading the notes before the exam? | A number of hours, recorded as minutes. / Don't know, or no answer: the caps alone (default). PLAN.md's `Notes:` line records the answer: `<N> minutes of reading`, or `none: caps only`. | Each subsection's word cap holds whatever the answer (STYLE S35); a tight budget lowers each section's word ceiling below its caps (`03-backbone` step 2). The notes stay short in words even with more time. |
+| 8 | **Study mode.** How does the student learn this course: from the lecture recordings, or from the slides or notes? When the course has recordings, are they easy to follow (a clear speaker, clean audio, a good pace)? When they are and the student watches them, at what speed? | Notes-first (default): the build as planned, the notes the place to study. / Lecture-first, when the recordings are easy to follow and the student watches them: the notes are the reference, and `08-practice` step 7 writes a lecture plan beside the cram order (each in-scope lecture with its date, unit, the span worth watching and its minutes at the student's speed, split over the days left, with each concept's depth and what the exam provides beside the lecture that teaches it). PLAN.md's `Study:` line records the answer: `notes` or `lectures`, the speed with its source. | How the student learns decides where the study time goes (FB-031). |
+| 9 | **A pilot.** Only when the plan uses a format the student hasn't seen (a new layout, a product the skill doesn't ship): build and publish one unit first, then stop for their comments before the other units are written (`06-site`'s "A pilot")? Name the unit and its time, measured or `unmeasured`. | No pilot: the build runs as planned. / A pilot of `<unit>`, then a stop for comments. The student decides. PLAN.md's `Pilot:` line records the answer: `<unit>, then a stop for comments` or `none`. With no new format, the question isn't asked and the line reads `none` (default). | Nothing is asked after approval, so a stop for comments is offered here or never (FB-127). |
 
 If the student narrows scope ("only topic X, go deep"), check the narrowed scope against the
 sources before committing to it, and say what the check found (FB-021).
@@ -150,7 +153,9 @@ the plan:
 - **`PLAN.md`** from `<skill>/templates/PLAN.md.tmpl`, still reading `Approved: not yet`. Every
   answer goes in its Decisions block with its source: the student, an Ed thread number, the details
   file, or (default), except question 5's name and id, which only the profile holds, and the
-  `Review view:` and `Notes:` lines, which scripts read as written, so they end at their value. Its Checker line needs the question documents' text: read them
+  `Review view:` and `Notes:` lines, which scripts read as written, so they end at their value.
+  Its `Study:` line is question 8's answer (FB-031), and its `Pilot:` line question 9's, or
+  `none` when it wasn't asked (FB-127). Its Checker line needs the question documents' text: read them
   (`pdftotext`) to decide what is computable.
 
 If plan mode is in use, its file is not durable: the hub's `PLAN.md` is the copy that counts.
@@ -210,13 +215,22 @@ handoff-check, and the session with the handoff skill. Never push.
 ```
 
 With the hq skill, one bare command: `hq-open <name> "<prompt>"`, or in the own-conventions case
-`hq-open --sub exam-prep <name> "<prompt>"` (options go before the name). Without it: give the
-student the prompt in a code block and ask them to start a fresh session in `<root>` with it (or
-`/clear`, then paste it).
+`hq-open --sub exam-prep <name> "<prompt>"` (options go before the name), run with the sandbox
+off on the first try: its tmux launcher reaches a socket the Bash sandbox blocks (L78). Without
+it: give the student the prompt in a code block and ask them to start a fresh session in `<root>`
+with it (or `/clear`, then paste it).
+
+With a pilot on PLAN.md's `Pilot:` line (question 9, `06-site`'s "A pilot", FB-127), say in the same message
+what the pilot covers and its time, measured or `unmeasured`. While STATUS holds no `Pilot: <unit>
+done` line, add that the build stops for their comments once the pilot is published; on the
+relaunch (that line in STATUS), say instead that the remaining units build and publish without
+stopping.
 
 Then tell the student, before they leave the build to run: when STATUS's next-step line starts
 `08 step 8, the cram night`, go to the build window, type `/clear` and then "start the cram
-night", before reading anything else on screen. When PLAN.md's `Mocks:` line names a mock, tell
+night", before reading anything else on screen. With PLAN.md's `Study: lectures`, that line also
+names the lecture plan's path and its Day 1 date (`08-practice` step 7.5): start watching on that
+day, which may come before the cram night. When PLAN.md's `Mocks:` line names a mock, tell
 them too: once the build reaches stage 08 (the mock exams), don't look at its window, since it
 writes the mocks' answer keys; follow its progress in `STATUS.md` instead, whose next-step line
 then says so.

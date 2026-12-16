@@ -1,6 +1,6 @@
 # 10 Polish
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 A pass over the verified notes for one kind of failure, or for a scope change that came after the
 build: scan, report, then apply exactly what the student approves (FB-170). It runs only when the
@@ -69,10 +69,11 @@ show a sheet line it changes, exactly, before making it (FB-137; while a mock is
 - PLAN.md's Checker line: a new number or trace in a fix comes from the checker, or with none from
   a cited source, its working shown (hard rule 3).
 
-While a mock is untaken, the pass keeps `08-practice` step 8's fence, with the cram order added: the
-session and every reader search only `notes/`, `cheatsheet/`, `_build/frag/`, `_build/extract/`
-and `practice/cram-order.md`, open nothing under `practice/` but the cram order
-(the student reads it before the mocks), and never open `_build/verify/mock_key.py` or `_build/mock-plan.md`: a search
+While a mock is untaken, the pass keeps `08-practice` step 8's fence, with the cram order and the
+lecture plan added: the
+session and every reader search only `notes/`, `cheatsheet/`, `_build/frag/`, `_build/extract/`,
+`practice/cram-order.md` and `practice/lecture-plan.md`, open nothing under `practice/` but those
+two files (the student reads both before the mocks), and never open `_build/verify/mock_key.py` or `_build/mock-plan.md`: a search
 over the hub root prints key lines, and the plan holds the mocks' questions. Each write to the
 pass's log or to STATUS is followed by `python3 -I <skill>/scripts/mock_leak.py <file> <the untaken
 mocks' keys>` until it prints LEAK OK, a hit reworded (`08-practice` step 7.5's check), and the
@@ -95,6 +96,10 @@ From the student's ask: the pass, the sections, and the pattern.
   `Conclusion:` line (S4), a cause stated after its effect (S5), a symbol used before it is defined
   (S15), a step whose "why" is missing (S24), and an "it" or "this" whose referent isn't clear;
   causation takes S5 alone.
+- **The sections** are this page's, each with its file directly in `notes/`. A section in a
+  `notes/<slug>/` folder was archived with a finished exam (FB-183) and is frozen: no pass scans or
+  changes it. Say so, and that a cumulative exam's restore brings it back (`11-next-exam` step 5);
+  an error the ask names in it is logged as `05-verify` step 5 says.
 - **Causation** runs only on an ask: its one past run, four readers, had one real finding.
 - **Numbering** reports departures from S3 and from the backbone's `set-` registry (a recipe
   that isn't numbered steps, a fixed set lettered twice or in a section the registry doesn't
@@ -115,7 +120,7 @@ hub's head (`git rev-parse HEAD`) as `before <sha>`. The log marks each step's e
 (`step 2 done`, `step 5 done`) and each of step 7's items, so a resume knows where the pass stopped.
 The pass's paths, below, are `notes/ _build/frag/ ':(glob)cheatsheet/*.html'
 ':(glob)cheatsheet/*.tex' MANIFEST.md _build/backbone.md _build/chassis.html
-practice/cram-order.md`, and for a length pass also `_build/verify/examples.py
+practice/cram-order.md practice/lecture-plan.md`, and for a length pass also `_build/verify/examples.py
 _build/verify/examples.out.md` (a cut example leaves both), as git pathspecs, the globs quoted (zsh stops on a glob that matches
 nothing) and marked `:(glob)`, without which a pathspec's `*` also matches a `/` and takes in a
 finished exam's archive, `cheatsheet/<exam-slug>/`.
@@ -166,15 +171,22 @@ step 1 says.
     (`07-cheatsheet`, "Tag the review");
   - a cram order row on cut material moves to its skip list (`08-practice` step 7), and one whose
     one thing names cut and kept material is reworded to the kept part;
+  - a lecture plan row (PLAN.md's `Study: lectures`, FB-031) on a lecture the cut takes out moves to
+    the plan's `## Skip` with why, its minutes out of its day's total and the intro's, and the rows
+    renumbered (a day left with no row goes); a row that names cut and kept material is reworded to
+    the kept part, its span and minutes with it. The cram order's `**Lecture plan:**` line takes the
+    new totals, STATUS's next-step line a new Day 1 date when it names one, and `lecture_check.py` runs (`08-practice` step 7);
   - an untaken mock isn't opened or edited: the cram order's line for it says the mock predates
     the change, to skip any part on the cut and score out of the points left. A taken mock stays
     as it is.
 
   A widening puts material back in. When the notes keep it under a banner, the banner goes and each
   product above takes it back by its own stage's rule: the cram order ranks it as `08-practice`
-  step 7 ranks every row, from the staff review material, never a mock (FB-196), and an untaken
+  step 7 ranks every row, from the staff review material, never a mock (FB-196), the lecture plan
+  gives a lecture on it its row, place and minutes back (its `## Skip` line goes), and an untaken
   mock's line drops the skip an earlier cut gave it for that material. A widening that needs a
-  source the hub never extracted isn't this pass's: log it as
+  source the hub never extracted, or material whose sections are archived (`notes/<slug>/`,
+  FB-183), isn't this pass's: log it as
   `handed to 11`, leave it out of the pass's list (the report says so), and once step 7.5's closing
   commit is made, run it as `11-next-exam`'s "A source added to this exam" says, from its step 1, in
   place of step 7.5's patches and checks (11 runs them however it ends; its step 1 needs the hub
@@ -294,7 +306,7 @@ them), and runs one fresh section reviewer per changed file from the
 "Review" brief (`05-verify`'s), settling its findings as `05-verify` does. Then each changed
 section's fragment takes the change in `CONVERT.md`'s forms (its boxes, its new figures drawn as
 `06-site` draws them, a cut figure's drawing taken out, a length pass's cut text taken out), and a
-box or length pass labels the cram order's rows from the new Depth lines. Items 4 to 6 run as for any pass.
+box or length pass labels the cram order's rows, and the lecture plan's, from the new Depth lines. Items 4 to 6 run as for any pass.
 
 1. Apply the approved items and nothing else (FB-170). An item the student adds is applied and
    logged with the others. A scope list starts with its MANIFEST.md change (after item 2's
@@ -324,7 +336,8 @@ box or length pass labels the cram order's rows from the new Depth lines. Items 
    log line dropped) is logged with it and made at item 6, just before the commit, so a stop before
    that commit leaves none.
 4. Rebuild and check each product the pass touched, as that section's item 3 lists them (the notes
-   page with its Review view and the map's cram block, each sheet, the cram order), the touched
+   page with its Review view and the map's cram block, each sheet, the cram order, the lecture
+   plan), the touched
    sections' screenshots seen; its republish waits for step 7.1. A rebuild over the Review view's
    minutes with no `.rv` tag left gets new minutes as `07-cheatsheet`'s "Tag the review" opening
    says: set from `assemble.py`'s minutes line and reported, never asked (FB-022). With a Review

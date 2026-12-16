@@ -6,6 +6,7 @@ slides and a section after the slides container. The PDF is
 built by hand here (three pages, one of them nearly empty), so no course material is involved.
 render_pdf.sh's tests skip without poppler-utils."""
 import contextlib
+import hashlib
 import importlib.util
 import io
 import os
@@ -47,8 +48,9 @@ DECK = """<!doctype html>
 """
 
 
-def make_pdf(path, pages):
-    """A minimal valid PDF, one Helvetica text page per entry (lines split on newlines)."""
+def make_pdf(path, pages, draw=""):
+    """A minimal valid PDF, one Helvetica text page per entry (lines split on newlines), with the
+    drawing operators `draw` on its last page."""
     n = len(pages)
     objs = ["<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [%s] /Count %d >>"
@@ -56,7 +58,7 @@ def make_pdf(path, pages):
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     for i, text in enumerate(pages):
         body = " ".join(f"({line}) Tj T*" for line in text.split("\n"))
-        stream = f"BT /F1 12 Tf 72 720 Td 14 TL {body} ET"
+        stream = f"BT /F1 12 Tf 72 720 Td 14 TL {body} ET" + (f" {draw}" if i == n - 1 else "")
         objs.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
                     f"/Resources << /Font << /F1 3 0 R >> >> /Contents {5 + 2 * i} 0 R >>")
         objs.append(f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream")
@@ -274,7 +276,7 @@ class RenderPdf(unittest.TestCase):
         self.assertEqual(self.run_script(self.pdf, "D1").returncode, 0)
         for sub in ("pages", "text"):
             left = [n for n in os.listdir(self.path(sub, "D1")) if n.startswith(".")]
-            self.assertEqual(left, [], sub)
+            self.assertEqual(left, [".source"] if sub == "pages" else [], sub)
 
     def test_rerun_skips_rendered_pages(self):
         self.assertEqual(self.run_script(self.pdf, "D1").returncode, 0)
@@ -301,6 +303,204 @@ class RenderPdf(unittest.TestCase):
         self.assertEqual(png_width(png), 850)
         self.assertEqual(png_width(self.path("pages", "D1@50dpi", "p-001.png")), 425)
         self.assertEqual(os.listdir(self.path("pages", "D1@50dpi")), ["p-001.png"])
+
+    CHANGED = "D1: the PDF changed since its pages were rendered: "
+
+    def render(self, *args, dpi=None):
+        """Render D1 from self.pdf and return what the script printed."""
+        env = dict(os.environ, RENDER_DPI=str(dpi)) if dpi else None
+        r = self.run_script(self.pdf, "D1", *args, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def mark_old(self):
+        """Date every page file on disk to 1970, so a page rendered again shows."""
+        for name in self.page_files():
+            os.utime(self.path(name), (1, 1))
+
+    def page_files(self, kept=None):
+        """The page files under _build; with kept, only those still dated 1970 (True) or not."""
+        found = []
+        for folder, _, names in os.walk(self.path()):
+            for name in names:
+                path = os.path.join(folder, name)
+                if name.startswith("p-") and kept in (None, os.stat(path).st_mtime == 1):
+                    found.append(os.path.relpath(path, self.path()))
+        return sorted(found)
+
+    def temp_files(self):
+        return [name for _, _, names in os.walk(self.path()) for name in names
+                if name.startswith(".") and name != ".source"]
+
+    def text(self, n):
+        with open(self.path("text", "D1", f"p-{n:03d}.txt"), encoding="utf-8") as f:
+            return f.read()
+
+    def source(self):
+        with open(self.path("pages", "D1", ".source"), encoding="utf-8") as f:
+            return f.read().strip()
+
+    def sha256(self):
+        with open(self.pdf, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+
+    def files_of(self, *numbers):
+        return sorted(f"{sub}/D1/p-{n:03d}.{ext}" for n in numbers
+                      for sub, ext in (("pages", "png"), ("text", "txt")))
+
+    def test_a_changed_pdf_is_rendered_again(self):
+        self.render()
+        self.assertEqual(self.source(), self.sha256())
+        self.mark_old()
+        make_pdf(self.pdf, ["Revised one", "Revised two", "Revised three"])
+        out = self.render()
+        self.assertEqual(out.splitlines()[0], self.CHANGED + "3 old pages removed")
+        self.assertIn("D1: pages 1-3 of 3 rendered at 100 dpi", out.splitlines()[1])
+        self.assertEqual(self.page_files(kept=True), [])
+        self.assertIn("Revised one", self.text(1))
+        self.assertEqual(self.source(), self.sha256())
+        self.mark_old()
+        self.assertNotIn("changed", self.render())
+        self.assertEqual(self.page_files(kept=False), [])
+
+    def test_a_shorter_pdf_leaves_no_stale_page(self):
+        self.render()
+        make_pdf(self.pdf, ["Revised one", "Revised two"])
+        self.assertIn(self.CHANGED + "3 old pages removed\n", self.render())
+        self.assertEqual(self.page_files(), self.files_of(1, 2))
+
+    def test_the_same_pdf_resumes(self):
+        self.render("1", "2")
+        self.mark_old()
+        shutil.copy(self.pdf, self.pdf + ".copy")
+        self.pdf += ".copy"
+        self.assertNotIn("changed", self.render())
+        self.assertEqual(self.page_files(kept=True), self.files_of(1, 2))
+        self.assertEqual(self.page_files(kept=False), self.files_of(3))
+
+    def test_pages_from_before_the_hash_was_kept(self):
+        """With no .source, the text on disk tells whether the PDF is the same one."""
+        dense = "The same words on every page of both versions"
+        cases = [("the same PDF", None, False),
+                 ("another last page", [dense, dense, "Revised"], True),
+                 ("a shorter PDF, its pages the same", [dense, dense], True),
+                 ("a longer PDF, its first pages the same", [dense] * 4, False)]
+        for what, pages, changed in cases:
+            with self.subTest(what):
+                shutil.rmtree(self.path(), ignore_errors=True)
+                make_pdf(self.pdf, [dense] * 3)
+                self.render()
+                os.remove(self.path("pages", "D1", ".source"))
+                self.mark_old()
+                if pages:
+                    make_pdf(self.pdf, pages)
+                self.assertEqual(self.CHANGED + "3 old pages removed\n" in self.render(), changed)
+                self.assertEqual(self.page_files(kept=True), [] if changed else self.files_of(1, 2, 3))
+                self.assertEqual(self.page_files(), self.files_of(*range(1, len(pages or "abc") + 1)))
+                self.assertEqual(self.source(), self.sha256())
+                self.assertEqual(self.temp_files(), [])
+
+    def test_a_revised_drawing_from_before_the_hash_was_kept(self):
+        """With no .source and the same text (a scan has none), the images tell. A page with only
+        an image at another dpi is compared at that one."""
+        before, after = "72 72 100 100 re f", "300 72 100 100 re f"
+        for what, runs, draw, changed in [
+                ("the same PDF", [((), None)], before, False),
+                ("a moved drawing", [((), None)], after, True),
+                ("the same PDF, at 50 dpi only", [((), 50)], before, False),
+                ("a moved drawing, at 50 dpi only", [((), 50)], after, True),
+                ("the same PDF, its last page at 50 dpi only", [(("1", "2"), None), (("3", "3"), 50)], before, False),
+                ("a moved drawing, its page at 50 dpi only", [(("1", "2"), None), (("3", "3"), 50)], after, True)]:
+            with self.subTest(what):
+                shutil.rmtree(self.path(), ignore_errors=True)
+                make_pdf(self.pdf, ["", "", ""], before)
+                for args, dpi in runs:
+                    self.render(*args, dpi=dpi)
+                os.remove(self.path("pages", "D1", ".source"))
+                self.mark_old()
+                old = self.page_files()
+                make_pdf(self.pdf, ["", "", ""], draw)
+                self.assertEqual(self.CHANGED + "3 old pages removed\n" in self.render(), changed)
+                self.assertEqual(self.page_files(kept=True), [] if changed else old)
+                self.assertEqual(self.source(), self.sha256())
+                self.assertEqual(self.temp_files(), [])
+
+    def test_a_run_killed_while_comparing_images_ends_right_when_rerun(self):
+        make_pdf(self.pdf, ["", "", ""], "72 72 100 100 re f")
+        self.render()
+        os.remove(self.path("pages", "D1", ".source"))
+        self.mark_old()
+        make_pdf(self.pdf, ["", "", ""], "300 72 100 100 re f")
+        bin_dir = tempfile.mkdtemp(dir=self.tmp.name)
+        with open(os.path.join(bin_dir, "pdftoppm"), "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\n{shutil.which("pdftoppm")} "$@"\nkill -9 $PPID\n')
+        os.chmod(os.path.join(bin_dir, "pdftoppm"), 0o755)
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"])
+        self.assertEqual(self.run_script(self.pdf, "D1", env=env).returncode, -9)
+        self.assertNotEqual(self.temp_files(), [])
+        self.assertIn(self.CHANGED + "3 old pages removed\n", self.render())
+        self.assertEqual(self.page_files(kept=False), self.files_of(1, 2, 3))
+        self.assertEqual(self.temp_files(), [])
+
+    def test_one_page_at_300_dpi_after_a_change_removes_every_old_page(self):
+        self.render()
+        self.render("2", "2", dpi=50)
+        make_pdf(self.pdf, ["Revised one", "Revised two", "Revised three"])
+        again = "; run it again for every page in scope at 100 dpi\n"
+        self.assertIn(self.CHANGED + "3 old pages removed" + again, self.render("1", "1", dpi=300))
+        self.assertEqual(self.page_files(), ["pages/D1@300dpi/p-001.png", "text/D1/p-001.txt"])
+        self.assertNotIn("changed", self.render())
+        self.assertEqual(self.page_files(), sorted(["pages/D1@300dpi/p-001.png", *self.files_of(1, 2, 3)]))
+        make_pdf(self.pdf, ["Again one", "Again two", "Again three"])
+        self.assertIn(self.CHANGED + "3 old pages removed" + again, self.render("2", "3"))
+        self.assertEqual(self.page_files(), self.files_of(2, 3))
+
+    def test_only_the_docs_own_page_files_go(self):
+        """A crop stays and is named. Another doc's pages and any other file stay, not named."""
+        self.render()
+        others = ["pages/D1@300dpi/crop-002.png", "pages/D1/notes.png", "pages/D1@300dpi/p-1.png",
+                  "pages/D1@old-dpi/p-001.png", "pages/D10/p-001.png", "pages/D10@300dpi/p-001.png",
+                  "text/D1/p-001.png", "text/D1/mine.txt", "text/D10/p-001.txt"]
+        for name in others:
+            os.makedirs(os.path.dirname(self.path(name)), exist_ok=True)
+            with open(self.path(name), "w", encoding="utf-8") as f:
+                f.write("kept")
+        make_pdf(self.pdf, ["Revised one", "Revised two", "Revised three"])
+        self.assertIn(self.CHANGED + "3 old pages removed; make these crops again: "
+                      "_build/pages/D1@300dpi/crop-002.png\n", self.render())
+        for name in others:
+            with open(self.path(name), encoding="utf-8") as f:
+                self.assertEqual(f.read(), "kept", name)
+
+    def test_a_run_killed_after_a_change_ends_right_when_rerun(self):
+        """A stand-in on PATH kills the run at its first call: rm, before any page goes (and, with
+        no .source, once only a page equal to the new PDF's is left), or pdftoppm, after them."""
+        new = ["Title page", "Revised two", "Revised three"]
+        for tool, had_source, first_goes in (("rm", True, False), ("rm", False, True),
+                                             ("pdftoppm", True, False), ("pdftoppm", False, False)):
+            with self.subTest(tool=tool, had_source=had_source):
+                shutil.rmtree(self.path(), ignore_errors=True)
+                make_pdf(self.pdf, ["Title page", "Two", "Three"])
+                self.render()
+                self.mark_old()
+                if not had_source:
+                    os.remove(self.path("pages", "D1", ".source"))
+                make_pdf(self.pdf, new)
+                bin_dir = tempfile.mkdtemp(dir=self.tmp.name)
+                with open(os.path.join(bin_dir, tool), "w", encoding="utf-8") as f:
+                    # rm's other call, on the temp file of the comparison, goes through.
+                    f.write(f'#!/bin/sh\ncase "$*" in *.compare.tmp*) exec {shutil.which(tool)} "$@";; esac\n'
+                            "kill -9 $PPID\n")
+                os.chmod(os.path.join(bin_dir, tool), 0o755)
+                env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"])
+                self.assertEqual(self.run_script(self.pdf, "D1", env=env).returncode, -9)
+                if first_goes:
+                    for name in self.files_of(2, 3):
+                        os.remove(self.path(name))
+                self.render()
+                self.assertEqual(self.page_files(kept=True), [])
+                self.assertEqual(self.page_files(), self.files_of(1, 2, 3))
+                self.assertIn("Revised three", self.text(3))
 
     def test_a_bad_dpi_is_refused(self):
         for bad in ("abc", "0", "5", "100; rm -rf x"):

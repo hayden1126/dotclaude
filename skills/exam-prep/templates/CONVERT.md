@@ -1,6 +1,6 @@
 # CONVERT: Markdown notes to an HTML fragment
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 A hub keeps a copy in `_build/CONVERT.md`. Every converter follows it exactly, and reads
 `_build/STYLE.md` too: S11 (figures), S12 (links) and S13 (keep the chassis look) bind every
@@ -98,7 +98,11 @@ one list, an item that opens with no label or another word, and a label repeated
   </details>
   ```
 
-  Closed by default: no `open` attribute (FB-116).
+  Closed by default: no `open` attribute (FB-116). An example whose steps are a table (a trace,
+  STYLE S36: `> | Step | <columns> |`, one numbered step per row, each row the state after that
+  step) keeps that table: it converts as a table, `<div class="tbl-wrap"><table>...</table></div>`,
+  inside the `<details>` before the Result line, its Step column kept, and never turns back into
+  `<ol class="steps">`.
 - A core **definition**: `<div class="callout def"><div class="lab">Definition</div> ... </div>`.
 - The subsection's most important formula or rule:
   `<div class="callout key"><div class="lab">Key rule</div> ... </div>`.

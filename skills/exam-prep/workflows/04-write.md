@@ -1,6 +1,6 @@
 # 04 Write
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 Writing turns the extracts into the topic notes, `notes/NN-<slug>.md`, one file per backbone
 section. The notes are the source of truth: the page, the cheat sheet and the mock all derive from
@@ -39,14 +39,19 @@ coverage matrix maps into it, and the `examples.out.md` parts it uses.
 
 Load the delegation skill first (FB-003). Fill one brief per writer from
 `<skill>/templates/agent-briefs.md`, section "Write", and spawn them all at once, unnamed (L45),
-each writing its own new file. The brief's Format section holds the Markdown forms `06-site`'s
-converter reads (headings, steps, lettered sets, worked examples, How it's tested, Pitfall and FIG
+each writing its own new file. With a pilot on PLAN.md's `Pilot:` line (`06-site`'s "A pilot",
+FB-127) and no `Pilot: <unit> done` line in STATUS yet, the pilot unit's writer goes alone first
+(its link check: step 5's `--sections` run), and the other writers start once the student's
+comments on its published page are folded into the format's rules (then STATUS gains that line,
+and this wave is the other units' writers, launched together). The brief's Format section holds
+the Markdown forms `06-site`'s converter reads (headings, steps, lettered sets, worked examples, How it's tested, Pitfall and FIG
 lines). What every writer is held to, beyond STYLE:
 
 - **The backbone is fixed.** Headings, numbers, titles and ids are the backbone's, verbatim: one
   heading per registry row, carrying its id (`## 3.2 <title> {#sec-3-<slug>}` under the file's
   `# §3 <title>`). A link to a section another writer owns uses that section's backbone id; it
-  resolves once both files exist.
+  resolves once both files exist. An archived section (FB-183) is linked at the earlier page's URL,
+  from the brief's slot for it.
 - **No number by hand** (FB-090). A trace, a computed value or a table of results comes from
   `examples.out.md`. When a value isn't there, the writer writes `TODO-VERIFY: <what to compute,
   from which inputs>` and moves on; `05-verify` fills it from the checker. With no checker there
@@ -150,7 +155,8 @@ The main session runs these, since delegated agents can't run scripts (L07):
 After every file exists, the main session alone makes one pass over all of them (FB-091):
 
 - **Links.** Every recall ("Recall from §4"), forward pointer ("used again in §7.3") and the
-  backbone's "Cross-section links writers should use" becomes a link that names its target (S12).
+  backbone's "Cross-section links writers should use" becomes a link that names its target (S12), an archived
+  section's at the earlier page's URL (FB-183).
 - **Lettering.** The section the backbone names lettered each set, its writer adding an anchor
   per member (`{#set-<name>-a}`, S3). Check that no other section letters it again and that every
   other mention links to the member.
@@ -165,6 +171,13 @@ broken link, a registry id no note defines, an id defined twice and a bare `§N.
 numbered section. Its warnings need a decision, not silence: an id outside the registry is added to
 the backbone or removed, and a bare reference to an unnumbered section is checked by eye.
 
+A pilot unit (`06-site`'s "A pilot for a new format", FB-127; no `Pilot: <unit> done` line in
+STATUS yet) is written alone, so the other units' registry ids have no notes yet and the plain run
+fails on them. Its pass runs `python3 -I <skill>/scripts/linkcheck.py --sections <its sections>`
+(`--sections 3` or `--sections 3,4`) instead: only those sections' notes files and registry rows are checked, and a link to a section
+whose notes file doesn't exist yet prints `PILOT: link to unwritten §N` and doesn't fail; every
+other failure fails as above. The plain run, over every section, comes once every unit exists.
+
 ## Step 6: Reading in a plain-text tool
 
 When `PLAN.md` says the student reads the notes in a plain-text tool (pasting into a document
@@ -176,7 +189,9 @@ section file in order (FB-093).
 
 ## Done when
 
-Every backbone section has its file; of the sections this run writes, none is more than 15% over
+Every backbone section has its file (a pilot run, while STATUS holds no `Pilot: <unit> done`
+line: each of its unit's sections); of the sections this run writes, none is more than 15% over
 its ceiling and no Know cold, Use or Recognize subsection more than 15% over its cap (step 4.7),
-an older section on a reopened hub measured and reported only; `linkcheck.py` exits 0 (or, for a plain-text tool, every
-reference was checked); the `TODO-VERIFY` list is in STATUS; the notes are committed.
+an older section on a reopened hub measured and reported only; `linkcheck.py` exits 0 (or, for a
+plain-text tool, every reference was checked; for a pilot unit written alone, `linkcheck.py
+--sections <its sections>` exits 0, step 5); the `TODO-VERIFY` list is in STATUS; the notes are committed.

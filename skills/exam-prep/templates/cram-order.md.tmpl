@@ -1,4 +1,4 @@
-<!-- exam-prep template cram-order.md.tmpl, baseline as of 2026-12-11; changes only via `12-retro`.
+<!-- exam-prep template cram-order.md.tmpl, baseline as of 2026-12-14; changes only via `12-retro`.
 08-practice step 7 fills it into practice/cram-order.md, dropping this comment, and
 cram_check.py checks it. It is a reading list into the published notes (FB-157), ranked by the
 staff review material, else points per minute (FB-196, 08-practice step 7): it adds no new text. Every notes link is <notes URL>#<id>, the URL STATUS holds
@@ -19,11 +19,15 @@ has no label, since the list has no Depth line; one that carries a label (an ord
 round 3) passes with a WARN naming the 10-polish box pass that drops it. A row that relies on earlier subsections ends in
 ` needs: [§N.K](<notes URL>#<id>), ...` (FB-193), from the backbone's concept order; each need is a row
 above it or on the Read already line, which lists what the student says they have read (`nothing`
-when they haven't said), and cram_check.py refuses a need that is neither. A self-contained row
+when they haven't said), and cram_check.py refuses a need that is neither; a need on
+an archived section (FB-183) is left out. A self-contained row
 names no needs. The map shows a row's needs after it; the Read already line stays in this file.
 The Tonight section is the exam-morning card (08-practice step 7, FB-158): each item cites the hub CLAUDE.md's
 Exam facts, and the sheet's item names the one sheet to print by its file, never as "mock sheet"
-or "final sheet". -->
+or "final sheet". With PLAN.md's `- Study: lectures` (FB-031), the optional `**Lecture plan:**` line
+names practice/lecture-plan.md, its minutes and days as that file's intro gives them, once, after
+the intro and before the short plan; cram_check.py refuses it anywhere else, and the map leaves it
+out. -->
 # Cram order: {{EXAM}}
 
 The night before {{EXAM}}: {{TOTAL}} minutes in {{TIERS}} tiers of reading, ranked by {{THE
@@ -35,6 +39,8 @@ Read in order and stop where time runs out. Each row is one section of the notes
 thing to take from it.
 
 **Read already:** {{NOTHING, OR EACH SUBSECTION THE STUDENT SAYS THEY HAVE READ: [§N.K](<notes URL>#<id>), ...}}.
+
+{{ONLY WHEN PLAN.md's Study LINE SAYS lectures, ONE LINE: **Lecture plan:** practice/lecture-plan.md (<M> min over <D> days)}}
 
 ## Short plan ({{SHORT MINUTES}} min)
 

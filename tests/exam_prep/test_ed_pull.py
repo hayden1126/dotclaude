@@ -16,6 +16,9 @@ import importlib.util
 import io
 import json
 import os
+import re
+import subprocess
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -275,6 +278,227 @@ class Digest(Hub):
         self.assertEqual(code, 0, err)
         self.assertEqual(self.opener.requests, [])
         self.assertEqual(self.read("ed-digest.md"), self.digest)
+
+    def test_a_missing_recording_thread_is_kept_as_logistics(self):
+        """FB-045: a lecture recording with no audio, and the staff's replacement link, is study
+        logistics. A thread that only mentions audio as course content is still left out."""
+        self.opener = FakeOpener(course_threads() + [
+            # "review" gives the thread the hint tag, so the staff answer (no tag of its own)
+            # lands in logistics only through the recording phrase, never through the
+            # untagged-thread fallback.
+            thread(107, 7, "Lecture recording has no audio",
+                   "The recording from the last lecture is silent after the first minute. "
+                   "I wanted to review it.",
+                   user=3, created="2026-10-09T09:00:00Z",
+                   answers=[answer(2, "Sorry about that. A replacement is up here: "
+                                      "https://example.edu/replacement", "2026-10-09T12:00:00Z")]),
+            thread(108, 8, "Filter question",
+                   "How does the low-pass filter change the audio spectrum in lab 4?",
+                   user=4, created="2026-10-09T10:00:00Z")])
+        ed_pull.OPENER = self.opener
+        code, out, err = self.run_main("pull", "--full")
+        self.assertEqual(code, 0, err)
+        self.assertIn(107, self.fetched())
+        self.assertNotIn(108, self.fetched())
+        self.assertNotIn(105, self.fetched())
+        self.assertIn("8 threads listed, 6 important", out)
+        staff, _, signals = self.read("ed-digest.md").partition("## Student signals")
+        logistics = staff.split("## logistics", 1)[1].split("\n## ", 1)[0]
+        self.assertIn('tutor, answer in #7 "Lecture recording has no audio"', logistics)
+        self.assertIn("https://example.edu/replacement", logistics)
+        self.assertIn("is silent after the first minute", signals)
+        self.assertNotIn("low-pass", self.read("ed-digest.md"))
+        hint = staff.split("## hint", 1)[1].split("\n## ", 1)[0]
+        self.assertIn('tutor, answer in #7 "Lecture recording has no audio"', hint)
+
+    def test_recording_terms_are_tied_to_a_lecture_or_missing_audio(self):
+        """FB-045: a recording, video, caption or audio counts only in a phrase about a lecture
+        or about missing or replacement audio and recordings. Round 4: a lecture number's
+        possessive and a recording that isn't up or hasn't been posted count; a re-recording and
+        missing sound count only beside a lecture, a recording or a video. A missing, not-up or
+        not-uploaded recording or video and a caption count only as a lecture's (the one bare
+        form: "the", "this" or "that recording" that isn't up or posted, one modifier word or a
+        possessive in place of "the" before "recording" taken, the modifier never my, your, our,
+        his, her or their, the student's own recording; "lec" and "lecs" take a lecture
+        number as "lecture" does), and "audio out" alone
+        doesn't count. Captions count after a lecture number and as "captions for" a lecture;
+        "of" and "on" aren't taken, since "the caption of lecture 4's figure" would then count,
+        and a caption form a figure, slide or diagram follows (as a possessive or after of, on,
+        for or in) is a figure's caption. Review round 10: a lecture with no recording or one that
+        wasn't recorded counts, and so does a missing recording, but for the student's own. Review
+        round 11: so does one that doesn't have a recording or is missing one, and each of these
+        takes two lecture numbers. Review round 12: every form that names a lecture takes two
+        numbers, and "lec" as "lecture". The caption cases name lecture 4, so they keep its scope
+        tag."""
+        kept = ["Lecture 12 video: audio cuts out",
+                "the recording for Monday's lecture has no audio",
+                "is there a replacement recording?",
+                "The Panopto link is broken",
+                "Lecture 5's recording isn't up yet",
+                "Lecture 5\u2019s recording isn\u2019t up yet",
+                "Lec 5 recording isn't up yet",
+                "Today's recording isn't up",
+                "the Zoom recording isn't up",
+                "the lecture video hasn't been posted",
+                "the recording is not up",
+                "they re-recorded the lecture",
+                "the recording has no sound",
+                "there is no sound on the video",
+                "the lecture captions are out of sync",
+                "Lecture 5 captions are out of sync",
+                "Lecture 5's captions are missing",
+                "Lecture 5\u2019s captions are missing",
+                "the captions for lecture 5 are missing",
+                "are there captions for today's lecture?",
+                "the recording of today's lecture is silent",
+                "the recording of today\u2019s lecture is silent",
+                "the recording from todays lecture is silent",
+                "the audio cut out at 10:00",
+                # Review round 10: a lecture that was never recorded.
+                "Lecture 12 has no recording",
+                "lec 12 had no video",
+                "our lectures have no recordings",
+                "Missing recording from 11/3",
+                "two missing recordings",
+                "missing lecture recording",
+                "no lecture recordings this week",
+                "there is no recording for Monday\u2019s lecture",
+                "no recordings of lec 12",
+                "no recording from the last lecture",
+                "Was Tuesday's lecture recorded?",
+                "was lecture 12 recorded",
+                "were lecs 3 recorded",
+                "lecture 12 wasn't recorded",
+                "Lecture 12 wasn\u2019t recorded",
+                "the lecture was not recorded",
+                # Review round 11: "doesn't have" and "is missing", and two lecture numbers.
+                "Lecture 12 doesn't have a recording",
+                "Lecture 12 doesn\u2019t have a recording",
+                "lec 12 did not have any video",
+                "our lectures don't have recordings",
+                "Lecture 12 is missing a recording",
+                "lecture 12 is missing its video",
+                "the lecture is missing the recording",
+                "lecs 12 and 13 are missing videos",
+                "Lectures 12 and 13 have no recordings",
+                "lectures 12-13 have no recordings",
+                "lectures 12\u201313 have no recordings",
+                "lectures 12, 13 have no videos",
+                "lectures 12 & 13 don't have recordings",
+                "Were lectures 12 and 13 recorded?",
+                "were lecs 12-13 recorded",
+                "lectures 12, 13 weren't recorded",
+                "no recordings for lectures 12 and 13",
+                "no recordings of lecs 12-13",
+                # Review round 12: every form that names a lecture, with two numbers and with "lec".
+                *(form.format(lecture) for lecture in ("Lectures 12 and 13", "lec 12", "lecs 12-13") for form in (
+                    "{} recordings aren't up",
+                    "{}'s captions are missing",
+                    "{} were re-recorded",
+                    "{} re-recorded",
+                    "they re-recorded {}",
+                    "a recorded {} would help",
+                    "the video for {} is blurry",
+                    "captions for {} are missing",
+                    "{} have no recordings",
+                    "{} don't have a video",
+                    "{} are missing recordings",
+                    "no recordings for {}",
+                    "were {} recorded",
+                    "{} weren't recorded",
+                    "{} have no sound",
+                    "there is no sound in {}"))]
+        dropped = ["submit a recording of your demo",
+                   "the figure captions are cut off",
+                   "How does the filter change the audio spectrum?",
+                   "I re-recorded my demo for project 2",
+                   "Is there no sound proof system for this logic?",
+                   "the lecture said there's no sound proof system",
+                   "my demo video is up",
+                   "The caption of lecture 4's figure 2 is wrong",
+                   "the caption for lecture 4's figure 2 is wrong",
+                   "the captions for lecture 4's figures are cut off",
+                   "Lecture 4's caption on figure 2 is wrong",
+                   "the captions for lectures 4 and 5's figures are cut off",
+                   "the captions for lectures 4-5's figures are cut off",
+                   "the caption for lec 4's figure 2 is wrong",
+                   "Lectures 4 and 5's captions on the slides are wrong",
+                   "demos 12 and 13 were re-recorded",
+                   "my demo video wasn't uploaded",
+                   "the video is missing from my submission",
+                   "plug the mic into the audio out jack",
+                   "my demo recording isn't up",
+                   "I noticed that my recording isn't up",
+                   "I saw that Her recording isn't posted",
+                   "is it fine that our recording was not posted",
+                   *(f"{own} missing recording counts as late" for own in ("My", "your", "our", "his", "her", "their")),
+                   "no recording devices at the desks",
+                   "no recording of your demo",
+                   "was my demo recorded?",
+                   "my demo wasn't recorded",
+                   "my demo doesn't have a recording",
+                   "my submission is missing a video",
+                   "demos 12 and 13 have no recordings"]
+        for text in kept:
+            with self.subTest(kept=text):
+                for t in (thread(1, 1, text, "Thanks.", user=3),
+                          thread(1, 1, "A question", text, user=3)):
+                    self.assertEqual(ed_pull.important(t), ["exam terms"])
+                self.assertIn("logistics", ed_pull.tags_of(text))
+        for text in dropped:
+            with self.subTest(dropped=text):
+                for t in (thread(1, 1, text, "Thanks.", user=3),
+                          thread(1, 1, "A question", text, user=3)):
+                    self.assertEqual(ed_pull.important(t), [])
+                self.assertEqual(ed_pull.tags_of(text), ["scope"] if re.search("lec(ture)?s? 4", text, re.I) else [])
+
+    def test_a_crafted_post_is_searched_in_linear_time(self):
+        """FB-045: no two alternatives inside a repeated group of the recording terms match the
+        same text. Before round 4's fix, "today's" matched two of them, so each copy doubled the
+        search: n=20 took 0.25 s, n=60 would never finish. The search runs in a child process
+        with a timeout, so a regression fails instead of hanging the suite. The "captions for"
+        a lecture form is checked the same way, and so is a run of a'a'a' with no possessive in
+        it: the bare form's possessive once rescanned it from every letter (one search took 0.58 s
+        at n=5000 and 8.83 s at n=20000). The forms for a lecture with no recording are checked
+        too: many possessives before one, many copies of one cut short, and long numbers."""
+        code = (
+            "import importlib.machinery, importlib.util, sys, time\n"
+            "loader = importlib.machinery.SourceFileLoader('ed_pull', sys.argv[1])\n"
+            "ed_pull = importlib.util.module_from_spec(importlib.util.spec_from_loader('ed_pull', loader))\n"
+            "loader.exec_module(ed_pull)\n"
+            "crafted = sys.stdin.read()  # 20000 possessives are too long for an argument\n"
+            "post = {'title': crafted, 'document': 'Thanks.'}\n"
+            "body = {'title': 'A question', 'document': crafted}\n"
+            "start = time.monotonic()\n"
+            "why = (ed_pull.important(post), ed_pull.important(body), ed_pull.tags_of(crafted),\n"
+            "       ed_pull.quote(crafted))\n"
+            "print(time.monotonic() - start, why[:3])\n")
+        # A lecture's number gives a post the scope tag, never the logistics one here.
+        for crafted, tags in (("recording of " + "today's " * 60 + "x", []),
+                              ("captions for " + "today's " * 60 + "x", []),
+                              ("was " + "today's " * 20000 + "x", []),
+                              ("no recording of " + "today's " * 20000 + "x", []),
+                              ("was " + "a'" * 20000, []),
+                              ("my missing recording " * 20000, []),
+                              ("a'" * 20000, []),
+                              ("today's " * 20000 + "lecture doesn't have a x", []),
+                              ("today's " * 20000 + "lecture is missing a x", []),
+                              ("were " + "today's " * 20000 + "lectures 12 and 13 x", ["scope"]),
+                              ("lectures 12 and 13 don't have any " * 5000, ["scope"]),
+                              ("lectures 12, 13 are missing the " * 5000, ["scope"]),
+                              ("lectures " + "1" * 20000 + "-" + "1" * 20000 + " have no x", ["scope"]),
+                              ("captions for lectures " + "1" * 20000 + "-" + "1" * 20000 + "'s slides", ["scope"]),
+                              ("re-recorded " + "today's " * 20000 + "lec and x", []),
+                              ("lectures 12 and 13 have still got " * 5000, ["scope"])):
+            try:
+                r = subprocess.run([sys.executable, "-I", "-c", code, SCRIPT], input=crafted,
+                                   capture_output=True, text=True, timeout=20)
+            except subprocess.TimeoutExpired:
+                self.fail(f"the recording terms took over 20 s on a crafted post: {crafted[:30]}...")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            took, why = r.stdout.split(" ", 1)
+            self.assertLess(float(took), 1.0)
+            self.assertEqual(why.strip(), f"([], [], {tags})")
 
 
 class Cursor(Hub):

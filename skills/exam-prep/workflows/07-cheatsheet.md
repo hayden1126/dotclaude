@@ -1,6 +1,6 @@
 # 07 Cheat sheet
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 The sheet the student may bring into the exam: one HTML document printed to PDF, built only when
 the exam rules allow it (FB-130). It condenses the verified notes, organized by task, the way the
@@ -160,7 +160,7 @@ Apply the findings as
 
 - The questions check first (FB-191), before a sheet is published or printed: `05-verify` step
   5's command, `python3 -I <skill>/scripts/mock_leak.py --hub .`, run from `<root>` by the main
-  session, reads every page under `notes/` and the sheets directly in `cheatsheet/` (a LaTeX sheet as its
+  session, reads every page directly in `notes/` and the sheets directly in `cheatsheet/` (a LaTeX sheet as its
   `.tex`; a finished exam's frozen archive, `cheatsheet/<exam-slug>/`, isn't read) and
   prints QUESTIONS OK, or `QUESTIONS OK: no unattempted set` (an exit 2 is fixed and rerun as
   that step says). A sheet copies only the notes, yet
@@ -203,7 +203,8 @@ mock parts the held items would spoil, says to add them.
 
 1. Copy `<exam-slug>-mock.html` (or the student's `.tex`) to `<exam-slug>-final.html` (or
    `.tex`). A later mock's misses start from the final sheet already built, never a new copy.
-2. Add the mock-derived items (the student's misses, and the cold solver's conventions and the
+2. Add the mock-derived items (the student's misses, the sit's `helped` parts, each labelled
+   `helped` (FB-199), and the cold solver's conventions and the
    final-sheet items `08-practice` logged in STATUS for the mocks taken so far or for no mock),
    each verified like any other item. Room comes first from space a scope cut freed and left
    blank (below), then from lowering `--fs` toward the floor, then from replacing items the

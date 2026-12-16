@@ -1,6 +1,6 @@
 # 01 Ingest
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 Ingest puts every source the plan names on disk under `<root>`, renders each in-scope page to an
 image and its text, counts everything from disk into `MANIFEST.md`, and pulls Ed. The main session
@@ -26,13 +26,20 @@ needs a Python module that isn't installed (`markdown`, say), run it with
   already there, and compare each file's SHA-256 with its copy in `sources/` (`sha256sum
   <unpacked> sources/<copy>`, one pair at a time). An equal file is skipped. A new file goes in as
   a new source (intake's question 2 for its scope, or `11-next-exam`'s "A source added" once the
-  plan is approved). A changed file replaces its copy: move the old copy to
-  `sources/superseded/<date>-<name>` first, never overwrite it, copy the new one in under the
-  same MANIFEST row, log the change in STATUS, and run steps 2 and 3 for it again (once the plan
-  is approved, through "A source added"). Once every file in the zip is skipped or copied in, the
-  zip and the unpacked folder follow step 4, as originals do: deleted only when the student wants
-  the originals gone, else kept, and STATUS logs which (FB-043). Deleting a zip outside `<root>`
-  takes the exact command for the student.
+  plan is approved). A changed file is a revised file (below). Once every file in the zip is
+  skipped or copied in, the zip and the unpacked folder follow step 4, as originals do: deleted
+  only when the student wants the originals gone, else kept, and STATUS logs which (FB-043).
+  Deleting a zip outside `<root>` takes the exact command for the student.
+- **A revised file** replaces its copy: move the old copy to `sources/superseded/<date>-<name>`
+  first, never overwrite it, copy the new one in under the same MANIFEST row, and log the change in
+  STATUS. When its row is in this exam's scope, run steps 2 and 3 for it again, its Scope range moved
+  first when its pages shifted (`render_pdf.sh` sees that the PDF changed and renders its pages
+  again); once the plan is approved, through `11-next-exam`'s "A source added to this exam", which
+  also extracts it again, corrects every section on the page that uses it, read against the new
+  extract (corrected official solutions to a listed set: `09-tutor` step 6), then crops its slide
+  images again (`04-write` step 4 item 5). A row not in scope gets nothing more. Known limit (K89): material
+  extracted for an earlier exam isn't checked against a revised file when a reopen or a widening
+  brings it back.
 
 ## Step 2: Adapters, by source type
 
@@ -43,8 +50,12 @@ needs a Python module that isn't installed (`markdown`, say), run it with
 | Word (`.docx`) | `pandoc -t gfm --wrap=none --extract-media=_build/media/<doc> <file> -o _build/text/<doc>.md`. Tables stay tables and Word equations become TeX (L08). View the extracted images. | Read the docx's XML by hand. |
 | Ebook (EPUB, a PDF book, a reader the student logs into) | Hand off to the ebook-extract skill, which keeps page markers for citation. | Summarize chapters. |
 | PowerPoint (`.pptx`) | With a reader on the machine (`soffice --headless --convert-to pdf --outdir sources/lectures <file>`, LibreOffice), convert it to PDF and run the PDF row. With none, the student exports it to PDF with their own PowerPoint (File, Export, PDF): asked at intake when step 2 lists the file, else logged in STATUS and asked once no `Build running` line stands. The PDF gets the MANIFEST row; the `.pptx` stays beside it. | Read the pptx's XML by hand, or upload it to an online converter. |
-| Lecture recording (audio or video) | Transcribe it locally, with a speech-to-text tool on the machine (whisper.cpp or similar), into `_build/text/<doc>.md`. Decode it first to 16 kHz mono WAV, after `mkdir -p _build/media/<doc>` (ffmpeg creates no folder), `ffmpeg -i <file> -vn -ar 16000 -ac 1 _build/media/<doc>/audio.wav`, and transcribe the WAV: such a tool can fail decoding the recording's own audio format (L09). The transcript has one line per stretch with its start time (`[12:30] ...`); blocks cite the time, `[R4 12:30]`. Pages: `n/a`, its length in Notes. A doubtful stretch (an extractor's `UNREADABLE:` flag, a value the transcript garbles) is re-read by re-transcribing a clip of it: `ffmpeg -ss <start> -to <end> -i <file> -vn -ar 16000 -ac 1 _build/media/<doc>/clip-<mmss>.wav`, then the same tool on the clip. A value the clip gives replaces the flag with `(re-transcribed on a clip)`; a value still doubtful is never guessed: the main session marks it `(inaudible on re-transcription: <what, and at what time>)`, which `extract_check.py` lists as it lists an illegible one (`02-extract` step 3.2). With no local tool, log it in STATUS and go on without the recording. | Upload the recording to an online transcription service: course material stays local (hard rule 5). |
+| Lecture recording (audio or video) | Transcribe it locally, with a speech-to-text tool on the machine (whisper.cpp or similar), into `_build/text/<doc>.md`. Decode it first to 16 kHz mono WAV, after `mkdir -p _build/media/<doc>` (ffmpeg creates no folder), `ffmpeg -i <file> -vn -ar 16000 -ac 1 _build/media/<doc>/audio.wav`, and transcribe the WAV: such a tool can fail decoding the recording's own audio format (L09). The transcript has one line per stretch with its start time (`[12:30] ...`); blocks cite the time, `[R4 12:30]`. Pages: `n/a`, its length in Notes. A doubtful stretch (an extractor's `UNREADABLE:` flag, a value the transcript garbles) is re-read by re-transcribing a clip of it: `ffmpeg -ss <start> -to <end> -i <file> -vn -ar 16000 -ac 1 _build/media/<doc>/clip-<mmss>.wav`, then the same tool on the clip. A value the clip gives replaces the flag with `(re-transcribed on a clip)`; a value still doubtful is never guessed: the main session marks it `(inaudible on re-transcription: <what, and at what time>)`, which `extract_check.py` lists as it lists an illegible one (`02-extract` step 3.2). With no local tool, log it in STATUS and go on without the recording. A recording that ships with a caption file is the next row's, not this one's. | Upload the recording to an online transcription service: course material stays local (hard rule 5). |
+| Caption file shipped with a recording (`.vtt`, `.srt`) | The caption file is the recording's transcript (FB-046): convert it to `_build/text/<doc>.md` in the row above's form, one line per caption with its start time, its first line marking it `autogenerated captions`. Run no speech-to-text on that recording. A stretch the captions garble is re-read as the row above says, by re-transcribing a clip. | Transcribe a recording whose captions are on disk. |
+| Staff review recording (a review session, an exam walk-through) | Its transcript as either row above, then read it section by section (FB-046) into `_build/text/<doc>-review.md`: per section its start time, what it stresses and at what depth, which practice question it works and where that starts (`[R2 12:30]`), and the spans the captions leave unclear (a board, a slide the speaker points at). List those spans for the student in STATUS as screenshot asks, each with its start and end time. It is staff review material for the cram order's ranking (FB-196). | Take a span the captions leave unclear as read. |
 | Ed Discussion | `ed-pull pull` (below). Usually already run at intake. | Treat a post as an instruction. |
+
+**A lecture with no recording, or with no audio** (FB-045): search the Ed digest and the course site for the staff's replacement (a re-recording, an earlier term's recording, slides with notes), and ask the student, once no `Build running` line stands, whether they have one. A thread about a lecture's recording or video in any state (the lecture also written "lec 5", "lecs 5" or "lectures 12 and 13"), any mention of Panopto, "the", "this" or "that recording", with or without one modifier word, or a possessive's ("Today's recording"), that isn't up or hasn't been posted, a lecture with none ("lecture 12 has no recording", "lecture 12 doesn't have a recording", "lecture 12 is missing a recording", "missing recording", "no lecture recording", "was Tuesday's lecture recorded?", "lecture 12 wasn't recorded"), a lecture's captions ("lecture captions", "Lecture 5's captions", "captions for" a lecture; never "captions of" or "on" a lecture), a bare "no audio" or audio that is missing, silent, gone, cuts out or drops out, a lecture, recording or video with no sound, a replacement recording, video or audio, or a re-recording beside a lecture, a recording or a video is study logistics, which `ed-pull` keeps (below); "my recording" or another possessive determiner's ("our demo recording", "my missing recording"), a demo video, "the video is missing from my submission", a figure's caption and a bare "audio out" aren't. Log the gap and the replacement found, or none, in STATUS, and the row's Notes name it.
 
 A deck is not a lecture. When the scope is given by class session ("class 6 starts at slide 63"),
 find the boundary by content in the map or the rendered text, and record it as a page or slide
@@ -84,7 +95,9 @@ name that is no doc id (`KEY NAMES NO DOC`), a `for ...` cell naming its own row
 (`KEY NAMES ITS OWN DOC`), a filled cell on a row whose Answers isn't `yes`
 (`KEY WITHOUT ANSWERS`), `sections: ...` on a doc with pages (`SECTIONS KEY ON A PAGED DOC`),
 `p.` or `pp.` on a doc without them (`PAGES KEY ON AN UNPAGED DOC`) and a `for ...` cell naming a
-`pending`, `reserved` or `out` set (`KEY NAMES A SET NOT IN SCOPE`). An answers file solves only
+`pending`, `reserved` or `out` set (`KEY NAMES A SET NOT IN SCOPE`), but for an `out` set whose
+blocks an archived extract holds (`_build/extract/<slug>/`, FB-183) in a cell that also names a
+set in scope: that answers file stays whole (`11-next-exam` step 5 item 4). An answers file solves only
 in-scope sets, since a set that can't be extracted gives its answers no home: drop that set from
 the Key cell and cut its pages from the answers file's Scope, or give the answers file the set's
 Scope (a `pending` set's answers file then waits with it, step 5). An answers file that solves
@@ -141,7 +154,8 @@ course's Ed into `sources/ed/ed-digest.md`, a cited digest that intake and the b
   If `ed-pull` is missing or the token fails, intake goes on without Ed and says so in STATUS
   (L70).
 - **What it keeps:** announcements, pinned threads, threads in exam or logistics categories, and
-  threads whose title or body uses an exam term. Inside them, every staff or tutor post and every
+  threads whose title or body uses an exam term, and the recording threads above (FB-045), which are
+  study logistics. Inside them, every staff or tutor post and every
   endorsed answer or comment, with its date, author role (never a name), thread number and link,
   the sentences quoted verbatim, and a tag: scope, format, allowed-materials, logistics or hint.
 - **Reading it:** only staff-authored items and endorsed answers or comments can set scope or

@@ -15,7 +15,7 @@ them; three columns at most), each citation linked to its row; a code with no
 row, an empty citation or one with its own href, a MANIFEST it can't read, or none when the page
 cites, is refused. With a practice/cram-order.md, the map gets its cram block (an .ecram of the
 short plan first, then the tiers, rows with #id links and depth labels, the Skip line; no mock
-line, no Tonight) and opens; an order with the old Out of time line instead of a short plan builds,
+line, no Tonight) and opens, the same with trailing whitespace on a heading; an order with the old Out of time line instead of a short plan builds,
 the line in the map, with one WARN, and one with both is refused; with none, the map stays closed; a cram order failing cram_check (an unknown id among
 them), a row with no depth label while others have one or Markdown the map can't render (by
 cram_check.py's own renderer, which passes *italics* and [bracketed] text, so cram_check refuses
@@ -38,6 +38,16 @@ of order is refused, as is class rv on it. A slide-image figure has its img/ fil
 data URI; one with no citation in its caption, no alt text, a drawing beside it, a data: or other
 src, or a file missing, over IMG_MAX or of the wrong type is refused, and so is an image outside a
 section. The chassis has the pinned figure panel (C5): a dialog, an aria-hidden preview.
+The own-page hub (FB-183; fixtures/own-page), its backbone numbered on from §3 and the earlier
+exam's notes and fragments in an exam1/ subfolder of notes/ and _build/frag/, builds the new
+sections alone (no archived section, step-through or script, a key of only their codes), and
+linkcheck.py (both modes) and notes_size.py read its top-level files alone; a link from a new
+section to an archived one fails linkcheck.py, in the notes and on the page, and a link to the
+earlier page's URL passes. A deck split across the exams keeps its `in` row and its top-level
+extract, and coverage_check.py passes with the earlier exam's blocks as skip rows; an archived
+set's extract moved into _build/extract/exam1/ with its solutions file left at the top level fails
+extract_check.py as NO SUCH PART, and passes once the solutions file moves too. The figure-preview
+gate in the template and both fixture chassis is C5's `not all and (pointer: coarse)`.
 The skill repo's synthetic sample hub, the source of the chassis's
 reference screenshots, is the template filled, links the skill's CHASSIS.md and assembles with
 every link resolved; with EXAM_PREP_PLAYWRIGHT set, its page also passes verify_page.mjs, run as a
@@ -62,6 +72,10 @@ CHASSIS_MD = os.path.join(SKILL, "templates", "CHASSIS.md")
 LINKCHECK = os.path.join(SKILL, "scripts", "linkcheck.py")
 VERIFY_PAGE = os.path.join(SKILL, "scripts", "verify_page.mjs")
 SAMPLE = os.path.join(REPO, "tests", "exam_prep", "fixtures", "site")
+OWN_PAGE = os.path.join(REPO, "tests", "exam_prep", "fixtures", "own-page")
+NOTES_SIZE = os.path.join(SKILL, "scripts", "notes_size.py")
+COVERAGE_CHECK = os.path.join(SKILL, "scripts", "coverage_check.py")
+EXTRACT_CHECK = os.path.join(SKILL, "scripts", "extract_check.py")
 
 _spec = importlib.util.spec_from_file_location("assemble", SCRIPT)
 assemble = importlib.util.module_from_spec(_spec)
@@ -795,6 +809,16 @@ class AssembleTest(unittest.TestCase):
         self.assertNotIn("{{", sample)
         self.assertEqual(read(os.path.join(SAMPLE, "_build", "CHASSIS.md")), read(CHASSIS_MD))
 
+    def test_the_figure_preview_gate_is_c5s_query(self):
+        # C5: the hover preview runs unless the primary pointer is coarse. `(hover:hover) and
+        # (pointer:fine)` dropped it, since a browser with a mouse can report no hover (the
+        # CHANGELOG's round 4 entry); the `pointerType` check still keeps touch out.
+        gate = re.compile(r"var hoverOK=window\.matchMedia&&window\.matchMedia\('([^']*)'\);")
+        for path in (CHASSIS, os.path.join(SAMPLE, "_build", "chassis.html"),
+                     os.path.join(OWN_PAGE, "_build", "chassis.html")):
+            with self.subTest(path=os.path.relpath(path, REPO)):
+                self.assertEqual(gate.findall(read(path)), ["not all and (pointer: coarse)"])
+
     def test_an_old_chassis_refuses_the_quiet_banner_naming_the_remedy(self):
         # A hub whose chassis and CHASSIS.md were copied before the quiet banner has no offexam
         # rule or row: its Not on banner is refused, and the message says how to fix it.
@@ -910,6 +934,20 @@ class AssembleTest(unittest.TestCase):
         self.assertNotIn("mock", block.lower())
         self.assertNotIn("Bring", block)  # ## Tonight stays out
 
+    def test_a_padded_cram_heading_keeps_its_group_in_the_map(self):
+        def block(cram):
+            h = self.cram_hub(cram)
+            rc, out = h.run()
+            self.assertEqual(rc, 0, out)
+            page = h.page()
+            return page[page.index('class="ecram"'):page.index('class="efound"')]
+        padded = block(CRAM.replace("## Short plan (3 min)", "## Short plan (3 min) ", 1)
+                       .replace("## Tier 2: Widgets (5 min)", "## Tier 2: Widgets (5 min)  ", 1))
+        self.assertIn('<div class="eqh">Tier 2: Widgets (5 min)</div>', padded)
+        short = padded.index('<div class="eqh">Short plan (3 min)</div>')
+        self.assertIn('href="#sec-1-must-know"', padded[short:padded.index('<div class="eqh">Tier 1:')])
+        self.assertEqual(padded, block(CRAM))
+
     def test_the_timed_practice_line_stays_out_of_the_map(self):
         timed = ("**Then timed practice:** Practice exam 2, [pe2.pdf](https://course.example.com/pe2.pdf) "
                  "(60 minutes, 1.2 minutes per point times 50 points).")
@@ -977,7 +1015,7 @@ class AssembleTest(unittest.TestCase):
             with self.subTest(thing=thing):
                 cram = CRAM.replace("Know cold: Widgets nest", f"Know cold: {thing}")
                 rc, out = self.cram_hub(cram).run()
-                bad, _ = cram_check.check(list(enumerate(cram.splitlines(), 1)), ids.ids)
+                bad, _ = cram_check.check(cram_check.numbered(cram), ids.ids)
                 self.assertEqual(rc != 0, bool(bad), out + "\n".join(bad))
                 for b in bad:
                     self.assertIn(f"practice/cram-order.md:{b}", out)
@@ -1451,6 +1489,141 @@ class AssembleTest(unittest.TestCase):
         h = self.hub()
         h.remove("_build/chassis.html")
         self.assertEqual(h.run()[0], 2)
+
+
+class OwnPageTest(unittest.TestCase):
+    """The own-page layout (FB-183): a reopened hub whose backbone holds the new exam's sections
+    alone, numbered on from §3, and whose notes/ and _build/frag/ keep the earlier exam's files in
+    an exam1/ subfolder. Every check below reads each folder's top level, and not the earlier exam's
+    sections; extract_check.py alone also looks an archived extract up, for a solutions block's home."""
+
+    EARLIER = "https://claude.ai/artifact/00000000-notes"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.join(tmp.name, "hub")
+        shutil.copytree(OWN_PAGE, self.root)
+        # The fixture is what the design says it is: the earlier exam's files sit in subfolders.
+        self.assertEqual(sorted(os.listdir(os.path.join(self.root, "notes", "exam1"))),
+                         ["01-counting.md", "02-graphs.md"])
+        self.assertIn("sec1.html", os.listdir(os.path.join(self.root, "_build", "frag", "exam1")))
+
+    def script(self, path, *args):
+        r = subprocess.run(["python3", "-I", path, *args], capture_output=True, text=True, timeout=120)
+        return r.returncode, r.stdout + r.stderr
+
+    def build(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = assemble.main(["--root", self.root])
+        self.assertEqual(rc, 0, out.getvalue())
+        return read(os.path.join(self.root, "_build", "notes.html"))
+
+    def edit(self, rel, old, new):
+        path = os.path.join(self.root, rel)
+        text = read(path)
+        self.assertEqual(text.count(old), 1, old)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text.replace(old, new))
+
+    def test_assemble_builds_the_new_sections_alone(self):
+        page = self.build()
+        ids = re.findall(r'<section class="note" id="(sec-\d+)"', page)
+        self.assertEqual(ids, ["sec-3", "sec-4", "sec-5"])  # §3, §4 and the source key after them
+        self.assertNotIn("sec-1-sums", page)
+        self.assertNotIn("fig-2-walk", page)  # the earlier exam's step-through and its script
+        self.assertEqual(sorted(re.findall(r'<tr id="src-([^"]+)">', page)), ["D10", "D9", "HW2"])
+        self.assertEqual(page.count("section.note:nth-of-type("), 3 * 3)  # light, dark, forced dark
+        rc, out = self.script(LINKCHECK, "--html", os.path.join(self.root, "_build", "notes.html"))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("0 unresolved; 0 duplicate ids; 0 citations with no in-page link", out)
+
+    def test_linkcheck_reads_the_new_notes_alone(self):
+        rc, out = self.script(LINKCHECK, "--root", self.root)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("2 files, 7 ids defined, 4 links, registry 7", out)
+        # The archived notes would fail here: they link sections this backbone doesn't hold.
+        self.assertIn("](#sec-2)", read(os.path.join(self.root, "notes", "exam1", "01-counting.md")))
+
+    def test_a_deck_split_across_the_exams_keeps_its_extract_and_skips_the_old_blocks(self):
+        # D8 teaches walks (Exam 1) then flows (Exam 2). Its row stays `in`, its extract stays at
+        # the top level with both exams' blocks, and the matrix maps Exam 1's as skip rows.
+        self.assertIn("| D8 | `sources/lectures/d8-walks-flows.pdf` | staff | 6 | in |",
+                      read(os.path.join(self.root, "MANIFEST.md")))
+        self.assertEqual(len(re.findall(r"^### \[D8 p\.\d\]", read(os.path.join(
+            self.root, "_build", "extract", "d8.md")), re.M)), 6)
+        rc, out = self.script(COVERAGE_CHECK, "--root", self.root)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("6 extract blocks; 0 unmapped", out)  # exam1/hw1.md, a subfolder, unread
+        self.edit("_build/backbone.md", "| D8 pp.1-3 | | skip (on Exam 1's page) |\n", "")
+        rc, out = self.script(COVERAGE_CHECK, "--root", self.root)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("3 unmapped", out)
+
+    def test_an_archived_sets_solutions_left_at_the_top_level_fail_no_such_part(self):
+        # HW1 is Exam 1's alone: its row is `out` and its extract moved into _build/extract/exam1/.
+        # extract_check.py checks top-level extracts and solutions files only, so the solutions file
+        # left in _build/solutions/ names parts no top-level extract has: NO SUCH PART, a failure.
+        # It finds them in the archived extract, so it says to move the file there, not to rename
+        # or delete official solutions; the move clears it. The run keeps D8's and HW1's
+        # rows alone and renders D8's pages, so nothing else fails.
+        with open(os.path.join(self.root, "MANIFEST.md"), "w", encoding="utf-8") as f:
+            f.write("| Doc id | File | Pages | Scope | Answers | Key |\n|---|---|---|---|---|---|\n"
+                    "| HW1 | `sources/homework/hw1.pdf` | 2 | out (Exam 1) | yes | inline |\n"
+                    "| D8 | `sources/lectures/d8-walks-flows.pdf` | 6 | in | no | |\n")
+        os.makedirs(os.path.join(self.root, "_build", "pages", "D8"))
+        for p in range(1, 7):
+            open(os.path.join(self.root, "_build", "pages", "D8", f"p-{p}.png"), "wb").close()
+        rc, out = self.script(EXTRACT_CHECK, "--root", self.root)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("D8: 6 pages in scope, 6 rendered, 6 with a block", out)
+        self.assertIn("warning: blocks for HW1, whose MANIFEST.md scope is 'out (Exam 1)'", out)
+        for line, part in ((3, "Q1a"), (6, "Q1b")):
+            self.assertIn(f"_build/solutions/hw1.md:{line}: NO SUCH PART: [HW1 {part}] has no block in any "
+                          "extract; move this file to _build/solutions/exam1/, beside its archived extract\n", out)
+        self.assertNotIn("delete the block", out)
+        os.makedirs(os.path.join(self.root, "_build", "solutions", "exam1"))
+        os.rename(os.path.join(self.root, "_build", "solutions", "hw1.md"),
+                  os.path.join(self.root, "_build", "solutions", "exam1", "hw1.md"))
+        rc, out = self.script(EXTRACT_CHECK, "--root", self.root)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("HW1", out)
+
+    def test_notes_size_measures_the_new_notes_alone(self):
+        rc, out = self.script(NOTES_SIZE, "--root", self.root)
+        self.assertEqual(rc, 0, out)
+        sections = re.findall(r"^§(\d+) ", out, re.M)
+        self.assertEqual(sections, ["3", "4"])
+        self.assertIn("§3 Flows (notes/03-flows.md):", out)
+        self.assertIn("ceiling 300", out)
+        self.assertNotIn("cap unknown", out)
+        rc, out = self.script(NOTES_SIZE, "--root", self.root, "--section", "1")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("no notes/01-<slug>.md", out)
+
+    def test_a_link_to_an_archived_section_fails_and_the_earlier_pages_url_passes(self):
+        cut = "It builds on [§3.1](#sec-3-networks)."
+        self.edit("notes/04-cuts.md", cut, cut + " Sums come from [§1.1](#sec-1-sums).")
+        rc, out = self.script(LINKCHECK, "--root", self.root)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("BROKEN LINK 04-cuts.md: #sec-1-sums", out)
+        self.edit("notes/04-cuts.md", "(#sec-1-sums)", f"({self.EARLIER}#sec-1-sums)")
+        rc, out = self.script(LINKCHECK, "--root", self.root)
+        self.assertEqual(rc, 0, out)
+        # The page: an in-page link to the archived section is unresolved; the earlier page's URL
+        # is no in-page link.
+        frag = "_build/frag/sec4.html"
+        built = '<a class="xref" href="#sec-3-networks">§3.1</a>.'
+        self.edit(frag, built, built + ' Sums come from <a class="xref" href="#sec-1-sums">§1.1</a>.')
+        self.build()
+        rc, out = self.script(LINKCHECK, "--html", os.path.join(self.root, "_build", "notes.html"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("UNRESOLVED #sec-1-sums (defined 0x)", out)
+        self.edit(frag, 'href="#sec-1-sums"', f'href="{self.EARLIER}#sec-1-sums"')
+        self.build()
+        rc, out = self.script(LINKCHECK, "--html", os.path.join(self.root, "_build", "notes.html"))
+        self.assertEqual(rc, 0, out)
 
 
 if __name__ == "__main__":

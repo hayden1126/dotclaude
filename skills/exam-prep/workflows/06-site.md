@@ -1,6 +1,6 @@
 # 06 Site
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 The site is one long notes page, `_build/notes.html`, built from the verified notes and published
 as a private artifact (FB-110). Converters turn each notes file into an HTML fragment in parallel;
@@ -11,7 +11,9 @@ checks it in a browser and publishes it.
 
 - `05-verify` is done: everything in its "Done when" holds (`selftest.py` prints `ALL PASS`, no
   `TODO-VERIFY` is left, the findings are settled, `linkcheck.py` exits 0, the fixes are
-  committed). The self-test is what vouches for the step-throughs' traces, and `assemble.py`
+  committed). For a pilot unit ("A pilot for a new format" below, while STATUS holds no `Pilot:
+  <unit> done` line), those hold for its sections,
+  with `linkcheck.py --sections <its sections>` exiting 0. The self-test is what vouches for the step-throughs' traces, and `assemble.py`
   refuses a fragment that still holds a `TODO-VERIFY`.
 - `_build/CHASSIS.md` and `_build/CONVERT.md` are the hub's copies of the skill's templates.
 - `_build/chassis.html` is a copy of `<skill>/templates/notes-chassis.html` with its placeholders
@@ -152,17 +154,28 @@ rerun from step 1.
   takes the URL's place, and the old URL stays on a line of its own marked `stale since <date>:
   <why>`, so no session republishes there or sends the student to it (FB-118, L30).
 - A republish to a new artifact rewrites every link to the old URL (FB-126): `grep -rlsF '<old
-  URL>' notes/ practice/cram-order.md practice/videos.json _build/frag/ STATUS.md` (`-s`: a hub
-  with no watch list has no `practice/videos.json`) lists the
-  files that hold it (the cram order's rows, a cross-link between pages, the watch list's
+  URL>' notes/ practice/cram-order.md practice/lecture-plan.md practice/videos.json _build/frag/
+  STATUS.md` (`-s`: a hub with no watch list has no `practice/videos.json`, and one without
+  `Study: lectures` no `practice/lecture-plan.md`) lists the
+  files that hold it (the cram order's rows, the lecture plan's `Notes:` links, a cross-link
+  between pages, the watch list's
   `notes_url`, from which `videos.py` renders every notes link); replace it with the new URL in
-  each, the old URL's `stale since` line in STATUS kept as it is, then rebuild each page whose
+  each, but never in a finished exam's `<slug>/` subfolder, which is frozen (FB-183), the old
+  URL's `stale since` line in STATUS kept as it is. Then rebuild each page whose
   files changed (step 5 for the notes page; `python3 -I <skill>/scripts/videos.py` for the watch
-  list, `08-practice`'s "Watch list" item 6) and republish it. The report lists every republished artifact's
+  list, `08-practice`'s "Watch list" item 6) and republish it, and with a lecture plan run
+  `lecture_check.py` again (`08-practice` step 7). The report lists every republished artifact's
   link, the new one first.
 - To open a file or folder for the student (a screenshot, a PDF), on WSL run `explorer.exe
   "$(wslpath -w <path>)"` with the sandbox off, since it starts a Windows program; its exit status
   1 is normal, not a failure (L76).
+- A reopen that put the new exam's notes on a page of their own (`11-next-exam` question 10,
+  FB-183) publishes that page as a new private artifact, its sharing checked as above, only while
+  STATUS has no notes page line for this exam. Once it has one (the relaunch after a pilot, which
+  published the first, or a later patch), the page republishes to that URL, as the first bullet
+  says. Never over the earlier exam's page: that page keeps its URL, on STATUS's `Earlier exams:`
+  line, and the content its tag holds. The first publish is no republish to a new artifact, so no
+  link to the earlier page is rewritten.
 - Publish from the session that built the page. A republish from another session must first read
   the whole live copy, in chunks, and diff it against the build (FB-122, L30). If the
   auto-mode classifier refuses an Artifact call once, repeat the identical call once (L31).
@@ -171,7 +184,51 @@ rerun from step 1.
 - A screenshot bug report from the student is reproduced with their platform's scrollbars, not
   only headless (FB-119, L12).
 
+## A pilot for a new format
+
+When the build uses a format the student hasn't seen (a new layout, a product the skill doesn't
+ship), the pilot is offered with the plan's questions (`00-intake` step 3, question 9; at a
+reopen, `11-next-exam` step 3, question 11), since nothing is asked after approval (FB-127): one
+unit built and published first, then a stop for the student's comments, folded into the format's
+rules before the other units' writers start. The student decides; PLAN.md's Decisions log it,
+`- Pilot: <unit>, then a stop for comments (<source>)` or `- Pilot: none (<source>)`. Without a
+pilot the build runs as planned.
+
+With one, and while STATUS holds no `Pilot: <unit> done` line (below), the build writes, checks
+and publishes the pilot unit alone (`04-write` step 3, then
+`05-verify` and this stage for it). The other units' registry ids have no notes yet, so the
+pilot's link checks run `python3 -I <skill>/scripts/linkcheck.py --sections <its sections>`
+(`04-write` step 5): only those sections' notes files and registry rows are checked, and a link
+to a section not written yet prints `PILOT: link to unwritten §N` and doesn't fail. This stage's
+inputs (step 1) and its "Done when" hold for the pilot's sections alone, with that run in place of
+the plain `linkcheck.py`. On the pilot's page, `linkcheck.py --html` and `verify_page.mjs` report
+each in-page link to an unwritten section as broken: those failures, each matching a `PILOT:`
+line, are expected and logged in STATUS, and any other failure is fixed as step 5 says. The full
+checks, `linkcheck.py` with no `--sections` included, run once every unit exists. Then the build
+stops: STATUS's next-step line reads `pilot published: waiting for the student's comments`, and
+the `Build running` line comes out (hard rule 1).
+
+On the comments, the session the student gives them in (SKILL.md, "Where you are": no stage runs
+before this) writes them into the format's rules (the hub's
+file that defines the format, or `_build/STYLE.md` and `_build/CHASSIS.md` for a layout), has the
+pilot unit fixed to them, and clears the stop in STATUS: it adds the line `Pilot: <unit> done,
+comments folded <date>` and sets the next-step line to `04 step 3, the units after the pilot`,
+and, on a reopened hub, also sets the `Reopened build:` line to `done through 03` (`11-next-exam`'s
+"The build on a reopened hub"). Then it commits and launches the build again in its own session, as `00-intake`
+step 8 does (on a reopened hub, with `11-next-exam` step 6's prompt): it resumes at the other
+units' writers. It never runs `04-write` step 3 itself; a session that finds the line with no
+build running launches it (SKILL.md, "Where you are"). With the `Pilot: <unit> done` line in STATUS, the pilot
+branches (`04-write` steps 3 and 5, `05-verify` step 5, this section and step 1, SKILL.md's
+`pilot published` route) no longer apply, so the relaunched build neither stops nor asks again:
+the other units build, check and publish together, with the full checks, as a build without a
+pilot does. At this relaunch (`00-intake` step 8, `11-next-exam` step 6), say that the remaining
+units build and publish without stopping, never that the build stops for comments.
+
 ## Done when
 
 `assemble.py` exits 0; `linkcheck.py --html` and `verify_page.mjs` pass; the screenshots match the
-chassis's look; the page is published privately and its URL is in STATUS.
+chassis's look; the page is published privately and its URL is in STATUS. For a pilot unit (no
+`Pilot: <unit> done` line in STATUS yet), the
+same for the page that holds its sections, with `linkcheck.py --sections <its sections>` exiting
+0 on the notes and the page's only link failures the ones its `PILOT:` lines name ("A pilot for a
+new format"); the full checks wait until every unit exists.

@@ -664,6 +664,21 @@ class SolutionsFiles(unittest.TestCase):
         self.assertIn("HW1S: 1 pages in scope, 1 rendered, 1 with a block", out)
         self.assertEqual(self.check("--parts"), (0, "1\n"))
 
+    def test_parts_counts_an_archived_solutions_file(self):
+        # FB-183: step 5 item 4 moves a finished exam's solutions file to _build/solutions/<slug>/,
+        # and the self-test keeps its assertions: PARTS fell short of them ("COVERS 30 OF 10").
+        self.write("_build/solutions/exam1/hw0.md",
+                   "### [HW0 Q1a] Sums\nSolution [HW0 p.2]: 3\n"
+                   "### [HW0 Q1b] Why\nNo official solution.\n### [HW0 p.2] Key\n\"3\"\n")
+        self.assertEqual(self.check("--parts"), (0, "2\n"))
+        # A part in both places is one part, as the self-test names it once.
+        self.write("_build/solutions/exam1/hw1.md", SOLVED)
+        self.assertEqual(self.check("--parts"), (0, "2\n"))
+        # Nothing else of the check reads the archive.
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("HW0", out)
+
     def test_a_solution_left_in_the_extract_fails(self):
         # Must-fail (a): the part's solutions block exists, yet the extract still holds the
         # solution under the part.
@@ -677,6 +692,44 @@ class SolutionsFiles(unittest.TestCase):
                       "in _build/solutions/hw1.md", out)
         # One failure per line: the cite of the answers page isn't named again.
         self.assertNotIn("hw1.md:10: CITES", out)
+
+    def test_an_archived_extract_is_a_home_for_a_shared_solutions_file(self):
+        # FB-183: a page of its own moves the finished exam's extract into _build/extract/exam1/.
+        # Its solutions file holds a kept set's blocks too, so it can't move whole. HW0's part then
+        # named no extract's part, and HW1's part, stem and answers page, whose second extract was
+        # the archived one, failed WRONG SOLUTIONS FILE.
+        self.write("MANIFEST.md", SOL_MANIFEST
+                   + "| HW0 | `sources/hw0.pdf` | 1 | out (Exam 1) | yes | inline | yes | |\n")
+        part = "### [HW0 Q1a] Sums\nPages: [HW0 p.1]\n"
+        self.write("_build/extract/exam1/hw0.md", part + CLEAN[CLEAN.index("### [HW1 Q1a]"):])
+        self.remove("_build/solutions/hw1.md")
+        kept = SOLVED[SOLVED.index("### [HW1 Q1a]"):]
+        shared = ("### [HW0 Q1a] Sums\nSolution [HW0 p.1]: 3\n" + kept
+                  + "### [HW1 Q1 stem] Setup\nSolution [HW1S p.1]: f = 42 throughout.\n"
+                    "### [HW1S p.1] Homework 1 solutions\nf = 42.\n")
+        self.write("_build/solutions/hw0.md", shared)
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        for failure in ("NO SUCH PART", "WRONG SOLUTIONS FILE", "NO HOME FILE"):
+            self.assertNotIn(failure, out)
+        # The questions check reads the file too: it holds an unattempted set's answers.
+        self.assertIn("questions _build/solutions/hw0.md\n", self.check("--leak-files")[1])
+        # A name no extract has, there or in the archive, is still no home.
+        self.remove("_build/solutions/hw0.md")
+        self.write("_build/solutions/other.md", shared)
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("other.md:1: WRONG SOLUTIONS FILE: [HW0 Q1a] belongs in "
+                      "_build/solutions/exam1/hw0.md, beside its extract", out)
+        self.assertIn("WRONG SOLUTIONS FILE: [HW1 Q1a] belongs in _build/solutions/hw1.md, beside "
+                      "its extract", out)
+        # A file holding the finished exam's blocks alone can move, so left behind it still fails.
+        self.remove("_build/solutions/other.md")
+        self.write("_build/solutions/hw1.md", SOLVED)
+        self.write("_build/solutions/hw0.md", "### [HW0 Q1a] Sums\nSolution [HW0 p.1]: 3\n")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("hw0.md:1: NO SUCH PART: [HW0 Q1a]", out)
 
     def test_a_part_with_no_solutions_block_fails(self):
         # Must-fail (b): the extract is clean, but no solutions file has the part's block.
@@ -2106,6 +2159,58 @@ class SolutionsFiles(unittest.TestCase):
         self.remove("_build/solutions/hw1s.md")
         code, out = self.check()
         self.assertEqual(code, 0, out)
+
+    def test_a_key_naming_an_archived_set_beside_a_kept_one_passes(self):
+        # FB-183: step 5 item 4 keeps an answers file whole at the top level while a kept set needs
+        # it, its Key cell as it was, and the Key check failed the finished exam's set it names.
+        failure = "HW1S: KEY NAMES A SET NOT IN SCOPE: HW1 is {}: drop it from the Key cell"
+
+        def manifest(hw1, key="for HW1 and HW2"):
+            self.write("MANIFEST.md", SOL_MANIFEST.replace("| for HW1 |", f"| {key} |")
+                       .replace("| 1 | in | no | | yes | Homework 1 |", f"| 1 | {hw1} | no | | yes | |")
+                       + "| HW2 | `sources/hw2.pdf` | 1 | in | no | | yes | |\n")
+        manifest("out (Exam 1)")
+        self.write("_build/pages/HW2/p-001.png", "")
+        self.write("_build/extract/hw2.md", CLEAN.replace("HW1", "HW2"))
+        self.write("_build/solutions/hw2.md", SOLVED.replace("HW1 ", "HW2 "))
+        self.write("_build/solutions/hw1s.md", "### [HW1S p.1] Solutions\n\"Q1a: f = 42\"\n")
+        self.remove("_build/extract/hw1.md")
+        self.remove("_build/solutions/hw1.md")
+        # No archived extract holds HW1's questions (none at all, then a page block alone).
+        for text in (None, "### [HW1 p.1] Homework 1\nShow your work.\n"):
+            if text:
+                self.write("_build/extract/exam1/hw1.md", text)
+            code, out = self.check()
+            self.assertEqual(code, 1, out)
+            self.assertIn(failure.format("out"), out)
+        self.write("_build/extract/exam1/hw1.md", CLEAN)
+        self.write("_build/solutions/exam1/hw1.md", SOLVED)
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("KEY NAMES", out)
+        # The kept set still needs its blocks, and the file is still its answers' home.
+        self.write("_build/solutions/hw2.md", "# HW2 solutions\n")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn('NO SOLUTION BLOCK: write its solution or "No official solution." under '
+                      "### [HW2 Q1a] in _build/solutions/hw2.md", out)
+        self.assertIn("questions _build/solutions/hw1s.md\n", self.check("--leak-files")[1])
+        # A pending or a reserved set fails whatever the archive holds, and so does a Key whose
+        # sets are all out.
+        for scope, kind in (("pending: in", "pending"), ("reserved: Final", "reserved")):
+            manifest(scope)
+            self.assertIn(failure.format(kind), self.check()[1])
+        manifest("out (Exam 1)", key="for HW1")
+        self.assertIn("KEY NAMES A SET NOT IN SCOPE: HW1 is out: give HW1S the same Scope\n", self.check()[1])
+        self.write("_build/extract/exam1/hw2.md", CLEAN.replace("HW1", "HW2"))
+        self.remove("_build/extract/hw2.md")
+        manifest("out (Exam 1)")
+        with open(os.path.join(self.root, "MANIFEST.md"), encoding="utf-8") as f:
+            text = f.read()
+        self.write("MANIFEST.md", text.replace("hw2.pdf` | 1 | in |", "hw2.pdf` | 1 | out (Exam 1) |"))
+        out = self.check()[1]
+        self.assertIn(failure.format("out"), out)
+        self.assertIn("KEY NAMES A SET NOT IN SCOPE: HW2 is out", out)
 
     def test_a_question_block_labelled_with_the_answers_files_id_fails(self):
         # r17-1 #3: [HW1S Q1 stem] in a solutions file failed NO HOME FILE "extract HW1S first",

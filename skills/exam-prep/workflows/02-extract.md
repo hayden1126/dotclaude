@@ -1,6 +1,6 @@
 # 02 Extract
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 Extraction turns every in-scope page into verbatim text and data, organized by source unit (a deck,
 a homework), never by topic: the topic order comes in `03-backbone` (FB-050). Its output,
@@ -75,6 +75,11 @@ whose range covers that slide:
 - a doc holding its own key: its key page or key section blocks sit in the file beside its own
   extract.
 
+On a hub reopened with a page of its own (FB-183), an archived exam's solutions files sit one level
+down, in `_build/solutions/<slug>/`, but for a file that a set still at the top level shares, which
+stays at the top level whole (`11-next-exam` step 5 item 4). Official solutions that arrive late
+for an archived set go there too, beside its archived extract (`09-tutor` step 6).
+
 `extract_check.py` fails a block anywhere else (`WRONG SOLUTIONS FILE`, step 3). A block whose
 home can't be computed, since no extract holds a block of its set (a stem's, a single-set
 answers file's page, a key block), has none and fails `NO HOME FILE` (step 3): extract a set
@@ -122,7 +127,9 @@ the Key cell that carries a page reference itself (`sections: Answers p.4`) matc
 until it is verified, yet that row's Key cell gets the checks that read MANIFEST.md alone (all
 but `KEY SECTION NOT FOUND` and `ANSWERS WITH NO PAIRING`, which need its blocks). An answers file solves only in-scope sets: a `for ...` cell naming a
 `pending`, `reserved` or `out` set fails `KEY NAMES A SET NOT IN SCOPE` (step 3), since that set
-is never extracted and its answers would have no home. The brief's `{{KEY PAGES}}` slot gives the agent what the Key cell names:
+is never extracted and its answers would have no home. The exception: an `out` set whose blocks an
+archived extract holds (`_build/extract/<slug>/`, FB-183), in a cell that also names a set in scope,
+passes, since its answers have their home. The brief's `{{KEY PAGES}}` slot gives the agent what the Key cell names:
 the pages, `none` for `inline`, or the key sections by locator. Only those pages or sections go
 to the solutions file; every other page or section of that doc (the cover, the rules, a formula
 sheet, an appendix table) keeps its block in the extract, so the answer-blind agents (the mock
@@ -131,7 +138,8 @@ part's block in the set's solutions file wherever it sits, on a key page or unde
 A part's block counts as answered only with a `Solution [<doc> <loc>]` line, the cite followed by
 a colon or the line's end, or the exact line `No official solution.`
 `python3 -I <skill>/scripts/extract_check.py --parts` prints the number of question parts whose
-solutions block holds a `Solution [` line: `05-verify`'s PARTS, never a lecture's worked example.
+solutions block holds a `Solution [` line, those in an archived exam's `_build/solutions/<slug>/`
+included (FB-183): `05-verify`'s PARTS, never a lecture's worked example.
 
 Who reads it. Hard rule 4 and FB-191 keep the answers of a set the student hasn't attempted out
 of everything they read, so the agents that must not see answers read `_build/extract/` and never
@@ -170,7 +178,10 @@ STATUS).
      extract and none in any solutions file. The agent that wrote the set's solutions file, or the
      main session, adds it, as the line says:
      `NO SOLUTION BLOCK: write its solution or "No official solution." under ### [<doc> <part>] in _build/solutions/<name>.md`;
-   - `NO SUCH PART`: a solutions block names a part no extract has;
+   - `NO SUCH PART`: a solutions block names a part no extract has. Name the extract's part in the
+     header, or delete the block; but when the part is in an archived exam's extract
+     (`_build/extract/<slug>/`), the line says to move the file to `_build/solutions/<slug>/`: its
+     official solutions are never deleted (`11-next-exam` step 5 item 4);
    - `ANSWERS FILE ID ON A QUESTION: [HW1S Q1 stem] names the answers file HW1S; label it with the set it solves ([HW1 Q1 stem])`:
      a stem or part block labelled with a separate answers file's id. A question's block always
      carries its set's id, never the answers file's: relabel it as the line says;
@@ -230,7 +241,9 @@ STATUS).
    - `<doc>: KEY NAMES ITS OWN DOC: "for" names the docs an answers file solves; a doc holding its own key uses "pp. N-M", "inline" or "sections: <name>"`:
      a `for ...` cell names its own row's id. A doc holding its own key takes one of those forms.
    - `<doc>: KEY NAMES A SET NOT IN SCOPE: <SET> is <pending|reserved|out>: drop it from the Key cell and cut its pages from <doc>'s Scope, or give <doc> the same Scope`:
-     a `for ...` cell names a set whose row is `pending`, `reserved` or `out`. An answers file
+     a `for ...` cell names a set whose row is `pending`, `reserved` or `out`, but for an `out`
+     set whose blocks an archived extract holds, in a cell that also names a set in scope (an
+     answers file shared with an archived set, `11-next-exam` step 5 item 4). An answers file
      solves only in-scope sets: drop the set from the cell and cut its pages from the answers
      file's Scope (`in, PDF pp.A-B`), or give the answers file the set's Scope. When the Key
      cell names that set alone, the line ends `...: give <doc> the same Scope`, its only fix,

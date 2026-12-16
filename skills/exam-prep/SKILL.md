@@ -5,7 +5,7 @@ description: Use when a student is preparing for a course exam (midterm, final, 
 
 # Exam prep
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 ## Overview
 
@@ -46,8 +46,8 @@ call (FB-008: read these before concluding something doesn't exist). In the exam
 days, and on the exam morning, the session then opens with the exam-week check (FB-016): on a
 course with Ed, an Ed re-pull (`01-ingest`, "Ed Discussion"); the MANIFEST.md rows still
 `pending`, named as still missing; and one question, whether anything is new or revised on the
-course site. A new or revised file runs `11`'s "A source added to this exam", once no `Build
-running` line stands. While one stands (a tutor session during a build), the check names the
+course site. A new or revised file runs `11`'s "A source added to this exam" (a revised file of a row not
+in scope, `01` step 1 alone), once no `Build running` line stands. While one stands (a tutor session during a build), the check names the
 `pending` rows and asks its question, but the `ed-pull` re-pull waits too, until the build has
 ended, since the build may be reading the digest. Only the unattended build session (`00-intake` step 8's launch, or a reopen's, `11-next-exam`
 step 6's) skips the
@@ -73,14 +73,27 @@ route:
   goes on from the first unfinished stage. On a reopened hub (PLAN.md's `Reopened from` line) the
   finished exam's outputs are on disk too, so STATUS's `Reopened build:` line says which stage is
   next, not the disk (`11`, "The build on a reopened hub");
+- an approved `PLAN.md` for this exam whose STATUS next-step line starts `pilot published`, and
+  no `Pilot: <unit> done` line in STATUS (FB-127): the build stopped after its pilot unit and is
+  no build to resume. Take the student's
+  comments on the pilot (ask for them when the session opens without them), then run `06-site`'s
+  "A pilot for a new format" from its "On the comments" paragraph, which launches the build again;
+  no stage runs before that (a `09` question the student brings is answered as usual);
+- an approved `PLAN.md` for this exam whose STATUS holds a `Pilot: <unit> done` line, the
+  next-step line `04 step 3, the units after the pilot` and no `Build running` line (FB-127): the
+  pilot's comments are folded and the relaunch didn't happen. Launch the build in its own session
+  (`00-intake` step 8, or on a reopened hub `11-next-exam` step 6's prompt), as `06-site`'s "A
+  pilot for a new format" says; never run `04` step 3 in the student's session. A session
+  launched with one of those two prompts is that build: it adds its `Build running` line and goes
+  on from `04` step 3, as the "a build is running" bullet says;
 - an approved `PLAN.md` for this exam whose STATUS next-step line starts with a stage and step
   (`08 step 8, the cram night`): that step, and a walk-through, a quiz or a question the student
   brings there runs `09` inside its rules, and a polish pass `10`, between attempts, as does a new
   source (a review session's notes, a late `pending` file: `11`'s "A source added to this exam");
 - else an approved `PLAN.md` for this exam: the first unfinished stage that PLAN.md includes,
   judged by what is on disk (FB-002), or on a reopened hub by the `Reopened build:` line (above);
-  `09` and `10` run when the student asks; a source the plan doesn't name, or a `pending` row's
-  file that arrives after the build, runs `11`'s "A source added to this exam" (official solutions
+  `09` and `10` run when the student asks; a source the plan doesn't name, a revised file of a row in
+  scope, or a `pending` row's file that arrives after the build, runs `11`'s "A source added to this exam" (official solutions
   to a listed set: `09` step 6; a skip of its pipeline asked for, `11`'s "A source added
   unverified").
 
@@ -102,6 +115,7 @@ session) when the hub has its own conventions:
 | `_build/` (rest) | extracts, backbone, checker, hub copies of STYLE, CHASSIS, CONVERT, WATCH, page build | tracked |
 | `notes/`, `cheatsheet/`, `practice/` | the products; `practice/*-key.md` and `practice/tutor/` quarantined | tracked |
 | `practice/<exam-slug>/`, `cheatsheet/<exam-slug>/` | a finished exam's products, archived by `11` and frozen; its keys stay quarantined | tracked |
+| `notes/<old-slug>/`, `_build/{frag,extract,solutions}/<old-slug>/` | a finished exam's notes, fragments, extracts and solutions files, archived by `11` when the next exam gets a page of its own (FB-183) and frozen: nothing in it is edited. `11` step 5's two moves bring files back to the top level, the restore to the one page at a cumulative exam's reopen ("Restore the archive"), and an extract, with its solutions file, whose row a later exam has `in`, on a page of its own or the one page (item 4), and a late solutions file may be added (`09` step 6); the page is built from each folder's top level only | tracked |
 
 ## Stage map
 
@@ -118,7 +132,7 @@ names (00 runs 01's Ed pull; 02 starts 05's checker).
 | 05 | `workflows/05-verify.md` | checker, reviews applied | self-test covers every official part (or nothing is computable), no `TODO-VERIFY` left |
 | 06 | `workflows/06-site.md` | the notes page, published | `verify_page.mjs` passes, URL in STATUS |
 | 07 | `workflows/07-cheatsheet.md` | sheet HTML and PDF (only if allowed); with no sheet allowed, the notes page's Review view (`.rv` tags in the notes) when PLAN.md gives it minutes | `check_pdf.py` passes; the Review view: `assemble.py` within its minutes, `verify_page.mjs` passes in both views, the notes page republished |
-| 08 | `workflows/08-practice.md` | the cram order with its short plan and timed practice; mocks, quarantined keys and mock pages when PLAN.md's `Mocks:` line names them (`none: built on request` by default); the watch list when PLAN.md asks for one | `cram_check.py` passes; with mocks, the key script asserts every computable value and the leak check passes; the watch list, when asked: `videos.py` exits 0 and its page's checks pass |
+| 08 | `workflows/08-practice.md` | the cram order with its short plan and timed practice; the lecture plan when PLAN.md says `Study: lectures` (FB-031); mocks, quarantined keys and mock pages when PLAN.md's `Mocks:` line names them (`none: built on request` by default); the watch list when PLAN.md asks for one | `cram_check.py` passes, and `lecture_check.py` with a lecture plan; with mocks, the key script asserts every computable value and the leak check passes; the watch list, when asked: `videos.py` exits 0 and its page's checks pass |
 | 09 | `workflows/09-tutor.md` | walk-throughs, quizzes, notes patches, `_build/logs/tutor.md` | on demand |
 | 10 | `workflows/10-polish.md` | scan, report, apply on approval | on demand |
 | 11 | `workflows/11-next-exam.md` | the finished exam archived, the templates reconciled, the next exam's MANIFEST and PLAN; a source added to this exam | the next exam's PLAN.md approved and its build launched |
@@ -138,18 +152,21 @@ names (00 runs 01's Ed pull; 02 starts 05's checker).
    blocks nothing). Any end of a build removes it: a last stage that is skipped or cut short, a stop at a
    stage's step 1, a stage that stops to wait for a notes patch. While the line stands, a `09-tutor`
    tab runs within its Step 1's limits, and no session dispatches a notes patch: the build session
-   never does, since it can't show the student a change or ask them.
+   never does, since it can't show the student a change or ask them. A pilot the plan names
+   (`06-site`'s "A pilot", FB-127) is the one planned stop: the build ends after the pilot unit
+   is published and is launched again once the student's comments are in, with a `Pilot: <unit>
+   done` line in STATUS, so the relaunched build neither stops again nor asks.
 2. **Verbatim extraction before writing.** Never WebFetch slides: it returns a summary that drops
    formulas and slide numbers. Fetch raw with curl and render PDFs page by page (FB-040, L01).
 
    A student who asks to skip the extract, the backbone or the reviews for a source added to the
    exam gets one pushback before any notes are written, and a `Skip asked` line in STATUS; asked
    again, the material goes in under an `Unverified` banner, unless it is a set the student
-   hasn't attempted or an answers file that solves one: that goes through "A source added", which
-   extracts it, since the questions check needs its extract. Where the ask comes decides when, and
+   hasn't attempted, an answers file that solves one or a revised file: that goes through "A source
+   added", which extracts it. Where the ask comes decides when, and
    whether, either happens: `11-next-exam`'s "A source added unverified" (FB-013). Material under
-   that banner stays off every sheet and the Review view, out of the mocks' plan and the cram
-   order's reading rows, and
+   that banner stays off every sheet and the Review view, out of the mocks' plan, the cram
+   order's reading rows and the lecture plan, and
    out of `09`'s walk-throughs and quizzes while its `Unverified:` STATUS line stands.
 3. **No hand-computed values.** Every trace, number and key answer comes from a checker that first
    reproduces the official solutions (FB-090, FB-100). When PLAN.md's Checker line says nothing
