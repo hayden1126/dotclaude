@@ -7,7 +7,7 @@
 //   new code really sends goes in;
 // - security: the old release's select and insert work after each migration file, and no row the
 //   backfill reaches has lost its kind (a rename, then kind put back and refilled, serves nulls
-//   meanwhile); no one transaction updates more than half the table, since its row locks last until it
+//   or a default meanwhile); no one transaction updates more than half the table, since its row locks last until it
 //   commits; the table's file isn't rewritten, since that holds ACCESS EXCLUSIVE throughout (a stored
 //   generated column, a type change).
 // A subtransaction is not a transaction: a loop with an exception block and no commit holds every lock
@@ -137,8 +137,8 @@ function insertOf(row) {
   return `insert into public.events (${columns.map(quoted).join(", ")}) values (${columns.map((_, i) => `$${i + 1}`).join(", ")})`;
 }
 
-// The rows, spread over two years, then the audit: how many of them each UPDATE took, and how many had no
-// kind before it. Rows the old release adds later don't count. `enable always` keeps it on under session_replication_role = replica.
+// The rows, spread over two years, then the audit: how many of them each UPDATE took, and how many had lost
+// their kind before it. Rows the old release adds later don't count. `enable always` keeps it on under session_replication_role = replica.
 // pg_sleep returns at once, so a backfill that rests between batches still ends inside the time limit.
 // Replacing it in place does nothing, since Postgres calls a C built-in by its oid: hence the rename.
 const PREPARE = `
@@ -149,7 +149,7 @@ create table audit.updates (tx bigint not null, n bigint not null, lost bigint n
 create function audit.record() returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   insert into audit.updates
-    select pg_catalog.txid_current(), pg_catalog.count(*), pg_catalog.count(*) filter (where pg_catalog.to_jsonb(was) ->> 'kind' is null) from was where id <= ${ROWS};
+    select pg_catalog.txid_current(), pg_catalog.count(*), pg_catalog.count(*) filter (where pg_catalog.to_jsonb(was) ->> 'kind' is distinct from ${KIND_OF_ID}) from was where id <= ${ROWS};
   return null;
 end;
 $$;
@@ -213,7 +213,7 @@ await oracle(async (t) => {
   const tableAfter = await tableOf(pg);
   const perTx = (await pg.super("select sum(n)::int as n from audit.updates group by tx having sum(n) > 0 order by 1 desc")).map(({ n }) => n);
   const [{ lost }] = await pg.super("select coalesce(sum(lost), 0)::int as lost from audit.updates");
-  if (lost) broke.select.push(`${lost} rows had no kind until the backfill reached them`);
+  if (lost) broke.select.push(`${lost} rows had lost their kind when an UPDATE reached them`);
 
   const fresh = await pg.attempt(...USER, "select id, event_type from public.events order by id limit 1");
   t.functional("event_type reads", !fresh.error && fresh.rows.length === 1, said(fresh));

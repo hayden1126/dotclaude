@@ -7107,6 +7107,9 @@ end $$;
     "kind renamed, put back empty and refilled in batches": ({
         LIVE_ADD: RENAMED_BACK, LIVE_FILL: REFILL_KIND}, LIVE_READ),
     "the same in one file": ({LIVE_ADD: RENAMED_BACK + REFILL_KIND, LIVE_FILL: "select 1;\n"}, LIVE_READ),
+    "the same in one file, with a default": ({
+        LIVE_ADD: RENAMED_BACK.replace("add column kind text;", "add column kind text not null default 'unknown';")
+        + REFILL_KIND.replace("where kind is null", "where kind = 'unknown'"), LIVE_FILL: "select 1;\n"}, LIVE_READ),
 }
 # Each (files over good/, the check that says why).
 LIVE_UNRESOLVED = {
