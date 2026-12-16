@@ -33,8 +33,8 @@ def _binds_localhost():
     try:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
-    except PermissionError:
-        return False
+    except OSError as e:  # EPERM only; any other error is the case's to fail on
+        return e.errno != errno.EPERM
     return True
 
 
@@ -54,10 +54,10 @@ def _runs_ps():
     try:
         subprocess.run(["ps", "-o", "pid=", "-p", str(os.getpid())], capture_output=True,
                        timeout=30)
-    except PermissionError:
-        return False
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    except OSError as e:  # EPERM only: EACCES (a non-executable ps on PATH) is no sandbox
+        return e.errno != errno.EPERM
+    except subprocess.TimeoutExpired:
+        pass  # the case's own ps call times out and fails
     return True
 
 
@@ -412,7 +412,7 @@ class DarwinReads(unittest.TestCase):
         # The procStart check: Claude Code's macOS session files write ps's lstart form in UTC.
         start = procmac.bsdinfo(self.child.pid)[3]
         ps = subprocess.run(["ps", "-o", "lstart=", "-p", str(self.child.pid)],
-                            capture_output=True, text=True, check=True,
+                            capture_output=True, text=True, check=True, timeout=30,
                             env={**os.environ, "TZ": "UTC"}).stdout.strip()
         self.assertEqual(procmac.ctime_start(start), ps)
 

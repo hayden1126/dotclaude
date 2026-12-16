@@ -59,10 +59,8 @@ def _binds(family, addr):
     try:
         with socket.socket(family, socket.SOCK_STREAM) as s:
             s.bind(addr)
-    except PermissionError:  # the sandbox's EPERM; any other error is the case's to fail on
-        return False
-    except OSError:
-        return True
+    except OSError as e:  # the sandbox's EPERM (not EACCES); any other error is the case's
+        return e.errno != errno.EPERM
     finally:
         if family == socket.AF_UNIX and os.path.lexists(addr):
             os.unlink(addr)
