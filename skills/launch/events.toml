@@ -1,0 +1,58 @@
+# launch: the skill's entry for the practices hook (hooks/practices_check.py).
+#
+# No [[event]]: an L1 event is for a measured failure that is an absence no pattern can see and
+# whose fix needs more than a deny line carries. A page component's default export and its route
+# parameter are text a pattern sees, and the deny carries the fix (the tags to export), so the
+# rule alone is enough. SPEC.md has the test.
+#
+# The rule reads `when` on the new text at an edit and on each added line at a commit, and
+# `unless` on the whole file after the edit at both. So an excuse anywhere in the file passes it,
+# and metadata built in another file (a shared helper) costs one resend. `paths` can't exclude,
+# so a test file named page.tsx under app/ is in scope.
+#
+# Known misses: a static public page with no route parameter (pricing, landing, about: the skill
+# text covers it, the gate doesn't); a Pages Router page that sets its tags with <Head>; other
+# frameworks (Remix, SvelteKit, Astro); a page that sets openGraph but leaves out one tag (og:type
+# alone missing, measured once); the word openGraph in a comment, which excuses the file; a public
+# page that reads the session only for optional UI (auth() beside the page's data); a public page
+# that redirect()s to its canonical slug; a data lookup named get<...>Session(, such as a public
+# conference page's getSession(id).
+# Accepted false fires, each costing one resend or practices-allow: a public token or step page (an
+# email confirm, a reset link with a [token] segment); a page whose session check sits in a layout
+# or middleware; a session helper called with a token or other non-cookie argument
+# (getSessionUser(token)); a session helper whose name doesn't end in User, Session or Auth, passed
+# cookies() (getTokens(cookies()), getSessionFromCookies(cookies())); a page that names a local
+# params variable (a URLSearchParams result); a signed-in page whose check is verifySession(); a
+# forwarding page that calls permanentRedirect(; a page whose openGraph comes from a metadata helper
+# in another file.
+# Samples for every form: tests/setup/practices_samples/launch.toml.
+
+skill = "launch"
+
+gate = [
+  "Build Open Graph metadata by default on any page people may share: og:title, og:type, og:image and og:url as absolute https URLs, og:url the page's own address; say so in your reply (LAU-10).",
+]
+
+# LAU-10, Open Graph metadata on a page with a route parameter, read in App Router page files.
+# `when` is the page component's default export. `unless` excuses any of:
+#   - no route parameter: the file never reads params as a word (searchParams, URLSearchParams
+#     and generateStaticParams alone don't count);
+#   - openGraph anywhere;
+#   - a client page ("use client"), which can't export metadata;
+#   - a session check: a get<...>User() call with no argument (getCurrentUser(), getUser()), a
+#     get<...>Session( call, a TypeScript generic allowed before the paren (getServerSession,
+#     getIronSession<T>), a get<...> helper whose name ends in User, Session or Auth passed
+#     cookies() (getCurrentUser(cookies())), Clerk's currentUser(), auth() and auth.protect(,
+#     Supabase's .auth.getUser( and .auth.getClaims(, a require<...>User/Auth/Session/Admin( helper.
+#     A get<...>User( call with another argument is a data lookup (getUser(username) on a profile
+#     page), not a session check, so it excuses nothing, and neither does a helper of another name
+#     passed cookies() (getTheme(await cookies()), getUserLocale(await cookies()));
+#   - redirect(, which marks a gated or forwarding page;
+#   - a robots: key (the page sets its own indexing, as a private page does).
+[[rule]]
+id = "LAU-10"
+paths = ["**/app/**/page.tsx", "**/app/**/page.jsx", "**/app/**/page.ts", "**/app/**/page.js"]
+at = ["edit", "commit"]
+when = '''\bexport\s+default\b'''
+unless = '''(?s)\A(?!.*(?<![A-Za-z])params\b)|\bopenGraph\b|[\"']use client[\"']|\bget\w*User\(\s*\)|\bget\w*Session\s*[<(]|\bget\w*(?:User|Session|Auth)\(\s*(?:await\s+)?cookies\(\s*\)|\bcurrentUser\(\s*\)|\bauth\(\)|\bauth\.protect\(|\.auth\.get(?:User|Claims)\(|\brequire\w*(?:User|Auth|Session|Admin)\w*\(|\bredirect\(|\brobots\s*:'''
+say = "This page has a route parameter and no openGraph metadata, so a shared link to it shows no title card or image. If people may share it, export openGraph from metadata or generateMetadata with og:title, og:type, og:image and og:url as absolute https URLs (set metadataBase), og:url this page's own address (a layout's openGraph would give it the layout's url), and a twitter card; say so in your reply. If only signed-in users reach this page, or a helper in another file builds its metadata, resend or add `practices-allow: LAU-10 <reason>`."
