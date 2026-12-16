@@ -3057,8 +3057,38 @@ class L3r(BashBase):
         with mock.patch.object(PC, "head_reviewed", spent):
             reason, read = self.pre_watching("gh pr ready", "s-head-budget")
         self.assertIsNone(reason)  # the full marker read still finds the review
-        self.assertIn("app/api/x/route.ts", read[0])
+        self.assertEqual([p for paths in read for p in paths], [])  # and nothing changed since
         self.assertIn("for the head's own review; going on as if it had none", self.log())
+
+    def test_a_prior_review_leaves_only_the_delta_to_read(self):
+        # Every changed file was read before any review marker, so a big PR with a clean review
+        # spent the budget on files that review had seen, and its commit scan never ran.
+        self.review()
+        self.commit(**{"app__api__y__route.ts": "export const y = 1\n"})
+        reason, read = self.pre_watching("gh pr ready", "s-delta-only")
+        self.assertIn("app/api/y/route.ts", reason)
+        self.assertEqual({p for paths in read for p in paths}, {"app/api/y/route.ts"})
+
+    def test_a_budget_spent_on_the_reviewed_versions_keeps_the_current_ones(self):
+        self.review()
+        self.commit(**{"app__api__y__route.ts": "export const y = 1\n"})
+        real, calls = PC.watched, []
+
+        def second_spent(*a):
+            calls.append(1)
+            if len(calls) > 1:
+                raise PC.Budget("git cat-file")
+            return real(*a)
+
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "START", time.monotonic()), \
+                mock.patch.object(PC, "watched", second_spent):
+            out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", "b-was",
+                                             session_id="s-was"))
+        PC.CRUMB.clear()
+        self.assertEqual(len(calls), 2)
+        self.assertIn("app/api/y/route.ts", json.dumps(out))
+        self.assertIn("Review the changes of main", json.dumps(out))  # unread: the whole range
 
     def test_the_heads_marker_outside_an_agent_prompt_still_asks(self):
         self.add({"type": "user", "message": {"role": "user", "content": f"{self.marker()} typed"}},

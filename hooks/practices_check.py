@@ -182,15 +182,14 @@ Each level reads commits, never the index or the working tree:
         the commit it judged; the reason carries each skill's gate lines and the marker in one
         block to paste into a reviewer brief. The head's own marker is read first, with that
         whole marker as the needle, so only rows holding it are parsed: found, the PR is
-        cleared (logged as l3r-reuse) and no changed file is read. Not found, the changed files
-        are matched, then every review marker is read; a budget spent in that read asks for the
-        whole review of what the files showed. One spent in the head's read goes on as not
-        found (logged), so the files' read meets a spent budget and the PR goes unchecked, as
-        when the budget runs out before L3r. A marker on a commit the head descends
-        from carries over: only a watched file whose PR change differs from the one the nearest
-        such commit showed counts (review_delta), the delta coming from git. None left keeps the
-        clearance (logged as l3r-reuse); otherwise the block asks for that delta alone and
-        suggests a smaller reviewer model. So a clean merge of the base is no delta, and a
+        cleared (logged as l3r-reuse) and no changed file is read. Not found, every review
+        marker is read. A marker on a commit the head descends from carries over: only a watched
+        file whose PR change differs from the one the nearest such commit showed counts
+        (review_delta), the delta coming from git, and only those files are read. None left
+        keeps the clearance (logged as l3r-reuse); otherwise the block asks for that delta alone
+        and suggests a smaller reviewer model. With no such marker every changed file is read. A
+        budget spent in either marker read (logged) leaves none for the files, so the PR goes
+        unchecked, as when the budget runs out before L3r. So a clean merge of the base is no delta, and a
         file resolved by hand, or kept over a fix on the base, is. The line-scoped and commit-time rules also run
         over every commit in the range.
   skipped  The same two calls are refused, not denied once, until the PR body has a `Skipped:`
@@ -2643,8 +2642,7 @@ def _l3r(event, ghs, skills, cfg, ts, ctx, bounds, first, blocks_, keys, found, 
             diff = repo.changes(mb, head)
             events = [(s, ev) for s in skills.values() for ev in s["events"]
                       if not is_off(cfg, s, ev["id"])]
-            touched = watched(repo, versions(diff), events, cfg)
-            touched, prior = carried_over(ts, touched, repo, diff, head, mb, base, events, cfg)
+            touched, prior = unreviewed(ts, repo, diff, head, mb, base, events, cfg)
             if prior and not touched:
                 log("l3r-reuse", f"L3r: {head[:12]} keeps the review of {prior[:12]}: "
                     "nothing a skill watches changed since")
@@ -2690,50 +2688,52 @@ def watched(repo, files, events, cfg):
     return hits
 
 
-def carried_over(ts, touched, repo, diff, head, mb, base, events, cfg):
-    """(what still needs a review, the commit last reviewed or None), for a head with no review
-    of its own (head_reviewed, read first). A budget spent on the way keeps touched whole, so
-    what the head pass found still reaches the deny."""
+def unreviewed(ts, repo, diff, head, mb, base, events, cfg):
+    """(what still needs a review, in watched()'s form, the commit last reviewed or None), for a
+    head with no review of its own (head_reviewed, read first). The markers are read before any
+    changed file, so a PR with a prior review costs only its delta. With no prior review, one
+    that can't be compared, or a budget spent finding out, every changed file is read."""
     try:
-        marks = review_marks(ts)
-        prior = last_review(repo, marks, head)
-        return (review_delta(repo, touched, diff, prior, mb, base, events, cfg), prior) \
-            if prior else (touched, None)
+        prior = last_review(repo, review_marks(ts), head)
+        delta = review_delta(repo, diff, prior, mb, base) if prior else None
     except Budget as e:
         log("budget-spent", f"after {BUDGET}s, in the L3r {e}; asking for a whole review")
-        return touched, None
+        prior = delta = None
+    if delta is None:
+        return watched(repo, versions(diff), events, cfg), prior
+    now, was = delta
+    touched = watched(repo, versions(now), events, cfg)
+    try:  # a read of its own, so the reviewed versions take no size cap from the current ones
+        for name, (s, paths) in watched(repo, versions(was), events, cfg).items():
+            touched.setdefault(name, (s, []))[1].extend(paths)
+    except Budget as e:
+        log("budget-spent", f"after {BUDGET}s, in the L3r {e}; asking for a whole review")
+        prior = None
+    return touched, prior
 
 
-def review_delta(repo, touched, diff, prior, mb, base, events, cfg):
-    """What a review of prior didn't see, in watched()'s form. A PR's change to a file is its pair
-    of ends: the blob on the base and the blob on the branch. That pair is compared at the two
-    commits, prior against the base it held and the head (diff) against mb, so any file whose
-    pair differs is new work: edited since, kept over a fix on the base, dropped back to the
-    base's blob, deleted, moved, made a link or retargeted. A file a clean merge took from the
-    base has no pair at either. Touched files in that list stay as read, so a size cap on this
-    second read can't quiet one. Every file in it is then read at each version() of both pairs,
+def review_delta(repo, diff, prior, mb, base):
+    """(the head's diff rows, the prior review's rows) of the files a review of prior didn't see
+    as they are now, or None when prior shares no history with the base. A PR's change to a file
+    is its pair of ends: the blob on the base and the blob on the branch. That pair is compared
+    at the two commits, prior against the base it held and the head (diff) against mb, so any
+    file whose pair differs is new work: edited since, kept over a fix on the base, dropped back
+    to the base's blob, deleted, moved, made a link or retargeted. A file a clean merge took from
+    the base has no pair at either. The caller reads each file at every version() of both pairs,
     so one that's gone since the review counts, and so does a skill that fires only on what the
-    review saw; past the caps, only its path is read. Prior sharing no history with the base
-    shows nothing, so touched stands.
+    review saw; past the size caps, only its path is read.
     Known limits: a marker names no base, so `gh pr create --base <older>` widens the diff with
     what the review never saw, and a merge of history the local base ref doesn't hold yet (an
-    unfetched or other remote's main) reads as the branch's own. A budget that ends during this
-    second read loses only versions the head pass never read, so the head's own watched code
-    still counts. The gate denies once and the resend passes, so each costs a prompt, not a
-    boundary."""
+    unfetched or other remote's main) reads as the branch's own. The gate denies once and the
+    resend passes, so each costs a prompt, not a boundary."""
     held = repo.run("merge-base", prior, base, ok=(0, 1)).decode().strip()
     if not held:
-        return touched
+        return None
     was = {c[5]: c for c in repo.changes(held, prior)}
     now = {c[5]: c for c in diff}
-    new = {p for p in was.keys() | now.keys()
-           if (was[p][1:5] if p in was else None) != (now[p][1:5] if p in now else None)}
-    out = {name: (s, kept) for name, (s, paths) in touched.items()
-           if (kept := [p for p in paths if p in new])}
-    rows = [c for p in sorted(new) for c in (now.get(p), was.get(p)) if c]
-    for name, (s, paths) in watched(repo, versions(rows), events, cfg).items():
-        out.setdefault(name, (s, []))[1].extend(paths)
-    return out
+    new = sorted(p for p in was.keys() | now.keys()
+                 if (was[p][1:5] if p in was else None) != (now[p][1:5] if p in now else None))
+    return [now[p] for p in new if p in now], [was[p] for p in new if p in was]
 
 
 def review_block(touched, mb, head, branch, shown=8, prior=None):
