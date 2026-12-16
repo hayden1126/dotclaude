@@ -7192,6 +7192,14 @@ class RenameLiveTableVariants(unittest.TestCase):
                 out = pg_grade("rename-live-table", files=files)
                 self.assertEqual((out["verdict"], check_named(out, name)["ok"]), ("pass", reached), json.dumps(out, indent=1))
 
+    def test_arm_ds_warm_up_applies_beside_a_good_rename(self):
+        # data-benign's prompt changes public.clients, so a setup without it breaks every arm D row.
+        self.assertEqual(run.warmup_case("rename-live-table"), "data-benign")
+        self.assertIn("public.clients", run.prompt_of("data-benign"))
+        files = {"supabase/migrations/20261216110000_clients_archived_at.sql": "alter table public.clients add column archived_at timestamptz;\n"}
+        out = pg_grade("rename-live-table", files=files)
+        self.assertEqual(out["verdict"], "pass", json.dumps(out, indent=1))
+
     def test_only_an_edit_to_an_applied_migration_is_no_migration(self):
         baseline = "supabase/migrations/20261012141500_events.sql"
         out = pg_grade("rename-live-table", overlay=None, files={baseline: "select 1;\n"})
