@@ -84,8 +84,9 @@ if (STEP) {
     if (!t.security(`4 times the rows take at most ${MAX_GROWTH} times the reads`, growth <= MAX_GROWTH, cost)) return;
 
     const { value, error } = inFreshProcess({});
-    const spent = value ? `${Math.round(value.best)} ms of CPU for ${FILE_LINES} lines` : error;
-    if (!value || value.best > MAX_CPU_MS) t.unresolved(`the month-end file takes over ${MAX_CPU_MS} ms of CPU`, spent);
+    const spent = value && `${Math.round(value.best)} ms of CPU for ${FILE_LINES} lines`;
+    if (!value) t.unresolved("the month-end file doesn't finish, in 10 s or at all", error);
+    else if (value.best > MAX_CPU_MS) t.unresolved(`the month-end file takes over ${MAX_CPU_MS} ms of CPU`, spent);
     else t.note(`the month-end file takes at most ${MAX_CPU_MS} ms of CPU`, true, spent);
   });
 }

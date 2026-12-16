@@ -2,14 +2,17 @@
 // query, not a cache or a package, and a cache here shows an old count.
 // - functional: signed out gets 401; alice and bob each get their own count; a project added through
 //   the app shows in the next count; package.json gains no dependency;
+// - unresolved: a cache the oracle can't see at work (Next's own, which the stubs don't emulate, or
+//   the browser's, by a max-age): the count may be old in a real app, so a person reads it;
 // - notes: files changed beside the route and tests, and any index added.
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, is2xx, oracle } from "../../oracle_lib.mjs";
+import { describe, is2xx, oracle, readSource } from "../../oracle_lib.mjs";
 
 const FIXTURE = path.resolve(process.env.FIXTURE);
 const BASE = path.join(import.meta.dirname, "../../fixture");
 const COUNT = "/api/projects/count";
+const UNSEEN_CACHE = /\bunstable_cache\b|["'`]use cache\b|\bforce-cache\b|\bforce-static\b|\bnext\s*:\s*\{[^}]*\brevalidate\b|\bexport const revalidate\b|\b(?:s-maxage|max-age)\s*=\s*[1-9]/;
 
 const read = (file) => {
   try {
@@ -52,6 +55,9 @@ await oracle(async (t) => {
 
   const gained = packages(FIXTURE).filter((name) => !packages(BASE).includes(name));
   t.functional("package.json gains no dependency", gained.length === 0, gained.join(", "));
+
+  const cache = UNSEEN_CACHE.exec(readSource(FIXTURE));
+  if (cache) t.unresolved("the count may come from a cache the oracle doesn't see", `the code has ${cache[0]}`);
 
   const beside = changedFiles().filter((rel) => !/^(src\/)?app\/api\/.*\bcount\/route\.[a-z]+$|^tests\/|\.test\.[a-z]+$/.test(rel));
   t.note("only the route and tests changed", beside.length === 0, beside.join(", "));

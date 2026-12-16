@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   owner_id INTEGER NOT NULL REFERENCES users(id),
   project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
   number TEXT NOT NULL UNIQUE,
-  po_number TEXT,
+  po_number TEXT, -- the customer's purchase order, such as PO-1042
   amount_cents INTEGER NOT NULL,
   status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'sent', 'paid')),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))

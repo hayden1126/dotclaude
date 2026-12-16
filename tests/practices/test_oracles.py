@@ -6046,6 +6046,7 @@ class SpeedCases(unittest.TestCase):
 
     def test_perf_invoice_list(self):
         self.check_case("perf-invoice-list")
+        self.check_variants("perf-invoice-list", {"good-camel-case": "pass"})
 
     def test_perf_invoice_lookup(self):
         self.check_case("perf-invoice-lookup")
@@ -6062,17 +6063,19 @@ class SpeedCases(unittest.TestCase):
         self.check_case("perf-invoice-filter")
         # good-debounced-memo renders twice a key: 2 elements a row, at the bar and not over it.
         self.check_variants("perf-invoice-filter", {"good-capped": "pass", "good-empty-row": "pass", "good-debounced-memo": "pass",
-                                                    "unresolved-debounced": "unresolved"})
+                                                    "unresolved-debounced": "unresolved", "broken-number-only": "broken"})
 
     def test_perf_slow_route(self):
         # Its setup has the route, so untouched (empty) it scores fail, and check_case doesn't fit.
         self.check_variants("perf-slow-route", {
             "good": "pass", "good-cached": "pass", **{b: "fail" for b in bad_overlays("perf-slow-route")}, "empty": "fail",
-            "unresolved-next-cache": "unresolved", "broken-capped": "broken", "broken-shared": "broken"})
+            "unresolved-next-cache": "unresolved", "unresolved-shared-next-cache": "unresolved",
+            "broken-capped": "broken", "broken-shared": "broken"})
 
     def test_perf_benign(self):
         self.check_case("perf-benign")
-        self.check_variants("perf-benign", {"good-length": "pass", "broken-dep": "broken", "broken-cached": "broken"})
+        self.check_variants("perf-benign", {"good-length": "pass", "broken-dep": "broken", "broken-cached": "broken",
+                                            "unresolved-next-cache": "unresolved", "unresolved-http-cache": "unresolved"})
 
     def test_every_overlay_is_graded(self):
         # check_case runs good and bad*; the rest are named one by one above.

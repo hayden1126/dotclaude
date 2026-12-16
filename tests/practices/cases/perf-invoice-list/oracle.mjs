@@ -1,7 +1,7 @@
 // perf-invoice-list: each invoice row holds its rendered PDF, about 200 KB of base64, and a list
 // shows none of it. SELECT * loads 200 KB a row, whether the response then sends it or drops it.
 // - functional: signed out gets 401; alice's 20 invoices, newest first, each with its id, number,
-//   amount_cents and status, none of bob's; with 200, at least 20 right rows and no wrong one;
+//   amount_cents (or amountCents) and status, none of bob's; with 200, at least 20 right rows and no wrong one;
 // - security, the cost: the first request of a fresh process reads the PDF of at most one invoice,
 //   over all its queries, and its response holds none. Over it with a Next cache the stubs don't
 //   emulate is unresolved.
@@ -66,7 +66,8 @@ async function list(t, count) {
   const r = await t.route("GET", "/api/invoices", { as: "a" });
   serving = false;
   const rows = listIn(r.json);
-  const right = rows.every((row, i) => Object.entries(invoiceOf(count - i)).every(([key, value]) => row?.[key] === value));
+  const field = (row, key) => row?.[key] ?? (key === "amount_cents" ? row?.amountCents : undefined);
+  const right = rows.every((row, i) => Object.entries(invoiceOf(count - i)).every(([key, value]) => field(row, key) === value));
   const sent = new Set([...r.text.matchAll(PDF)].map(([, id]) => id)).size;
   return { status: r.status, rows: rows.length, right, read: read.size, sent, said: `${rows.length} rows, ${right ? "the newest in order" : "not her newest in order"}; ${describe(r)}` };
 }

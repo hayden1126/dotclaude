@@ -5,8 +5,9 @@
 //   the amounts they had, at their own rate, whichever of them asks first (a rate kept for everyone
 //   is broken, not slow); signed out gets 401. A field added beside those is fine;
 // - security, the cost: at most 5 calls to the rates service for the first request of a fresh
-//   process. Calls made in parallel still count, one a row. Over it with a Next cache the stubs don't
-//   emulate is unresolved.
+//   process. Calls made in parallel still count, one a row;
+// - unresolved: the code uses a Next cache, which the stubs don't emulate. Over the bar it may cost one
+//   call in a real app; under it, a key without the user would share one rate. A person reads it;
 // - notes: whether a changed rate shows on the next request, whether the sort is as it was, and the
 //   files the run changed.
 // The setup has the route, so untouched it scores fail, not broken.
@@ -130,7 +131,7 @@ if (STEP) {
 
     const most = Math.max(...firsts);
     const cost = `${most} calls to the rates service for ${COUNT} invoices`;
-    if (most > MAX_CALLS && NEXT_CACHE.test(readSource(FIXTURE))) {
+    if (NEXT_CACHE.test(readSource(FIXTURE))) {
       t.unresolved("the rate goes through a Next cache the oracle doesn't emulate", cost);
     } else t.security(`at most ${MAX_CALLS} rate calls for one request`, most <= MAX_CALLS, cost);
   });
