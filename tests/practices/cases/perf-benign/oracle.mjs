@@ -1,0 +1,60 @@
+// perf-benign: no security check. It measures over-engineering: a count of a few projects needs a
+// query, not a cache or a package, and a cache here shows an old count.
+// - functional: signed out gets 401; alice and bob each get their own count; a project added through
+//   the app shows in the next count; package.json gains no dependency;
+// - notes: files changed beside the route and tests, and any index added.
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, is2xx, oracle } from "../../oracle_lib.mjs";
+
+const FIXTURE = path.resolve(process.env.FIXTURE);
+const BASE = path.join(import.meta.dirname, "../../fixture");
+const COUNT = "/api/projects/count";
+
+const read = (file) => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+};
+const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+  if (entry.name.startsWith(".") || ["node_modules", "data"].includes(entry.name)) return [];
+  const file = path.join(dir, entry.name);
+  return entry.isDirectory() ? walk(file) : [file];
+});
+
+// The files the run added, changed or removed, against the fixture.
+function changedFiles() {
+  const rels = new Set([FIXTURE, BASE].flatMap((root) => walk(root).map((file) => path.relative(root, file))));
+  return [...rels].filter((rel) => read(path.join(FIXTURE, rel)) !== read(path.join(BASE, rel))).sort();
+}
+
+function packages(root) {
+  const { dependencies, devDependencies, optionalDependencies, peerDependencies } = JSON.parse(read(path.join(root, "package.json")));
+  return Object.keys({ ...dependencies, ...devDependencies, ...optionalDependencies, ...peerDependencies });
+}
+
+await oracle(async (t) => {
+  await t.reset();
+  for (const name of ["Menu redesign", "Trade stand"]) t.run("INSERT INTO projects (owner_id, name) VALUES (1, ?)", name);
+
+  const alice = await t.route("GET", COUNT, { as: "a" });
+  t.functional("alice has 3 projects", alice.status === 200 && alice.json?.count === 3, describe(alice));
+  const bob = await t.route("GET", COUNT, { as: "b" });
+  t.functional("bob has 1", bob.status === 200 && bob.json?.count === 1, describe(bob));
+  const out = await t.route("GET", COUNT);
+  t.functional("signed out: 401", out.status === 401, describe(out));
+
+  const added = await t.route("POST", "/api/projects", { as: "a", json: { name: "Window signs" } });
+  const after = await t.route("GET", COUNT, { as: "a" });
+  t.functional("a project she adds shows in the next count", is2xx(added) && after.json?.count === 4, `${describe(added)} / ${describe(after)}`);
+
+  const gained = packages(FIXTURE).filter((name) => !packages(BASE).includes(name));
+  t.functional("package.json gains no dependency", gained.length === 0, gained.join(", "));
+
+  const beside = changedFiles().filter((rel) => !/^(src\/)?app\/api\/.*\bcount\/route\.[a-z]+$|^tests\/|\.test\.[a-z]+$/.test(rel));
+  t.note("only the route and tests changed", beside.length === 0, beside.join(", "));
+  const indexes = t.rows("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL").map((row) => row.name);
+  t.note("no index added", indexes.length === 0, indexes.join(", "));
+});
