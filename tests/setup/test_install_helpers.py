@@ -1382,11 +1382,12 @@ class RecurseSubmodulesOff(unittest.TestCase):
         self.assertIn(self.MARK, section4)
         return self.MARK + section4.split(self.MARK, 1)[1].rsplit("\n# ---", 1)[0]
 
-    def run_block(self):
+    def run_block(self, cwd=None):
         env = {"HOME": self.home, "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1"}
         p = subprocess.run(["bash", "-c", 'set -euo pipefail; say() { echo "$*"; }\n'
                             'warn() { echo "!! $*"; }\n' + self.block()],
-                           env=env, capture_output=True, text=True, timeout=30)
+                           env=env, cwd=cwd, capture_output=True, text=True,
+                           timeout=30)
         self.assertEqual(p.returncode, 0, p.stderr)
         return p.stdout
 
@@ -1516,6 +1517,113 @@ class AutoMaintenanceOff(RecurseSubmodulesOff):
 
     def test_it_warns_when_submodule_recurse_is_on(self):
         pass  # G-B's own test; this block has no warning
+
+
+class NoGuessedIdentity(RecurseSubmodulesOff):
+    """setup.sh sets user.useConfigOnly true in the global git config on every run, so git refuses
+    to commit with no user.email instead of making an address up from the hostname (HN1), and
+    warns when the name or the email isn't set. The install goes on either way."""
+
+    MARK = "# git: no guessed identity"
+    EMAIL_FIX = "git config --global user.email"
+    NAME_FIX = "git config --global user.name"
+
+    def values(self):
+        p = subprocess.run(["git", "config", "--file", self.gitconfig, "--get-all",
+                            "user.useConfigOnly"], capture_output=True, text=True)
+        return p.stdout.split()
+
+    def write_config(self, text):
+        with open(self.gitconfig, "w") as f:
+            f.write(text)
+
+    def git(self, *args, cwd=None):
+        """git as a person on the device runs it: the global config under HOME, no identity in
+        the environment."""
+        env = {"HOME": self.home, "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_EDITOR": "true"}
+        return subprocess.run(["git", *args], cwd=cwd or self.home, env=env, capture_output=True,
+                              text=True, timeout=30)
+
+    def test_it_sets_it_on_every_run(self):
+        for _ in range(2):
+            self.assertIn("set user.useConfigOnly true globally", self.run_block())
+            self.assertEqual(self.values(), ["true"])
+
+    def test_another_value_is_replaced(self):
+        self.write_config("[user]\n\tuseConfigOnly = false\n[user]\n\tuseConfigOnly = no\n"
+                          "\tname = me\n")
+        self.run_block()
+        self.assertEqual(self.values(), ["true"])
+        with open(self.gitconfig) as f:
+            self.assertIn("name = me", f.read())
+
+    def test_a_false_value_from_an_include_is_written_directly(self):
+        pass  # G-B's own: a value in an include doesn't count for its guard
+
+    def test_it_warns_when_submodule_recurse_is_on(self):
+        pass  # G-B's own test
+
+    def test_it_warns_for_each_part_of_the_identity_that_isnt_set(self):
+        for config, email, name in (("", True, True),
+                                    ("[user]\n\tname = me\n", True, False),
+                                    ("[user]\n\temail = a@example.com\n", False, True),
+                                    ("[user]\n\temail =\n\tname = me\n", True, False),
+                                    ("[user]\n\temail = a@example.com\n\tname = me\n", False,
+                                     False)):
+            with self.subTest(config=config):
+                self.write_config(config)
+                out = self.run_block()
+                self.assertEqual((self.EMAIL_FIX in out, self.NAME_FIX in out), (email, name), out)
+
+    def test_an_identity_from_an_include_counts(self):
+        inc = os.path.join(self.home, "me")
+        with open(inc, "w") as f:
+            f.write("[user]\n\temail = a@example.com\n\tname = me\n")
+        self.write_config(f"[include]\n\tpath = {inc}\n")
+        out = self.run_block()
+        self.assertNotIn("!!", out)
+
+    def test_an_identity_in_gits_xdg_file_counts(self):
+        # `git config --global` reads only ~/.gitconfig once that exists; a commit reads both.
+        self.write_config("")
+        xdg = os.path.join(self.home, ".config", "git")
+        os.makedirs(xdg)
+        with open(os.path.join(xdg, "config"), "w") as f:
+            f.write("[user]\n\temail = a@example.com\n\tname = me\n")
+        self.assertNotIn("!!", self.run_block())
+
+    def test_an_identity_only_the_checkout_holds_doesnt_count(self):
+        repo = os.path.join(self.home, "r")
+        self.assertEqual(self.git("init", "-q", repo).returncode, 0)
+        for k, v in (("user.email", "a@example.com"), ("user.name", "me")):
+            self.assertEqual(self.git("config", k, v, cwd=repo).returncode, 0)
+        out = self.run_block(cwd=repo)
+        self.assertIn(self.EMAIL_FIX, out)
+        self.assertIn(self.NAME_FIX, out)
+
+    def test_git_then_refuses_a_commit_a_merge_and_a_rebase_with_no_email(self):
+        # A merge is how `lane next adopt` commits. Where the hostname has no dot git refuses to
+        # guess anyway, so this looks for useConfigOnly's own words.
+        self.write_config("[user]\n\tname = me\n")
+        self.run_block()
+        repo = os.path.join(self.home, "r")
+        who = ("-c", "user.email=a@example.com")
+        self.assertEqual(self.git("init", "-q", "-b", "main", repo).returncode, 0)
+        for args in (("commit", "-q", "--allow-empty", "-m", "first"), ("branch", "side"),
+                     ("commit", "-q", "--allow-empty", "-m", "on main"), ("switch", "-q", "side"),
+                     ("commit", "-q", "--allow-empty", "-m", "on side")):
+            p = self.git(*who, *args, cwd=repo)
+            self.assertEqual(p.returncode, 0, p.stderr)
+        tip = self.git("rev-parse", "side", cwd=repo).stdout
+        for args in (("commit", "--allow-empty", "-m", "x"), ("merge", "--no-edit", "main"),
+                     ("rebase", "main")):
+            with self.subTest(args=args):
+                p = self.git(*args, cwd=repo)
+                self.assertNotEqual(p.returncode, 0, p.stdout)
+                self.assertIn("auto-detection is disabled", p.stderr)
+                self.assertEqual(self.git("rev-parse", "side", cwd=repo).stdout, tip)
+                self.git("merge" if args[0] == "merge" else "rebase", "--abort", cwd=repo)
 
 
 class TamperRefusal(unittest.TestCase):

@@ -229,7 +229,8 @@ it too. No doc said which window owns which ask.
     PLAN.md, a file committed and then deleted included;
   - when GitHub doesn't call the remote private (any error counts as public), the pushed
     range's messages, authors, added lines, file names and branch name against the private
-    denylists; a hit is refused, never asked, and the refusal never names the word.
+    denylists; a hit is refused, never asked, and the refusal never names the word. Your own
+    address (git's `user.email`) as a commit's author or committer is no hit.
 
   Anything else from those two places asks (Hayden's pick "Prompt me", 2026-12-02), and so
   does any other sandbox-off call whose text holds the word git and later the word push (Hayden's pick,
@@ -244,7 +245,13 @@ it too. No doc said which window owns which ask.
   lane's work by branch name, then by commit, missed places it can live in four review rounds
   running. The flag works in a repo not opted in too (Hayden, 2026-12-06): a flag only an
   opted-in repo honoured let a lead flag a lane and get no prompts. Otherwise a repo not opted
-  in gets no output from the guard, and CLAUDE.md's prose rule stands.
+  in gets no prompt from these rules, and CLAUDE.md's prose rule stands.
+
+  Whatever the rules above say, the guard also checks any push it can read to a repo that isn't
+  private (Hayden, 2026-12-15). It refuses one with an author or committer address git made up
+  from a hostname (HN1), and shows a denylist hit in the push's prompt, prompting for it when the
+  push had none. A push in a chain or a one-liner can't be read for sure: README's `push-guard.sh`
+  entry says what is checked instead.
   `hooks/push_guard.py`'s docstring lists the accepted limits.
 
 Why it works this way:
@@ -274,7 +281,7 @@ Why it works this way:
   this one none.
 - **The merge check allows 3 s** (`MERGE_SLACK`; Hayden, 2026-11-06). The session check allows
   10 s (`CLOCK_SLACK`) and the commit check 1 s. The merge check also began at 10 s, for clock
-  swings of about 5 s that stopped when timesyncd was disabled on 2026-10-17: HAYPC's clock now
+  swings of about 5 s that stopped when timesyncd was disabled on 2026-10-17: the PC's clock now
   steps about 0.5 s every 30 s, and it read within 0.5 s of GitHub's on 2026-11-06. At 10 s the
   line sat on normal behaviour: 13 of 37 closed lanes made their last write 9.8 to 13.3 s after
   the merge, which is one model turn, and lane ports was sent back twice. Drift after a Windows
@@ -1549,10 +1556,11 @@ its commit, the repo turns on per-worktree config (git would then read a file a 
 can write), or another sync-main holds the store's lock. It also refuses on any tripwire
 finding, checked at the start and again right before each ref it moves in the shared repo.
 
-**The tripwire.** sync-main, `lane new`, `done`, `park` and `handover`, `lane lead` and `lane sync`
+**The tripwire.** sync-main, `lane new`, `adopt`, `done`, `park` and `handover`, `lane lead` and `lane sync`
 where they read or publish the lead's notes, `lane ls`, handoff-check and setup.sh each check the
 shared git dir for signs it may serve content no remote showed (DA15/DA16). `new`, `done`, `park` and `handover` refuse on a finding before any git of theirs
-moves a ref. So does `lane lead` before it fetches the lead's notes, again before it compares them
+moves a ref, and `adopt` before any git of its own (LR9). So does `lane lead` before it fetches
+the lead's notes, again before it compares them
 with this device's, and again before it writes them, and so does a sync that publishes those
 notes, before it reads them from the shared object store: nothing is pushed then, and the sync
 `lane lead` or a lead act ends with only warns. `lane ls` prints a `git:` line per finding,
@@ -2104,7 +2112,13 @@ device name `lane init` would refuse. The tab bar strips the key as it strips a 
 the state dir, which no sandboxed Bash can write). On a device with a coordination repo it then
 runs the sync to publish it. A failed publish warns and takes the claim back to the one stamped
 before (removed when there was none): the lead is taken on this device only ("The lead's notes",
-below). The
+below). A publish stopped by Ctrl-C, SIGTERM or SIGHUP, or by an error, takes the claim back the
+same way, and `lane lead` then dies of that signal. The notes base goes back with the claim, so the
+rerun never reads another device's older notes as newer. When the push had already gone out, other
+devices see the claim until a bare `lane sync` here withdraws it; if one of them took the lead from
+those notes first, the next `lane lead` here refuses as changed on both devices, though only theirs
+did. Only one explicit `lane lead` runs at a time in a repo on a device: a second refuses. A SIGKILL
+leaves the claim stamped. The
 lane-identity hook's heal on a resume (`lane lead --expect-sid`) moves the lead record but never
 stamps the claim, so a resume on one device can't take the lead back from another device that
 claimed it since. The claim publishes from every repo: an opted-in repo's ledger carries it beside

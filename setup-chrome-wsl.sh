@@ -15,7 +15,7 @@
 #
 # Every page tool takes a pageId, and list_pages enables Network on every open
 # tab. The persistent profile restores its last session on launch and gains a
-# tab per unclean shutdown (35 on HAYPC by 2026-10-04), which made list_pages
+# tab per unclean shutdown (35 on one PC by 2026-10-04), which made list_pages
 # fail with "Network.enable timed out". Step 4 clears the saved session; logins
 # and cookies stay. Re-run this script if the tabs build up again.
 

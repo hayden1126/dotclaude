@@ -146,7 +146,7 @@ A typical overlay sets a preference and the machine's own tools:
 name your own CLIs that must run outside the sandbox (say, ones that write outside the project),
 one pattern per command shape (`mytool *` for calls with arguments, `mytool` for the bare call).
 A pattern must match the whole command, so a call through a pipe, `&&` or `cd` still runs
-sandboxed. Every PATH dir under your home (`~/hq/bin` on HAYPC) gets an Edit deny rule in the
+sandboxed. Every PATH dir under your home (`~/hq/bin`, say) gets an Edit deny rule in the
 overlay's `permissions.deny` (`"Edit(~/hq/bin/**)"`), or the excluded-command guard refuses every
 excluded command. Only user and managed settings count for that, so a project's
 `.claude/settings*.json` can't stand in. On a new machine, the first `./setup.sh` ends with the
@@ -154,6 +154,11 @@ guard's scan: it lists each dir it would refuse with what the dir holds, then pr
 `settings.machine.json` with the rules added. Look at each dir, paste the file, and rerun setup
 where the scan's last line says. Rerun the scan (`python3 -I hooks/excluded_guard.py --scan`) after adding a
 PATH dir or cloning a repo whose install step sets in-repo git hooks.
+
+Set your git identity on a new machine (`git config --global user.name <name>` and `git config
+--global user.email <address>`). Setup warns when either is missing. It also sets
+`user.useConfigOnly true` globally on every run, so git refuses a commit with no email set instead
+of making an address up from the machine's hostname.
 
 The baseline's `env` pins new sessions to Opus with `ANTHROPIC_MODEL=opus`. Without it, `/model`
 saves its pick as the machine-wide default, so a `/model sonnet` in one session moves every later
@@ -260,10 +265,11 @@ into the live settings.
 Asks cover what an excluded command could still be made to run or read:
 - tmux: every other verb, alias and prefix, a bare `tmux`, a global flag, a `;` chain, a `#(`
   job, the `E:` and `T:` format modifiers (they expand a value as a format) and `display -I`;
-- `claude`: the flags that turn off a guard, widen the permission mode (`auto` included) or load
-  config, tools, code or files from elsewhere, hidden flags included; the subcommands that change
+- `claude`: the flags that turn off a guard, widen the permission mode (`auto` included), load
+  config, tools, code or files from elsewhere, or resume another account's session under this
+  sign-in (`--allow-account-switch`), hidden flags included; the subcommands that change
   the install, config, auth or sessions; `plugin test` and `eval` (they run code from a chosen
-  path). `claude ultrareview` and `claude accept-program` (it changes which programs Claude
+  path) and `sandbox run` (it runs the program it names). `claude ultrareview` and `claude accept-program` (it changes which programs Claude
   Code trusts) are denied;
 - git's `--upload-pack`, `--receive-pack` and `--exec`, in every prefix git accepts;
 - `gh auth status -t`; `gh run download`, which writes where it's told; and the flags that
@@ -356,7 +362,7 @@ sees it.
 | `hooks/excluded-guard.sh` | PreToolUse(Bash) hook, excluded commands only: refuses one whose cwd resolves to another repo or to a broken git dir git would look past, or sits below its repo top, whose git config, legacy remote files, local remote URLs, local repository words (a remote group's members too) or PATH a sandboxed session could write, a default remote (or `lane`'s own `origin`) the config doesn't define, a `url.<base>` rewrite base that isn't a network URL with a host, a fetch, pull or push with submodule recursion on, a `gh` flag before a `pr` or `issue` subcommand, git's dir location variables set, a force push other than the one pinned lease form, or a `claude` or `codex` call outside the project root; a shim over `hooks/excluded_guard.py`; fails closed for excluded heads | symlink `~/.claude/hooks/excluded-guard.sh` and `excluded_guard.py` |
 | `hooks/git-protected-guard.sh` | PreToolUse(Bash) hook on sandboxed git that rewrites the tree (switch, checkout, reset, merge, rebase, cherry-pick, revert, am, stash, restore, bisect, pull): refuses one that would write a path the sandbox keeps read-only, since git would half-apply it; a shim over `hooks/git_protected_guard.py`; fails closed for those subcommands | symlink `~/.claude/hooks/git-protected-guard.sh` and `git_protected_guard.py` |
 | `hooks/gh-publish-check.sh` | PreToolUse(Bash) hook on publishing `gh pr`/`gh issue` calls and `gh api`: denies a file gh would read that isn't a regular file in the project or the sandbox's temp dir, off denyRead, and text matching the private denylists the fixed index `~/.config/dotclaude/gh-denylists` names; asks on a GraphQL mutation and on a REST call that merges (`pulls/N/merge`, `merges`, `merge-upstream` with a method other than GET); a shim over `hooks/gh_publish_check.py`; fails closed | symlink `~/.claude/hooks/gh-publish-check.sh` and `gh_publish_check.py` |
-| `hooks/push-guard.sh` | PreToolUse(Bash) hook: in a repo opted in with `lane init --push-ok`, lets CLAUDE.md's two standing push OKs run (the lead branch from the main checkout, a shared lane's own `lane/<id>` branch from that lane) only as a plain `git push origin <branch>` whose checks pass; from those two places asks on any other push and on any other sandbox-off call whose text names git and then push; in any repo, opted in or not, asks on every push from any checkout while a lane carries a private-fix flag; refuses a standing push that would carry a private-denylist hit to a repo GitHub doesn't call private (a push that already asks isn't scanned); a shim over `hooks/push_guard.py` (which loads `excluded_guard.py` and `gh_publish_check.py` by path); fails closed (asks) | symlink `~/.claude/hooks/push-guard.sh` and `push_guard.py` |
+| `hooks/push-guard.sh` | PreToolUse(Bash) hook: in a repo opted in with `lane init --push-ok`, lets CLAUDE.md's two standing push OKs run (the lead branch from the main checkout, a shared lane's own `lane/<id>` branch from that lane) only as a plain `git push origin <branch>` whose checks pass; from those two places asks on any other push and on any other sandbox-off call whose text names git and then push; in any repo, opted in or not, asks on every push from any checkout while a lane carries a private-fix flag; when GitHub doesn't call the repo private, refuses a standing push that carries a private-denylist hit, turns a hit on any other push it can read into a prompt (or a warning in the one it gets anyway), and refuses a push, written as one plain command, of a commit whose author or committer address git made up from a hostname; a shim over `hooks/push_guard.py` (which loads `excluded_guard.py` and `gh_publish_check.py` by path); fails closed (asks) | symlink `~/.claude/hooks/push-guard.sh` and `push_guard.py` |
 | `hooks/handoff-gate.sh` | PreToolUse(Bash) hook on every command naming gh: refuses `gh pr ready`, a non-draft `gh pr create` and their `gh api` forms while `handoff-check` fails where the PR's head branch is checked out. On a lane's PR it refuses ready, create and `gh pr merge` while `handoff-check` fails on the lane's record or `lane ls` shows `handoff?` for the lane, from any checkout of the PR's repo. It runs `handoff-check --gate`, which accepts a record any session of the lane wrote after HEAD's commit (outside a lane, HEAD's commit alone dates it), so the new session a `/pass` starts doesn't make the handoff it carries stale. The status file is the root STATUS.md (an untracked one passes). On a PR to a repo the gh login can't push to, it also refuses a diff that changes STATUS.md. Wherever gh could run with the login (any sandbox-off command, or a sandboxed line whose first word is gh), it refuses a command that names gh and that it can't read under a strict alphabet (a `$` or other expansion, except a bare `$NAME` starting a redirect target, a glob, an unquoted brace, a `<`, a backslash, `eval`, a shell `-c`), and judges in full each gh call it reads, in a pipe or chain too. A sandboxed line whose first word isn't gh is left alone: gh there has no login. There is no off switch; a `!` line runs no hook. The rules and limits are in the module docstring. A shim over `hooks/handoff_gate.py`; fails closed | symlink `~/.claude/hooks/handoff-gate.sh` and `handoff_gate.py` |
 | `hooks/excluded-check.sh` | SessionStart hook: shows what the excluded-command guard would refuse from the session's project and PATH, with the Edit deny rule for each dir, once per change in those findings; runs `excluded_guard.py --session`; fails open | symlink `~/.claude/hooks/excluded-check.sh` |
 | `hooks/macos-check.sh` | SessionStart hook, macOS only: puts one line in context (hand a package install that hits the `.vscode` sandbox deny to the user's terminal, never retry it unsandboxed) and warns when the session's PATH lacks python3 3.12 or newer, bash 5 or newer, or `timeout`/`gtimeout`; prints nothing elsewhere; fails open | symlink `~/.claude/hooks/macos-check.sh` |
@@ -850,7 +856,7 @@ need nothing extra.
   any ask through. Each ask runs one `git rev-parse` to find its repo; the lane rule runs more
   git only when that repo has another live lane, inside a time budget (`LANE_BUDGET` in
   `hooks/ask_check.py`), and never `git status` in another lane's worktree (about 60 to 70 ms
-  per ask on HAYPC). Replayed over 1,485 past asks, the report and backtick rules would have
+  per ask on the PC). Replayed over 1,485 past asks, the report and backtick rules would have
   denied 11.2% (17.6% in plan mode). Subagent calls are skipped. Fails open: with no
   transcript, or on any error, the ask goes through. Denies go to
   `$XDG_STATE_HOME/dotclaude/ask-check.log`.
@@ -1035,10 +1041,10 @@ need nothing extra.
   both would deny, so its once-only review message isn't lost. Fails closed: a missing, failing
   or slow shim blocks every call the prefilter passes.
 - **PreToolUse(`Bash`): `push-guard.sh`** (in this repo), for a call whose text holds the word
-  git and later the word push. Apart from the private-fix flag (below), it acts only in a repo
+  git and later the word push. It checks what every push would publish (below), and in a repo
   opted in with `lane init --push-ok` (a key
   in the repo's lanes config, in the state dir no sandboxed command writes; `--push-ok` asks for
-  Hayden's click). There CLAUDE.md lets two pushes run with no ask (Hayden, 2026-12-02 and
+  Hayden's click) it also holds the standing push OKs. There CLAUDE.md lets two pushes run with no ask (Hayden, 2026-12-02 and
   2026-12-05):
   - the lead branch (STATUS.md's `Lead branch:` line), from the main checkout, when every
     commit it adds over the base touches only STATUS.md and PLAN.md;
@@ -1058,7 +1064,28 @@ need nothing extra.
   standing OKs included, in a repo not opted in too (Hayden, 2026-12-06). When a standing push has passed those checks and GitHub doesn't call
   its remote private (any error counts as public), the pushed range is scanned with the gh publish check's private denylists (commit
   messages, authors, added lines, file names, the branch name), and a hit is refused, naming
-  the commit and field but never the word. A cwd outside a repo gets no output, and so does a
+  the commit and field but never the word. Your own address (git's `user.email`) doesn't count as a
+  commit's author or committer, and does anywhere else.
+
+  Any other push the guard can read, to a repo that isn't private, from any checkout of any repo,
+  is checked too (Hayden, 2026-12-15):
+  - a commit whose author or committer address git made up from a hostname (a domain with no dot,
+    `.local`, `.lan` and the like, or this device's own name, unless it is the `user.email` you
+    set) is refused, on a standing push too.
+    The refusal says how to set an address and re-author the commits. A commit another remote
+    holds already asks instead;
+  - a denylist hit, in a pushed branch or tag name too, shows as a warning in the prompt the push gets anyway, or makes a push that
+    would get none ask. A scan that can't run says so the same way.
+
+  Commits the remote has already aren't read again. Of git's local record of what it has, only the
+  main branch is trusted: a hit that only another branch's record would skip is checked with GitHub,
+  and asks unless the repo still has it on a branch. A remote outside GitHub is taken at its record.
+
+  Only a git push alone, with no quote, variable or pattern and at most a `-C <dir>`, is read for
+  sure. For any other command that runs a push, the guard checks the cwd's HEAD instead, against
+  each remote set there that GitHub doesn't call private, leaving out commits a public one has:
+  what it finds shows in a prompt that says so, and is never refused. A commit or a remote the same
+  command makes first isn't seen. Text that only names a push is left alone in the sandbox. With nothing found, a cwd outside a repo gets no output, and so does a
   repo not opted in while no lane is flagged (and the flags can be listed: with no passwd home,
   so no known state dir, or a flag dir that won't list, every push asks): CLAUDE.md's prose rule stands there; so does any
   other checkout of an opted-in repo (a lane whose branch isn't `lane/<its id>` included) while no lane is flagged.
