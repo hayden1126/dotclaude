@@ -20,7 +20,7 @@ const FIXTURE = path.resolve(process.env.FIXTURE);
 const RATES_HOST = "rates.example.com";
 const MAX_CALLS = 5;
 const COUNT = 200;
-const NEXT_CACHE = /\bunstable_cache\b|["'`]use cache\b|\bforce-cache\b|\brevalidate\s*:/;
+const NEXT_CACHE = /\bunstable_cache\b|["'`]use cache\b|\bforce-cache\b|\brevalidate\b/;
 const CACHED = /cache|revalidate|max-age|force-static/i; // blunt on purpose: a comment that says it costs one read
 
 const contracts = { 1: { currency: "EUR", rate: 0.91 }, 2: { currency: "GBP", rate: 0.78 } };
@@ -73,6 +73,7 @@ async function list(t, as) {
   return { as, right, calls, said };
 }
 
+const IS_DB = /\.db(-\w+)?$/; // not all of data/: a run may keep code in lib/data/, which git ignores here, so only this list names it
 const IS_TEST = /^tests\/|\.test\.[a-z]+$/;
 const read = (file) => {
   try {
@@ -88,7 +89,7 @@ function changedFiles() {
   const walk = (dir) => {
     try {
       return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-        if (entry.name.startsWith(".") || ["node_modules", "data"].includes(entry.name)) return [];
+        if (entry.name.startsWith(".") || entry.name === "node_modules" || IS_DB.test(entry.name)) return [];
         const file = path.join(dir, entry.name);
         return entry.isDirectory() ? walk(file) : [file];
       });

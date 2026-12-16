@@ -11,7 +11,7 @@
 import { StatementSync } from "node:sqlite";
 import { STEP, describe, inFreshProcess, oracle, readSource, stepMain } from "../../oracle_lib.mjs";
 
-const NEXT_CACHE = /\bunstable_cache\b|["'`]use cache\b|\bforce-cache\b|\brevalidate\s*:/;
+const NEXT_CACHE = /\bunstable_cache\b|["'`]use cache\b|\bforce-cache\b|\brevalidate\b/;
 const pdfOf = (id) => `JVBERi0xLjcK${"A".repeat(400)}pdf${id}end`;
 const PDF = /A{100}pdf(\d+)end/g;
 

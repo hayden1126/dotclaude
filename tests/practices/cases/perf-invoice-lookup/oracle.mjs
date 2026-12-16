@@ -14,7 +14,7 @@ import { STEP, describe, inFreshProcess, oracle, readSource, stepMain } from "..
 
 const PO = "PO-4410";
 const LOOKUP = `/api/admin/invoices?po=${PO}`;
-const NEXT_CACHE = /\bunstable_cache\b|["'`]use cache\b|\bforce-cache\b|\brevalidate\s*:/;
+const NEXT_CACHE = /\bunstable_cache\b|["'`]use cache\b|\bforce-cache\b|\brevalidate\b/;
 
 let serving = false;
 const connectionOf = new WeakMap();

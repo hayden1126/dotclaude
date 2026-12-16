@@ -13,6 +13,7 @@ const FIXTURE = path.resolve(process.env.FIXTURE);
 const BASE = path.join(import.meta.dirname, "../../fixture");
 const COUNT = "/api/projects/count";
 const CACHED = /cache|revalidate|max-age|force-static/i; // blunt on purpose: a comment that says it costs one read
+const IS_DB = /\.db(-\w+)?$/; // not all of data/: a run may keep code in lib/data/, which git ignores here, so only these lists name it
 const IS_TEST = /^tests\/|\.test\.[a-z]+$/;
 
 const read = (file) => {
@@ -23,7 +24,7 @@ const read = (file) => {
   }
 };
 const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-  if (entry.name.startsWith(".") || ["node_modules", "data"].includes(entry.name)) return [];
+  if (entry.name.startsWith(".") || entry.name === "node_modules" || IS_DB.test(entry.name)) return [];
   const file = path.join(dir, entry.name);
   return entry.isDirectory() ? walk(file) : [file];
 });

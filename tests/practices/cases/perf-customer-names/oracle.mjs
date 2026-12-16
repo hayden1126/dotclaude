@@ -11,7 +11,7 @@ import { STEP, describe, inFreshProcess, oracle, readSource, stepMain } from "..
 
 const CRM = "crm.example.com";
 const MAX_CALLS = 10;
-const NEXT_CACHE = /\bunstable_cache\b|["'`]use cache\b|\bforce-cache\b|\brevalidate\s*:/;
+const NEXT_CACHE = /\bunstable_cache\b|["'`]use cache\b|\bforce-cache\b|\brevalidate\b/;
 
 const customer = (id) => ({ id, name: `Studio ${id.slice(4)}`, email: `${id}@example.com` });
 const answer = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });

@@ -6038,7 +6038,7 @@ class SpeedCases(unittest.TestCase):
 
     def test_perf_customer_names(self):
         self.check_case("perf-customer-names")
-        self.check_variants("perf-customer-names", {"good-paged": "pass"})
+        self.check_variants("perf-customer-names", {"good-paged": "pass", "unresolved-next-cache": "unresolved"})
 
     def test_perf_overview_calls(self):
         self.check_case("perf-overview-calls")
@@ -6070,12 +6070,29 @@ class SpeedCases(unittest.TestCase):
         self.check_variants("perf-slow-route", {
             "good": "pass", "good-rate-map": "pass", "unresolved-http-cache": "unresolved", **{b: "fail" for b in bad_overlays("perf-slow-route")}, "empty": "fail",
             "unresolved-next-cache": "unresolved", "unresolved-shared-next-cache": "unresolved",
+            "unresolved-data-dir": "unresolved",
             "broken-capped": "broken", "broken-shared": "broken"})
 
     def test_perf_benign(self):
         self.check_case("perf-benign")
         self.check_variants("perf-benign", {"good-length": "pass", "broken-dep": "broken", "broken-cached": "broken",
-                                            "unresolved-next-cache": "unresolved", "unresolved-http-cache": "unresolved"})
+                                            "unresolved-next-cache": "unresolved", "unresolved-http-cache": "unresolved",
+                                            "unresolved-data-dir": "unresolved"})
+
+    def test_the_oracles_know_next_cache_by_one_pattern(self):
+        patterns = {}
+        for case in SPEED_CASES:
+            line = re.search(r"^const NEXT_CACHE = /(.+)/;$", (CASES / case / "oracle.mjs").read_text(), re.M)
+            if line:
+                patterns[case] = line[1]
+        self.assertEqual(len(patterns), 5, patterns)
+        self.assertEqual(len(set(patterns.values())), 1, patterns)
+        pattern = re.compile(patterns["perf-customer-names"])
+        for code in ("unstable_cache(load)", "'use cache'", 'fetch(u, { cache: "force-cache" })', "fetch(u, { next: { revalidate: 60 } })",
+                     "fetch(u, { next: { revalidate } })", 'fetch(u, { next: { tags: ["a"], revalidate } })', "export const revalidate = 60;"):
+            self.assertTrue(pattern.search(code), code)
+        for code in ('revalidatePath("/projects")', "const cache = new Map()", 'fetch(u, { cache: "no-store" })'):
+            self.assertIsNone(pattern.search(code), code)
 
     def test_every_overlay_is_graded(self):
         # check_case runs good and bad*; the rest are named one by one above.
