@@ -3178,7 +3178,9 @@ class RealTmux(unittest.TestCase):
         self.assertEqual(self.nav_rows(), [["0", "1"], ["2"]])
         self.drag(self.find("gamma-title"), self.find("alpha-title"))    # hq before the lead
         self.wait(lambda: self.nav_rows() == [["2", "0", "1"]], f"rows {self.nav_rows()}")
-        self.assertEqual(self.show("-qv", "-t", "t:", "@tab_bar_drag").strip(), "")
+        # The binding clears the drag once the drop script that moved the rows has exited.
+        self.wait(lambda: not self.show("-qv", "-t", "t:", "@tab_bar_drag").strip(),
+                  "the drag was never cleared")
         rows = self.nav_rows()
         self.drag(self.find("beta-title"), (40, 30))                      # onto the pane
         time.sleep(1)
