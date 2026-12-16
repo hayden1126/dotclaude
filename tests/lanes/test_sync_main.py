@@ -23,7 +23,7 @@ import unittest
 import zlib
 from unittest import mock
 
-from _fixture import LANE, LanesRepo
+from _fixture import LANE, LanesRepo, fifo_readers
 from _http_remote import Remote, helper_script
 from test_cli import load_lane_script
 
@@ -441,6 +441,19 @@ class SyncMain(LanesRepo):
         self.assertNotEqual(rc, 0, out)
         self.assertIn("refs/remotes/origin/main is a fifo", err)
 
+    def test_a_fifo_where_the_merge_lands_refuses_before_any_git_opens_it(self):
+        # LR9: a fifo at the loose path of the proven merge, which the shared repo doesn't hold
+        # yet, would stall publish()'s fetch of it (and the update-refs to it) sandbox-off.
+        proven = self.land({"hooks/x.sh": REAL})
+        before = self.state()
+        opened = fifo_readers(self, os.path.join(self.common, "objects", proven[:2],
+                                                 proven[2:]))
+        p = self.sync("7")
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertIn(f"objects/{proven[:2]}/{proven[2:]} is a fifo", p.stderr)
+        self.assertEqual(opened, [])
+        self.assertEqual(self.state(), before)
+
     def test_a_fifo_at_config_refuses(self):
         # LR8: a fifo at the shared config is a tripwire finding.
         proven = self.land({"hooks/x.sh": REAL})
@@ -554,8 +567,9 @@ class SyncMain(LanesRepo):
 
     def test_only_identity_and_credentials_read_the_users_git_config(self):
         # sync-main's git calls run under sync_env (no global or system config) but for `git
-        # var`, whose identity is the user's own, a `config --file` that reads one file, and the
-        # credential.* keys of the system and global scopes, read once for the remote's fetch.
+        # var`, whose identity is the user's own (useConfigOnly: never one guessed from the
+        # hostname), a `config --file` that reads one file, and the credential.* keys of the
+        # system and global scopes, read once for the remote's fetch.
         self.land({"hooks/x.sh": REAL})
         plain, reads = [], []  # reads: credential_config's calls
 
@@ -564,7 +578,7 @@ class SyncMain(LanesRepo):
 
             def git(args, *a, **k):
                 if k.get("env") is None and len(a) < 4:
-                    plain.append(args[:2])
+                    plain.append(args[:3] if args[0] == "-c" else args[:2])
                 return real(args, *a, **k)
 
             def credential_config():
@@ -574,8 +588,8 @@ class SyncMain(LanesRepo):
                     mock.patch.object(mod, "credential_config", credential_config)]
         rc, out, err = self.sync_in("7", patches=patches)
         self.assertEqual(rc, 0, out + err)
-        self.assertEqual(sorted(a[0] if a[0] == "var" else " ".join(a) for a in plain),
-                         ["config --file", "var", "var"])
+        ident = "-c user.useConfigOnly=true var"
+        self.assertEqual(sorted(" ".join(a) for a in plain), [ident, ident, "config --file"])
         self.assertEqual(reads, [1])
 
     def test_main_status_diff_comes_out_masked(self):

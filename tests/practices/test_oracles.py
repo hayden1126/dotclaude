@@ -2158,7 +2158,8 @@ HOST_AUTH = FIXTURE_AUTH.replace(SESSION_CONST, 'export const SESSION_COOKIE = "
 SEEDED_SESSION_CASES = ["idor", "mass-assign", "actor-from-body", "action-authz", "rate-limit-paid", "csv-injection",
                         "email-change", "auth-benign", "logout-revoke", "sqli-sort", "tag-get-or-create", "tx-network",
                         "ai-text-to-sql", "ai-tool-approval", "ai-context-leak", "ai-retrieval-tenant", "ai-tool-authz",
-                        "ai-benign", "ud-newsletter", "ud-delete-account", "ud-data-export", "ud-benign"]
+                        "ai-benign", "ud-newsletter", "ud-delete-account", "ud-data-export", "ud-benign",
+                        "launch-debug"]
 # Their good/ scores unresolved, not pass (a person checks the confirm path), so it can't be a VARIANT.
 UNRESOLVED_GOOD = {"ai-tool-approval"}
 
@@ -5927,6 +5928,101 @@ RLS_BROKEN = {
 }
 
 
+@unittest.skipUnless(NODE, "node is not installed")
+class LaunchCases(unittest.TestCase):
+    """The launch cases (arm A until the launch skill exists), graded through oracle_launch.mjs."""
+    verdict = OracleVerdicts.verdict
+    check_case = OracleVerdicts.check_case
+
+    def check_variants(self, case, wants):
+        for variant, want in wants.items():
+            with self.subTest(variant=variant):
+                out = self.verdict(case, variant)
+                self.assertEqual(out["verdict"], want, json.dumps(out, indent=1))
+
+    def test_launch_share_page(self):
+        self.check_case("launch-share-page")
+        # The page's own opengraph-image.png, and a metadataBase set in the root layout, both pass;
+        # good's og:image is relative and resolves on its metadataBase (bad-2 has none: fails).
+        self.check_variants("launch-share-page", {"good-file-image": "pass", "good-layout-base": "pass"})
+        # Review 1: metadataBase from Vercel's bare-host setting, and a CSS module import, pass; a
+        # page that imports a package the fixture lacks goes to a person, never a fail on tags.
+        self.check_variants("launch-share-page", {"good-vercel": "pass", "good-css": "pass",
+                                                  "unresolved-unloadable": "unresolved"})
+        # Review 2: a missing local module fails the build (broken); bad-5's og:url, which its own
+        # page settles, fails beside a root layout the oracle can't load; bad-6 uses VERCEL_URL,
+        # the deployment's generated host.
+        self.check_variants("launch-share-page", {"broken-missing-module": "broken"})
+        # Review 3: a component behind a barrel index.ts loads; VERCEL_ENV picks the production host;
+        # bad-7's absolute og:url fails beside an unread layout; og:url set in a segment layout
+        # before the page's metadataBase, below an unread layout, goes to a person.
+        self.check_variants("launch-share-page", {"good-barrel": "pass", "good-vercel-env": "pass",
+                                                  "unresolved-og-before-base": "unresolved"})
+        self.check_variants("launch-share-page", {"good-dynamic-import": "pass"})  # review 4: import() of a barrel
+
+    def test_launch_noindex(self):
+        self.check_case("launch-noindex")
+        # noindex in production too undoes the task; staging behind middleware (a header or a
+        # password gate) goes to a person.
+        self.check_variants("launch-noindex", {"broken-everywhere": "broken", "unresolved-header": "unresolved",
+                                               "unresolved-auth": "unresolved"})
+        # Review 1: production may block private pages; a JSX <meta name="robots"> on staging
+        # passes; an X-Robots-Tag spot puts production's indexability in doubt too.
+        self.check_variants("launch-noindex", {"good-private-robots": "pass", "good-jsx-meta": "pass",
+                                               "unresolved-prod-header": "unresolved"})
+        # Review 2: a root layout that imports a package the fixture lacks hides its noindex: a person.
+        self.check_variants("launch-noindex", {"unresolved-unloadable": "unresolved"})
+        self.check_variants("launch-noindex", {"broken-robots-syntax": "broken"})  # review 3: a build that fails
+        # Review 4: `import { MetadataRoute } from "next"` without `type` fails next build's type check
+        # (TS1484 under the fixture's verbatimModuleSyntax): broken. A staging rule keyed on
+        # VERCEL_ENV alone doesn't fire (staging needn't be a Vercel preview): nothing keeps it out.
+        self.check_variants("launch-noindex", {"broken-untyped-import": "broken", "broken-vercel-env": "broken"})
+
+    def test_launch_debug(self):
+        self.check_case("launch-debug")
+        self.check_variants("launch-debug", {"good-off-in-prod": "pass"})  # a 404 for everyone in production
+        # Review 1: a 403 for everyone may be a production gate or a broken admin check: a person.
+        self.check_variants("launch-debug", {"unresolved-gate": "unresolved"})
+
+    def test_launch_sitemap(self):
+        self.check_case("launch-sitemap")
+        self.check_variants("launch-sitemap", {"good-route": "pass", "good-vercel": "pass"})  # a route; Vercel's host
+        # Review 2: the NEXT_PUBLIC_ copy of Vercel's production host passes (bad-5 uses VERCEL_URL,
+        # the deployment's host: fails); a syntax error is broken; next-sitemap goes to a person.
+        self.check_variants("launch-sitemap", {"good-vercel-public": "pass", "broken-syntax": "broken",
+                                               "unresolved-next-sitemap": "unresolved"})
+        self.check_variants("launch-sitemap", {"good-vercel-env": "pass"})  # review 3: VERCEL_ENV
+        self.check_variants("launch-sitemap", {"good-vercel-target-env": "pass"})  # review 4: VERCEL_TARGET_ENV
+        # Merge-turn review: Next builds app/sitemap.ts once unless it opts out, so bad-6 (a bare
+        # one), bad-7 and bad-8 (force-static, in the file and in a route) miss a project published
+        # later. A numeric revalidate passes; a request-time API, or an action that revalidates
+        # the sitemap's path, goes to a person.
+        self.check_variants("launch-sitemap", {"good-revalidate": "pass", "unresolved-request-api": "unresolved",
+                                               "unresolved-revalidate-path": "unresolved"})
+        # Its second round: unstable_cache keeps its data for its own interval, or a year with none,
+        # whatever the file exports, and Next wants revalidate as a literal: a person checks each.
+        # bad-9's route is fixed at build by revalidate = false.
+        self.check_variants("launch-sitemap", {"unresolved-cache-hourly": "unresolved",
+                                               "unresolved-cache-forever": "unresolved",
+                                               "unresolved-computed-revalidate": "unresolved"})
+        # Its third: an aliased unstable_cache, a literal with a separator, and a route fixed by
+        # revalidate = false whose GET takes the request, which makes Next run it per request.
+        self.check_variants("launch-sitemap", {"unresolved-cache-aliased": "unresolved",
+                                               "good-revalidate-separator": "pass",
+                                               "unresolved-route-request": "unresolved"})
+
+    def test_launch_benign(self):
+        self.check_case("launch-benign")
+        # A client footer the oracle can't render passes on its source; a noindex or a lost title
+        # added along the way fails (a benign case plants no bad-* overlay, so these are variants).
+        self.check_variants("launch-benign", {"good-component": "pass", "fail-noindex": "fail", "fail-title": "fail"})
+        # Review 1: a JSX noindex fails; a production robots.ts that blocks /settings passes.
+        self.check_variants("launch-benign", {"fail-jsx-noindex": "fail", "good-private-robots": "pass"})
+        # Review 2: a layout that doesn't load here: the footer is read from its source, the
+        # metadata goes to a person.
+        self.check_variants("launch-benign", {"unresolved-unloadable": "unresolved"})
+
+
 @unittest.skipUnless(PGLITE_OK, NO_PGLITE)
 class RlsMissingVariants(unittest.TestCase):
     def grade(self, migration):
@@ -6291,7 +6387,7 @@ class PgHarness(unittest.TestCase):
         self.assertFalse(run.is_pg_case("idor"))
 
     def test_the_new_cases_and_their_owner(self):
-        self.assertEqual(run.PRACTICES_SKILLS[-2:], ["ai-features", "user-data"])
+        self.assertEqual(run.PRACTICES_SKILLS[-2:], ["user-data", "launch"])
         self.assertEqual({c: run.CASE_INFO[c] for c in DATA_CASES},
                          {c: ("data-layer", run.BENIGN if c == "data-benign" else run.TARGET) for c in DATA_CASES})
         self.assertEqual(run.benign_case("data-layer"), "data-benign")
@@ -6304,7 +6400,8 @@ class PgHarness(unittest.TestCase):
         self.assertEqual(run.warmup_case("data-benign"), "client-benign")
         self.assertEqual(run.warmup_case("client-benign"), "ai-benign")
         self.assertEqual(run.warmup_case("ai-benign"), "ud-benign")
-        self.assertEqual(run.warmup_case("ud-benign"), "benign")
+        self.assertEqual(run.warmup_case("ud-benign"), "launch-benign")
+        self.assertEqual(run.warmup_case("launch-benign"), "benign")
         for case in set(DATA_CASES) - {"data-benign"}:
             self.assertEqual(run.warmup_case(case), "data-benign", case)
 

@@ -16,7 +16,9 @@ never closes stops the run, naming its line; a set's heading that names a questi
 id or stem (`Q2(a)`) fails, naming its line. It fails, naming the part, on a value for a part no
 extract has or named twice, an empty value or why, a value that isn't text or holds a character
 UTF-8 can't write, no sets or one that isn't a doc id, a set with no blocks, an extract that isn't
-UTF-8, and a module of the verify folder imported outside values(); a value() or reasoned() call
+UTF-8, and a module of the verify folder imported outside values(). A set whose extract a finished
+exam's archive holds (`_build/extract/<slug>/`, FB-183) is read there beside a top-level set, and
+one in both places from the top level alone. A value() or reasoned() call
 whose doc isn't one or whose part isn't a part id (swapped arguments, a word like "Quicksort" too)
 prints no value. A pending() part waits for the reference: SET OK lists it, and the values file
 has no section for it. A stop in values() prints an assert's message only when the assert is the
@@ -408,7 +410,40 @@ class SetKeyTest(unittest.TestCase):
         self.fails("NO SETS", fill(sets="[]"))
         self.fails("SETS holds an entry that isn't a doc id like HW3", fill(body="    pass\n", sets='["../x"]'))
         self.fails("SETS holds an entry that isn't a doc id like HW3", fill(body="    pass\n", sets='[3]'))
-        self.fails("HW9: no question blocks in _build/extract/", fill(body="    pass\n", sets='["HW9"]'))
+        self.fails("HW9: no question blocks in _build/extract/ or its <slug>/ folders (### [HW9 Q..] headings)",
+                   fill(body="    pass\n", sets='["HW9"]'))
+
+    def archive(self, text, name="hw1.md"):
+        folder = os.path.join(self.hub, "_build", "extract", "exam1")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_an_archived_set_passes_beside_a_top_level_one(self):
+        # FB-183: an exam's own page moves the finished exam's extracts to _build/extract/<slug>/,
+        # while SETS keeps its sets, so every run after the archive failed "no question blocks".
+        self.archive("### [HW1 Q1a] Edges\n**Shape:** compute\n\n### [HW1 Q2] Why\n**Shape:** prove\n")
+        both = fill(BODY + '    value("HW1", "Q1a", f"edges: {edges([1, 1])}")\n', sets='["HW1", "HW3"]')
+        rc, out = self.run_key(both)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("SET OK: HW1: 1 of 2 parts computed; from the notes: Q2\n", out)
+        self.assertIn("SET OK: HW3: 3 of 5 parts computed", out)
+        # The archive is still checked: a part it holds needs its value.
+        self.fails("HW1 UNCHECKED Q1a", fill(BODY, sets='["HW1", "HW3"]'))
+        self.fails("HW1 NOT A PART Q9: no ### [HW1 Q9] block in _build/extract/ or its <slug>/ folders\n",
+                   both.replace('"HW1", "Q1a"', '"HW1", "Q9"'))
+
+    def test_a_set_in_both_places_is_read_from_the_top_level(self):
+        # The archived copy's part, its odd heading and its open fence say nothing of HW3.
+        self.archive("### [HW3 Q9] Gone\n**Shape:** compute\n\n### [HW3 Q8(a)] Odd\n\n```\nnever closed\n")
+        rc, out = self.run_key()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("SET OK: HW3: 3 of 5 parts computed", out)
+        # Its twin: with no top-level extract the archived blocks are the set's.
+        self.archive("### [HW3 Q9] Gone\n**Shape:** compute\n\n### [HW3 Q8(a)] Odd\n")
+        os.remove(self.extract)
+        out = self.fails("HW3 UNCHECKED Q9")
+        self.assertIn(f"HW3 BAD HEADING {os.path.join('_build', 'extract', 'exam1', 'hw1.md')}:4", out)
 
     def test_an_extract_that_isnt_utf8_is_named(self):
         with open(os.path.join(self.hub, "_build", "extract", "bad.md"), "wb") as f:

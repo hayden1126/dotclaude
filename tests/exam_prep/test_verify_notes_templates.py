@@ -6,7 +6,8 @@ examples.out.md, all matching), as the workflows run it: `python3 -I` from the h
 each self-test passes on the hub; a clean hub passes; each error the brief names, planted into
 the hub's own files, fails the real run with a line naming where and what (a dropped `.rv`, and
 a `.rv` on a Not-on banner, among them); braces in math or mid-heading, `x^{.5}`, are read as
-text, not as an attribute block; and each self-test
+text, not as an attribute block; a finished exam's sections, its notes archived a level down, are
+listed and not compared; and each self-test
 fails when its comparison is made a no-op (NOT CAUGHT) or its plant changes nothing (PLANT DID
 NOTHING)."""
 import os
@@ -19,9 +20,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 TEMPLATES = os.path.join(REPO, "skills", "exam-prep", "templates")
 FIXTURE = os.path.join(HERE, "fixtures", "verify-notes")
+OWN_PAGE = os.path.join(HERE, "fixtures", "own-page")
 FILLED = ("FILLED = {}", 'FILLED = {"value-codes": "notes/01-counting.md"}')
-NOOP_COMPARE = ("def compare(notes, out_text, filled, checked=None):\n",
-                "def compare(notes, out_text, filled, checked=None):\n    return []\n")
+NOOP_COMPARE = ("def compare(notes, out_text, filled, checked=None, old=()):\n",
+                "def compare(notes, out_text, filled, checked=None, old=()):\n    return []\n")
 NOOP_SPLICE = ("def splice(text, line, start, end, new):\n",
                "def splice(text, line, start, end, new):\n    return text\n")
 NOOP_PAIR = ("def compare_pair(md, html, name, ids):\n",
@@ -31,11 +33,15 @@ NOOP_FRAG_SPLICE = ("def splice(text, start, end, new):\n",
 
 
 class Hub(unittest.TestCase):
+    FIXTURE = FIXTURE
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.hub = os.path.join(tmp.name, "hub")
-        shutil.copytree(FIXTURE, self.hub)
+        # Symlinks are copied as files, so a write here never reaches a fixture.
+        shutil.copytree(self.FIXTURE, self.hub)
+        os.makedirs(os.path.join(self.hub, "_build", "verify"), exist_ok=True)
 
     def install(self, template, name, *edits):
         with open(os.path.join(TEMPLATES, template), encoding="utf-8") as f:
@@ -189,6 +195,61 @@ class CompareNotes(Hub):
         self.assertIn("FAIL  sample: PLANT DID NOTHING: a changed number", r.stdout)
         self.assertIn("FAIL  hub: PLANT DID NOTHING: a reordered sequence", r.stdout)
         self.assertIn("SELF-TEST FAILED: 4 of the checks", r.stdout)
+
+
+class CompareNotesOwnPage(Hub):
+    """The own-page layout (FB-183): the finished exam's notes sit in notes/exam1/, while
+    examples.out.md, under the kept _build/verify/, still holds its `ex-` and `value-` sections."""
+    FIXTURE = OWN_PAGE
+    OUT = ("# Worked examples\n\n"
+           "## ex-1-range: Summing 3 to 7\n\n5 terms, 3 + 7 = 10, 5 x 10 / 2 = 25\n\n"
+           "## ex-4-cut: A two-edge cut\n\ns-a (3), s-b (2)\n3 + 2 = {cut}\n"
+           "**Result:** {cut}\n\n"
+           "## value-codes: 3-letter codes\n\n**Result:** 17576\n\n"
+           "## value-bound: the cut's bound\n\n**Result:** 5\n")
+
+    def compare(self, codes="notes/01-counting.md", out=None, *args):
+        with open(os.path.join(self.hub, "_build", "verify", "examples.out.md"), "w",
+                  encoding="utf-8") as f:
+            f.write(out or self.OUT.format(cut=5))
+        self.install("compare-notes.py", "compare_notes.py",
+                     ("FILLED = {}", f'FILLED = {{"value-codes": "{codes}", '
+                                     '"value-bound": "notes/04-cuts.md"}'))
+        return self.run_script("compare_notes.py", *args)
+
+    def test_the_finished_exams_sections_are_archived_not_compared(self):
+        # FILLED names the file where it was, then where it moved to: both are archived.
+        for codes in ("notes/01-counting.md", "notes/exam1/01-counting.md"):
+            with self.subTest(codes):
+                r = self.compare(codes)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(r.stdout, "ARCHIVED ex-1-range: in notes/exam1/\n"
+                                           "ARCHIVED value-codes: in notes/exam1/\n"
+                                           "NOTES MATCH: 1 worked examples, 1 values, 2 archived\n")
+
+    def test_the_archived_values_are_not_read(self):
+        r = self.compare(out=self.OUT.format(cut=5).replace("17576", "1").replace("= 25", "= 26"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_this_exams_example_is_still_compared(self):
+        r = self.compare(out=self.OUT.format(cut=6))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("§4.1 ex-4-cut: the notes print 5, 5 where the checker has 6, 6", r.stdout)
+
+    def test_an_id_in_neither_place_still_fails(self):
+        self.edit("notes/exam1/01-counting.md", "{#ex-1-range .rv}", "{#ex-1-sum .rv}")
+        for codes in ("notes/09-gone.md", "notes/exam1/09-gone.md", "notes/exam2/01-counting.md"):
+            with self.subTest(codes):
+                r = self.compare(codes)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertNotIn("ARCHIVED", r.stdout)
+                self.assertIn("examples.out.md ex-1-range: NOT IN THE NOTES", r.stdout)
+                self.assertIn(f"FILLED value-codes: no notes file {codes}", r.stdout)
+
+    def test_the_self_test_plants_into_this_exams_notes(self):
+        r = self.compare("notes/01-counting.md", None, "--self-test")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASS  hub: a changed number at notes/04-cuts.md", r.stdout)
 
 
 class Fidelity(Hub):

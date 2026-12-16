@@ -1,6 +1,6 @@
 # Agent briefs
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 One brief per role the pipeline spawns. Fill the `{{...}}` slots per agent and keep the rest as
 written. Each brief follows the delegation skill's shape (purpose, end state, scope, hard
@@ -252,7 +252,11 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   {#<id>}` on one line, then `> Setup: ...`, `> Step 1: ...`, `> **Result:** ...`, and last
   `> **Conclusion:** ...`, inside the quote (the page folds the whole example). An example that
   runs a numbered procedure reuses its step numbers, or tags each step with the procedure step
-  it applies (`> Step 2 (recipe step 3): ...`) (K05, a trial). A construction
+  it applies (`> Step 2 (recipe step 3): ...`) (K05, a trial). When the exam's answer to what
+  the example drills is a table (a trace), the steps are that table inside the quote, one
+  numbered step per row (`> | Step | <columns> |`), each row the state after that step, before
+  the Result line, each row copied as the Numbers line below says, never worked by hand; prose steps stay for
+  derivations and proofs (STYLE S36, K04, a trial). A construction
   outside an example ends with an unquoted `**Conclusion:**` line, after a blank line.
 - Each subsection but the Must-know list ends with `**How it's tested:** <the answer shape>.
   Practice: [HW1 Q2c], ...`,
@@ -277,6 +281,11 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   report it in your summary instead.
 - Links use backbone ids only, the text naming the target: `[§{{M}}.K <its title>](#<its id>)`.
   A section another writer owns still links by its id.
+- {{EARLIER PAGE, while an earlier exam's sections are archived (FB-183), else drop this item: These
+  sections are on an earlier page: link one by its full link, never by its id alone:
+  {{ARCHIVED SECTIONS: each one's number, title and full link, `<its own page's URL>#<its id>`, the
+  URL from STATUS's `Earlier exams:` line, the rest from `git show
+  exam/<slug>:_build/backbone.md`}}.}}
 - Cite every fact from the sources: `[D5 p.23]`, `[D2 #/14]`, `[HW1 Q2c]`. A section of another
   document is cited in brackets too (`[W1 §2.1]`).
 - Numbers: {{CHECKER: copy every trace and computed value from examples.out.md. When a value you
@@ -449,7 +458,8 @@ main session checks each finding and applies the fixes.
 ```
 
 **Audit variant** (a condensation: Must-know checklists here, the cheat sheet in 07, the cram
-order in 08). Same role and shape, a fresh agent that hasn't reviewed the sections. It must not see
+order in 08, with the lecture plan beside it under PLAN.md's `Study: lectures`, its
+`{{LECTURE PLAN}}` item kept, `08-practice` step 7 item 3). Same role and shape, a fresh agent that hasn't reviewed the sections. It must not see
 answers: it reads the extracts, which hold none, and never opens `_build/solutions/` (FB-056).
 Replace the title, Purpose, the End state's "Done means", and the Scope's review, check-order,
 Answers and out-of-scope lines with:
@@ -474,15 +484,26 @@ often than any other. Every line must be true, carry its conditions, and point w
   legend's), or `undefined` when none does (STYLE S15). A letter used with two meanings gets a
   line per meaning. This list sits outside the report's word limit; each `undefined` line is a
   finding too. | OTHER CONDENSATION: drop this item}}
+- {{LECTURE PLAN: Then audit {{ROOT}}/practice/lecture-plan.md, the lecture plan: for each row,
+  read its lecture's extract, {{ROOT}}/_build/extract/<name>.md (the Answers line's extract list
+  names one per lecture the plan names), whose blocks carry their times (`[R4 12:30]`), and report
+  a span that starts after the lecture reaches its concept or ends before it is done, a span on
+  material the exam doesn't cover, a depth label that differs from the notes section the row
+  teaches (its `Notes:` link, or the section its slides map to), and a `Given:` that the
+  exam-format statement doesn't support. A row whose lecture has no transcript has no extract
+  either: it is checked for its depth only. You never open anything under {{ROOT}}/_build/text/:
+  a lecture or a staff review that works a homework part keeps that answer in its transcript,
+  though `02-extract` moved the block out of the extract (FB-056). | NO LECTURE PLAN: drop this item}}
 - Answers: read no official answer. Read a source in its extract,
   {{ROOT}}/_build/extract/<name>.md ({{EXTRACT FILES: the extracts above}}), which holds its
   questions without their answers; the official solutions live in {{ROOT}}/_build/solutions/,
   which you never open (FB-056).
 - Out of scope: open nothing under {{ROOT}}/practice/ but {{CONDENSATION}} itself when it lives
-  there (never a `*-key.md` file or the mock), not {{ROOT}}/_build/verify/mock_key.py, nothing
-  under {{ROOT}}/_build/solutions/, and no file MANIFEST.md marks `reserved`. A search (Grep,
-  Glob) stays inside the notes, {{CONDENSATION}} and {{ROOT}}/_build/extract/: one over {{ROOT}}
-  or all of {{ROOT}}/_build/ returns answer lines.
+  there, and {{ROOT}}/practice/lecture-plan.md with the lecture-plan item (never a `*-key.md`
+  file or the mock), not {{ROOT}}/_build/verify/mock_key.py, nothing under
+  {{ROOT}}/_build/solutions/ or {{ROOT}}/_build/text/, and no file MANIFEST.md marks `reserved`. A search (Grep, Glob)
+  stays inside the notes, {{CONDENSATION}} and {{ROOT}}/_build/extract/ (with the lecture-plan
+  item, the plan too): one over {{ROOT}} or all of {{ROOT}}/_build/ returns answer lines.
 ```
 
 ## Cold read (stage 05)
@@ -958,7 +979,8 @@ meanwhile and merges your branch when you report.
 ## Scope
 - Work in: your worktree of {{ROOT}}. Write only inside `notes/`, `_build/frag/` and
   `cheatsheet/`{{PAGE:, plus the rebuilt `_build/notes.html`}}; never in a subfolder of
-  `cheatsheet/`: each holds a finished exam's sheets, frozen.
+  `notes/`, `_build/frag/` or `cheatsheet/`: each holds a finished exam's notes, fragments or
+  sheets, frozen (FB-183).
 - The change, exactly as the student approved it, in the notes, a sheet or both:
   - {{NOTES: `notes/{{FILE}}`, {{WHERE: after the line that starts "<its first words>" |
     replacing the sentence "<old>"}}: {{NEW TEXT}}}}
@@ -975,12 +997,13 @@ meanwhile and merges your branch when you report.
     HEAD -- notes/ _build/frag/ cheatsheet/` LISTS}}.}}
 - Every copy (FB-106): search `notes/`, `_build/frag/` and `cheatsheet/` for {{THE OLD PHRASE OR
   FACT}}, and make the same change wherever the fact is stated (a Must-know line, a pitfall box, a
-  sheet line), except in a subfolder of `cheatsheet/`. A wrong fact is fixed on both sheets; a line
+  sheet line), except in a subfolder of `notes/`, `_build/frag/` or `cheatsheet/`. A wrong fact is fixed on both sheets; a line
   a mock prompted goes on the final sheet only.
 - The exam-day map's cram block is generated: `assemble.py` renders it from
   `practice/cram-order.md` on every build, and it lives in no fragment. Never write a cram block or
   an `open` attribute into `_build/frag/examnav.html` (`assemble.py` refuses both); a cram row that
-  states the old fact is the main session's to fix after the merge.
+  states the old fact, or a lecture plan row (`practice/lecture-plan.md`), is the main session's to
+  fix after the merge.
 - A worked example or pitfall tagged `.rv` (the Review view, `_build/CONVERT.md`) keeps its tag in
   the notes and in the fragment. When `assemble.py` fails on the Review view's minutes after your
   change, stop and report it, blocked: the main session untags (`07-cheatsheet`, "Tag the
@@ -1054,13 +1077,18 @@ so nothing you report may show a key: part ids only.
   `_build/verify/mock_key.py`, `practice/mock-values-key.md`, the notes (`notes/`, read only) and
   `_build/verify/examples.out.md`.
 - The parts: each part whose `Topic:` is a section a new source changed, and each part the key
-  checker now fails. Check each one's answer against the new sources and the notes as they now
+  checker now names in a failing line (`FAIL`, `KEY LACKS`, `KEY ROW UNCHECKED`, `KEY LINE`, `KEY
+  TABLE`), a row id such as `Q2(a).6` counting as its part, `Q2(a)`. Check each one's answer against the new sources and the notes as they now
   stand.
 - Fix as `08-practice` step 4 says: a computed answer is copied from `practice/mock-values-key.md`
-  after `python3 -I _build/verify/mock_key.py` writes it, never worked by hand; a reasoned answer
-  is cited from the notes. Leave the mock files as they are: a part whose question would need
+  after `python3 -I _build/verify/mock_key.py` writes it, never worked by hand, and so is each row
+  of a table answer: one `value()` per row for its row id (`Q2(a).3`), its row copied from that
+  `- Q2(a).3:` line, the table right under `Answer:` with a header row whose first cell is `Step`, a
+  `|---|` separator row and its steps 1, 2, 3 and on in order, and in a trace or table part with a
+  `value()` no other table or table row in the part's block (`_build/MOCK.md` gives the rule in
+  full); a reasoned answer is cited from the notes. Leave the mock files as they are: a part whose question would need
   rewording is reported `question`. Its key's answer goes: its line reads `**(x)** Answer:
-  Skipped tonight: <slug> <part id> needs rewording.` and the working under it is deleted, since
+  Skipped tonight: <slug> <part id> needs rewording.` and the table and working under it are deleted, since
   the student reads the key after the attempt and must not find an answer you judged no longer
   fits (the slug and part id keep the line from being another key's answer, which the leak check
   would flag). Its part id goes into `SKIP` in `_build/verify/mock_key.py` (`{"<slug>":
@@ -1105,7 +1133,8 @@ part ids only.
   each mock's line from the key checker says KEY OK, a `question` part left out of the run as
   Scope says.
 - The parts: run `python3 -I _build/verify/mock_key.py` first, before any change; each part it
-  reports FAIL on. A part whose instance the new reference makes degenerate (an assert names it)
+  names in a failing line (`FAIL`, `KEY LACKS`, `KEY ROW UNCHECKED`, `KEY LINE`, `KEY TABLE`), a
+  row id such as `Q2(a).6` counting as its part, `Q2(a)`. A part whose instance the new reference makes degenerate (an assert names it)
   would need fresh numbers: report it `question` and skip it as Scope says.
 ```
 
@@ -1121,7 +1150,7 @@ on a page the student reads before the attempt. Its remedy (fresh numbers, a rew
 not yours to make, so tonight each of those parts is skipped.
 
 - Done means, too: each leak part in `SKIP` in `_build/verify/mock_key.py`, its key's answer
-  replaced by the `Skipped tonight` line Scope gives and its working deleted, in the same one
+  replaced by the `Skipped tonight` line Scope gives, its table and working deleted, in the same one
   commit, and reported `question`.
 
 - The leak parts: {{EACH LEAK PART: `<slug> <part id>`, ...}}. Report each `question`, unchecked,
@@ -1218,7 +1247,8 @@ session settles each finding.
 - Work in: {{ROOT}} and {{DIFF FILE}}, read only.
 - Read the approved list in {{LOG}}, with each item's logged outcome (a reword logged as `changed`
   is the approved text now), and the change in {{DIFF FILE}}: the pass's changes to the notes, the
-  fragments, the sheets' sources, MANIFEST.md, the backbone, the chassis and the cram order. An item
+  fragments, the sheets' sources, MANIFEST.md, the backbone, the chassis, the cram order and the
+  lecture plan. An item
   whose outcome the log puts in STATUS (a final-sheet item added or struck) or the tutor log (a line
   dropped) is checked in {{ROOT}}/STATUS.md or {{ROOT}}/_build/logs/tutor.md. After a length
   pass, a worked example the list approves cutting goes with its `ex-` id and its sections in

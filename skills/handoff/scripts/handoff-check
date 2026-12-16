@@ -35,7 +35,8 @@ in a plain repo (the root STATUS.md). Checks:
              branch, so the next session adopts it (no git runs in it: its git dir is the lane's
              to write, and this runs sandbox-off under park and pass)
   git        in a lanes repo, the common dir every lane shares has none of the tripwire's
-             findings (lanelib.repo_tamper, DA15/DA16); each one fails
+             findings (lanelib.repo_tamper, DA15/DA16); each one fails, and the other checks
+             are skipped then (a fifo over an object their git reads would hold it)
 The handoff skill runs it last; a handoff is not done until it passes.
 
 --closing is the check `lane done` runs before it ends a lane's sessions. It keeps clean,
@@ -302,12 +303,13 @@ def check(cwd: str, closing: bool = False, abandon: bool = False,
     if len(raw) > STATUS_MAX:
         return header, [f"the status file at {status} runs past {STATUS_MAX} bytes"] + tamper, []
     text = raw.decode(errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    if tamper:  # no git of ours past a finding: a fifo over an object it reads would hold it (LR9)
+        return header, tamper, []
 
     if why := repo_filter(repo):
         fails.append(why)
     elif dirty := [p for p in leftovers(repo) if not named(p, text)]:
         fails.append("uncommitted and not named in the status file: " + ", ".join(dirty))
-    fails += tamper
 
     mtime = os.path.getmtime(status)
     # --no-show-signature: log.showSignature would run gpg.program, which the repo's config names.

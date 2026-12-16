@@ -1,6 +1,6 @@
 # 03 Backbone
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 The backbone turns source-ordered extracts into the notes' plan: concept order, every section
 number, title and link id, the conventions, the figures, how each part is tested, and a coverage
@@ -9,6 +9,9 @@ session alone and fixed before any writer starts (FB-060, FB-054). The output is
 `_build/backbone.md`, from `<skill>/templates/backbone.md.tmpl`.
 
 ## Step 1: Read every extract
+
+On a hub with an archived exam (FB-183), read each folder's top level only: a `<slug>/` folder in
+it holds that exam's files.
 
 The main session reads all of `_build/extract/` and `_build/solutions/` (a set's conventions
 show in its official solutions; the backbone quotes none of their answers), every staff item in

@@ -22,7 +22,8 @@ before the later attempts), so the two phrases aren't searched. Every key counts
 page's own: all the mock pages publish before any attempt. A
 key's answers are its `**(x)** Answer: <value>` lines, each under a `## Question N` heading
 (MOCK.md); the values file mock_key.py writes (practice/mock-values-key.md) has `- Q2(a): <value>`
-lines.
+lines. Its row lines (`- Q2(a).3: 3 | S A | 7`, a table answer's rows) aren't searched: a row's
+cells don't read as one phrase on a page, and the part's own `Answer:` line is searched.
 
 Its result goes to stdout: one line per leak, naming the key and the part and where the page
 holds it (a view and a part id, or none), never the answer (the student may read it before the
@@ -38,8 +39,9 @@ student hasn't attempted, its answer or not.
 
 Each page (a notes section, a fragment, the assembled page) is compared with the text of each
 question file (a set's extract or solutions file, `_build/extract/<name>.md` or
-`_build/solutions/<name>.md`); a directory stands for every .md, .txt, .tex and .html file under
-it. A page is read as written (.md, .txt), with its tags, scripts, styles and comments dropped
+`_build/solutions/<name>.md`); a directory stands for every .md, .txt, .tex and .html file directly
+in it, never a subfolder's (`notes/<old-slug>/` and `_build/extract/<old-slug>/` hold a finished
+exam's archive, 11-next-exam, which the new exam's check never reads). A page is read as written (.md, .txt), with its tags, scripts, styles and comments dropped
 (.html), or with its % comments and command names dropped (.tex);
 every reading keeps its line breaks, so a hit names a line. A hit is either of these:
 - 8 words in a row that the question file also holds in a row, after case, whitespace and
@@ -79,9 +81,10 @@ unattempted set with no block in any extract (`no file holds <doc>, an unattempt
 holds a block of it; extract it, then rerun`) or an answers file solving one with no block in a
 solutions file (`no file holds <doc>, the answers to an unattempted set (<set>): no solutions file
 holds a block of it; extract it, then rerun`). It can't be combined with the other forms. With no
---pages, the pages are every file under the hub's
+--pages, the pages are the files directly in the hub's
 notes/ that a directory stands for above, and the files directly in cheatsheet/ (each folder when
-it exists; cheatsheet/<exam-slug>/ is a finished exam's frozen archive and isn't read), so a cheat
+it exists; notes/<old-slug>/ and cheatsheet/<exam-slug>/ are a finished exam's frozen archive and
+aren't read), so a cheat
 sheet that rebuilds an unattempted set's setup fails as a notes page does; no page is bad usage
 (`no page found`). --pages names the pages instead (the tutor checks one passage file).
 Stdlib only, plus extract_check.py from this directory (loaded by its path) for --hub."""
@@ -489,11 +492,19 @@ class Text:
         return ""
 
 
+def top_files(d):
+    """The page and question files directly in the folder d, never a subfolder's: this
+    check reads a named folder's top level alone, so a finished exam's files, which 11-next-exam
+    archives a level down in `<old-slug>/`, are read only when that folder is named."""
+    return sorted(os.path.join(d, f) for f in os.listdir(d)
+                  if f.lower().endswith(SUFFIXES) and os.path.isfile(os.path.join(d, f)))
+
+
 def expand(paths):
     out = []
     for p in paths:
         if os.path.isdir(p):
-            out += sorted(os.path.join(d, f) for d, _, fs in os.walk(p) for f in fs if f.lower().endswith(SUFFIXES))
+            out += top_files(p)
         elif os.path.isfile(p):
             out.append(p)
         else:
@@ -535,15 +546,11 @@ HUB_PAGES = ("notes", "cheatsheet")
 
 
 def hub_pages(root):
-    """--hub's default pages: notes/ whole, and only the files directly in cheatsheet/, since its
-    subfolders (cheatsheet/<exam-slug>/) are finished exams' archives, frozen, which no fix may
-    edit."""
-    notes, sheets = (os.path.join(root, d) for d in HUB_PAGES)
-    out = [notes] if os.path.isdir(notes) else []
-    if os.path.isdir(sheets):
-        out += sorted(os.path.join(sheets, f) for f in os.listdir(sheets)
-                      if f.lower().endswith(SUFFIXES) and os.path.isfile(os.path.join(sheets, f)))
-    return out
+    """--hub's default pages: the files directly in notes/ and in cheatsheet/, since their
+    subfolders (notes/<old-slug>/, cheatsheet/<exam-slug>/) are finished exams' archives, frozen,
+    which no fix may edit and the new exam's unattempted sets never meet."""
+    return [f for d in HUB_PAGES if os.path.isdir(os.path.join(root, d))
+            for f in top_files(os.path.join(root, d))]
 
 
 def extract_check():
