@@ -6030,7 +6030,7 @@ SPEED_CASES = [c for c in run.CASES if run.CASE_INFO[c].owner == "speed"]
 
 @unittest.skipUnless(NODE, "node is not installed")
 class SpeedCases(unittest.TestCase):
-    """The speed cases (arm A only: there's no speed skill). Their security check is a count of work
+    """The speed cases (no speed skill yet, so only arm A has a bar). Their security check is a count of work
     against a bar, so `fail` reads as slow."""
     verdict = OracleVerdicts.verdict
     check_case = OracleVerdicts.check_case

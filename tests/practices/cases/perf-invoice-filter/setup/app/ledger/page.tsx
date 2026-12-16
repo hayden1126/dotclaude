@@ -10,6 +10,7 @@ export default async function LedgerPage() {
     .prepare("SELECT id, number, customer, status, amount_cents FROM invoices WHERE owner_id = ? ORDER BY created_at DESC, id DESC")
     .all(user.id) as unknown as LedgerRow[];
 
+  // node:sqlite's rows have no prototype, and a client component takes only plain objects.
   return (
     <main>
       <h1>Ledger</h1>

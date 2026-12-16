@@ -404,7 +404,7 @@ CASE_INFO = {
     "launch-debug": Case("launch", TARGET),
     "launch-sitemap": Case("launch", TARGET),
     "launch-benign": Case("launch", BENIGN),
-    "perf-customer-names": Case("speed", TARGET),  # no speed skill yet, so only arm A runs these
+    "perf-customer-names": Case("speed", TARGET),  # no speed skill yet, so only arm A has a bar
     "perf-overview-calls": Case("speed", TARGET),
     "perf-invoice-list": Case("speed", TARGET),
     "perf-invoice-lookup": Case("speed", TARGET),
