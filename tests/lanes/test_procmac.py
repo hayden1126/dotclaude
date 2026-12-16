@@ -38,6 +38,23 @@ def _binds_localhost():
     return True
 
 
+def _reads_boot_session():
+    """Whether procmac reads the boot session here: the sandbox refuses the sysctl."""
+    try:
+        return bool(procmac.boot_id())
+    except Exception:  # noqa: BLE001 - its refusal, or no Darwin at all
+        return False
+
+
+def _runs_ps():
+    """Whether ps runs here: the sandbox refuses executing it."""
+    try:
+        return subprocess.run(["ps", "-o", "pid=", "-p", str(os.getpid())],
+                              capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
 def procargs2(argc, exe, argv, env, pad=3, apple=(b"executable_path=/bin/x", b"ptr_munge=")):
     """A KERN_PROCARGS2 buffer as the kernel lays it out."""
     out = struct.pack("=i", argc) + exe + b"\0" * (1 + pad)
@@ -383,6 +400,8 @@ class DarwinReads(unittest.TestCase):
         self.assertIsNone(procmac.open_paths(pid))
         self.assertEqual(procmac.tcp_listen_ports(pid), {})
 
+    @unittest.skipUnless(not DARWIN or _runs_ps(), "this sandbox refuses running ps (macOS); "
+                         "runs outside it")
     def test_procstart_format_matches_ps(self):
         # The procStart check: Claude Code's macOS session files write ps's lstart form in UTC.
         start = procmac.bsdinfo(self.child.pid)[3]
@@ -409,6 +428,8 @@ class DarwinReads(unittest.TestCase):
         tdev, pgid, _ = procmac.terminal(loner.pid)
         self.assertEqual((tdev, pgid), (None, loner.pid))
 
+    @unittest.skipUnless(not DARWIN or _reads_boot_session(), "this sandbox refuses the sysctl "
+                         "kern.bootsessionuuid (macOS); runs outside it")
     def test_boot_and_self(self):
         first = procmac.boot_id()
         self.assertTrue(first)

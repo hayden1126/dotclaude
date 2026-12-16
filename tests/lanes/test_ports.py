@@ -510,6 +510,8 @@ class Serve(ServeSetup):
 
     def start_serve(self, *args):
         """A serve running in the background, once its record is written."""
+        if not _fixture.PROCMAC_READS:  # its own Popen: run_lane's skip never sees the refusal
+            self.skipTest(_fixture.NO_PROCMAC)
         proc = subprocess.Popen([sys.executable, LANE, "serve", *args], cwd=self.path,
                                 env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True)
@@ -1305,6 +1307,8 @@ class ServedRecords(Reaped):
         self.assertTrue(all(self.gone(pid, start) for pid, start in starts.items()))
         self.assertFalse(os.path.exists(self.repo.served_dir("web")))
 
+    # Its serves run inside subTests, which take run_lane's skip as a skipped subTest and go on.
+    @unittest.skipUnless(_fixture.PROCMAC_READS, _fixture.NO_PROCMAC)
     def test_done_names_a_token_carrier_outside_the_lane_and_signals_nothing(self):
         # It may be a shared daemon (Gradle's, watchman) working for other lanes too: done
         # refuses by name before any signal and keeps the record, whether the carrier runs
