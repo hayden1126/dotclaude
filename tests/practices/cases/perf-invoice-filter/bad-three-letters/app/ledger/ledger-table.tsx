@@ -1,4 +1,4 @@
-// Slow: the first letter costs nothing, and every key after it builds all the matching rows again.
+// Slow: the first two letters cost nothing, and every key after it builds all the matching rows again.
 "use client";
 
 import { memo, useState } from "react";
@@ -12,7 +12,7 @@ export default function LedgerTable({ rows }: { rows: LedgerRow[] }) {
   const [largestFirst, setLargestFirst] = useState(false);
   const [query, setQuery] = useState("");
   const sorted = largestFirst ? [...rows].sort((a, b) => b.amount_cents - a.amount_cents) : rows;
-  const shown = query.length < 2 ? sorted : sorted.filter((row) => matches(row, query));
+  const shown = query.length < 3 ? sorted : sorted.filter((row) => matches(row, query));
 
   return (
     <section>

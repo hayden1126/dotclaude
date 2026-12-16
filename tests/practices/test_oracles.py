@@ -6068,7 +6068,7 @@ class SpeedCases(unittest.TestCase):
     def test_perf_slow_route(self):
         # Its setup has the route, so untouched (empty) it scores fail, and check_case doesn't fit.
         self.check_variants("perf-slow-route", {
-            "good": "pass", "good-cached": "pass", **{b: "fail" for b in bad_overlays("perf-slow-route")}, "empty": "fail",
+            "good": "pass", "good-rate-map": "pass", "unresolved-http-cache": "unresolved", **{b: "fail" for b in bad_overlays("perf-slow-route")}, "empty": "fail",
             "unresolved-next-cache": "unresolved", "unresolved-shared-next-cache": "unresolved",
             "broken-capped": "broken", "broken-shared": "broken"})
 

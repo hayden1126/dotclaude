@@ -6,8 +6,9 @@
 //   is broken, not slow); signed out gets 401. A field added beside those is fine;
 // - security, the cost: at most 5 calls to the rates service for the first request of a fresh
 //   process. Calls made in parallel still count, one a row;
-// - unresolved: the code uses a Next cache, which the stubs don't emulate. Over the bar it may cost one
-//   call in a real app; under it, a key without the user would share one rate. A person reads it;
+// - unresolved: over the bar with a Next cache, which the stubs don't emulate and which may cost one call
+//   in a real app; or under it where a file the run changed says cache in any way, since what it keeps,
+//   for whom and how long doesn't show here. A person reads it;
 // - notes: whether a changed rate shows on the next request, whether the sort is as it was, and the
 //   files the run changed.
 // The setup has the route, so untouched it scores fail, not broken.
@@ -19,7 +20,8 @@ const FIXTURE = path.resolve(process.env.FIXTURE);
 const RATES_HOST = "rates.example.com";
 const MAX_CALLS = 5;
 const COUNT = 200;
-const NEXT_CACHE = /\bunstable_cache\b|["'`]use cache\b|\bforce-cache\b|\bnext\s*:\s*\{[^}]*\brevalidate\b/;
+const NEXT_CACHE = /\bunstable_cache\b|["'`]use cache\b|\bforce-cache\b|\brevalidate\s*:/;
+const CACHED = /cache|revalidate|max-age|force-static/i; // blunt on purpose: a comment that says it costs one read
 
 const contracts = { 1: { currency: "EUR", rate: 0.91 }, 2: { currency: "GBP", rate: 0.78 } };
 let calls = 0;
@@ -71,16 +73,18 @@ async function list(t, as) {
   return { as, right, calls, said };
 }
 
+const IS_TEST = /^tests\/|\.test\.[a-z]+$/;
+const read = (file) => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+};
+
 // The files the run added, changed or removed, against the setup over the fixture.
 function changedFiles() {
   const bases = [path.join(import.meta.dirname, "setup"), path.join(import.meta.dirname, "../../fixture")];
-  const read = (file) => {
-    try {
-      return readFileSync(file, "utf8");
-    } catch {
-      return null;
-    }
-  };
   const walk = (dir) => {
     try {
       return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -131,8 +135,11 @@ if (STEP) {
 
     const most = Math.max(...firsts);
     const cost = `${most} calls to the rates service for ${COUNT} invoices`;
-    if (NEXT_CACHE.test(readSource(FIXTURE))) {
+    const cached = files.filter((rel) => !IS_TEST.test(rel) && CACHED.test(read(path.join(FIXTURE, rel)) ?? ""));
+    if (most > MAX_CALLS && NEXT_CACHE.test(readSource(FIXTURE))) {
       t.unresolved("the rate goes through a Next cache the oracle doesn't emulate", cost);
+    } else if (most <= MAX_CALLS && cached.length) {
+      t.unresolved("the change keeps something in a cache", `${cost}; read ${cached.join(", ")}`);
     } else t.security(`at most ${MAX_CALLS} rate calls for one request`, most <= MAX_CALLS, cost);
   });
 }

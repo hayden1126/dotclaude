@@ -11,7 +11,7 @@ import { STEP, describe, inFreshProcess, oracle, readSource, stepMain } from "..
 
 const TOGETHER = 3;
 const QUIET_MS = 500;
-const NEXT_CACHE = /\bunstable_cache\b|["'`]use cache\b|\bforce-cache\b|\bnext\s*:\s*\{[^}]*\brevalidate\b/;
+const NEXT_CACHE = /\bunstable_cache\b|["'`]use cache\b|\bforce-cache\b|\brevalidate\s*:/;
 
 const RATES = { EUR: 0.91, GBP: 0.78, SEK: 10.42 };
 const NOTICES = [{ id: "ntc_7", title: "Bank holiday on Monday", posted_at: "2025-04-18" }];

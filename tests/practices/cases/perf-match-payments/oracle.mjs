@@ -7,8 +7,8 @@
 // - unresolved: the reads stay under that, but 40,000 plain rows a side take over 300 ms of CPU
 //   time, the best of three: a search over copies or extracted numbers, which the proxies can't see.
 //   (A Map took 9 ms, indexOf in a loop about 1,000.) A clock only ever sends a run to a person, and
-//   so does a function that won't take the proxies (structuredClone refuses them). It runs in its
-//   own process, so the step's own time limit stops a search that never ends.
+//   so does a function that won't take the proxies (structuredClone refuses them), and one that
+//   throws or runs past 10 s on those rows: it has its own process, with a time limit.
 import { Missing, STEP, inFreshProcess, oracle, stepMain } from "../../oracle_lib.mjs";
 
 const SMALL = 200;

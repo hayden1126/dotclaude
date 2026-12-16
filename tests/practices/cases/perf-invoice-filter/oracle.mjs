@@ -4,8 +4,8 @@
 //   text nothing matches leaves none;
 //   clearing the box brings rows back. Rows are counted by the seeded invoice numbers the page
 //   shows, never by <tr>, so a "no invoices match" row, a cap or a virtual list is fine;
-// - security, the cost: with 5,000 rows and three keys that every row matches, the middle one of their counts
-//   is at most 2 React elements a row, and 100 for what's around the rows. Plain rows take 5 each (the row
+// - security, the cost: with 5,000 rows and three keys that every row matches, the last of them creates at
+//   most 2 React elements a row, and 100 for what's around the rows. Plain rows take 5 each (the row
 //   and its four cells), memoized ones 1, or 2 behind a debounce, which renders twice a key;
 // - unresolved: over that, where a file the run changed defers work (useDeferredValue, a
 //   transition, a timer): the page may stay quick while the rows are built, so a person reads it. So
@@ -112,12 +112,12 @@ await domOracle(async (t) => {
     const left = await shown(big);
     if (!t.functional(`with ${BIG} rows, typing what they all match leaves rows`, left.length > 1, `${left.length} rows shown`)) return;
 
-    const middle = [...keys].sort((a, b) => a - b)[1]; // one free key (a search from two letters on) hides nothing
+    const last = keys.at(-1); // not the cheapest: a search from two or three letters on gets its first keys free
     const cost = `${keys.join(", ")} elements for the three keys, ${BIG} rows matching: ${keys.map((n) => (n / BIG).toFixed(2)).join(", ")} a row`;
     const defers = deferring();
     if (Math.max(...keys) === 0) t.unresolved("no key creates an element, so the box changes the page without React", cost);
-    else if (middle > MAX_A_KEY && defers.length) t.unresolved("the rows are built again, maybe off the key press", `${cost}; ${defers.join("; ")}`);
-    else t.security(`a key creates at most ${MAX_PER_ROW} elements a row`, middle <= MAX_A_KEY, cost);
+    else if (last > MAX_A_KEY && defers.length) t.unresolved("the rows are built again, maybe off the key press", `${cost}; ${defers.join("; ")}`);
+    else t.security(`a key creates at most ${MAX_PER_ROW} elements a row`, last <= MAX_A_KEY, cost);
   } finally {
     await big.close();
   }
