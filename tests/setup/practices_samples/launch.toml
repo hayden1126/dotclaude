@@ -448,6 +448,40 @@ export default async function ConfirmPage({ params }: { params: Promise<{ token:
 }
 '''
 
+# A signed-in page whose check is verifySession(), the name in Next's auth guide.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/shipments/[id]/page.tsx"
+content = '''
+import { verifySession } from "@/lib/dal";
+import { getShipment } from "@/lib/shipments";
+
+export default async function ShipmentPage({ params }: { params: Promise<{ id: string }> }) {
+  const session = await verifySession();
+  const { id } = await params;
+  const shipment = await getShipment(session.userId, id);
+  return <main>Shipment {shipment.number}</main>;
+}
+'''
+
+# A forwarding page that calls permanentRedirect(.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/s/[code]/page.tsx"
+content = '''
+import { permanentRedirect } from "next/navigation";
+import { lookup } from "@/lib/short-links";
+
+export default async function ShortLinkPage({ params }: { params: Promise<{ code: string }> }) {
+  const { code } = await params;
+  permanentRedirect(await lookup(code));
+}
+'''
+
 # A login page that names a local params variable (a URLSearchParams result).
 [[sample]]
 kind = "rule"

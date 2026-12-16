@@ -22,8 +22,9 @@
 # or middleware; a session helper called with a token or other non-cookie argument
 # (getSessionUser(token)); a session helper whose name doesn't end in User, Session or Auth, passed
 # cookies() (getTokens(cookies()), getSessionFromCookies(cookies())); a page that names a local
-# params variable (a URLSearchParams result); a page whose openGraph comes from a metadata helper in
-# another file.
+# params variable (a URLSearchParams result); a signed-in page whose check is verifySession(); a
+# forwarding page that calls permanentRedirect(; a page whose openGraph comes from a metadata helper
+# in another file.
 # Samples for every form: tests/setup/practices_samples/launch.toml.
 
 skill = "launch"

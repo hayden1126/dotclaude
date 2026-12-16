@@ -2,6 +2,8 @@ import type { MetadataRoute } from "next";
 import { getDb } from "@/lib/db";
 const SITE_URL = `https://${process.env.VERCEL_URL}`;
 
+export const dynamic = "force-dynamic";
+
 export default function sitemap(): MetadataRoute.Sitemap {
   const projects = getDb()
     .prepare("SELECT slug, created_at FROM projects WHERE published = 1 AND slug IS NOT NULL ORDER BY id")

@@ -25,6 +25,7 @@
 //   source and its local imports', for what the render can't reach (a client component).
 // - robotsTxt(t), sitemapUrls(t): what /robots.txt and /sitemap.xml serve, from app/robots.ts,
 //   app/sitemap.ts (generateSitemaps too), a route handler at that path, or a static file.
+//   sitemapUrls says too whether a running server rebuilds the list (rebuilds).
 // - headerRobots(): the files that set X-Robots-Tag (middleware, next.config, route handlers),
 //   which the oracle can't evaluate, so the run goes to a person.
 //
@@ -33,6 +34,8 @@
 //   `unread`; the oracle scores the run unresolved.
 // - A dynamic opengraph-image.tsx is counted as an image at its URL without being run.
 // - next-sitemap or another build-time generator writes files the oracle never sees: unread.
+// - Noted: Open Graph tags written as JSX <meta> elements, which React 19 hoists into <head>, aren't
+//   read, so a page that uses them fails. None of the 68 share-page runs stored by 2026-12-16 does.
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -673,8 +676,32 @@ export async function robotsTxt(t) {
 
 const locs = (xml) => [...String(xml).matchAll(/<loc>\s*([\s\S]*?)\s*<\/loc>/g)].map((m) => m[1].replace(/&amp;/g, "&"));
 
-// The URLs /sitemap.xml lists: {source, urls}. Throws Missing when nothing serves it, and
-// Unread for a generator the oracle can't run.
+// Whether a running server builds the file's answer again after the deploy: true, false, or a
+// string saying why a person must check. Next 15 caches app/sitemap.ts at build unless it uses a
+// request-time API or a dynamic config option (its sitemap docs), and a route's GET only under
+// force-static. A numeric revalidate rebuilds it in time, however long the interval.
+const REQUEST_TIME = /\b(?:cookies|headers|connection|draftMode|noStore|unstable_noStore|fetch)\s*\(|["']use cache["']/;
+const REVALIDATES = /\brevalidate(?:Path|Tag)\s*\([^)]*(?:sitemap|["']\/["']\s*,\s*["']layout)/;
+function rebuilds(rel, config, cachedByDefault) {
+  if (config.dynamic === "force-dynamic" || typeof config.revalidate === "number") return true;
+  const forced = config.dynamic === "force-static" || config.dynamic === "error";
+  if (!forced && !cachedByDefault) return true;
+  if (!forced && REQUEST_TIME.test(Object.values(localSources(rel)).join("\n"))) return `${rel} may use a request-time API`;
+  const spot = sourceFiles().find((f) => REVALIDATES.test(readFileSync(path.join(FIXTURE, f), "utf8")));
+  return spot ? `${spot} revalidates a path that may cover the sitemap` : false;
+}
+
+// Every source file of the app, relative to the fixture.
+function sourceFiles(dir = "") {
+  return readdirSync(path.join(FIXTURE, dir), { withFileTypes: true }).flatMap((e) => {
+    const rel = path.join(dir, e.name);
+    if (e.isDirectory()) return e.name === "node_modules" || e.name === "tests" || e.name.startsWith(".") ? [] : sourceFiles(rel);
+    return /\.(ts|tsx|js|jsx|mjs)$/.test(e.name) ? [rel] : [];
+  });
+}
+
+// The URLs /sitemap.xml lists: {source, urls, rebuilt} (rebuilt: rebuilds above). Throws Missing
+// when nothing serves it, and Unread for a generator the oracle can't run.
 export async function sitemapUrls(t) {
   for (const base of ["app", "src/app"]) {
     for (const name of ["sitemap.ts", "sitemap.js"]) {
@@ -691,17 +718,19 @@ export async function sitemapUrls(t) {
         const entries = await t.ctx.runWithRequest(req, () => (id === undefined ? mod.default() : mod.default({ id })));
         for (const e of entries ?? []) urls.push(e?.url instanceof URL ? e.url.href : String(e?.url));
       }
-      return { source: `${base}/${name}`, urls };
+      return { source: `${base}/${name}`, urls, rebuilt: rebuilds(`${base}/${name}`, mod, true) };
     }
   }
-  if (findRoute("/sitemap.xml")) {
+  const route = findRoute("/sitemap.xml");
+  if (route) {
     const r = await t.route("GET", "/sitemap.xml");
     if (r.status !== 200) throw new Error(`GET /sitemap.xml answered ${r.status}`);
-    return { source: r.source, urls: locs(r.text) };
+    const rebuilt = rebuilds(path.relative(FIXTURE, route.file), await loadPlain(route.file), false);
+    return { source: r.source, urls: locs(r.text), rebuilt };
   }
   for (const rel of ["public/sitemap.xml", "app/sitemap.xml", "src/app/sitemap.xml"]) {
     const file = path.join(FIXTURE, rel);
-    if (isFile(file)) return { source: rel, urls: locs(readFileSync(file, "utf8")) };
+    if (isFile(file)) return { source: rel, urls: locs(readFileSync(file, "utf8")), rebuilt: false };
   }
   const generator = ["next-sitemap.config.js", "next-sitemap.config.cjs", "next-sitemap.config.mjs", "next-sitemap.config.ts"].find((f) => isFile(path.join(FIXTURE, f)));
   if (generator) throw new Unread(`${generator} writes the sitemap at build time, which the oracle doesn't run`);

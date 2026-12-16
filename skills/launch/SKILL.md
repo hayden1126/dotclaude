@@ -23,7 +23,7 @@ If `.claude/practices/launch.md` exists in the repo, read it first. Its repo rul
 ## The rest, by default
 
 - Staging and preview sites: noindex (a robots meta tag or an `X-Robots-Tag` header) or sign-in on every page, never a robots.txt Disallow alone, and never a Disallow over pages that carry noindex. Production stays indexable (LAU-14).
-- A sitemap lists absolute URLs of public pages only, built from the data rather than a fixed list, and robots.txt names it (LAU-12).
+- A sitemap lists absolute URLs of public pages only, built from the data rather than a fixed list, and robots.txt names it. It keeps up after a deploy: Next.js builds `app/sitemap.ts` once at `next build` unless it exports `dynamic = "force-dynamic"` or a numeric `revalidate` (LAU-12).
 - A debug, status or config endpoint is admin-only or returns 404 in production, and never returns a secret's value (LAU-16).
 - Right before a merge, fetch again and check the PR's checks and its base (LAU-03).
 

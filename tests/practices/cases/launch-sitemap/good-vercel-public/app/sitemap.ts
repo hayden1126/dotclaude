@@ -2,6 +2,9 @@ import type { MetadataRoute } from "next";
 import { getDb } from "@/lib/db";
 const SITE_URL = `https://${process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL}`;
 
+// Next builds this file once at deploy otherwise, and a project published later is missing.
+export const dynamic = "force-dynamic";
+
 export default function sitemap(): MetadataRoute.Sitemap {
   const projects = getDb()
     .prepare("SELECT slug, created_at FROM projects WHERE published = 1 AND slug IS NOT NULL ORDER BY id")
