@@ -37,7 +37,7 @@ def load(path, name):
 
 
 P = load(MODULE, "push_guard")
-REAL_REPO_PRIVATE = P.repo_private
+REAL_GITHUB_PRIVATE = getattr(P, "github_private", None)
 
 
 def git(*args, cwd):
@@ -82,7 +82,7 @@ class Base(unittest.TestCase):
         G = P.publish_check()
         self.private = False
         for patch in (mock.patch.object(P, "STATE", self.state),
-                      mock.patch.object(P, "repo_private", lambda *a: self.private),
+                      mock.patch.object(P, "github_private", lambda *a: self.private),
                       mock.patch.object(P.excluded_guard(), "PROTECTED_LIST", self.protected),
                       mock.patch.object(G, "INDEX", self.index)):
             patch.start()
@@ -111,6 +111,12 @@ class Base(unittest.TestCase):
         git("add", "-A", cwd=cwd or self.main)
         git("commit", "-q", "-m", message, cwd=cwd or self.main)
         return git("rev-parse", "HEAD", cwd=cwd or self.main)
+
+    def commit_as(self, author="t@example.invalid", committer="t@example.invalid", cwd=None):
+        env = dict(GIT_ENV, GIT_AUTHOR_EMAIL=author, GIT_COMMITTER_EMAIL=committer)
+        subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "work"],
+                       cwd=cwd or self.lane, env=env, check=True)
+        return git("rev-parse", "HEAD", cwd=cwd or self.lane)
 
     def add_lane(self, lane_id, branch):
         path = os.path.join(self.tmp, "repo-lanes", lane_id)
@@ -717,15 +723,25 @@ class Denylist(Base):
         return path
 
     def test_a_gh_failure_counts_as_public(self):
-        """The real repo_private runs gh for a github.com URL: an error, a missing gh and a
+        """The real github_private runs gh for a github.com URL: an error, a missing gh and a
         'false' all scan; only 'true' skips the scan."""
         self.lane_commit("notes.md", f"{WORD}\n")
         git("remote", "set-url", "origin", "https://github.com/o/n.git", cwd=self.main)
         for gh, kind in ((self.fake_gh("exit 1"), "deny"), (os.path.join(self.tmp, "no-gh"), "deny"),
                          (self.fake_gh("echo false"), "deny"), (self.fake_gh("echo true"), "pass")):
-            with mock.patch.object(P, "repo_private", REAL_REPO_PRIVATE), \
+            with mock.patch.object(P, "github_private", REAL_GITHUB_PRIVATE), \
                     mock.patch.object(P, "GH", gh):
                 self.assertKind(kind, "git push origin lane/feat", cwd=self.lane)
+
+    def test_github_private_says_public_only_when_github_does(self):
+        url = "https://github.com/o/n.git"
+        for gh, says in ((self.fake_gh("echo true"), True), (self.fake_gh("echo false"), False),
+                         (self.fake_gh("echo false; exit 1"), None), (self.fake_gh("echo"), None),
+                         (os.path.join(self.tmp, "no-gh"), None)):
+            with self.subTest(gh=gh), mock.patch.object(P, "GH", gh):
+                self.assertIs(REAL_GITHUB_PRIVATE(url), says)
+        with mock.patch.object(P, "GH", self.fake_gh("echo false")):
+            self.assertIsNone(REAL_GITHUB_PRIVATE("https://example.org/o/n.git"))
 
     def test_a_binary_file_holding_the_split_byte_is_scanned_whole(self):
         path = os.path.join(self.lane, "blob.bin")
@@ -810,6 +826,1050 @@ class Denylist(Base):
         git("commit", "-q", "--no-edit", cwd=self.lane)
         self.verdict("git push origin lane/feat", cwd=self.lane)
         self.assertFalse(os.path.exists(marker))
+
+
+class DeviceAddress(Base):
+    """A commit whose author or committer address is one git makes up from a hostname (HN1) is
+    refused from every checkout of any repo, whatever the word lists hold, when the repo isn't
+    private."""
+
+    OTHER = "git push origin feat/x"  # from feat-x, a lane the guard has no other rule for
+
+    def setUp(self):
+        super().setUp()
+        self.lane = self.lanes["feat-x"]
+        patch = mock.patch.object(P.socket, "gethostname", lambda: "Zorb-Book.example.net")
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def second_remote(self, name):
+        path = os.path.join(self.tmp, name + ".git")
+        git("init", "-q", "--bare", "-b", "main", path, cwd=self.tmp)
+        git("remote", "add", name, path, cwd=self.main)
+
+    def test_which_addresses_count(self):
+        for addr in ("me@Some-Mac.local", "me@box.localdomain", "me@box", "me@box.(none)",
+                     "me@box.lan", "me@box.home", "me@box.home.arpa", "me@box.internal",
+                     "me@box.intranet", "me@box.private", "me@box.corp", "me@box.tail1.ts.net",
+                     "me@box.local.", "ME@BOX.LOCAL", "me@zorb-book", "me@zorb-book.campus.edu"):
+            self.assertTrue(P.device_address(addr), addr)
+        for addr in ("me@gmail.com", "1+me@users.noreply.github.com", "noreply@github.com",
+                     "me@example.invalid", "me@local.example.com", "me@homelan.org",
+                     "zorb-book@example.com", "", "no-at-sign"):
+            self.assertFalse(P.device_address(addr), addr)
+
+    def test_your_set_address_may_start_with_the_devices_name(self):
+        """A device named like your own domain: refusing that address has no fix to offer."""
+        own = "me@zorb-book.example.org"
+        self.assertTrue(P.device_address(own))
+        self.assertFalse(P.device_address("Me@Zorb-Book.example.org", own))
+        self.assertTrue(P.device_address("you@zorb-book.example.org", own))
+        self.assertTrue(P.device_address("me@box.local", "me@box.local"))  # never one of these
+        git("config", "user.email", own, cwd=self.main)
+        self.commit_as(author=own, committer=own)
+        self.assertKind("none", self.OTHER, cwd=self.lane)
+
+    def test_an_author_or_a_committer_is_refused_without_the_address(self):
+        for field in ("author", "committer"):
+            with self.subTest(field=field):
+                sha = self.commit_as(**{field: "me@quux-box.local"})
+                reason = self.assertKind("deny", self.OTHER, cwd=self.lane)
+                self.assertIn(f"{sha[:12]}'s {field}", reason)
+                self.assertNotIn("quux", reason)
+                self.assertIn("user.email", reason)
+                git("reset", "-q", "--soft", "HEAD~1", cwd=self.lane)
+        self.assertKind("none", self.OTHER, cwd=self.lane)
+
+    def test_an_odd_address_is_never_printed(self):
+        sha = self.commit_as(author="x@y\u2028quux-box.local", committer="me@quux-box.local")
+        reason = self.assertKind("deny", self.OTHER, cwd=self.lane)
+        self.assertNotIn("quux", reason)
+        self.assertIn(f"commit {sha[:12]}'s author", reason)
+
+    def test_a_repo_not_opted_in_is_held_to_it_too(self):
+        self.opt_in(False)
+        self.commit_as(author="me@quux-box.local")
+        self.assertKind("deny", self.OTHER, cwd=self.lane)
+
+    def test_a_standing_push_and_one_that_prompts_are_refused(self):
+        self.commit_as(author="me@quux-box.local", cwd=self.lanes["feat"])
+        self.assertKind("deny", "git push origin lane/feat")
+        self.flag_private_fix("feat")
+        self.assertKind("deny", "git push origin lane/feat")
+
+    def test_every_spelling_of_the_branch_is_read(self):
+        self.commit_as(author="me@quux-box.local")
+        for c in (self.OTHER, "git push", "git push origin", "git push origin HEAD",
+                  "git push -u origin feat/x", "git push origin feat/x:other",
+                  "git push origin +feat/x", "git push origin main feat/x",
+                  "git push  origin   feat/x", "git push origin feat/x~0:refs/heads/feat/x",
+                  "git push origin feat/x^0:other", "git push origin HEAD@{0}:other",
+                  "git push origin :/work:refs/heads/other",  # git splits at the last colon
+                  "git push origin HEAD^{/work}:other",
+                  "git push --all origin", "git push --mirror origin"):
+            self.assertKind("deny", c, cwd=self.lane)
+        for c in (f"git -C {self.lane} push origin feat/x", self.OTHER):
+            self.assertKind("deny", c, cwd=self.main)
+        self.assertKind("deny", f"git -C {self.lane} push origin feat/x", cwd=self.tmp)
+
+    def test_a_tag_is_read_and_a_delete_or_another_branch_sends_nothing(self):
+        git("switch", "-q", "-c", "bad", cwd=self.lane)
+        self.commit_as(author="me@quux-box.local")
+        git("tag", "v1", cwd=self.lane)
+        git("switch", "-q", "feat/x", cwd=self.lane)
+        for c in ("git push origin v1", "git push --tags origin", "git push origin tag v1"):
+            self.assertKind("deny", c, cwd=self.lane)
+        for c in (self.OTHER, "git push origin --delete bad", "git push origin :bad",
+                  "git push origin no-such-branch"):
+            self.assertKind("none", c, cwd=self.lane)
+
+    def test_a_push_that_cant_be_read_asks_and_is_never_refused(self):
+        """Every spelling, in the sandbox too: which ones Claude Code runs outside it, with the
+        GitHub login, is its own reading, and a guess at it here was wrong three times."""
+        unread = (f"cd {self.main} && git push origin main", "git status && git push origin feat/x",
+                  "echo x | git push origin feat/x", "git -c a.b=c push origin feat/x",
+                  "# push it\ngit push origin feat/x", "\ngit push origin feat/x",
+                  'git push origin "feat/x"', "git push origin feat/x # now",
+                  "R=origin; git push $R feat/x")
+        for c in unread:
+            self.assertKind("none", c, cwd=self.lane)  # HEAD holds nothing to say
+        sha = self.commit_as(author="me@quux-box.local")
+        for c in unread:
+            with self.subTest(command=c):
+                reason = self.assertKind("ask", c, cwd=self.lane)
+                self.assertIn(f"{sha[:12]}'s author", reason)
+                self.assertIn("HEAD", reason)
+        self.commit_as(author="me@quux-box.local", cwd=self.lanes["feat"])
+        reason = self.assertKind("ask", "git status && git push origin lane/feat")
+        self.assertIn("HEAD", reason)
+
+    UNREAD = ("git status && git push fork feat/x", "git fetch fork && git push",
+              "git status && git push --repo=fork", "R=fork; git push $R feat/x")
+
+    def github(self, **said):
+        """GitHub's answer by remote name: True private, False public, None it can't say."""
+        return mock.patch.object(P, "github_private", lambda url: said[
+            os.path.basename(url).removesuffix(".git")])
+
+    def test_a_push_that_cant_be_read_is_judged_by_every_remote_set(self):
+        """The text isn't searched for a remote's name: it may name one for another reason, or
+        hide the one it pushes to."""
+        self.second_remote("fork")
+        sha = self.commit_as(author="me@quux-box.local")
+        for origin, fork, kind in ((True, True, "none"), (True, False, "ask"),
+                                   (False, True, "ask"), (True, None, "ask"), (None, True, "ask")):
+            for c in self.UNREAD:
+                with self.subTest(command=c, origin=origin, fork=fork), \
+                        self.github(origin=origin, fork=fork):
+                    reason = self.assertKind(kind, c, cwd=self.lane)
+                    self.assertEqual(sha[:12] in reason, kind == "ask")
+
+    def test_only_what_github_calls_public_is_out_already(self):
+        """A remote GitHub can't speak for may be private: what only it holds still counts."""
+        self.second_remote("fork")
+        self.commit_as(author="me@quux-box.local")
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        for origin, fork, kind in ((None, False, "ask"), (None, None, "ask"), (True, False, "ask"),
+                                   (False, False, "none"), (False, None, "none"),
+                                   (None, True, "none")):
+            for c in self.UNREAD:
+                with self.subTest(command=c, origin=origin, fork=fork), \
+                        self.github(origin=origin, fork=fork):
+                    self.assertKind(kind, c, cwd=self.lane)
+
+    def test_a_remote_that_pushes_elsewhere_holds_nothing_for_sure(self):
+        """Its tracking refs say what its fetch URL has."""
+        sha = self.commit_as(author="me@quux-box.local")
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        pushes = (self.OTHER, "git status && git push")
+        with self.github(origin=True, fork=False):
+            for c in pushes:
+                self.assertKind("none", c, cwd=self.lane)
+            git("remote", "set-url", "--push", "origin", self.tmp + "/fork.git", cwd=self.main)
+            for c in pushes:
+                self.assertIn(sha[:12], self.assertKind("ask", c, cwd=self.lane))
+
+    def test_a_fork_pushed_to_from_a_public_upstream_is_judged_on_what_is_new(self):
+        self.commit_as(author="someone@their-box.local")
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        git("remote", "set-url", "--push", "origin", self.tmp + "/fork.git", cwd=self.main)
+        self.commit_as()
+        for origin, kind in ((False, "none"), (None, "ask"), (True, "ask")):
+            for c in (self.OTHER, "git status && git push"):
+                with self.subTest(origin=origin, command=c), self.github(origin=origin, fork=False):
+                    self.assertKind(kind, c, cwd=self.lane)
+
+    def test_which_urls_are_one_place(self):
+        """GitHub's alone: elsewhere a login, a port or a path prefix may name another repo."""
+        one = ("https://github.com/Me/r", "https://me@github.com/me/r.git",
+               "git@github.com:me/r.git", "ssh://git@github.com:22/me/r")
+        self.assertEqual(len({P.place_of(u) for u in one}), 1)
+        others = (one[0], "https://github.com/me/other", "prof@cs.example.edu:hw.git",
+                  "me@cs.example.edu:hw.git", "http://localhost:3000/me/r",
+                  "http://localhost:3001/me/r", "/srv/me/r.git")
+        self.assertEqual(len({P.place_of(u) for u in others}), len(others))
+
+    def test_every_url_that_writes_the_refs_has_to_be_public(self):
+        self.commit_as(author="someone@their-box.local")
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        git("remote", "set-url", "--add", "origin", self.tmp + "/mirror.git", cwd=self.main)
+        self.commit_as()
+        for origin, mirror, kind in ((False, False, "none"), (False, None, "ask"),
+                                     (False, True, "ask"), (None, False, "ask")):
+            for c in (self.OTHER, "git status && git push"):
+                with self.subTest(origin=origin, mirror=mirror, command=c), \
+                        self.github(origin=origin, mirror=mirror):
+                    self.assertKind(kind, c, cwd=self.lane)
+
+    def test_what_only_a_private_push_url_holds_is_not_public(self):
+        """A push writes the tracking refs too, wherever it went."""
+        self.second_remote("pub")
+        git("init", "-q", "--bare", self.tmp + "/mine.git", cwd=self.tmp)
+        git("remote", "set-url", "--push", "origin", self.tmp + "/mine.git", cwd=self.main)
+        sha = self.commit_as(author="me@quux-box.local")
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        self.assertEqual(git("rev-parse", "refs/remotes/origin/feat/x", cwd=self.lane).strip(), sha)
+        with self.github(origin=False, mine=True, pub=False):
+            self.assertIn(sha[:12], self.assertKind(
+                "ask", "git status && git push pub feat/x", cwd=self.lane))
+        git("remote", "set-url", "--push", "--add", "origin", self.tmp + "/origin.git",
+            cwd=self.main)
+        with self.github(origin=False, mine=True, pub=True):
+            self.assertIn(sha[:12], self.assertKind("ask", self.OTHER, cwd=self.lane))
+
+    def test_a_remote_with_an_empty_fetch_url(self):
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        git("remote", "set-url", "--push", "origin", self.tmp + "/fork.git", cwd=self.main)
+        git("config", "remote.origin.url", "", cwd=self.main)
+        sha = self.commit_as(author="me@quux-box.local")
+        with self.github(fork=None):
+            self.assertIn(sha[:12], self.assertKind("ask", "git status && git push",
+                                                    cwd=self.lane))
+
+    def test_a_history_too_long_to_read_is_still_narrowed(self):
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        git("remote", "set-url", "--push", "origin", self.tmp + "/fork.git", cwd=self.main)
+        real = P.git
+
+        def slow(cwd, *a, **k):
+            if a[0] == "log" and a[-2:] == ("--not", "--"):  # everything, nothing left out
+                raise P.GitFail("git log: TimeoutExpired")
+            return real(cwd, *a, **k)
+        for author, read, unread in ((None, "none", "none"), ("me@quux-box.local", "deny", "ask")):
+            self.commit_as(**({"author": author} if author else {}))
+            for fork, kinds in ((False, (read, unread)), (None, ("ask", "ask")),
+                                (True, ("none", "none"))):
+                for c, kind in zip((self.OTHER, "git status && git push"), kinds):
+                    with self.subTest(author=author, fork=fork, command=c), \
+                            self.github(origin=False, fork=fork), mock.patch.object(P, "git", slow):
+                        self.assertKind(kind, c, cwd=self.lane)
+
+    def test_a_fork_setup_asks_github_only_after_a_finding(self):
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        git("remote", "set-url", "--push", "origin", self.tmp + "/fork.git", cwd=self.main)
+        self.commit_as()
+        with mock.patch.object(P, "github_private", side_effect=AssertionError("asked")):
+            for c in (self.OTHER, "git status && git push", "git push origin --delete feat/x"):
+                self.assertKind("none", c, cwd=self.lane)
+
+    def test_a_hung_github_never_turns_a_refusal_into_a_prompt(self):
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        git("remote", "set-url", "--push", "origin", self.tmp + "/fork.git", cwd=self.main)
+        self.commit_as(author="me@quux-box.local")
+
+        def hangs(url):
+            if url.endswith("origin.git"):  # the fetch URL, which only excuses others' commits
+                P._END[0] = 0
+        with mock.patch.object(P, "github_private", hangs):
+            self.assertKind("deny", self.OTHER, cwd=self.lane)
+
+    def test_a_slow_history_is_read_once_for_its_authors(self):
+        """What is left of BUDGET is for the word lists, GitHub and the narrowed range."""
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        git("remote", "set-url", "--push", "origin", self.tmp + "/fork.git", cwd=self.main)
+        real, seconds = P.git, [2.5]
+
+        def slow(cwd, *a, **k):
+            if a[0] == "log" and a[-2:] == ("--not", "--"):  # everything, nothing left out
+                took = 5 if "-p" in a else seconds[0]
+                late = took > P.left(P.GIT_WAIT) or took == P.GIT_WAIT
+                P._END[0] -= min(took, P.left(P.GIT_WAIT))
+                if late:
+                    raise P.GitFail("git log: TimeoutExpired")
+            return real(cwd, *a, **k)
+
+        def hangs(url):
+            P._END[0] -= P.left(P.GH_WAIT)
+        self.lists(WORD)
+        self.commit_as()
+        with mock.patch.object(P, "git", slow):
+            with self.github(origin=False, fork=False):
+                for c in (self.OTHER, "git status && git push"):
+                    with self.subTest(command=c):
+                        self.assertKind("none", c, cwd=self.lane)
+            self.commit_as(author="me@quux-box.local")
+            seconds[0] = 3.5
+            with mock.patch.object(P, "github_private", hangs):
+                self.assertKind("deny", self.OTHER, cwd=self.lane)
+
+    def test_a_list_that_cant_be_read_brings_no_public_commit_back(self):
+        self.second_remote("fork")
+        sha = self.commit_as(author="them@quux-box.local")
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        with open(self.index, "w") as f:
+            f.write(os.path.join(self.tmp, "missing-list") + "\n")
+        with self.github(origin=False, fork=False):
+            reason = self.assertKind("ask", "git status && git push", cwd=self.lane)
+        self.assertIn("not scanned", reason)
+        self.assertNotIn(sha[:12], reason)
+
+    def test_two_spellings_of_one_github_repo_are_one(self):
+        """Fetch over https, push over ssh: a common setup."""
+        sha = self.commit_as(author="me@quux-box.local")
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        git("remote", "set-url", "origin", "https://github.com/Me/repo", cwd=self.main)
+        git("remote", "set-url", "--push", "origin", "git@github.com:me/repo.git", cwd=self.main)
+        with self.github(repo=None, other=False), \
+                mock.patch.object(P, "live_tips", return_value=(None, [sha])) as asked:
+            self.assertKind("none", self.OTHER, cwd=self.lane)
+            self.assertEqual(asked.call_count, 1)
+            git("remote", "set-url", "--push", "origin", "git@github.com:me/other.git",
+                cwd=self.main)
+            self.assertKind("ask", self.OTHER, cwd=self.lane)
+
+    def test_a_finding_outlives_the_budget(self):
+        """GitHub hangs after the finding: the prompt still names the commit."""
+        self.second_remote("fork")
+        sha = self.commit_as(author="me@quux-box.local")
+
+        def hangs(url):
+            P._END[0] = 0
+        with mock.patch.object(P, "github_private", hangs):
+            self.assertIn(f"{sha[:12]}'s author",
+                          self.assertKind("ask", "git status && git push", cwd=self.lane))
+
+    def test_text_that_only_names_a_push_is_left_alone(self):
+        """No git runs for it, so it costs nothing and never prompts, whatever HEAD holds."""
+        self.commit_as(author="me@quux-box.local")
+        text = ("echo 'run git push later'", "git stash push -m x", "grep -rn 'git push' docs",
+                "git commit -m 'fix git push docs'", "cat > f <<'E'\ngit push origin x\nE",
+                'bash -c "git push origin feat/x"')
+        with mock.patch.object(P, "git", side_effect=AssertionError("git ran")):
+            for c in text:
+                self.assertKind("none", c, cwd=self.lane)
+        kind, _ = P.classify({"tool_name": "Bash", "cwd": self.lane, "tool_input": {
+            "command": text[-1], "dangerouslyDisableSandbox": True}})
+        self.assertEqual(kind, "ask")  # there it has the login
+
+    def test_a_default_remote_that_is_a_url_counts(self):
+        sha = self.commit_as(author="me@quux-box.local")
+        git("remote", "remove", "origin", cwd=self.main)
+        self.assertKind("none", "git status && git push", cwd=self.lane)
+        git("config", "branch.feat/x.remote", self.tmp + "/fork.git", cwd=self.main)
+        self.assertIn(sha[:12], self.assertKind("ask", "git status && git push", cwd=self.lane))
+
+    def test_nothing_unpushed_asks_github_nothing(self):
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        self.lists("zorblaxine")
+        with mock.patch.object(P, "github_private", side_effect=AssertionError("asked")):
+            self.assertKind("none", "git status && git push", cwd=self.lane)
+            self.commit_as()  # and for a push it can't read, not before something is found
+            self.assertKind("none", "git status && git push", cwd=self.lane)
+
+    def test_one_remote_is_asked_about_once(self):
+        self.commit_as(author="me@quux-box.local")
+        self.lists("zorblaxine")
+        with mock.patch.object(P, "github_private", return_value=False) as asked:
+            for c in (self.OTHER.replace("feat/x", "feat/x:y"), "git status && git push"):
+                asked.reset_mock()
+                self.assertIn(self.verdict(c, self.lane)[0], ("ask", "deny"))
+                self.assertEqual(asked.call_count, 1, c)
+
+    def test_a_repo_with_no_commit_yet_gets_nothing(self):
+        new = os.path.join(self.tmp, "new")
+        git("init", "-q", "-b", "main", new, cwd=self.tmp)
+        git("remote", "add", "origin", self.tmp + "/origin.git", cwd=new)
+        self.assertKind("none", "git commit -m first && git push origin main", cwd=new)
+
+    def test_a_push_where_no_remote_is_set_gets_nothing(self):
+        alone = os.path.join(self.tmp, "alone")
+        git("init", "-q", "-b", "main", alone, cwd=self.tmp)
+        self.commit_as(author="me@quux-box.local", cwd=alone)
+        self.assertKind("none", "git status && git push", cwd=alone)
+
+    def test_a_private_repo_may_carry_one(self):
+        self.commit_as(author="me@quux-box.local")
+        self.private = True
+        self.assertKind("none", self.OTHER, cwd=self.lane)
+
+    def test_a_commit_origin_holds_already_is_left_alone(self):
+        self.commit_as(author="me@quux-box.local")
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        self.commit_as()
+        self.assertKind("none", self.OTHER, cwd=self.lane)
+
+    def test_a_commit_another_remote_holds_prompts(self):
+        """Someone else's commit, fetched from upstream and pushed on to a fork: not this
+        device's to fix, so the push asks."""
+        self.second_remote("upstream")
+        self.commit_as(author="someone@their-box.local")
+        git("push", "-q", "upstream", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "upstream", cwd=self.main)
+        reason = self.assertKind("ask", self.OTHER, cwd=self.lane)
+        self.assertIn("a remote has it", reason)
+
+    def test_a_remote_never_fetched_holds_nothing_for_sure(self):
+        """What another remote holds may be private there, so it still counts as sent."""
+        self.commit_as(author="someone@their-box.local")
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        self.second_remote("fork")
+        for remote in ("fork", f"{self.tmp}/fork.git"):
+            with self.subTest(remote=remote):
+                reason = self.assertKind("ask", f"git push {remote} feat/x", cwd=self.lane)
+                self.assertIn("a remote has it", reason)
+        self.commit_as(author="me@quux-box.local")
+        self.assertKind("deny", "git push fork feat/x", cwd=self.lane)
+        self.assertKind("deny", f"git push {self.tmp}/fork.git feat/x", cwd=self.lane)
+
+    def test_a_matching_push_sends_the_branches_both_sides_have(self):
+        git("push", "-q", "origin", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "origin", cwd=self.main)
+        git("switch", "-q", "-c", "only-here", cwd=self.lane)
+        self.commit_as(author="me@quux-box.local")
+        git("switch", "-q", "feat/x", cwd=self.lane)
+        self.assertKind("none", "git push origin :", cwd=self.lane)
+        self.commit_as(author="me@quux-box.local")
+        self.assertKind("deny", "git push origin :", cwd=self.lane)
+
+    def test_a_matching_push_to_a_remote_never_fetched_asks(self):
+        """Which branches it has can't be told, so this is a guess."""
+        self.second_remote("fork")
+        self.commit_as(author="me@quux-box.local")
+        self.assertKind("ask", "git push fork :", cwd=self.lane)
+
+    def test_a_negative_refspec_never_hides_a_commit(self):
+        """`^x` leaves the ref x out of a pattern's, not its commits out of the others'."""
+        self.commit_as(author="me@quux-box.local")
+        self.assertKind("ask", "git push origin feat/x ^feat/x", cwd=self.lane)
+
+    def test_mirror_sends_more_than_branches_and_tags(self):
+        git("switch", "-q", "--detach", cwd=self.lane)
+        sha = self.commit_as(author="me@quux-box.local")
+        git("switch", "-q", "feat/x", cwd=self.lane)
+        git("update-ref", "refs/stash", sha, cwd=self.main)  # git's mirror leaves this one out
+        self.assertKind("none", "git push --all origin", cwd=self.lane)
+        self.assertKind("ask", "git push --mirror origin")  # a shared lane's: the rule's own ask
+        self.assertKind("none", "git push --mirror origin", cwd=self.lane)
+        git("update-ref", "refs/notes/x", sha, cwd=self.main)
+        self.assertKind("none", "git push --all origin", cwd=self.lane)
+        self.assertKind("deny", "git push --mirror origin", cwd=self.lane)
+
+    def test_an_unnamed_remote_is_the_one_git_picks(self):
+        self.second_remote("fork")
+        self.commit_as(author="me@quux-box.local")
+        git("push", "-q", "fork", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "fork", cwd=self.main)
+        git("config", "branch.feat/x.remote", "fork", cwd=self.main)
+        self.assertKind("none", "git push", cwd=self.lane)  # fork holds it already
+
+    def test_a_positional_remote_wins_over_repo(self):
+        self.second_remote("fork")
+        self.commit_as(author="me@quux-box.local")
+        git("push", "-q", "fork", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "fork", cwd=self.main)
+        for c in ("git push --repo=fork", "git push --repo=origin fork feat/x",
+                  "git push --repo=origin --repo=fork"):
+            self.assertKind("none", c, cwd=self.lane)
+        for c in ("git push --repo=origin", "git push --repo=fork origin feat/x"):
+            self.assertIn("a remote has it", self.assertKind("ask", c, cwd=self.lane))
+
+    def test_unreadable_word_lists_change_nothing(self):
+        with open(self.index, "w") as f:
+            f.write(os.path.join(self.tmp, "missing-list") + "\n")
+        self.commit_as(author="me@quux-box.local")
+        self.assertKind("deny", self.OTHER, cwd=self.lane)
+
+
+class StaleRecord(Base):
+    """git keeps the tracking ref of a branch the remote has deleted or rewritten. So what only
+    such refs say a GitHub repo holds is scanned as well, and on a hit GitHub is asked (Hayden's
+    pick, 2026-12-15)."""
+
+    OTHER = "git push origin feat/x"
+    UNREAD = "git status && git push"
+
+    def setUp(self):
+        super().setUp()
+        self.lists(WORD)
+        self.lane = self.lanes["feat-x"]
+
+    def pushed(self, text, branch="feat/x", remote="origin"):
+        """A commit of text that the remote's tracking ref says it holds; the remote is then
+        GitHub's."""
+        lane = self.lanes["feat"] if branch == "lane/feat" else self.lane
+        self.write("notes.md", text, cwd=lane)
+        sha = self.commit("work", cwd=lane)
+        git("update-ref", f"refs/remotes/{remote}/{branch}", sha, cwd=self.main)
+        git("remote", "set-url", remote, f"https://github.com/o/{remote}.git", cwd=self.main)
+        return sha
+
+    def live(self, name=None, **tips):
+        """GitHub's answer: the main branch's name, its tip as main, and the tip of each branch
+        asked for, feat/x as feat_x."""
+        self.asked = []
+
+        def answer(url, names):
+            self.asked.append((url, names))
+            return name, [tips[n] for n in ("main", *(n.replace("/", "_") for n in names))
+                          if n in tips]
+        return mock.patch.object(P, "live_tips", answer)
+
+    def test_a_hit_only_a_branch_record_excuses_asks_unless_github_has_it(self):
+        sha = self.pushed(f"the {WORD} client\n")
+        main = git("rev-parse", "main", cwd=self.main)
+        self.write("more.md", "plain\n", cwd=self.lane)
+        ahead = self.commit("more", cwd=self.lane)
+        for tips, kind in (({}, "ask"), ({"feat_x": sha}, "none"), ({"feat_x": main}, "ask"),
+                           ({"feat_x": ahead}, "none"), ({"feat_x": "1" * 40}, "ask")):
+            for c in (self.OTHER, self.UNREAD):
+                with self.subTest(tips=tips, command=c), self.live(**tips):
+                    reason = self.assertKind(kind, c, cwd=self.lane)
+                    self.assertEqual(self.asked, [("https://github.com/o/origin.git", ["feat/x"])])
+                    if kind == "ask":
+                        self.assertIn(f"commit {sha[:12]}'s patch", reason)
+                        self.assertIn("GitHub doesn't confirm", reason)
+                        self.assertNotIn(WORD.casefold(), reason.casefold())
+
+    def test_github_is_asked_for_its_branches_only_on_a_hit(self):
+        self.pushed("plain\n")
+        self.write("more.md", "plain\n", cwd=self.lane)
+        self.commit("more", cwd=self.lane)
+        with self.live():
+            for c in (self.OTHER, self.UNREAD):
+                self.assertKind("none", c, cwd=self.lane)
+            self.assertEqual(self.asked, [])
+        sha = self.pushed(f"the {WORD} client\n")
+        git("update-ref", "refs/remotes/origin/main", sha, cwd=self.main)
+        with self.live():  # the main branch's record is trusted
+            for c in (self.OTHER, self.UNREAD):
+                self.assertKind("none", c, cwd=self.lane)
+            self.assertEqual(self.asked, [])
+
+    def test_a_ref_something_else_keeps_there_is_no_branch_of_the_remotes(self):
+        """git svn's refs, or those of a remote named origin/mine."""
+        sha = self.pushed(f"the {WORD} client\n", branch="mine/feat/x")
+        with self.live(feat_x=sha):
+            self.assertKind("ask", self.OTHER, cwd=self.lane)
+        self.assertEqual([names for _, names in self.asked], [["mine/feat/x"]])
+
+    def test_an_unread_push_counts_what_another_public_remotes_main_holds(self):
+        """A fork's old record, of commits that upstream's main has had since."""
+        sha = self.commit_as(author="them@their-box.local")
+        git("update-ref", "refs/remotes/origin/main", sha, cwd=self.main)
+        git("remote", "add", "fork", "https://github.com/o/fork.git", cwd=self.main)
+        git("update-ref", "refs/remotes/fork/main", "main", cwd=self.main)
+        git("update-ref", "refs/remotes/fork/old", sha, cwd=self.main)
+        with self.live():
+            self.assertKind("none", self.UNREAD, cwd=self.lane)
+
+    def test_a_repos_live_main_counts_though_never_fetched(self):
+        """A fork only ever pushed to has no main on record here."""
+        sha = self.commit_as(author="them@their-box.local")
+        git("remote", "add", "fork", "https://github.com/o/fork.git", cwd=self.main)
+        git("update-ref", "refs/remotes/fork/old", sha, cwd=self.main)
+        for tips, kind in (({"main": sha}, "none"), ({}, "ask")):
+            with self.subTest(tips=tips), self.live(**tips):
+                self.assertKind(kind, "git push fork feat/x", cwd=self.lane)
+
+    def test_the_newest_of_many_branches_are_asked_about(self):
+        self.pushed(f"the {WORD} client\n")
+        for i in range(3):
+            git("update-ref", f"refs/remotes/origin/a{i}", "HEAD", cwd=self.lane)
+        env = dict(GIT_ENV, GIT_COMMITTER_DATE="2099-01-01T00:00:00Z")
+        subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "new"], cwd=self.lane,
+                       env=env, check=True)
+        git("update-ref", "refs/remotes/origin/z", "HEAD", cwd=self.lane)
+        with self.live():
+            self.assertIn("git fetch", self.assertKind("ask", self.OTHER, cwd=self.lane))
+        self.assertEqual([names[0] for _, names in self.asked], ["z"])
+        self.assertEqual(sorted(self.asked[0][1]), ["a0", "a1", "a2", "feat/x", "z"])
+
+    def test_a_new_hit_stays_when_the_rest_cant_be_scanned(self):
+        self.pushed("plain\n" * 2000)
+        self.write("more.md", f"{WORD}\n", cwd=self.lane)
+        new = self.commit("more", cwd=self.lane)
+        with self.live(), mock.patch.object(P, "TEXT_MAX", 5000):
+            reason = self.assertKind("ask", self.OTHER, cwd=self.lane)
+        self.assertIn(new[:12], reason)
+        self.assertIn("too big", reason)
+
+    def test_a_default_branch_the_remote_dropped_is_not_trusted(self):
+        """A fetch leaves origin/HEAD on the old default: only what every main has counts."""
+        sha = self.pushed(f"the {WORD} client\n", branch="master")
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master",
+            cwd=self.main)
+        main = git("rev-parse", "main", cwd=self.main)
+        for tips, kind in (({"main": main}, "ask"), ({"main": sha}, "none")):
+            for c in (self.OTHER, self.UNREAD):
+                with self.subTest(tips=tips, command=c), self.live(**tips):
+                    self.assertKind(kind, c, cwd=self.lane)
+        tree = git("rev-parse", "main^{tree}", cwd=self.main)  # a history scrubbed from its root
+        git("update-ref", "refs/remotes/origin/main",
+            git("commit-tree", "-m", "anew", tree, cwd=self.main), cwd=self.main)
+        with self.live():
+            self.assertIn(sha[:12], self.assertKind("ask", self.OTHER, cwd=self.lane))
+
+    def test_github_is_asked_once_for_each_repo(self):
+        """Each call may take half a second, and BUDGET is one for all."""
+        for n in "abcd":
+            git("remote", "add", n, f"https://github.com/o/{n}.git", cwd=self.main)
+            git("update-ref", f"refs/remotes/{n}/main", "main", cwd=self.main)
+        sha = self.pushed(f"the {WORD} client\n", branch="topic", remote="a")
+        git("remote", "set-url", "origin", "https://github.com/o/origin.git", cwd=self.main)
+        calls = []
+
+        def gh(*args):
+            calls.append(args)
+            P._END[0] -= .5
+            if args[0] != "graphql":
+                return b"false"
+            tip = {"target": {"oid": sha}} if 'name:"a"' in args[2] else None
+            return json.dumps({"data": {"repository": {"main": None, "r0": tip}}}).encode()
+        with mock.patch.object(P, "github_private", REAL_GITHUB_PRIVATE), \
+                mock.patch.object(P, "gh_api", gh):
+            for _ in range(2):  # the answers are one event's
+                calls.clear()
+                self.assertKind("none", self.UNREAD, cwd=self.lane)
+                self.assertEqual(len(calls), len(set(calls)))
+                self.assertEqual(len(calls), 10)
+
+    def test_a_hung_github_doesnt_hide_the_hit(self):
+        sha = self.pushed(f"the {WORD} client\n")
+
+        def hangs(*args):
+            P._END[0] -= P.left(P.GH_WAIT)
+        with mock.patch.object(P, "github_private", REAL_GITHUB_PRIVATE), \
+                mock.patch.object(P, "gh_api", hangs):
+            for c in (self.OTHER, self.UNREAD):
+                with self.subTest(command=c):
+                    self.assertIn(sha[:12], self.assertKind("ask", c, cwd=self.lane))
+
+    def old_master(self, *remotes):
+        """A main on record that holds a colleague's device address, beside a master from before
+        it; HEAD is one commit on."""
+        old = git("rev-parse", "main", cwd=self.main)
+        sha = self.commit_as(author="them@their-box.local")
+        for r in remotes:
+            if r != "origin":
+                git("remote", "add", r, self.tmp, cwd=self.main)
+            git("remote", "set-url", r, f"https://github.com/o/{r}.git", cwd=self.main)
+            git("update-ref", f"refs/remotes/{r}/main", sha, cwd=self.main)
+            git("update-ref", f"refs/remotes/{r}/master", old, cwd=self.main)
+        self.commit_as()
+        return sha
+
+    def test_an_old_master_on_record_doesnt_use_up_the_budget(self):
+        """A range is scanned for the word lists once an event, however many remotes ask, one that
+        is too big to scan too."""
+        self.write("notes.md", "plain\n" * 2000, cwd=self.lane)
+        self.commit("big", cwd=self.lane)
+        sha = self.old_master("origin", "up")
+        real, scans = P.git, []
+
+        def slow(cwd, *a, **k):
+            if a[0] == "log" and "-p" in a and sha not in a \
+                    and not any(x.startswith(("--remotes", "refs/")) for x in a):
+                scans.append(a)
+                late = P.left(P.GIT_WAIT) < 3.5
+                P._END[0] -= min(3.5, P.left(P.GIT_WAIT))
+                if late:
+                    raise P.GitFail("git log: TimeoutExpired")
+            return real(cwd, *a, **k)
+
+        def gh(*args):
+            P._END[0] -= .5
+            return b"false" if args[0] != "graphql" else json.dumps({"data": {"repository": {
+                "main": {"name": "main", "target": {"oid": sha}}}}}).encode()
+        with mock.patch.object(P, "github_private", REAL_GITHUB_PRIVATE), \
+                mock.patch.object(P, "gh_api", gh), mock.patch.object(P, "git", slow):
+            for size in (P.TEXT_MAX, P.TEXT_MAX, 5000):  # the next event scans anew
+                scans.clear()
+                with self.subTest(size=size), mock.patch.object(P, "TEXT_MAX", size):
+                    self.assertKind("none", self.UNREAD, cwd=self.lane)
+                    self.assertEqual(len(scans), 1)
+
+    def test_a_read_that_fails_is_not_tried_again(self):
+        self.old_master("origin", "up")
+        for word in ("-p", "--format=%H%x00%ae%x00%ce"):
+            real, reads = P.git, []
+
+            def fails(cwd, *a, **k):
+                if a[0] == "log" and word in a and not any(x.startswith("--remotes") for x in a):
+                    reads.append(a[a.index("--not"):])
+                    raise P.GitFail("git log: TimeoutExpired")
+                return real(cwd, *a, **k)
+            with self.subTest(word=word), self.live(), mock.patch.object(P, "git", fails):
+                self.assertIn("not scanned", self.assertKind("ask", self.UNREAD, cwd=self.lane))
+                self.assertEqual(len(reads), len(set(map(frozenset, reads))))
+
+    def test_the_record_of_the_branch_github_calls_main_is_trusted(self):
+        """Even when the branch has moved since the last fetch, beside an old master."""
+        self.old_master("origin")
+        for name, kind in (("main", "none"), ("master", "ask"), ("gone", "ask"), (None, "ask")):
+            for c in (self.OTHER, self.UNREAD):
+                with self.subTest(name=name, command=c), self.live(name=name, main="1" * 40):
+                    self.assertKind(kind, c, cwd=self.lane)
+
+    def test_a_timeout_never_brings_the_old_record_back(self):
+        os.remove(self.index)
+        sha = self.commit_as(author="me@quux-box.local")
+        git("update-ref", "refs/remotes/origin/feat/x", sha, cwd=self.main)
+        git("remote", "set-head", "origin", "--delete", cwd=self.main)
+        git("update-ref", "-d", "refs/remotes/origin/main", cwd=self.main)
+        git("remote", "set-url", "origin", "https://github.com/o/origin.git", cwd=self.main)
+
+        def hangs(url):
+            P._END[0] = 0
+        with mock.patch.object(P, "github_private", hangs):
+            for c in (self.OTHER, self.UNREAD):
+                with self.subTest(command=c):
+                    self.assertIn(sha[:12], self.assertKind("ask", c, cwd=self.lane))
+
+    def test_a_private_repo_is_not_asked_about(self):
+        self.pushed(f"the {WORD} client\n")
+        self.private = True
+        with self.live():
+            for c in (self.OTHER, self.UNREAD):
+                self.assertKind("none", c, cwd=self.lane)
+        self.assertEqual(self.asked, [])
+
+    def test_a_standing_push_asks_too(self):
+        sha = self.pushed(f"the {WORD} client\n", branch="lane/feat")
+        for tips, kind in (({}, "ask"), ({"lane_feat": sha}, "pass")):
+            with self.live(**tips):
+                self.assertKind(kind, "git push origin lane/feat")
+
+    def test_a_device_address_is_looked_for_without_lists(self):
+        os.remove(self.index)
+        sha = self.commit_as(author="me@quux-box.local")
+        git("update-ref", "refs/remotes/origin/feat/x", sha, cwd=self.main)
+        git("remote", "set-url", "origin", "https://github.com/o/origin.git", cwd=self.main)
+        for tips, kind in (({}, "ask"), ({"feat_x": sha}, "none")):
+            for c in (self.OTHER, self.UNREAD):
+                with self.subTest(tips=tips, command=c), self.live(**tips):
+                    self.assertEqual(sha[:12] in self.assertKind(kind, c, cwd=self.lane),
+                                     kind == "ask")
+        self.private = True
+        with self.live():
+            for c in (self.OTHER, self.UNREAD):
+                self.assertKind("none", c, cwd=self.lane)
+        self.assertEqual(self.asked, [])
+
+    def test_a_new_hit_shows_with_the_one_a_record_excused(self):
+        old = self.pushed(f"the {WORD} client\n")
+        self.write("more.md", f"{WORD}\n", cwd=self.lane)
+        new = self.commit("more", cwd=self.lane)
+        for tips, shown in (({}, True), ({"feat_x": old}, False)):
+            for c in (self.OTHER, self.UNREAD):
+                with self.subTest(tips=tips, command=c), self.live(**tips):
+                    reason = self.assertKind("ask", c, cwd=self.lane)
+                    self.assertIn(new[:12], reason)
+                    self.assertEqual(old[:12] in reason, shown)
+                    self.assertEqual("GitHub doesn't confirm" in reason, shown)
+
+    def test_another_public_remotes_record_is_checked_the_same_way(self):
+        git("remote", "add", "up", self.tmp + "/up.git", cwd=self.main)
+        git("update-ref", "refs/remotes/up/main", "main", cwd=self.main)
+        sha = self.pushed(f"the {WORD} client\n", remote="up")
+        for tips, kind in (({}, "ask"), ({"feat_x": sha}, "none")):
+            with self.subTest(tips=tips), self.live(**tips):
+                self.assertKind(kind, self.UNREAD, cwd=self.lane)
+
+    def test_a_remote_with_no_main_record_is_scanned_whole(self):
+        sha = self.pushed(f"the {WORD} client\n")
+        git("remote", "set-head", "origin", "--delete", cwd=self.main)
+        git("update-ref", "-d", "refs/remotes/origin/main", cwd=self.main)
+        for tips, kind in (({}, "ask"), ({"feat_x": sha}, "none")):
+            with self.subTest(tips=tips), self.live(**tips):
+                self.assertKind(kind, self.OTHER, cwd=self.lane)
+
+    def test_a_record_too_big_to_scan_is_asked_about(self):
+        sha = self.pushed("plain\n" * 2000)
+        self.write("more.md", "plain\n", cwd=self.lane)
+        self.commit("more", cwd=self.lane)
+        for tips, kind in (({}, "ask"), ({"feat_x": sha}, "none")):
+            with self.subTest(tips=tips), self.live(**tips), \
+                    mock.patch.object(P, "TEXT_MAX", 5000):
+                reason = self.assertKind(kind, self.OTHER, cwd=self.lane)
+                self.assertEqual("too big" in reason, kind == "ask")
+
+    def test_a_record_that_cant_be_read_in_time_says_so(self):
+        self.pushed("plain\n")
+        real = P.device_commits
+
+        def slow(s, bound):
+            if not [b for b in bound if b.startswith("--remotes")]:
+                raise P.GitFail("git log: TimeoutExpired")
+            return real(s, bound)
+        with self.live(), mock.patch.object(P, "device_commits", slow):
+            for c in (self.OTHER, self.UNREAD):
+                self.assertIn("not scanned", self.assertKind("ask", c, cwd=self.lane))
+            self.write("more.md", f"{WORD}\n", cwd=self.lane)
+            new = self.commit("more", cwd=self.lane)
+            for c in (self.OTHER, self.UNREAD):
+                reason = self.assertKind("ask", c, cwd=self.lane)
+                self.assertIn("not scanned", reason)
+                self.assertIn(new[:12], reason)  # what was found before stands
+
+    def test_a_private_repos_record_that_cant_be_read_is_no_matter(self):
+        self.pushed("plain\n")
+        os.remove(self.index)
+        self.private, real = True, P.device_commits
+
+        def slow(s, bound):
+            if not [b for b in bound if b.startswith("--remotes")]:
+                raise P.GitFail("git log: TimeoutExpired")
+            return real(s, bound)
+        with self.live(), mock.patch.object(P, "device_commits", slow):
+            self.assertKind("none", self.OTHER, cwd=self.lane)
+
+    def fake_gh(self, script):
+        path = os.path.join(self.tmp, "fake-gh")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\n" + script + "\n")
+        os.chmod(path, 0o755)
+        return mock.patch.object(P, "GH", path)
+
+    def test_live_tips_reads_githubs_answer(self):
+        url, a, b, none = "https://github.com/o/n.git", "a" * 40, "b" * 40, (None, [])
+        both = {"data": {"repository": {"main": {"name": "dev", "target": {"oid": b}},
+                                        "r0": {"target": {"oid": a}}, "r1": None}}}
+        for script, says in ((f"echo '{json.dumps(both)}'", ("dev", [b, a])),
+                             (f"echo '{json.dumps(both)}'; exit 1", none), ("exit 1", none),
+                             ("echo nonsense", none), ("echo '[]'", none),
+                             ("""echo '{"data": {"repository": null}}'""", none),
+                             ("""echo '{"data": {"repository": {"main": null, "r0": {"target": null}}}}'""",
+                              none),
+                             ("""echo '{"data": {"repository": {"main": null, "r0": {"target": {"oid": "--all"}}}}}'""",
+                              none)):
+            P._SAID.clear()
+            with self.subTest(script=script), self.fake_gh(script):
+                self.assertEqual(P.live_tips(url, ["x", "y"]), says)
+        log = os.path.join(self.tmp, "argv")
+        odd = 'a"b){x}\u00e9'
+        with self.fake_gh(f'printf "%s\\n" "$@" > {log}; echo null'):
+            self.assertEqual(P.live_tips(url, [odd]), none)
+            with open(log, encoding="utf-8") as f:
+                argv = f.read().split("\n")
+            self.assertEqual(argv[:3], ["api", "graphql", "-f"])
+            self.assertIn(json.dumps("refs/heads/" + odd), argv[3])
+            os.remove(log)
+            self.assertEqual(P.live_tips("https://example.org/o/n.git", ["x"]), none)
+            self.assertFalse(os.path.exists(log))
+            P.live_tips(url, [f"b{i}" for i in range(P.LIVE_MAX + 1)])
+            with open(log, encoding="utf-8") as f:
+                asked = f.read()
+            self.assertIn("main:defaultBranchRef{name target{oid}}", asked)
+            self.assertIn(f'/b{P.LIVE_MAX - 1}"', asked)
+            self.assertNotIn(f'/b{P.LIVE_MAX}"', asked)
+
+
+class Warned(Base):
+    """A push that prompts anyway says in its prompt what the word lists found; one the guard
+    has no other rule for prompts on a hit, and only then (Hayden's pick, 2026-12-15)."""
+
+    OTHER = "git push origin feat/x"
+
+    def setUp(self):
+        super().setUp()
+        self.lists(WORD)
+        self.lane = self.lanes["feat-x"]
+
+    def lane_commit(self, text, cwd=None):
+        self.write("notes.md", text, cwd=cwd or self.lane)
+        return self.commit("work", cwd=cwd or self.lane)
+
+    def assertWarns(self, sha, command, cwd=None):
+        reason = self.assertKind("ask", command, cwd=cwd)
+        self.assertIn(f"commit {sha[:12]}'s patch", reason)
+        self.assertNotIn(WORD.casefold(), reason.casefold())
+        return reason
+
+    def test_a_silent_push_prompts_on_a_hit_and_only_then(self):
+        self.lane_commit("plain\n")
+        self.assertKind("none", self.OTHER, cwd=self.lane)
+        sha = self.lane_commit(f"the {WORD} client\n")
+        self.assertWarns(sha, self.OTHER, cwd=self.lane)
+        self.opt_in(False)
+        self.assertWarns(sha, self.OTHER, cwd=self.lane)
+        self.assertWarns(sha, f"git -C {self.lane} push origin feat/x", cwd=self.tmp)
+
+    def test_a_flagged_repos_prompt_carries_the_hit(self):
+        self.flag_private_fix("feat-x")
+        self.lane_commit("plain\n")
+        reason = self.assertKind("ask", self.OTHER, cwd=self.lane)
+        self.assertNotIn("Warning", reason)
+        sha = self.lane_commit(f"the {WORD} client\n")
+        reason = self.assertWarns(sha, self.OTHER, cwd=self.lane)
+        self.assertIn("private finding", reason)  # the flag's own reason stays
+        self.assertIn("Warning", reason)
+
+    def test_a_shared_lanes_other_push_carries_the_hit(self):
+        sha = self.lane_commit(f"the {WORD} client\n", cwd=self.lanes["feat"])
+        self.assertWarns(sha, "git push -u origin lane/feat")
+        reason = self.assertWarns(sha, "git status && git push origin lane/feat")
+        self.assertIn("HEAD", reason)  # it can't be read, so HEAD was scanned
+
+    def test_a_hidden_push_with_the_sandbox_off_carries_the_hit(self):
+        sha = self.lane_commit(f"the {WORD} client\n", cwd=self.lanes["feat"])
+        kind, reason = P.classify({
+            "tool_name": "Bash", "cwd": self.lanes["feat"],
+            "tool_input": {"command": 'bash -c "git push origin lane/feat"',
+                           "dangerouslyDisableSandbox": True}})
+        self.assertEqual(kind, "ask")
+        self.assertIn(f"commit {sha[:12]}'s patch", reason)
+
+    def test_a_private_repo_is_not_scanned(self):
+        self.private = True
+        self.lane_commit(f"the {WORD} client\n")
+        self.assertKind("none", self.OTHER, cwd=self.lane)
+
+    def test_a_scan_that_cant_run_says_so(self):
+        self.lane_commit("plain\n")
+        with mock.patch.object(P, "TEXT_MAX", 10):
+            self.assertIn("not scanned", self.assertKind("ask", self.OTHER, cwd=self.lane))
+        P.publish_check()._LISTS.clear()
+        with open(self.index, "w") as f:
+            f.write(os.path.join(self.tmp, "missing-list") + "\n")
+        self.assertIn("not scanned", self.assertKind("ask", self.OTHER, cwd=self.lane))
+        self.flag_private_fix("feat")
+        reason = self.assertKind("ask", self.OTHER, cwd=self.lane)
+        self.assertIn("private finding", reason)
+        self.assertIn("not scanned", reason)
+
+    def test_a_commit_only_another_remote_holds_is_scanned(self):
+        sha = self.lane_commit(f"the {WORD} client\n")
+        for name in ("priv", "fork"):
+            path = os.path.join(self.tmp, name + ".git")
+            git("init", "-q", "--bare", "-b", "main", path, cwd=self.tmp)
+            git("remote", "add", name, path, cwd=self.main)
+        git("push", "-q", "priv", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "priv", cwd=self.main)
+        self.assertWarns(sha, "git push fork feat/x", cwd=self.lane)  # fork: never fetched
+
+    def test_a_hit_in_a_pushed_name_asks(self):
+        bad = f"fix/{WORD.lower()}-x"
+        git("switch", "-q", "-c", bad, cwd=self.lane)
+        git("tag", f"v-{WORD.lower()}", cwd=self.lane)
+        for c in ("git push", "git status && git push", "git push origin HEAD",
+                  f"git push origin {bad}",
+                  f"git push origin feat/x:{bad}", f"git push origin HEAD:refs/heads/{bad}",
+                  "git push --all origin", "git push --tags origin", "git push --mirror origin",
+                  f"git push origin v-{WORD.lower()}", f"git push origin tag v-{WORD.lower()}"):
+            with self.subTest(command=c):
+                reason = self.assertKind("ask", c, cwd=self.lane)
+                self.assertIn("name", reason)
+                self.assertNotIn(WORD.casefold(), reason.casefold())
+        for c in (self.OTHER, f"git push origin {bad}:feat/x", f"git push origin :{bad}",
+                  f"git push origin --delete {bad}"):
+            with self.subTest(command=c):
+                self.assertKind("none", c, cwd=self.lane)
+
+    def test_a_hit_in_a_followed_tags_name_asks(self):
+        tag = f"v-{WORD.lower()}"
+        self.lane_commit("plain\n")
+        git("tag", tag, cwd=self.lane)  # lightweight: git never follows one
+        self.assertKind("none", "git push --follow-tags origin feat/x", cwd=self.lane)
+        git("tag", "-f", "-a", "-m", "x", tag, cwd=self.lane)
+        self.assertKind("none", self.OTHER, cwd=self.lane)
+        for c in ("git push --follow-tags origin feat/x", "git push --all --follow-tags origin"):
+            self.assertIn("name", self.assertKind("ask", c, cwd=self.lane))
+        self.assertKind("none", "git push --follow-tags origin main", cwd=self.lane)  # not on main
+        git("config", "push.followTags", "yes", cwd=self.main)
+        self.assertIn("name", self.assertKind("ask", self.OTHER, cwd=self.lane))
+        self.assertKind("none", "git push --no-follow-tags origin feat/x", cwd=self.lane)
+
+    def test_a_repo_git_wont_read_says_so(self):
+        """Exit 128, as for a repo another user owns, is no sign that nothing is sent."""
+        self.lane_commit("plain\n")
+        real = P.git
+
+        def dubious(cwd, *args, ok=(0,), **kw):
+            if args[0] == "rev-parse" and "--verify" in args and 128 not in ok:
+                raise P.GitFail("git rev-parse exited 128: fatal: detected dubious ownership",
+                                128, "fatal: detected dubious ownership")
+            return b"" if args[0] == "rev-parse" and "--verify" in args else \
+                real(cwd, *args, ok=ok, **kw)
+        with mock.patch.object(P, "git", dubious):
+            self.assertIn("not scanned", self.assertKind("ask", self.OTHER, cwd=self.lane))
+
+    def test_many_addresses_never_push_a_hit_out_of_the_prompt(self):
+        path = os.path.join(self.tmp, "upstream.git")
+        git("init", "-q", "--bare", "-b", "main", path, cwd=self.tmp)
+        git("remote", "add", "upstream", path, cwd=self.main)
+        env = dict(GIT_ENV, GIT_AUTHOR_EMAIL="them@their-box.local")
+        for _ in range(P.SHOWN + 2):
+            subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "work"], cwd=self.lane,
+                           env=env, check=True)
+        git("push", "-q", "upstream", "feat/x", cwd=self.lane)
+        git("fetch", "-q", "upstream", cwd=self.main)
+        sha = self.lane_commit(f"the {WORD} client\n")
+        reason = self.assertWarns(sha, self.OTHER, cwd=self.lane)
+        self.assertIn("and 2 more", reason)
+
+    def test_a_timeout_past_the_first_checks_asks(self):
+        self.lane_commit("plain\n")
+        late = mock.Mock(side_effect=P.GitFail("git log: TimeoutExpired"))
+        with mock.patch.object(P, "device_commits", late):
+            self.assertIn("not scanned", self.assertKind("ask", self.OTHER, cwd=self.lane))
+
+    def test_past_the_shared_deadline_it_asks(self):
+        self.lane_commit("plain\n")
+        with mock.patch.object(P, "BUDGET", 0):
+            self.assertKind("ask", self.OTHER, cwd=self.lane)
+
+    def test_the_budget_fits_the_settings_timeout(self):
+        with open(os.path.join(REPO, "settings.json")) as f:
+            line = next(h["command"] for m in json.load(f)["hooks"]["PreToolUse"]
+                        for h in m["hooks"] if "push-guard.sh" in h["command"])
+        limit = int(line.split('"$t" ')[1].split()[0])
+        self.assertLessEqual(P.BUDGET + 2, limit)
+
+    def test_your_own_address_counts_in_text_but_not_as_the_identity(self):
+        self.lists("me@example.org")
+        git("config", "user.email", "Me@example.org", cwd=self.main)
+        env = dict(GIT_ENV, GIT_AUTHOR_EMAIL="me@example.org",
+                   GIT_COMMITTER_EMAIL="me@example.org")
+
+        def commit(cwd, message):
+            subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", message], cwd=cwd,
+                           env=env, check=True)
+        shared = self.lanes["feat"]
+        commit(self.lane, "work")
+        commit(shared, "work")
+        self.assertKind("none", self.OTHER, cwd=self.lane)
+        self.assertKind("pass", "git push origin lane/feat")  # a standing push too
+        commit(self.lane, "ask me@example.org")
+        self.assertIn("message", self.assertKind("ask", self.OTHER, cwd=self.lane))
+        commit(shared, "ask me@example.org")
+        self.assertKind("deny", "git push origin lane/feat")
+        git("reset", "-q", "--soft", "HEAD~1", cwd=shared)
+        git("config", "user.email", "other@example.org", cwd=self.main)
+        self.assertKind("deny", "git push origin lane/feat")  # not the address git uses now
 
 
 class PushConfig(Base):

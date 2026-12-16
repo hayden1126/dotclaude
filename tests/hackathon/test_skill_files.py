@@ -60,7 +60,8 @@ class StandsAlone(unittest.TestCase):
     """Each folder works copied to another machine, macOS included."""
 
     def test_no_path_or_name_from_this_machine(self):
-        bad = re.compile(r"hayden|haypc|/home/|~/\.claude/|\.claude/(hooks|agents)/|\bwsl\b|/mnt/c", re.I)
+        # the machine's own name: tests/setup/test_device_name.py, in every tracked file
+        bad = re.compile(r"hayden|/home/|~/\.claude/|\.claude/(hooks|agents)/|\bwsl\b|/mnt/c", re.I)
         for name in MANUAL + AUTO:
             for path in text_files(name):
                 for n, line in enumerate(read(path).splitlines(), 1):

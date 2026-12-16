@@ -1,4 +1,5 @@
-"""PreToolUse(Bash) guard for the standing push OKs; hooks/push-guard.sh runs it.
+"""PreToolUse(Bash) guard for every git push: the standing push OKs, and what the pushed commits
+would make public. hooks/push-guard.sh runs it.
 
 In a repo opted in with `lane init --push-ok` (the `push-ok = true` line of its lanes config, in
 the state dir no sandboxed command can write), CLAUDE.md lets two pushes run without Hayden's
@@ -38,43 +39,82 @@ commit's patch (file names included; UTF-16 text read with its NULs dropped too;
 driver and covers octopus merges), and the branch name. A hit is refused ("deny"), naming the commit, the
 field, its line and the entry's place, never the word; a list that can't be read is refused
 too. Removed lines are skipped: they were added in the range (scanned there) or are already
-published.
+published. Your own address (git's user.email) is no hit as a commit's author or committer, where
+every public commit of yours shows it, and is one anywhere else (Hayden's pick, 2026-12-15).
 
-From the main checkout or such a lane, every other `git push` (another branch, a flag, a
-second command, a `cd`, `git -C`), any call with the sandbox off whose text holds a push
-command (a push in a one-liner, a pipe into a shell or git-push publishes only from such a
-call: inside the sandbox it has no GitHub login, so it gets no output there; push text is the
-word git with the word push anywhere after it, so prose naming both asks too, and a PR body
-goes by --body-file), and any check
-that fails or can't run (git failing to say where the push runs, or a lanes config or lane
-record that exists but can't be read, included), gets "ask": the
-standing OK becomes a permission prompt, never a silent run. A passing push gets no output, so
-settings' `Bash(git push origin *)` allow runs it and its asks (`*main*`, `*HEAD*`, `*+*`, a
-leading flag) still win. A repo not opted in, a lane whose record names a branch other than
-lane/<its id>, or a cwd outside a repo gets no output: CLAUDE.md's prose rule stands there,
-except while a lane is flagged (above). A shared lane that has switched off lane/<its id> asks.
-When the flags can't be listed (no passwd home, so no state dir, or a flag dir that won't
-list), every push from every repo asks: the lane CLI finds its state dir by $XDG_STATE_HOME or
-~ and may have written a flag there.
+Every other push this guard can read, to a repo that isn't private, is checked too, opted in or
+not, from any checkout. GitHub is asked whether the repo is private when there are denylists to
+scan for, and with none only once an address is found:
+
+- Refused: a commit whose author or committer address git made up from a hostname
+  (device_address: a domain with no dot, one under DEVICE_DOMAINS, or one that starts with this
+  device's name, unless it is the user.email you set), whatever the lists hold, on a standing
+  push as well (HN1). The refusal names the commit and the field, never the address. A commit
+  another remote holds already may be someone else's, so it asks instead. setup.sh's
+  user.useConfigOnly stops git making one.
+- The same denylist scan, with the name of each branch and tag it pushes, as a warning: a push that asks anyway gets the hits in its prompt, and
+  one with no other rule asks on a hit and gets no output without one (Hayden's pick,
+  2026-12-15). A scan that can't run warns too, saying why.
+
+The range is what the command sends (sent) less what its remote's tracking refs hold: everything,
+for a remote never fetched, a URL, or a remote that pushes to another repo than the one it fetches
+from, unless GitHub calls them all public (two spellings of one repo count as two outside GitHub).
+The refs of a branch a GitHub repo has since deleted or rewritten stay here, so what only a branch
+other than the main one leaves out is scanned as well, and on a hit GitHub is asked for those
+branches and its main one (recheck, live_tips): the push asks unless GitHub has the commit on one
+(Hayden's pick, 2026-12-15). Only one git push alone, with no quote, variable or pattern and at
+most a `-C <dir>`, can be read for sure. For any other command that runs a git push as
+excluded_guard's lexer reads it (holds_push), and any sandbox-off text naming one, the cwd's HEAD
+is checked instead (check_guess): against each remote set here, and the one git picks by itself,
+that GitHub doesn't call private, less what a remote GitHub calls public holds already. What that
+finds shows in a prompt that says so. Text that only names a push (`git stash push`, a message, a
+one-liner's quoted command) is left alone inside the sandbox: only the bare form runs outside it
+with the GitHub login.
+
+From the main checkout or such a lane, every other `git push` (another branch, a flag, a second
+command, a `cd`, `git -C`), any call with the sandbox off whose text holds a push command (a push
+in a one-liner, a pipe into a shell or git-push publishes only from such a call: inside the sandbox
+it has no GitHub login, so it gets no output there; push text is the word git with the word push
+anywhere after it, so prose naming both asks too, and a PR body goes by --body-file), and any check
+that fails or can't run (git failing to say where the push runs, or a lanes config or lane record
+that exists but can't be read, included), gets "ask": the standing OK becomes a permission prompt,
+never a silent run. A passing push gets no output, so settings' `Bash(git push origin *)` allow
+runs it and its asks (`*main*`, `*HEAD*`, `*+*`, a leading flag) still win. A repo not opted in, a
+lane whose record names a branch other than lane/<its id>, or a cwd outside a repo gets none from
+these rules: CLAUDE.md's prose rule stands there, except while a lane is flagged (above). A shared
+lane that has switched off lane/<its id> asks. When the flags can't be listed (no passwd home, so
+no state dir, or a flag dir that won't list), every push from every repo asks: the lane CLI finds
+its state dir by $XDG_STATE_HOME or ~ and may have written a flag there.
 
 Reuse by path, never by sys.path: excluded_guard's zsh lexer, push parser (git's option
 table, which excluded_guard loads from bash_words.py) and branch checks, and
 gh_publish_check's denylist reader and matcher. Every git call runs a system git
 with no GIT_* variable from the hook's env, no system or global config, no transport, no
-external diff, textconv, signature check or fsmonitor, and a timeout.
+external diff, textconv, signature check or fsmonitor, and a timeout; one event's calls share
+BUDGET seconds, so the guard answers before settings.json cuts its shim off.
 
 The shim FAILS CLOSED: if this module exits non-zero or prints something that isn't JSON, any
 command whose text has the word git followed later by the word push asks.
 
-Accepted limits (accidents, not an adversary, are the target): the range's lower bound is
-origin's remote-tracking refs, which sandboxed git can write, so a planted refs/remotes/origin/x
-could hide commits from the scan; config from the Bash command's own env (GIT_CONFIG_PARAMETERS,
-GIT_CONFIG_COUNT) never reaches the hook; a sandbox-off call that runs a script file holding
-a push isn't seen; the sandbox-off rule assumes the sandbox is on (it is on both machines),
-since with it off every call holds the login; a UTF-16 file is matched for ASCII entries only; the state dir is <passwd home>/.local/state/dotclaude, so a lane CLI
-run with $XDG_STATE_HOME set, or a $HOME other than the passwd home, writes a config and flags
-this guard never reads: opt-in reads as off and, worse, a private-fix flag is missed, in any
-repo;
+Accepted limits (accidents, not an adversary, are the target): the range's lower bound is origin's
+remote-tracking refs, which sandboxed git can write, so a planted refs/remotes/origin/main could
+hide commits from the scan, and a remote given a new URL, or a main branch rewritten, since the
+last fetch is judged by what the old one held; outside GitHub, or behind an ssh alias for it, so is
+every branch on record here, as is a default branch the remote dropped for one called neither main
+nor master; config from the Bash command's own env (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT) never
+reaches the hook; a sandbox-off call that runs a script file holding a push isn't seen; a push in a
+chain, a pipe or a one-liner, or with another option before `push`, is never refused for a device's
+address, and one that sends anything but its cwd's HEAD goes unchecked, a commit or a remote the
+same command makes first included, as does a public URL where every remote set is private; `git
+push origin :` is read as the branches origin's tracking refs name, so one the remote has and the
+last fetch didn't bring isn't; an address made up on a network that named the device outside
+DEVICE_DOMAINS, under another first label than its name now, passes; an annotated tag's own tagger
+and message aren't read; a push that names no ref is read as HEAD, whatever push.default,
+remote.<name>.push and remote.<name>.mirror say; a dry run is judged as the push it tries; the
+sandbox-off rule assumes the sandbox is on (it is on both machines), since with it off every call holds the login; a UTF-16 file is matched for ASCII entries only; the
+state dir is <passwd home>/.local/state/dotclaude, so a lane CLI run with $XDG_STATE_HOME set, or a
+$HOME other than the passwd home, writes a config and flags this guard never reads: opt-in reads as
+off and, worse, a private-fix flag is missed, in any repo;
 gh's host and token come from the hook's environment. tests/setup/test_push_guard.py holds
 the cases.
 """
@@ -83,9 +123,11 @@ import importlib.util
 import json
 import os
 import re
+import socket
 import stat
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 TAG = "[push-guard]"
@@ -110,15 +152,28 @@ GIT_PUSH_WORD = re.compile(r"(?<![\w.-])git-push(?![\w-])")
 SHA_START = re.compile(r"(?:^|\n)\x01([0-9a-f]{40}|[0-9a-f]{64})\n")
 GIT_WAIT = 5
 GH_WAIT = 6
+# seconds for all of one event's git and gh calls together: settings.json cuts the shim off at 15,
+# and a guard cut off says nothing of what it found
+BUDGET = 12
 CMD_MAX = 64 << 10
 FILE_MAX = 64 << 10
 TEXT_MAX = 16 << 20
+LIVE_MAX = 100  # branches GitHub is asked about, the newest
 SHOWN = 6
 STANDING = ("The standing push OK covers only a lone `git push origin <branch>` of the lead "
             "branch from the main checkout, or of a shared lane's own lane/<id> branch from that "
             "lane (CLAUDE.md, push rule); this push needs Hayden's ok.")
 
+# an address under one of these is a machine's, not a person's: what git makes up from a hostname
+# (`.(none)` where it finds no domain), mDNS and the private names of RFC 6762 (appendix G) and
+# 8375, and Tailscale's
+DEVICE_DOMAINS = (".(none)", ".local", ".localdomain", ".lan", ".home", ".home.arpa", ".internal",
+                  ".intranet", ".private", ".corp", ".ts.net")
+
 _MODS = {}
+_SAID = {}  # the running event's answers from GitHub, by what was asked, cleared by classify
+_READ = {}  # the running event's scans, by range_of, cleared by classify
+_END = [None]  # the running event's deadline (time.monotonic), set by classify
 
 
 def _load(name):
@@ -234,7 +289,7 @@ def git(cwd, *args, ok=(0,), real_config=False):
            "-c", "log.showSignature=false", "-c", "core.quotePath=false", *args]
     try:
         p = subprocess.run(cmd, cwd=cwd, env=git_env(real_config), stdin=subprocess.DEVNULL,
-                           capture_output=True, timeout=GIT_WAIT)
+                           capture_output=True, timeout=left(GIT_WAIT))
     except (OSError, subprocess.TimeoutExpired) as e:
         raise GitFail(f"git {args[0]}: {type(e).__name__}") from None
     if p.returncode not in ok:
@@ -243,6 +298,18 @@ def git(cwd, *args, ok=(0,), real_config=False):
         raise GitFail(f"git {args[0]} exited {p.returncode}" + (f": {err[-1]}" if err else ""),
                       p.returncode, text)
     return p.stdout
+
+
+def left(wait):
+    """wait, or the seconds the event's BUDGET has left when that is less; never below 0."""
+    return wait if _END[0] is None else max(0.0, min(wait, _END[0] - time.monotonic()))
+
+
+def no_repo(e):
+    """Whether GitFail e is git's own words (LC_ALL=C) for a dir in no repo. Any other 128, such
+    as a config git refuses to load, can't say where a push runs."""
+    return e.code == 128 and bool(re.search(r"^fatal: not a git repository", e.stderr,
+                                            re.MULTILINE))
 
 
 class Place:
@@ -276,10 +343,7 @@ def place(cwd):
         out = git(cwd, "rev-parse", "--path-format=absolute", "--show-toplevel",
                   "--git-common-dir").decode("utf-8", "surrogateescape").splitlines()
     except GitFail as e:
-        # git's own words (LC_ALL=C) for no repo; any other 128, such as a config git refuses
-        # to load, can't say where the push runs
-        if e.code == 128 and re.search(r"^fatal: not a git repository", e.stderr,
-                                       re.MULTILINE):
+        if no_repo(e):
             return None
         if not (e.code == 128 and re.search(r"^fatal: this operation must be run in a work "
                                             r"tree", e.stderr, re.MULTILINE)):
@@ -547,33 +611,116 @@ def github_repo(url):
     return None
 
 
+def github_private(url):
+    """What GitHub says of the repo at url: True private, False public, None when it doesn't say
+    (another host, no gh, an error, a timeout, a repo this login can't see)."""
+    repo = github_repo(url)
+    out = repo and gh_api(f"repos/{repo[0]}/{repo[1]}", "--jq", ".private")
+    return {b"true": True, b"false": False}.get(out.strip()) if out else None
+
+
+def gh_api(*args):
+    """What `gh api` prints for args; None with no gh, on an error and on a timeout."""
+    gh = GH if GH is not None else next((g for g in SYSTEM_GHS if os.path.isfile(g)), None)
+    try:
+        p = subprocess.run([gh, "api", *args], stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=left(GH_WAIT)) if gh else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return p.stdout if p and p.returncode == 0 else None
+
+
+def live_tips(url, names):
+    """(main, tips): the name GitHub gives the main branch of the repo at url, or None, and the
+    commits that it and the first LIVE_MAX of the branches names are at now; a branch it doesn't
+    have, or an answer it doesn't give, adds none."""
+    repo, key = github_repo(url), (place_of(url), *names[:LIVE_MAX])
+    if not repo:
+        return None, []
+    if key in _SAID:
+        return _SAID[key]
+    _SAID[key] = None, []
+    # owner, name and refs go in as JSON strings, which GraphQL reads alike
+    refs = " ".join(f"r{i}:ref(qualifiedName:{json.dumps('refs/heads/' + n)}){{target{{oid}}}}"
+                    for i, n in enumerate(names[:LIVE_MAX]))
+    out = gh_api("graphql", "-f", f"query=query{{repository(owner:{json.dumps(repo[0])},"
+                                  f"name:{json.dumps(repo[1])}){{main:defaultBranchRef"
+                                  f"{{name target{{oid}}}} {refs}}}}}")
+    try:
+        got = json.loads(out)["data"]["repository"]
+        tips = [r["target"]["oid"] for r in got.values() if r]
+        main = got["main"]["name"] if got["main"] else None
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return _SAID[key]
+    _SAID[key] = main, [o for o in tips if isinstance(o, str)
+                        and re.fullmatch(r"[0-9a-f]{40,64}", o)]
+    return _SAID[key]
+
+
+def place_of(url):
+    """What tells the repo at url from another: a GitHub one's owner and name, however the URL is
+    spelled, else the URL itself."""
+    return tuple(x.casefold() for x in github_repo(url) or ()) or url
+
+
+def said(url):
+    """github_private, asked once an event for each repo."""
+    key = place_of(url)
+    if key not in _SAID:
+        _SAID[key] = github_private(url)
+    return _SAID[key]
+
+
 def repo_private(url):
     """Whether GitHub says the repo at url is private; False on anything else."""
-    repo = github_repo(url)
-    gh = GH if GH is not None else next((g for g in SYSTEM_GHS if os.path.isfile(g)), None)
-    if not repo or not gh:
-        return False
-    try:
-        p = subprocess.run([gh, "api", f"repos/{repo[0]}/{repo[1]}", "--jq", ".private"],
-                           stdin=subprocess.DEVNULL, capture_output=True, timeout=GH_WAIT)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return p.returncode == 0 and p.stdout.strip() == b"true"
+    return said(url) is True
 
 
 # --- the denylist scan ------------------------------------------------------------------------
 
 def scan(pl, branch, tip):
-    """Deny on a denylist hit in the pushed range; Ask when the range can't be read."""
-    G = publish_check()
+    """A standing push's scan: Deny on a denylist hit in the pushed range; Ask when the range
+    can't be read."""
     try:
-        index, entries = G.denylist()
-    except G.Unusable as e:
+        found = hits(pl.top, [tip], [f"--remotes={REMOTE}"], [branch])
+    except publish_check().Unusable as e:
         raise Deny(f"the private denylists can't be read, so nothing is pushed to a public "
                    f"repo: {e}") from None
+    except GitFail as e:
+        raise Ask(f"the pushed range can't be read for the denylist scan ({e})") from None
+    if found:
+        raise Deny("the push would publish text a private denylist holds, to a repo that isn't "
+                   "private:\n" + bullets(found))
+
+
+def bullets(found):
+    """found, one line each, cut at SHOWN."""
+    return "\n".join(f"- {p}" for p in cut(found))
+
+
+def cut(found):
+    """found, or its first SHOWN and a line counting the rest."""
+    more = len(found) - SHOWN
+    return found[:SHOWN] + ([f"and {more} more"] if more > 0 else [])
+
+
+def hits(top, revs, bound, names):
+    """What the private denylists match in the commits revs reach and bound doesn't, run in top,
+    and in names, the branches and tags pushed: one line each, naming the commit, the field and the entry's place,
+    never the word. Your own address (git's user.email) is no hit as a commit's author or
+    committer, where every commit of yours shows it; anywhere else it is. GitFail when the range
+    can't be read or is over TEXT_MAX, the publish check's Unusable when a list can't."""
+    G = publish_check()
+    index, entries = G.denylist()
     if not entries:
-        return
-    v = G.Verdict(entries, index)
+        return []
+    return once(("words", tuple(names), *range_of(top, revs, bound)),
+                lambda: read_hits(top, revs, bound, names, G.Verdict(entries, index), entries))
+
+
+def read_hits(top, revs, bound, names, v, entries):
+    """hits' lines, v the publish check's Verdict on entries."""
+    G = publish_check()
     found = []
 
     def look(label, text):
@@ -583,28 +730,54 @@ def scan(pl, branch, tip):
         if hit:
             found.append(f"{label}, line {hit[0]}, matches the entry at {v.at(hit[1])}")
 
-    look("the branch name", branch)
-    rng = [tip, "--not", f"--remotes={REMOTE}"]
-    try:
-        messages = git(pl.top, "log", "--no-show-signature",
-                       "--format=%x01%H%n%an <%ae>%n%cn <%ce>%n%B", *rng)
-        patches = git(pl.top, "log", "-p", "-U0", "-a", "--no-ext-diff", "--no-textconv",
-                      "--no-color", "--cc", "--no-show-signature", "--format=%x01%H", *rng)
-    except GitFail as e:
-        raise Ask(f"the pushed range can't be read for the denylist scan ({e})") from None
+    for name in names:
+        look("the name of a branch or tag it pushes", name)
+    rng = [*revs, "--not", *bound]
+    own = config_value(top, "user.email")
+    messages = git(top, "log", "--no-show-signature",
+                   "--format=%x01%H%n%an <%ae>%n%cn <%ce>%n%B", *rng, "--")
+    patches = git(top, "log", "-p", "-U0", "-a", "--no-ext-diff", "--no-textconv", "--no-color",
+                  "--cc", "--no-show-signature", "--format=%x01%H", *rng, "--")
     if len(messages) + len(patches) > TEXT_MAX:
-        raise Ask(f"the pushed range is over {TEXT_MAX >> 20} MiB, too big to scan")
+        raise GitFail(f"it is over {TEXT_MAX >> 20} MiB, too big to scan")
     for sha, body in records(messages):
-        look(f"commit {sha[:12]}'s message or identities" if sha else "the range's log", body)
+        look(f"commit {sha[:12]}'s message or identities" if sha else "the range's log",
+             without_own(body, own))
     for sha, body in records(patches):
         kept = "\n".join(line if not line.startswith("-") else ""
                          for line in body.split("\n"))
         look(f"commit {sha[:12]}'s patch" if sha else "the range's log", kept)
-    if found:
-        more = len(found) - SHOWN
-        raise Deny("the push would publish text a private denylist holds, to a repo that isn't "
-                   "private:\n" + "\n".join(f"- {p}" for p in found[:SHOWN])
-                   + (f"\n- and {more} more" if more > 0 else ""))
+    return found
+
+
+def once(key, read):
+    """read()'s answer, kept for the event under key; its GitFail too: one more try might read what
+    a cold disk failed, but a range that is too big or too slow would use up BUDGET."""
+    if key not in _READ:
+        try:
+            _READ[key] = read()
+        except GitFail as e:
+            _READ[key] = e
+    if isinstance(_READ[key], GitFail):
+        raise _READ[key]
+    return _READ[key]
+
+
+def range_of(top, revs, bound):
+    """What tells the commits revs reach in top and bound doesn't from another range: a scan of
+    one can take seconds, and several remotes may come to the same."""
+    return top, tuple(revs), frozenset(bound)
+
+
+def without_own(body, own):
+    """A messages record with the address own cut from its first two lines, the author and the
+    committer."""
+    if not own:
+        return body
+    lines = body.split("\n", 2)
+    for i in range(min(2, len(lines))):
+        lines[i] = re.sub(re.escape(f"<{own}>") + r"\Z", "", lines[i], flags=re.IGNORECASE)
+    return "\n".join(lines)
 
 
 def records(out):
@@ -619,10 +792,419 @@ def records(out):
         yield parts[i], parts[i + 1]
 
 
+# --- every push: device addresses, and the scan of one that isn't a standing push --------------
+
+class Sent:
+    """What a push sends: run in top, the commits revs reach (none for a delete) to remote (a
+    name or a URL), under names, as the remote will have them. sure when that is all known; else
+    it is a guess, which may warn but never refuses. refs: the rev-list option for what the
+    remote's tracking refs hold, [] with none (never fetched, or a URL). A fetch and a push both
+    write them, so bound, what the push needn't send, is refs only where the remote pushes to the
+    repo it fetches from, or public_refs. What another remote holds never counts: it may be
+    private."""
+
+    def __init__(self, top, remote, revs, names, sure):
+        self.top, self.remote, self.revs, self.names, self.sure = top, remote, revs, names, sure
+        self.refs = refs_of(top, remote)
+        self.bound = self.refs if self.refs and len(
+            {place_of(u) for u in urls(top, remote)[:1] + urls(top, remote, "--push")}) == 1 else []
+
+
+def config_value(top, key):
+    """The value git reads for key in top, from every scope, or None."""
+    return git(top, "config", "--includes", "--get", key, ok=(0, 1), real_config=True) \
+        .decode("utf-8", "replace").strip() or None
+
+
+def head_branch(top):
+    """The branch top has checked out, or "" (a detached HEAD)."""
+    return git(top, "symbolic-ref", "-q", "--short", "HEAD", ok=(0, 1)) \
+        .decode("utf-8", "replace").strip()
+
+
+def unnamed_remote(top):
+    """The remote a push that names none goes to, by git's own order."""
+    branch = head_branch(top)
+    keys = ["remote.pushDefault"]
+    if branch:
+        keys = [f"branch.{branch}.pushRemote", *keys, f"branch.{branch}.remote"]
+    return next(filter(None, (config_value(top, k) for k in keys)), REMOTE)
+
+
+def one_push(command, cwd):
+    """(dir, options, repositories, refspecs) when command is one git push alone, every word one
+    the shell hands on as typed (excluded_guard's unplain_word: a refspec may use git's `~1` and
+    `^`), with no option before `push` but one `-C <dir>`; else None."""
+    eg = excluded_guard()
+    try:
+        pieces = list(eg.shell_pieces(command)) if len(command) <= CMD_MAX else []
+    except Exception:  # noqa: BLE001 (a lexer refusal or a bug: either way, can't read it)
+        return None
+    if len(pieces) != 1 or pieces[0][1]:
+        return None
+    argv = pieces[0][0]
+    if command.split() != argv:  # a quote or an escape
+        return None
+    if argv[:2] == ["git", "push"]:
+        top, args = cwd, argv[2:]
+    elif argv[:2] == ["git", "-C"] and argv[3:4] == ["push"] and eg.PLAIN_WORD.fullmatch(argv[2]):
+        top, args = os.path.join(cwd, os.path.expanduser(argv[2])), argv[4:]
+    else:
+        return None
+    try:
+        if eg.unplain_word(["git", "push", *args]) is not None:
+            return None
+        return top, *eg.git_argv("push", args)
+    except eg.Refusal:
+        return None
+
+
+def commit_at(top, name):
+    """The commit name leads to in top, as [sha]; [] when there is none."""
+    peel = "" if name.startswith(":/") else "^{commit}"  # after `:/`, it is text to look for
+    out = git(top, "rev-parse", "--verify", "--quiet", "--end-of-options", name + peel, ok=(0, 1))
+    return out.decode().split()
+
+
+def holds_push(command):
+    """Whether command runs a git push as excluded_guard's lexer reads it, or can't be read. Text
+    that only names one (`git stash push`, a message, a heredoc) doesn't."""
+    try:
+        return len(command) > CMD_MAX or the_push(command) is not None
+    except Ask:
+        return True
+
+
+def check_guess(cwd):
+    """check_sent for a push that can't be read: warnings for cwd's HEAD, to each remote set there
+    (and the one git picks by itself) that GitHub doesn't call private, less what the remote
+    holds and what one GitHub calls public does. The command isn't searched for a remote's name:
+    it may name one for another reason (`git fetch upstream && git push`), or hide it in a
+    variable. GitHub is asked only once something is found."""
+    remotes = git(cwd, "remote").decode("utf-8", "replace").split()
+    default = unnamed_remote(cwd)
+    if default not in remotes and re.search(r"[:/]", default):  # a URL or a path
+        remotes.append(default)
+    head = commit_at(cwd, "HEAD")
+    if not head:
+        return []  # no commit yet
+    names = [b for b in [head_branch(cwd)] if b]
+    sends = [Sent(cwd, r, head, names, False) for r in remotes]
+    try:
+        first = next(filter(None, (device_lines(s) + word_lines(s) for s in sends)), []) \
+            or next(filter(None, (doubted(s)[0] for s in sends)), [])
+    except GitFail as e:  # a whole history may take too long; less what is public, it may not
+        first = [f"not scanned: the pushed commits can't be read ({e})"]
+    if not first:
+        return []
+    targets = [s for s in sends if not private(s)]
+    out = [option for s in sends if public_refs(s) for option in s.refs]
+    found, late = [], False
+    try:
+        for s in targets:
+            s.bound = list(dict.fromkeys(s.bound + out))
+            found += recheck(s, device_lines(s) + word_lines(s))
+    except GitFail as e:
+        found, late = [*found, f"not scanned for every remote ({e})"], True
+    if late or left(GIT_WAIT) <= 0:  # out of time: what was found before GitHub was asked stands
+        found = first + found
+    return list(dict.fromkeys(found))
+
+
+def unpushed(s):
+    """Whether s's remote lacks any commit it sends."""
+    return bool(s.revs and git(s.top, "rev-list", "--max-count=1", *s.revs, "--not", *s.bound,
+                               "--"))
+
+
+def sent(top, options, repos, refspecs):
+    """The Sent for what one_push read."""
+    given = {n for n, _ in options}
+    remote = repos[-1] if repos else unnamed_remote(top)  # git takes the positional, last here
+    if "delete" in given:
+        return Sent(top, remote, [], [], True)
+    # What each flag sends: rev-list's option for its commits, and where its refs are. git's
+    # mirror leaves out a ref right under refs/ (refs/stash).
+    groups = []
+    if "mirror" in given:
+        groups.append(("--glob=refs/*/*", "refs/*/**"))
+    if given & {"all", "branches"}:
+        groups.append(("--branches", "refs/heads/"))
+    if "tags" in given:
+        groups.append(("--tags", "refs/tags/"))
+    words = [w.removeprefix("+") for w in refspecs or ([] if groups else ["HEAD"])]
+    # `^x` takes the ref x out of what a pattern sends, so with one the rest is a guess
+    sure = not any(w.startswith("^") for w in words)
+    if ":" in words:  # the branches both sides have
+        there = set(refs_under(top, f"refs/remotes/{remote}/"))
+        words += [f"refs/heads/{b}" for b in refs_under(top, "refs/heads/") if b in there]
+        if not there:  # never fetched, or a URL: any of them
+            groups.append(("--branches", "refs/heads/"))
+            sure = False
+    revs, names = [], []
+    for word in words:
+        # at the last colon, as git does: `:/fix:x` sends the newest commit whose message has "fix"
+        src, colon, dst = word.rpartition(":")
+        src, dst = (src, dst) if colon else (word, "")
+        # `tag <name>` is refs/tags/<name>, and the bare name finds the tag first; `:x` deletes x
+        if word == "tag" or not src or src.startswith("^"):
+            continue
+        if commit := commit_at(top, src):  # else git refuses the push itself
+            revs += commit
+            names.append(dst or (head_branch(top) if src in ("HEAD", "@") else src))
+    if follows_tags(top, options):
+        for reach in (["--merged", r] for r in revs) if not groups else ([],):
+            names += refs_under(top, "refs/tags/", *reach, kind="tag")
+    for option, refs in groups:
+        revs.append(option)
+        names += refs_under(top, refs)
+    return Sent(top, remote, revs, [n for n in names if n], sure)
+
+
+def refs_under(top, pattern, *args, kind=None):
+    """The names for-each-ref lists for pattern, its fixed part cut off; of one object type when
+    kind is given (tag: an annotated one)."""
+    out = git(top, "for-each-ref", "--format=%(objecttype) %(refname)", *args, pattern) \
+        .decode("utf-8", "replace")
+    rows = (line.split(" ", 1) for line in filter(None, out.split("\n")))
+    prefix = pattern if pattern.endswith("/") else ""
+    return [name.removeprefix(prefix) for is_a, name in rows if kind in (None, is_a)]
+
+
+def follows_tags(top, options):
+    """Whether the push adds the annotated tags on what it sends: the last of --follow-tags and
+    --no-follow-tags, else push.followTags. git leaves out those the remote has, which only the
+    remote knows, so their names are scanned too."""
+    last = [n for n, _ in options if n in ("follow-tags", "no-follow-tags")][-1:]
+    if last:
+        return last == ["follow-tags"]
+    return git(top, "config", "--includes", "--type=bool", "--get", "push.followTags",
+               ok=(0, 1), real_config=True).strip() == b"true"
+
+
+def refs_of(top, remote):
+    """The --remotes option for remote's tracking refs; [] when it has none."""
+    if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*", remote) and git(
+            top, "for-each-ref", "--count=1", f"refs/remotes/{remote}/"):
+        return [f"--remotes={remote}"]
+    return []
+
+
+def urls(top, remote, *flag):
+    """The URLs git fetches from remote in top, or with --push, pushes to."""
+    try:
+        out = git(top, "remote", "get-url", *flag, "--all", "--end-of-options", remote,
+                  real_config=True).decode("utf-8", "replace").split("\n")
+    except GitFail as e:
+        if e.code is None:  # out of time
+            raise
+        return [remote]  # no remote of that name: git reads it as the URL
+    return [u for u in out if u]
+
+
+def public_refs(s):
+    """Whether all that s.refs holds is public: GitHub calls every repo that a fetch (from the
+    first URL alone) or a push wrote it from that."""
+    try:
+        places = urls(s.top, s.remote)[:1] + urls(s.top, s.remote, "--push")
+    except GitFail:
+        return False
+    return bool(s.refs and places) and all(said(u) is False for u in places)
+
+
+def private(s):
+    """Whether GitHub says every repo s pushes to is private."""
+    try:
+        return all(map(repo_private, urls(s.top, s.remote, "--push")))
+    except GitFail:
+        return False
+
+
+def device_address(address, own=None):
+    """Whether address looks like one git made up from a device's hostname: a domain with no
+    dot, one under DEVICE_DOMAINS, or one whose first label is this device's own name, unless
+    it is own, the address you set (a device may be named like your domain)."""
+    _, at, domain = address.rpartition("@")
+    domain = domain.strip().rstrip(".").casefold()
+    if not at or not domain:
+        return False
+    host = socket.gethostname().partition(".")[0].casefold()
+    return "." not in domain or domain.endswith(DEVICE_DOMAINS) \
+        or (domain.partition(".")[0] == host and address.casefold() != (own or "").casefold())
+
+
+def device_commits(s, bound):
+    """[(commit, field)] for each author or committer address that is a device's, in the commits
+    s.revs reach and bound doesn't."""
+    return once(("devices", *range_of(s.top, s.revs, bound)), lambda: read_devices(s, bound))
+
+
+def read_devices(s, bound):
+    out = git(s.top, "log", "--no-show-signature", "--format=%H%x00%ae%x00%ce", *s.revs, "--not",
+              *bound, "--").decode("utf-8", "replace")
+    found, own = [], config_value(s.top, "user.email")
+    for line in filter(None, out.split("\n")):  # splitlines() would also split inside an address
+        sha, *addresses = line.split("\0")
+        found += [(sha, field) for field, a in zip(("author", "committer"), addresses)
+                  if device_address(a, own)]
+    return found
+
+
+def device_lines(s):
+    """A warning line for each device address in the commits s sends. Deny when s was read for
+    sure and a commit only this device holds carries one."""
+    found = device_commits(s, s.bound)
+    if not found:
+        return []
+    own = {sha for sha, _ in device_commits(s, ["--remotes"])}
+    mine = [f"commit {sha[:12]}'s {field}" for sha, field in found if sha in own]
+    if mine and s.sure:
+        raise Deny("the push would publish a device's name, to a repo that isn't private: "
+                   "git made these addresses up from a hostname.\n" + bullets(mine)
+                   + "\nSet `git config --global user.email <address>`, then give the "
+                   "commits that identity: `git commit --amend --reset-author --no-edit` "
+                   "for the last one, or `git rebase --exec 'git commit --amend "
+                   "--reset-author --no-edit' <the commit before the first>`. If they are "
+                   "someone else's, hand the push to Hayden (a `!` line runs no hook).")
+    theirs = [f"commit {sha[:12]}'s {field} (a remote has it, by the refs here)"
+              for sha, field in found if sha not in own]
+    return cut([f"a device's address: {w}" for w in mine + theirs])
+
+
+def word_lines(s):
+    """A warning line for each private denylist hit in what s sends, or for why it wasn't
+    scanned."""
+    G = publish_check()
+    try:
+        return cut(hits(s.top, s.revs, s.bound, s.names)) if G.denylist()[1] else []
+    except G.Unusable as e:
+        return [f"not scanned: the private denylists can't be read ({e})"]
+    except GitFail as e:
+        return [f"not scanned: the pushed range can't be read ({e})"]
+
+
+def check_sent(s, scanned):
+    """What to say of s's commits before they go to a repo that isn't private: warnings, or []
+    when there is nothing. Deny as device_lines does. scanned: the standing push's scan read the
+    range for the denylists already."""
+    if not s.revs or not s.names and not unpushed(s):
+        return []  # nothing to ask GitHub about
+
+    def clean():
+        return not device_commits(s, s.bound) and (scanned or not has_lists())
+
+    def lines():
+        return device_lines(s) + ([] if scanned else word_lines(s))
+
+    def narrowed():
+        """Whether s.bound now leaves out public commits it didn't before."""
+        if s.bound == s.refs or not public_refs(s):
+            return False
+        s.bound = s.refs
+        return True
+    try:
+        nothing = clean()
+    except GitFail:  # a whole history may take too long; less what is public, it may not
+        if private(s):
+            return []
+        if not narrowed():
+            raise
+        nothing = clean()
+    if nothing:
+        return recheck(s, [])
+    if private(s):
+        return []
+    found = lines()  # a refusal comes here: no remote holds what it names, so refs can't matter
+    return recheck(s, lines() if found and narrowed() else found)
+
+
+def doubted(s):
+    """(lines, sure, past): what the main branches of the remotes s.bound names hold (main_held),
+    the commits s sends past that alone, and the lines for these; none where s.bound leaves out no
+    more than sure does."""
+    sure = [c for o in s.bound for c in main_held(s.top, o.removeprefix("--remotes="))]
+    past = commits_past(s, sure) if s.bound else {}
+    if not s.bound or len(past) == len(commits_past(s, s.bound)):
+        return [], sure, past
+    known, s.bound = s.bound, sure
+    try:
+        return device_lines(s) + word_lines(s), sure, past
+    finally:
+        s.bound = known
+
+
+def recheck(s, found):
+    """found, the lines for what s sends past s.bound, with those for what s.bound leaves out
+    only by the record here of a branch its remote has since deleted or rewritten: a fetch leaves
+    the one, and the other until the next. The main branch's record is trusted, the others' only
+    once what they alone leave out has a line of its own; then GitHub is asked for those branches
+    and for its main one, and no answer keeps the line."""
+    seen = found
+    try:
+        lines, sure, past = doubted(s)
+        if lines in ([], found) or private(s):
+            return found
+        seen = list(dict.fromkeys(found + lines))
+        # a branch that reaches any of past reaches one of these, its first commits
+        roots = [sha for sha, parents in past.items() if not past.keys() & set(parents)]
+        s.bound = sure + [x for o in s.bound
+                          for x in holds_now(s.top, o.removeprefix("--remotes="), roots)]
+        lines = device_lines(s) + word_lines(s)
+    except GitFail as e:
+        return found if private(s) else [
+            *seen, f"not scanned: what only a branch's record here says the remote holds ({e})"]
+    if not lines or lines == found:
+        return lines
+    if any(line.startswith("not scanned") for line in lines):
+        lines = list(dict.fromkeys(seen + lines))  # they may leave out what was found before
+    return [*lines, "some of this is on a branch the remote had; GitHub doesn't confirm it still "
+                    "does (a `git fetch` may settle it)"]
+
+
+def commits_past(s, bound):
+    """{commit: its parents} for what s sends that bound doesn't reach."""
+    out = git(s.top, "rev-list", "--parents", *s.revs, "--not", *bound, "--").decode()
+    return {sha: parents for sha, *parents in map(str.split, out.splitlines())}
+
+
+def main_held(top, remote):
+    """[the newest commit that every ref here for remote's main branch holds: its HEAD, main and
+    master], or [] with none. A fetch leaves HEAD, and the branch it names, as they were when the
+    remote changes its default, so one of them alone may be a branch it dropped."""
+    prefix = f"refs/remotes/{remote}/"
+    have = refs_under(top, prefix)
+    refs = [prefix + b for b in ("HEAD", "main", "master") if b in have]
+    return git(top, "merge-base", "--octopus", *refs, ok=(0, 1)).decode().split() if refs else []
+
+
+def holds_now(top, remote, roots):
+    """rev-list's arguments for what remote's main branch, and those its tracking refs say reach
+    any of the commits roots, hold now, as GitHub has them, and for the record here of the branch
+    it calls the main one; all of remote's refs for a remote elsewhere, which can't be asked."""
+    places = {place_of(u): u for u in urls(top, remote)[:1] + urls(top, remote, "--push")}
+    if not all(map(github_repo, places.values())):
+        return [f"--remotes={remote}"]
+    prefix = f"refs/remotes/{remote}/"
+    names = refs_under(top, prefix, "--sort=-committerdate",
+                       *(a for sha in roots for a in ("--contains", sha)))
+    said_of = [live_tips(u, names) for u in places.values()]
+    return [prefix + b for b in refs_under(top, prefix) if b == said_of[0][0]] \
+        + [c for _, tips in said_of for oid in tips for c in commit_at(top, oid)]
+
+
+def has_lists():
+    """Whether there are private denylists to scan for, unreadable ones included."""
+    try:
+        return bool(publish_check().denylist()[1])
+    except publish_check().Unusable:
+        return True
+
+
 # --- the verdict ------------------------------------------------------------------------------
 
 def classify(event):
-    """("none" | "pass" | "ask" | "deny", reason) for a hook event."""
+    """("none" | "pass" | "ask" | "deny", reason) for a hook event: rule's answer, and for any
+    push it lets go on, what check_sent finds in its commits."""
     if event.get("tool_name") not in (None, "Bash"):
         return "none", ""
     inp = event.get("tool_input")
@@ -631,6 +1213,36 @@ def classify(event):
     if not isinstance(command, str) or not push_words(command) \
             or not isinstance(cwd, str) or not os.path.isabs(cwd):
         return "none", ""
+    _END[0] = time.monotonic() + BUDGET
+    _SAID.clear()
+    _READ.clear()
+    kind, reason = rule(inp, command, cwd)
+    if kind == "deny":
+        return kind, reason
+    read = one_push(command, cwd)
+    if read is None and kind == "none" and inp.get("dangerouslyDisableSandbox") is not True \
+            and not holds_push(command):
+        return kind, reason
+    if not os.path.isdir(read[0] if read else cwd):
+        return kind, reason  # git fails itself
+    try:
+        warnings = check_sent(sent(*read), kind == "pass") if read else check_guess(cwd)
+    except Deny as e:
+        return "deny", f"{TAG} {e}"
+    except GitFail as e:
+        if no_repo(e):
+            return kind, reason
+        warnings = [f"not scanned: the pushed commits can't be read ({e})"]
+    if not warnings:
+        return kind, reason
+    note = "" if read else " (the command can't be read for sure, so this is HEAD's range here)"
+    said = f"Warning, for a repo that isn't private{note}:\n" \
+        + "\n".join(f"- {w}" for w in warnings)
+    return "ask", f"{reason}\n{said}" if reason else f"{TAG} {said}"
+
+
+def rule(inp, command, cwd):
+    """classify's answer from the place, the flags and the standing OKs."""
     try:
         if len(command) > CMD_MAX:
             raise Ask("the command is too long to read")

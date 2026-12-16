@@ -242,6 +242,9 @@ CLAUDE_FLAG_ASKS = {
     "--remote-control": "*--remote-control*",
     "--remote-control-session-name-prefix": "*--remote-control*",
     "--teleport": "*--teleport*",
+    # Resumes a session another account or an API key started, under this sign-in (2.1.346;
+    # Hayden, 2026-12-13).
+    "--allow-account-switch": "*--allow-account-switch*",
     # Accepted but not in --help (2.1.296): found by a scan of the binary's strings, each
     # checked with `claude -p <flag> X --bogus` (an unknown flag errors before anything runs).
     # A later hidden flag stays with the classifier until it lands here.
@@ -307,7 +310,7 @@ CLAUDE_COMMANDS = {
                   "list": "ok", "marketplace": "ask", "prune|autoremove": "ask",
                   "restore-set-aside": "ask", "tag": "ask", "test": "ask",
                   "uninstall|remove": "ask", "update": "ask", "validate": "ok"},
-    ("sandbox",): {"help": "ok", "install": "ask", "status": "ok",  # a hidden group
+    ("sandbox",): {"help": "ok", "install": "ask", "run": "ask", "status": "ok",  # a hidden group
                    "uninstall": "ask"},
 }
 
@@ -345,6 +348,8 @@ CLAUDE_RULES = [
          ["claude plugin test skills/autopass"]),
     Rule("Bash(claude plugin* eval*)", "loads a plugin from a chosen path and starts claude runs",
          ["claude plugin eval skills/autopass"]),
+    Rule("Bash(claude sandbox run*)", "runs the program it names (in a Windows container)",
+         ["claude sandbox run python x.py", "claude sandbox run --env A=1 python x.py"]),
 ]
 CLAUDE_DENY = [Rule("Bash(claude *ultrareview*)", "a billed cloud review only Hayden starts",
                     ["claude ultrareview", "claude -p x ultrareview 5"]),

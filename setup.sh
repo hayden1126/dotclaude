@@ -537,6 +537,20 @@ git config --global --replace-all gc.auto 0
 say "git: set gc.auto 0 globally (LR3)"
 git config --global --replace-all maintenance.auto false
 say "git: set maintenance.auto false globally (LR3)"
+# git: no guessed identity (HN1). With no user.email, git makes an address up from the user and
+# host names, and the commits it goes into can reach a public repo. With this on, git refuses the
+# commit and says so. Set on every run, in the global file itself, like the keys above. A commit
+# needs a name and an email from then on, so warn when either isn't set; the install goes on. An
+# empty email warns too: git then commits with no address at all. Read from / with no --global,
+# which skips ~/.config/git/config once ~/.gitconfig exists, though a commit reads both.
+git config --global --replace-all user.useConfigOnly true
+say "git: set user.useConfigOnly true globally (HN1)"
+if [ -z "$(git -C / config --get user.email 2>/dev/null)" ]; then
+    warn "git: user.email isn't set globally (or is empty), so git refuses to commit, or commits with no address: run \`git config --global user.email <address>\` (GitHub's noreply address for you works too)"
+fi
+if [ -z "$(git -C / config --get user.name 2>/dev/null)" ]; then
+    warn "git: user.name isn't set globally, so git refuses to commit: run \`git config --global user.name <name>\`"
+fi
 
 # ---------------------------------------------------------------------------
 # 5. Status line widget (~/.config/ccstatusline)

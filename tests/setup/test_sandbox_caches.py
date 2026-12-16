@@ -97,7 +97,7 @@ class SandboxCaches(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("zsh"), "zsh not installed")
     def test_zsh_reads_the_same_line(self):
-        # Claude Code runs Bash commands in the user's shell, zsh on HAYPC.
+        # Claude Code runs Bash commands in the user's shell, zsh on the PC.
         self.run_hook()
         self.assertEqual(self.sourced("zsh"), self.want)
         self.assertEqual(self.sourced("zsh", sandboxed=False), UNSET)
