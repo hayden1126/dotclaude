@@ -4,6 +4,7 @@ queue against each other in arrival order, share up to the machine's cap, and ne
 Each run is a real `lane lock` process logging its start and end to one file, as in
 test_lock_queue."""
 import contextlib
+import fcntl
 import glob
 import os
 import signal
@@ -315,6 +316,45 @@ class MachineLocks(LanesRepo):
                 self.assertRegex(lines, r"machine: quiet held by proj main since")
                 self.assertRegex(lines, r"machine: suite held by proj main since")
             self.assertEqual(lane.machine_lines(), [])
+
+    def test_since_is_the_acquire_for_a_holder_and_the_queueing_for_a_waiter(self):
+        # A run that queued behind a hold used to show its queueing time once it ran, as if it
+        # had broken in on that hold.
+        lane = load_lane_script()
+        repo = lanelib.Repo(self.main, self.common)
+        with mock.patch.dict(os.environ, HOME=self.home):
+            for space, taken, name, shared in (
+                    (lane.repo_space(repo), "plain", "plain", False),
+                    (lane.repo_space(repo), "quiet", "quiet", True),
+                    (lane.machine_space(), "suite", "suite", False),
+                    (lane.machine_space(), "quiet", "quiet", True)):
+                with self.subTest(space=space.noun, shared=shared):
+                    path = lane.lock_path(space, name)
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+                    self.addCleanup(os.close, fd)
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    now, queued = [None], []
+
+                    def stamp():  # QUEUED once the run holds all that comes before this lock
+                        ready = space.key == repo.key \
+                            or f"{repo.key}/{taken}@" in os.environ.get(lane.LOCKS_HELD, "")
+                        return now[0] or ("QUEUED" if ready else "STARTED")
+
+                    def let_go(_secs):  # the run's first wait between tries
+                        queued.extend(lane.lock_state(space, name).queue)
+                        now[0] = "ACQUIRED"
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+
+                    with mock.patch.object(lane, "now_iso", stamp), \
+                            mock.patch.object(lane.time, "sleep", let_go), \
+                            lane.held_locks(repo, [taken], 5, ["x"], shared) as held:
+                        self.assertTrue(held)
+                        state = lane.lock_state(space, name)
+                    self.assertEqual([mode for mode, _ in queued], ["sh" if shared else "ex"])
+                    self.assertIn("main since QUEUED: x", queued[0][1])
+                    (line,) = state.shared if shared else [state.exclusive]
+                    self.assertIn("main since ACQUIRED: x", line)
 
     # ---- the board -----------------------------------------------------------------------
 

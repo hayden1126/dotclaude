@@ -125,6 +125,27 @@ class Denylist(Base):
     def test_matching_ignores_case(self):
         self.assertIn("`--title`", self.denied(f"gh pr create -t {WORD.swapcase()}"))
 
+    def test_a_pinned_merge_s_sha_is_never_scanned_but_all_else_is(self):
+        # A short hex-only entry is a substring of some shas, by chance; GitHub shows the pin
+        # nowhere. `decade` is an invented entry.
+        self.lists(self.write("lists/hex.txt", "decade\n"))
+        sha = "0123decade4567890123456789abcdef01234567"
+        self.assertEqual(len(sha), 40)
+        for value in (sha, "decade1", sha.upper()):
+            for flag in (f"--match-head-commit {value}", f"--match-head-commit={value}"):
+                with self.subTest(flag=flag):
+                    self.assertIsNone(self.judge(f"gh pr merge 5 --merge {flag}"))
+        for command, where in {
+                "gh pr merge 5 --match-head-commit decade": "`--match-head-commit`",
+                f"gh pr merge 5 --match-head-commit {sha}0": "`--match-head-commit`",
+                "gh pr merge 5 --match-head-commit xdecade1": "`--match-head-commit`",
+                f"gh pr merge 5 --match-head-commit {sha} --subject {sha}": "`--subject`",
+                f"gh pr merge 5 --match-head-commit {sha} --body 'at {sha}'": "`--body`",
+                f"gh pr merge {sha} --match-head-commit {sha}": "argument 1",
+                f"gh pr comment 5 -b {sha}": "`--body`"}.items():
+            with self.subTest(command=command):
+                self.assertIn(f"{where}, line 1", self.denied(command))
+
     def test_non_publishing_forms_give_no_output(self):
         for command in (f"gh pr view {WORD}", "gh run list", f"gh pr ready {WORD}",
                         f"gh repo view {WORD}", f"echo gh pr create -t {WORD}",
