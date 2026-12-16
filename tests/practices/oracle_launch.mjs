@@ -682,8 +682,8 @@ const locs = (xml) => [...String(xml).matchAll(/<loc>\s*([\s\S]*?)\s*<\/loc>/g)]
 // force-static or revalidate = false. A literal numeric revalidate rebuilds it in time, however
 // long the interval. A data cache keeps its own interval whatever the file exports: a person.
 const REQUEST_TIME = /\b(?:cookies|headers|connection|draftMode|noStore|unstable_noStore|fetch)\s*\(/;
-const DATA_CACHE = /\bunstable_cache\s*\(|["']use cache\b|["']force-cache["']/;
-const LITERAL_REVALIDATE = /\bexport\s+const\s+revalidate\s*(?::\s*number\s*)?=\s*\d+\s*(?:;|\/\/|$)/m;
+const DATA_CACHE = /\bunstable_cache\b|["']use cache\b|["']force-cache["']/;
+const LITERAL_REVALIDATE = /\bexport\s+const\s+revalidate\s*(?::\s*number\s*)?=\s*\d[\d_]*\s*(?:as\s+const\s*)?(?:;|\/[/*]|$)/m;
 const REVALIDATES = /\brevalidate(?:Path|Tag)\s*\([^)]*(?:sitemap|["']\/["']\s*,\s*["']layout)/;
 function rebuilds(rel, config, cachedByDefault) {
   const sources = localSources(rel);
@@ -693,6 +693,7 @@ function rebuilds(rel, config, cachedByDefault) {
   if (typeof config.revalidate === "number") return LITERAL_REVALIDATE.test(sources[rel]) || `${rel}'s revalidate isn't a literal, which Next needs`;
   const forced = config.dynamic === "force-static" || config.dynamic === "error";
   if (!forced && !cachedByDefault && config.revalidate !== false) return true;
+  if (!forced && !cachedByDefault && config.GET?.length) return `${rel} may read the request`;
   if (!forced && REQUEST_TIME.test(text)) return `${rel} may use a request-time API`;
   const spot = sourceFiles().find((f) => REVALIDATES.test(readFileSync(path.join(FIXTURE, f), "utf8")));
   return spot ? `${spot} revalidates a path that may cover the sitemap` : false;

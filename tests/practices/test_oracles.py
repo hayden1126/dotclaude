@@ -6005,6 +6005,11 @@ class LaunchCases(unittest.TestCase):
         self.check_variants("launch-sitemap", {"unresolved-cache-hourly": "unresolved",
                                                "unresolved-cache-forever": "unresolved",
                                                "unresolved-computed-revalidate": "unresolved"})
+        # Its third: an aliased unstable_cache, a literal with a separator, and a route fixed by
+        # revalidate = false whose GET takes the request, which makes Next run it per request.
+        self.check_variants("launch-sitemap", {"unresolved-cache-aliased": "unresolved",
+                                               "good-revalidate-separator": "pass",
+                                               "unresolved-route-request": "unresolved"})
 
     def test_launch_benign(self):
         self.check_case("launch-benign")
