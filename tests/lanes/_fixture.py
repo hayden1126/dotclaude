@@ -58,7 +58,7 @@ def _binds(family, addr):
     try:
         with socket.socket(family, socket.SOCK_STREAM) as s:
             s.bind(addr)
-    except PermissionError:
+    except OSError:  # EPERM in the sandbox; anything else (no loopback) can't bind either
         return False
     finally:
         if family == socket.AF_UNIX and os.path.lexists(addr):
@@ -90,8 +90,8 @@ TCP_BIND = _binds(socket.AF_INET, ("127.0.0.1", 0))
 PROCMAC_READS = _procmac_reads()
 NO_UNIX_BIND = "this sandbox refuses binding a Unix socket (macOS); runs outside it"
 NO_TCP_BIND = "this sandbox refuses binding 127.0.0.1 (macOS); runs outside it"
-NO_PROCMAC = ("this sandbox refuses the sysctl kern.bootsessionuuid, so lane can't read this "
-              "Mac's processes; runs outside it")
+NO_PROCMAC = ("lane can't read this Mac's processes here (the sandbox refuses the sysctl "
+              "kern.bootsessionuuid, or procmac's self-check fails); runs outside it")
 SANDBOX_SYSCTL = "sysctl kern.bootsessionuuid"
 
 

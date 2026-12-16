@@ -96,19 +96,19 @@ class Remote:
 
 
 def system_credential_pairs():
-    """The credential.* (key, value) pairs of the host git's system config, read as
-    credential_config reads it (every GIT_* dropped). Homebrew's git sets
-    credential.helper=osxkeychain there, which in a test with a temp HOME pops macOS's
-    "Keychain Not Found" dialog and stalls the fetch."""
+    """The credential.* (key, value) pairs of the host git's system config in order, read
+    apart from credential_config but as it reads them (every GIT_* dropped, bytes decoded the
+    same way). Homebrew's git sets credential.helper=osxkeychain there, which in a test with a
+    temp HOME pops macOS's "Keychain Not Found" dialog and stalls the fetch."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     out = subprocess.run(["git", "config", "--system", "--no-includes", "-z", "--get-regexp",
-                          r"^credential\."], capture_output=True, text=True, env=env,
-                         cwd="/").stdout
-    return {tuple(e.split("\n", 1)) if "\n" in e else (e, "true") for e in out.split("\0") if e}
+                          r"^credential\."], capture_output=True, env=env,
+                         cwd="/").stdout.decode(errors="surrogateescape")
+    return [tuple(e.split("\n", 1)) if "\n" in e else (e, "true") for e in out.split("\0") if e]
 
 
 def without_system_helpers(real):
     """credential_config minus the host's system-scope pairs. The product reads that scope on
     purpose (Hayden's pick, 2026-11-03); a test's store fetch must ask only its own helper."""
-    system = system_credential_pairs()
+    system = set(system_credential_pairs())
     return lambda: [pair for pair in real() if pair not in system]

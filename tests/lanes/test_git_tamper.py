@@ -16,7 +16,7 @@ import zlib
 from unittest import mock
 
 from _fixture import LANE, LanesRepo, LiveSessions, fifo_readers, lanelib
-from _http_remote import Remote, helper_script
+from _http_remote import Remote, helper_script, system_credential_pairs
 from test_cli import load_lane_script
 
 
@@ -1577,8 +1577,8 @@ class CredentialConfig(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         # The host git's own system config comes first: Homebrew's git ships
-        # credential.helper=osxkeychain in it. HOME is empty here, so this is that scope alone.
-        self.system = self.mod.credential_config()
+        # credential.helper=osxkeychain in it. Read apart from the function under test.
+        self.system = system_credential_pairs()
 
     def write(self, rel, text):
         path = os.path.join(self.tmp, rel)
@@ -1628,7 +1628,6 @@ class CredentialConfig(unittest.TestCase):
 
     def test_no_config_gives_no_keys(self):
         self.assertEqual(self.mod.credential_config(), self.system)
-        self.assertTrue(all(k.startswith("credential.") for k, _ in self.system), self.system)
 
     def test_an_inherited_git_env_changes_nothing(self):
         # Every inherited GIT_* is dropped, as sgit drops it: GIT_CONFIG_GLOBAL can't swap the
