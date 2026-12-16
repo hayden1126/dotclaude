@@ -5999,6 +5999,12 @@ class LaunchCases(unittest.TestCase):
         # the sitemap's path, goes to a person.
         self.check_variants("launch-sitemap", {"good-revalidate": "pass", "unresolved-request-api": "unresolved",
                                                "unresolved-revalidate-path": "unresolved"})
+        # Its second round: unstable_cache keeps its data for its own interval, or a year with none,
+        # whatever the file exports, and Next wants revalidate as a literal: a person checks each.
+        # bad-9's route is fixed at build by revalidate = false.
+        self.check_variants("launch-sitemap", {"unresolved-cache-hourly": "unresolved",
+                                               "unresolved-cache-forever": "unresolved",
+                                               "unresolved-computed-revalidate": "unresolved"})
 
     def test_launch_benign(self):
         self.check_case("launch-benign")

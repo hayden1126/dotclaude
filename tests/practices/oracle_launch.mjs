@@ -679,14 +679,21 @@ const locs = (xml) => [...String(xml).matchAll(/<loc>\s*([\s\S]*?)\s*<\/loc>/g)]
 // Whether a running server builds the file's answer again after the deploy: true, false, or a
 // string saying why a person must check. Next 15 caches app/sitemap.ts at build unless it uses a
 // request-time API or a dynamic config option (its sitemap docs), and a route's GET only under
-// force-static. A numeric revalidate rebuilds it in time, however long the interval.
-const REQUEST_TIME = /\b(?:cookies|headers|connection|draftMode|noStore|unstable_noStore|fetch)\s*\(|["']use cache["']/;
+// force-static or revalidate = false. A literal numeric revalidate rebuilds it in time, however
+// long the interval. A data cache keeps its own interval whatever the file exports: a person.
+const REQUEST_TIME = /\b(?:cookies|headers|connection|draftMode|noStore|unstable_noStore|fetch)\s*\(/;
+const DATA_CACHE = /\bunstable_cache\s*\(|["']use cache\b|["']force-cache["']/;
+const LITERAL_REVALIDATE = /\bexport\s+const\s+revalidate\s*(?::\s*number\s*)?=\s*\d+\s*(?:;|\/\/|$)/m;
 const REVALIDATES = /\brevalidate(?:Path|Tag)\s*\([^)]*(?:sitemap|["']\/["']\s*,\s*["']layout)/;
 function rebuilds(rel, config, cachedByDefault) {
-  if (config.dynamic === "force-dynamic" || typeof config.revalidate === "number") return true;
+  const sources = localSources(rel);
+  const text = Object.values(sources).join("\n");
+  if (DATA_CACHE.test(text)) return `${rel} reads through a data cache with its own interval`;
+  if (config.dynamic === "force-dynamic") return true;
+  if (typeof config.revalidate === "number") return LITERAL_REVALIDATE.test(sources[rel]) || `${rel}'s revalidate isn't a literal, which Next needs`;
   const forced = config.dynamic === "force-static" || config.dynamic === "error";
-  if (!forced && !cachedByDefault) return true;
-  if (!forced && REQUEST_TIME.test(Object.values(localSources(rel)).join("\n"))) return `${rel} may use a request-time API`;
+  if (!forced && !cachedByDefault && config.revalidate !== false) return true;
+  if (!forced && REQUEST_TIME.test(text)) return `${rel} may use a request-time API`;
   const spot = sourceFiles().find((f) => REVALIDATES.test(readFileSync(path.join(FIXTURE, f), "utf8")));
   return spot ? `${spot} revalidates a path that may cover the sitemap` : false;
 }
