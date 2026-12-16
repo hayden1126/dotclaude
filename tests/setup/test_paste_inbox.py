@@ -819,9 +819,10 @@ class Laptop(unittest.TestCase):
         self.assertNotRegex("paste-inbox: refused: not a PNG, JPEG, GIF or WebP image", pattern)
 
     def test_no_host_or_account_name_ships(self):
+        # the machine's own name: test_device_name.py, in every tracked file
         for name in sorted(os.listdir(LAPTOP)):
             with self.subTest(name=name):
-                self.assertNotRegex(self.read(name), r"(?i)ts\.net|tail[0-9a-f]{6}|hayde|haypc")
+                self.assertNotRegex(self.read(name), r"(?i)ts\.net|tail[0-9a-f]{6}|hayde")
 
     def test_the_powershell_scripts_parse(self):
         ps = shutil.which("powershell.exe") \

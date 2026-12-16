@@ -112,7 +112,7 @@ when it is spent are skipped and logged, and a transcript read checks it on ever
 (once spent, the call is allowed and that is logged). A pattern that throws is skipped and
 logged; a malformed events.toml disables that skill only, logged. Any crash allows the call (no
 output) and is logged to $XDG_STATE_HOME/dotclaude/practices/errors.log (size-capped). Before
-each pattern, each transcript read (level "transcript") and a Bash command's parse (level
+each event's patterns, each rule, each transcript read (level "transcript") and a Bash command's parse (level
 "bash", which also checks the budget before each substitution body), a breadcrumb (file, level,
 pattern) is written under the state dir and removed on a normal exit; Claude Code's
 timeout kill takes the whole process group, so a killed scan leaves it behind. SessionStart
@@ -182,16 +182,15 @@ Each level reads commits, never the index or the working tree:
         the commit it judged; the reason carries each skill's gate lines and the marker in one
         block to paste into a reviewer brief. The head's own marker is read first, with that
         whole marker as the needle, so only rows holding it are parsed: found, the PR is
-        cleared (logged as l3r-reuse) and no changed file is read. Not found, the changed files
-        are matched, then every review marker is read; a budget spent in that read asks for the
-        whole review of what the files showed. One spent in the head's read goes on as not
-        found (logged), so the files' read meets a spent budget and the PR goes unchecked, as
-        when the budget runs out before L3r. A marker on a commit the head descends
-        from carries over: only a watched file whose PR change differs from the one the nearest
-        such commit showed counts (review_delta), the delta coming from git. None left keeps the
-        clearance (logged as l3r-reuse); otherwise the block asks for that delta alone and
-        suggests a smaller reviewer model. So a clean merge of the base is no delta, and a
-        file resolved by hand, or kept over a fix on the base, is. The line-scoped and commit-time rules also run
+        cleared (logged as l3r-reuse) and no changed file is read. Not found, every review
+        marker is read. A marker on a commit the head descends from carries over: only a watched
+        file whose PR change differs from the one the nearest such commit showed counts
+        (review_delta), the delta coming from git, and only those files are read. None left
+        keeps the clearance (logged as l3r-reuse); otherwise the block asks for that delta alone
+        and suggests a smaller reviewer model. So a clean merge of the base is no delta, and a
+        file resolved by hand, or kept over a fix on the base, is. With no such marker the whole
+        change is read. When the budget ends before all of that is done (logged), the block asks
+        for a whole review against every skill with an event. The line-scoped and commit-time rules also run
         over every commit in the range.
   skipped  The same two calls are refused, not denied once, until the PR body has a `Skipped:`
         line (`Skipped: nothing` passes; rule id SKIPPED-LINE for the off switch). A `ready` reads
@@ -226,7 +225,8 @@ commits and BYTES_MAX blob bytes, a cut logged as scan-truncated. When the time 
 out mid-scan (logged as scan-truncated), the level denies or tells once on what it read,
 saying some commits weren't read, and keeps the range's cut key
 (`<level>|engine|cut|-|sha1(the git dir and the commits)`), so a resend of the same range
-passes unscanned; with nothing read the call is allowed. L3s and push also
+passes unscanned (a cut before the commits were listed keeps none, and the resend scans them);
+with nothing read the call is allowed. L3s and push also
 run SEC-60, the engine's own rule: a lockfile changed in the range (LOCKFILES, requirements*.txt)
 with no audit Bash call (AUDIT) in the transcript or, for a subagent, the parent's.
 A finding's key is `<level>|<skill>|<rule>|<path>|sha1(the stripped line)`; a level denies or
@@ -290,6 +290,7 @@ forwarded with -c, read as plain text from their global config files (one not th
 skipped, and named when git refuses the repo). Each call's timeout is what is left of the budget.
 """
 import datetime
+import functools
 import hashlib
 import json
 from bisect import bisect_right
@@ -307,6 +308,10 @@ try:
     import tomllib
 except ImportError:  # python3 < 3.11: reported by the startup health check
     tomllib = None
+try:
+    from re import _constants, _parser
+except ImportError:  # private modules: without them needs() rules no pattern out
+    _constants = _parser = None
 
 BUDGET = 2.0  # seconds, well under settings.json's 5 s kill
 try:  # tests only: a tiny budget proves the skip path without a slow pattern. Only with
@@ -396,7 +401,7 @@ def check_budget(what="transcript read"):
 
 
 class Crumb:
-    """The scan breadcrumb: rewritten before each pattern, removed on a normal exit."""
+    """The scan breadcrumb: rewritten before each event or rule, removed on a normal exit."""
 
     def __init__(self):
         self.fd = self.path = None
@@ -476,6 +481,7 @@ def _split_alts(s):
     return alts + [cur]
 
 
+@functools.lru_cache(maxsize=None)
 def glob_regex(glob):
     """A regex (for fullmatch) for one glob; a glob with no / matches the basename."""
     glob = glob.removeprefix("./")
@@ -519,16 +525,71 @@ def scan_text(content):
     return squeeze("\n".join(line[:LINE_MAX] for line in content[:CONTENT_MAX].split("\n")))
 
 
+LITERAL_MIN = 3  # characters: a shorter literal is in most files, so looking for it saves nothing
+FOLD_TRAPS = re.compile("[\u0130\u0131\u017f]")  # re.I takes these for i, i and s; lower() doesn't
+
+
+@functools.lru_cache(maxsize=None)
+def needs(pattern):
+    """The lowercased literals a match of pattern can't do without, as sets: each set has one
+    that is in any text the pattern matches. Read off Python's own parse of the pattern. Empty
+    when there are none to read, or when the pattern or the parser gives no answer, so the
+    pattern is then run."""
+    try:
+        re.compile(pattern, re.MULTILINE)  # one that parses but doesn't compile must run, to throw
+        return tuple(_needs(_parser.parse(pattern, re.MULTILINE)))
+    except (re.error, RecursionError, AttributeError, IndexError, TypeError, ValueError,
+            OverflowError):
+        return ()
+
+
+def _needs(seq):
+    out, run = [], ""
+    for op, av in [*seq, (None, None)]:
+        if op is _constants.LITERAL and av < 128:
+            run += chr(av).lower()
+            continue
+        if op is _constants.AT:  # zero-width: the literals on its two sides touch
+            continue
+        if len(run) >= LITERAL_MIN:
+            out.append(frozenset([run]))
+        run = ""
+        if op is _constants.SUBPATTERN:
+            out += _needs(av[3])
+        elif op in (_constants.MAX_REPEAT, _constants.MIN_REPEAT) and av[0] >= 1:
+            out += _needs(av[2])
+        elif op is _constants.ASSERT:
+            out += _needs(av[1])
+        elif op is _constants.BRANCH:
+            branches = [_needs(b) for b in av[1]]
+            if all(branches):  # one literal set from each, the one with the longest words
+                out.append(frozenset().union(
+                    *(max(b, key=lambda words: min(map(len, words))) for b in branches)))
+    return out
+
+
+@functools.lru_cache(maxsize=1)
+def folded(text):
+    """text lowercased for ruled_out(), or None when lowering it could hide a literal."""
+    return None if FOLD_TRAPS.search(text) else text.lower()
+
+
+def ruled_out(pattern, text, helpers):
+    """Whether text lacks a literal that pattern needs, so a search would find nothing: far
+    cheaper than the search, which is what a review gate over many files spends its budget on."""
+    low = folded(text)
+    return low is not None and any(not any(w in low for w in words)
+                                   for words in needs(expand(pattern, helpers)))
+
+
 def event_fires(event, rel, text, helpers=(), crumb=None):
     """Whether an [[event]] fires for the file at rel with the scanned text."""
     if path_matches(event.get("paths", ()), rel):
         return True
-    for pattern in event.get("content", ()):
-        if crumb:
-            crumb.mark(rel, "L1", f"{event['id']} content")
-        if guarded(pattern, text, helpers, event["id"]):
-            return True
-    return False
+    if crumb and event.get("content"):
+        crumb.mark(rel, "L1", f"{event['id']} content")
+    return any(not ruled_out(pattern, text, helpers) and guarded(pattern, text, helpers, event["id"])
+               for pattern in event.get("content", ()))
 
 
 def rule_fires(rule, rel, text, helpers=(), crumb=None, after_text=None, after=None):
@@ -653,39 +714,33 @@ def lint_regex(pattern):
     unbounded repeat ((a+)+, (a*)*, (.*)+), or an alternation under an unbounded repeat with two
     identical branches ((a|a)*). Rewrite such a pattern with bounded repeats or a lookahead."""
     try:
-        import re._parser as parser  # noqa: PLC0415 (3.11+)
-        import re._constants as const  # noqa: PLC0415
-    except ImportError:
-        import sre_parse as parser  # noqa: PLC0415
-        import sre_constants as const  # noqa: PLC0415
-    try:
-        tree = parser.parse(expand(pattern, ()))
+        tree = _parser.parse(expand(pattern, ()))
     except re.error as e:
         return f"doesn't compile: {e}"
-    repeats = {const.MAX_REPEAT, const.MIN_REPEAT}
-    repeats |= {getattr(const, "POSSESSIVE_REPEAT")} if hasattr(const, "POSSESSIVE_REPEAT") else set()
+    repeats = {_constants.MAX_REPEAT, _constants.MIN_REPEAT}
+    repeats |= {getattr(_constants, "POSSESSIVE_REPEAT")} if hasattr(_constants, "POSSESSIVE_REPEAT") else set()
 
     def children(op, av):
         if op in repeats:
             return [av[2]]
-        if op is const.SUBPATTERN:
+        if op is _constants.SUBPATTERN:
             return [av[3]]
-        if op is const.BRANCH:
+        if op is _constants.BRANCH:
             return list(av[1])
-        if op in (const.ASSERT, const.ASSERT_NOT):
+        if op in (_constants.ASSERT, _constants.ASSERT_NOT):
             return [av[1]]
-        if op is const.GROUPREF_EXISTS:
+        if op is _constants.GROUPREF_EXISTS:
             return [x for x in av[1:] if x is not None]
-        if getattr(const, "ATOMIC_GROUP", None) is op:
+        if getattr(_constants, "ATOMIC_GROUP", None) is op:
             return [av]
         return []
 
     def walk(sub, under):
         for op, av in sub:
-            unbounded = op in repeats and av[1] == const.MAXREPEAT
+            unbounded = op in repeats and av[1] == _constants.MAXREPEAT
             if unbounded and under:
                 return f"nested unbounded repeat in {pattern!r}"
-            if op is const.BRANCH and under:
+            if op is _constants.BRANCH and under:
                 seen = [str(list(b)) for b in av[1]]
                 if len(seen) != len(set(seen)):
                     return f"repeated identical alternatives in {pattern!r}"
@@ -1651,7 +1706,7 @@ def pre_tool_use(event):
 # ---------------------------------------------------------------- Bash: L3s, push, L3r
 
 MAX_COMMITS = 50   # commits scanned per call, newest first
-BYTES_MAX = 4 << 20  # blob bytes read per call
+BYTES_MAX = 4 << 20  # blob bytes a scan reads per call, and L3r's file read holds at a time
 LOCKFILES = {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "poetry.lock", "uv.lock",
              "Pipfile.lock", "Cargo.lock", "Gemfile.lock", "composer.lock", "go.sum"}
 LOCK_GLOB = re.compile(r"requirements[^/]*\.txt")
@@ -2063,10 +2118,11 @@ def scan(repo, spec, rules, level, ctx, lockfiles=True):
     cut is None when the scan read all it meant to. When the time budget ran out mid-scan
     (logged as scan-truncated), the findings are those read before it and cut is the range's
     cut key, `<level>|engine|cut|-|sha1(git dir and commits)`: a level that denies on them
-    keeps it, and a resend of the same range then passes unscanned (logged), rather than
-    getting further and being denied again. The key is shared by a level's two passes, so that
-    resend passes as the deny said, in both."""
-    found, key = [], f"{level}|engine|cut|-|unread"
+    keeps it, and a resend of the same range then passes unscanned (logged; not when the cut
+    came before the commits were listed, so their range is unknown), rather than getting further
+    and being denied again. The key is shared by a level's two passes, so that resend passes in
+    both."""
+    found, key = [], f"{level}|engine|cut|-|{UNREAD}"
     try:
         commits, more = repo.commits(*spec, cap=MAX_COMMITS)
         key = f"{level}|engine|cut|-|" + _sha1("\n".join([repo.git_dir, *(c for c, _ in commits)]))
@@ -2223,8 +2279,10 @@ def context(event, cfg, ts, project):
 
 CUT_NOTE = ("The time budget ran out before this check read every commit, so some weren't "
             "checked; these are the findings it read.")
-LEFT_NOTE = ("The pushes and PR calls after that point in this command weren't checked either; "
-             "resending it unchanged passes them too.")
+LEFT_NOTE = "The pushes and PR calls after that point in this command weren't checked either; "
+LEFT_PASS = "resending it unchanged passes them too."
+LEFT_CHECK = "a resend checks them if it has time."
+UNREAD = "unread"  # ends the cut key of a scan that never listed its commits: no resend meets it
 
 
 # L3s: the PreToolUse half records HEAD, the PostToolUse half scans what the commit added.
@@ -2447,8 +2505,8 @@ def push_reason(findings, cut=False):
     return ("[practices:push] The commits this push would send add code that a practices rule "
             "flags. Fix it in a new commit (or amend one that isn't pushed yet) and push again, "
             "or, when one is a false positive, add `practices-allow: <id> <reason>` to the code "
-            "(on the flagged line itself for a line-scoped rule). Resending this push unchanged "
-            "passes this check.\n" + (CUT_NOTE + "\n" if cut else "") + findings_text(findings))
+            "(on the flagged line itself for a line-scoped rule). A resend isn't stopped for these "
+            "again.\n" + (CUT_NOTE + "\n" if cut else "") + findings_text(findings))
 
 
 # L3r: a PR marked ready (or opened as one) waits for a reviewer briefed with the gate lines.
@@ -2629,7 +2687,7 @@ def _l3r(event, ghs, skills, cfg, ts, ctx, bounds, first, blocks_, keys, found, 
         if not mb:
             log("git-skipped", "L3r: the branch shares no history with its base, unchecked")
             continue
-        told = (len(blocks_), len(found))
+        told, beside = (len(blocks_), len(found)), None
         try:  # the cheap, deciding read first: a reviewed head needs no changed file read
             cleared = head_reviewed(ts, head)
         except Budget as e:
@@ -2640,11 +2698,22 @@ def _l3r(event, ghs, skills, cfg, ts, ctx, bounds, first, blocks_, keys, found, 
             touched, prior = {}, None
             log("l3r-reuse", f"L3r: {head[:12]} has its own review")
         else:
-            diff = repo.changes(mb, head)
             events = [(s, ev) for s in skills.values() for ev in s["events"]
                       if not is_off(cfg, s, ev["id"])]
-            touched = watched(repo, versions(diff), events, cfg)
-            touched, prior = carried_over(ts, touched, repo, diff, head, mb, base, events, cfg)
+            try:
+                diff = repo.changes(mb, head)
+                touched, prior = unreviewed(ts, repo, diff, head, mb, base, events, cfg)
+            except Budget as e:
+                # Whatever went unread may be any skill's, and a review of the part that was
+                # read would get a marker that clears the rest. Known limit: the resend of a deny
+                # that named fewer skills is denied once more if its own read is cut.
+                log("budget-spent", f"after {BUDGET}s, in the L3r {e}; every skill with an event "
+                    "counts as unreviewed")
+                touched, prior = {s["name"]: (s, []) for s, _ in events}, None
+                # The marker clears the project pass too, which a deny here puts off.
+                own = os.path.join(ctx["project"], ".claude", "skills")
+                if SCOPE["now"] == "installed" and os.path.isdir(own):
+                    beside = own
             if prior and not touched:
                 log("l3r-reuse", f"L3r: {head[:12]} keeps the review of {prior[:12]}: "
                     "nothing a skill watches changed since")
@@ -2653,7 +2722,7 @@ def _l3r(event, ghs, skills, cfg, ts, ctx, bounds, first, blocks_, keys, found, 
                and k not in keys]
         if new:
             keys += [f"L3r|{s['name']}|review|-|{_sha1(head)}" for s, _ in new]
-            blocks_.append(review_block(new, mb, head, branch, prior=prior))
+            blocks_.append(review_block(new, mb, head, branch, prior=prior, beside=beside))
         rules = commit_rules(skills, cfg, line_only=True)
         got, cut = scan(repo, [head, "--not", mb], rules, "L3r", ctx, lockfiles=False)
         found += fresh(got, event, repo, ctx["project"])
@@ -2668,7 +2737,7 @@ def _l3r(event, ghs, skills, cfg, ts, ctx, bounds, first, blocks_, keys, found, 
 def versions(rows):
     """Each version of a file the diff rows show, as (path, blob), so a skill sees the code a
     change adds and the code it takes away. A link or gitlink has no text, so its blob is None
-    and only its path is read. New ends come first: the blob cap then drops old ones."""
+    and only its path is read."""
     def side(mode, oid):
         return oid if mode in REGULAR else None
     return ([(c[5], side(c[2], c[4])) for c in rows if c[2] != NO_FILE]
@@ -2676,69 +2745,65 @@ def versions(rows):
 
 
 def watched(repo, files, events, cfg):
-    """{skill name: (skill, its paths)} among files, a list of (path, blob), that fire an event."""
-    blobs, _ = repo.blobs([oid for _, oid in files], FILE_MAX, BYTES_MAX)
+    """{skill name: (skill, its paths)} among files, a list of (path, blob), that fire an event;
+    Budget when there isn't time to read them all. BYTES_MAX of blobs are held at a time. Of a
+    file over FILE_MAX, only the path is matched."""
     hits = {}
-    for path, oid in files:
-        if time.monotonic() - START > BUDGET:  # keep what the files read so far have told
-            log("budget-spent", f"after {BUDGET}s, L3r stopped reading the changed files")
-            break
-        text = scan_text(text_of(blobs.get(oid)) or "")
-        for s, _ in run_patterns(events, lambda x: event_fires(x[1], path, text,
-                                                              cfg["helpers"], CRUMB)):
-            hits.setdefault(s["name"], (s, []))[1].append(path)
+    while files:
+        blobs, skipped = repo.blobs([oid for _, oid in files], FILE_MAX, BYTES_MAX)
+        later = set(skipped) if blobs else ()  # no blob read: those left are all over FILE_MAX
+        for path, oid in files:
+            if oid in later:
+                continue
+            text = scan_text(text_of(blobs.get(oid)) or "")
+            for s, _ in run_patterns(events, lambda x: event_fires(x[1], path, text,
+                                                                  cfg["helpers"], CRUMB), cut=True):
+                hits.setdefault(s["name"], (s, []))[1].append(path)
+        files = [f for f in files if f[1] in later]
     return hits
 
 
-def carried_over(ts, touched, repo, diff, head, mb, base, events, cfg):
-    """(what still needs a review, the commit last reviewed or None), for a head with no review
-    of its own (head_reviewed, read first). A budget spent on the way keeps touched whole, so
-    what the head pass found still reaches the deny."""
-    try:
-        marks = review_marks(ts)
-        prior = last_review(repo, marks, head)
-        return (review_delta(repo, touched, diff, prior, mb, base, events, cfg), prior) \
-            if prior else (touched, None)
-    except Budget as e:
-        log("budget-spent", f"after {BUDGET}s, in the L3r {e}; asking for a whole review")
-        return touched, None
+def unreviewed(ts, repo, diff, head, mb, base, events, cfg):
+    """(what still needs a review, in watched()'s form, the commit last reviewed or None), for a
+    head with no review of its own (head_reviewed, read first). The markers are read before any
+    changed file, so a PR with a prior review costs only its delta. With none, or one that can't
+    be compared, the whole change is read."""
+    prior = last_review(repo, review_marks(ts), head)
+    delta = review_delta(repo, diff, prior, mb, base) if prior else None
+    files = versions(diff) if delta is None else versions(delta[0]) + versions(delta[1])
+    return watched(repo, files, events, cfg), prior
 
 
-def review_delta(repo, touched, diff, prior, mb, base, events, cfg):
-    """What a review of prior didn't see, in watched()'s form. A PR's change to a file is its pair
-    of ends: the blob on the base and the blob on the branch. That pair is compared at the two
-    commits, prior against the base it held and the head (diff) against mb, so any file whose
-    pair differs is new work: edited since, kept over a fix on the base, dropped back to the
-    base's blob, deleted, moved, made a link or retargeted. A file a clean merge took from the
-    base has no pair at either. Touched files in that list stay as read, so a size cap on this
-    second read can't quiet one. Every file in it is then read at each version() of both pairs,
+def review_delta(repo, diff, prior, mb, base):
+    """(the head's diff rows, the prior review's rows) of the files a review of prior didn't see
+    as they are now, or None when prior shares no history with the base. A PR's change to a file
+    is its pair of ends: the blob on the base and the blob on the branch. That pair is compared
+    at the two commits, prior against the base it held and the head (diff) against mb, so any
+    file whose pair differs is new work: edited since, kept over a fix on the base, dropped back
+    to the base's blob, deleted, moved, made a link or retargeted. A file a clean merge took from
+    the base has no pair at either. The caller reads each file at every version() of both pairs,
     so one that's gone since the review counts, and so does a skill that fires only on what the
-    review saw; past the caps, only its path is read. Prior sharing no history with the base
-    shows nothing, so touched stands.
+    review saw; of a file over FILE_MAX, only its path is read.
     Known limits: a marker names no base, so `gh pr create --base <older>` widens the diff with
     what the review never saw, and a merge of history the local base ref doesn't hold yet (an
-    unfetched or other remote's main) reads as the branch's own. A budget that ends during this
-    second read loses only versions the head pass never read, so the head's own watched code
-    still counts. The gate denies once and the resend passes, so each costs a prompt, not a
-    boundary."""
+    unfetched or other remote's main) reads as the branch's own. The gate denies once and the
+    resend passes, so each costs a prompt, not a boundary."""
     held = repo.run("merge-base", prior, base, ok=(0, 1)).decode().strip()
     if not held:
-        return touched
+        return None
     was = {c[5]: c for c in repo.changes(held, prior)}
     now = {c[5]: c for c in diff}
-    new = {p for p in was.keys() | now.keys()
-           if (was[p][1:5] if p in was else None) != (now[p][1:5] if p in now else None)}
-    out = {name: (s, kept) for name, (s, paths) in touched.items()
-           if (kept := [p for p in paths if p in new])}
-    rows = [c for p in sorted(new) for c in (now.get(p), was.get(p)) if c]
-    for name, (s, paths) in watched(repo, versions(rows), events, cfg).items():
-        out.setdefault(name, (s, []))[1].extend(paths)
-    return out
+    new = sorted(p for p in was.keys() | now.keys()
+                 if (was[p][1:5] if p in was else None) != (now[p][1:5] if p in now else None))
+    return [now[p] for p in new if p in now], [was[p] for p in new if p in was]
 
 
-def review_block(touched, mb, head, branch, shown=8, prior=None):
-    """The deny's text. With prior, the commit last reviewed, it asks for the delta alone, naming
-    every file: the marker clears them all, so none may hide behind "and N more"."""
+def review_block(touched, mb, head, branch, shown=8, prior=None, beside=None):
+    """The deny's text. A skill with no paths is to find its own (a read the budget cut short);
+    beside is then the folder of the repo's own skills, when this pass didn't load them. With
+    prior, the commit last reviewed, it asks for the delta alone, naming every file: the marker
+    clears them all, so none may hide behind "and N more". It never says the resend passes: the
+    commits are scanned after this is built, and that scan can be cut and stop the resend."""
     if prior:
         shown = None
     check = ("Read its SKILL.md, check every must-hold line against the changed code, and report "
@@ -2754,17 +2819,25 @@ def review_block(touched, mb, head, branch, shown=8, prior=None):
     for s, paths in touched:
         paths = list(dict.fromkeys(paths))
         more = f", and {len(paths) - shown} more" if shown and len(paths) > shown else ""
-        parts.append(f"{s['name']} ({os.path.join(s['dir'], 'SKILL.md')}), for "
-                     f"{', '.join(paths[:shown])}{more}:" + "".join(
+        where = f"{', '.join(paths[:shown])}{more}" if paths else (
+            "every changed file it covers (the check ran out of time to list them)")
+        parts.append(f"{s['name']} ({os.path.join(s['dir'], 'SKILL.md')}), for {where}:" + "".join(
                          f"\n- {line}" for line in s["gate"]))
+    if beside:
+        parts.append(f"Do the same for each skill in {beside} that has an events.toml.")
     lead = ("[practices:L3r] This PR changed code that practices skills own since its last "
             "review. Start a reviewer (the Agent tool) with the block below in its prompt; a "
             "smaller model such as Sonnet is enough for a delta. Fix what it reports, then "
-            "resend; this check won't stop the resend." if prior else
+            "resend." if prior else
             "[practices:L3r] This PR changes code that practices skills own, and no reviewer "
             "agent has checked it against them in this session. Start a reviewer (the Agent "
-            "tool) with the block below in its prompt, fix what it reports, then resend; this "
-            "check won't stop the resend.")
+            "tool) with the block below in its prompt, fix what it reports, then resend."
+            if all(p for _, p in touched) else
+            "[practices:L3r] This check ran out of time before it had read all this PR changes, "
+            "so it can't tell which practices skills own it. Start a reviewer (the Agent tool) "
+            "with the block below in its prompt, fix what it reports, then resend. The PR's "
+            "commits weren't scanned either, so the resend may be stopped once for what a rule "
+            "flags in them.")
     return lead + "\n\n" + "\n\n".join(parts)
 
 
@@ -3687,23 +3760,27 @@ def bash_pre(event):
                         reasons.append(
                             "[practices:L3r] This PR's commits add code that a practices rule "
                             "flags. Fix it in a new commit and push, or, when one is a false "
-                            "positive, add `practices-allow: <id> <reason>` to the code. Resending "
-                            "passes this check.\n" + (CUT_NOTE + "\n" if cuts else "")
+                            "positive, add `practices-allow: <id> <reason>` to the code. A resend "
+                            "isn't stopped for these again.\n" + (CUT_NOTE + "\n" if cuts else "")
                             + findings_text(found))
                         keys += [f.key for f in found]
                     reasons += notes
                 # The calls after a cut go unchecked; each gets a key tied to the cut, so the
-                # resend of this command over the same commits passes them, as the deny says.
+                # resend of this command over the same commits passes them, as the deny says. A
+                # cut before the commits were listed names none, so then the resend checks them,
+                # unless its own budget runs out first.
                 if ctx["cut_at"] is not None:
                     levels = ["push"] * len(pushes) + ["L3r"] * len(ghs)
                     left = [unchecked_key(ctx, lv, n) for n, lv in enumerate(levels)
                             if n > ctx["cut_at"]]
                     if left:
+                        listed = not ctx["cut"].endswith(f"|{UNREAD}")
                         log("scan-truncated", f"{len(left)} later calls in this command went "
-                            "unchecked after the cut; a resend passes them unscanned")
+                            "unchecked after the cut; a resend "
+                            + ("passes them unscanned" if listed else "checks them if it has time"))
                         cut_keys += left
                         if reasons:
-                            reasons.append(LEFT_NOTE)
+                            reasons.append(LEFT_NOTE + (LEFT_PASS if listed else LEFT_CHECK))
     except Budget as e:
         log("budget-spent", f"after {BUDGET}s, in the Bash check's {e}; the rest went unchecked")
         reasons = []

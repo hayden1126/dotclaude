@@ -1,4 +1,4 @@
-"""Tests time durations with time.monotonic(), never the wall clock. HAYPC's WSL2 wall clock
+"""Tests time durations with time.monotonic(), never the wall clock. The PC's WSL2 wall clock
 steps forward 0.3 to 0.6 s every 30 s, so a deadline or an elapsed time read from time.time()
 runs up to 0.6 s long whenever a step lands inside it. A real epoch stamp (an mtime age, a JSON
 stamp, a value shipped code writes or compares with time.time()) stays, with `# wall clock`

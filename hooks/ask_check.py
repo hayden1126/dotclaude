@@ -48,7 +48,8 @@ except Exception as e:  # a broken or half-switched lanelib: the lane rule is of
 # around it ("PreToolUse:AskUserQuestion hook error: " on 2.1.304), which a release may change.
 MARKER = "ask-check: this ask was held back before the dialog"
 CHECKLIST = (
-    "Check each claim in the ask against the code yourself, not from an agent's report.",
+    "Check each claim in the ask against the code yourself, not from an agent's report. "
+    'A predicted effect is a claim: measure its reach first, or write "unmeasured".',
     "Name every other live lane whose file the ask mentions.",
     "Restate the scope against the brief, and say so if this grows it.",
     "If the user skipped a question, say so before asking its parts again.",

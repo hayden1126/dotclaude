@@ -995,7 +995,7 @@ class Baseline(unittest.TestCase):
                      "~/.vscode-server/bin/abc/node", "~/bin/tmux-remote",
                      "~/node_modules/bufferutil/index.js", "~/.cache/uv/x",
                      "~/.cache/node/corepack/v1/pnpm/9/x", "~/.cache/puppeteer/x", "~/.zcompdump",
-                     "~/.zcompdump-HAYPC-5.9", "~/CLAUDE.md", "~/.claude.json",
+                     "~/.zcompdump-box-5.9", "~/CLAUDE.md", "~/.claude.json",
                      "~/.claude/.claude.json", "~/.claude/settings.local.json",
                      "~/.claude/skills/new/.claude-plugin/plugin.json", "~/.claude/agents/x.md",
                      "~/.claude/plugins/cache/x/hooks/hooks.json", "~/.claude/sessions/1.json"):
@@ -1413,7 +1413,7 @@ class Inventory(unittest.TestCase):
         if not shutil.which("tmux"):
             self.skipTest("no tmux on PATH")
         v = subprocess.run(["tmux", "-V"], capture_output=True, text=True, timeout=10)
-        # The snapshot is HAYPC's (Linux) tmux, where an upgrade must fail as above. A Mac's
+        # The snapshot is the PC's (Linux) tmux, where an upgrade must fail as above. A Mac's
         # tmux follows Homebrew, so a different version there skips instead.
         if sys.platform == "darwin" and v.stdout.strip() != inv.TMUX_VERSION:
             self.skipTest(f"{v.stdout.strip()} here, the snapshot is {inv.TMUX_VERSION}")

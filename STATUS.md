@@ -292,17 +292,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     of the 306 had an autopass soft or hard notice first; then fix the tiers or the threshold.
     Hayden keeps auto-compact on at 600k as the net behind autopass (2026-12-01: he declined
     Claude Code's new 400k default; on the Mac too, 2026-12-02, per a Mac session).
-  - **claude 2.1.346 flag `--allow-account-switch` unclassified (seen 2026-12-11, #218's trial
-    at 59a6e43):** `tests/delegation` `test_installed_claude_flags_and_subcommands_are_classified`
-    fails on main's baseline too, so every trial shows it as none of the merge's. Needs a
-    classification in `tests/delegation/command_inventory.py` (Hayden's call if it should be a
-    deny, as accept-program was); rides in the next PC lane PR that touches tests/delegation.
-    Hayden picked **ask** (2026-12-13): an `ask` rule `Bash(claude *--allow-account-switch*)` plus
-    the inventory entry. Lane commit-identity takes it (the lead, 2026-12-16).
-  - **Sandbox-only failure (seen 2026-12-13, pass-gate):** tests/pass
-    `test_pass_guards.Pending.test_a_second_call_refuses_and_cancel_ends_the_first` fails inside
-    the Bash sandbox, on origin/main too, and passes in `lane trial` (sandbox off). Unowned; a
-    test that should skip or adapt in the sandbox. Triage after the current merges.
+  - **A race in tests/pass, not a sandbox failure (cause found 2026-12-16 by limit-widget):**
+    `test_pass_guards.Pending.test_a_second_call_refuses_and_cancel_ends_the_first`: the test and the
+    waiter its first call left both write one temp name in `write_session`
+    (`tests/pass/test_pass_respawn.py`). Sandboxed copy of origin/main: 18 of 40 runs failed, 0 of 40
+    with the pid in the name. Fix: lane limit-widget's `.lane/artifacts/pass-race/fix.diff`. Goes to
+    small-fixes at its turn, once Hayden approves the plan there.
   - **Two failures every trial now shows (seen 2026-12-04, next-adopt's trial on 7b39014):**
     (1) `tests/delegation` fails on main's baseline too: claude 2.1.337 added the subcommand
     `accept-program [path]` ("Let Claude Code run a moved or newly installed program, such as
@@ -757,23 +752,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   - **Left open by two-machine (closed 2026-12-15):** its brief's item 5 (timed runs sent to the
     idle machine: design only, not started), and whether a user's `/rename` should survive
     hooks/session-title.sh (Hayden's fork).
-  - **Ctrl-C during `lane lead`'s publish keeps an unpublished claim (lr9's review, 2026-12-15;
-    traced in the code, not reproduced):** `cmd_lead` takes the claim back only when
-    `publish_claim` returns False, not on KeyboardInterrupt, so the next sync would publish a
-    claim no other device saw. From #228. Fix: roll back on any exit that isn't a success, with a
-    test. Unowned; `skills/lanes/scripts/lane`.
-  - **Practices for how fast software runs (Hayden, 2026-12-15, through Sapphire lane lowend;
-    words found in its transcript):** standards while writing, or a review skill once the code
-    works, in harmony with the security skills. The lead's check: the October spec's speed rules
-    (UX-01, 02, 04, 11, 20, 22) never shipped, and `bin/chrome-bg` already gives a scripted real
-    Chrome with a throwaway profile. Hayden (2026-12-15, question dialog): maybe both, nothing run
-    when he wants quick dev, and unsure which is faster. So (plan approved the same day) lane
-    practices takes it after #233: outside research, then the same small tasks three ways (no
-    help, rules while writing, review after the code works), comparing total time, tokens and the
-    result's speed, and it builds only what earns its cost. Review is the likely main piece, run
-    only when asked for or when something is slow (no hook, no gate), before the final code and
-    security review, with a shared trace script on chrome-bg. practices plans it; Hayden approves.
-    Notes (private): ~/scratch/research/practices-performance-2026-12-15.md.
+  - **Software speed: measured, nothing ships (lane practices, 2026-12-16).** No speed skill or rule:
+    stating a project's real sizes in its CLAUDE.md is what made the code fast
+    ([[state-sizes-in-claude-md]]). The eval cases stay on origin's feat/practices-speed (8246ce2),
+    with no PR, on Hayden's pick; its README row never reaches main.
   - **MCP reads run only on general-purpose** (lane policy-local's live check through another
     repo's lane, 2026-11-17): Explore and researcher list no MCP tools, so a delegated MCP read
     needs general-purpose, which also has every write tool. The policy hook still holds its MCP
@@ -812,20 +794,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     new-product session to read the index first and re-verify what decides something. Any
     skill made from it never names the source client, product or people (Hayden). Not picked
     yet.
-  - **The 5-hour usage limit may be gone for Hayden's account** (2026-11-12, unsettled): claude.ai
-    Settings > Usage no longer lists it, but Claude Code's `/usage` still shows a session limit
-    (Hayden), and 2.1.323's changelog announces no change. Settle it first: if the status line's
-    `5h:` number stays flat through a heavy day, or `/usage` drops it, the limit is gone. Then drop
-    the `5h:` widget from `statusline/ccstatusline-settings.json` (keep the weekly one), and fix
-    "5h/7d quota" in `README.md` and `hooks/session-summary.sh`. Small; rides the first PR after
-    Nov 16.
   - **Links in tmux panes don't open** (Hayden, 2026-11-11): tmux 3.7c drops OSC 8 hyperlinks
     unless the outer terminal has the `hyperlinks` feature, and Windows Terminal isn't
     auto-detected (`tmux list-clients -F '#{client_termfeatures}'` showed none). The lead set
     `terminal-features ',xterm-256color:hyperlinks'` live on the PC's server (gone at the next
     server start). Hayden confirmed links open at once with plain Ctrl+click: no reattach, and
     `mouse on` doesn't block it. Fix: one line beside the `progressbar` one in
-    `tmux/claude.conf`; rides the next PR after Nov 16.
+    `tmux/claude.conf`. It never shipped, so links broke again at a server start (Hayden,
+    2026-12-16). Goes to small-fixes at its turn. The conf's `set -as` adds a copy at every
+    reload (17 progressbar entries live), so give both lines a fixed index. Set live again
+    2026-12-16, but this time the attached client didn't take it (`Hls: [missing]` in `tmux
+    info`); a detach and reattach fixed it (Hayden).
   - **A shell redirect overwrites a file with no guard** (seen 2026-11-11, a lane session in
     another repo): the plan said a helper didn't exist (a research subagent's "found no existing
     ... helper", never checked by path), and the session then created that path with
@@ -1159,40 +1138,54 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   `claude -p` repro and the 2.1.285 boundary; the karaoke session's has the incident.
 
 ## Notes for next session
-- **Next (lead, main checkout): land practices #232, then #233, as the lead plan Hayden accepted
-  says (approved by Hayden 2026-12-15).** The approval: ExitPlanMode in session 06815612,
-  ~23:35Z; the plan's merge order is practices #231 to #233, commit-identity, mac-tests PR 2. It
-  covers the lead's own steps only: each push and merge is still Hayden's, in the lane's window.
-  - **Lead resume point (2026-12-16 ~02:20Z, session range 5ff6e3e..HEAD):** first act: a bare
-    `lane ls`, then wait for practices' message with #232's trial log and head. #228, #229, #234
-    and #231 are merged and installed; main is at 32ae2e0. No install hold stands.
-    - **practices** (tab 13, Keep open): #232 (feat/practices-tooling) has merged main and carried
-      the notes through 8687276; its trial is queued behind commit-identity's suites. Told that the
-      notes moved once more, for this handoff. **On its message:** read the trial log (both suites'
-      `OK`, exit 0), check that only STATUS.md changed after the trial's head, scan all of
-      origin/main..head (added lines, messages, file names) and the PR text against both denylists
-      (155 entries; Hayden's own author address is the one expected hit), then give the install go,
-      valid once his push has landed. Smoke: a plan whose Research line is `<path> (words)` passes
-      ExitPlanMode. Then ready, the merge ask, and a background timer of about 45 minutes that ends
-      in a reinstall from main if the merge still waits. Don't commit on chore/after-pr4 between a
-      lane's trial and its merge: each new commit costs it another carry and push ask.
-    - **On `merged #232`:** the post-merge chain (the lanes skill, The lead step 7), no `lane done`
-      (Keep open), then #233 (feat/practices-measure-first, 9ce337c) the same way. practices passes
-      itself after each reinstall, so read `lane addr practices` right before each send. After #233:
-      the software-speed item (backlog), which practices plans and Hayden approves.
-    - **commit-identity** (tab 12, `--private-fix`: every push from this repo asks Hayden until it
-      closes; its plan accepted in its window, session eb02d0a9): building and in review rounds, its
-      suites running now, unpushed. It also takes the `--allow-account-switch` ask rule (backlog).
-      It merges main once, at its turn after #233, not now, though `lane ls` says main-touched
-      (README.md only, dry merge clean; told). Scope: private FINDINGS HN1, LR9's leftover, and the
-      `lane lead` Ctrl-C item.
-    - **The Mac** runs main 32ae2e0, reinstalled on Hayden's go (its lead's report, 2026-12-16
-      ~02:20Z: setup rc 0, git email set). `isolatePeerMachines` is gone there. One follow-up is in private FINDINGS
-      HN1. Its local
-      chore/after-pr4 is never pushed.
-    - **mac-tests PR 2** (fix/mac-tests, origin/main..3c2db945, 5 commits, unpushed): waits for the
-      lead's message; against 4ffd981 its one conflict is tests/lanes/test_park.py (dry merge).
-      HN1 (private FINDINGS) applies before its first push; its redo command needs Hayden's OK.
+- **Next (lead, main checkout): land #238, #236 and #237, and mac-tests PR 2 when it is ready
+  (approved by Hayden 2026-12-16).** The approval: asked in the lead's question dialog whether #236 should go first
+  while the Mac was offline, he answered "mac is back on" (lead session c9d199ea, ~07:12Z), and at
+  ~20:45Z, asked again, "mac is back online, your choice", so the order is the lead's pick below. He added small-fixes ("Yes") and limit-widget ("Show it
+  only if it exists") the same day. It covers the lead's own steps only: each push and merge is
+  still Hayden's, in the lane's window.
+  - **Lead resume point (2026-12-16 ~07:20Z, session range 5ff6e3e..HEAD):** first act: a bare
+    `lane ls`, then read the Mac's replies. #228, #229, #231 to #235 are merged and installed; main
+    is at 2b218d8. No install hold stands, and commit-identity is closed. **Merge order (the lead's
+    pick, on Hayden's "mac is back online, your choice", question dialog, 2026-12-16 ~20:45Z):**
+    practices #238, small-fixes (#236), limit-widget (#237). mac-tests PR 2 takes the next free turn
+    once its branch is scanned and pushed; its Mac steps run meanwhile, on 2b218d8, and its PC lane
+    merges main later.
+    - **mac-tests PR 2** (the Mac, fix/mac-tests, 5 commits from 3c2db945, unpushed): at 15:20Z still at 3c2db945, its rebase ask never shown (a hook held it) and resent: rebase
+      onto 2b218d8 as private FINDINGS HN1 says, on Hayden's OK in the Mac's window, then its Mac
+      suites and a fresh review, and no push. It copies a git bundle and the PR body to the PC at
+      ~/scratch/mac-tests-pr2/ for the scan. **On its message:** fetch the bundle into a scratch
+      clone (never this repo's refs), check every author and committer, scan origin/main..head and
+      the body, then let it ask Hayden for the push. Then a PC lane takes the branch (`lane new
+      mac-tests --branch fix/mac-tests --reuse-branch`): carry, review, Linux trial, install, merge.
+    - **The Mac's install:** its lead was asked at the same time to move from 32ae2e0 to 2b218d8 and
+      run setup on Hayden's OK there. In ListAgents on the PC, the row ending `scalable-dongarra` is
+      lane mac-tests and the one starting `Chat on` the Mac's lead (seen 2026-12-15); re-list before
+      each send. The Mac's local chore/after-pr4 is never pushed.
+    - **small-fixes** (draft #236 at eaa0dc8, parked; the pinned-merge refusal, a lock's "since", the
+      50 ms tab bar test): at its turn `lane open small-fixes`, which opens in plan mode, then merge
+      main, carry, review, trial, scan, push ask. It messages before the trial: give it the suite
+      lock ahead of limit-widget. Add the tests/pass race fix and the tmux
+      links line to its plan (both in the backlog). Its merge closes four backlog lines here, and the
+      flake half of "Two failures every trial now shows".
+    - **limit-widget** (tab 17, opened 2026-12-16 on Hayden's pick "Show it only if it exists"): the
+      status line's 5h part only when Claude Code reports a 5-hour limit; his account's payload has
+      none (its probe). At 31700ee: review clean, tests/setup 3369 OK, head and PR body scanned with 0
+      hits. Draft #237 open, lane parked; at its turn `lane open limit-widget`,
+      then merge main, carry, trial, install. Also fixes the 5h wording in README and
+      hooks/session-summary.sh.
+    - **practices** (Keep open): has the merge turn with draft #238 at fab5581 (the review gate at
+      `gh pr ready` finishes inside its 2 s budget). tests/setup 3379 and tests/practices 343 OK,
+      five review rounds, range and PR body scanned with 0 hits. Next: merge main, carry, trial,
+      rescan, install go, smoke, ready, merge ask. Its speed item is done with no PR (backlog).
+    - **On each message with a trial log:** read it (every suite's `OK`, exit 0, or a failure proven
+      another lane's), check that only STATUS.md changed after the trial's head, scan
+      origin/main..head and the PR body (`python3 -I ~/dotclaude-lanes/practices/.lane/artifacts/private-scan.py
+      <range> <body>` from this checkout; read the script first), then give the install go, valid
+      once his push has landed. Then smoke, ready, the merge ask, and a 45-minute timer from the
+      install that ends in a reinstall from main. Don't commit on chore/after-pr4 between a lane's
+      trial and its merge. **On `merged #<n>`:** the post-merge chain (the lanes skill, The lead
+      step 7).
     - **Rules:** install go only to the lane whose turn it is, one hold at a time; never leave a
       hold across a wait on Hayden; read every trial log; no ready before install and a smoke that
       exercises the fix; `--wait 3600`. A lock's "since" is when the run queued. `lane ls` shows
@@ -1203,11 +1196,31 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     - **Settled:** Hayden's "you do it" (2026-12-16): `Edit(~/.claude/rm-guard/**)` and
       `Edit(~/.cache/AMD/**)` are in settings.machine.json and live after a setup rerun.
       `isolatePeerMachines` was removed on his word 2026-12-11 and isn't in the PC's files.
-    - **Open with Hayden (none urgent):** (a) a lane for the gh-publish sha fix; (b) the
+    - **Open with Hayden (none urgent):** (b) the
       stale-install-hold fix; (c) a compaction with `sudo fstrim -v /` first (about 116 GB of slack;
       C: had 117 GB free on 2026-12-14), the OneDrive archive of cold karaoke research and ~/shadows
       on its own VHDX (~/scratch/research/wsl-onedrive-archive-2026-12-13.md); (d) the laptop GPU
-      (11 Brave GPU-process crashes); (e) a STATUS.md trim.
+      (11 Brave GPU-process crashes); (e) a STATUS.md trim;
+      (f) two named limits of the push guard that need his word (private FINDINGS HN1).
+  - **2026-12-16: #235 (commit-identity: setup makes git refuse a commit with no email, the push
+    guard checks who each commit says wrote it and scans more pushes, `lane adopt` checks the git
+    dir first, a stopped `lane lead` takes its claim back, `--allow-account-switch` and `claude
+    sandbox run` ask) merged as 2b218d8.** Trial at 434f89c: seven suites, one failure, limit-widget's
+    (since fixed); setup alone with main 3360 OK. Smoked from the branch. Chain: `lane sync-main
+    235` (493546e, no difference from main), reinstalled from main (settings lost only the lane's
+    paths, tmux and global git config unchanged), lane closed, its two backup branches deleted on
+    Hayden's yes.
+  - **2026-12-16: #233 (practices: a predicted effect in an option is measured first, or called
+    unmeasured, in CLAUDE.md and the ask-check's checklist) merged as c4ec9e5.** Trial at 08bc432:
+    setup 3359 and the doc tests OK. Smoked from the branch, 5 of 5. Chain: `lane sync-main 233`
+    (eea1ebc, no difference from main), reinstalled from main (settings lost only the lane's paths,
+    tmux unchanged). The lane stays open.
+  - **2026-12-16: #232 (practices tooling: a Research path may carry trailing words, where research
+    goes in plan mode, L3r reads the head's review marker first) merged as 66124ec.** Trial at
+    61b45c3: setup 3350, practices 343 OK. Smoked from the branch: `<path> (words)` reaches the plan
+    dialog, a missing file is refused. Chain: `lane sync-main 232` (de7a629, no difference from
+    main), reinstalled from main (settings lost only the lane's paths, tmux unchanged). The lane
+    stays open.
   - **2026-12-16: #231 (practices' launch skill: share pages, sitemaps, preview deploys and debug
     endpoints) merged as 32ae2e0.** Trial at 14ba05f1: setup 3298, practices 343 OK. Smoked from
     the branch: one LAU-10 deny, its resend passing, none on a signed-in page. Chain: `lane

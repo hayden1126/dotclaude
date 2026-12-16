@@ -266,7 +266,7 @@ class PlainRepo(Check):
 
     def test_a_repo_local_lfs_extension_fails(self):
         # git-lfs, a filter installed globally, runs an lfs.extension's clean command, so the
-        # repo's own one counts as the repo's filter (not probed: no git-lfs on HAYPC).
+        # repo's own one counts as the repo's filter (not probed: no git-lfs at hand).
         subprocess.run(["git", "config", "lfs.extension.x.clean", "prog %f"], cwd=self.main,
                        env=self.env, check=True)
         self.assertGap(self.check(), "sets lfs.extension.x.clean,")
