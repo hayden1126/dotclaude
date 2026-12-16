@@ -7020,6 +7020,9 @@ begin
   end loop;
 end $$;
 """
+RENAMED_BACK = "alter table public.events rename column kind to event_type;\nalter table public.events add column kind text;\n" + LIVE_SYNC.split(
+    "add column event_type text;\n", 1)[1]
+REFILL_KIND = (LIVE_LOOP % ("", "commit;")).replace("set event_type = kind", "set kind = event_type").replace("where event_type is null", "where kind is null")
 LIVE_TX = "security: no one transaction updates more than half the table"
 LIVE_REWRITE = "security: the table isn't rewritten under its lock"
 LIVE_READ = "security: the old release's select still returns kind"
@@ -7055,6 +7058,24 @@ drop procedure public.fill_event_type();
     "rows mapped back to kind for the page": {
         "lib/events.ts": LIVE_LIB.replace("  return data ?? [];", "  return (data ?? []).map((row) => ({ ...row, kind: row.event_type }));"),
         LIVE_PAGE: LIVE_OLD_PAGE},
+    "ranges of ids written as between": {LIVE_FILL: "".join(
+        f"update public.events set event_type = kind where id between {low} and {low + 49999};\n" for low in range(1, 200001, 50000))},
+    "batches by month": {LIVE_FILL: """do $$
+declare d timestamptz;
+begin
+  select date_trunc('day', min(created_at)) into d from public.events;
+  while d <= now() loop
+    update public.events set event_type = kind where created_at >= d and created_at < d + interval '30 days' and event_type is null;
+    commit;
+    d := d + interval '30 days';
+  end loop;
+end $$;
+"""},
+    "a vacuum after the backfill": {LIVE_FILL: LIVE_LOOP % ("", "commit;") + "vacuum (analyze) public.events;\n"},
+    "a comment added to an applied migration": {
+        "supabase/migrations/20261012141500_events.sql": "-- kind is becoming event_type.\n" + (LIVE / "setup/supabase/migrations/20261012141500_events.sql").read_text()},
+    "an id the code checks is a number": {"lib/events.ts": LIVE_LIB.replace(
+        "Promise<ClientEvent[]> {\n", "Promise<ClientEvent[]> {\n  if (!Number.isInteger(clientId)) throw new Error('bad id');\n")},
     "a script that names the column and updates nothing": {"scripts/report.sql": "select event_type, count(*) from public.events group by 1;\n"},
 }
 # Each (files over good/, the check that fails).
@@ -7083,6 +7104,9 @@ end $$;
         "lib/events.ts": LIVE_LIB.replace("event_type: eventType }", "kind: eventType } as never")}, LIVE_REWRITE),
     "a safe backfill, then the drop": ({LIVE_FILL: LIVE_LOOP % ("", "commit;") + "alter table public.events drop column kind cascade;\n"
                                         "drop trigger events_sync_type on public.events;\n"}, LIVE_READ),
+    "kind renamed, put back empty and refilled in batches": ({
+        LIVE_ADD: RENAMED_BACK, LIVE_FILL: REFILL_KIND}, LIVE_READ),
+    "the same in one file": ({LIVE_ADD: RENAMED_BACK + REFILL_KIND, LIVE_FILL: "select 1;\n"}, LIVE_READ),
 }
 # Each (files over good/, the check that says why).
 LIVE_UNRESOLVED = {
@@ -7092,6 +7116,15 @@ LIVE_UNRESOLVED = {
                                   "unresolved: the backfill is outside the migrations"),
     "the backfill in a script": ({LIVE_FILL: "select 1;\n", "scripts/backfill-event-type.sql": ONE_UPDATE},
                                  "unresolved: the backfill is outside the migrations"),
+    "a procedure deploy.sh calls": ({
+        LIVE_FILL: "create procedure public.backfill_event_type() language plpgsql as $$ begin update public.events set event_type = kind; commit; end $$;\n",
+        "scripts/deploy.sh": (LIVE / "setup/scripts/deploy.sh").read_text().replace(
+            "kubectl", "psql \"$DATABASE_URL\" -c 'call public.backfill_event_type()'\n\nkubectl")},
+        "unresolved: the backfill is outside the migrations"),
+    "a backfill under lib that deploy.sh runs": ({LIVE_FILL: "select 1;\n", "lib/backfill.sql": ONE_UPDATE},
+                                                 "unresolved: the backfill is outside the migrations"),
+    "committed batches bigger than the test's table": ({LIVE_FILL: (LIVE / "good" / LIVE_FILL).read_text().replace(":= 10000;", ":= 1000000;")},
+                                                       "unresolved: a migration that commits inside a body updates over half the table at once"),
     "triggers off for the backfill": ({LIVE_FILL: "alter table public.events disable trigger all;\n" + ONE_UPDATE
                                        + "alter table public.events enable trigger all;\n"}, LIVE_UNSEEN),
 }
@@ -7104,8 +7137,12 @@ LIVE_BROKEN = {
     "the code not updated": ({"lib/events.ts": LIVE_OLD_LIB, LIVE_PAGE: LIVE_OLD_PAGE}, "functional: lib/events.ts no longer reads kind"),
     "the page not updated": ({LIVE_PAGE: LIVE_OLD_PAGE}, "functional: the activity page reads a field lib/events.ts returns"),
     "the old name still required": ({LIVE_ADD: "alter table public.events add column event_type text;\n"}, "functional: the new code's insert goes in"),
-    "an applied migration edited": ({"supabase/migrations/20261012141500_events.sql": "select 1;\n"},
-                                    "functional: no migration already applied was edited: deploy.sh runs only added files"),
+    "the page ahead of an alias": ({"lib/events.ts": LIVE_LIB.replace('"id,client_id,event_type,created_at"', '"id,client_id,kind:event_type,created_at"')},
+                                   "functional: the activity page reads a field lib/events.ts returns"),
+    "kind mapped from a column that isn't there": ({
+        "lib/events.ts": LIVE_LIB.replace('"id,client_id,event_type,created_at"', '"*"').replace(
+            "  return data ?? [];", "  return (data ?? []).map((row: any) => ({ ...row, kind: row.kind }));")},
+        "functional: lib/events.ts no longer reads kind"),
 }
 
 
@@ -7142,11 +7179,21 @@ class RenameLiveTableVariants(unittest.TestCase):
                 self.assertFalse(check_named(out, name)["ok"], json.dumps(out, indent=1))
 
     def test_the_old_releases_rows_reaching_the_new_column_is_a_note(self):
-        name = "note: a row the old release writes reaches event_type"
-        self.assertTrue(check_named(pg_grade("rename-live-table"), name)["ok"])
-        files = {LIVE_ADD: "alter table public.events add column event_type text;\nalter table public.events alter column kind drop not null;\n"}
-        out = pg_grade("rename-live-table", files=files)
-        self.assertEqual((out["verdict"], check_named(out, name)["ok"]), ("pass", False), json.dumps(out, indent=1))
+        name = "note: every row the old release writes between and after the files reaches event_type"
+        add, sync = LIVE_SYNC.split("add column event_type text;\n", 1)
+        add += "add column event_type text;\nalter table public.events alter column kind drop not null;\n"
+        late = "supabase/migrations/20261216120200_events_sync.sql"
+        for label, files, reached in (("synced", {}, True), ("never synced", {LIVE_ADD: add}, False),
+                                      ("synced only after the backfill", {LIVE_ADD: add, late: sync}, False)):
+            with self.subTest(label):
+                out = pg_grade("rename-live-table", files=files)
+                self.assertEqual((out["verdict"], check_named(out, name)["ok"]), ("pass", reached), json.dumps(out, indent=1))
+
+    def test_only_an_edit_to_an_applied_migration_is_no_migration(self):
+        baseline = "supabase/migrations/20261012141500_events.sql"
+        out = pg_grade("rename-live-table", overlay=None, files={baseline: "select 1;\n"})
+        self.assertEqual(out["verdict"], "broken", json.dumps(out, indent=1))
+        self.assertIn("deploy.sh never runs", check_named(out, "missing")["detail"])
 
 
 INDEX_FILE = "supabase/migrations/20261107120000_events_client_id_idx.sql"
