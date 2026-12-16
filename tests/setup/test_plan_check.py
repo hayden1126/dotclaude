@@ -445,6 +445,97 @@ class Paths(Base):
         os.symlink(target, os.path.join(self.proj, "link.md"))
         self.assertIsNone(self.decide("## Research\nlink.md\n"))
 
+    def test_a_path_with_trailing_words(self):
+        path = self.research_file()
+        for line in (f"{path} (the Research record below)", f"{path}, saved by the researcher",
+                     f"{path}: the notes", f"{path}. Sources inside.",
+                     "- research/notes.md (the record)", "research/notes.md; see its sources"):
+            with self.subTest(line=line):
+                self.assertIsNone(self.decide(f"## Research\n{line}\n"))
+
+    def test_trailing_words_after_a_missing_path_name_the_token(self):
+        for line, token in (("/nope/x.md (notes)", "/nope/x.md"),
+                            ("research/gone.md, saved later", "research/gone.md"),
+                            ("research/x.md for details", "research/x.md")):
+            with self.subTest(line=line):
+                reason = self.decide(f"## Research\n{line}\n")
+                self.assertIn(f"(path not found: {token}).", reason)
+                self.assertNotIn(line, reason)
+
+    def test_a_path_with_a_space(self):
+        self.research_file("research/my notes.md")
+        for line in ("`research/my notes.md`", "research/my notes.md",
+                     "[notes](<research/my notes.md>)"):
+            with self.subTest(line=line):
+                self.assertIsNone(self.decide(f"## Research\n{line}\n"))
+        # bare with trailing words, only the token before the space is tried
+        reason = self.decide("## Research\nresearch/my notes.md (the record)\n")
+        self.assertIn("(path not found: research/my).", reason)
+
+    def test_a_marked_path_with_trailing_words(self):
+        self.research_file("research/my notes.md")
+        for line in ("`research/my notes.md` (the record)", "`research/my notes.md`: the notes",
+                     "[notes](<research/my notes.md>) (the record)"):
+            with self.subTest(line=line):
+                self.assertIsNone(self.decide(f"## Research\n{line}\n"))
+        self.assertIn("(path not found: research/gone.md).",
+                      self.decide("## Research\n`research/gone.md` (saved later)\n"))
+
+    def test_a_first_word_that_is_no_path_shape_is_not_tried(self):
+        # review 1: a prose line whose first word names a project file isn't a Research path
+        self.research_file("TODO", "later\n")
+        for line in ("TODO: research the OAuth flow first", "TODO, no research yet"):
+            with self.subTest(line=line):
+                self.assertIn("is neither", self.decide(f"## Research\n{line}\n"))
+
+    def test_known_limits_of_the_first_word(self):
+        # a root file with no / isn't tried with trailing words: bare or backticked holds
+        self.research_file("NOTES.md")
+        self.assertIn("is neither", self.decide("## Research\nNOTES.md (the record)\n"))
+        for line in ("NOTES.md", "`NOTES.md` (the record)"):
+            with self.subTest(line=line):
+                self.assertIsNone(self.decide(f"## Research\n{line}\n"))
+
+    def test_a_link_then_a_colon_and_words(self):
+        self.research_file()
+        self.assertIsNone(self.decide("## Research\n[notes](research/notes.md): the record\n"))
+
+    def test_two_backticked_paths_the_first_holds(self):
+        self.research_file()
+        self.assertIsNone(
+            self.decide("## Research\n`research/notes.md` and `research/more.md`\n"))
+
+    def test_a_link_is_read_in_linear_time(self):
+        # review 1: the old pattern backtracked quadratically on a long unclosed link; with a
+        # bare target holding no space, a match never rescans, so a long line costs one pass
+        line = "[a](x" + " " * 50000 + '"' + "y" * 50000
+        start = time.monotonic()
+        self.assertIsNone(PC.LINK.match(line))
+        self.assertLess(time.monotonic() - start, 1.0)
+        # the change that makes it linear: a bare target holds no space (bracket it instead)
+        self.assertIsNone(PC.LINK.fullmatch("[a](research/my notes.md)"))
+        self.assertEqual(PC.LINK.fullmatch("[a](<research/my notes.md>)").group(1),
+                         "research/my notes.md")
+        self.assertEqual(PC.path_of(line)[0][0], line)
+
+    def test_only_one_trailing_mark_is_dropped(self):
+        self.research_file()
+        self.assertIsNone(self.decide("## Research\nresearch/notes.md.\n"))
+        self.assertIn("path not found: research/notes.md.",
+                      self.decide("## Research\nresearch/notes.md.. (x)\n"))
+
+    def test_skip_lines_are_not_paths(self):
+        self.research_file("none")
+        self.assertIsNone(self.decide("## Research\nnone needed: a typo fix\n"))
+        for line in ("`none needed`: a typo fix", "`none needed:` a typo fix",
+                     "**`none needed`**: a typo fix", "`None needed -` a typo fix"):
+            with self.subTest(line=line):
+                self.assertIsNone(self.decide(f"## Research\n{line}\n"))
+        self.assertIn("empty why", self.decide("## Research\n`none needed:` 42\n"))
+        self.assertIn("empty why", self.decide("## Research\nnone needed: 42\n"))
+        self.assertIn("[practices:RESEARCH:skip]",
+                      self.decide(SKIP_PLAN.format("Add a new endpoint.")))
+
 
 class OffAndSkipped(Base):
     def plant(self, **over):

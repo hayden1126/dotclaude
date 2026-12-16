@@ -855,7 +855,8 @@ need nothing extra.
   `$XDG_STATE_HOME/dotclaude/ask-check.log`.
 - **PreToolUse(`ExitPlanMode`): `plan-check.sh`** (in this repo). The research gate: every plan
   presented for approval carries a `## Research` section whose first line is the path to a saved
-  research file or `none needed: <why>`. A plan with no section, an empty why, or a path that
+  research file (words may follow it: `<path> (the record)`) or `none needed: <why>`. In plan
+  mode the plan file's own path counts. A plan with no section, an empty why, or a path that
   isn't a non-empty file is refused every time, since one line fixes it. A `none needed` plan
   whose text outside the section names a scope trigger (a decision record, a new dependency,
   service, endpoint or table, sign-in, permissions, the data model) is refused once; resending
