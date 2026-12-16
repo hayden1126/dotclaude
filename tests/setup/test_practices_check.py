@@ -3223,7 +3223,8 @@ class L3r(BashBase):
 
     def test_a_read_cut_inside_the_last_file_asks_for_a_whole_review(self):
         self.review()
-        self.skill("other", OTHER)  # so events are left after the first
+        self.skill("extra", 'skill = "extra"\n[[event]]\nid = "later"\n'  # an event left to read
+                   "content = ['bumpQuota']\nlines = [\"Confirm it.\"]\n")
         self.commit(**{"z__last.txt": "z\n"})
         self.asks_for_everything(self.pre_spending(PC, "event_fires", "z/last.txt", "s-last"))
 
