@@ -3306,6 +3306,23 @@ class L3r(BashBase):
         self.review()
         self.assertIn("a.ts:1", self.pre_watching("gh pr ready", "s-whole")[0])
 
+    def test_a_findings_deny_promises_only_for_its_own_findings(self):
+        # HEAD's commits are scanned and a.ts found, then the second call is cut before its own
+        # are listed: the resend scans those, so the deny can't say that a resend passes.
+        side = self.off_history(self.base, **{"b.ts": "y({ ...body })\n"})
+        self.sh("branch", "side", side)
+        self.commit(**{"a.ts": "x({ ...body })\n"})
+        command, sid = "gh pr ready && gh pr ready side", "s-own"
+        out = self.pre_spending(PC, "head_reviewed", side, sid, command=command)
+        self.assertIn("a.ts:1", out)
+        self.assertNotIn("b.ts:1", out)
+        self.assertNotIn("passes this check", out)
+        self.assertIn("A resend isn't stopped for these again", out)
+        self.review()
+        reason, _ = self.pre_watching(command, sid)
+        self.assertIn("b.ts:1", reason)
+        self.assertNotIn("a.ts:1", reason)
+
     def test_the_heads_marker_outside_an_agent_prompt_still_asks(self):
         self.add({"type": "user", "message": {"role": "user", "content": f"{self.marker()} typed"}},
                  use("t-r", "Read", file_path="notes.md"),
@@ -3379,6 +3396,7 @@ class L3r(BashBase):
         self.assertIn("app/api/y/route.ts", reason)
         self.assertNotIn("app/api/x/route.ts", reason)
         self.assertIn("such as Sonnet", reason)
+        self.assertNotIn("won't stop the resend", reason)
         self.assertIsNone(self.pre("gh pr ready", session_id="s-delta"))  # the resend
         self.review()
         self.commit(**{"STATUS.md": "carried\n"})  # the delta's review clears in turn

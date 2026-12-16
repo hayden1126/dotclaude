@@ -225,7 +225,8 @@ commits and BYTES_MAX blob bytes, a cut logged as scan-truncated. When the time 
 out mid-scan (logged as scan-truncated), the level denies or tells once on what it read,
 saying some commits weren't read, and keeps the range's cut key
 (`<level>|engine|cut|-|sha1(the git dir and the commits)`), so a resend of the same range
-passes unscanned; with nothing read the call is allowed. L3s and push also
+passes unscanned (a cut before the commits were listed keeps none, and the resend scans them);
+with nothing read the call is allowed. L3s and push also
 run SEC-60, the engine's own rule: a lockfile changed in the range (LOCKFILES, requirements*.txt)
 with no audit Bash call (AUDIT) in the transcript or, for a subagent, the parent's.
 A finding's key is `<level>|<skill>|<rule>|<path>|sha1(the stripped line)`; a level denies or
@@ -2117,9 +2118,10 @@ def scan(repo, spec, rules, level, ctx, lockfiles=True):
     cut is None when the scan read all it meant to. When the time budget ran out mid-scan
     (logged as scan-truncated), the findings are those read before it and cut is the range's
     cut key, `<level>|engine|cut|-|sha1(git dir and commits)`: a level that denies on them
-    keeps it, and a resend of the same range then passes unscanned (logged), rather than
-    getting further and being denied again. The key is shared by a level's two passes, so that
-    resend passes as the deny said, in both."""
+    keeps it, and a resend of the same range then passes unscanned (logged; not when the cut
+    came before the commits were listed, so their range is unknown), rather than getting further
+    and being denied again. The key is shared by a level's two passes, so that resend passes in
+    both."""
     found, key = [], f"{level}|engine|cut|-|{UNREAD}"
     try:
         commits, more = repo.commits(*spec, cap=MAX_COMMITS)
@@ -2503,8 +2505,8 @@ def push_reason(findings, cut=False):
     return ("[practices:push] The commits this push would send add code that a practices rule "
             "flags. Fix it in a new commit (or amend one that isn't pushed yet) and push again, "
             "or, when one is a false positive, add `practices-allow: <id> <reason>` to the code "
-            "(on the flagged line itself for a line-scoped rule). Resending this push unchanged "
-            "passes this check.\n" + (CUT_NOTE + "\n" if cut else "") + findings_text(findings))
+            "(on the flagged line itself for a line-scoped rule). A resend isn't stopped for these "
+            "again.\n" + (CUT_NOTE + "\n" if cut else "") + findings_text(findings))
 
 
 # L3r: a PR marked ready (or opened as one) waits for a reviewer briefed with the gate lines.
@@ -3758,8 +3760,8 @@ def bash_pre(event):
                         reasons.append(
                             "[practices:L3r] This PR's commits add code that a practices rule "
                             "flags. Fix it in a new commit and push, or, when one is a false "
-                            "positive, add `practices-allow: <id> <reason>` to the code. Resending "
-                            "passes this check.\n" + (CUT_NOTE + "\n" if cuts else "")
+                            "positive, add `practices-allow: <id> <reason>` to the code. A resend "
+                            "isn't stopped for these again.\n" + (CUT_NOTE + "\n" if cuts else "")
                             + findings_text(found))
                         keys += [f.key for f in found]
                     reasons += notes
