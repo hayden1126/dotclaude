@@ -225,7 +225,8 @@ commits and BYTES_MAX blob bytes, a cut logged as scan-truncated. When the time 
 out mid-scan (logged as scan-truncated), the level denies or tells once on what it read,
 saying some commits weren't read, and keeps the range's cut key
 (`<level>|engine|cut|-|sha1(the git dir and the commits)`), so a resend of the same range
-passes unscanned (a cut before the commits were listed keeps none, and the resend scans them);
+passes unscanned (a cut before the commits were listed keeps a key ending in `unread`, which no
+resend meets, so the resend scans them);
 with nothing read the call is allowed. L3s and push also
 run SEC-60, the engine's own rule: a lockfile changed in the range (LOCKFILES, requirements*.txt)
 with no audit Bash call (AUDIT) in the transcript or, for a subagent, the parent's.
