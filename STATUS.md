@@ -1162,12 +1162,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - **Next (lead, main checkout):**
   - **Lead resume point (2026-12-16 ~00:50Z, session range c5da5a6..HEAD):** first act: `lane ls`
     bare, then wait for practices' message on its merge turn. #228, #229 and #234 are merged and
-    installed. **Merge order:** (1) practices #231, #232, #233 in that order; (2) commit-identity;
-    (3) mac-tests PR 2, on the Mac. main is at 85533e4 (#234). commit-identity is a
+    installed, #231 too. **Merge order:** (1) practices #232, then #233; (2) commit-identity;
+    (3) mac-tests PR 2, on the Mac. main is at 32ae2e0 (#231). commit-identity is a
     `--private-fix` lane: every push from this repo asks until it closes.
-    - **practices** (reopened 2026-12-16 for its turn, Keep open): #231 at ea3a4e0, #232 at 89e2e1d, #233 at 9ce337c, each
-      trialled alone and scanned clean against both denylists (lead, 2026-12-15), never together;
-      at its turn it trials each on top of the one before. #231's install smoke is in its PR body.
+    - **practices** (Keep open): #232 at 89e2e1d is next, then #233 at 9ce337c. Each merges main,
+      carries the notes, trials and is scanned at its turn (the lead reads the log and repeats the
+      scan before the install go). After #233: the software-speed item (backlog).
     - **mac-tests PR 2** (fix/mac-tests, origin/main..3c2db945, 5 commits, unpushed): waits for the
       lead's message; against 4ffd981 its one conflict is tests/lanes/test_park.py (dry merge).
       HN1 (private FINDINGS) applies before its first push; its redo command needs Hayden's OK.
@@ -1196,6 +1196,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
       free on 2026-12-14), the OneDrive archive of cold karaoke research and ~/shadows on its own
       VHDX (~/scratch/research/wsl-onedrive-archive-2026-12-13.md); (f) the laptop GPU (11 Brave
       GPU-process crashes); (g) a STATUS.md trim.
+  - **2026-12-16: #231 (practices' launch skill: share pages, sitemaps, preview deploys and debug
+    endpoints) merged as 32ae2e0.** Trial at 14ba05f1: setup 3298, practices 343 OK. Smoked from
+    the branch: one LAU-10 deny, its resend passing, none on a signed-in page. Chain: `lane
+    sync-main 231` (0b8e2c0, no difference from main), reinstalled from main (settings lost only
+    the lane's paths, tmux unchanged). The lane stays open.
   - **2026-12-16: #234 (exam-prep-retro-4: round 4's retro, with study modes, a page per exam, the
     lecture-plan checker and trace answers as tables) merged as 85533e4.** Suite and trial 921 OK,
     browser runs 257 OK. Smoked from the branch, the new checker refusing three broken plans.
