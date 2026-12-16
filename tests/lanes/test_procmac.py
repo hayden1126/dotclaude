@@ -49,12 +49,16 @@ def _reads_boot_session():
 
 
 def _runs_ps():
-    """Whether ps runs here: the sandbox refuses executing it."""
+    """False only when the sandbox refuses executing ps (EPERM at exec). A ps that is missing
+    or fails some other way leaves the case to run and fail on it."""
     try:
-        return subprocess.run(["ps", "-o", "pid=", "-p", str(os.getpid())],
-                              capture_output=True).returncode == 0
-    except OSError:
+        subprocess.run(["ps", "-o", "pid=", "-p", str(os.getpid())], capture_output=True,
+                       timeout=30)
+    except PermissionError:
         return False
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return True
 
 
 def procargs2(argc, exe, argv, env, pad=3, apple=(b"executable_path=/bin/x", b"ptr_munge=")):

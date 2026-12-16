@@ -59,8 +59,10 @@ def _binds(family, addr):
     try:
         with socket.socket(family, socket.SOCK_STREAM) as s:
             s.bind(addr)
-    except OSError:  # EPERM in the sandbox; anything else (no loopback) can't bind either
+    except PermissionError:  # the sandbox's EPERM; any other error is the case's to fail on
         return False
+    except OSError:
+        return True
     finally:
         if family == socket.AF_UNIX and os.path.lexists(addr):
             os.unlink(addr)
@@ -98,7 +100,7 @@ def _procmac_reads():
 
 
 UNIX_BIND = _unix_binds()
-TCP_BIND = _binds(socket.AF_INET, ("127.0.0.1", 0))
+TCP_BIND = not DARWIN or _binds(socket.AF_INET, ("127.0.0.1", 0))
 PROCMAC_READS = _procmac_reads()
 NO_UNIX_BIND = "this sandbox refuses binding a Unix socket (macOS); runs outside it"
 NO_TCP_BIND = "this sandbox refuses binding 127.0.0.1 (macOS); runs outside it"

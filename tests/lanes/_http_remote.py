@@ -10,6 +10,7 @@ import base64
 import http.server
 import os
 import subprocess
+import sys
 import threading
 import unittest
 
@@ -84,6 +85,8 @@ class Remote:
         try:
             self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         except PermissionError as e:  # Claude Code's macOS sandbox: local binding is off
+            if sys.platform != "darwin":
+                raise
             raise unittest.SkipTest("this sandbox refuses binding 127.0.0.1 (macOS); runs "
                                     "outside it") from e
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
