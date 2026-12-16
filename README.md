@@ -1016,7 +1016,9 @@ need nothing extra.
   is refused: on 2.1.333 a redirect, heredoc, pipe, chain or substitution runs the whole line in
   the sandbox, where gh has no credential, so only a line that is one plain gh call publishes
   (probed 2026-12-01). It also denies any title,
-  body, comment, field or file text that matches a private denylist. The lists come from a fixed
+  body, comment, field or file text that matches a private denylist (a `--match-head-commit` sha,
+  7 to 40 hex digits, isn't scanned: GitHub shows it nowhere, and a short hex entry would match
+  some shas by chance). The lists come from a fixed
   index file under the passwd entry's home, `~/.config/dotclaude/gh-denylists`, one list path per
   line, so this public repo names no list and no word. No index file: the word check is off and
   the file check still runs. An index naming a list it can't read: every publishing call is
