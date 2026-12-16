@@ -1593,6 +1593,92 @@ def regexes(skill):
             yield r["id"], r["command"]
 
 
+class Needs(unittest.TestCase):
+    """The literals an event pattern can't match without: they may only rule out a pattern that
+    wouldn't have matched."""
+
+    def agrees(self, pattern, text):
+        event = {"id": "e", "content": [pattern]}
+        want = PC.search(pattern, text)
+        self.assertEqual(PC.event_fires(event, "a.ts", text), want, (pattern, text[:80]))
+        return want
+
+    def test_the_literals_of_a_pattern(self):
+        for pattern, want in (
+                (r"\bcron\.schedule\(", [{"cron.schedule("}]),
+                (r"(?i:Text/CSV)", [{"text/csv"}]),
+                (r"(?:from|require)\s+(?:bull|agenda)", [{"from", "require"}, {"bull", "agenda"}]),
+                (r"(?:from)?x", []),                      # optional
+                (r"(?:from|)bull", [{"bull"}]),           # an empty branch
+                (r"(?:from|\w+)bull", [{"bull"}]),        # a branch with no literal
+                (r"(?!from)bull", [{"bull"}]),            # must be absent
+                (r"(?:from){0,3}bull", [{"bull"}]),
+                (r"(?:from){1,3}bull", [{"from"}, {"bull"}]),
+                (r"(?=.*session)age", [{"session"}, {"age"}]),
+                (r"fr[oO]m", []),                         # too short on either side
+                (r"na\u00efve", []),                      # only ASCII runs, and these are short
+                (r"(unclosed", [])):                      # doesn't parse
+            with self.subTest(pattern=pattern):
+                self.assertEqual([set(x) for x in PC.needs(pattern)], want)
+
+    def test_traps_agree_with_the_plain_search(self):
+        texts = ("", "bull", "frombull", "xbull", "FROMBULL", "fromfrombull", "max-age session",
+                 "session\nmax-age", "\u017fession", "\u017fe\u017f\u017fion", "S\u0130D token",
+                 "s\u0131gn", "to\u212aen", "TO\u212aEN", "na\u00efve", "sign", "token")
+        hits = 0
+        for pattern in (r"(?:from)?bull", r"(?:from|)bull", r"(?!from)bull", r"(?<!from)bull",
+                        r"(?<=from)bull", r"(?:from){2,}bull", r"(?i)session", r"(?i:session)",
+                        r"session", r"(?i)sid token", r"(?i)sign", r"(?i:token)", r"token",
+                        r"\A(?=[\s\S]*?session)[\s\S]*?max-age", r"(from)?(?(1)bull|xbull)",
+                        r"(bull)\1", r"(?x) bull  # from", r"na\u00efve", r"^bull$"):
+            for text in texts:
+                with self.subTest(pattern=pattern, text=text):
+                    hits += self.agrees(pattern, text)
+        self.assertGreater(hits, 30)  # the plain search matches enough for a miss to show
+
+    def test_every_letter_python_folds_to_ascii_is_lowered_or_a_trap(self):
+        letter = re.compile("[a-z]", re.I)
+        for c in filter(letter.fullmatch, map(chr, range(128, sys.maxunicode + 1))):
+            with self.subTest(char=ascii(c)):
+                low = PC.folded(c)
+                self.assertTrue(low is None or re.fullmatch("[a-z]", low))
+
+    def test_every_shipped_pattern_has_literals_and_agrees_on_every_sample(self):
+        # A Python whose parser changed would give no literals, and the gate would be slow again.
+        contents = []
+        for path in glob.glob(os.path.join(SAMPLES, "*.toml")):
+            with open(path, "rb") as f:
+                contents += [expand_keys(x["content"]) for x in tomllib.load(f).get("sample", [])]
+        hits = 0
+        for path in sorted(glob.glob(os.path.join(REPO, "skills", "*", "events.toml"))):
+            skill, _ = PC.load_skill(os.path.dirname(path))
+            for event in skill["events"]:
+                for pattern in event.get("content", []):
+                    with self.subTest(event=event["id"], pattern=pattern):
+                        self.assertTrue(PC.needs(PC.expand(pattern, ())))
+                        hits += sum(self.agrees(pattern, PC.scan_text(c)) for c in contents)
+        self.assertGreater(hits, 100)
+
+    def test_a_pattern_missing_its_literal_is_never_run(self):
+        event = {"id": "e", "content": [r"\bcron\.schedule\("]}
+        with mock.patch.object(PC, "guarded", side_effect=AssertionError("ran")):
+            self.assertFalse(PC.event_fires(event, "a.ts", "export const x = 1\n"))
+
+    def test_a_pattern_that_parses_but_does_not_compile_throws_where_its_literal_is(self):
+        # A variable-width lookbehind fails at compile, after the parse the literals come from.
+        event = {"id": "e", "content": [r"(?<=a+)bull"]}
+        with self.assertRaises(PC.PatternError):
+            PC.event_fires(event, "a.ts", "aabull")
+        self.assertFalse(PC.event_fires(event, "a.ts", "nothing here"))
+
+    def test_without_the_parser_every_pattern_runs(self):
+        PC.needs.cache_clear()
+        self.addCleanup(PC.needs.cache_clear)
+        with mock.patch.object(PC, "_parser", None):
+            self.assertEqual(PC.needs(r"cron\.schedule"), ())
+            self.assertTrue(PC.event_fires({"id": "e", "content": ["bull"]}, "a.ts", "a bull"))
+
+
 class Shipped(unittest.TestCase):
     def test_every_samples_file_matches_its_skill(self):
         for path in sorted(glob.glob(os.path.join(SAMPLES, "*.toml"))):

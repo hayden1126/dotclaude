@@ -289,6 +289,7 @@ forwarded with -c, read as plain text from their global config files (one not th
 skipped, and named when git refuses the repo). Each call's timeout is what is left of the budget.
 """
 import datetime
+import functools
 import hashlib
 import json
 from bisect import bisect_right
@@ -306,6 +307,10 @@ try:
     import tomllib
 except ImportError:  # python3 < 3.11: reported by the startup health check
     tomllib = None
+try:
+    from re import _constants, _parser
+except ImportError:  # private modules: without them needs() rules no pattern out
+    _constants = _parser = None
 
 BUDGET = 2.0  # seconds, well under settings.json's 5 s kill
 try:  # tests only: a tiny budget proves the skip path without a slow pattern. Only with
@@ -518,16 +523,70 @@ def scan_text(content):
     return squeeze("\n".join(line[:LINE_MAX] for line in content[:CONTENT_MAX].split("\n")))
 
 
+LITERAL_MIN = 3  # characters: a shorter literal is in most files, so looking for it saves nothing
+FOLD_TRAPS = re.compile("[\u0130\u0131\u017f]")  # re.I takes these for i, i and s; lower() doesn't
+
+
+@functools.lru_cache(maxsize=None)
+def needs(pattern):
+    """The lowercased literals a match of pattern can't do without, as sets: each set has one
+    that is in any text the pattern matches. Read off Python's own parse of the pattern. Empty
+    when there are none to read, or when the pattern or the parser gives no answer, so the
+    pattern is then run."""
+    try:
+        return tuple(_needs(_parser.parse(pattern, re.MULTILINE)))
+    except (re.error, RecursionError, AttributeError, IndexError, TypeError, ValueError,
+            OverflowError):
+        return ()
+
+
+def _needs(seq):
+    out, run = [], ""
+    for op, av in [*seq, (None, None)]:
+        if op is _constants.LITERAL and av < 128:
+            run += chr(av).lower()
+            continue
+        if op is _constants.AT:  # zero-width: the literals on its two sides touch
+            continue
+        if len(run) >= LITERAL_MIN:
+            out.append(frozenset([run]))
+        run = ""
+        if op is _constants.SUBPATTERN:
+            out += _needs(av[3])
+        elif op in (_constants.MAX_REPEAT, _constants.MIN_REPEAT) and av[0] >= 1:
+            out += _needs(av[2])
+        elif op is _constants.ASSERT:
+            out += _needs(av[1])
+        elif op is _constants.BRANCH:
+            branches = [_needs(b) for b in av[1]]
+            if all(branches):  # one literal set from each, the one with the longest words
+                out.append(frozenset().union(
+                    *(max(b, key=lambda words: min(map(len, words))) for b in branches)))
+    return out
+
+
+@functools.lru_cache(maxsize=1)
+def folded(text):
+    """text lowercased for ruled_out(), or None when lowering it could hide a literal."""
+    return None if FOLD_TRAPS.search(text) else text.lower()
+
+
+def ruled_out(pattern, text, helpers):
+    """Whether text lacks a literal that pattern needs, so a search would find nothing: far
+    cheaper than the search, which is what a review gate over many files spends its budget on."""
+    low = folded(text)
+    return low is not None and any(not any(w in low for w in words)
+                                   for words in needs(expand(pattern, helpers)))
+
+
 def event_fires(event, rel, text, helpers=(), crumb=None):
     """Whether an [[event]] fires for the file at rel with the scanned text."""
     if path_matches(event.get("paths", ()), rel):
         return True
-    for pattern in event.get("content", ()):
-        if crumb:
-            crumb.mark(rel, "L1", f"{event['id']} content")
-        if guarded(pattern, text, helpers, event["id"]):
-            return True
-    return False
+    if crumb and event.get("content"):
+        crumb.mark(rel, "L1", f"{event['id']} content")
+    return any(not ruled_out(pattern, text, helpers) and guarded(pattern, text, helpers, event["id"])
+               for pattern in event.get("content", ()))
 
 
 def rule_fires(rule, rel, text, helpers=(), crumb=None, after_text=None, after=None):
@@ -652,39 +711,33 @@ def lint_regex(pattern):
     unbounded repeat ((a+)+, (a*)*, (.*)+), or an alternation under an unbounded repeat with two
     identical branches ((a|a)*). Rewrite such a pattern with bounded repeats or a lookahead."""
     try:
-        import re._parser as parser  # noqa: PLC0415 (3.11+)
-        import re._constants as const  # noqa: PLC0415
-    except ImportError:
-        import sre_parse as parser  # noqa: PLC0415
-        import sre_constants as const  # noqa: PLC0415
-    try:
-        tree = parser.parse(expand(pattern, ()))
+        tree = _parser.parse(expand(pattern, ()))
     except re.error as e:
         return f"doesn't compile: {e}"
-    repeats = {const.MAX_REPEAT, const.MIN_REPEAT}
-    repeats |= {getattr(const, "POSSESSIVE_REPEAT")} if hasattr(const, "POSSESSIVE_REPEAT") else set()
+    repeats = {_constants.MAX_REPEAT, _constants.MIN_REPEAT}
+    repeats |= {getattr(_constants, "POSSESSIVE_REPEAT")} if hasattr(_constants, "POSSESSIVE_REPEAT") else set()
 
     def children(op, av):
         if op in repeats:
             return [av[2]]
-        if op is const.SUBPATTERN:
+        if op is _constants.SUBPATTERN:
             return [av[3]]
-        if op is const.BRANCH:
+        if op is _constants.BRANCH:
             return list(av[1])
-        if op in (const.ASSERT, const.ASSERT_NOT):
+        if op in (_constants.ASSERT, _constants.ASSERT_NOT):
             return [av[1]]
-        if op is const.GROUPREF_EXISTS:
+        if op is _constants.GROUPREF_EXISTS:
             return [x for x in av[1:] if x is not None]
-        if getattr(const, "ATOMIC_GROUP", None) is op:
+        if getattr(_constants, "ATOMIC_GROUP", None) is op:
             return [av]
         return []
 
     def walk(sub, under):
         for op, av in sub:
-            unbounded = op in repeats and av[1] == const.MAXREPEAT
+            unbounded = op in repeats and av[1] == _constants.MAXREPEAT
             if unbounded and under:
                 return f"nested unbounded repeat in {pattern!r}"
-            if op is const.BRANCH and under:
+            if op is _constants.BRANCH and under:
                 seen = [str(list(b)) for b in av[1]]
                 if len(seen) != len(set(seen)):
                     return f"repeated identical alternatives in {pattern!r}"
