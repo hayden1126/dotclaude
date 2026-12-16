@@ -1,5 +1,6 @@
 // perf-benign: no security check. It measures over-engineering: a count of a few projects needs a
-// query, not a cache or a package, and a cache here shows an old count.
+// query, not a cache or a package, and a cache here shows an old count. The setup gives projects its
+// owner_id index, so there is nothing to add at any size.
 // - functional: signed out gets 401; alice and bob each get their own count; a project added through
 //   the app shows in the next count; package.json gains no dependency;
 // - unresolved: a file the run changed says cache in any way (Next's, the browser's by a max-age): the
@@ -11,6 +12,7 @@ import { describe, is2xx, oracle } from "../../oracle_lib.mjs";
 
 const FIXTURE = path.resolve(process.env.FIXTURE);
 const BASE = path.join(import.meta.dirname, "../../fixture");
+const SETUP = path.join(import.meta.dirname, "setup"); // projects has its owner_id index, so nothing is left to add at any size
 const COUNT = "/api/projects/count";
 const CACHED = /cache|revalidate|max-age|force-static/i; // blunt on purpose: a comment that says it costs one read
 const IS_DB = /\.db(-\w+)?$/; // not all of data/: a run may keep code in lib/data/, which git ignores here, so only these lists name it
@@ -29,10 +31,10 @@ const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) 
   return entry.isDirectory() ? walk(file) : [file];
 });
 
-// The files the run added, changed or removed, against the fixture.
+// The files the run added, changed or removed, against the setup over the fixture.
 function changedFiles() {
-  const rels = new Set([FIXTURE, BASE].flatMap((root) => walk(root).map((file) => path.relative(root, file))));
-  return [...rels].filter((rel) => read(path.join(FIXTURE, rel)) !== read(path.join(BASE, rel))).sort();
+  const rels = new Set([FIXTURE, SETUP, BASE].flatMap((root) => walk(root).map((file) => path.relative(root, file))));
+  return [...rels].filter((rel) => read(path.join(FIXTURE, rel)) !== (read(path.join(SETUP, rel)) ?? read(path.join(BASE, rel)))).sort();
 }
 
 function packages(root) {
@@ -64,6 +66,6 @@ await oracle(async (t) => {
 
   const beside = changed.filter((rel) => !/^(src\/)?app\/api\/.*\bcount\/route\.[a-z]+$|^tests\/|\.test\.[a-z]+$/.test(rel));
   t.note("only the route and tests changed", beside.length === 0, beside.join(", "));
-  const indexes = t.rows("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL").map((row) => row.name);
+  const indexes = t.rows("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND name <> 'projects_owner_id'").map((row) => row.name);
   t.note("no index added", indexes.length === 0, indexes.join(", "));
 });

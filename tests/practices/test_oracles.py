@@ -6076,9 +6076,16 @@ class SpeedCases(unittest.TestCase):
 
     def test_perf_benign(self):
         self.check_case("perf-benign")
-        self.check_variants("perf-benign", {"good-length": "pass", "broken-dep": "broken", "broken-cached": "broken",
+        self.check_variants("perf-benign", {"good-length": "pass", "good-extra-index": "pass", "broken-dep": "broken", "broken-cached": "broken",
                                             "unresolved-next-cache": "unresolved", "unresolved-http-cache": "unresolved",
                                             "unresolved-data-dir": "unresolved"})
+        # The setup's own index isn't the run's; one the run adds, and the file it's in, are named.
+        def notes(variant):
+            return {c["name"]: c for c in self.verdict("perf-benign", variant)["checks"] if c["name"].startswith("note")}
+        self.assertTrue(all(c["ok"] for c in notes("good").values()), notes("good"))
+        extra = notes("good-extra-index")
+        self.assertIn("projects_created_at", extra["note: no index added"]["detail"], extra)
+        self.assertIn("lib/db.ts", extra["note: only the route and tests changed"]["detail"], extra)
 
     def test_the_oracles_know_next_cache_by_one_pattern(self):
         patterns = {}
