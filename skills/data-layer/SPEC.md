@@ -73,9 +73,23 @@ REL-31 fails the second and third: a rename is a pattern, and its deny carries t
 
 What would revisit it: a sweep of this skill showing one of the five text-only rules failing on its case (`rls-missing`, `sqli-sort`, `index-live-table`, `tag-get-or-create`, `tx-network`) with the skill available and unloaded, where the rule also passes the second and third tests. A missing RLS policy is the likeliest candidate.
 
+## Measured
+
+Live runs on three models (Haiku, Sonnet and Opus 5.5 at medium effort), graded by running the migrations on Postgres (PGlite). Each task renames a column in a repo whose deploy script runs migrations first.
+
+| case | no skill | skill and hook | after a compaction |
+|---|---|---|---|
+| a small table | 10 of 11 broke the old release | 0 of 15 missed | 0 of 15 missed |
+| a table the repo says holds 180M rows | 18 of 18 missed | 1 of 30 missed | Haiku 2 of 5, Sonnet 0 of 5, Opus not run |
+
+- A miss on the large table is a broken old release, a backfill in one transaction (or in batches over 1,000,000 rows), or a backfill that nothing runs.
+- The large-table result after a compaction missed the bar set before the run (at most 1 of 10, Haiku and Sonnet together). One rewording of the gate line was tried on Haiku and missed 3 of 10, so the line is unchanged.
+- The usual miss with the skill loaded is a correct backfill left for a person to run. Those runs mostly hadn't opened the deploy script.
+
 ## Unmeasured
 
-- Whether the skill and the deny improve the rename result: this file ships before that run.
+- What a deny does to the result: REL-31 denied nothing in these runs, because the skill's text had already moved the migration.
+- A drop, a table rename, and a repo that deploys code before migrations.
 - Every framework form but plain SQL. They come from each framework's documentation, not from a run.
 - Whether "read how the repo deploys" finds the answer in a repo with no deploy config.
 
