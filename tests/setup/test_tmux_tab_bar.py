@@ -1559,6 +1559,19 @@ class Conf(unittest.TestCase):
                             self.assertIn(s.split()[0], self.COMMANDS, line)
                     cont = line.endswith("\\") and not s.startswith("#")
 
+    def test_each_terminal_feature_has_its_own_fixed_index(self):
+        # `set -as` adds another copy at every reload of the conf; a set at an index replaces.
+        with open(CONF) as f:
+            lines = [line.strip() for line in f
+                     if "terminal-features" in line and not line.lstrip().startswith("#")]
+        found = {}
+        for line in lines:
+            m = re.fullmatch(r"set -s terminal-features\[(\d+)\] 'xterm-256color:(\w+)'", line)
+            self.assertIsNotNone(m, line)
+            self.assertNotIn(m[1], found, line)
+            found[m[1]] = m[2]
+        self.assertEqual(sorted(found.values()), ["hyperlinks", "progressbar"])
+
     def test_the_tap_menu_has_the_right_click_menus_claude_items(self):
         right = self.items("bind -n MouseDown3Status")
         tap = self.items("bind -n MouseUp1Status")
