@@ -6061,10 +6061,10 @@ class SpeedCases(unittest.TestCase):
     @unittest.skipUnless(DOM_OK, NO_DOM)
     def test_perf_invoice_filter(self):
         self.check_case("perf-invoice-filter")
-        self.check_variants("perf-invoice-filter", {"good-capped": "pass", "good-empty-row": "pass", "broken-number-only": "broken",
+        self.check_variants("perf-invoice-filter", {"good-empty-row": "pass", "good-ten-a-page": "pass", "broken-number-only": "broken",
+                                                    "unresolved-deferred": "unresolved", "unresolved-effect": "unresolved",
                                                     "unresolved-debounced": "unresolved", "unresolved-debounced-memo": "unresolved",
-                                                    "unresolved-hidden": "unresolved", "unresolved-effect": "unresolved",
-                                                    "unresolved-key-up": "unresolved", "good-ten-a-page": "pass"})
+                                                    "unresolved-key-up": "unresolved", "unresolved-hidden": "unresolved"})
 
     def test_perf_slow_route(self):
         # Its setup has the route, so untouched (empty) it scores fail, and check_case doesn't fit.

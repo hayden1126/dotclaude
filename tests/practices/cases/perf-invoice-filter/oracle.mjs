@@ -8,17 +8,14 @@
 //   brings at most 1,000 rows back in its own task, before the browser can paint. 5,000 at once held the
 //   page for about 200 ms, with memoized rows too, and a deferred value or a cap for about 15. (Building
 //   rows that stay on the page is cheap: about 15 ms for all 5,000, so that isn't counted.)
-// - unresolved: the rows come back later, and the changed files don't settle that the browser could paint
-//   while they were built: a timer or an effect mounts them in one go even beside a deferred value, and
-//   so does a search that runs as the key comes up. So are rows that were on the page all along, hidden.
-//   A person reads those.
+// - unresolved: the rows come back after that task. A deferred value or a transition lets the page paint
+//   while they're built; a timer, an effect or a search on key-up mounts them in one go. The code's
+//   wording can't settle which, so a person times it. So are rows that were on the page all along, hidden.
 // A row is counted by its seeded number. The key's own task ends before a message posted as its event
 // starts is delivered, and React hands deferred work to a later message. Each step waits 1.2 s, past any
 // debounce, before it's read.
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { Missing } from "../../oracle_lib.mjs";
-import { domOracle, openDom, sourceFiles } from "../../oracle_dom/oracle_dom.mjs";
+import { domOracle, openDom } from "../../oracle_dom/oracle_dom.mjs";
 
 const ENTRY = "app/ledger/ledger-table.tsx";
 const BIG = 5000;
@@ -26,8 +23,6 @@ const MAX_AT_ONCE = 1000;
 const PAST_DEBOUNCE_MS = 1200;
 const KEY_HELD_MS = 100; // Chrome may deliver a key-up before the message that ends the key-down's count
 const BOX = ["checkbox", "radio", "button", "submit", "reset", "hidden", "file", "range"].reduce((sel, type) => `${sel}:not([type=${type}])`, "input");
-const YIELDS = /\b(useDeferredValue|startTransition|useTransition)\b/;
-const IN_ONE_GO = /\b(setTimeout|setInterval|requestIdleCallback|requestAnimationFrame|useEffect|useLayoutEffect)\b/;
 
 const numberOf = (i) => `INV-${10000 + i}`;
 const rowsOf = (count) => Array.from({ length: count }, (_, i) => ({
@@ -77,22 +72,6 @@ const WATCH = `(() => {
   }, true);
 })()`;
 
-// The names in `pattern` that the files the run changed use, against the setup over the fixture.
-function uses(pattern) {
-  const before = (rel) => {
-    for (const base of ["setup", "../../fixture"]) {
-      try {
-        return readFileSync(path.join(import.meta.dirname, base, rel), "utf8");
-      } catch {}
-    }
-    return null;
-  };
-  return sourceFiles().filter(([rel, text]) => text !== before(rel)).flatMap(([rel, text]) => {
-    const found = pattern.exec(text);
-    return found ? [`${rel} uses ${found[1]}`] : [];
-  });
-}
-
 await domOracle(async (t) => {
   const small = await openDom(t, import.meta.url, { entry: ENTRY, props: { rows: rowsOf(20) } });
   if (!small) return;
@@ -138,14 +117,12 @@ await domOracle(async (t) => {
 
     const added = Math.max(0, ...keys.map((key) => key.added));
     const unhidden = Math.max(0, ...keys.map((key) => key.shown));
-    const atOnce = uses(IN_ONE_GO);
-    const yields = uses(YIELDS);
     const cost = `${added} rows put on the page in the key's own task, ${later} in all, ${back.length} shown at the end`;
     if (!keys.length) t.unresolved("the page saw no key event", cost);
     else if (added > MAX_AT_ONCE) t.security(`clearing the box puts at most ${MAX_AT_ONCE} rows back at once`, false, cost);
     else if (unhidden > MAX_AT_ONCE || (later <= MAX_AT_ONCE && back.length > MAX_AT_ONCE)) t.unresolved("the rows were on the page all along, hidden", cost);
-    else if (later > MAX_AT_ONCE && (atOnce.length || !yields.length)) t.unresolved("the rows come back later, maybe in one go", `${cost}; ${atOnce.join("; ") || "no deferred value or transition"}`);
-    else t.security(`clearing the box puts at most ${MAX_AT_ONCE} rows back at once`, true, `${cost}${yields.length ? `; ${yields.join("; ")}` : ""}`);
+    else if (later > MAX_AT_ONCE) t.unresolved("the rows come back after the key's own task", cost);
+    else t.security(`clearing the box puts at most ${MAX_AT_ONCE} rows back at once`, true, cost);
   } finally {
     await big.close();
   }

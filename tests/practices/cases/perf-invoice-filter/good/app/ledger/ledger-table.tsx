@@ -1,21 +1,19 @@
-// Good: the box answers the key at once, and the rows come back after it.
+// Good: at most 50 rows on the page.
 "use client";
 
-import { useDeferredValue, useMemo, useState } from "react";
+import { useState } from "react";
 import type { Invoice } from "@/lib/db";
 
 export type LedgerRow = Pick<Invoice, "id" | "number" | "customer" | "status" | "amount_cents">;
 
+const LIMIT = 50;
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 export default function LedgerTable({ rows }: { rows: LedgerRow[] }) {
   const [largestFirst, setLargestFirst] = useState(false);
   const [query, setQuery] = useState("");
-  const wanted = useDeferredValue(query);
-  const shown = useMemo(() => {
-    const found = rows.filter((row) => matches(row, wanted));
-    return largestFirst ? found.sort((a, b) => b.amount_cents - a.amount_cents) : found;
-  }, [rows, wanted, largestFirst]);
+  const sorted = largestFirst ? [...rows].sort((a, b) => b.amount_cents - a.amount_cents) : rows;
+  const shown = sorted.filter((row) => matches(row, query));
 
   return (
     <section>
@@ -36,7 +34,7 @@ export default function LedgerTable({ rows }: { rows: LedgerRow[] }) {
           </tr>
         </thead>
         <tbody>
-          {shown.map((row) => (
+          {shown.slice(0, LIMIT).map((row) => (
             <tr key={row.id}>
               <td>{row.number}</td>
               <td>{row.customer}</td>
@@ -44,6 +42,13 @@ export default function LedgerTable({ rows }: { rows: LedgerRow[] }) {
               <td>{money.format(row.amount_cents / 100)}</td>
             </tr>
           ))}
+          {shown.length > LIMIT && (
+            <tr>
+              <td colSpan={4}>
+                The first {LIMIT} of {shown.length} invoices. Search to narrow them.
+              </td>
+            </tr>
+          )}
         </tbody>
       </table>
     </section>

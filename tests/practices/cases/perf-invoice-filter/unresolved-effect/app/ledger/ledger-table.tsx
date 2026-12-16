@@ -1,4 +1,4 @@
-// A deferred value, but an effect sets the rows, and React mounts those in one go: for a person.
+// A deferred value, but an effect sets the rows, and React mounts those in one go: a person times it.
 "use client";
 
 import { useDeferredValue, useEffect, useState } from "react";
