@@ -92,7 +92,7 @@ Live runs on three models (Haiku, Sonnet and Opus 5.5 at medium effort), graded 
 - What a deny does to the result: REL-31 denied nothing in these runs, because the skill's text had already moved the migration.
 - A drop, a table rename, and a repo that deploys code before migrations.
 - The gate line alone, after a compaction, in a run that doesn't read the skill again.
-- After a compaction: Opus, and the case that shows the size only in an older migration.
+- On the large table after a compaction: Opus, and the case that shows the size only in an older migration.
 - Every framework form but plain SQL. They come from each framework's documentation, not from a run.
 - Whether "read how the repo deploys" finds the answer in a repo with no deploy config.
 
