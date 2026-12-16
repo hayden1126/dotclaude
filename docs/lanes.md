@@ -1877,7 +1877,8 @@ deadlock the same way, queue or not.
 
 `lane ls` prints `locks: <name> held by <line>` for an exclusive holder, one `locks: <name>
 shared by <line>` per shared holder (with the cap when set), and `locks: <name> queue: 1.
-exclusive <line>; 2. shared <line>` for the waiters in order. `lane park` refuses a lane that
+exclusive <line>; 2. shared <line>` for the waiters in order. A holder's `since` is when it got
+that lock, a waiter's when it joined that lock's queue. `lane park` refuses a lane that
 holds a lock in either mode or waits in a queue. Lock tickets (above) apply to `--shared` as
 they do to an exclusive run: checked before the run queues, spent at the acquire.
 
@@ -2634,7 +2635,7 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   `<common-dir>/lanes/_locks/<name>`, apart from the CLI's own `.lock`, taken in arrival order
   (`--shared` beside other shared runs; "Lock queue and shared holds"). The name must be listed in
   the config's `locks`, since a typo would split the mutual exclusion. Once it holds the lock, it
-  writes a holder line (lane id, `main`, or the checkout's kind and path; start time; command), which a waiting run and the
+  writes a holder line (lane id, `main`, or the checkout's kind and path; acquire time; command), which a waiting run and the
   `lane ls` footer show. There is no pid: each sandboxed command has its own pid namespace, so a
   pid would mislead. A run that ends clears the line while it still holds the lock, so a waiter
   doesn't name it; a `lane` killed by a signal it doesn't catch (SIGKILL, SIGHUP) leaves its line
