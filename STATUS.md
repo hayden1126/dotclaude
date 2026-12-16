@@ -717,8 +717,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     skills/exam-prep/templates/CHASSIS.md:169 gate hover on `(hover: hover) and (pointer: fine)`,
     which turns hover off in Brave-on-Windows' GPU-lost state (hover none with a mouse).
     frontend-ui-discipline moves to `not all and (pointer: coarse)` in practices' PR, with
-    headless evidence (practices lane, .lane/artifacts/hover-gate/RESULT.md). Not picked yet;
-    exam-prep's CHASSIS change also touches built hubs.
+    headless evidence (practices lane, .lane/artifacts/hover-gate/RESULT.md). Not picked yet for
+    frontend-motion. exam-prep's part is fixed by #234; built hubs keep their own copies.
   - **The gh-publish hook refuses a merge whose pinned sha holds a denylist entry** (bug report
     from Sapphire's lane docs, session fc6306c3, 2026-12-13; checked by the lead):
     `hooks/gh_publish_check.py` scans `UNSENT` flag values too (`--match-head-commit`, :215) with a
@@ -1160,18 +1160,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout):**
-  - **Lead resume point (2026-12-15 ~23:45Z, session range c5da5a6..HEAD):** first act: `lane ls`
-    bare, then wait for exam-prep-retro-4's message. #228 and #229 merged today and are installed.
-    **Merge order:** (1) exam-prep-retro-4 (no PR yet); (2) practices #231, #232, #233 in that
-    order; (3) commit-identity (open); (4) mac-tests PR 2, on the Mac. main is at 6391537
-    (#229). commit-identity is a `--private-fix` lane: every push from this repo asks until it closes.
-    - **exam-prep-retro-4** (working): suite (921 OK), trial and all eight browser
-      runs (257 tests, none skipped) green at e92ea20, lead read every log. In its merge turn since
-      2026-12-16 00:08Z. It messages on a red run or when its scan is done. Its steps: merge origin/main 6391537, carry the notes,
-      rerun the non-browser suite and a short trial, scan all of origin/main..HEAD against both
-      denylists (the lead runs the same scan before the install go; coursework lane), push ask,
-      install go from the lead, smoke, ready, merge ask.
-    - **practices** (parked, Keep open): #231 at ea3a4e0, #232 at 89e2e1d, #233 at 9ce337c, each
+  - **Lead resume point (2026-12-16 ~00:50Z, session range c5da5a6..HEAD):** first act: `lane ls`
+    bare, then wait for practices' message on its merge turn. #228, #229 and #234 are merged and
+    installed. **Merge order:** (1) practices #231, #232, #233 in that order; (2) commit-identity;
+    (3) mac-tests PR 2, on the Mac. main is at 85533e4 (#234). commit-identity is a
+    `--private-fix` lane: every push from this repo asks until it closes.
+    - **practices** (reopened 2026-12-16 for its turn, Keep open): #231 at ea3a4e0, #232 at 89e2e1d, #233 at 9ce337c, each
       trialled alone and scanned clean against both denylists (lead, 2026-12-15), never together;
       at its turn it trials each on top of the one before. #231's install smoke is in its PR body.
     - **mac-tests PR 2** (fix/mac-tests, origin/main..3c2db945, 5 commits, unpushed): waits for the
@@ -1202,6 +1196,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
       free on 2026-12-14), the OneDrive archive of cold karaoke research and ~/shadows on its own
       VHDX (~/scratch/research/wsl-onedrive-archive-2026-12-13.md); (f) the laptop GPU (11 Brave
       GPU-process crashes); (g) a STATUS.md trim.
+  - **2026-12-16: #234 (exam-prep-retro-4: round 4's retro, with study modes, a page per exam, the
+    lecture-plan checker and trace answers as tables) merged as 85533e4.** Suite and trial 921 OK,
+    browser runs 257 OK. Smoked from the branch, the new checker refusing three broken plans.
+    Chain: `lane sync-main 234` (e8364a5, no difference from main), reinstalled from main (settings
+    lost only the lane's paths, tmux unchanged), lane closed. Round 5 starts in a new lane from
+    ~/scratch/exam-prep/rounds/4/retro.md, with K04 and K05 on trial.
   - **2026-12-15: #229 (lr9: the tripwire walks the object stores, and a git timeout ends `lane`
     with one line instead of a traceback) merged as 6391537.** Trial at c1c09ce: lanes 1598, setup
     3254, pass 300 OK. Smoked at 8aff78b, with a live `lane sync`. Chain: `lane sync-main 229`
