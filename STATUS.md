@@ -1159,33 +1159,38 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   `claude -p` repro and the 2.1.285 boundary; the karaoke session's has the incident.
 
 ## Notes for next session
-- **Next (lead, main checkout): land practices #233, then commit-identity, as the lead plan
+- **Next (lead, main checkout): land commit-identity, then mac-tests PR 2, as the lead plan
   Hayden accepted says (approved by Hayden 2026-12-15).** The approval: ExitPlanMode in session 06815612,
   ~23:35Z; the plan's merge order is practices #231 to #233, commit-identity, mac-tests PR 2. It
   covers the lead's own steps only: each push and merge is still Hayden's, in the lane's window.
-  - **Lead resume point (2026-12-16 ~03:45Z, session range 5ff6e3e..HEAD):** first act: a bare
-    `lane ls`, then wait for practices' message with #233's trial log and head. #228, #229, #234,
-    #231 and #232 are merged and installed; main is at 66124ec. No install hold stands.
-    - **practices** (tab 13, Keep open): #233 (feat/practices-measure-first, 9ce337c) has the merge
-      turn: it merges main, carries the notes, then review and trial. **On its message:** read the
-      trial log (every suite's `OK`, exit 0), check that only STATUS.md changed after the trial's
-      head, scan all of origin/main..head and the PR text against both denylists
-      (`python3 -I .lane/artifacts/private-scan.py origin/main..HEAD <pr body>` from the lane root;
-      read the script first), then give the install go, valid once his push has landed. Smoke: a
-      held-back question shows the new sentence in item 1. Then ready, the merge ask, and a
+  - **Lead resume point (2026-12-16 ~04:50Z, session range 5ff6e3e..HEAD):** first act: a bare
+    `lane ls`, then wait for commit-identity's message with its trial log and head. #228, #229,
+    #234 and #231 to #233 are merged and installed; main is at c4ec9e5. No install hold stands.
+    Merge order: commit-identity, mac-tests PR 2, small-fixes.
+    - **commit-identity** (tab 12, `--private-fix`: every push from this repo asks Hayden until it
+      closes) has the merge turn: it merges main and carries the notes (dry merge with c4ec9e5
+      clean at 3de87e3), then review, trial, and one squashed commit before its first push, since
+      it fixes a private finding. Four suites were green before the merge; its record names three
+      more to run before ready (tests/pass, tests/mocks, tests/long_runs). Scope: private FINDINGS
+      HN1, LR9's leftover, the `lane lead` Ctrl-C item and the `--allow-account-switch` ask rule.
+      **On its message:** read the trial log (every suite's `OK`, exit 0), check that only STATUS.md
+      changed after the trial's head, read the commit message and PR text for anything that spells
+      out a private finding, scan all of origin/main..head and the PR text against both denylists
+      (`python3 -I .lane/artifacts/private-scan.py origin/main..HEAD <pr body>` in lane practices;
+      read the script first), then give the install go, valid once his push has landed. Smoke: the
+      push guard refuses a hostname-style author in a scratch repo. Then ready, the merge ask, and a
       background timer of about 45 minutes that ends in a reinstall from main if the merge still
       waits. Don't commit on chore/after-pr4 between a lane's trial and its merge: each new commit
       costs it another carry and push ask.
-    - **On `merged #233`:** the post-merge chain (the lanes skill, The lead step 7), no `lane done`
-      (Keep open). practices passes itself after each reinstall, so read `lane addr practices` right
-      before each send. After #233: the software-speed item (backlog), which practices plans and
-      Hayden approves.
-    - **commit-identity** (tab 12, `--private-fix`: every push from this repo asks Hayden until it
-      closes; its plan accepted in its window, session eb02d0a9): building and in review rounds, its
-      suites running now, unpushed. It also takes the `--allow-account-switch` ask rule (backlog).
-      It merges main once, at its turn after #233, not now, though `lane ls` says main-touched
-      (README.md only, dry merge clean; told). Scope: private FINDINGS HN1, LR9's leftover, and the
-      `lane lead` Ctrl-C item.
+    - **On its `merged #<n>`:** the post-merge chain (the lanes skill, The lead step 7) with `lane
+      done`, then mac-tests PR 2.
+    - **practices** (tab 13, Keep open): all its PRs are merged. It plans the software-speed item
+      (backlog), starting with outside research; Hayden approves the plan. It passes itself after
+      the reinstall, so read `lane addr practices` right before each send.
+    - **small-fixes** (tab 15, fix/small-fixes, opened 2026-12-16 on Hayden's yes): the gh-publish
+      sha fix, a lock's "since" stamped at the acquire, the 50 ms tmux test bound, in one PR. Built
+      at eaa0dc8, review clean, suites queued; it asks Hayden for its first push itself. Merges
+      after mac-tests PR 2. It and commit-identity both change skills/lanes/scripts/lane.
     - **The Mac** runs main 32ae2e0, reinstalled on Hayden's go (its lead's report, 2026-12-16
       ~02:20Z: setup rc 0, git email set). `isolatePeerMachines` is gone there. One follow-up is in private FINDINGS
       HN1. Its local
@@ -1203,14 +1208,16 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     - **Settled:** Hayden's "you do it" (2026-12-16): `Edit(~/.claude/rm-guard/**)` and
       `Edit(~/.cache/AMD/**)` are in settings.machine.json and live after a setup rerun.
       `isolatePeerMachines` was removed on his word 2026-12-11 and isn't in the PC's files.
-    - **Open with Hayden (none urgent):** (a) a lane for the gh-publish sha fix; (b) the
+    - **Open with Hayden (none urgent):** (b) the
       stale-install-hold fix; (c) a compaction with `sudo fstrim -v /` first (about 116 GB of slack;
       C: had 117 GB free on 2026-12-14), the OneDrive archive of cold karaoke research and ~/shadows
       on its own VHDX (~/scratch/research/wsl-onedrive-archive-2026-12-13.md); (d) the laptop GPU
-      (11 Brave GPU-process crashes); (e) a STATUS.md trim;
-      (f) asked 2026-12-16: a lane for three small fixes in one PR (the gh-publish sha fix, a lock's
-      "since" stamped at the acquire, the 50 ms tmux test bound), opening beside #233 and merging
-      after mac-tests PR 2.
+      (11 Brave GPU-process crashes); (e) a STATUS.md trim.
+  - **2026-12-16: #233 (practices: a predicted effect in an option is measured first, or called
+    unmeasured, in CLAUDE.md and the ask-check's checklist) merged as c4ec9e5.** Trial at 08bc432:
+    setup 3359 and the doc tests OK. Smoked from the branch, 5 of 5. Chain: `lane sync-main 233`
+    (eea1ebc, no difference from main), reinstalled from main (settings lost only the lane's paths,
+    tmux unchanged). The lane stays open.
   - **2026-12-16: #232 (practices tooling: a Research path may carry trailing words, where research
     goes in plan mode, L3r reads the head's review marker first) merged as 66124ec.** Trial at
     61b45c3: setup 3350, practices 343 OK. Smoked from the branch: `<path> (words)` reaches the plan

@@ -300,7 +300,7 @@ class RelayRecipe(unittest.TestCase):
             self.assertNotIn(word, p.stdout)
 
     def test_the_doc_names_the_transcript_dir_as_claude_code_spells_it(self):
-        # Claude Code turns each character of the cwd but a letter or digit into - (on HAYPC,
+        # Claude Code turns each character of the cwd but a letter or digit into - (on the PC,
         # ~/.claude/projects holds -home-hayden-dotclaude--claude-worktrees-... for
         # ~/dotclaude/.claude/worktrees/... and -tmp-deleg-fixture-11-eynck for a tempfile dir
         # with an _ in it).

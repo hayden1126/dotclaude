@@ -66,7 +66,7 @@ class NpxShim(unittest.TestCase):
         with open(real, "w") as f:
             f.write('#!/bin/sh\nfor a; do printf "%s\\n" "$a"; done\n')
         os.chmod(real, 0o755)
-        # The shim dir twice, as on HAYPC where ~/.local/bin is listed twice.
+        # The shim dir twice, as on the PC, where ~/.local/bin is listed twice.
         self.path = os.pathsep.join([self.shim_dir, self.shim_dir, self.real_dir, "/usr/bin",
                                      "/bin"])
         self.pwd_dir = os.path.join(self.tmp, "pwd bin")

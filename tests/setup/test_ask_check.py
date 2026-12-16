@@ -143,7 +143,7 @@ class Check(Harness, unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         self.cwd = os.path.join(self.tmp, "work")
         os.makedirs(self.cwd)
-        os.makedirs(os.path.join(self.tmp, ".git"))  # /tmp/.git exists on HAYPC: stop the walk
+        os.makedirs(os.path.join(self.tmp, ".git"))  # /tmp/.git may exist: stop the walk
         self.transcript = os.path.join(self.tmp, SID + ".jsonl")
         self.env = dict(os.environ, XDG_STATE_HOME=os.path.join(self.tmp, "state"))
         self.env.pop("GIT_DIR", None)

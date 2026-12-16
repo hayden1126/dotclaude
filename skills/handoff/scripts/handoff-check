@@ -153,7 +153,7 @@ def repo_filter(repo: lanelib.Repo) -> str | None:
     which status runs on a file the checkout routes to it. Global and system config, which the session can't write, may set
     one (git lfs install does). Unreadable config fails closed."""
     # git-lfs, a filter installed globally, runs an lfs.extension's commands: the repo's own
-    # count too (not probed: no git-lfs on HAYPC).
+    # count too (not probed: no git-lfs at hand).
     p = git(["config", "--show-scope", "-z", "--get-regexp",
              r"^(filter\..*\.(clean|process)|lfs\.extension\..*)$"], repo.toplevel)
     # -z: each entry is scope NUL key LF value NUL, since a value may hold a newline.

@@ -1210,7 +1210,8 @@ class StoreRecheckText(unittest.TestCase):
 class GateBeforeRefs(LanesRepo):
     """LR4: `new`, `done` and `park` move refs sandbox-off (a fetch, `worktree add -b`,
     `branch -d`), so each runs the tripwire first and refuses on a finding, here a reflog link
-    planted at the path of a ref the command would write, before any of its git runs."""
+    planted at the path of a ref the command would write, before any of its git runs. `adopt`
+    does the same (LR9)."""
 
     def test_new_done_and_park_refuse_on_a_finding(self):
         self.lane("new", "chart-fix")
@@ -1249,6 +1250,24 @@ class GateBeforeRefs(LanesRepo):
                 self.assertEqual(opened, [])
         self.assertFalse(os.path.exists(self.lane_path("api-docs")))
         self.assertEqual(self.lane_json("chart-fix")["state"], "active")
+
+    def test_adopt_refuses_on_a_finding_before_any_of_its_git(self):
+        # LR9: the tripwire comes first in adopt too.
+        path = os.path.join(self.root, "side")
+        self.git("worktree", "add", "-q", "-b", "side", path)
+        self.commit("SIDE.md", "side\n", cwd=path)
+        sha = self.git("rev-parse", "HEAD", cwd=path).strip()
+        loose = os.path.join(self.common, "objects", sha[:2], sha[2:])
+        self.assertTrue(os.path.isfile(loose), "side's commit is packed: the case needs it loose")
+        os.rename(loose, loose + ".real")
+        opened = fifo_readers(self, loose)
+        p = self.run_lane("adopt", path)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(f"objects/{sha[:2]}/{sha[2:]} is a fifo", p.stderr)
+        self.assertIn("No lane was adopted", p.stderr)
+        self.assertEqual(opened, [])
+        self.assertFalse(os.path.exists(os.path.join(path, ".lane")))
+        self.assertFalse(os.path.exists(os.path.join(self.common, "lanes", "side")))
 
     def test_new_checks_again_under_the_lock_before_worktree_add(self):
         # The store's full fetch of the base takes a while; a reflog link planted meanwhile at
