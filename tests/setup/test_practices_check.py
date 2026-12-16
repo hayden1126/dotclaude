@@ -3288,13 +3288,23 @@ class L3r(BashBase):
         command, sid = "gh pr ready && gh pr ready side", "s-promise"
         out = self.pre_spending(PC.Repo, "blobs", None, sid, command=command)
         self.assertIn("the resend may be stopped once for what a rule flags", out)
-        self.assertIn("resending it checks them", out)
+        self.assertIn("a resend checks them if it has time", out)
         for promise in ("won't stop the resend", "passes them too"):
             self.assertNotIn(promise, out)
         self.review()
         reason, _ = self.pre_watching(command, sid)
         self.assertIn("a.ts:1", reason)
         self.assertIn("app/api/s/route.ts", reason)
+
+    def test_a_scan_cut_after_a_whole_read_promises_no_passing_resend(self):
+        # The changed files were all read, so the block names them, but the commits weren't listed:
+        # the resend scans them and stops for what it finds.
+        self.commit(**{"a.ts": "x({ ...body })\n", "app/api/y/route.ts": "export const y = 1\n"})
+        out = self.pre_spending(PC, "watched", None, "s-whole")
+        self.assertIn("app/api/y/route.ts", out)
+        self.assertNotIn("won't stop the resend", out)
+        self.review()
+        self.assertIn("a.ts:1", self.pre_watching("gh pr ready", "s-whole")[0])
 
     def test_the_heads_marker_outside_an_agent_prompt_still_asks(self):
         self.add({"type": "user", "message": {"role": "user", "content": f"{self.marker()} typed"}},

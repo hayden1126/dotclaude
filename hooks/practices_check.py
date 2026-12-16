@@ -2279,7 +2279,7 @@ CUT_NOTE = ("The time budget ran out before this check read every commit, so som
             "checked; these are the findings it read.")
 LEFT_NOTE = "The pushes and PR calls after that point in this command weren't checked either; "
 LEFT_PASS = "resending it unchanged passes them too."
-LEFT_CHECK = "resending it checks them."
+LEFT_CHECK = "a resend checks them if it has time."
 UNREAD = "unread"  # ends the cut key of a scan that never listed its commits: no resend meets it
 
 
@@ -2798,8 +2798,10 @@ def review_delta(repo, diff, prior, mb, base):
 
 def review_block(touched, mb, head, branch, shown=8, prior=None, beside=None):
     """The deny's text. A skill with no paths is to find its own (a read the budget cut short);
-    beside is then the folder of the repo's own skills, when this pass didn't load them. With prior, the commit last reviewed, it asks for the delta alone, naming
-    every file: the marker clears them all, so none may hide behind "and N more"."""
+    beside is then the folder of the repo's own skills, when this pass didn't load them. With
+    prior, the commit last reviewed, it asks for the delta alone, naming every file: the marker
+    clears them all, so none may hide behind "and N more". It never says the resend passes: the
+    commits are scanned after this is built, and that scan can be cut and stop the resend."""
     if prior:
         shown = None
     check = ("Read its SKILL.md, check every must-hold line against the changed code, and report "
@@ -2824,11 +2826,11 @@ def review_block(touched, mb, head, branch, shown=8, prior=None, beside=None):
     lead = ("[practices:L3r] This PR changed code that practices skills own since its last "
             "review. Start a reviewer (the Agent tool) with the block below in its prompt; a "
             "smaller model such as Sonnet is enough for a delta. Fix what it reports, then "
-            "resend; this check won't stop the resend." if prior else
+            "resend." if prior else
             "[practices:L3r] This PR changes code that practices skills own, and no reviewer "
             "agent has checked it against them in this session. Start a reviewer (the Agent "
-            "tool) with the block below in its prompt, fix what it reports, then resend; this "
-            "check won't stop the resend." if all(p for _, p in touched) else
+            "tool) with the block below in its prompt, fix what it reports, then resend."
+            if all(p for _, p in touched) else
             "[practices:L3r] This check ran out of time before it had read all this PR changes, "
             "so it can't tell which practices skills own it. Start a reviewer (the Agent tool) "
             "with the block below in its prompt, fix what it reports, then resend. The PR's "
@@ -3763,7 +3765,8 @@ def bash_pre(event):
                     reasons += notes
                 # The calls after a cut go unchecked; each gets a key tied to the cut, so the
                 # resend of this command over the same commits passes them, as the deny says. A
-                # cut before the commits were listed names none, so then the resend checks them.
+                # cut before the commits were listed names none, so then the resend checks them,
+                # unless its own budget runs out first.
                 if ctx["cut_at"] is not None:
                     levels = ["push"] * len(pushes) + ["L3r"] * len(ghs)
                     left = [unchecked_key(ctx, lv, n) for n, lv in enumerate(levels)
@@ -3772,7 +3775,7 @@ def bash_pre(event):
                         listed = not ctx["cut"].endswith(f"|{UNREAD}")
                         log("scan-truncated", f"{len(left)} later calls in this command went "
                             "unchecked after the cut; a resend "
-                            + ("passes them unscanned" if listed else "checks them"))
+                            + ("passes them unscanned" if listed else "checks them if it has time"))
                         cut_keys += left
                         if reasons:
                             reasons.append(LEFT_NOTE + (LEFT_PASS if listed else LEFT_CHECK))
