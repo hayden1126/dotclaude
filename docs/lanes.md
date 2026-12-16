@@ -581,8 +581,8 @@ sessions in the main checkout"), so no lane could send `merged #N`. The tab bar 
 lane was told to pick `main:@3` from the refusal.
 
 Hayden's rule: **the lead is the last main-checkout session to act as lead.** A bare `lane init`,
-`new`, `adopt`, `open` (not `--print`), `done` or `park` that succeeds records the Claude session above
-it, and `lane lead` does so on purpose. The other two candidates lose on the one real case:
+`new`, `adopt`, `open` (not `--print`), `done`, `park` or `handover` that succeeds records the Claude
+session above it, and `lane lead` does so on purpose. The other two candidates lose on the one real case:
 
 | Situation | Last to act | Oldest | None until Hayden picks |
 |---|---|---|---|
@@ -1549,21 +1549,31 @@ its commit, the repo turns on per-worktree config (git would then read a file a 
 can write), or another sync-main holds the store's lock. It also refuses on any tripwire
 finding, checked at the start and again right before each ref it moves in the shared repo.
 
-**The tripwire.** sync-main, `lane new`, `done`, `park` and `handover`, `lane ls`, handoff-check
-and setup.sh each check the shared git dir for signs it may serve content no remote showed
-(DA15/DA16). `new`, `done`, `park` and `handover` refuse on a finding before any git of theirs
-moves a ref, `lane ls` prints a `git:` line per finding, handoff-check fails with one FAIL per
-finding in a lanes repo, and setup.sh refuses to install. It also flags a symlink directly under
-`worktrees/` (an entry there is always a dir, and `git worktree prune` deletes through a link:
+**The tripwire.** sync-main, `lane new`, `done`, `park` and `handover`, `lane lead` and `lane sync`
+where they read or publish the lead's notes, `lane ls`, handoff-check and setup.sh each check the
+shared git dir for signs it may serve content no remote showed (DA15/DA16). `new`, `done`, `park` and `handover` refuse on a finding before any git of theirs
+moves a ref. So does `lane lead` before it fetches the lead's notes, again before it compares them
+with this device's, and again before it writes them, and so does a sync that publishes those
+notes, before it reads them from the shared object store: nothing is pushed then, and the sync
+`lane lead` or a lead act ends with only warns. `lane ls` prints a `git:` line per finding,
+handoff-check fails with one FAIL per finding in a lanes repo, and setup.sh refuses to install. On a finding, `lane ls` prints only its
+`git:` lines, leaving out the board and every line after it (`--json` and `--check` refuse), and
+handoff-check skips its other checks, since their git could hang on a fifo planted over an object
+it reads (LR9). It also flags a symlink directly
+under `worktrees/` (an entry there is always a dir, and `git worktree prune` deletes through a link:
 LR3), one anywhere under `logs/` or a worktree's `logs/` (a reflog write outside the sandbox follows
 it: LR4), one directly in the shared git dir (a fetch writes `FETCH_HEAD` through it: LR5), and one
 anywhere under `refs/` (update-ref creates a ref file through it: LR6). Anywhere in the shared git
-dir but its object stores and `lanes/`, it flags a fifo, which git never makes, and any other
+dir but `lfs/` and `lanes/`, it flags a fifo, which git never makes, and any other
 symlink but one in the shared dir's or a submodule's `hooks/` and an editor's lock link (`.#name`)
 (LR8). A socket, a dir and a char device pass: git keeps a socket of its own there when its
 fsmonitor daemon runs (macOS), and the sandbox's own mounts over protected paths read as char
-devices. The object stores (`objects/`, `lfs/` and a submodule's `objects/`) are not walked, and git
-never reads `lanes/`, the lane CLI's own store. The lane CLI's fetches write no `FETCH_HEAD` at all.
+devices. In the object stores (`objects/` and a submodule's `objects/`) it flags anything but a
+regular file or a dir: git opens a loose object or a pack wherever a fetch or an update-ref needs
+it, so a fifo there stalls it and a link makes it read the object from elsewhere (LR9), and a
+submodule store's `info/alternates` that is not blank, as the shared dir's. git-lfs's
+store (`lfs/`) is not walked, and git never reads `lanes/`, the lane CLI's own store. The
+lane CLI's fetches write no `FETCH_HEAD` at all.
 setup.sh also sets
 `core.useReplaceRefs false`, `gc.auto 0` and `maintenance.auto false` in the global git config:
 `gc --auto`, which a fetch, pull, merge or commit otherwise starts, runs that prune (LR3). The
@@ -1606,7 +1616,19 @@ find out who made it before anything else runs git in that repo.
   holds the store's lock (which it may wait minutes for), right before its base fetch's ref and
   reflog writes, which then sit behind that check across the network round trip, and again
   under the lanes lock right before `git worktree add -b`. `done`, `park` and `handover` check
-  once, at their start, so their span runs from there to the write. None of this closes it.
+  once, at their start, so their span runs from there to the write. `lead` checks right before it
+  writes the notes it pulled. None of this closes it.
+- In the same way, a fifo planted in `objects/` after the last check, at the path of an object
+  a fetch is about to bring, stalls that fetch (LR9). The git calls of `new`, `done`, `park`,
+  `handover`, `lead`, `sync` and sync-main have timeouts, so the command stops with a line naming
+  the git call and pointing at `lane ls`, which then shows the fifo. In the sync `lane lead` or a
+  lead act ends with, that line is a warning and the command goes on.
+- The object stores' walk costs one lstat an entry, and with `gc.auto` at 0 loose objects pile
+  up: dotclaude's `objects/` held 25,193 entries on 2026-12-13, walked in about 57 ms (warm
+  cache). `git repack -d` packs the reachable ones and removes their loose copies, which brings
+  the cost back down; unreachable loose objects stay.
+- git-lfs's store (`lfs/`) is not walked: there was no git-lfs to probe what it keeps there,
+  and a false finding would stop the lead.
 - The setup command runs with the user's environment, and any git it runs finds its config
   through the lane's admin dir pointer under the shared git dir, which a lane can rewrite while
   the setup runs (residual of LR7). Pinning git's common dir for the setup would aim any git it
@@ -1636,7 +1658,9 @@ any lane's sandbox can write. Then the config's setup command runs in it sandbox
 session `lane open` starts there loads the tree's `.claude/` config, whose hooks run outside the
 sandbox too. So every `new`, with a setup command or none, first fetches the base branch from
 the remote into a fresh store (`new.git`, beside sync-main's under the same lock and settings
-rules), and requires the commit ls-remote named to be on it. A `new` that finds the lock held
+rules), and requires the commit ls-remote named to be on it. A `new --reuse-branch` whose branch
+origin has fetches that branch too, in the same fetch, requires its `ls-remote` commit to be on
+it, and checks the lane out from that commit, so the check below is against its tree. A `new` that finds the lock held
 waits for it, up to five minutes, and says so; sync-main still refuses at once. Holding it,
 `new` gives the lanes lock 30 s, then refuses, so a stuck sandboxed `lane claim` can't hang
 every `new`. Without both settings rules, or while an install's window flag is there (the
@@ -1949,7 +1973,7 @@ A repo or machine config it can't read goes under `errors`, the rest still print
 1. It runs sandboxed. The thermal log's WSL sampler (docs/thermal-log.md) calls it every 15 s
 and logs the answer, so the shape is a contract: add keys, never rename them.
 
-## Lanes on several devices (lane two-machine, PRs 3a, 3b and 3c-1, 2026-12-08)
+## Lanes on several devices (lane two-machine, PRs 3a, 3b, 3c-1 and 3c-2, 2026-12-08)
 
 Lanes may run on several devices, and a lane may change hands between devices and people
 (decisions in the lane's record, 2026-12-05 and 2026-12-07). Each device has its own lanes
@@ -1966,7 +1990,9 @@ stay out of them.
 **Layout:** one branch per device, `device/<name>`, so two devices never push the same ref. Each
 holds `projects/<key>.json` per project, where key is `owner__name` for a GitHub remote and
 `url-` plus 16 hex of the URL's sha256 for any other. A file lists the device's live lanes in that
-repo (id, branch, since, parked), its device, person, project URL and `updated` (UTC).
+repo (id, branch, since, parked), its device, person, project URL and `updated` (UTC). Beside it,
+`projects/<key>.notes/` holds the lead's notes when this device holds the newest lead claim
+(below).
 
 **`lane sync`** (bare, an excluded command with an allow rule) fetches every `device/*` branch
 into `coord.git` in the stores' dir (`~/.local/state/dotclaude/verified`, beside sync-main's and
@@ -2001,11 +2027,22 @@ matches its rows by branch, and a lane handed over keeps the branch the giver's 
 **`lane new` in an opted-in repo** names the branch `lane/<id>` (the shared-lane branch the push
 guard lets a lane push without asking). It refuses an id another device lists in the snapshot,
 and a branch origin already has (`ls-remote`), unless `--reuse-branch`: the receiver's side of a
-handover (the giver's `lane handover`, below). A reused branch still starts at the base,
-which is what `new` verifies the checkout against (LR7); `new` then prints the `git merge
-origin/lane/<id>` that brings the giver's commits, run in the lane (a plain merge: main may have
-moved since the giver branched, and the merge still pushes as a fast-forward of origin's branch). A snapshot that
-can't be read only warns: the ledger is display only.
+handover (the giver's `lane handover`, below). With `--reuse-branch`, in any repo, opted in or
+not, `new` asks origin for the branch, and when origin has it the lane starts at the commit
+`ls-remote` named, with the giver's commits and nothing to merge. That commit is what `new`
+verifies the checkout against (LR7): the store fetches the branch beside the base, and the
+commit must be on it as fetched. The record's `base_sha` stays the base's commit. Without such a
+branch on origin, the lane starts at the base as any other, and so it does when origin's tip is
+already in the base as the store fetched it (an old, merged PR's branch origin kept, on a reused
+name), and when origin's tip is the head of a merged or closed PR (`gh pr list --head <b> --state
+all`, matched by `headRefOid`) and of no open one (a squash merge leaves the tip out of the base's
+history): `new` says so in one line and verifies the checkout against the base. A tip pushed past
+its merged PR's head (a `Keep open:` lane's follow-ups) starts the lane at the tip, and a
+same-named PR from a fork, with another head, decides nothing. When
+gh can't answer, the lane starts at the base too, and the line names the `git merge
+<remote>/<b>` that brings the giver's commits. A local branch of that name still
+makes `git worktree add -b` refuse. A snapshot that can't be read only warns: the ledger is
+display only.
 
 **Handing a lane over (PR 3c-1, 2026-12-11).** The lead runs a bare `lane handover <id>` from
 the main checkout to move a lane to another device or person. It has `park`'s gates (a clean
@@ -2013,7 +2050,7 @@ tree, HEAD pushed, a passing `handoff-check --gate`, no session that came after 
 took input besides its launch prompt (`launch_gate`, run again after the survey as `park` runs
 it), no `handoff?`, no lock the lane holds, no install hold, no busy or waiting session), where pushed means stricter than `park`'s: HEAD is an
 ancestor of origin's own `refs/heads/<branch>` (asked with `ls-remote`, then fetched), since the
-receiver merges `origin/<branch>`; an open PR's head or a HEAD already in the base doesn't
+receiver's lane starts there; an open PR's head or a HEAD already in the base doesn't
 count, and the refusal names the plain `git push origin <branch>`. Plus `done`'s tamper and worktreeConfig
 checks and its worktree checks (no `.lane-next`, not locked, no submodules), all before any
 signal. It holds the lane's finishing lock, as `done` does. Then it ends the lane's sessions as
@@ -2025,10 +2062,12 @@ removal, or a worktree deleted by hand) hands over as `done` closes one: the gat
 the tree or its record (the clean tree, handoff-check, `launch_gate`, `handoff?` and the worktree checks) are
 skipped, no git runs in the missing path, nothing is signalled, and HEAD must still be on
 origin's branch. Its last step publishes the ledger, which drops the lane (its worktree
-is gone). On the receiving device: a bare `lane sync`, then `lane new <id> --reuse-branch` (with
-`--branch <b>` when the branch isn't `lane/<id>`), then the `git merge origin/<branch>` that
-`new` prints. Before the giver's ledger drops the lane, the receiver's `new` refuses the id
-(another device lists it). A lane the lead only wants out of its cap slot parks instead, and a
+is gone). On the receiving device, in a repo opted in with `--push-ok`: a bare `lane sync`,
+then `lane new <id> --branch <b> --reuse-branch`; elsewhere that `lane new` alone (no ledger
+lists lanes there). The handover names `--branch` even for `lane/<id>`: whether `new` defaults
+to `lane/<id>` is the receiving device's opt-in, which may differ from the giver's. The
+new lane starts at origin's branch. Before the giver's ledger drops the lane, the receiver's
+`new` refuses the id (another device lists it). A lane the lead only wants out of its cap slot parks instead, and a
 lane whose lead messages it to park runs `lane park --self` ("Parked lanes").
 
 **`lane trial --remote <id>`** merges another device's lane: origin's `lane/<id>` as last
@@ -2063,7 +2102,9 @@ device name `lane init` would refuse. The tab bar strips the key as it strips a 
 
 **The lead claim.** An explicit `lane lead` stamps a claim (its time, beside the lead record in
 the state dir, which no sandboxed Bash can write). On a device with a coordination repo it then
-runs the sync to publish it, and a failed sync only warns: the lead is taken here either way. The
+runs the sync to publish it. A failed publish warns and takes the claim back to the one stamped
+before (removed when there was none): the lead is taken on this device only ("The lead's notes",
+below). The
 lane-identity hook's heal on a resume (`lane lead --expect-sid`) moves the lead record but never
 stamps the claim, so a resume on one device can't take the lead back from another device that
 claimed it since. The claim publishes from every repo: an opted-in repo's ledger carries it beside
@@ -2097,6 +2138,73 @@ in the meantime included, so the lead goes back to that device. `lane lead` does
 such a claim: its stamp would then sit more than 5 minutes ahead of every correct clock and be
 left out there too. The fix is the skewed device's clock.
 
+**The lead's notes (PR 3c-2, 2026-12-13).** The lead's STATUS.md and PLAN.md, committed on the
+lead branch, move with the lead between devices through the coordination repo, never through a
+public ref (the lead branch is never pushed). Every sync that publishes first reads every
+device's ledger as just fetched: when this device's claim is the newest (the rule above), its
+ledger carries `projects/<key>.notes/` with STATUS.md and PLAN.md and a `meta.json` (branch,
+commit, claim, UTC time, each file's sha256). The notes are the main checkout's working-tree
+STATUS.md and PLAN.md (read without following a link), and only while the main checkout has the
+branch its STATUS.md's `Lead branch:` line names checked out and both files are byte for byte the
+ones committed at that branch's tip (a file missing on both sides counts as equal). Every ref
+(`refs/heads/*`, `refs/remotes/*`, HEAD) sits in the shared git dir, which any lane's sandbox can
+write, so a lane could commit its own STATUS.md onto the lead branch; it can't write the main
+checkout's tree. When the check fails (another branch checked out, uncommitted edits, a tip that
+differs from the tree), the sync warns once with the reason, publishes no new notes and leaves
+the ones it published before as they are, unless another device has claimed the lead at or
+after the claim they went out under (their `meta.json` names it) and that claim isn't the one
+this device holds now: those are an earlier lead period's, so the sync removes them and says
+which device claimed since, and they never go out as the newest claim's. The warning says what
+the push did: kept, removed, none published before, or nothing pushed. When this device's claim isn't the newest, the sync
+removes its notes. Each blob is hashed again before it goes, and one whose bytes don't hash to
+its name (a loose object a lane planted) refuses the sync, as a file past 1 MiB and a tripwire
+finding do: nothing is pushed. A ledger whose lanes, claim and notes are unchanged (meta.json's time aside) pushes
+nothing. The snapshot holds ledgers only, so the notes never reach `coord.json`. After each push
+or pull, the device records the sha256 of both files (its base) in `lead-notes.json` beside the
+claim in the state dir.
+
+Taking the lead over: the giving lead runs a bare `lane sync` before it stops, so its last notes
+are published. Then the taking device's explicit `lane lead` (from the lead's session, in the
+main checkout) runs the tamper checks, fetches, and reads the notes of the device whose claim is
+newest, ranked with this device's own claim (the rule above): when this device's own claim is the
+newest (it took the lead since), nothing is pulled, so an older lead's notes, still on its device
+branch until its next sync, never land over this device's. A file that doesn't match its
+meta.json's sha256 refuses. It compares them with
+its own notes (the main checkout's working tree when it has the lead branch checked out, else
+the branch's tip) and its base (with no `lead-notes.json`, the base tip's notes, since a lead
+branch that differs from main only by notes loses nothing). The base tip is the commit the
+remote names now (`ls-remote`), read from the shared store with the commit, its tree and each
+blob hashed again, never `refs/remotes/origin/main`, which any lane can move. When the remote
+can't be asked, or the store lacks that commit, or an object doesn't hash to its name, there is
+no base tip to fall back on, and a refusal says so:
+
+- no notes there, or no coordination repo: the lead is taken as before;
+- theirs equal this device's notes or its base: nothing to pull;
+- this device's notes equal its base, or the base tip's (nothing unmerged to lose, as after its
+  lead branch merged and main's notes moved on): it writes theirs into the main checkout and
+  commits only those two files on the lead branch (`STATUS, PLAN: the lead's notes, taken over at
+  <commit>`, naming no device, since a lead branch may be pushed), then records them as its base;
+- else both sides changed: it refuses, naming both commits and times, and takes no lead. Make
+  the lead branch's STATUS.md and PLAN.md hold both sides (the refusal names the `git show` of
+  theirs in the coordination copy), commit, and rerun `lane lead`.
+
+Before writing anything, it also refuses when the main checkout isn't on the lead branch or
+either file has uncommitted changes (a lead branch moved under the checkout reads as those), or
+when git has no `user.name` or `user.email` set: git would guess an address from the hostname, and
+the lead branch's commits reach public PRs. `lane sync-main` refuses on that too, before its merge
+commit. A device with no local lead branch (its first take-over)
+is told the exact `git switch --no-track -c <lead> origin/main` to run (tracking origin/main would
+let a plain push aim at main under some `push.default` settings); `lane lead` never switches branches
+itself. Then it takes the lead and syncs, which publishes the notes from here. When the fetch
+fails (offline, or the coordination repo unreachable), the lead is taken on this device only: no
+claim is stamped, so other devices still see their lead and this device publishes no notes over
+ones it never read. So it is when the fetch works but the sync that publishes the new claim fails
+(or the second one, after a stamp past a claim ahead): the claim is taken back to the one stamped
+before (removed when there was none), since a claim no other device saw would win this device's
+later syncs and publish its notes over newer ones. Rerun `lane lead` once the sync works. The
+`--expect-sid` heal and the
+implicit take of a lead act never pull.
+
 **`lane addr` for a session on another device.** `lane addr lead`, when the newest claim is
 another device's, and `lane addr <id>`, for a lane no record here holds that another device
 lists, print the key (`<project>/lead/<device>`, the claim's device, or `<project>/<id>`) on stdout instead of a `uds:` address.
@@ -2128,7 +2236,23 @@ next sync), `lane init --no-push-ok`, and a bare `lane sync` again. `--push-ok` 
 standing push OKs (the lead branch, and `lane/<id>` branches for `lane new`) until the opt-out, so
 run the four back to back, with no session pushing or running `lane new` meanwhile. Keep one clone per project per device, with its lanes as worktrees. A session with no summary yet (no
 cached label and an empty prompt) is titled with the bare key, which the send rule misses until
-its next prompt.
+its next prompt. A `lane lead` whose fetch fails takes the lead on this device only and stamps
+no claim: other devices still name their lead, and this device's syncs publish its notes only
+while a claim it stamped earlier is still the newest, so they never pass over notes it never
+read. Rerun `lane lead` once the fetch works to claim the lead and pull the newest notes. A
+`lane lead` whose claim publish fails takes its claim back, as above; when the coordination repo
+did take the push and only the reply was lost (or the first sync published and the second
+failed), it holds the newer claim while this device keeps the older one, and this device's next
+sync republishes the older one. A
+`lane handover` rerun once the worktree is gone judges and names the branch in `handoverBranch`,
+which lives in `lane.json`, so a lane's sandbox can write it. It is read only then, at the same
+trust as `lane.json`'s `branch`, which every handover names. Whatever branch the receiver is
+told, its `lane new --reuse-branch` verifies the checkout against origin's tip of it, fetched into
+a fresh store no lane can write (LR7), so a wrong name gets origin's branch of that name, never
+unverified bytes. The notes' check compares the main checkout's working-tree bytes with the
+blobs at the lead branch's tip, with no checkout filter applied: in a repo whose `core.autocrlf`
+or `.gitattributes` (a `text`, `eol` or smudge filter) changes STATUS.md or PLAN.md on checkout,
+the two never match, so no new notes are published and each sync warns why.
 
 ## macOS (lane macos-port, 2026-11-30)
 
@@ -2367,7 +2491,9 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   lane on a merged PR's old head showed as that PR merged, which can start a false post-merge
   chain (lane branch-reuse, 2026-10-19). It asks after the fetch has proved the network up, and
   refuses when gh still can't answer (no login, a remote off GitHub, a reply that won't parse),
-  as it does on a failed fetch. `--reuse-branch` skips the check (Hayden's picks) and marks the
+  as it does on a failed fetch. `--reuse-branch` skips the refusal (Hayden's picks), starts the
+  lane at origin's branch when origin has it and its tip is no merged or closed PR's head, or is
+  also an open one's ("Lanes on several devices"), and marks the
   lane `reused` in `lane.json`, so `ls` judges its merges past a full PR list as an adopted
   lane's ("What it can't tell"). After the setup (which may set a `core.hooksPath`), `new` checks the
   worktree as the excluded-command guard will judge the lane's own calls, prints the Edit deny

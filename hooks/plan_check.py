@@ -13,13 +13,21 @@ What it checks, in order:
            carry emphasis (`**none needed:** why`), and its label may end in `:`, `-`, an en or
            em dash, `,`, `;`, `.`, `(` or a plain space (`None needed - a typo fix`). A path may
            also be a markdown link's target; it is absolute, `~/...`, or relative to the project
-           dir (CLAUDE_PROJECT_DIR, else the payload's cwd). Only the first line counts, so with
-           several paths the first must hold. With several Research sections, only those at the
-           shallowest Research heading level count (a step's own `### Research` under the plan's
-           `## Research` is plan text): a valid path in any of them allows, else the last valid
-           skip is a skip, else the last one's problem is the reason. One exception: a plan whose
-           first heading is an H1 "Research" that is no valid section, with an H2 Research
-           below, is titled Research, and that H1 is dropped first.
+           dir (CLAUDE_PROJECT_DIR, else the payload's cwd). A bare path may carry trailing words
+           (`<path> (the record below)`): when the whole line is no file, its first
+           whitespace-delimited token is tried when it looks like a path (absolute, `~`, `./`, or
+           holding a `/`), less one trailing `.`, `,`, `;` or `:`, and a deny names that token. A
+           link or backticked path may lead trailing words too. So a path with spaces holds bare
+           only as the whole line, else in backticks or as a link with its target in `<...>`
+           (`[notes](<my notes.md>)`). Known limits of that fallback: a root file with no `/`
+           (`NOTES.md (x)`) isn't tried, so name it bare or in backticks; and prose that starts with
+           an existing file's path (`hooks/x.py: pending`) allows, as a bare existing path always
+           has. Only the first line counts, so with several paths the first must hold. With several
+           Research sections, only those at the shallowest Research heading level count (a step's
+           own `### Research` under the plan's `## Research` is plan text): a valid path in any of
+           them allows, else the last valid skip is a skip, else the last one's problem is the
+           reason. One exception: a plan whose first heading is an H1 "Research" that is no valid
+           section, with an H2 Research below, is titled Research, and that H1 is dropped first.
   skip     The section says `none needed: <why>`, and the plan text outside the section names a
            scope trigger (TRIGGERS): denied once, marker [practices:RESEARCH:skip], listing the
            words found. The model researches and links the file, or resends unchanged to confirm
@@ -142,7 +150,9 @@ FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 NONE_NEEDED = re.compile(r"none[ -]needed(?![A-Za-z0-9-])(?:\*{1,2}|_{1,2})?\s*"
                          r"[:\-–—,;.(]?(?:\*{1,2}|_{1,2})?(.*)", re.I | re.S)
 LEAD = re.compile(r"(?:(?:>|[-*+](?=\s)|\d{1,9}[.)](?=\s))\s*)+")  # linear: each starts non-space
-LINK = re.compile(r'\[[^\]]*\]\(\s*<?([^)<>"]+?)>?(?:\s+"[^"]*")?\s*\)[.,;]?')
+# Linear: a bracketed target may hold spaces, a bare one can't (as in CommonMark), so no part
+# of the target can also be read as the title's leading space.
+LINK = re.compile(r'\[[^\]]*\]\(\s*(?:<([^<>\n]+)>|([^\s()<>"]+))(?:\s+"[^"]*")?\s*\)[.,;:]?')
 LETTER = re.compile(r"[^\W\d_]")
 
 # The transcript reader, as hooks/ask_check.py's: entries from the end back, until TAIL_MAX
@@ -207,31 +217,52 @@ def sections(plan):
 
 def unwrap(line):
     """The line without its leading quote and list markers (`>`, `-`, `*`, `+`, `1.`, `1)`)
-    or backticks around the whole of it."""
+    or backticks around the whole of it as one span (so `a` and `b` keeps its backticks)."""
     m = LEAD.match(line)
     line = line[m.end():].strip() if m else line
-    if len(line) > 1 and line.startswith("`") and line.endswith("`"):
-        line = line.strip("`").strip()
-    return line
+    m = re.fullmatch(r"(`+)([^`]+)\1", line)
+    return m.group(2).strip() if m else line
 
 
 def none_needed(line):
     """None when line isn't a skip; else its why (empty when it gives none). Emphasis around
     the label or the whole line is dropped: `**none needed:** why`, `__none needed__: why`,
-    `*none needed: why*`."""
-    m = NONE_NEEDED.match(re.sub(r"^(?:\*{1,2}|_{1,2})", "", line))
+    `*none needed: why*`, and so are backticks around the label alone, its separator inside
+    or out (`none needed`: why, `none needed:` why, **`none needed`**: why)."""
+    line = re.sub(r"^(?:\*{1,2}|_{1,2})", "", line)
+    line = re.sub(r"^`(none[ -]needed[ \t]?[:\-–—,;.]?)`", r"\1", line, flags=re.I)
+    m = NONE_NEEDED.match(line)
     if not m:
         return None
     return re.sub(r"(?:\*{1,2}|_{1,2})$", "", m.group(1).strip())
 
 
 def path_of(line):
-    """(the path the line names, whether it is marked as one: a link target or backticks)."""
+    """(the paths the line may name, in the order tried, whether it is marked as one). A marked
+    line, a link target or backticks around the whole line or leading it before trailing words,
+    names one path. An unmarked line names itself, then its first whitespace-delimited token
+    without one trailing `.`, `,`, `;` or `:` when that differs and looks like a path
+    (looks_like_path), so `<path> (the record below)` names <path> and `TODO: later` doesn't
+    name TODO, while a path with spaces holds only as the whole line, in backticks or as a
+    link whose target is in `<...>`."""
     m = LINK.fullmatch(line)
     if m:
-        return m.group(1), True
+        return [m.group(1) or m.group(2)], True
     m = re.fullmatch(r"`([^`]+)`[.,;]?", line)
-    return (m.group(1).strip(), True) if m else (line, False)
+    if m:
+        return [m.group(1).strip()], True
+    # a link or backticked path that leads the line, words after it: the lead is the path
+    m = LINK.match(line)
+    if m and line[m.end():m.end() + 1].isspace():
+        return [m.group(1) or m.group(2)], True
+    m = re.match(r"`([^`]+)`[.,;:]?(?=\s)", line)
+    if m:
+        return [m.group(1).strip()], True
+    words = line.split()
+    token = words[0] if words else line
+    if len(token) > 1 and token[-1] in ".,;:":
+        token = token[:-1]
+    return ([line, token] if token != line and looks_like_path(token) else [line]), False
 
 
 def looks_like_path(path):
@@ -264,7 +295,9 @@ def quote(text):
 
 
 def judge_one(plan, found, project):
-    """One Research section's verdict, as judge's."""
+    """One Research section's verdict, as judge's. A path line allows when any path it names
+    (path_of) is a research file; else the deny names the last one tried: on an unmarked line
+    with trailing words, the first word when it looks like a path, else the whole line."""
     first, start, end, _ = found
     if not first:
         return "missing", "The plan's Research section is empty."
@@ -276,10 +309,12 @@ def judge_one(plan, found, project):
                                "(empty why).")
         lines = plan.splitlines()
         return "skip", "\n".join(lines[:start] + lines[end:])
-    path, marked = path_of(line)
-    full = resolve(path, project)
-    if full and is_research_file(full):
-        return "allow", full
+    paths, marked = path_of(line)
+    for path in paths:
+        full = resolve(path, project)
+        if full and is_research_file(full):
+            return "allow", full
+    path = paths[-1]
     if marked or looks_like_path(path):
         return "missing", ("The plan's Research section names a path that isn't a non-empty "
                            f"file (path not found: {quote(path)}).")

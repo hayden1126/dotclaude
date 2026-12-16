@@ -1,6 +1,6 @@
 # STYLE: how the notes are written
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 Content only: pedagogy, wording and structure. The look (layout, palette, components, how figures
 are drawn) is `CHASSIS.md`'s, since the two change at different speeds. A hub keeps a copy in
@@ -129,7 +129,7 @@ from later corrections. A retired rule is struck through and keeps its number. A
   memorization or format statement, or marked inferred with the reason. Where the exam-format
   statement says which is which, each section's Must-know list ends with two list items, a
   "Written from memory:" line and then a "Provided on the exam:" line, inside the list, where the
-  Review view shows them. The notes, the cram order and the exam-day map
+  Review view shows them. The notes, the cram order, the lecture plan and the exam-day map
   carry the same label.
 - **S34. The concise box.** Each subsection but the Must-know list opens with a concise box: the
   rule in a few labelled bullets, read first, with the long explanation behind it (FB-094). Under the
@@ -148,3 +148,15 @@ from later corrections. A retired rule is struck through and keeps its number. A
   tested line, plus its figure when the section is taught through diagrams. Each depth has a word cap (`03-backbone`), which holds however much
   time the student has. Meet a cap by cutting repeats, second examples and background, never a
   definition, a condition or the tiny instance (S18).
+- **S36. Trace answers as tables.** When the exam's answer is a table (a trace), the worked
+  example and the key's answer are that table, one numbered step per row, each row the state after
+  that step; prose steps stay for derivations and proofs (K04, a trial). No row is worked by hand
+  (hard rule 3, FB-156): a worked example's rows are copied from the checker's run
+  (`_build/verify/examples.out.md`), a key's rows, with a checker, are row `value()`s
+  (`Q2(a).3`) that `mock_key.py` asserts, and with no checker for that trace, a worked example's
+  or a key's rows are a working cited from its source (in the key, the part's `reasoned()`). A
+  key's table goes right under the part's `Answer:` line, leading pipes: a header row whose first
+  cell is `Step`, a `|---|` separator row, then steps 1, 2, 3 and on in order (else `KEY LINE`). In a
+  trace or table part with a part `value()`, nothing else in the part's block is a table or a row of
+  one (`KEY TABLE`); a `reasoned()` part keeps its cited-working table. MOCK.md gives the rule in
+  full.

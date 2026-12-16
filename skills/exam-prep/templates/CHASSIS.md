@@ -1,6 +1,6 @@
 # CHASSIS: how the notes page looks
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 The look only: layout, palette, components and how the page behaves. What the notes say is
 `STYLE.md`'s, and how Markdown becomes HTML is `CONVERT.md`'s. A hub keeps a copy in
@@ -166,7 +166,8 @@ Only a step-through may add unstyled hook classes for its handler, each named `f
   without leaving it. A step-through pins as its current frame, static: its `.fig-controls` are
   dropped and its status line keeps its text but not `aria-live`. The clone takes its section's
   accent and follows the theme. Ctrl, Cmd, Shift, Alt or a middle click keeps the plain jump. On a
-  desktop with a mouse (`(hover:hover) and (pointer:fine)`, wider than 900 px), resting on a figure
+  desktop with a mouse (`not all and (pointer: coarse)` and a mouse pointer event, not `(hover:hover)`,
+  which a browser can report false with a mouse; wider than 900 px), resting on a figure
   link for 300 ms shows the same clone as an `aria-hidden` preview, `.figpeek`, beside the link;
   leaving the link hides it, and a click turns it into the pinned panel. No preview on touch.
   `verify_page.mjs` checks it at 390 and 1280 px in each scheme and view: the click opens the

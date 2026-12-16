@@ -1,6 +1,6 @@
 # 05 Verify
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 Nothing reaches the student unverified. Verification has three parts: a checker that computes
 every value the notes print, reviewers who read every section against its sources, and fixes
@@ -25,13 +25,16 @@ derivations.
   `check`. Set `PARTS` to the number
   `python3 -I <skill>/scripts/extract_check.py --parts` prints from the hub root: one per question
   part whose solutions block holds a `Solution [` line, never a lecture's worked example
-  (FB-100). Add an `example`
+  (FB-100). On a hub with an archived exam (FB-183) it counts the solved parts in
+  `_build/solutions/*.md` and in its `<slug>/` folders, so the self-test keeps every old
+  assertion. Add an `example`
   for each worked example the course itself shows: before any official solutions are out, those
   are what test the reference. `python3 -I _build/verify/selftest.py` must print `ALL PASS` with
   every part covered once before anything uses the reference.
 - A FAIL means a convention the reference doesn't model yet or a misread extract: fix that. An
   expected value changes only when a 300 dpi re-read of its page shows the extract or solutions
-  file misread it (fix that file too), or when the official answer itself is wrong (an erratum).
+  file misread it (fix that file too), or when the official answer itself is wrong (an erratum)
+  or the staff correct it ("Official solutions that arrive late").
   Never change one to match the checker. An erratum is logged in STATUS by doc, page and part
   (`HW1S p.2, HW1 Q2a: erratum`), and the corrected value goes only in the part's block in its
   set's solutions file, on an `Erratum: <the corrected value, and why>` line under the
@@ -40,7 +43,9 @@ derivations.
   scan read the backbone, and STATUS too names no value.
 - Worked examples come from `<skill>/templates/verify-examples.py`, copied to
   `_build/verify/examples.py` (`03-backbone`, step 7). It writes `examples.out.md` and replaces
-  it only when the run succeeds and covers every worked example the backbone lists.
+  it only when the run succeeds and covers every worked example the backbone lists. On a page of its
+  own (FB-183) it keeps an archived exam's sections too, whose ids only `notes/<slug>/` carries
+  (`11-next-exam` row 05).
 - When PLAN.md's Checker line says nothing in the course is computable, there is no reference,
   self-test or `examples.py`. Skip to step 3: reviewers check every value against its cited
   source and redo the working of each worked example the writers built, and the cold solver
@@ -59,7 +64,9 @@ each `value-` section and the notes file it filled. First `python3 -I
 _build/verify/compare_notes.py --self-test` must print `SELF-TEST OK`: it plants a changed number
 and a swapped visit order into a copy of the notes (a hand-written first version passed both).
 Then `python3 -I _build/verify/compare_notes.py` must print `NOTES MATCH`; each line it prints
-otherwise names the file and line, the subsection, the example and the values. It reads a trace's
+otherwise names the file and line, the subsection, the example and the values, but for an
+`ARCHIVED <id>: in notes/<slug>/` line: an earlier exam's example or value, its notes archived
+(FB-183), neither compared nor a failure. It reads a trace's
 names only in backticks, as CONVERT.md keeps them, and skips a step's `(recipe step N)` tag (K05),
 which is no value. An `ex-` section of `examples.out.md` that
 holds only its id line (a writer-built example, a proof or a sketch, nothing to compute) is not
@@ -132,7 +139,7 @@ things), check every condensation against the sources: here
 the Must-know checklists, one reviewer per two or three sections, from the brief's "Audit"
 variant (FB-105), its `{{EXTRACT FILES}}` slot filled with the extracts its sections cite
 (`_build/extract/`, which hold no answer; FB-056). The cheat sheet (`07-cheatsheet`) and the cram
-order (`08-practice`) get the same audit when they exist.
+order (`08-practice`), with the lecture plan beside it, get the same audit when they exist.
 
 ## Step 5: Apply the fixes
 
@@ -140,8 +147,12 @@ order (`08-practice`) get the same audit when they exist.
   by re-reading the cited page (FB-108). A reviewer has been wrong too.
 - The main session applies every fix, one at a time (FB-108). A correction fixes every copy of the
   fact: the notes, the Must-know line, a pitfall box, the sheet. Grep for the old value or phrase to
-  find them (FB-106), and leave a finished exam's archive (`practice/<exam-slug>/`,
-  `cheatsheet/<exam-slug>/`, `11-next-exam`) as it is: it is frozen. No fix quotes an answer from a
+  find them (FB-106), and leave a finished exam's whole archive as it is: every `<exam-slug>/`
+  subfolder of `notes/`, `_build/frag/`, `_build/extract/`, `_build/solutions/`, `cheatsheet/` and
+  `practice/` is frozen (`11-next-exam` step 5, FB-183). An error found in an archived note, by a
+  reviewer, the student or a correction's grep, is told to the student and logged under `## Waiting
+  checks` in `_build/logs/tutor.md` as `on a restore of <slug>: §N.M, <what is wrong>`, never an
+  official answer. No fix quotes an answer from a
   set whose own MANIFEST.md row doesn't say `attempted`.
 - A change to the reference or to a convention reruns `selftest.py` and `examples.py`, then step
   2's comparison of every worked example and every filled `value-` (STATUS's TODO-VERIFY list)
@@ -159,7 +170,7 @@ order (`08-practice`) get the same audit when they exist.
   student's word, `09-tutor` Step 7 when its last part is done. A separate answers file's row
   stays `yes` and never records an attempt, since it may solve several sets.
   The main session runs it from `<root>`, since reviewers never open `practice/`:
-  `python3 -I <skill>/scripts/mock_leak.py --hub .`. It checks every page under `notes/` and
+  `python3 -I <skill>/scripts/mock_leak.py --hub .`. It checks every page directly in `notes/` and
   the sheets directly in `cheatsheet/` (once `07-cheatsheet` writes them; a finished exam's
   frozen archive, `cheatsheet/<exam-slug>/`, isn't read), so no page is passed by hand
   either. It reads those attempt
@@ -202,7 +213,9 @@ order (`08-practice`) get the same audit when they exist.
   (labelled with that file's block, `[HWS p.N]`) is held under every set that file solves, each
   named in the entry, since that file's row never records an attempt. It is quarantined (hub
   CLAUDE.md), and `09-tutor` offers it back once that set is attempted, or, for a hit from a
-  multi-set answers file's own file, once every set it solves is attempted (its Step 7). A hub
+  multi-set answers file's own file, once every set it solves is attempted (its Step 7). An entry
+  whose section was archived since (`notes/<slug>/`, FB-183) is only shown then, and stays in the
+  file until a restore brings the section back. A hub
   whose CLAUDE.md lacks the
   quarantine line (a hub made before it existed) gets it now, before the first entry is written:
   the `_build/held.md` bullet of `<skill>/templates/hub-CLAUDE.md.tmpl`'s Repo rules, copied as it
@@ -212,7 +225,10 @@ order (`08-practice`) get the same audit when they exist.
   MANIFEST.md's Doc id column and fails with no MANIFEST.md (K68), so a fix that cites a source by
   another name is a fidelity failure later.
 - Then rerun `selftest.py` (with a checker) and `linkcheck.py` (plain-text notes: the references
-  by hand, `04-write` step 6). Log in STATUS any finding left unapplied, with why, and any claim
+  by hand, `04-write` step 6). For a pilot unit (`06-site`'s "A pilot for a new format", FB-127;
+  no `Pilot: <unit> done` line in STATUS yet), `linkcheck.py --sections <its sections>` runs in
+  place of the full run (`04-write` step 5), and the full run comes once every unit exists. Log in
+  STATUS any finding left unapplied, with why, and any claim
   refuted, with the evidence.
 
 ## Official solutions that arrive late
@@ -226,8 +242,15 @@ part blocks (a deck split over two extracts may need two), and its own pages, in
 agent writes its extract again in the same wave. Add them to the self-test (and rerun
 `extract_check.py --parts` for `PARTS`), diff every answer against the notes and any solved key,
 and record the verdict in STATUS by doc, page and part (`HW1S p.2, HW1 Q2a: matched`, `HW1S
-p.3, HW1 Q3b: notes changed`): what matched, what was wrong, what changed, never a value, since
-STATUS names none (step 1) (FB-107). One that changes the reference or a convention reruns the examples as in step 5.
+p.3, HW1 Q3b: notes changed`; `archived, waits for a restore` for a note in `notes/<slug>/`): what matched, what was wrong, what changed, never a value, since
+STATUS names none (step 1) (FB-107). A corrected copy's answers replace the old ones in the self-test; an erratum
+it settles comes out of the backbone, and any other keeps its `Erratum:` line. One that changes the reference or a convention reruns the examples as in step 5.
+
+For a set archived when a later exam got a page of its own (FB-183), only the solutions file is
+written, at `_build/solutions/<slug>/<name>.md` beside the archived extract, which isn't extracted
+again and doesn't change; the answers file's row takes the set's Scope, `out`, and `--parts` counts
+the new parts. An answer that contradicts an archived note is told to the student and logged for a
+restore, never patched (`09-tutor` step 6).
 
 ## The mock
 
@@ -246,4 +269,5 @@ refuted with evidence in STATUS, and every minor one applied or logged there; `m
 --hub .` prints `QUESTIONS OK` on the notes, or `QUESTIONS OK: no unattempted
 set`, logged in STATUS (step 5);
 `linkcheck.py` exits
-0 (plain-text notes: references checked by hand); the fixes are committed.
+0 (plain-text notes: references checked by hand; a pilot unit, step 5: `linkcheck.py --sections
+<its sections>` exits 0 in place of the full run); the fixes are committed.

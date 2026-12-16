@@ -5,7 +5,8 @@ replacement the way a hub fills it, and run as the workflow runs it: `python3 -I
 root. Pinned: an empty self-test or example generator fails; a mismatch fails and names the
 answer; the tolerance compares floats; the self-test fails until its checks and skips cover every
 official part; the example generator replaces its output only on a run that succeeds and covers
-the backbone's worked examples exactly, so a failed run keeps the last good output; the
+the backbone's worked examples exactly (an archived exam's, whose notes sit one level down, aside),
+so a failed run keeps the last good output; the
 sibling import works under -I; PARTS's documented command counts the solutions files' part
 blocks; and each `.py` template the CHANGELOG's newest round names carries that round's date,
 while a newest round with no Files item, or one naming no file at all, fails (one naming files
@@ -308,6 +309,41 @@ class Skeleton(unittest.TestCase):
                 self.assertIn(needle, r.stderr)
                 self.assertIn("not replaced", r.stderr)
                 self.assertEqual(self.output(), GOOD)
+
+    def test_an_archived_exams_sections_are_accepted(self):
+        # FB-183: on a page of its own the backbone no longer lists a finished exam's examples,
+        # whose notes sit in notes/<old-slug>/, while examples.py keeps their sections.
+        def note(rel, text):
+            path = os.path.join(self.tmp.name, "notes", rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        old = '\n    section("ex-1-old", "Old")\n    section("ex-2-old", "Old, tagged")'
+        note("exam0/01-a.md", "# §1 A\n\n> **Worked example 1.1: Old** {#ex-1-old}\n> Step 1: 5.\n")
+        note("exam1/02-b.md", "# §2 B\n\n> **Worked example 2.1: Old** {#ex-2-old .rv .x}\n> 5.\n")
+        self.install("verify-examples.py", "examples.py", SUM + old)
+        r = self.run_script("examples.py")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("\n## ex-2-old: Old, tagged\n", self.output())
+        # Its twins: an id only a top-level file carries, one an archived file only mentions, and
+        # one in neither place still fail, each named alone.
+        note("03-c.md", "> **Worked example 3.1: New** {#ex-3-top}\n> 5.\n")
+        note("exam1/03-d.md", "See `ex-3-said` and [it](#ex-3-said), {#ex-3-said}.\n")
+        for bad in ("ex-3-top", "ex-3-said", "ex-9-typo"):
+            with self.subTest(bad):
+                self.put_good_output()
+                self.install("verify-examples.py", "examples.py", SUM + old + f'\n    section("{bad}", "x")')
+                r = self.run_script("examples.py")
+                self.assertEqual(r.returncode, 1)
+                self.assertIn(f"NOT IN THE BACKBONE {bad}\n", r.stderr)
+                self.assertEqual(r.stderr.count("NOT IN THE BACKBONE"), 1)
+                self.assertEqual(self.output(), GOOD)
+
+    def test_the_archived_ids_are_read_as_compare_notes_reads_them(self):
+        def example(name):
+            with open(os.path.join(TEMPLATES, name), encoding="utf-8") as f:
+                return re.search(r"^EXAMPLE = .*$", f.read(), re.M).group(0)
+        self.assertEqual(example("verify-examples.py"), example("compare-notes.py"))
 
     def test_examples_without_a_backbone_fail(self):
         os.remove(os.path.join(self.tmp.name, "_build", "backbone.md"))

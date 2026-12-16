@@ -4,7 +4,9 @@ A synthetic hub: a backbone with a registry (sections, an example, a figure, a h
 set and template placeholders that must not count) and two note files. Markdown mode: broken
 links, registry ids never defined, duplicates, a `# §N` heading as an implicit id, bare `§N.M`
 references (a failure when the backbone numbers the section, skipped inside that section, a
-warning otherwise). HTML mode: unresolved and duplicate ids, parsed rather than grepped, and a source citation
+warning otherwise), an id followed by class tags (`{#ex-1-spin .rv}`) defined as `{#id}` is, and
+--sections for a pilot unit (only its sections' files and registry rows checked; a link to an
+unwritten section outside the list a PILOT line, not a failure; all else fails as before). HTML mode: unresolved and duplicate ids, parsed rather than grepped, and a source citation
 (a.slink) with no in-page href."""
 import contextlib
 import importlib.util
@@ -114,6 +116,107 @@ class Markdown(unittest.TestCase):
                      "DUPLICATE ID: sec-1-basics",
                      "BARE REFERENCE 02-gadgets.md:7: §1.1 (make it a link)"):
             self.assertIn(line, out)
+
+    def test_an_anchor_with_class_tags_defines_its_id(self):
+        # CONVERT writes a review-tagged worked example `{#ex-N-slug .rv}`: the id is defined, as
+        # `{#id}` is; a class tag with no id defines nothing.
+        self.write("notes/01-widgets.md", WIDGETS.replace("{#ex-1-spin}", "{#ex-1-spin .rv}")
+                   + "\nDrill [the spin](#ex-1-spin).\n\n> **Pitfall:** {.rv} Widgets jam.\n")
+        code, out = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("2 files, 10 ids defined, 5 links, registry 10", out)
+        self.write("notes/01-widgets.md", WIDGETS.replace("{#ex-1-spin}", "{#ex-1-spin .rv .wide}"))
+        self.assertEqual(self.run_check()[0], 0)
+        self.write("notes/01-widgets.md", WIDGETS.replace("{#ex-1-spin}", "{.rv}"))
+        code, out = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("REGISTRY ID NOT DEFINED: ex-1-spin", out)
+
+    # ---- --sections, a pilot unit written alone ----
+
+    def test_a_pilot_passes_with_a_link_to_an_unwritten_section(self):
+        os.unlink(os.path.join(self.root, "notes", "02-gadgets.md"))
+        code, out = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("BROKEN LINK 01-widgets.md: #sec-2-levers", out)
+        code, out = self.run_check("--sections", "1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 files, 8 ids defined, 3 links, registry 8 (pilot: §1)", out)
+        self.assertIn("PILOT: link to unwritten §2 01-widgets.md: #sec-2-levers", out)
+        self.assertNotIn("BROKEN", out)
+        self.assertNotIn("REGISTRY ID NOT DEFINED", out)
+
+    def test_a_pilot_owns_a_set_id_by_its_block(self):
+        # A lettered set's ids carry no section number: the block that registers them names it.
+        os.unlink(os.path.join(self.root, "notes", "01-widgets.md"))
+        self.write("notes/02-gadgets.md", GADGETS.replace("(see [§1](#sec-1))", "(kind [(a)](#set-widget-kinds-a))"))
+        code, out = self.run_check("--sections", "2")
+        self.assertEqual(code, 0, out)
+        self.assertIn("PILOT: link to unwritten §1 02-gadgets.md: #set-widget-kinds-a", out)
+
+    def test_a_pilot_checks_only_its_sections_registry_rows(self):
+        self.write("notes/01-widgets.md", WIDGETS.replace("in [§2.1 Levers](#sec-2-levers)", "in a later section"))
+        self.write("notes/02-gadgets.md", GADGETS.replace("{#sec-2-levers}", ""))
+        code, out = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("REGISTRY ID NOT DEFINED: sec-2-levers", out)
+        code, out = self.run_check("--sections", "1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 files, 8 ids defined, 2 links, registry 8 (pilot: §1)", out)
+        self.assertEqual(self.run_check("--sections", "1,2")[0], 1)
+
+    def test_a_pilot_fails_everything_else_as_before(self):
+        cases = {
+            # a written section outside the list: its notes file is read, the id isn't there
+            "a written section's missing id": (
+                GADGETS.replace("{#sec-2-levers}", ""), "BROKEN LINK 01-widgets.md: #sec-2-levers"),
+            # an id no backbone section owns
+            "a section the backbone lacks": (
+                None, "BROKEN LINK 01-widgets.md: #sec-9-cogs"),
+            # an id in the pilot's own section
+            "the pilot's own section": (None, "BROKEN LINK 01-widgets.md: #sec-1-none"),
+        }
+        for name, (gadgets, line) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                if gadgets is None:
+                    os.unlink(os.path.join(self.root, "notes", "02-gadgets.md"))
+                    self.write("notes/01-widgets.md", WIDGETS + f"\nSee [it](#{line.rsplit('#', 1)[1]}).\n")
+                else:
+                    self.write("notes/02-gadgets.md", gadgets)
+                code, out = self.run_check("--sections", "1")
+                self.assertEqual(code, 1, out)
+                self.assertIn(line, out)
+                bad_id = line.rsplit(" ", 1)[1]
+                self.assertFalse([t for t in out.splitlines() if "PILOT" in t and t.endswith(bad_id)], out)
+        # A bare reference to an unwritten section still fails (S12).
+        self.setUp()
+        os.unlink(os.path.join(self.root, "notes", "02-gadgets.md"))
+        self.write("notes/01-widgets.md", WIDGETS + "\nLevers come in §2.1 too.\n")
+        code, out = self.run_check("--sections", "1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("BARE REFERENCE 01-widgets.md:", out)
+        # A duplicate between the pilot and a written section outside it still fails.
+        self.setUp()
+        self.write("notes/02-gadgets.md", GADGETS + "\nAgain {#sec-1-basics}.\n")
+        code, out = self.run_check("--sections", "1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("DUPLICATE ID: sec-1-basics", out)
+
+    def test_sections_usage_errors(self):
+        os.unlink(os.path.join(self.root, "notes", "02-gadgets.md"))
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(linkcheck.main(["--root", self.root, "--sections", "9"]), 2)
+            self.assertEqual(linkcheck.main(["--root", self.root, "--sections", "1,2"]), 2)
+            for bad in ("x", "1,", "§1"):
+                with self.assertRaises(SystemExit) as cm:
+                    linkcheck.main(["--root", self.root, "--sections", bad])
+                self.assertEqual(cm.exception.code, 2)
+            with self.assertRaises(SystemExit):
+                linkcheck.main(["--html", "x.html", "--sections", "1"])
+        self.assertIn("--sections 9: the backbone has no ## §9", err.getvalue())
+        self.assertIn("--sections 2: no notes/02-*.md", err.getvalue())
 
     def test_an_explicit_anchor_on_a_section_heading_is_not_counted_twice(self):
         code, out = self.run_check()

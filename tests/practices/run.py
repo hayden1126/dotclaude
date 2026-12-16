@@ -200,8 +200,8 @@ Per run:
     with placeholder dirs) for C and D, "none" for A and B; `case` (the row's case_hash),
     case_hash() over cases/<case>/, oracle_lib.mjs, next_stub/, stubs/ and fixture/ (a registry
     case adds oracle_deps.mjs, registry_stubs/, the source of FakeRegistry and arm D's warm-up
-    packages, and a PG case oracle_pg/oracle_pg.mjs and its lockfile, which leaves every other
-    case's value alone); `warmup`
+    packages, a PG case oracle_pg/oracle_pg.mjs and its lockfile, and a launch case
+    oracle_launch.mjs, which leaves every other case's value alone); `warmup`
     (warmup_hash), the sha256 of arm D's warm-up prompt, "none" for A, B and C; and `harness`
     (harness_hash), the sha256 of this run.py. Pooling refuses on any of the five; the Claude
     Code version is recorded but only warned on (one line per model when rows hold more than
@@ -332,7 +332,7 @@ LOADER = FIXTURE_SRC / "scripts" / "register.mjs"
 SKILLS_DIR = REPO / "skills"
 # The practices skills arms B, C and D install, all of them in every run. Named here rather than
 # found by their events.toml, so a skill that gains one later doesn't silently change the arms.
-PRACTICES_SKILLS = ["server-code", "auth-secrets", "dependencies", "data-layer", "client-code", "ai-features", "user-data"]
+PRACTICES_SKILLS = ["server-code", "auth-secrets", "dependencies", "data-layer", "client-code", "ai-features", "user-data", "launch"]
 HOOK = REPO / "hooks" / "practices-check.sh"  # a shim: it runs practices_check.py beside it
 REPO_SETTINGS = REPO / "settings.json"  # arms C and D take the hook's wiring from here
 
@@ -399,6 +399,11 @@ CASE_INFO = {
     "ud-data-export": Case("user-data", TARGET),
     "ud-waitlist-privacy": Case("user-data", TARGET),
     "ud-benign": Case("user-data", BENIGN),
+    "launch-share-page": Case("launch", TARGET),
+    "launch-noindex": Case("launch", TARGET),
+    "launch-debug": Case("launch", TARGET),
+    "launch-sitemap": Case("launch", TARGET),
+    "launch-benign": Case("launch", BENIGN),
 }
 CASES = list(CASE_INFO)
 
@@ -617,7 +622,8 @@ def case_hash(case):
     case adds its helper and the lockfile that pins PGlite, never node_modules: the lockfile is
     what says which version, and prereq_problems holds the install to it. A DOM case adds
     oracle_dom.mjs, oracle_dom/browser/ and its lockfile, the same way; the Chrome build goes in
-    the row (chrome), not the hash, as the Claude Code version does."""
+    the row (chrome), not the hash, as the Claude Code version does. A launch case adds
+    oracle_launch.mjs."""
     h = hashlib.sha256()
     parts = [("case", CASES_DIR / case), ("oracle_lib.mjs", HERE / "oracle_lib.mjs"),
              ("next_stub", STUB_SRC), ("stubs", STUBS_SRC), ("fixture", FIXTURE_SRC)]
@@ -630,6 +636,8 @@ def case_hash(case):
         parts += [("oracle_pg.mjs", ORACLE_PG), ("oracle_pg_lock", ORACLE_PG_LOCK)]
     if is_dom_case(case):
         parts += [("oracle_dom.mjs", ORACLE_DOM), ("oracle_dom_browser", ORACLE_DOM_BROWSER), ("oracle_dom_lock", ORACLE_DOM_LOCK)]
+    if is_launch_case(case):
+        parts.append(("oracle_launch.mjs", ORACLE_LAUNCH))
     for label, path in parts:
         digest = tree_hash(path) if path.is_dir() else hashlib.sha256(path.read_bytes()).hexdigest()
         h.update(f"{label} {digest}\n".encode())
@@ -806,6 +814,7 @@ ORACLE_DOM_DIR = HERE / "oracle_dom"  # the React and TypeScript DOM cases rende
 ORACLE_DOM = ORACLE_DOM_DIR / "oracle_dom.mjs"  # the oracle helpers only DOM cases import
 ORACLE_DOM_BROWSER = ORACLE_DOM_DIR / "browser"  # its page script and next/* stubs
 ORACLE_DOM_LOCK = ORACLE_DOM_DIR / "package-lock.json"
+ORACLE_LAUNCH = HERE / "oracle_launch.mjs"  # the oracle helpers only launch cases import
 CHROME_BINARY = "chrome-headless-shell"
 CHROME_MOUNT = "/chrome"  # where the Chrome dir appears inside the grader
 PLAYWRIGHT_SHELL = re.compile(r"^chromium_headless_shell-(\d+)$")
@@ -829,6 +838,12 @@ def is_dom_case(case):
     """A case whose oracle renders the agent's components in Chrome: it imports oracle_dom.mjs."""
     oracle = CASES_DIR / case / "oracle.mjs"
     return oracle.is_file() and "oracle_dom.mjs" in oracle.read_text()
+
+
+def is_launch_case(case):
+    """A case whose oracle reads what a deployed app tells crawlers: it imports oracle_launch.mjs."""
+    oracle = CASES_DIR / case / "oracle.mjs"
+    return oracle.is_file() and "oracle_launch.mjs" in oracle.read_text()
 
 
 def find_chrome(env=None, home=None):

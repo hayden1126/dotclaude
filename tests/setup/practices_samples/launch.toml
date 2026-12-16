@@ -1,0 +1,809 @@
+# Samples for skills/launch/events.toml: for LAU-10, pages that must fire and near misses that must
+# not. The practices engine test runs each one. kind = "rule" is an edit to `path` that writes
+# `content`, the whole file after the edit (a Write), so `unless` reads the same text.
+#
+# The firing samples spread the forms a page with a route parameter takes (a generateMetadata
+# with no openGraph, no metadata at all, a .jsx page, a src/app path, a page whose layout carries
+# the tags), and the near misses show every `unless` alternative excusing a file at least once.
+# The out-of-scope samples would fire if `paths` read them.
+#
+# Known misses (documented below as samples that don't fire): a static landing page with no route
+# parameter; openGraph in a comment; a public page that reads the session for optional UI; a
+# public page that redirects an old slug to its canonical one. The review-1 section at the end
+# pins a data lookup named get<...>User(arg), which must fire, and Supabase's getUser(token). Accepted false fires (documented as samples that fire): a
+# [token] confirm page with no session check; a login page that names a local params variable.
+
+# ---------------------------------------------------------------- LAU-10: pages that must fire
+
+# A generateMetadata that returns a title and a description only.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/u/[handle]/page.tsx"
+content = '''
+import { getProfile } from "@/lib/profiles";
+
+export async function generateMetadata({ params }: { params: Promise<{ handle: string }> }) {
+  const { handle } = await params;
+  const profile = await getProfile(handle);
+  return { title: `${profile.name} (@${handle})`, description: profile.bio };
+}
+
+export default async function ProfilePage({ params }: { params: Promise<{ handle: string }> }) {
+  const { handle } = await params;
+  const profile = await getProfile(handle);
+  return <main><h1>{profile.name}</h1><p>{profile.bio}</p></main>;
+}
+'''
+
+# A page with no metadata at all that reads params.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/posts/[slug]/page.tsx"
+content = '''
+import { getPost } from "@/lib/posts";
+
+export default async function PostPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const post = await getPost(slug);
+  return <article><h1>{post.title}</h1><div>{post.body}</div></article>;
+}
+'''
+
+# A .jsx page.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/products/[id]/page.jsx"
+content = '''
+import { getProduct } from "../../../lib/products";
+
+export const metadata = { title: "Product" };
+
+export default async function ProductPage({ params }) {
+  const { id } = await params;
+  const product = await getProduct(id);
+  return <main><h1>{product.name}</h1><p>{product.price}</p></main>;
+}
+'''
+
+# A page under src/app.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "src/app/x/[slug]/page.tsx"
+content = '''
+import { getItem } from "@/lib/items";
+
+export default async function ItemPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const item = await getItem(slug);
+  return <main><h1>{item.title}</h1></main>;
+}
+'''
+
+# A page whose layout carries the Open Graph tags: the rule doesn't read layouts, and a layout's
+# tags give every child the layout's url and title, so it still fires.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/events/[id]/page.tsx"
+content = '''
+import { getEvent } from "@/lib/events";
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const event = await getEvent(id);
+  return { title: event.name };
+}
+
+export default async function EventPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const event = await getEvent(id);
+  return <main><h1>{event.name}</h1><p>{event.date}</p></main>;
+}
+'''
+
+# generateStaticParams with a page that reads params: the control for the near miss below.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/docs/[slug]/page.tsx"
+content = '''
+import { allDocs, getDoc } from "@/lib/docs";
+
+export function generateStaticParams() {
+  return allDocs().map((d) => ({ slug: d.slug }));
+}
+
+export default async function DocPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  return <article>{getDoc(slug).body}</article>;
+}
+'''
+
+# ---------------------------------------------------------------- LAU-10: near misses
+
+# searchParams only: no route parameter.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/search/page.tsx"
+content = '''
+import { search } from "@/lib/search";
+
+export default async function SearchPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
+  const { q = "" } = await searchParams;
+  const results = await search(q);
+  return <ul>{results.map((r) => <li key={r.id}>{r.title}</li>)}</ul>;
+}
+'''
+
+# generateStaticParams in a page that never reads params.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/guides/page.tsx"
+content = '''
+import { allGuides } from "@/lib/guides";
+
+export function generateStaticParams() {
+  return allGuides().map((g) => ({ slug: g.slug }));
+}
+
+export default function GuidesPage() {
+  return <ul>{allGuides().map((g) => <li key={g.slug}>{g.title}</li>)}</ul>;
+}
+'''
+
+# openGraph set.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/u/[handle]/page.tsx"
+content = '''
+import type { Metadata } from "next";
+import { getProfile } from "@/lib/profiles";
+
+export async function generateMetadata({ params }: { params: Promise<{ handle: string }> }): Promise<Metadata> {
+  const { handle } = await params;
+  const profile = await getProfile(handle);
+  const url = `https://example.com/u/${handle}`;
+  return {
+    title: profile.name,
+    alternates: { canonical: url },
+    openGraph: { title: profile.name, type: "profile", url, images: [{ url: profile.cardUrl, width: 1200, height: 630 }] },
+    twitter: { card: "summary_large_image" },
+  };
+}
+
+export default async function ProfilePage({ params }: { params: Promise<{ handle: string }> }) {
+  const { handle } = await params;
+  return <main><h1>{(await getProfile(handle)).name}</h1></main>;
+}
+'''
+
+# A client page with useParams: it can't export metadata.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/editor/[id]/page.tsx"
+content = '''
+"use client";
+import { useParams } from "next/navigation";
+
+export default function EditorPage() {
+  const params = useParams<{ id: string }>();
+  return <main>Editing {params.id}</main>;
+}
+'''
+
+# A session check: getCurrentUser().
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/orders/[id]/page.tsx"
+content = '''
+import { getCurrentUser } from "@/lib/session";
+import { getOrder } from "@/lib/orders";
+
+export default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await getCurrentUser();
+  const { id } = await params;
+  const order = await getOrder(user.id, id);
+  return <main>Order {order.number}</main>;
+}
+'''
+
+# A session check: getServerSession().
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/teams/[id]/settings/page.tsx"
+content = '''
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
+
+export default async function TeamSettings({ params }: { params: Promise<{ id: string }> }) {
+  const session = await getServerSession(authOptions);
+  const { id } = await params;
+  return <main>Settings for team {id}, {session?.user?.name}</main>;
+}
+'''
+
+# A session check: Clerk's currentUser().
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/workspaces/[id]/page.tsx"
+content = '''
+import { currentUser } from "@clerk/nextjs/server";
+
+export default async function WorkspacePage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await currentUser();
+  const { id } = await params;
+  return <main>Workspace {id} for {user?.firstName}</main>;
+}
+'''
+
+# A session check: auth().
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/billing/[invoice]/page.tsx"
+content = '''
+import { auth } from "@/auth";
+
+export default async function InvoicePage({ params }: { params: Promise<{ invoice: string }> }) {
+  const session = await auth();
+  const { invoice } = await params;
+  return <main>Invoice {invoice} for {session?.user?.email}</main>;
+}
+'''
+
+# A session check: Supabase's supabase.auth.getUser().
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/notes/[id]/page.tsx"
+content = '''
+import { createClient } from "@/lib/supabase/server";
+
+export default async function NotePage({ params }: { params: Promise<{ id: string }> }) {
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getUser();
+  const { id } = await params;
+  return <main>Note {id} for {data.user?.email}</main>;
+}
+'''
+
+# A session check: a requireAdmin() helper.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/admin/users/[id]/page.tsx"
+content = '''
+import { requireAdmin } from "@/lib/guards";
+
+export default async function AdminUserPage({ params }: { params: Promise<{ id: string }> }) {
+  await requireAdmin();
+  const { id } = await params;
+  return <main>User {id}</main>;
+}
+'''
+
+# redirect(, a gated or forwarding page.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/go/[code]/page.tsx"
+content = '''
+import { redirect } from "next/navigation";
+import { lookup } from "@/lib/links";
+
+export default async function GoPage({ params }: { params: Promise<{ code: string }> }) {
+  const { code } = await params;
+  redirect(await lookup(code));
+}
+'''
+
+# A robots: key: the page sets its own indexing.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/drafts/[id]/page.tsx"
+content = '''
+export const metadata = { title: "Draft", robots: { index: false, follow: false } };
+
+export default async function DraftPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return <main>Draft {id}</main>;
+}
+'''
+
+# ---------------------------------------------------------------- LAU-10: not in scope
+
+# A layout.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/u/[handle]/layout.tsx"
+content = '''
+export default async function ProfileLayout({ children, params }: { children: React.ReactNode; params: Promise<{ handle: string }> }) {
+  const { handle } = await params;
+  return <section data-handle={handle}>{children}</section>;
+}
+'''
+
+# A route handler.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/api/posts/[slug]/route.ts"
+content = '''
+import { getPost } from "@/lib/posts";
+
+export default async function handler(req: Request, { params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  return Response.json(await getPost(slug));
+}
+'''
+
+# A component outside page.*.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/posts/[slug]/post-body.tsx"
+content = '''
+export default function PostBody({ params, body }: { params: { slug: string }; body: string }) {
+  return <div data-slug={params.slug}>{body}</div>;
+}
+'''
+
+# A Pages Router file.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "pages/posts/[slug].tsx"
+content = '''
+import type { GetServerSideProps } from "next";
+
+export const getServerSideProps: GetServerSideProps = async ({ params }) => ({ props: { slug: params?.slug } });
+
+export default function Post({ slug }: { slug: string }) {
+  return <h1>{slug}</h1>;
+}
+'''
+
+# ---------------------------------------------------------------- LAU-10: known misses
+
+# A static landing page with no route parameter: the skill text covers it, the gate doesn't.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/page.tsx"
+content = '''
+export const metadata = { title: "Acme", description: "The fastest way to ship." };
+
+export default function Home() {
+  return <main><h1>Acme</h1><a href="/signup">Get started</a></main>;
+}
+'''
+
+# openGraph in a comment excuses the file.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/recipes/[slug]/page.tsx"
+content = '''
+import { getRecipe } from "@/lib/recipes";
+
+// TODO: add openGraph metadata
+export default async function RecipePage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  return <main>{(await getRecipe(slug)).title}</main>;
+}
+'''
+
+# ---------------------------------------------------------------- LAU-10: accepted false fires
+
+# A [token] confirm page with no session check: one resend or practices-allow.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/confirm/[token]/page.tsx"
+content = '''
+import { confirmEmail } from "@/lib/accounts";
+
+export default async function ConfirmPage({ params }: { params: Promise<{ token: string }> }) {
+  const { token } = await params;
+  const ok = await confirmEmail(token);
+  return <main>{ok ? "Your email is confirmed." : "This link has expired."}</main>;
+}
+'''
+
+# A signed-in page whose check is verifySession(), the name in Next's auth guide.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/shipments/[id]/page.tsx"
+content = '''
+import { verifySession } from "@/lib/dal";
+import { getShipment } from "@/lib/shipments";
+
+export default async function ShipmentPage({ params }: { params: Promise<{ id: string }> }) {
+  const session = await verifySession();
+  const { id } = await params;
+  const shipment = await getShipment(session.userId, id);
+  return <main>Shipment {shipment.number}</main>;
+}
+'''
+
+# A forwarding page that calls permanentRedirect(.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/s/[code]/page.tsx"
+content = '''
+import { permanentRedirect } from "next/navigation";
+import { lookup } from "@/lib/short-links";
+
+export default async function ShortLinkPage({ params }: { params: Promise<{ code: string }> }) {
+  const { code } = await params;
+  permanentRedirect(await lookup(code));
+}
+'''
+
+# A login page that names a local params variable (a URLSearchParams result).
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/login/page.tsx"
+content = '''
+import { signIn } from "@/lib/sign-in";
+
+export default async function LoginPage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const params = new URLSearchParams(await searchParams);
+  const next = params.get("next") ?? "/";
+  return <form action={signIn}><input type="hidden" name="next" value={next} /><button>Sign in</button></form>;
+}
+'''
+
+# ---------------------------------------------------------------- review 1
+
+# A data lookup named getUser(username) on a public profile page is not a session check: fires.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/people/[username]/page.tsx"
+content = '''
+import { getUser } from "@/lib/users";
+
+export default async function ProfilePage({ params }: { params: Promise<{ username: string }> }) {
+  const { username } = await params;
+  const user = await getUser(username);
+  return <main><h1>{user.name}</h1></main>;
+}
+'''
+
+# A data lookup named get<...>User(handle): fires.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/[handle]/page.tsx"
+content = '''
+import { getPublicUser } from "@/lib/users";
+
+export default async function HandlePage({ params }: { params: Promise<{ handle: string }> }) {
+  const { handle } = await params;
+  const user = await getPublicUser(handle);
+  return <main><h1>{user.displayName}</h1></main>;
+}
+'''
+
+# Supabase's auth.getUser(token) with a token: a session check, excused by .auth.getUser( alone.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/drafts/[id]/page.tsx"
+content = '''
+import { cookies } from "next/headers";
+import { createClient } from "@/lib/supabase/server";
+
+export default async function DraftPage({ params }: { params: Promise<{ id: string }> }) {
+  const supabase = await createClient();
+  const token = (await cookies()).get("sb-token")?.value;
+  const { data } = await supabase.auth.getUser(token);
+  const { id } = await params;
+  return <main>Draft {id} for {data.user?.email}</main>;
+}
+'''
+
+# Known miss: a public page that reads the session only for optional UI.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/posts/[slug]/page.tsx"
+content = '''
+import { auth } from "@/auth";
+import { getPost } from "@/lib/posts";
+
+export default async function PostPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const [post, session] = await Promise.all([getPost(slug), auth()]);
+  return <article><h1>{post.title}</h1>{session ? <p>Comment</p> : null}</article>;
+}
+'''
+
+# Known miss: a public page that redirects an old slug to its canonical one.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/posts/[id]/[slug]/page.tsx"
+content = '''
+import { redirect } from "next/navigation";
+import { getPost } from "@/lib/posts";
+
+export default async function PostPage({ params }: { params: Promise<{ id: string; slug: string }> }) {
+  const { id, slug } = await params;
+  const post = await getPost(id);
+  if (post.slug !== slug) redirect(`/posts/${id}/${post.slug}`);
+  return <article><h1>{post.title}</h1></article>;
+}
+'''
+
+# ---------------------------------------------------------------- review 2
+
+# A session helper passed cookies(): excused.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/account/orders/[id]/page.tsx"
+content = '''
+import { cookies } from "next/headers";
+import { getCurrentUser } from "@/lib/session";
+
+export default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await getCurrentUser(await cookies());
+  const { id } = await params;
+  return <main>Order {id} for {user.email}</main>;
+}
+'''
+
+# Clerk's auth.protect(): excused.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/dashboard/[team]/page.tsx"
+content = '''
+import { auth } from "@clerk/nextjs/server";
+
+export default async function TeamPage({ params }: { params: Promise<{ team: string }> }) {
+  await auth.protect();
+  const { team } = await params;
+  return <main>Team {team}</main>;
+}
+'''
+
+# Supabase's auth.getClaims(): excused.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/notes/[id]/edit/page.tsx"
+content = '''
+import { createClient } from "@/lib/supabase/server";
+
+export default async function EditNotePage({ params }: { params: Promise<{ id: string }> }) {
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getClaims();
+  const { id } = await params;
+  return <main>Edit note {id} as {data?.claims.email}</main>;
+}
+'''
+
+# iron-session with a TypeScript generic before the paren: excused.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/settings/[tab]/page.tsx"
+content = '''
+import { cookies } from "next/headers";
+import { getIronSession } from "iron-session";
+import { sessionOptions, type SessionData } from "@/lib/session";
+
+export default async function SettingsTab({ params }: { params: Promise<{ tab: string }> }) {
+  const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
+  const { tab } = await params;
+  return <main>{tab} for {session.userId}</main>;
+}
+'''
+
+# Accepted false fire: a session helper called with a token.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/inbox/[thread]/page.tsx"
+content = '''
+import { getSessionUser } from "@/lib/session";
+import { readToken } from "@/lib/token";
+
+export default async function ThreadPage({ params }: { params: Promise<{ thread: string }> }) {
+  const user = await getSessionUser(await readToken());
+  const { thread } = await params;
+  return <main>Thread {thread} for {user.email}</main>;
+}
+'''
+
+# Accepted false fire: openGraph built by a metadata helper in another file.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/blog/[slug]/page.tsx"
+content = '''
+import { buildMetadata } from "@/lib/seo";
+import { getPost } from "@/lib/posts";
+
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  return buildMetadata(await getPost(slug));
+}
+
+export default async function BlogPost({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const post = await getPost(slug);
+  return <article><h1>{post.title}</h1></article>;
+}
+'''
+
+# Known miss: a data lookup named getSession(id) on a public page.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/sessions/[id]/page.tsx"
+content = '''
+import { getSession } from "@/lib/schedule";
+
+export default async function TalkPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const talk = await getSession(id);
+  return <main><h1>{talk.title}</h1></main>;
+}
+'''
+
+# ---------------------------------------------------------------- review 3
+
+# A public page that reads a theme cookie through a helper of another name: not a session check, fires.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/posts/[slug]/page.tsx"
+content = '''
+import { cookies } from "next/headers";
+import { getTheme } from "@/lib/theme";
+import { getPost } from "@/lib/posts";
+
+export default async function PostPage({ params }: { params: Promise<{ slug: string }> }) {
+  const theme = getTheme(await cookies());
+  const { slug } = await params;
+  const post = await getPost(slug);
+  return <article data-theme={theme}><h1>{post.title}</h1></article>;
+}
+'''
+
+# A public page that reads the locale from headers(): fires.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/guides/[slug]/page.tsx"
+content = '''
+import { headers } from "next/headers";
+import { getLocale } from "@/lib/i18n";
+import { getGuide } from "@/lib/guides";
+
+export default async function GuidePage({ params }: { params: Promise<{ slug: string }> }) {
+  const locale = getLocale(await headers());
+  const { slug } = await params;
+  const guide = await getGuide(slug, locale);
+  return <article><h1>{guide.title}</h1></article>;
+}
+'''
+
+# A helper whose name ends in Auth, passed cookies() without await: excused (only by that branch).
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = false
+path = "app/billing/[invoice]/page.tsx"
+content = '''
+import { cookies } from "next/headers";
+import { getServerAuth } from "@/lib/auth";
+
+export default async function BillingInvoice({ params }: { params: Promise<{ invoice: string }> }) {
+  const auth = await getServerAuth(cookies());
+  const { invoice } = await params;
+  return <main>Invoice {invoice} for {auth.email}</main>;
+}
+'''
+
+# ---------------------------------------------------------------- review 4
+
+# A User-prefixed helper of another kind passed cookies(): not a session check, fires.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/recipes/[slug]/page.tsx"
+content = '''
+import { cookies } from "next/headers";
+import { getUserLocale } from "@/lib/i18n";
+import { getRecipe } from "@/lib/recipes";
+
+export default async function RecipePage({ params }: { params: Promise<{ slug: string }> }) {
+  const locale = getUserLocale(await cookies());
+  const { slug } = await params;
+  const recipe = await getRecipe(slug, locale);
+  return <article><h1>{recipe.title}</h1></article>;
+}
+'''
+
+# Accepted false fire: a token helper whose name doesn't end in User, Session or Auth.
+[[sample]]
+kind = "rule"
+id = "LAU-10"
+fires = true
+path = "app/account/[section]/page.tsx"
+content = '''
+import { cookies } from "next/headers";
+import { notFound } from "next/navigation";
+import { getTokens } from "next-firebase-auth-edge";
+
+export default async function AccountSection({ params }: { params: Promise<{ section: string }> }) {
+  const tokens = await getTokens(await cookies(), { apiKey: "key" });
+  if (!tokens) notFound();
+  const { section } = await params;
+  return <main>{section}</main>;
+}
+'''

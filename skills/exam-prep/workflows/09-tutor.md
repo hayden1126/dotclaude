@@ -1,6 +1,6 @@
 # 09 Tutor
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-14; changes only via `12-retro`.
 
 The student studies with the hub: walks through a set one part at a time, takes a true-or-false
 quiz, or asks about the material. The main session tutors and only answers; every change to the
@@ -20,8 +20,8 @@ picks it up.
   session always runs it), before the first part, quiz item or answer: on a course with Ed, an Ed re-pull
   (`01-ingest`, "Ed Discussion"); the MANIFEST.md rows still `pending`, named as still missing;
   and one question, whether anything is new or revised on the course site. A new or revised file
-  goes through `11-next-exam`'s "A source added to this exam", never while a `Build running` line
-  stands (below): tell the student it runs once the build has ended. While that line stands, the
+  goes through `11-next-exam`'s "A source added to this exam" (a revised file of a row not in
+  scope, `01-ingest` step 1 alone), never while a `Build running` line stands (below): tell the student it runs once the build has ended. While that line stands, the
   `ed-pull` re-pull waits too, since the build may be reading the digest: name the `pending` rows
   and ask the question now, and re-pull once the build has ended.
 - STATUS: the notes page's URL and every other artifact's (FB-008), its `Tutor:` line, and
@@ -35,7 +35,8 @@ picks it up.
   or none). While one is, `08-practice` step 8's rules bind the tutor: it opens no untaken mock's
   key, `practice/mock-values-key.md` or `_build/verify/mock_key.py`, and keeps every search inside
   `notes/`, `cheatsheet/`, `_build/frag/`, `_build/extract/` and `_build/solutions/` (which hold
-  no mock), but for Step 5.5.4's grep of `practice/cram-order.md`; every STATUS write is followed
+  no mock), but for `practice/cram-order.md` and `practice/lecture-plan.md` (Steps 5.1 and 5.5.4),
+  which the student reads before the mocks; every STATUS write is followed
   by that stage's STATUS check with the untaken mocks' keys
   (its step 4's opening); every notes or sheet change runs its "Changing the notes or a sheet"; a
   one-line sheet addition goes where its step 8 says (Step 5.2); and the next-step line stays as it
@@ -89,7 +90,8 @@ picks it up.
   the next waits until that one is struck through. One tab dispatches: a session opened while
   another tab may still be tutoring (ask the student) logs its patches for that tab.
 - Waiting checks, from the log's `## Waiting checks`: with no build running, offer each check to
-  the student (it runs as Step 6 says) and fill in each waiting MANIFEST.md cell (Step 7).
+  the student (it runs as Step 6 says; a line marked `on a restore of <slug>` waits for that
+  restore, unoffered) and fill in each waiting MANIFEST.md cell (Step 7).
 
 ## Step 2: Pick the mode
 
@@ -104,7 +106,12 @@ picks it up.
   wrong column once the walk-through ends, before step 8.3. An untaken one: one line of pushback
   (answering it spends the rehearsal); asked again, the method from the notes, cited, never worked
   on the mock's numbers: its key, and the reference run on its instance, stay closed until the
-  attempt.
+  attempt. The same holds for a question asked during the mock's own sit (`08-practice` step 8.1):
+  the part becomes `helped` once the second ask is answered (Step 7). A question during a sit on a staff practice paper or a
+  timed-practice set the student hasn't attempted follows Step 7's timed-sit rule (FB-199): the
+  method from the notes, never the part's answer or official solution until the set is attempted.
+  The part becomes `helped` once the method is given; asked again after it, the student decides
+  (FB-163) and the part stays `helped`.
 
 A question asked inside a walk-through or a quiz is Step 5's: answer it in place, then hold. Don't
 post the next part until the student is done asking (A1.C20).
@@ -129,7 +136,9 @@ Settle it before the first part:
   solutions file"). A block reading `No official solution.` sends the part to the next source.
 - Any other set, with a checker: its values from the reference, before the first part (hard rule 3),
   once `selftest.py` prints `ALL PASS` (`05-verify` step 1) and no build runs (Step 1). Copy
-  `<skill>/templates/verify-set-key.py` to `_build/verify/set_key.py` once, add the set's doc id to
+  `<skill>/templates/verify-set-key.py` to `_build/verify/set_key.py` once (a copy whose `baseline
+  as of` date is before 2026-12-14 fails once a set in its SETS is archived: copy the template over
+  it, its SETS and its calls kept), add the set's doc id to
   SETS, and give each part the reference computes a `value()`, every intermediate value on a line of
   its own, and a part whose answer no arithmetic on its numbers gives a `reasoned()` whose why names
   the method and where the notes state it, never the answer: the student sees the edit. `python3 -I
@@ -150,6 +159,17 @@ Settle it before the first part:
   until its `value()` replaces the call, and the other parts go first. A set whose official
   solutions give final answers only gets values here too when the student's partial work needs its
   intermediate values.
+- A set archived when a later exam got a page of its own (`11-next-exam` step 5 item 4): its
+  extract is at `_build/extract/<slug>/<name>.md`, `<slug>` the archived exam's, and the part's text
+  is read there. Its solutions file may be in any `_build/solutions/<slug>/` folder, or still at the
+  top level while a later exam's set shares it, so find it by the block's header, never by a fixed
+  path, with a command that prints file names only: `grep -rlF '### [<DOC> <part>]'
+  _build/solutions/`. The stem block and the answers file's page blocks (`### [<answers doc> p.N]`)
+  are found the same way, the source otherwise settled as above: with no official solution, its
+  values come from `set_key.py`, which reads `_build/extract/` and its `<slug>/` folders, a
+  top-level extract winning when both hold the doc. Its **Read:** pointer is the
+  subsection the How it's tested table in `git show exam/<slug>:_build/backbone.md` gives the part,
+  linked on the earlier page's URL (STATUS's `Earlier exams:` line).
 - A part left to the notes (a proof, a justification), and every part when PLAN.md's Checker line
   says nothing is computable: the rule or method the notes state, cited, and the rubric.
 
@@ -205,7 +225,7 @@ One part at a time (FB-160):
 FB-165. The items come from sets whose answers the student may see once they answer:
 
 - the true-or-false parts (their `**Shape:**` line says so) of a set whose official solutions are
-  extracted (Step 3's second source);
+  extracted (Step 3's second source, an archived exam's set found as its archived-set bullet says);
 - a taken mock's `Type: true-false` parts, and the Variants section once the mock whose key holds
   it is taken (`08-practice` step 4.3).
 
@@ -233,7 +253,7 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
 1. Answer a definition or yes/no question from what you know first, in the course's words; then
    check the notes and say if they differ. Answer first (FB-164). Before each answer goes out,
    check three things in it: with a sheet, where the fact sits on it (below, FB-144); no label the
-   course doesn't use (FB-192); every symbol defined at its first use (FB-164). Short by default:
+   course doesn't use and no internal label (FB-192); every symbol defined at its first use (FB-164). Short by default:
    bold-labelled
    bullets, one or two sentences each, only those the question needs, in this order: **Rule**,
    **Why**, **Steps**, **Example** (cut to its numbers: a tiny sanity case, "3 bits give 0 to 7"),
@@ -243,7 +263,9 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
    letter means two things across the course's topics, name the senses apart every time ("n
    items", "n steps"), never the bare letter. In chat, write symbols as Unicode or plain text
    (x², a₁, ≤), never LaTeX delimiters and never HTML tags (no `<sub>` or `<sup>`), and never coin
-   a label the course doesn't use (FB-192). A number or trace in an answer comes from the checker
+   a label the course doesn't use (FB-192). Name a paper, a review session or a session as the
+   student would (last year's final, the review session, the other window), never by its doc id, a
+   source code or a session id: those are the hub's labels, not the student's (FB-192). A number or trace in an answer comes from the checker
    (`_build/verify/examples.out.md`, or the reference run on the example), never by hand. With a
    sheet (`07-cheatsheet` built one), an answer about a fact ends with where the fact is on the
    sheet the student will bring (the final sheet once `08-practice` step 8.3 has built it, else
@@ -258,6 +280,12 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
    the passage and log the go in `_build/logs/tutor.md` by section and set; without it, answer from
    what the notes hold, or not at
    all.
+
+   A question about how deep a topic is tested, when PLAN.md reads `Study: lectures` and
+   `practice/lecture-plan.md` exists (FB-031): cite the lecture plan's row for the lecture that
+   teaches it, its depth label and its `Given:` (what the exam provides), and the exam-format
+   statement in hub CLAUDE.md they rest on (hard rule 8); with none recorded, say so. A plan on
+   disk while PLAN.md reads `Study: notes` isn't cited.
 2. Then search `notes/` for the point. When the notes don't say it where the student was reading, or
    say it unclearly there, the gap goes at once into the log's `## Pending patches`, a line marked
    `proposed` (Step 7 commits it): the exact sentence (one short sentence at the point of
@@ -270,7 +298,10 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
    not one per question. Each place in that offer, and every pointer to the notes in an answer, is
    the published page's subsection by its number and title, linked `<notes URL>#<id>` (plain-text
    notes: the section named as text), never a source file or a line number: the student reads the
-   page (A3.C2, FB-160). When the notes already say it elsewhere, point there instead, the same way. While a
+   page (A3.C2, FB-160). When the notes already say it elsewhere, point there instead, the same way. A
+   hit only in an archived section (`notes/<slug>/`, FB-183) is cited as the earlier page's URL
+   from STATUS's `Earlier exams:` line, with the section's number and title; that archive is
+   frozen, so it is never patched, and an error in it is logged for a restore (`05-verify` step 5). While a
    mock is untaken, a sheet line goes where
    `08-practice` step 8 puts one: into the final sheet once its step 8.3 has built it, and until
    then into STATUS as a final-sheet item for 8.3 (bookkeeping, no writer). Otherwise it goes on the
@@ -295,7 +326,7 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
    the call, and tell the student to go on (FB-167), and while a mock is untaken, that the next mock
    waits until you say this patch is done (Step 5.5.9). Every patch runs `08-practice`'s
    "Changing the notes or a sheet", the one list of what a change does to each published product:
-   its item 2 (but the cram order) and item 3's rebuild of the notes page by the writer, the rest
+   its item 2 (but the cram order and the lecture plan) and item 3's rebuild of the notes page by the writer, the rest
    at the merge (Step 5.5), item 1 included while a mock is untaken, since the hub without the
    patch is its baseline. The patch's paths, in every git command below, are `notes/ _build/frag/
    cheatsheet/`.
@@ -341,9 +372,12 @@ At each set's end, its score in the reply and the log: verdicts right, and reaso
       notes page's browser check in the background so the next answer isn't held, its result and
       the patched section's screenshots seen. Once the cram order exists, the cram row first: the
       writer never opens `practice/`, so the main session greps `practice/cram-order.md` for the
-      patch's old phrase (its one read under `practice/`, Step 1) and, when a row quotes the changed
+      patch's old phrase and, when a row quotes the changed
       fact, fixes the row itself and runs `08-practice` step 7's items 1 and 2; only then the notes
-      page's rebuild, which renders the fixed row into the map (`06-site` step 4). A sheet's refit is the main session's (Step 7), and
+      page's rebuild, which renders the fixed row into the map (`06-site` step 4). With a lecture
+      plan, it greps `practice/lecture-plan.md` the same way, and fixes a row that quotes the fact
+      or a depth label the patch changed after that rebuild, as that item 3 says (these two files are
+      its only reads under `practice/`, Step 1). A sheet's refit is the main session's (Step 7), and
       a LaTeX sheet is read as its `.tex` here; the student compiles it only at item 8, after the
       leak compare.
    5. That section's item 4: the questions check when the stat named `notes/` or `cheatsheet/`,
@@ -444,7 +478,21 @@ each set's own agent writes only its extract.
 Both run before the next questions check (`05-verify` step 5), so no patch dispatches between
 them: once the row names an unattempted set, the check exits 2 (`no file holds <DOC>, ...`)
 until the solutions files hold the answers file's blocks.
-Then `05-verify`, "Official solutions that arrive late", which adds them to the self-test and
+
+A set archived when a later exam got a page of its own (its extract in `_build/extract/<slug>/`,
+FB-183) takes another path: the answers file's MANIFEST.md row takes the set's Scope, `out`, and is
+copied in and rendered all the same, and one agent writes only the solutions file,
+`_build/solutions/<slug>/<name>.md` beside the archived extract `<name>`, keyed by that extract's
+part ids (the Extract brief with its lines about the extract dropped). The archived extract isn't
+extracted again and doesn't change. A file that also solves a set kept `in` keeps the Scope `in`:
+its own file and the kept sets' stay at the top level as above, and only the archived set's parts
+go beside its extract. The self-test gains the new parts as below. An official answer that
+contradicts an archived note is told to the student with the official answer, shown as below (a
+part they have attempted, or on request), and logged under `## Waiting checks` as `on a restore of
+<slug>: <doc> <part>, §N.M`, never its value: the note is never patched while it is archived, and
+the line runs once `11-next-exam`'s "Restore the archive" has brought the section back.
+
+Then, for either, `05-verify`, "Official solutions that arrive late", which adds them to the self-test and
 diffs every answer against the notes and any `practice/tutor/` values file. That
 check shows answers: the self-test's new lines show in the edit, a failing line prints both values,
 and STATUS records what was wrong; so does 02's fix of a flagged solution line (its step 3.2), in
@@ -453,7 +501,8 @@ Waiting checks` (Step 7): ask, and run them on their go (the edits may show answ
 part is attempted. The self-test's output goes to its file (Step 3), and STATUS records the verdict
 by part only (`HW3: Q1a and Q2a match; Q2b differs, §2.3 fixed`). Show the student the table of
 parts and whether each matched; the official answers themselves only for parts they have attempted,
-or on request (Step 3). Each fix to the notes is offered and dispatched as Step 5 says. The new
+or on request (Step 3). Each fix to the notes is offered and dispatched as Step 5 says (none to an
+archived note, above). The new
 answers row stays `yes`: a set's attempt is marked in that set's own row (Step 7), never in an
 answers file's row, which may solve several sets.
 
@@ -462,17 +511,44 @@ answers file's row, which may solve several sets.
 - `_build/logs/tutor.md` holds one section per walk-through or quiz, `## HW2 walk-through (<date>)`
   or `## Quiz: HW1, mock exam1-1 (<date>)`: its answer source, then a table, one row per part, `|
   Part | State | What went wrong | Patch |`, with State one of `right`, `partial`, `wrong`,
-  `hinted`, `solution shown`, `reset`, `waiting` or `open`; a quiz's rows hold the verdict and the
-  reasoning instead, and its scores close it. The section ends `Next: <part>`. The log ends with
+  `hinted`, `solution shown`, `reset`, `waiting`, `open` or `helped` (a part
+  answered during a timed sit, as "A timed sit" below says, FB-199); a quiz's rows hold the verdict and the reasoning instead, and
+  its scores close it. The section ends `Next: <part>`. The log ends with
   three sections, kept last: `## Patterns` (Step 5.6), `## Pending patches` (Step 5.3) and `##
   Waiting checks` (Step 6, and a MANIFEST.md cell held during the build: the set and what waits),
   each line dated, a `proposed` line written as the question exposes its gap, so a session that
   ends early loses none. A pending line's marks are Step 5's "One open patch" table; a waiting line is
   struck through once it runs. The log names parts and what went wrong, never a part's answer (hard
   rule 4); a pending line keeps its approved text exactly.
+- **A timed sit** (a mock, a staff practice paper, a set on the timed practice line) logs its own
+  section the same way, `## <paper> timed sit (<date>)`. A part the student asks about during the
+  sit becomes `helped` once it is answered, and the sit a learning pass: say so in the reply, answer
+  the question (Step 5), and offer the next paper they haven't attempted as the clean timed one
+  (FB-199). A sit with no `helped` part is clean.
+  - On a mock, which stays untaken until the sit ends, Step 2's untaken-mock rule holds: the first
+    ask gets one line of pushback, and the part isn't `helped` yet; the second ask gets the method
+    from the notes, never the mock's numbers, and the part is `helped`.
+  - On a staff practice paper or a timed-practice set the student hasn't attempted, the first ask
+    gets the method from the notes, never the part's answer or its official solution until the set
+    is attempted, and the part is `helped`. Asked again after the method, the student decides, as
+    FB-163 says: one line of pushback, then the answer; the part stays `helped`.
+
+  A part the student marks themselves against the key is logged with their verdict, and for a miss,
+  their reason in What went wrong. This section, with the day's Questions section, is the sit's
+  one record: STATUS holds only the `Tutor:` line below, in its sit form, and the attempt
+  (`08-practice` step 8.2,
+  the misses steps 8.3 and 8.4 read), and the MANIFEST.md Answers cell for a set. Steps 8.3 and
+  8.4 also read this section's `helped` parts, each labelled `helped`: a part the student needed
+  help on is a weak spot, as a miss is, though it is never a miss in STATUS.
+- **Questions outside a walk-through** (asked during a sit, on the cram night, or alone) go under
+  a dated `## Questions (<date>)` section, one per day, never in STATUS: one row per question,
+  `| Question | Section | Gap |`, the question in a few words, the subsection the answer cites
+  and the gap it exposed or `none`. Its Patterns and Pending patches lines are written as the
+  gaps surface (Step 5.2 and 5.6, FB-166), not at the session's end (FB-199).
 - STATUS keeps one line, `Tutor: <set> <walk-through or quiz>, next <part>; <N> patches pending
-  (_build/logs/tutor.md)`, current as each part closes. It is never the next-step line: routing
-  and the cram night own that.
+  (_build/logs/tutor.md)`, current as each part closes. A timed sit writes its sit form, `Tutor:
+  <paper> timed sit, learning pass` with a `helped` part (FB-199), else `Tutor:
+  <paper> timed sit, clean`. It is never the next-step line: routing and the cram night own that.
 - When every part of a set has been attempted or its solution shown, in walk-throughs and quizzes
   together, that set's own MANIFEST.md row records it in its Answers cell, with today's date: a
   set with no key of its own (Answers `no`) becomes `no, attempted YYYY-MM-DD`, and a doc that
@@ -498,7 +574,10 @@ answers file's row, which may solve several sets.
   is offered only once this prints QUESTIONS OK, so every set it overlaps is attempted; a hit
   names a set still unattempted, which the entry then names too and waits for. Then show the
   student its section and its original text, and on their yes dispatch it as Step 5 says.
-  Remove the entry once its patch merges or the student declines it.
+  Remove the entry once its patch merges or the student declines it. An entry whose section is in
+  `notes/<slug>/` (archived when a later exam got a page of its own, FB-183) is shown to the student
+  and not dispatched, since the archive is frozen: it stays in the file until `11-next-exam`'s
+  "Restore the archive" brings its section back, and is offered as a patch then.
 - This bookkeeping (the log, STATUS, MANIFEST.md's Answers cell) and `_build/verify/` are the
   main session's. Every change to the notes' or a sheet's text is a writer's (hard rule 9);
   refitting a sheet after one (`07-cheatsheet` step 4's `--fs`, a block moved between sides) is a
