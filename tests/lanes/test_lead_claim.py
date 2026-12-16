@@ -5,10 +5,14 @@ another device; and `lane addr` answers a lead or lane on another device with th
 session's title starts with, never a uds: address."""
 import contextlib
 import datetime
+import fcntl
 import json
 import os
+import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from unittest import mock
 
@@ -119,6 +123,24 @@ class ClaimBase(test_cli.LeadChain):
         return json.loads(self.git("--git-dir", self.coord_dir, "show",
                                    f"refs/heads/device/{device}:{names[0]}"))
 
+    def lead_driven(self, setup):
+        """`lane lead` run by a fake session in a driver that first runs setup (Python source,
+        with the CLI as mod), its stop signals at their defaults: a runner started in a shell's
+        background hands SIGINT down ignored."""
+        driver = (
+            "import importlib.machinery, importlib.util, os, signal, sys\n"
+            "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+            "for s in (signal.SIGTERM, signal.SIGHUP):\n"
+            "    signal.signal(s, signal.SIG_DFL)\n"
+            "loader = importlib.machinery.SourceFileLoader('lane_cli', sys.argv[1])\n"
+            "mod = importlib.util.module_from_spec(\n"
+            "    importlib.util.spec_from_loader('lane_cli', loader))\n"
+            "loader.exec_module(mod)\n"
+            + setup +
+            "\nsys.exit(mod.main(['lead']))\n")
+        (pid,), res = self.runs_in_chain([sys.executable, "-c", driver, LANE], [{}])
+        return pid, res
+
 
 class LeadClaim(ClaimBase):
     def test_lane_lead_writes_a_claim_beside_the_lead_record(self):
@@ -188,6 +210,193 @@ class LeadClaim(ClaimBase):
         self.assertEqual(res["rc"], 0, res["err"])
         self.assertLead(pid)
         self.assertEqual(lanelib.read_claim(self.repo()), old)
+
+
+class InterruptedPublish(ClaimBase):
+    """A `lane lead` stopped between its stamp and the end of its publish takes its claim back,
+    as one whose publish fails does: no other device saw it, and this device's next sync would
+    publish it, with notes over ones never read."""
+
+    OLD = "2026-12-01T10:00:00+00:00"
+    STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+    def setUp(self):
+        super().setUp()
+        self.coord()
+
+    def stopped_in_push(self, sig):
+        """`lane lead` sent sig while its push hangs in the coordination repo's hook, which has
+        ended once this returns."""
+        with tempfile.TemporaryDirectory(dir=self.tmp) as d:
+            started, go_on, ended, lane_pid = (os.path.join(d, n)
+                                               for n in ("started", "go-on", "ended", "pid"))
+            hook = os.path.join(self.coord_dir, "hooks", "pre-receive")
+            self.write(hook, f"#!/bin/sh\n: > '{started}'\nn=0\n"
+                             f"while [ ! -e '{go_on}' ] && [ $n -lt 1200 ]; do\n"
+                             f"  sleep 0.05; n=$((n+1))\ndone\n: > '{ended}'\nexit 1\n")
+            os.chmod(hook, 0o755)
+
+            def stop():
+                if self.appears(started):
+                    os.kill(int(self.read(lane_pid)), sig)
+            t = threading.Thread(target=stop)
+            t.start()
+            try:
+                return self.lead_driven(f"open({lane_pid!r}, 'w').write(str(os.getpid()))")
+            finally:
+                t.join()
+                self.write(go_on, "")
+                self.assertTrue(self.appears(ended), "the orphaned hook still runs")
+                os.unlink(hook)
+
+    @staticmethod
+    def appears(path):
+        """Whether path exists within 50 s."""
+        deadline = time.monotonic() + 50
+        while not (there := os.path.exists(path)) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return there
+
+    def test_a_signal_while_the_publish_hangs_takes_the_claim_back(self):
+        for sig in self.STOPS:
+            for old in (None, self.OLD):
+                with self.subTest(sig=sig.name, old=old):
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(self.claim_path)
+                    if old:
+                        lanelib.write_claim(self.repo(), old)
+                    pid, res = self.stopped_in_push(sig)
+                    self.assertEqual(res["rc"], -sig, res["out"] + res["err"])  # it died of sig
+                    self.assertEqual(lanelib.read_claim(self.repo()), old)
+                    self.assertLead(pid)
+                    self.assertIn(f"stopped by {sig.name}", res["err"])
+                    self.assertIn("taken back" if old is None else "back to the one stamped "
+                                  "before", res["err"])
+                    self.assertNotIn("Traceback", res["err"])
+                    self.assertIsNone(self.git("--git-dir", self.coord_dir, "for-each-ref",
+                                               "refs/heads/device/pc") or None)
+
+    STOP_AFTER_PUSH = ("real = mod.coord_push\n"
+                       "def then_stop(*a, **k):\n"
+                       "    out = real(*a, **k)\n"
+                       "    os.kill(os.getpid(), signal.SIGTERM)\n"
+                       "    return out\n"
+                       "mod.coord_push = then_stop\n")
+
+    def test_the_next_sync_withdraws_a_claim_pushed_before_the_signal(self):
+        for old in (None, self.OLD):
+            with self.subTest(old=old):
+                if old:
+                    lanelib.write_claim(self.repo(), old)
+                _, res = self.lead_driven(self.STOP_AFTER_PUSH)
+                self.assertEqual(res["rc"], -signal.SIGTERM, res["err"])
+                self.assertEqual(lanelib.read_claim(self.repo()), old)
+                self.assertNotIn(self.ledger().get("lead"), (None, old))  # the push went out
+                self.assertIn("a bare `lane sync` withdraws it", res["err"])
+                out = self.lane("sync")
+                self.assertEqual(self.ledger().get("lead"), old)
+                self.assertNotIn("no longer opted in", out)  # it never was
+                if old is None:
+                    self.assertIn("with no lead claim here", out)
+
+    def test_more_signals_while_it_restores_change_nothing(self):
+        _, res = self.lead_driven(
+            self.STOP_AFTER_PUSH +
+            "undo = mod.restore_claim\n"
+            "def pressed_again(*a, **k):\n"
+            "    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):\n"
+            "        os.kill(os.getpid(), s)\n"
+            "    return undo(*a, **k)\n"
+            "mod.restore_claim = pressed_again\n")
+        self.assertEqual(res["rc"], -signal.SIGTERM, res["err"])
+        self.assertFalse(os.path.exists(self.claim_path))
+        self.assertNotIn("Traceback", res["err"])
+
+    def test_a_stop_python_drops_on_the_way_up_still_counts(self):
+        # An exception raised in a __del__ or a weakref callback is printed and dropped.
+        _, res = self.lead_driven(
+            "def dropped(*a):\n"
+            "    try:\n"
+            "        os.kill(os.getpid(), signal.SIGTERM)\n"
+            "    except mod.Stopped:\n"
+            "        pass\n"
+            "    return True\n"
+            "mod.publish_claim = dropped\n")
+        self.assertEqual(res["rc"], -signal.SIGTERM, res["err"])
+        self.assertFalse(os.path.exists(self.claim_path))
+
+    def test_a_stop_as_the_publish_returns_takes_the_claim_back(self):
+        # The last moment a stop can raise: the line that turns raising off.
+        _, res = self.lead_driven(
+            "class Late(mod.Stops):\n"
+            "    def __setattr__(self, name, value):\n"
+            "        if name == 'raising' and value is False and self.__dict__.get('raising'):\n"
+            "            os.kill(os.getpid(), signal.SIGTERM)\n"
+            "        super().__setattr__(name, value)\n"
+            "mod.Stops = Late\n")
+        self.assertEqual(res["rc"], -signal.SIGTERM, res["err"])
+        self.assertFalse(os.path.exists(self.claim_path))
+        self.assertNotIn("Traceback", res["err"])
+
+    def test_a_stop_before_the_stamp_publishes_nothing(self):
+        # One noted as the handlers go in, before they may raise.
+        asked = os.path.join(self.tmp, "published")
+        _, res = self.lead_driven(
+            "class Early(mod.Stops):\n"
+            "    def __enter__(self):\n"
+            "        super().__enter__()\n"
+            "        os.kill(os.getpid(), signal.SIGTERM)\n"
+            "        return self\n"
+            "mod.Stops = Early\n"
+            f"mod.publish_claim = lambda *a: open({asked!r}, 'w').close() or True\n")
+        self.assertEqual(res["rc"], -signal.SIGTERM, res["err"])
+        self.assertFalse(os.path.exists(asked), "it published after the stop")
+        self.assertFalse(os.path.exists(self.claim_path))
+        self.assertIn("no claim was stamped", res["err"])
+
+    def test_one_lane_lead_runs_at_a_time_here(self):
+        # Two at once each took the other's stamp for the claim before its own, or removed it.
+        lock = self.claim_path + ".lock"
+        _, res = self.lead_driven(
+            "import fcntl\n"
+            "def tried(*a):\n"
+            f"    with open({lock!r}, 'a') as f:\n"
+            "        try:\n"
+            "            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "        except BlockingIOError:\n"
+            "            return True\n"
+            "    raise AssertionError('the lock is free during the publish')\n"
+            "mod.publish_claim = tried\n")
+        self.assertEqual(res["rc"], 0, res["err"])
+        os.unlink(self.lead_path)
+        claim = lanelib.read_claim(self.repo())
+        with open(lock, "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            _, res = self.act(["lead"])
+            self.assertEqual(res["rc"], 1, res["out"])
+            self.assertIn("another `lane lead`", res["err"])
+            self.assertIn("The lead was not taken", res["err"])
+            self.assertIsNone(self.lead())
+            self.assertEqual(lanelib.read_claim(self.repo()), claim)
+            _, res = self.act(["lead", "--expect-sid", self.MAIN_SID])  # the heal never waits
+            self.assertEqual(res["rc"], 0, res["err"])
+
+    def test_an_error_the_publish_has_no_handler_for_takes_the_claim_back(self):
+        _, res = self.lead_driven(
+            "def cant_tell(*a):\n"
+            "    raise mod.lanelib.CantTell('no answer')\n"
+            "mod.publish_claim = cant_tell\n")
+        self.assertEqual(res["rc"], 1, res["err"])
+        self.assertIn("no answer", res["err"])
+        self.assertFalse(os.path.exists(self.claim_path))
+
+    def test_a_hangup_the_caller_ignores_stops_nothing(self):
+        # `nohup lane lead` outlives its terminal, as it did before the rollback.
+        _, res = self.lead_driven(
+            "signal.signal(signal.SIGHUP, signal.SIG_IGN)\n"
+            + self.STOP_AFTER_PUSH.replace("SIGTERM", "SIGHUP"))
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertEqual(self.ledger()["lead"], lanelib.read_claim(self.repo()))
 
 
 class ReadClaim(LanesRepo):
@@ -938,6 +1147,123 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
                       out.stderr)
         self.assertNotIn("stay", out.stderr)
         self.assertIsNone(self.notes("pc"))
+
+    def notes_out_then(self, fails):
+        """pc, with notes mac's lead lacks, runs a `lane lead` that fails (Python source) right
+        after its push and notes base went out: (pc's STATUS.md, the result)."""
+        self.mac_notes(None)
+        mine = test_coord.MAIN_STATUS + "pc's line\n"
+        self.commit("STATUS.md", mine)
+        base = lanelib.read_notes_base(self.repo())
+        _, res = self.lead_driven(
+            "real = mod.write_base\n"
+            "def then_fail(*a):\n"
+            "    real(*a)\n"
+            f"    {fails}\n"
+            "mod.write_base = then_fail\n")
+        self.assertEqual(self.notes("pc")["STATUS.md"], mine, res["err"])  # they went out
+        self.assertIsNone(lanelib.read_claim(self.repo()))
+        self.assertEqual(lanelib.read_notes_base(self.repo()), base)
+        self.assertIn("a bare `lane sync` withdraws it", res["err"])
+        return mine, res
+
+    def assertRerunKeeps(self, mine):
+        self.assertIsNotNone(self.notes("mac"))  # else there is nothing to pull over them
+        _, res = self.act(["lead"])
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertEqual(self.read(os.path.join(self.main, "STATUS.md")), mine)
+
+    def test_a_stop_after_the_notes_went_out_keeps_them_on_the_rerun(self):
+        # The sync records the notes it pushed as this device's base. With the claim taken back
+        # and that base kept, mac's older notes read as changed and this device's as unchanged,
+        # so the rerun the warning asks for pulled mac's over them.
+        mine, res = self.notes_out_then("os.kill(os.getpid(), signal.SIGTERM)")
+        self.assertEqual(res["rc"], -signal.SIGTERM)
+        self.assertRerunKeeps(mine)
+
+    def test_an_error_after_the_notes_went_out_keeps_them_on_the_rerun(self):
+        mine, res = self.notes_out_then("raise OSError(28, 'disk full')")
+        self.assertEqual(res["rc"], 0)
+        self.assertRerunKeeps(mine)
+
+    FULL = ("def full(*a, **k):\n"
+            "    raise OSError(28, 'No space left on device')\n")
+
+    def test_a_full_disk_never_leaves_the_new_claim(self):
+        # Neither old file can be written: both go, which claims nothing and pulls nothing over.
+        self.claim_on(test_coord.stamp(600))
+        self.commit("STATUS.md", test_coord.MAIN_STATUS + "pc's line\n")
+        self.lane("sync")  # writes the base
+        self.assertIsNotNone(lanelib.read_notes_base(self.repo()))
+        self.commit("STATUS.md", test_coord.MAIN_STATUS + "pc's next line\n")
+        _, res = self.lead_driven(
+            self.FULL +
+            "real = mod.write_base\n"
+            "def then_full(*a):\n"
+            "    real(*a)\n"
+            "    mod.lanelib.write_notes_base = mod.lanelib.write_claim = full\n"
+            "    full()\n"
+            "mod.write_base = then_full\n")
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertFalse(os.path.exists(self.claim_path), res["err"])
+        self.assertFalse(os.path.exists(self.repo().notes_base_path), res["err"])
+        self.assertIn("the one stamped before can't be written", res["err"])
+
+    def test_what_cant_be_put_back_is_all_named(self):
+        # A state dir turned read-only: the base left behind is what makes a rerun pull older
+        # notes over this device's, so the error names it beside the claim.
+        self.claim_on(test_coord.stamp(600))
+        self.lane("sync")
+        self.commit("STATUS.md", test_coord.MAIN_STATUS + "pc's line\n")
+        _, res = self.lead_driven(
+            "real, unlink = mod.write_base, os.unlink\n"
+            "def locked(path, *a, **k):\n"
+            "    if str(path).endswith('.json') and not k:\n"
+            "        raise OSError(30, 'Read-only file system')\n"
+            "    return unlink(path, *a, **k)\n"
+            "def ro(*a, **k):\n"
+            "    raise OSError(30, 'Read-only file system')\n"
+            "def then_ro(*a):\n"
+            "    real(*a)\n"
+            "    mod.lanelib.write_notes_base = mod.lanelib.write_claim = ro\n"
+            "    os.unlink = locked\n"
+            "    ro()\n"
+            "mod.write_base = then_ro\n")
+        self.assertEqual(res["rc"], 1, res["err"])
+        for needle in (self.claim_path, self.repo().notes_base_path, "lane sync"):
+            self.assertIn(needle, res["err"])
+        self.assertNotIn("never published", res["err"])
+
+    def test_a_sync_records_no_base_once_the_claim_it_pushed_is_gone(self):
+        # A `lane sync` that read the claim just before a stopped `lane lead` took it back.
+        self.claim_on(test_coord.stamp(60))
+        self.lane("sync")
+        base = lanelib.read_notes_base(self.repo())
+        self.assertIsNotNone(base)
+        self.commit("STATUS.md", test_coord.MAIN_STATUS + "pc's line\n")
+        mod = load_lane_script()
+        real = mod.coord_push
+
+        def then_taken_back(*a, **k):
+            out = real(*a, **k)
+            os.unlink(self.claim_path)
+            return out
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(mod, "coord_push", then_taken_back):
+            mod.coord_sync(self.repo(), mod.coord_config(), publish=True)
+        self.assertIn("pc's line", self.notes("pc")["STATUS.md"])  # it went out
+        self.assertEqual(lanelib.read_notes_base(self.repo()), base)
+
+    def test_a_base_that_didnt_change_is_left_alone(self):
+        self.claim_on(test_coord.stamp(600))
+        self.lane("sync")
+        base = lanelib.read_notes_base(self.repo())
+        os.unlink(self.claim_path)
+        _, res = self.lead_driven(
+            self.FULL + "mod.lanelib.write_notes_base = full\nmod.publish_claim = lambda *a: False\n")
+        self.assertEqual(res["rc"], 0, res["err"])
+        self.assertFalse(os.path.exists(self.claim_path), res["err"])
+        self.assertEqual(lanelib.read_notes_base(self.repo()), base)
 
     def test_a_first_claim_whose_publish_fails_is_removed(self):
         self.mac_notes(self.MAC_STATUS)
