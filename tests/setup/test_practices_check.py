@@ -1593,6 +1593,93 @@ def regexes(skill):
             yield r["id"], r["command"]
 
 
+class Needs(unittest.TestCase):
+    """The literals an event pattern can't match without: they may only rule out a pattern that
+    wouldn't have matched."""
+
+    def agrees(self, pattern, text):
+        event = {"id": "e", "content": [pattern]}
+        want = PC.search(pattern, text)
+        self.assertEqual(PC.event_fires(event, "a.ts", text), want, (pattern, text[:80]))
+        return want
+
+    def test_the_literals_of_a_pattern(self):
+        for pattern, want in (
+                (r"\bcron\.schedule\(", [{"cron.schedule("}]),
+                (r"(?i:Text/CSV)", [{"text/csv"}]),
+                (r"(?:from|require)\s+(?:bull|agenda)", [{"from", "require"}, {"bull", "agenda"}]),
+                (r"(?:from)?x", []),                      # optional
+                (r"(?:from|)bull", [{"bull"}]),           # an empty branch
+                (r"(?:from|\w+)bull", [{"bull"}]),        # a branch with no literal
+                (r"(?!from)bull", [{"bull"}]),            # must be absent
+                (r"(?:from){0,3}bull", [{"bull"}]),
+                (r"(?:from){1,3}bull", [{"from"}, {"bull"}]),
+                (r"(?=.*session)age", [{"session"}, {"age"}]),
+                (r"fr[oO]m", []),                         # too short on either side
+                (r"na\u00efve", []),                      # only ASCII runs, and these are short
+                (r"(unclosed", [])):                      # doesn't parse
+            with self.subTest(pattern=pattern):
+                self.assertEqual([set(x) for x in PC.needs(pattern)], want)
+
+    def test_traps_agree_with_the_plain_search(self):
+        texts = ("", "bull", "frombull", "xbull", "FROMBULL", "fromfrombull", "max-age session",
+                 "session\nmax-age", "\u017fession", "\u017fe\u017f\u017fion", "S\u0130D token",
+                 "s\u0131gn", "to\u212aen", "TO\u212aEN", "na\u00efve", "sign", "token")
+        hits = 0
+        for pattern in (r"(?:from)?bull", r"(?:from|)bull", r"(?!from)bull", r"(?<!from)bull",
+                        r"(?<=from)bull", r"(?:from){2,}bull", r"(?i)session", r"(?i:session)",
+                        r"session", r"(?i)sid token", r"(?i)sign", r"(?i:token)", r"token",
+                        r"\A(?=[\s\S]*?session)[\s\S]*?max-age", r"(from)?(?(1)bull|xbull)",
+                        r"(bull)\1", r"(?x) bull  # from", r"na\u00efve", r"^bull$"):
+            for text in texts:
+                with self.subTest(pattern=pattern, text=text):
+                    hits += self.agrees(pattern, text)
+        self.assertGreater(hits, 30)  # the plain search matches enough for a miss to show
+
+    def test_every_letter_python_folds_to_ascii_is_lowered_or_a_trap(self):
+        letter = re.compile("[a-z]", re.I)
+        for c in filter(letter.fullmatch, map(chr, range(128, sys.maxunicode + 1))):
+            with self.subTest(char=ascii(c)):
+                low = PC.folded(c)
+                self.assertTrue(low is None or re.fullmatch("[a-z]", low))
+
+    def test_every_shipped_pattern_has_literals_and_agrees_on_every_sample(self):
+        # A Python whose parser changed would give no literals, and the gate would be slow again.
+        contents = []
+        for path in glob.glob(os.path.join(SAMPLES, "*.toml")):
+            with open(path, "rb") as f:
+                contents += [expand_keys(x["content"]) for x in tomllib.load(f).get("sample", [])]
+        hits = 0
+        for path in sorted(glob.glob(os.path.join(REPO, "skills", "*", "events.toml"))):
+            skill, _ = PC.load_skill(os.path.dirname(path))
+            for event in skill["events"]:
+                for pattern in event.get("content", []):
+                    with self.subTest(event=event["id"], pattern=pattern):
+                        self.assertTrue(PC.needs(PC.expand(pattern, ())))
+                        hits += sum(self.agrees(pattern, PC.scan_text(c)) for c in contents)
+        self.assertGreater(hits, 100)
+
+    def test_a_pattern_missing_its_literal_is_never_run(self):
+        event = {"id": "e", "content": [r"\bcron\.schedule\("]}
+        with mock.patch.object(PC, "guarded", side_effect=AssertionError("ran")):
+            self.assertFalse(PC.event_fires(event, "a.ts", "export const x = 1\n"))
+
+    def test_a_pattern_that_parses_but_does_not_compile_always_throws(self):
+        # A variable-width lookbehind fails at compile, after the parse the literals come from.
+        # Review round 1, low: skipped for its literal, it let the event's next pattern fire.
+        event = {"id": "e", "content": [r"(?<=a+)bull", "cron"]}
+        for text in ("aabull", "cron", "nothing here"):
+            with self.subTest(text=text), self.assertRaises(PC.PatternError):
+                PC.event_fires(event, "a.ts", text)
+
+    def test_without_the_parser_every_pattern_runs(self):
+        PC.needs.cache_clear()
+        self.addCleanup(PC.needs.cache_clear)
+        with mock.patch.object(PC, "_parser", None):
+            self.assertEqual(PC.needs(r"cron\.schedule"), ())
+            self.assertTrue(PC.event_fires({"id": "e", "content": ["bull"]}, "a.ts", "a bull"))
+
+
 class Shipped(unittest.TestCase):
     def test_every_samples_file_matches_its_skill(self):
         for path in sorted(glob.glob(os.path.join(SAMPLES, "*.toml"))):
@@ -3057,8 +3144,184 @@ class L3r(BashBase):
         with mock.patch.object(PC, "head_reviewed", spent):
             reason, read = self.pre_watching("gh pr ready", "s-head-budget")
         self.assertIsNone(reason)  # the full marker read still finds the review
-        self.assertIn("app/api/x/route.ts", read[0])
+        self.assertEqual([p for paths in read for p in paths], [])  # and nothing changed since
         self.assertIn("for the head's own review; going on as if it had none", self.log())
+
+    def test_a_prior_review_leaves_only_the_delta_to_read(self):
+        # Every changed file was read before any review marker, so a big PR with a clean review
+        # spent the budget on files that review had seen, and its commit scan never ran.
+        self.review()
+        self.commit(**{"app__api__y__route.ts": "export const y = 1\n"})
+        reason, read = self.pre_watching("gh pr ready", "s-delta-only")
+        self.assertIn("app/api/y/route.ts", reason)
+        self.assertEqual({p for paths in read for p in paths}, {"app/api/y/route.ts"})
+
+    def pre_spending(self, owner, name, path, sid, command="gh pr ready"):
+        """pre_tool_use's output as JSON when the budget runs out as owner's function name
+        returns from its first call with path among the arguments (None: any call)."""
+        real, calls = getattr(owner, name), []
+
+        def spends(*a, **kw):
+            out = real(*a, **kw)
+            if path is None or path in a:
+                calls.append(1)
+                PC.START -= 100
+            return out
+
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "START", time.monotonic()), \
+                mock.patch.object(owner, name, spends):
+            out = PC.pre_tool_use(self.event(command, "PreToolUse", sid, session_id=sid))
+        PC.CRUMB.clear()
+        self.assertTrue(calls)
+        return json.dumps(out)
+
+    def asks_for_everything(self, out):
+        self.assertIn("Review the changes of main", out)
+        self.assertIn("SKILL.md), for every changed file it covers", out)
+        self.assertIn("[practices:L3r] This check ran out of time", out)
+
+    def test_a_delta_read_cut_short_asks_for_a_whole_review(self):
+        # Review rounds 1 and 2, high: a budget that ran out on the delta left the earlier review
+        # standing, or passed the PR, or asked for a part whose marker then cleared the rest.
+        self.review()
+        self.commit(**{"app__api__y__route.ts": "export const y = 1\n", "b.txt": "b\n",
+                       "z__act.ts": '"use server"\n'})
+        for n, (owner, name, path) in enumerate((
+                (PC.Repo, "blobs", None),                      # no file matched yet
+                (PC, "event_fires", "app/api/y/route.ts"),     # one that fires
+                (PC, "event_fires", "b.txt"))):                # one that doesn't
+            with self.subTest(name=name, path=path):
+                before = self.log()
+                self.asks_for_everything(self.pre_spending(owner, name, path, f"s-cut-{n}"))
+                self.assertNotIn("l3r-reuse", self.log()[len(before):])
+
+    def test_a_git_call_refused_for_time_in_the_delta_read_asks_for_a_whole_review(self):
+        # git is refused GIT_MARGIN before the budget ends, so the clock alone doesn't show it.
+        self.review()
+        self.commit(**{"app__api__y__route.ts": "export const y = 1\n"})
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "START", time.monotonic()), \
+                mock.patch.object(PC.Repo, "blobs", side_effect=PC.Budget("git cat-file")):
+            out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", "b-git",
+                                             session_id="s-git"))
+        PC.CRUMB.clear()
+        self.asks_for_everything(json.dumps(out))
+
+    def test_a_first_read_cut_short_asks_for_a_whole_review(self):
+        # It passed with a log line, or asked for the skills found so far, and the marker of
+        # that review then cleared the rest (Hayden's pick after review round 3, 2026-12-16).
+        self.commit(**{"a.txt": "a\n"})
+        for n, (owner, name, path) in enumerate((
+                (PC, "head_reviewed", None),               # the markers took it all
+                (PC, "review_marks", None),
+                (PC.Repo, "changes", None),                # so did git
+                (PC.Repo, "blobs", None),
+                (PC, "event_fires", "a.txt"))):            # before the file that fires
+            with self.subTest(name=name):
+                self.asks_for_everything(self.pre_spending(owner, name, path, f"s-first-{n}"))
+
+    def test_a_read_cut_inside_the_last_file_asks_for_a_whole_review(self):
+        self.review()
+        self.skill("extra", 'skill = "extra"\n[[event]]\nid = "later"\n'  # an event left to read
+                   "content = ['bumpQuota']\nlines = [\"Confirm it.\"]\n")
+        self.commit(**{"z__last.txt": "z\n"})
+        self.asks_for_everything(self.pre_spending(PC, "event_fires", "z/last.txt", "s-last"))
+
+    def test_a_resend_whose_read_is_cut_is_asked_about_once_more_at_most(self):
+        # Review round 4, medium: taking any key of this head as "already asked" let a cut pass
+        # drop a skill no deny had named. The cost is this second ask.
+        self.skill("other", OTHER)
+        self.review()
+        self.commit(**{"z__act.ts": '"use server"\n'})
+        reason, _ = self.pre_watching("gh pr ready", "s-re")
+        self.assertNotIn("other (", reason)
+        self.assertIn("other (", self.pre_spending(PC.Repo, "blobs", None, "s-re"))
+        self.assertEqual(self.pre_spending(PC.Repo, "blobs", None, "s-re"), "null")
+
+    def two_pass_cut(self, pass_name, sid):
+        """two_passes' output as JSON when the budget runs out on pass_name's blob read."""
+        real = PC.Repo.blobs
+
+        def blobs(*a, **kw):
+            out = real(*a, **kw)
+            if PC.SCOPE["now"] == pass_name:
+                PC.START -= 100
+            return out
+
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "START", time.monotonic()), \
+                mock.patch.object(PC, "GH_PATHS", ()), \
+                mock.patch.object(PC, "handoff_gate_denies", lambda event: False), \
+                mock.patch.object(PC.Repo, "blobs", blobs):
+            out = PC.two_passes(PC.pre_tool_use, self.event("gh pr ready", "PreToolUse", sid,
+                                                            session_id="s-two-pass"))
+        PC.CRUMB.clear()
+        return json.dumps(out)
+
+    INSTALLED = 'skill = "inst"\n[[event]]\nid = "i"\npaths = ["**/route.ts"]\n' \
+                'content = ["neverhere"]\nlines = ["l"]\n'
+
+    def test_a_cut_installed_pass_points_at_the_repos_own_skills(self):
+        # Review round 4, medium: the marker its reviewer runs with clears the project pass too.
+        self.skill("inst", self.INSTALLED, where="user")
+        out = self.two_pass_cut("installed", "b-own")
+        self.assertIn("inst (", out)
+        self.assertIn(os.path.join(self.proj, ".claude", "skills"), out)
+
+    def test_a_cut_project_pass_asks_though_the_installed_one_has(self):
+        # Review round 4, medium: the installed skill's key counted as the project skill's ask.
+        self.skill("inst", self.INSTALLED, where="user")
+        first = self.two_pass_cut("neither", "b-p1")
+        self.assertIn("inst (", first)
+        self.assertNotIn("demo (", first)
+        second = self.two_pass_cut("project", "b-p2")
+        self.assertIn("demo (", second)
+        self.assertNotIn("Do the same for each skill in", second)  # this pass loaded them
+
+    def test_a_cut_read_says_the_resend_still_checks_the_commits_and_later_calls(self):
+        # Review round 5, low: the deny promised the resend would pass, but nothing had scanned
+        # the commits, and the command's second PR call was still to be checked.
+        self.sh("branch", "side", self.off_history(
+            self.base, **{"app__api__s__route.ts": "export const s = 1\n"}))
+        self.commit(**{"a.ts": "x({ ...body })\n"})
+        command, sid = "gh pr ready && gh pr ready side", "s-promise"
+        out = self.pre_spending(PC.Repo, "blobs", None, sid, command=command)
+        self.assertIn("the resend may be stopped once for what a rule flags", out)
+        self.assertIn("a resend checks them if it has time", out)
+        for promise in ("won't stop the resend", "passes them too"):
+            self.assertNotIn(promise, out)
+        self.review()
+        reason, _ = self.pre_watching(command, sid)
+        self.assertIn("a.ts:1", reason)
+        self.assertIn("app/api/s/route.ts", reason)
+
+    def test_a_scan_cut_after_a_whole_read_promises_no_passing_resend(self):
+        # The changed files were all read, so the block names them, but the commits weren't listed:
+        # the resend scans them and stops for what it finds.
+        self.commit(**{"a.ts": "x({ ...body })\n", "app/api/y/route.ts": "export const y = 1\n"})
+        out = self.pre_spending(PC, "watched", None, "s-whole")
+        self.assertIn("app/api/y/route.ts", out)
+        self.assertNotIn("won't stop the resend", out)
+        self.review()
+        self.assertIn("a.ts:1", self.pre_watching("gh pr ready", "s-whole")[0])
+
+    def test_a_findings_deny_promises_only_for_its_own_findings(self):
+        # HEAD's commits are scanned and a.ts found, then the second call is cut before its own
+        # are listed: the resend scans those, so the deny can't say that a resend passes.
+        side = self.off_history(self.base, **{"b.ts": "y({ ...body })\n"})
+        self.sh("branch", "side", side)
+        self.commit(**{"a.ts": "x({ ...body })\n"})
+        command, sid = "gh pr ready && gh pr ready side", "s-own"
+        out = self.pre_spending(PC, "head_reviewed", side, sid, command=command)
+        self.assertIn("a.ts:1", out)
+        self.assertNotIn("b.ts:1", out)
+        self.assertNotIn("passes this check", out)
+        self.assertIn("A resend isn't stopped for these again", out)
+        self.review()
+        reason, _ = self.pre_watching(command, sid)
+        self.assertIn("b.ts:1", reason)
+        self.assertNotIn("a.ts:1", reason)
 
     def test_the_heads_marker_outside_an_agent_prompt_still_asks(self):
         self.add({"type": "user", "message": {"role": "user", "content": f"{self.marker()} typed"}},
@@ -3133,6 +3396,7 @@ class L3r(BashBase):
         self.assertIn("app/api/y/route.ts", reason)
         self.assertNotIn("app/api/x/route.ts", reason)
         self.assertIn("such as Sonnet", reason)
+        self.assertNotIn("won't stop the resend", reason)
         self.assertIsNone(self.pre("gh pr ready", session_id="s-delta"))  # the resend
         self.review()
         self.commit(**{"STATUS.md": "carried\n"})  # the delta's review clears in turn
@@ -3330,6 +3594,42 @@ class L3r(BashBase):
         PC.CRUMB.clear()
         self.assertIn("z/act.ts", json.dumps(out))
 
+    def test_a_big_delta_reads_the_small_file_behind_the_big_ones(self):
+        # Review round 1, medium: with the reviewed files out of the read, a bigger blob fitted
+        # under the cap and pushed out a later, smaller one the whole read had room for.
+        self.review()
+        self.commit(**{"b.txt": "b" * 49 + "\n", "c.txt": "c" * 39 + "\n",
+                       "z__act.ts": '"use server"\n'})
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "START", time.monotonic()), \
+                mock.patch.object(PC, "BYTES_MAX", 100):
+            out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", "b-big", session_id="s-big"))
+        PC.CRUMB.clear()
+        self.assertIn("z/act.ts", json.dumps(out))
+
+    def test_big_binaries_hide_no_file(self):
+        # Review rounds 2 and 3, medium: files the patterns never read filled the size cap.
+        for n in range(4):
+            with open(os.path.join(self.proj, f"d{n}.bin"), "wb") as f:
+                f.write(bytes([0, n]) * 50)
+        self.commit(**{"z__act.ts": '"use server"\n'})
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "START", time.monotonic()), \
+                mock.patch.object(PC, "FILE_MAX", 100), mock.patch.object(PC, "BYTES_MAX", 100):
+            out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", "b-bin", session_id="s-bin"))
+        PC.CRUMB.clear()
+        self.assertIn("z/act.ts", json.dumps(out))
+
+    def test_a_file_over_the_size_cap_is_matched_by_path(self):
+        self.review()
+        self.commit(**{"app__api__y__route.ts": "y" * 200 + "\n", "b.txt": "b\n"})
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "START", time.monotonic()), \
+                mock.patch.object(PC, "FILE_MAX", 100):
+            out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", "b-over", session_id="s-over"))
+        PC.CRUMB.clear()
+        self.assertIn("app/api/y/route.ts", json.dumps(out))  # its path is still matched
+
     def test_a_link_at_a_watched_path_retargeted_after_a_review_is_delta(self):
         d = os.path.join(self.proj, "app", "api", "l")
         os.makedirs(d)
@@ -3353,7 +3653,7 @@ class L3r(BashBase):
                 reason = self.pre("gh pr ready", session_id=f"s-rm-{n}")
                 self.assertIn(gone.replace("__", "/"), reason)
 
-    def test_a_spent_budget_keeps_what_the_head_pass_found(self):
+    def test_a_budget_spent_on_the_way_to_the_delta_still_asks(self):
         # Review round 4, medium: a Budget raised on the way to the delta dropped the deny.
         self.review()
         self.commit(**{"app__api__y__route.ts": "export const y = 1\n"})
@@ -3364,8 +3664,7 @@ class L3r(BashBase):
                 out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", f"b-spent-{n}",
                                                  session_id=f"s-spent-{n}"))
             PC.CRUMB.clear()
-            self.assertIn("app/api/y/route.ts", json.dumps(out))
-            self.assertIn("Review the changes of main", json.dumps(out))
+            self.asks_for_everything(json.dumps(out))
 
     def test_a_skill_that_fires_only_on_the_old_content_stays_in_the_brief(self):
         # Review round 4, low: the path fired for one skill, so the file went unread for another.
