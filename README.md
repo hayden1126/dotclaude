@@ -377,7 +377,8 @@ sees it.
 | `plugins/marketplaces.json` | Marketplaces to register | consumed by `setup.sh` |
 | `plugins/enabled.json` | Plugins to install and enable (must equal the baseline `settings.json`'s `enabledPlugins`; a test pins it) | consumed by `setup.sh` |
 | `statusline/ctx-breakdown.py` | ccstatusline widget: colored per-category context chips (system prompt, tools, agents, memory, skills, MCP, messages); the total chip colors by the auto-pass tiers, ends in `A` when auto-pass is on, and the widget writes the model's window for the watcher (imports `hooks/autopass_state.py` through its real path) | symlink `~/.config/ccstatusline/ctx-breakdown.py` |
-| `statusline/ccstatusline-settings.json` | ccstatusline layout baseline that wires the ctx-breakdown widget in | installed by `setup.sh` to `~/.config/ccstatusline/settings.json` (paths patched per machine, and the widget runs as `"<python3>" -I "<script>"`); an existing file that isn't a readable JSON object, has a malformed `lines` list, nests too deep to write back or lacks the ctx widget is backed up to `settings.json.pre-dotclaude-<ts>` first, and one an earlier install gave the retired session-summary rows loses them; the write goes through a copy renamed into place, and a destination that isn't a regular file (a directory, a dangling link) or can't be backed up or written is left alone with a warning |
+| `statusline/limit-5h.py` | ccstatusline widget: the 5-hour limit's percent and elapsed time, only when Claude Code reports one (reads stdin only) | symlink `~/.config/ccstatusline/limit-5h.py` |
+| `statusline/ccstatusline-settings.json` | ccstatusline layout baseline that wires the ctx-breakdown and limit-5h widgets in | installed by `setup.sh` to `~/.config/ccstatusline/settings.json` (paths patched per machine, and each widget runs as `"<python3>" -I "<script>"`); an existing file that isn't a readable JSON object, has a malformed `lines` list, nests too deep to write back or lacks the ctx widget is backed up to `settings.json.pre-dotclaude-<ts>` first, and one an earlier install gave the retired session-summary rows loses them; the four 5h widgets earlier baselines shipped become the limit-5h widget; the write goes through a copy renamed into place, and a destination that isn't a regular file (a directory, a dangling link) or can't be backed up or written is left alone with a warning |
 | `tools.json` | Standalone CLI tools (ccstatusline via bun) | consumed by `setup.sh` |
 | `docs/PLUGINS.md` | One-line description of each plugin | reference |
 | `docs/delegation.md` | Delegation hardening: design, verified facts, known gaps, install order, next stages | reference |
@@ -546,7 +547,7 @@ need nothing extra.
   reads as the model obeying the transcript (a label opening in the first person, or a refusal,
   "as an AI" or a request to paste or share something anywhere in the reply). Generation
   is a direct Haiku Messages-API call authenticated with the Claude subscription OAuth token read
-  from `~/.claude/.credentials.json` (stdlib urllib, no API key, no jq), so it burns a little 5h/7d
+  from `~/.claude/.credentials.json` (stdlib urllib, no API key, no jq), so it burns a little
   subscription quota per turn but skips the system-prompt overhead of a headless `claude -p`.
   Detached so Stop never blocks the turn; fails open (exit 0) on a missing/expired token or a failed
   call, leaving the prior label in place. A cadence gate skips regeneration when the transcript grew
@@ -1436,8 +1437,17 @@ no hook payload carries it, so the watcher's tiers follow a smaller window. With
 `hooks/autopass_state.py` (a copied widget) it falls back to 50%, 66% and 83% of the window,
 with no `A`.
 
-The widget lives in ccstatusline's config dir, so reinstalling or upgrading ccstatusline
-never touches it. The status line is one row: the session summary that once filled lines 2 and
+`statusline/limit-5h.py` shows the 5-hour limit (`5h: 42.0% 1h30m`, the percent used and the time
+gone by in the window) only when Claude Code's statusline JSON carries `rate_limits.five_hour`. An
+account with no 5-hour limit, such as a verified Ultra one, never shows it. On any other account
+it is missing until a session's first response, and after a window resets until the next one.
+ccstatusline's own 5-hour widgets ask the usage API when the field is missing, so they showed
+`0.0%` and a timer on an account with no limit. `setup.sh` swaps the widget into an existing layout
+that still has the four widgets earlier baselines shipped, side by side and unchanged. A 5h part
+you changed stays as it is.
+
+The widgets live in ccstatusline's config dir, so reinstalling or upgrading ccstatusline
+never touches them. The status line is one row: the session summary that once filled lines 2 and
 3 is retired, and `setup.sh` takes its two widgets out of an existing layout.
 
 ## What's deliberately not here

@@ -35,30 +35,11 @@
       },
       {
         "id": "14",
-        "type": "custom-text",
+        "type": "custom-command",
         "color": "brightBlue",
-        "customText": " 5h: "
-      },
-      {
-        "id": "9",
-        "type": "session-usage",
-        "color": "brightBlue",
-        "rawValue": true
-      },
-      {
-        "id": "18",
-        "type": "custom-text",
-        "color": "brightBlack",
-        "customText": " "
-      },
-      {
-        "id": "16",
-        "type": "block-timer",
-        "color": "brightBlack",
-        "rawValue": true,
-        "metadata": {
-          "compact": "true"
-        }
+        "commandPath": "python limit-5h.py",
+        "timeout": 2000,
+        "preserveColors": true
       },
       {
         "id": "10",

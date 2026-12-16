@@ -541,13 +541,15 @@ say "git: set maintenance.auto false globally (LR3)"
 # ---------------------------------------------------------------------------
 # 5. Status line widget (~/.config/ccstatusline)
 # ---------------------------------------------------------------------------
-# The custom-command widget ctx-breakdown.py (per-category context chips, line 1)
-# lives in ccstatusline's own config dir, so it survives ccstatusline reinstalls.
+# The custom-command widgets ctx-breakdown.py (per-category context chips) and limit-5h.py
+# (the 5-hour limit, when Claude Code reports one) live in ccstatusline's own config dir, so
+# they survive ccstatusline reinstalls.
 # The settings baseline carries a placeholder commandPath; we patch it here with this
 # machine's absolute python and script paths (with -I for a script this repo ships;
 # a user's own widget keeps the plain interpreter), because ccstatusline runs widget
 # commands through the platform shell where $HOME/%USERPROFILE% expansion is not
-# portable. An existing file loses the retired session-summary rows (lines 2-3).
+# portable. An existing file loses the retired session-summary rows (lines 2-3), and its
+# shipped 5h label, percent and timer become the limit-5h.py widget.
 CC_CFG_DIR="$HOME/.config/ccstatusline"
 for pyf in "$REPO_DIR"/statusline/*.py; do
   [[ -e "$pyf" ]] || continue
@@ -621,6 +623,28 @@ def drop_retired_widgets(settings):
             kept.append(rest)
     settings['lines'] = kept
 
+# The 5h label, percent and timer as earlier baselines shipped them, without their ids.
+OLD_5H = [{'type': 'custom-text', 'color': 'brightBlue', 'customText': ' 5h: '},
+          {'type': 'session-usage', 'color': 'brightBlue', 'rawValue': True},
+          {'type': 'custom-text', 'color': 'brightBlack', 'customText': ' '},
+          {'type': 'block-timer', 'color': 'brightBlack', 'rawValue': True,
+           'metadata': {'compact': 'true'}}]
+
+def swap_5h_group(settings, baseline):
+    """Put the baseline's limit-5h.py widget where the four OLD_5H widgets stand side by side,
+    and say whether any did. They show a 5-hour limit on an account with none; the widget
+    shows one only when Claude Code reports it. A group the user changed in any way stays."""
+    new = next(w for line in baseline['lines'] for w in line
+               if 'limit-5h' in (w.get('commandPath') or ''))
+    swapped = False
+    for line in settings.get('lines', []):
+        bare = [{k: v for k, v in w.items() if k != 'id'} for w in line]
+        for i in reversed(range(len(line) - len(OLD_5H) + 1)):
+            if bare[i:i + len(OLD_5H)] == OLD_5H:
+                line[i:i + len(OLD_5H)] = [{**new, 'id': line[i].get('id', new['id'])}]
+                swapped = True
+    return swapped
+
 if os.path.lexists(dst) and not os.path.isfile(dst):
     # A directory would crash the backup copy, a FIFO would hang the read, and a
     # dangling or looping link would crash the write or send it wherever it points.
@@ -658,6 +682,7 @@ if why:
     settings = baseline
 
 drop_retired_widgets(settings)
+swapped = swap_5h_group(settings, baseline)
 patch_paths(settings)
 # Through a copy beside the real file, renamed over it: a write cut short leaves the
 # old file whole, and ccstatusline never reads a half-written one. The copy keeps the
@@ -679,7 +704,9 @@ except OSError as e:
     except OSError:
         pass
     give_up(f"couldn't be written ({e.strerror or e})")
-print('==> ccstatusline settings installed (ctx-breakdown widget wired)')
+if swapped:
+    print('==> ccstatusline: the fixed 5h widgets became limit-5h.py, shown only when there is a limit')
+print('==> ccstatusline settings installed (ctx-breakdown and limit-5h widgets wired)')
 PY
 
 # The sandbox block in settings.json sets failIfUnavailable: without these,
