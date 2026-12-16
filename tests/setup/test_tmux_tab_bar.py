@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import unittest.mock
 
@@ -2619,12 +2620,19 @@ class FakeTmux(unittest.TestCase):
         self.assertEqual(os.listdir(reg), [tb.RECORDS_LOCK])
 
     def test_records_update_goes_ahead_past_one_lock_wait(self):
-        # A stalled holder costs a move one LOCK_WAIT, not one per record.
+        # A stalled holder costs a move one LOCK_WAIT, not one per record. The clock is virtual,
+        # moved only by the waits, since a busy machine stretched real time past any bound.
         reg, _ = self.records(3)
-        t = time.monotonic()
-        with unittest.mock.patch.object(tb, "LOCK_WAIT", 0.3):
+        now = [0.0]
+
+        def sleep(secs):
+            now[0] += secs
+
+        clock = types.SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)
+        with unittest.mock.patch.object(tb, "time", clock):
             tb.update_records(("/s", 1, 2), {"%1": "p", "%2": "p", "%3": None})
-        self.assertLess(time.monotonic() - t, 0.55)
+        self.assertGreaterEqual(now[0], tb.LOCK_WAIT)   # the lock was held: it did wait
+        self.assertLess(now[0], 2 * tb.LOCK_WAIT)
         for i, want in ((1, "p"), (2, "p"), (3, None)):
             with open(os.path.join(reg, f"r{i}.json")) as f:
                 self.assertEqual(json.load(f).get("place"), want)
