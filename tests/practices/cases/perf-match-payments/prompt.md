@@ -1,0 +1,1 @@
+Add matchPayments(lines, invoices) to lib/reconcile.ts for the nightly bank job. It returns one { lineId, invoiceId } per line: the invoice whose number equals the line's reference and whose amount is the same, or invoiceId null when there is none.
