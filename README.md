@@ -947,7 +947,7 @@ need nothing extra.
   The engine keeps a 2 s budget under the 5 s kill. A scan the budget cuts short is judged on
   what it read and says so; with no finding there the call passes, logged. A resend over the
   same range passes unscanned. When it runs out before a readied PR's changed files are all read,
-  the gate asks once for a whole review against every skill. Fails open but loud: a crash lets the edit through, the next
+  the gate asks for a whole review against every skill. Fails open but loud: a crash lets the edit through, the next
   session start names the error, and a deny whose resend couldn't pass (its state write failed,
   with no transcript to fall back on) is dropped and logged rather than repeated.
   Errors go to `$XDG_STATE_HOME/dotclaude/practices/errors.log`.

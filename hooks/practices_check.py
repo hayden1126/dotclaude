@@ -190,7 +190,7 @@ Each level reads commits, never the index or the working tree:
         and suggests a smaller reviewer model. So a clean merge of the base is no delta, and a
         file resolved by hand, or kept over a fix on the base, is. With no such marker the whole
         change is read. When the budget ends before all of that is done (logged), the block asks
-        for a whole review against every skill with an event, once per head. The line-scoped and commit-time rules also run
+        for a whole review against every skill with an event. The line-scoped and commit-time rules also run
         over every commit in the range.
   skipped  The same two calls are refused, not denied once, until the PR body has a `Skipped:`
         line (`Skipped: nothing` passes; rule id SKIPPED-LINE for the off switch). A `ready` reads
@@ -1705,7 +1705,7 @@ def pre_tool_use(event):
 # ---------------------------------------------------------------- Bash: L3s, push, L3r
 
 MAX_COMMITS = 50   # commits scanned per call, newest first
-BYTES_MAX = 4 << 20  # blob bytes read per call
+BYTES_MAX = 4 << 20  # blob bytes a scan reads per call, and L3r's file read holds at a time
 LOCKFILES = {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "poetry.lock", "uv.lock",
              "Pipfile.lock", "Cargo.lock", "Gemfile.lock", "composer.lock", "go.sum"}
 LOCK_GLOB = re.compile(r"requirements[^/]*\.txt")
@@ -2683,7 +2683,7 @@ def _l3r(event, ghs, skills, cfg, ts, ctx, bounds, first, blocks_, keys, found, 
         if not mb:
             log("git-skipped", "L3r: the branch shares no history with its base, unchecked")
             continue
-        told = (len(blocks_), len(found))
+        told, beside = (len(blocks_), len(found)), None
         try:  # the cheap, deciding read first: a reviewed head needs no changed file read
             cleared = head_reviewed(ts, head)
         except Budget as e:
@@ -2701,11 +2701,15 @@ def _l3r(event, ghs, skills, cfg, ts, ctx, bounds, first, blocks_, keys, found, 
                 touched, prior = unreviewed(ts, repo, diff, head, mb, base, events, cfg)
             except Budget as e:
                 # Whatever went unread may be any skill's, and a review of the part that was
-                # read would get a marker that clears the rest. Once per head, as the deny says.
-                log("budget-spent", f"after {BUDGET}s, in the L3r {e}; a whole review is needed")
-                asked = any(k.startswith("L3r|") and k.endswith(f"|review|-|{_sha1(head)}")
-                            for k in state_keys(event))
-                touched, prior = {} if asked else {s["name"]: (s, []) for s, _ in events}, None
+                # read would get a marker that clears the rest. Known limit: the resend of a deny
+                # that named fewer skills is denied once more if its own read is cut.
+                log("budget-spent", f"after {BUDGET}s, in the L3r {e}; every skill with an event "
+                    "counts as unreviewed")
+                touched, prior = {s["name"]: (s, []) for s, _ in events}, None
+                # The marker clears the project pass too, which a deny here puts off.
+                own = os.path.join(ctx["project"], ".claude", "skills")
+                if SCOPE["now"] == "installed" and os.path.isdir(own):
+                    beside = own
             if prior and not touched:
                 log("l3r-reuse", f"L3r: {head[:12]} keeps the review of {prior[:12]}: "
                     "nothing a skill watches changed since")
@@ -2714,7 +2718,7 @@ def _l3r(event, ghs, skills, cfg, ts, ctx, bounds, first, blocks_, keys, found, 
                and k not in keys]
         if new:
             keys += [f"L3r|{s['name']}|review|-|{_sha1(head)}" for s, _ in new]
-            blocks_.append(review_block(new, mb, head, branch, prior=prior))
+            blocks_.append(review_block(new, mb, head, branch, prior=prior, beside=beside))
         rules = commit_rules(skills, cfg, line_only=True)
         got, cut = scan(repo, [head, "--not", mb], rules, "L3r", ctx, lockfiles=False)
         found += fresh(got, event, repo, ctx["project"])
@@ -2729,7 +2733,7 @@ def _l3r(event, ghs, skills, cfg, ts, ctx, bounds, first, blocks_, keys, found, 
 def versions(rows):
     """Each version of a file the diff rows show, as (path, blob), so a skill sees the code a
     change adds and the code it takes away. A link or gitlink has no text, so its blob is None
-    and only its path is read. New ends come first: the blob cap then drops old ones."""
+    and only its path is read."""
     def side(mode, oid):
         return oid if mode in REGULAR else None
     return ([(c[5], side(c[2], c[4])) for c in rows if c[2] != NO_FILE]
@@ -2790,8 +2794,9 @@ def review_delta(repo, diff, prior, mb, base):
     return [now[p] for p in new if p in now], [was[p] for p in new if p in was]
 
 
-def review_block(touched, mb, head, branch, shown=8, prior=None):
-    """The deny's text. A skill with no paths is to find its own (a read the budget cut short). With prior, the commit last reviewed, it asks for the delta alone, naming
+def review_block(touched, mb, head, branch, shown=8, prior=None, beside=None):
+    """The deny's text. A skill with no paths is to find its own (a read the budget cut short);
+    beside is then the folder of the repo's own skills, when this pass didn't load them. With prior, the commit last reviewed, it asks for the delta alone, naming
     every file: the marker clears them all, so none may hide behind "and N more"."""
     if prior:
         shown = None
@@ -2812,6 +2817,8 @@ def review_block(touched, mb, head, branch, shown=8, prior=None):
             "every changed file it covers (the check ran out of time to list them)")
         parts.append(f"{s['name']} ({os.path.join(s['dir'], 'SKILL.md')}), for {where}:" + "".join(
                          f"\n- {line}" for line in s["gate"]))
+    if beside:
+        parts.append(f"Do the same for each skill in {beside} that has an events.toml.")
     lead = ("[practices:L3r] This PR changed code that practices skills own since its last "
             "review. Start a reviewer (the Agent tool) with the block below in its prompt; a "
             "smaller model such as Sonnet is enough for a delta. Fix what it reports, then "

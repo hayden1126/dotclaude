@@ -3228,16 +3228,56 @@ class L3r(BashBase):
         self.commit(**{"z__last.txt": "z\n"})
         self.asks_for_everything(self.pre_spending(PC, "event_fires", "z/last.txt", "s-last"))
 
-    def test_a_resend_whose_read_is_cut_passes_as_the_deny_said(self):
-        # Review round 3, low: only the skills the first deny named had a key, so a cut resend was
-        # denied for the others.
+    def test_a_resend_whose_read_is_cut_is_asked_about_once_more_at_most(self):
+        # Review round 4, medium: taking any key of this head as "already asked" let a cut pass
+        # drop a skill no deny had named. The cost is this second ask.
         self.skill("other", OTHER)
         self.review()
         self.commit(**{"z__act.ts": '"use server"\n'})
         reason, _ = self.pre_watching("gh pr ready", "s-re")
-        self.assertIn("z/act.ts", reason)
         self.assertNotIn("other (", reason)
+        self.assertIn("other (", self.pre_spending(PC.Repo, "blobs", None, "s-re"))
         self.assertEqual(self.pre_spending(PC.Repo, "blobs", None, "s-re"), "null")
+
+    def two_pass_cut(self, pass_name, sid):
+        """two_passes' output as JSON when the budget runs out on pass_name's blob read."""
+        real = PC.Repo.blobs
+
+        def blobs(*a, **kw):
+            out = real(*a, **kw)
+            if PC.SCOPE["now"] == pass_name:
+                PC.START -= 100
+            return out
+
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "START", time.monotonic()), \
+                mock.patch.object(PC, "GH_PATHS", ()), \
+                mock.patch.object(PC, "handoff_gate_denies", lambda event: False), \
+                mock.patch.object(PC.Repo, "blobs", blobs):
+            out = PC.two_passes(PC.pre_tool_use, self.event("gh pr ready", "PreToolUse", sid,
+                                                            session_id="s-two-pass"))
+        PC.CRUMB.clear()
+        return json.dumps(out)
+
+    INSTALLED = 'skill = "inst"\n[[event]]\nid = "i"\npaths = ["**/route.ts"]\n' \
+                'content = ["neverhere"]\nlines = ["l"]\n'
+
+    def test_a_cut_installed_pass_points_at_the_repos_own_skills(self):
+        # Review round 4, medium: the marker its reviewer runs with clears the project pass too.
+        self.skill("inst", self.INSTALLED, where="user")
+        out = self.two_pass_cut("installed", "b-own")
+        self.assertIn("inst (", out)
+        self.assertIn(os.path.join(self.proj, ".claude", "skills"), out)
+
+    def test_a_cut_project_pass_asks_though_the_installed_one_has(self):
+        # Review round 4, medium: the installed skill's key counted as the project skill's ask.
+        self.skill("inst", self.INSTALLED, where="user")
+        first = self.two_pass_cut("neither", "b-p1")
+        self.assertIn("inst (", first)
+        self.assertNotIn("demo (", first)
+        second = self.two_pass_cut("project", "b-p2")
+        self.assertIn("demo (", second)
+        self.assertNotIn("Do the same for each skill in", second)  # this pass loaded them
 
     def test_the_heads_marker_outside_an_agent_prompt_still_asks(self):
         self.add({"type": "user", "message": {"role": "user", "content": f"{self.marker()} typed"}},
