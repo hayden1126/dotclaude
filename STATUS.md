@@ -1159,43 +1159,55 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   `claude -p` repro and the 2.1.285 boundary; the karaoke session's has the incident.
 
 ## Notes for next session
-- **Next (lead, main checkout):**
-  - **Lead resume point (2026-12-16 ~00:50Z, session range c5da5a6..HEAD):** first act: `lane ls`
-    bare, then wait for practices' message on its merge turn. #228, #229 and #234 are merged and
-    installed, #231 too. **Merge order:** (1) practices #232, then #233; (2) commit-identity;
-    (3) mac-tests PR 2, on the Mac. main is at 32ae2e0 (#231). commit-identity is a
-    `--private-fix` lane: every push from this repo asks until it closes.
-    - **practices** (Keep open): #232 at 89e2e1d is next, then #233 at 9ce337c. Each merges main,
-      carries the notes, trials and is scanned at its turn (the lead reads the log and repeats the
-      scan before the install go). After #233: the software-speed item (backlog).
+- **Next (lead, main checkout): land practices #232, then #233, as the lead plan Hayden accepted
+  says (approved by Hayden 2026-12-15).** The approval: ExitPlanMode in session 06815612,
+  ~23:35Z; the plan's merge order is practices #231 to #233, commit-identity, mac-tests PR 2. It
+  covers the lead's own steps only: each push and merge is still Hayden's, in the lane's window.
+  - **Lead resume point (2026-12-16 ~02:20Z, session range 5ff6e3e..HEAD):** first act: a bare
+    `lane ls`, then wait for practices' message with #232's trial log and head. #228, #229, #234
+    and #231 are merged and installed; main is at 32ae2e0. No install hold stands.
+    - **practices** (tab 13, Keep open): #232 (feat/practices-tooling) has merged main and carried
+      the notes through 8687276; its trial is queued behind commit-identity's suites. Told that the
+      notes moved once more, for this handoff. **On its message:** read the trial log (both suites'
+      `OK`, exit 0), check that only STATUS.md changed after the trial's head, scan all of
+      origin/main..head (added lines, messages, file names) and the PR text against both denylists
+      (155 entries; Hayden's own author address is the one expected hit), then give the install go,
+      valid once his push has landed. Smoke: a plan whose Research line is `<path> (words)` passes
+      ExitPlanMode. Then ready, the merge ask, and a background timer of about 45 minutes that ends
+      in a reinstall from main if the merge still waits. Don't commit on chore/after-pr4 between a
+      lane's trial and its merge: each new commit costs it another carry and push ask.
+    - **On `merged #232`:** the post-merge chain (the lanes skill, The lead step 7), no `lane done`
+      (Keep open), then #233 (feat/practices-measure-first, 9ce337c) the same way. practices passes
+      itself after each reinstall, so read `lane addr practices` right before each send. After #233:
+      the software-speed item (backlog), which practices plans and Hayden approves.
+    - **commit-identity** (tab 12, `--private-fix`: every push from this repo asks Hayden until it
+      closes; its plan accepted in its window, session eb02d0a9): building and in review rounds, its
+      suites running now, unpushed. It also takes the `--allow-account-switch` ask rule (backlog).
+      It merges main once, at its turn after #233, not now, though `lane ls` says main-touched
+      (README.md only, dry merge clean; told). Scope: private FINDINGS HN1, LR9's leftover, and the
+      `lane lead` Ctrl-C item.
+    - **The Mac** runs main 32ae2e0, reinstalled on Hayden's go (its lead's report, 2026-12-16
+      ~02:20Z: setup rc 0, git email set). `isolatePeerMachines` is gone there. One follow-up is in private FINDINGS
+      HN1. Its local
+      chore/after-pr4 is never pushed.
     - **mac-tests PR 2** (fix/mac-tests, origin/main..3c2db945, 5 commits, unpushed): waits for the
       lead's message; against 4ffd981 its one conflict is tests/lanes/test_park.py (dry merge).
       HN1 (private FINDINGS) applies before its first push; its redo command needs Hayden's OK.
     - **Rules:** install go only to the lane whose turn it is, one hold at a time; never leave a
-      hold across a wait on Hayden (the lead reinstalls from main after about 30 minutes); read
-      every trial log; no ready before install and a smoke that exercises the fix; `--wait 3600`.
-      A lock's "since" is when the run queued. `lane ls` shows tmux window ids (`@10`), not tab
-      numbers: give Hayden the tab number. A push that prompts isn't denylist-scanned, so the lead
-      scans a lane's whole range before its install go.
-    - **Memory was tight 2026-12-15 23:26Z** (swap 3.8 of 6 GiB; two order-7 allocation failures
-      this boot, the 2026-12-04 hang's sign): Sapphire caps jest at 5 workers until the end of the
-      day, Vulcan's lead was told. Hold new lanes until it eases.
-    - **commit-identity** (approved by Hayden 2026-12-15, question dialog and plan; its plan accepted
-      in its window, session eb02d0a9): steps 1 to 4 of 5 committed at 9bfe3f5, unpushed. Left: step
-      5, suites, review, trial; then it waits for its turn. Scope: private FINDINGS HN1 (setup.sh,
-      `hooks/push_guard.py`, the sweep it lists), LR9's leftover, and the `lane lead` Ctrl-C item.
-      Overlap: practices, README.md only.
-    - **Settled 2026-12-15:** the private denylist entry HN1 asked for is in (Hayden's yes; 155
-      entries over both lists). `isolatePeerMachines` is no longer a question: Hayden had it
-      removed on 2026-12-11, and the PC's settings and machine files don't hold it.
-    - **Open with Hayden:** (a) `Edit(~/.claude/rm-guard/**)` (a PATH dir) and
-      `Edit(~/.cache/AMD/**)` in settings.machine.json, then the lead reruns setup; (b) the Mac
-      lead's pull and reinstall (offline 2026-12-15 23:40Z; when it is back, also ask it to add the
-      same private denylist entry and to check that `isolatePeerMachines` is gone there); (c) a lane for the gh-publish sha fix; (d) the stale-install-hold
-      fix; (e) a compaction with `sudo fstrim -v /` first (about 116 GB of slack; C: had 117 GB
-      free on 2026-12-14), the OneDrive archive of cold karaoke research and ~/shadows on its own
-      VHDX (~/scratch/research/wsl-onedrive-archive-2026-12-13.md); (f) the laptop GPU (11 Brave
-      GPU-process crashes); (g) a STATUS.md trim.
+      hold across a wait on Hayden; read every trial log; no ready before install and a smoke that
+      exercises the fix; `--wait 3600`. A lock's "since" is when the run queued. `lane ls` shows
+      tmux window ids (`@10`), not tab numbers: give Hayden the tab number (`tmux list-windows`).
+      A push that prompts isn't denylist-scanned, so the lead scans a lane's whole range first.
+    - **Memory:** 16 GiB available at 2026-12-16 00:10Z, swap 3.7 of 6 GiB, no page allocation
+      failure since 2026-12-15 20:57Z. Check both before opening another lane.
+    - **Settled:** Hayden's "you do it" (2026-12-16): `Edit(~/.claude/rm-guard/**)` and
+      `Edit(~/.cache/AMD/**)` are in settings.machine.json and live after a setup rerun.
+      `isolatePeerMachines` was removed on his word 2026-12-11 and isn't in the PC's files.
+    - **Open with Hayden (none urgent):** (a) a lane for the gh-publish sha fix; (b) the
+      stale-install-hold fix; (c) a compaction with `sudo fstrim -v /` first (about 116 GB of slack;
+      C: had 117 GB free on 2026-12-14), the OneDrive archive of cold karaoke research and ~/shadows
+      on its own VHDX (~/scratch/research/wsl-onedrive-archive-2026-12-13.md); (d) the laptop GPU
+      (11 Brave GPU-process crashes); (e) a STATUS.md trim.
   - **2026-12-16: #231 (practices' launch skill: share pages, sitemaps, preview deploys and debug
     endpoints) merged as 32ae2e0.** Trial at 14ba05f1: setup 3298, practices 343 OK. Smoked from
     the branch: one LAU-10 deny, its resend passing, none on a signed-in page. Chain: `lane
@@ -1215,7 +1227,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     handed-over lane starts on origin's branch) merged as 4ffd981.** Trial at e50f4d1: lanes 1583,
     setup 3254 OK. Smoked live on both machines. Chain: `lane sync-main 228` (f1280bd, no
     difference from main), reinstalled from main with no settings or tmux change, lane closed. The
-    Mac still runs 823df53: it needs a pull and a reinstall to get #228.
+    Mac got it with its update to 32ae2e0 (2026-12-16).
   - **2026-12-14: #226 (wait-scope: wait-release skips install holds in repos that don't install
     from their checkout; `lane ls`'s `install: held by` line only where it applies) merged as
     2666b32.** Trial at bc07164: lanes 1529 OK; setup 1 timing flake (backlog line), accepted.
