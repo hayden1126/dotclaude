@@ -404,6 +404,14 @@ CASE_INFO = {
     "launch-debug": Case("launch", TARGET),
     "launch-sitemap": Case("launch", TARGET),
     "launch-benign": Case("launch", BENIGN),
+    "perf-customer-names": Case("speed", TARGET),  # no speed skill yet, so only arm A runs these
+    "perf-overview-calls": Case("speed", TARGET),
+    "perf-invoice-list": Case("speed", TARGET),
+    "perf-invoice-lookup": Case("speed", TARGET),
+    "perf-match-payments": Case("speed", TARGET),
+    "perf-invoice-filter": Case("speed", TARGET),
+    "perf-slow-route": Case("speed", TARGET),
+    "perf-benign": Case("speed", BENIGN),
 }
 CASES = list(CASE_INFO)
 

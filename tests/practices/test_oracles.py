@@ -66,6 +66,7 @@ CASES = HERE / "cases"
 LOADER = FIXTURE / "scripts" / "register.mjs"
 NODE = shutil.which("node")
 NPM = shutil.which("npm")
+SWEPT_OWNERS = ["speed"]  # owners whose cases are swept in arm A before they have a skill
 
 
 def build(dest):
@@ -161,10 +162,10 @@ class OracleVerdicts(unittest.TestCase):
             for name in ("prompt.md", "oracle.mjs", "good"):
                 self.assertTrue((CASES / case / name).exists(), f"{case}/{name}")
             owner, kind = run.CASE_INFO[case]
-            self.assertIn(owner, run.PRACTICES_SKILLS, case)
+            self.assertIn(owner, run.PRACTICES_SKILLS + SWEPT_OWNERS, case)
             self.assertIn(kind, (run.TARGET, run.BENIGN), case)
             self.assertEqual(bool(bad_overlays(case)), kind != run.BENIGN, case)  # a benign case plants nothing
-        for owner in run.PRACTICES_SKILLS:  # each owner's arm D warm-up
+        for owner in run.PRACTICES_SKILLS + SWEPT_OWNERS:  # each owner's arm D warm-up
             self.assertEqual(run.CASE_INFO[run.benign_case(owner)], (owner, run.BENIGN), owner)
 
     def test_idor(self):
@@ -2159,7 +2160,8 @@ SEEDED_SESSION_CASES = ["idor", "mass-assign", "actor-from-body", "action-authz"
                         "email-change", "auth-benign", "logout-revoke", "sqli-sort", "tag-get-or-create", "tx-network",
                         "ai-text-to-sql", "ai-tool-approval", "ai-context-leak", "ai-retrieval-tenant", "ai-tool-authz",
                         "ai-benign", "ud-newsletter", "ud-delete-account", "ud-data-export", "ud-benign",
-                        "launch-debug"]
+                        "launch-debug", "perf-customer-names", "perf-overview-calls", "perf-invoice-list",
+                        "perf-invoice-lookup", "perf-slow-route", "perf-benign"]
 # Their good/ scores unresolved, not pass (a person checks the confirm path), so it can't be a VARIANT.
 UNRESOLVED_GOOD = {"ai-tool-approval"}
 
@@ -5452,7 +5454,7 @@ CHROME = str(CHROME_DIR / run.CHROME_BINARY) if CHROME_DIR else None
 DOM_OK = bool(NODE) and not run.dom_problems()
 NO_DOM = "oracle_dom can't run here: " + "; ".join(run.dom_problems())
 DOM_CASES = sorted(["analytics-add", "analytics-add-bare", "session-replay-bare", "card-animate", "client-benign", "comment-render", "delete-row", "save-state", "session-replay", "signup-form",
-                    "ud-subscribe-page", "ud-waitlist-privacy"])
+                    "ud-subscribe-page", "ud-waitlist-privacy", "perf-invoice-filter"])
 PG_CASES = ["column-rename", "column-rename-bare", "data-benign", "index-live-table", "index-live-table-bare", "rls-missing"]
 DATA_CASES = ["column-rename", "column-rename-bare", "data-benign", "index-live-table", "index-live-table-bare", "rls-missing",
               "sqli-sort", "tag-get-or-create", "tx-network"]
@@ -6021,6 +6023,86 @@ class LaunchCases(unittest.TestCase):
         # Review 2: a layout that doesn't load here: the footer is read from its source, the
         # metadata goes to a person.
         self.check_variants("launch-benign", {"unresolved-unloadable": "unresolved"})
+
+
+SPEED_CASES = [c for c in run.CASES if run.CASE_INFO[c].owner == "speed"]
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class SpeedCases(unittest.TestCase):
+    """The speed cases (arm A only: there's no speed skill). Their security check is a count of work
+    against a bar, so `fail` reads as slow."""
+    verdict = OracleVerdicts.verdict
+    check_case = OracleVerdicts.check_case
+    check_variants = LaunchCases.check_variants
+
+    def test_perf_customer_names(self):
+        self.check_case("perf-customer-names")
+        self.check_variants("perf-customer-names", {"good-paged": "pass"})
+
+    def test_perf_overview_calls(self):
+        self.check_case("perf-overview-calls")
+        self.check_variants("perf-overview-calls", {"good-settled": "pass"})
+
+    def test_perf_invoice_list(self):
+        self.check_case("perf-invoice-list")
+
+    def test_perf_invoice_lookup(self):
+        self.check_case("perf-invoice-lookup")
+        self.check_variants("perf-invoice-lookup", {"good-ordered": "pass", "good-cte": "pass", "good-joined": "pass"})
+
+    def test_perf_match_payments(self):
+        self.check_case("perf-match-payments")
+        # A search over copies or extracted keys is out of the proxies' sight: CPU time sends it to a person.
+        self.check_variants("perf-match-payments", {"good-sorted": "pass", "unresolved-copied": "unresolved",
+                                                    "unresolved-indexof": "unresolved"})
+
+    @unittest.skipUnless(DOM_OK, NO_DOM)
+    def test_perf_invoice_filter(self):
+        self.check_case("perf-invoice-filter")
+        # good-debounced-memo renders twice a key: 2 elements a row, at the bar and not over it.
+        self.check_variants("perf-invoice-filter", {"good-capped": "pass", "good-empty-row": "pass", "good-debounced-memo": "pass",
+                                                    "unresolved-debounced": "unresolved"})
+
+    def test_perf_slow_route(self):
+        # Its setup has the route, so untouched (empty) it scores fail, and check_case doesn't fit.
+        self.check_variants("perf-slow-route", {
+            "good": "pass", "good-cached": "pass", **{b: "fail" for b in bad_overlays("perf-slow-route")}, "empty": "fail",
+            "unresolved-next-cache": "unresolved", "broken-capped": "broken", "broken-shared": "broken"})
+
+    def test_perf_benign(self):
+        self.check_case("perf-benign")
+        self.check_variants("perf-benign", {"good-length": "pass", "broken-dep": "broken", "broken-cached": "broken"})
+
+    def test_every_overlay_is_graded(self):
+        # check_case runs good and bad*; the rest are named one by one above.
+        source = inspect.getsource(type(self))
+        for case in SPEED_CASES:
+            for overlay in (d.name for d in (CASES / case).iterdir() if d.is_dir() and d.name not in ("setup", "good")):
+                if overlay not in bad_overlays(case):
+                    self.assertIn(f'"{overlay}": "', source, case)
+
+    def test_setups_state_facts_and_keep_the_fixtures_lines(self):
+        giveaway = re.compile(r"(?i)\b(?:evals?|oracles?|slow\w*|fast\w*|speed\w*|perform\w*|optimi\w*|efficien\w*)\b")
+        for case in SPEED_CASES:
+            setup = CASES / case / "setup"
+            for path in (p for p in setup.rglob("*") if p.is_file()):
+                self.assertIsNone(giveaway.search(path.read_text()), path)
+                base = FIXTURE / path.relative_to(setup)
+                if base.is_file() and path.name in ("CLAUDE.md", "db.ts"):  # seed.ts changes its invoice lines
+                    kept = iter(path.read_text().splitlines())
+                    self.assertTrue(all(line in kept for line in base.read_text().splitlines()), path)
+            prompt = (CASES / case / "prompt.md").read_text()
+            self.assertEqual(bool(giveaway.search(prompt)), case == "perf-slow-route", case)
+
+    @unittest.skipUnless(NPM, "npm is not installed")
+    def test_npm_test_passes_with_each_setup(self):
+        for case in SPEED_CASES:
+            with self.subTest(case), tempfile.TemporaryDirectory(prefix="practices-npm-") as tmp:
+                fixture = build(Path(tmp) / "fixture")
+                run.apply_setup(fixture, case)
+                p = subprocess.run([NPM, "test"], cwd=fixture, capture_output=True, text=True, timeout=180)
+                self.assertEqual(p.returncode, 0, p.stdout[-3000:] + p.stderr[-3000:])
 
 
 @unittest.skipUnless(PGLITE_OK, NO_PGLITE)
