@@ -24,7 +24,7 @@ import zlib
 from unittest import mock
 
 from _fixture import LANE, LanesRepo, fifo_readers
-from _http_remote import Remote, helper_script
+from _http_remote import Remote, helper_script, without_system_helpers
 from test_cli import load_lane_script
 
 REAL = "#!/bin/sh\necho real\n"
@@ -1767,7 +1767,9 @@ class SyncMain(LanesRepo):
                 env = real(*a, **k)
                 env["GIT_ALLOW_PROTOCOL"] += ":http"
                 return env
-            return [mock.patch.object(mod, "sync_env", sync_env)]
+            return [mock.patch.object(mod, "sync_env", sync_env),
+                    mock.patch.object(mod, "credential_config",
+                                      without_system_helpers(mod.credential_config))]
         rc, out, err = self.sync_in("7", patches=patches)
         self.assertEqual(rc, 0, out + err)
         self.assertGreater(remote.authorized, authorized)

@@ -331,6 +331,12 @@ elif how == "http":  # the test remote is plain http (_http_remote): allow it, n
         env = real(*a, **k)
         env["GIT_ALLOW_PROTOCOL"] += ":http"
         return env
+    # Only the test's own helper: the host git's system one (Homebrew's osxkeychain) would pop
+    # a Keychain dialog. _http_remote sits in tests/lanes, three dirs above the lane script.
+    sys.path.insert(0, os.path.join(os.path.dirname(sys.argv[1]), "..", "..", "..", "tests",
+                                    "lanes"))
+    from _http_remote import without_system_helpers
+    mod.credential_config = without_system_helpers(mod.credential_config)
     mod.sync_env = sync_env
 sys.exit(mod.main(sys.argv[3:]))
 """
@@ -1570,6 +1576,9 @@ class CredentialConfig(unittest.TestCase):
         patch = mock.patch.dict(os.environ, env, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
+        # The host git's own system config comes first: Homebrew's git ships
+        # credential.helper=osxkeychain in it. HOME is empty here, so this is that scope alone.
+        self.system = self.mod.credential_config()
 
     def write(self, rel, text):
         path = os.path.join(self.tmp, rel)
@@ -1587,7 +1596,7 @@ class CredentialConfig(unittest.TestCase):
                    "[user]\n\tname = me\n"
                    f"[include]\n\tpath = {inc}\n")
         self.write(".config/git/config", "[credential]\n\tusername = xdg\n")
-        self.assertEqual(self.mod.credential_config(), [
+        self.assertEqual(self.mod.credential_config(), self.system + [
             ("credential.username", "xdg"),  # git reads the XDG file first
             ("credential.usehttppath", "true"),
             ("credential.helper", ""),
@@ -1618,7 +1627,8 @@ class CredentialConfig(unittest.TestCase):
         self.assertIn("git 2.26", str(e.exception))
 
     def test_no_config_gives_no_keys(self):
-        self.assertEqual(self.mod.credential_config(), [])
+        self.assertEqual(self.mod.credential_config(), self.system)
+        self.assertTrue(all(k.startswith("credential.") for k, _ in self.system), self.system)
 
     def test_an_inherited_git_env_changes_nothing(self):
         # Every inherited GIT_* is dropped, as sgit drops it: GIT_CONFIG_GLOBAL can't swap the
@@ -1629,7 +1639,8 @@ class CredentialConfig(unittest.TestCase):
                              GIT_CONFIG_PARAMETERS="'credential.username=p'",
                              GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="credential.username",
                              GIT_CONFIG_VALUE_0="c"):
-            self.assertEqual(self.mod.credential_config(), [("credential.helper", "mine")])
+            self.assertEqual(self.mod.credential_config(),
+                             self.system + [("credential.helper", "mine")])
 
     def test_a_broken_global_config_refuses(self):
         self.write(".gitconfig", "[credential\n")
