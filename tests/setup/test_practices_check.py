@@ -3190,8 +3190,7 @@ class L3r(BashBase):
         for n, (owner, name, path) in enumerate((
                 (PC.Repo, "blobs", None),                      # no file matched yet
                 (PC, "event_fires", "app/api/y/route.ts"),     # one that fires
-                (PC, "event_fires", "b.txt"),                  # one that doesn't
-                (PC, "event_fires", "z/act.ts"))):             # the last
+                (PC, "event_fires", "b.txt"))):                # one that doesn't
             with self.subTest(name=name, path=path):
                 before = self.log()
                 self.asks_for_everything(self.pre_spending(owner, name, path, f"s-cut-{n}"))
@@ -3209,42 +3208,35 @@ class L3r(BashBase):
         PC.CRUMB.clear()
         self.asks_for_everything(json.dumps(out))
 
-    def pre_slow_marks(self, sid, slow_file=None):
-        """pre_tool_use's output as JSON when the marker read takes 60 s of a 100 s budget, and
-        slow_file's first event 50 s more."""
-        fires, burnt = PC.event_fires, []
-
-        def marks(ts):
-            PC.START -= 60
-            PC.check_budget()
-
-        def slow(event, path, *a):
-            if path == slow_file and not burnt:
-                burnt.append(1)
-                PC.START -= 50
-            return fires(event, path, *a)
-
-        with mock.patch.dict(os.environ, self.env, clear=True), \
-                mock.patch.object(PC, "BUDGET", 100.0), \
-                mock.patch.object(PC, "START", time.monotonic()), \
-                mock.patch.object(PC, "review_marks", marks), \
-                mock.patch.object(PC, "event_fires", slow):
-            out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", sid, session_id=sid))
-            self.assertEqual(PC.BUDGET, 100.0)
-        PC.CRUMB.clear()
-        return json.dumps(out)
-
-    def test_a_marker_read_past_its_share_leaves_time_to_read_the_files(self):
-        # Review round 1, medium: a marker read that took the whole budget left none for the
-        # files, so the PR passed unchecked.
-        out = self.pre_slow_marks("s-share")
-        self.assertIn("app/api/x/route.ts", out)
-        self.assertIn("Review the changes of main", out)
-
-    def test_a_slow_marker_read_then_a_cut_file_read_asks_for_a_whole_review(self):
-        # Review round 2, medium: the time the markers took was the late files' time.
+    def test_a_first_read_cut_short_asks_for_a_whole_review(self):
+        # It passed with a log line, or asked for the skills found so far, and the marker of
+        # that review then cleared the rest (Hayden's pick after review round 3, 2026-12-16).
         self.commit(**{"a.txt": "a\n"})
-        self.asks_for_everything(self.pre_slow_marks("s-late", "a.txt"))
+        for n, (owner, name, path) in enumerate((
+                (PC, "head_reviewed", None),               # the markers took it all
+                (PC, "review_marks", None),
+                (PC.Repo, "changes", None),                # so did git
+                (PC.Repo, "blobs", None),
+                (PC, "event_fires", "a.txt"))):            # before the file that fires
+            with self.subTest(name=name):
+                self.asks_for_everything(self.pre_spending(owner, name, path, f"s-first-{n}"))
+
+    def test_a_read_cut_inside_the_last_file_asks_for_a_whole_review(self):
+        self.review()
+        self.skill("other", OTHER)  # so events are left after the first
+        self.commit(**{"z__last.txt": "z\n"})
+        self.asks_for_everything(self.pre_spending(PC, "event_fires", "z/last.txt", "s-last"))
+
+    def test_a_resend_whose_read_is_cut_passes_as_the_deny_said(self):
+        # Review round 3, low: only the skills the first deny named had a key, so a cut resend was
+        # denied for the others.
+        self.skill("other", OTHER)
+        self.review()
+        self.commit(**{"z__act.ts": '"use server"\n'})
+        reason, _ = self.pre_watching("gh pr ready", "s-re")
+        self.assertIn("z/act.ts", reason)
+        self.assertNotIn("other (", reason)
+        self.assertEqual(self.pre_spending(PC.Repo, "blobs", None, "s-re"), "null")
 
     def test_the_heads_marker_outside_an_agent_prompt_still_asks(self):
         self.add({"type": "user", "message": {"role": "user", "content": f"{self.marker()} typed"}},
@@ -3529,9 +3521,8 @@ class L3r(BashBase):
         PC.CRUMB.clear()
         self.assertIn("z/act.ts", json.dumps(out))
 
-    def test_big_binaries_in_a_delta_hide_no_file(self):
-        # Review round 2, medium: files the patterns never read filled a bigger cap.
-        self.review()
+    def test_big_binaries_hide_no_file(self):
+        # Review rounds 2 and 3, medium: files the patterns never read filled the size cap.
         for n in range(4):
             with open(os.path.join(self.proj, f"d{n}.bin"), "wb") as f:
                 f.write(bytes([0, n]) * 50)
@@ -3543,7 +3534,7 @@ class L3r(BashBase):
         PC.CRUMB.clear()
         self.assertIn("z/act.ts", json.dumps(out))
 
-    def test_a_file_over_the_size_cap_ends_the_delta_read(self):
+    def test_a_file_over_the_size_cap_is_matched_by_path(self):
         self.review()
         self.commit(**{"app__api__y__route.ts": "y" * 200 + "\n", "b.txt": "b\n"})
         with mock.patch.dict(os.environ, self.env, clear=True), \
@@ -3576,7 +3567,7 @@ class L3r(BashBase):
                 reason = self.pre("gh pr ready", session_id=f"s-rm-{n}")
                 self.assertIn(gone.replace("__", "/"), reason)
 
-    def test_a_spent_budget_keeps_what_the_head_pass_found(self):
+    def test_a_budget_spent_on_the_way_to_the_delta_still_asks(self):
         # Review round 4, medium: a Budget raised on the way to the delta dropped the deny.
         self.review()
         self.commit(**{"app__api__y__route.ts": "export const y = 1\n"})
@@ -3587,8 +3578,7 @@ class L3r(BashBase):
                 out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", f"b-spent-{n}",
                                                  session_id=f"s-spent-{n}"))
             PC.CRUMB.clear()
-            self.assertIn("app/api/y/route.ts", json.dumps(out))
-            self.assertIn("Review the changes of main", json.dumps(out))
+            self.asks_for_everything(json.dumps(out))
 
     def test_a_skill_that_fires_only_on_the_old_content_stays_in_the_brief(self):
         # Review round 4, low: the path fired for one skill, so the file went unread for another.
