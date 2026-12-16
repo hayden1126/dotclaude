@@ -756,6 +756,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     stating a project's real sizes in its CLAUDE.md is what made the code fast
     ([[state-sizes-in-claude-md]]). The eval cases stay on origin's feat/practices-speed (8246ce2),
     with no PR, on Hayden's pick; its README row never reaches main.
+  - **The commit and push scans in `hooks/practices_check.py` skip part of a big file or long branch**
+    (lane practices, 2026-12-16): a file is cut at 256 KB with no log line, and a call reads 4 MB at
+    most. Hayden chose data-layer round 2 over it (its message). Lane practices' files.
   - **MCP reads run only on general-purpose** (lane policy-local's live check through another
     repo's lane, 2026-11-17): Explore and researcher list no MCP tools, so a delegated MCP read
     needs general-purpose, which also has every write tool. The policy hook still holds its MCP
@@ -1145,15 +1148,15 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   only if it exists") the same day. It covers the lead's own steps only: each push and merge is
   still Hayden's, in the lane's window.
   - **Lead resume point (2026-12-16 ~07:20Z, session range 5ff6e3e..HEAD):** first act: a bare
-    `lane ls`, then read the Mac's replies. #228, #229, #231 to #235 are merged and installed; main
-    is at 2b218d8. No install hold stands, and commit-identity is closed. **Merge order (the lead's
+    `lane ls`, then read the Mac's replies. #228, #229, #231 to #235 and #238 are merged and installed;
+    main is at 16f6e4a. No install hold stands, and commit-identity is closed. **Merge order (the lead's
     pick, on Hayden's "mac is back online, your choice", question dialog, 2026-12-16 ~20:45Z):**
-    practices #238, small-fixes (#236), limit-widget (#237). mac-tests PR 2 takes the next free turn
+    small-fixes (#236, has the turn), limit-widget (#237). mac-tests PR 2 takes the next free turn
     once its branch is scanned and pushed; its Mac steps run meanwhile, on 2b218d8, and its PC lane
     merges main later.
-    - **mac-tests PR 2** (the Mac, fix/mac-tests, 5 commits from 3c2db945, unpushed): at 15:20Z still at 3c2db945, its rebase ask never shown (a hook held it) and resent: rebase
-      onto 2b218d8 as private FINDINGS HN1 says, on Hayden's OK in the Mac's window, then its Mac
-      suites and a fresh review, and no push. It copies a git bundle and the PR body to the PC at
+    - **mac-tests PR 2** (the Mac, fix/mac-tests, 5 commits from 3c2db945, unpushed): rebased onto
+      2b218d8 (its report, ~20:45Z) as private FINDINGS HN1 says, head 716b19d3, whose review fixes need
+      a fresh review. Then its Mac suites and a fresh review, and no push. It copies a git bundle and the PR body to the PC at
       ~/scratch/mac-tests-pr2/ for the scan. **On its message:** fetch the bundle into a scratch
       clone (never this repo's refs), check every author and committer, scan origin/main..head and
       the body, then let it ask Hayden for the push. Then a PC lane takes the branch (`lane new
@@ -1174,10 +1177,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
       hits. Draft #237 open, lane parked; at its turn `lane open limit-widget`,
       then merge main, carry, trial, install. Also fixes the 5h wording in README and
       hooks/session-summary.sh.
-    - **practices** (Keep open): has the merge turn with draft #238 at fab5581 (the review gate at
-      `gh pr ready` finishes inside its 2 s budget). tests/setup 3379 and tests/practices 343 OK,
-      five review rounds, range and PR body scanned with 0 hits. Next: merge main, carry, trial,
-      rescan, install go, smoke, ready, merge ask. Its speed item is done with no PR (backlog).
+    - **practices** (Keep open): #238 merged; data-layer round 2 is its next item (Hayden's pick, per
+      its message). It passes itself.
     - **On each message with a trial log:** read it (every suite's `OK`, exit 0, or a failure proven
       another lane's), check that only STATUS.md changed after the trial's head, scan
       origin/main..head and the PR body (`python3 -I ~/dotclaude-lanes/practices/.lane/artifacts/private-scan.py
@@ -1202,6 +1203,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
       on its own VHDX (~/scratch/research/wsl-onedrive-archive-2026-12-13.md); (d) the laptop GPU
       (11 Brave GPU-process crashes); (e) a STATUS.md trim;
       (f) two named limits of the push guard that need his word (private FINDINGS HN1).
+  - **2026-12-16: #238 (practices: the review gate at `gh pr ready` finishes inside its 2 s budget)
+    merged as 16f6e4a.** Trial at 56a73ac, with #236 and #237 merged in: setup 3391, practices 343 OK.
+    Smoked from the branch: seven past PRs that each ran out at 2 s now take 0.38 to 1.18 s. Chain:
+    `lane sync-main 238` (26d3544, no difference from main), reinstalled from main (settings lost only
+    the lane's paths, tmux unchanged). The lane stays open.
   - **2026-12-16: #235 (commit-identity: setup makes git refuse a commit with no email, the push
     guard checks who each commit says wrote it and scans more pushes, `lane adopt` checks the git
     dir first, a stopped `lane lead` takes its claim back, `--allow-account-switch` and `claude

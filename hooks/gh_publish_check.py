@@ -24,7 +24,8 @@ substitutions and literal `bash -c` scripts, read with hooks/bash_words.py), thr
    $HOME or $XDG_CONFIG_HOME (a project's settings can set those for a hook): one denylist path
    per line, `~/` for the passwd home, `#` comments and blank lines skipped. Each list has the
    same format, one entry per line, matched as a case-insensitive substring of every argument
-   word (titles, bodies, comments, api fields, the endpoint) and every file read. A missing
+   word (titles, bodies, comments, api fields, the endpoint) and every file read, but for a
+   `--match-head-commit` value that is a sha (7 to 40 hex digits). A missing
    index turns this check off. An index that can't be read or decoded, or that names a list
    that is missing or can't be read, DENIES every publishing call; that reason names the list
    by its line in the index, never by its own path. While a list is active, text this parser
@@ -214,6 +215,10 @@ for _form in (("pr", "create"), ("pr", "edit"), ("pr", "comment"), ("issue", "cr
 # an expansion in them (a jq `$var`) doesn't refuse the call.
 UNSENT = {"--jq", "--template", "--cache", "--hostname", "--method", "--preview", "--header",
           "--match-head-commit"}
+# A --match-head-commit value that is a sha, whole or cut short: never scanned, since a short
+# hex-only entry is a substring of some shas by chance, and GitHub shows the pin nowhere (gh
+# sends it as expectedHeadOid). Any other value of that flag is scanned.
+PINNED_SHA = re.compile(r"[0-9a-fA-F]{7,40}")
 ALIASES = {"new": "create"}
 PUBLISHING = {"pr": {"create", "edit", "comment", "review", "merge", "close", "reopen"},
               "issue": {"create", "edit", "comment", "close", "reopen"}}
@@ -828,6 +833,8 @@ def judge_call(v, call, bw):
         query.append((unquote_plus(endpoint), True))
     for name, value, _ in opts:
         if value is None or name == "--repo":  # where it goes, never what it says
+            continue
+        if name == "--match-head-commit" and PINNED_SHA.fullmatch(value):
             continue
         if name in FILE_FLAGS[form] or (
                 api and name == "--field" and value.partition("=")[2][:1] == "@"):

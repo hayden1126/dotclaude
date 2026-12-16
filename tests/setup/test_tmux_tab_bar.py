@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import unittest.mock
 
@@ -1558,6 +1559,19 @@ class Conf(unittest.TestCase):
                             self.assertIn(s.split()[0], self.COMMANDS, line)
                     cont = line.endswith("\\") and not s.startswith("#")
 
+    def test_each_terminal_feature_has_its_own_fixed_index(self):
+        # `set -as` adds another copy at every reload of the conf; a set at an index replaces.
+        with open(CONF) as f:
+            lines = [line.strip() for line in f
+                     if "terminal-features" in line and not line.lstrip().startswith("#")]
+        found = {}
+        for line in lines:
+            m = re.fullmatch(r"set -s terminal-features\[(\d+)\] 'xterm-256color:(\w+)'", line)
+            self.assertIsNotNone(m, line)
+            self.assertNotIn(m[1], found, line)
+            found[m[1]] = m[2]
+        self.assertEqual(sorted(found.values()), ["hyperlinks", "progressbar"])
+
     def test_the_tap_menu_has_the_right_click_menus_claude_items(self):
         right = self.items("bind -n MouseDown3Status")
         tap = self.items("bind -n MouseUp1Status")
@@ -2619,12 +2633,19 @@ class FakeTmux(unittest.TestCase):
         self.assertEqual(os.listdir(reg), [tb.RECORDS_LOCK])
 
     def test_records_update_goes_ahead_past_one_lock_wait(self):
-        # A stalled holder costs a move one LOCK_WAIT, not one per record.
+        # A stalled holder costs a move one LOCK_WAIT, not one per record. The clock is virtual,
+        # moved only by the waits, since a busy machine stretched real time past any bound.
         reg, _ = self.records(3)
-        t = time.monotonic()
-        with unittest.mock.patch.object(tb, "LOCK_WAIT", 0.3):
+        now = [0.0]
+
+        def sleep(secs):
+            now[0] += secs
+
+        clock = types.SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)
+        with unittest.mock.patch.object(tb, "time", clock):
             tb.update_records(("/s", 1, 2), {"%1": "p", "%2": "p", "%3": None})
-        self.assertLess(time.monotonic() - t, 0.55)
+        self.assertGreaterEqual(now[0], tb.LOCK_WAIT)   # the lock was held: it did wait
+        self.assertLess(now[0], 2 * tb.LOCK_WAIT)
         for i, want in ((1, "p"), (2, "p"), (3, None)):
             with open(os.path.join(reg, f"r{i}.json")) as f:
                 self.assertEqual(json.load(f).get("place"), want)
@@ -3157,7 +3178,9 @@ class RealTmux(unittest.TestCase):
         self.assertEqual(self.nav_rows(), [["0", "1"], ["2"]])
         self.drag(self.find("gamma-title"), self.find("alpha-title"))    # hq before the lead
         self.wait(lambda: self.nav_rows() == [["2", "0", "1"]], f"rows {self.nav_rows()}")
-        self.assertEqual(self.show("-qv", "-t", "t:", "@tab_bar_drag").strip(), "")
+        # The binding clears the drag once the drop script that moved the rows has exited.
+        self.wait(lambda: not self.show("-qv", "-t", "t:", "@tab_bar_drag").strip(),
+                  "the drag was never cleared")
         rows = self.nav_rows()
         self.drag(self.find("beta-title"), (40, 30))                      # onto the pane
         time.sleep(1)

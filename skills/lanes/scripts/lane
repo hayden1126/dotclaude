@@ -896,7 +896,7 @@ def mark_spent(repo: Repo, ticket: dict, command: list[str]) -> None:
         raise LaneError(f"lane {ticket['lane']}'s ticket for lock {ticket['lock']} was spent by "
                         "another run while this one waited: ask the lead for another")
     with os.fdopen(fd, "w") as f:
-        f.write(holder_line(repo, command) + "\n")
+        f.write(holder(repo, command).line() + "\n")
 
 def repo_space(repo: Repo) -> LockSpace:
     return LockSpace(os.path.join(repo.lanes_dir, lanelib.LOCKS), repo.key)
@@ -3433,9 +3433,19 @@ def cmd_addr(args) -> None:
     say("uds:" + found[0][1])
 
 
-def holder_line(repo: Repo, command: list[str]) -> str:
-    """Who runs what since when; no pid, since each sandboxed command has its own pid namespace.
-    A checkout identity can't tell (Untrusted) shows as unregistered: the line is cosmetic."""
+class Holder(NamedTuple):
+    who: str
+    cmd: str
+
+    def line(self) -> str:
+        """Who runs what since now: a waiter's line is made as it queues, a holder's as it gets
+        the lock."""
+        return f"{self.who} since {now_iso()}: {self.cmd}"
+
+
+def holder(repo: Repo, command: list[str]) -> Holder:
+    """Who runs command; no pid, since each sandboxed command has its own pid namespace. A
+    checkout identity can't tell (Untrusted) shows as unregistered: the line is cosmetic."""
     try:
         kind, lane = repo.identity()
     except lanelib.Untrusted:
@@ -3444,7 +3454,7 @@ def holder_line(repo: Repo, command: list[str]) -> str:
     cmd = shlex.join(command)
     if len(cmd) > HOLDER_CMD_MAX:
         cmd = cmd[:HOLDER_CMD_MAX - 3] + "..."
-    return f"{who} since {now_iso()}: {cmd}"
+    return Holder(who, cmd)
 
 
 def queue_path(space: LockSpace, name: str) -> str:
@@ -3631,7 +3641,7 @@ class LockQueue:
         held = os.fstat(self.fd)
         return (held.st_dev, held.st_ino) == (here.st_dev, here.st_ino)
 
-    def try_admit(self, line: str) -> bool:
+    def try_admit(self, run: Holder) -> bool:
         """One try: True once this run holds the lock file's flock, its ticket gone."""
         self.beat()
         with self.mutex():
@@ -3650,7 +3660,8 @@ class LockQueue:
                 return False
             if self.shared:
                 try:
-                    self.holder = queue_file(self.dfd, f"h-{secrets.token_hex(8)}", line + "\n")
+                    self.holder = queue_file(self.dfd, f"h-{secrets.token_hex(8)}",
+                                             run.line() + "\n")
                 except BaseException:
                     fcntl.flock(self.fd, fcntl.LOCK_UN)
                     raise
@@ -3680,17 +3691,17 @@ class LockQueue:
         return ", ".join(filter(None, [who, queued])) \
             or "held by an unknown holder (it has just taken the lock)"
 
-    def take(self, wait: float | None, line: str, total: float | None = None) -> bool:
+    def take(self, wait: float | None, run: Holder, total: float | None = None) -> bool:
         """Queue, then try every QUEUE_POLL until admitted (True) or wait runs out (False). A
         wait of 0 tries twice, QUEUE_POLL apart: one `lane ls` probe (lock_state) never reads as
         a holder. The ticket is the caller's to drop (leave), however this ends. total: the
         run's whole --wait, when wait is only what its earlier locks left of it, for the
         give-up line."""
         deadline = None if wait is None else time.monotonic() + wait
-        self.enqueue(line)
+        self.enqueue(run.line())
         tries = 0
         while True:
-            if self.try_admit(line):
+            if self.try_admit(run):
                 return True
             tries += 1
             if deadline is not None and tries >= 2 and time.monotonic() >= deadline:
@@ -3922,18 +3933,18 @@ def held_locks(repo: Repo, names: list[str], wait: float | None, command: list[s
     takes = machine_plan(repo, todo, shared)
     tickets = [t for t in (ticket_needed(repo, name) for name in todo) if t is not None]
     deadline = None if wait is None else time.monotonic() + wait
-    line = holder_line(repo, command)
+    run = holder(repo, command)
     with contextlib.ExitStack() as stack:
         # The repo's locks first, then the machine's, all inside one --wait: a repo's runs queue
         # at home before they queue against every other repo's.
-        holds = [(repo_space(repo), name, shared, caps.get(name, 0), line) for name in todo]
+        holds = [(repo_space(repo), name, shared, caps.get(name, 0), run) for name in todo]
         holds += [(machine_space(), t.name, t.shared, t.cap,
-                   f"{os.path.basename(repo.main)} {line}") for t in takes]
-        for i, (space, name, how, cap, text) in enumerate(holds):
+                   run._replace(who=f"{os.path.basename(repo.main)} {run.who}")) for t in takes]
+        for i, (space, name, how, cap, runner) in enumerate(holds):
             # The first gets wait itself, which its give-up line names; the rest what is left.
             left = wait if i == 0 or deadline is None else max(0.0, deadline - time.monotonic())
             total = None if i == 0 else wait
-            if not stack.enter_context(space_hold(space, name, how, cap, left, text, total)):
+            if not stack.enter_context(space_hold(space, name, how, cap, left, runner, total)):
                 yield False
                 return
         if tickets:  # spent only once every lock is held: a give-up keeps them
@@ -3943,7 +3954,7 @@ def held_locks(repo: Repo, names: list[str], wait: float | None, command: list[s
 
 @contextlib.contextmanager
 def space_hold(space: LockSpace, name: str, shared: bool, cap: int, wait: float | None,
-               line: str, total: float | None = None):
+               run: Holder, total: float | None = None):
     """Hold lock name of space for the body of a `with` (held_locks' work for one lock): yields
     True once held, with this process's entry in LOCKS_HELD (and LOCKS_SHARED for a shared
     hold), or False when wait ran out (nothing held). total: LockQueue.take's."""
@@ -3953,7 +3964,7 @@ def space_hold(space: LockSpace, name: str, shared: bool, cap: int, wait: float 
     queue.open()
     try:
         try:
-            got = queue.take(wait, line, total)
+            got = queue.take(wait, run, total)
         finally:
             queue.leave()
         if not got:
@@ -3966,7 +3977,7 @@ def space_hold(space: LockSpace, name: str, shared: bool, cap: int, wait: float 
         try:
             if not shared:  # a shared holder's line is its own file's (LockQueue)
                 os.ftruncate(queue.fd, 0)
-                os.pwrite(queue.fd, (line + "\n").encode(), 0)
+                os.pwrite(queue.fd, (run.line() + "\n").encode(), 0)
             yield True
         finally:
             pop_env(LOCKS_HELD, held_before)

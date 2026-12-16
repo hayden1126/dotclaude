@@ -198,6 +198,34 @@ class SetupTmux(unittest.TestCase):
                     self.skipTest("the Bash sandbox blocks tmux's socket; run outside it")
                 self.assertEqual(p.returncode, 0, p.stderr)
 
+    def test_a_reload_adds_no_terminal_features_in_real_tmux(self):
+        tmux = shutil.which("tmux", path=os.environ["PATH"])
+        if not tmux:
+            self.skipTest("tmux not installed")
+        server = [tmux, "-S", os.path.join(self.home, "sock"), "-f", "/dev/null"]
+        env = {k: v for k, v in os.environ.items() if not k.startswith("TMUX")}
+        env["HOME"] = self.home
+
+        def run(*args):
+            return subprocess.run(server + list(args), capture_output=True, text=True, env=env,
+                                  timeout=10)
+
+        start = run("new-session", "-d", "sleep 60")
+        if "Operation not permitted" in start.stderr:
+            self.skipTest("the Bash sandbox blocks tmux's socket; run outside it")
+        self.assertEqual(start.returncode, 0, start.stderr)
+        self.addCleanup(run, "kill-server")
+        loads = []
+        for _ in range(2):
+            p = run("source-file", os.path.join(REPO, "tmux", "claude.conf"))
+            self.assertEqual(p.returncode, 0, p.stderr)
+            loads.append(run("show-options", "-s", "terminal-features").stdout.splitlines())
+        self.assertEqual(loads[1], loads[0])
+        # Each value is <terminal>:<feature>[:<feature>...], after its index.
+        features = [f for line in loads[0] for f in line.split(" ", 1)[1].split(":")[1:]]
+        for feature in ("progressbar", "hyperlinks"):
+            self.assertEqual(features.count(feature), 1, loads[0])
+
 
 if __name__ == "__main__":
     unittest.main()
