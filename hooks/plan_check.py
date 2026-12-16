@@ -18,16 +18,16 @@ What it checks, in order:
            whitespace-delimited token is tried when it looks like a path (absolute, `~`, `./`, or
            holding a `/`), less one trailing `.`, `,`, `;` or `:`, and a deny names that token. A
            link or backticked path may lead trailing words too. So a path with spaces holds bare
-           only as the whole line, else in backticks or as a link. Known limits of that fallback: a
-           root file with no `/` (`NOTES.md (x)`) isn't tried, so name it bare or in backticks; and
-           prose that starts with an existing file's path (`hooks/x.py: pending`) allows, as a bare
-           existing path always has. Only the first line counts, so with several paths the first
-           must hold. With several Research sections, only those at the shallowest Research heading
-           level count (a step's own `### Research` under the plan's `## Research` is plan text): a
-           valid path in any of them allows, else the last valid skip is a skip, else the last one's
-           problem is the reason. One exception: a plan whose first heading is an H1 "Research" that
-           is no valid section, with an H2 Research below, is titled Research, and that H1 is
-           dropped first.
+           only as the whole line, else in backticks or as a link with its target in `<...>`
+           (`[notes](<my notes.md>)`). Known limits of that fallback: a root file with no `/`
+           (`NOTES.md (x)`) isn't tried, so name it bare or in backticks; and prose that starts with
+           an existing file's path (`hooks/x.py: pending`) allows, as a bare existing path always
+           has. Only the first line counts, so with several paths the first must hold. With several
+           Research sections, only those at the shallowest Research heading level count (a step's
+           own `### Research` under the plan's `## Research` is plan text): a valid path in any of
+           them allows, else the last valid skip is a skip, else the last one's problem is the
+           reason. One exception: a plan whose first heading is an H1 "Research" that is no valid
+           section, with an H2 Research below, is titled Research, and that H1 is dropped first.
   skip     The section says `none needed: <why>`, and the plan text outside the section names a
            scope trigger (TRIGGERS): denied once, marker [practices:RESEARCH:skip], listing the
            words found. The model researches and links the file, or resends unchanged to confirm
@@ -244,7 +244,7 @@ def path_of(line):
     without one trailing `.`, `,`, `;` or `:` when that differs and looks like a path
     (looks_like_path), so `<path> (the record below)` names <path> and `TODO: later` doesn't
     name TODO, while a path with spaces holds only as the whole line, in backticks or as a
-    link."""
+    link whose target is in `<...>`."""
     m = LINK.fullmatch(line)
     if m:
         return [m.group(1) or m.group(2)], True
