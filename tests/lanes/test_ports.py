@@ -16,7 +16,7 @@ import unittest
 from unittest import mock
 
 import _fixture
-from _fixture import HOOKS, LANE, LanesRepo, tagged_sleep
+from _fixture import HOOKS, LANE, NO_TCP_BIND, TCP_BIND, LanesRepo, tagged_sleep
 
 import lanelib  # on sys.path through _fixture
 
@@ -128,7 +128,10 @@ SERVER = textwrap.dedent("""\
 
 def free_run(n):
     """The first port of n in a row that nothing listens on, from an ephemeral port the kernel
-    picked: the suite may run sandbox-off, beside real dev servers."""
+    picked: the suite may run sandbox-off, beside real dev servers. Skips the case where the
+    sandbox refuses a bind on 127.0.0.1 (macOS)."""
+    if not TCP_BIND:
+        raise unittest.SkipTest(NO_TCP_BIND)
     for _ in range(50):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))

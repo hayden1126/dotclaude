@@ -27,6 +27,17 @@ import procmac  # noqa: E402  (on sys.path from the line above)
 DARWIN = sys.platform == "darwin"
 
 
+def _binds_localhost():
+    """Whether 127.0.0.1 binds here: Claude Code's macOS sandbox has local binding off, and
+    DarwinReads' child serves on it (its listener is what socket_id reads)."""
+    try:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+    except PermissionError:
+        return False
+    return True
+
+
 def procargs2(argc, exe, argv, env, pad=3, apple=(b"executable_path=/bin/x", b"ptr_munge=")):
     """A KERN_PROCARGS2 buffer as the kernel lays it out."""
     out = struct.pack("=i", argc) + exe + b"\0" * (1 + pad)
@@ -287,6 +298,8 @@ time.sleep(600)
 
 
 @unittest.skipUnless(DARWIN, "libproc and sysctl exist only on Darwin")
+@unittest.skipUnless(not DARWIN or _binds_localhost(), "this sandbox refuses binding 127.0.0.1 "
+                     "(macOS), which the child serves on; runs outside it")
 class DarwinReads(unittest.TestCase):
     """procmac against a real child. Each assertion is a struct layout or an errno path proved
     on the running kernel."""

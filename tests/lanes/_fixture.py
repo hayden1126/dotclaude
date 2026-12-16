@@ -52,6 +52,49 @@ NO_COMM = ("macOS has no /proc/self/comm: a process can't rename its comm, so no
            "as a tmux server")
 
 
+# Claude Code's macOS sandbox has local binding off and refuses the sysctl procmac reads the boot
+# session from. A case that needs either skips there, by these probes, and runs outside it.
+def _binds(family, addr):
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as s:
+            s.bind(addr)
+    except PermissionError:
+        return False
+    finally:
+        if family == socket.AF_UNIX and os.path.lexists(addr):
+            os.unlink(addr)
+    return True
+
+
+def _unix_binds():
+    if not DARWIN:
+        return True  # make_socket uses mknod there
+    d = tempfile.mkdtemp(dir="/tmp" if len(os.fsencode(tempfile.gettempdir())) > 64 else None)
+    try:
+        return _binds(socket.AF_UNIX, os.path.join(d, "s"))
+    finally:
+        shutil.rmtree(d, True)
+
+
+def _procmac_reads():
+    if not DARWIN:
+        return True
+    try:  # the read the sandbox refuses; self_check passes there without it
+        return bool(lanelib.boot_id()) and lanelib._procmac().self_check() is True
+    except Exception:  # noqa: BLE001 - CantTell or a broken procmac: can't read
+        return False
+
+
+UNIX_BIND = _unix_binds()
+TCP_BIND = _binds(socket.AF_INET, ("127.0.0.1", 0))
+PROCMAC_READS = _procmac_reads()
+NO_UNIX_BIND = "this sandbox refuses binding a Unix socket (macOS); runs outside it"
+NO_TCP_BIND = "this sandbox refuses binding 127.0.0.1 (macOS); runs outside it"
+NO_PROCMAC = ("this sandbox refuses the sysctl kern.bootsessionuuid, so lane can't read this "
+              "Mac's processes; runs outside it")
+SANDBOX_SYSCTL = "sysctl kern.bootsessionuuid"
+
+
 def stand_in_python():
     """The interpreter a stand-in runs. On macOS, Homebrew's (framework) python is a launcher
     that re-execs as Python.app's binary, a moment after its environment already reads: a
@@ -115,6 +158,8 @@ def make_socket(path):
     if not DARWIN:
         os.mknod(path, stat.S_IFSOCK | 0o600)
         return
+    if not UNIX_BIND:
+        raise unittest.SkipTest(NO_UNIX_BIND)
     base = tempfile.gettempdir()
     short = tempfile.mkdtemp(dir=base if len(os.fsencode(base)) <= 64 else "/tmp")
     try:
@@ -272,8 +317,21 @@ class LanesRepo(unittest.TestCase):
         self.git("commit", "-q", "-m", msg or f"add {name}", cwd=cwd)
 
     def run_lane(self, *args, cwd=None):
-        return subprocess.run([sys.executable, LANE, *args], cwd=cwd or self.main, env=self.env,
-                              capture_output=True, text=True, timeout=60)
+        p = subprocess.run([sys.executable, LANE, *args], cwd=cwd or self.main, env=self.env,
+                           capture_output=True, text=True, timeout=60)
+        if not PROCMAC_READS and SANDBOX_SYSCTL in p.stdout + p.stderr:
+            self.skipTest(NO_PROCMAC)
+        return p
+
+    def _callTestMethod(self, method):
+        # A case that reads processes in-process meets the same sysctl refusal as CantTell.
+        # So does one that runs lane by its own Popen and asserts on what it said.
+        try:
+            super()._callTestMethod(method)
+        except (lanelib.CantTell, AssertionError) as e:
+            if PROCMAC_READS or SANDBOX_SYSCTL not in str(e):
+                raise
+            raise unittest.SkipTest(NO_PROCMAC) from e
 
     def lane(self, *args, cwd=None):
         p = self.run_lane(*args, cwd=cwd)
