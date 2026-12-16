@@ -579,12 +579,17 @@ class CcstatuslineSettings(unittest.TestCase):
                 "an extra field": [label, used, gap, dict(timer, bold=True)],
                 "removed": []}.items():
             with self.subTest(group=name):
-                lines = self.installed([[*self.LINE_1, *group]])
-                self.assertEqual(lines[0][3:], group)
+                dst = self.fresh()
+                with open(dst, "w") as f:
+                    json.dump({"version": 4, "lines": [[*self.LINE_1, *group]]}, f)
+                p = self.install(dst)
+                with open(dst) as f:
+                    self.assertEqual(json.load(f)["lines"][0][3:], group)
+                self.assertNotIn("limit-5h", p.stdout)   # setup never says it wired what it didn't
 
     def test_a_new_install_has_the_5h_widget_that_can_hide(self):
         dst = self.fresh()
-        self.install(dst)
+        self.assertIn("(ctx-breakdown and limit-5h widgets wired)", self.install(dst).stdout)
         with open(dst) as f:
             widgets = [w for line in json.load(f)["lines"] for w in line]
         self.assertEqual([w["type"] for w in widgets

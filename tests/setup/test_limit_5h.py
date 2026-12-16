@@ -17,7 +17,9 @@ BLUE, GREY, END = "\x1b[38;5;111m", "\x1b[38;5;59m", "\x1b[39m"
 
 
 def part(percent, timer=None):
-    return f"{BLUE}5h: {percent}{END}" + (f" {GREY}{timer}{END}" if timer else "") + "\n"
+    # The space is inside the color code: ccstatusline trims a widget's bare leading space, and a
+    # shipped layout puts the part right after another chip.
+    return f"{BLUE} 5h: {percent}{END}" + (f" {GREY}{timer}{END}" if timer else "") + "\n"
 
 
 class Limit5h(unittest.TestCase):
@@ -34,6 +36,7 @@ class Limit5h(unittest.TestCase):
 
     def test_a_reported_limit_shows_its_percent_and_elapsed_time(self):
         # Each reset is 30 s off a minute edge, so a slow start doesn't change the minute.
+        now = time.time()  # wall clock
         for used, left, want in (
                 (42, 3.5 * 3600 - 30, part("42.0%", "1h30m")),
                 (7.25, 5 * 3600 - 30, part("7.2%", "0m")),
@@ -41,10 +44,10 @@ class Limit5h(unittest.TestCase):
                 (100, 600 - 30, part("100.0%", "4h50m"))):
             with self.subTest(used=used, left=left):
                 self.assertEqual(
-                    self.five({"used_percentage": used, "resets_at": time.time() + left}), want)
+                    self.five({"used_percentage": used, "resets_at": now + left}), want)
 
     def test_values_past_the_window_are_clamped(self):
-        now = time.time()
+        now = time.time()  # wall clock
         for used, resets, want in ((140, now - 900, part("100.0%", "5h")),
                                    (-3, now + 9 * 3600, part("0.0%", "0m"))):
             with self.subTest(used=used):

@@ -606,6 +606,10 @@ def has_ctx_widget(settings):
                and 'ctx-breakdown' in (w.get('commandPath') or '')
                for line in settings.get('lines', []) for w in line)
 
+def has_limit_widget(settings):
+    return any('limit-5h' in (w.get('commandPath') or '')
+               for line in settings.get('lines', []) for w in line)
+
 def drop_retired_widgets(settings):
     """Remove the retired session-summary widgets, which earlier installs grafted onto
     lines 2-3, and each line that held nothing else. Existing installs carry the
@@ -706,7 +710,8 @@ except OSError as e:
     give_up(f"couldn't be written ({e.strerror or e})")
 if swapped:
     print('==> ccstatusline: the fixed 5h widgets became limit-5h.py, shown only when there is a limit')
-print('==> ccstatusline settings installed (ctx-breakdown and limit-5h widgets wired)')
+wired = 'ctx-breakdown and limit-5h widgets' if has_limit_widget(settings) else 'ctx-breakdown widget'
+print(f'==> ccstatusline settings installed ({wired} wired)')
 PY
 
 # The sandbox block in settings.json sets failIfUnavailable: without these,

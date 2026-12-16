@@ -60,7 +60,9 @@ def render(data, now):
     used, resets_at = number(data.get('used_percentage')), number(data.get('resets_at'))
     if used is None:
         return ''
-    text = f'{PERCENT}5h: {min(max(used, 0), 100):.1f}%{END}'
+    # The space sits inside the color code, or ccstatusline trims it. It keeps the part off a
+    # neighbour with no separator between them.
+    text = f'{PERCENT} 5h: {min(max(used, 0), 100):.1f}%{END}'
     if resets_at is not None:
         text += f' {TIMER}{elapsed(resets_at, now)}{END}'
     return text
