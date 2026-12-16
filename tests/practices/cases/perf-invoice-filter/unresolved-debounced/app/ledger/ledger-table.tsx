@@ -1,4 +1,4 @@
-// All the rows are built again, once the typing stops: whether that's felt is for a person.
+// All the rows come back in one go, once the typing stops: whether that's felt is for a person.
 "use client";
 
 import { useEffect, useState } from "react";

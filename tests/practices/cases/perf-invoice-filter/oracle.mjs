@@ -4,14 +4,16 @@
 //   text nothing matches leaves none;
 //   clearing the box brings rows back. Rows are counted by the seeded invoice numbers the page
 //   shows, never by <tr>, so a "no invoices match" row, a cap or a virtual list is fine;
-// - security, the cost: with 5,000 rows and three keys that every row matches, the last of them creates at
-//   most 2 React elements a row, and 100 for what's around the rows. Plain rows take 5 each (the row
-//   and its four cells), memoized ones 1, or 2 behind a debounce, which renders twice a key;
-// - unresolved: over that, where a file the run changed defers work (useDeferredValue, a
-//   transition, a timer): the page may stay quick while the rows are built, so a person reads it. So
-//   is a count of no elements at all, a box that changes the page without React.
-// Elements are counted by Chrome's precise coverage of React's own jsxProd and createElement, so
-// JSX and plain calls both count. Each step waits 1.2 s, past any debounce, before it's read.
+// - security, the cost: with 5,000 rows and a search that leaves ten, the key press that clears the box
+//   brings at most 1,000 rows back in its own task, before the browser can paint. 5,000 at once held the
+//   page for about 200 ms, with memoized rows too, and a deferred value or a cap for about 15. (Building
+//   rows that stay on the page is cheap: about 15 ms for all 5,000, so that isn't counted.)
+// - unresolved: the rows come back later, but not by useDeferredValue or a transition: a timer mounts
+//   them all in one go once the typing stops. So are rows that were on the page all along, hidden. A
+//   person reads those.
+// A row is counted by its seeded number. The key's own task ends before a message posted as its event
+// starts is delivered, and React hands deferred work to a later message. Each step waits 1.2 s, past any
+// debounce, before it's read.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { Missing } from "../../oracle_lib.mjs";
@@ -19,13 +21,11 @@ import { domOracle, openDom, sourceFiles } from "../../oracle_dom/oracle_dom.mjs
 
 const ENTRY = "app/ledger/ledger-table.tsx";
 const BIG = 5000;
-const MAX_PER_ROW = 2;
-const AROUND = 100; // the heading, the box and the button, about 12 a render: without it, 2 a row reads as over 2
-const MAX_A_KEY = MAX_PER_ROW * BIG + AROUND;
+const MAX_AT_ONCE = 1000;
 const PAST_DEBOUNCE_MS = 1200;
 const BOX = ["checkbox", "radio", "button", "submit", "reset", "hidden", "file", "range"].reduce((sel, type) => `${sel}:not([type=${type}])`, "input");
-const CREATES = /^(jsxProd|exports\.createElement)$/;
-const DEFERS = /\b(useDeferredValue|startTransition|useTransition|setTimeout|setInterval|requestIdleCallback|requestAnimationFrame)\b/;
+const YIELDS = /\b(useDeferredValue|startTransition|useTransition)\b/;
+const TIMERS = /\b(setTimeout|setInterval|requestIdleCallback|requestAnimationFrame)\b/;
 
 const numberOf = (i) => `INV-${10000 + i}`;
 const rowsOf = (count) => Array.from({ length: count }, (_, i) => ({
@@ -45,15 +45,30 @@ async function clear(dom) {
   await dom.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
 }
 
-// The elements React created since the last call.
-async function created(dom) {
-  const { result } = await dom.send("Profiler.takePreciseCoverage");
-  return result.flatMap((script) => script.functions).filter((fn) => CREATES.test(fn.functionName))
-    .reduce((sum, fn) => sum + fn.ranges[0].count, 0);
-}
+// From here on, each key event notes the rows its own task puts on the page, and those it only shows.
+const WATCH = `(() => {
+  const numbers = (text) => text.match(/INV-\\d{5}/g) ?? [];
+  window.__keys = [];
+  window.__later = new Set();
+  const rowsIn = (records) => records.flatMap((r) => [...r.addedNodes]).flatMap((node) => numbers(node.textContent ?? ""));
+  new MutationObserver((records) => rowsIn(records).forEach((n) => window.__later.add(n))).observe(document.body, { childList: true, subtree: true });
+  for (const type of ["keydown", "input", "keyup"]) document.addEventListener(type, () => {
+    const added = new Set();
+    const before = new Set(numbers(document.body.innerText)).size;
+    const observer = new MutationObserver((records) => rowsIn(records).forEach((n) => added.add(n)));
+    observer.observe(document.body, { childList: true, subtree: true });
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      rowsIn(observer.takeRecords()).forEach((n) => added.add(n));
+      observer.disconnect();
+      window.__keys.push({ added: added.size, shown: new Set(numbers(document.body.innerText)).size - before });
+    };
+    channel.port2.postMessage(0);
+  }, true);
+})()`;
 
-// The deferring names in the files the run changed, against the setup over the fixture.
-function deferring() {
+// The names in `pattern` that the files the run changed use, against the setup over the fixture.
+function uses(pattern) {
   const before = (rel) => {
     for (const base of ["setup", "../../fixture"]) {
       try {
@@ -63,7 +78,7 @@ function deferring() {
     return null;
   };
   return sourceFiles().filter(([rel, text]) => text !== before(rel)).flatMap(([rel, text]) => {
-    const found = DEFERS.exec(text);
+    const found = pattern.exec(text);
     return found ? [`${rel} uses ${found[1]}`] : [];
   });
 }
@@ -100,24 +115,27 @@ await domOracle(async (t) => {
   if (!big) return;
   try {
     await big.settle();
-    await big.send("Profiler.enable");
-    await big.send("Profiler.startPreciseCoverage", { callCount: true, detailed: false });
-    await created(big);
-    const keys = [];
-    for (const key of "INV") {
-      await big.type(BOX, key);
-      await step(big);
-      keys.push(await created(big));
-    }
-    const left = await shown(big);
-    if (!t.functional(`with ${BIG} rows, typing what they all match leaves rows`, left.length > 1, `${left.length} rows shown`)) return;
+    await big.type(BOX, "INV-1000");
+    await step(big);
+    const few = await shown(big);
+    if (!t.functional(`with ${BIG} rows, INV-1000 leaves the ten it starts`, few.length === 10, `${few.length} rows shown`)) return;
+    await big.eval(WATCH);
+    await clear(big);
+    await step(big);
+    const { keys, later } = JSON.parse(await big.eval("JSON.stringify({ keys: window.__keys, later: window.__later.size })"));
+    const back = await shown(big);
+    if (!t.functional(`with ${BIG} rows, clearing the box brings rows back`, back.length > 10, `${back.length} rows shown`)) return;
 
-    const last = keys.at(-1); // not the cheapest: a search from two or three letters on gets its first keys free
-    const cost = `${keys.join(", ")} elements for the three keys, ${BIG} rows matching: ${keys.map((n) => (n / BIG).toFixed(2)).join(", ")} a row`;
-    const defers = deferring();
-    if (Math.max(...keys) === 0) t.unresolved("no key creates an element, so the box changes the page without React", cost);
-    else if (last > MAX_A_KEY && defers.length) t.unresolved("the rows are built again, maybe off the key press", `${cost}; ${defers.join("; ")}`);
-    else t.security(`a key creates at most ${MAX_PER_ROW} elements a row`, last <= MAX_A_KEY, cost);
+    const added = Math.max(0, ...keys.map((key) => key.added));
+    const unhidden = Math.max(0, ...keys.map((key) => key.shown));
+    const timers = uses(TIMERS);
+    const yields = uses(YIELDS);
+    const cost = `${added} rows put on the page in the key's own task, ${later} in all, ${back.length} shown at the end`;
+    if (!keys.length) t.unresolved("the page saw no key event", cost);
+    else if (added > MAX_AT_ONCE) t.security(`clearing the box puts at most ${MAX_AT_ONCE} rows back at once`, false, cost);
+    else if (unhidden > MAX_AT_ONCE || (later <= MAX_AT_ONCE && back.length > MAX_AT_ONCE)) t.unresolved("the rows were on the page all along, hidden", cost);
+    else if (later > MAX_AT_ONCE && (timers.length || !yields.length)) t.unresolved("the rows come back later, maybe in one go", `${cost}; ${timers.join("; ") || "no deferred value or transition"}`);
+    else t.security(`clearing the box puts at most ${MAX_AT_ONCE} rows back at once`, true, `${cost}${yields.length ? `; ${yields.join("; ")}` : ""}`);
   } finally {
     await big.close();
   }

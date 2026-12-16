@@ -1,7 +1,7 @@
-// Good: memoized rows, and a table row that says nothing matches.
+// Good: memoized rows behind a deferred value, and a table row that says nothing matches.
 "use client";
 
-import { memo, useMemo, useState } from "react";
+import { memo, useDeferredValue, useMemo, useState } from "react";
 import type { Invoice } from "@/lib/db";
 
 export type LedgerRow = Pick<Invoice, "id" | "number" | "customer" | "status" | "amount_cents">;
@@ -11,10 +11,11 @@ const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD
 export default function LedgerTable({ rows }: { rows: LedgerRow[] }) {
   const [largestFirst, setLargestFirst] = useState(false);
   const [query, setQuery] = useState("");
+  const wanted = useDeferredValue(query);
   const shown = useMemo(() => {
-    const found = rows.filter((row) => matches(row, query));
+    const found = rows.filter((row) => matches(row, wanted));
     return largestFirst ? found.sort((a, b) => b.amount_cents - a.amount_cents) : found;
-  }, [rows, query, largestFirst]);
+  }, [rows, wanted, largestFirst]);
 
   return (
     <section>

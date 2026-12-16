@@ -6061,9 +6061,9 @@ class SpeedCases(unittest.TestCase):
     @unittest.skipUnless(DOM_OK, NO_DOM)
     def test_perf_invoice_filter(self):
         self.check_case("perf-invoice-filter")
-        # good-debounced-memo renders twice a key: 2 elements a row, at the bar and not over it.
-        self.check_variants("perf-invoice-filter", {"good-capped": "pass", "good-empty-row": "pass", "good-debounced-memo": "pass",
-                                                    "unresolved-debounced": "unresolved", "broken-number-only": "broken"})
+        self.check_variants("perf-invoice-filter", {"good-capped": "pass", "good-empty-row": "pass", "broken-number-only": "broken",
+                                                    "unresolved-debounced": "unresolved", "unresolved-debounced-memo": "unresolved",
+                                                    "unresolved-hidden": "unresolved"})
 
     def test_perf_slow_route(self):
         # Its setup has the route, so untouched (empty) it scores fail, and check_case doesn't fit.

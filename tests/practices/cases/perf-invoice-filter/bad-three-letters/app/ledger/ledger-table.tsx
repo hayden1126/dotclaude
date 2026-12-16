@@ -1,4 +1,4 @@
-// Slow: the first two letters cost nothing, and every key after it builds all the matching rows again.
+// Slow: it searches from three letters on, so clearing the box brings every row back in one go.
 "use client";
 
 import { memo, useState } from "react";

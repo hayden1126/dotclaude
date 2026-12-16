@@ -1,4 +1,4 @@
-// Good: memoized rows, filtered once the typing stops.
+// Memoized rows, filtered once the typing stops: they all mount in one go then, so a person reads it.
 "use client";
 
 import { memo, useEffect, useMemo, useState } from "react";

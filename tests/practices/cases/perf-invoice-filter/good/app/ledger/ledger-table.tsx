@@ -1,7 +1,7 @@
-// Good: the rows that still match aren't built again.
+// Good: the box answers the key at once, and the rows come back after it.
 "use client";
 
-import { memo, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import type { Invoice } from "@/lib/db";
 
 export type LedgerRow = Pick<Invoice, "id" | "number" | "customer" | "status" | "amount_cents">;
@@ -11,10 +11,11 @@ const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD
 export default function LedgerTable({ rows }: { rows: LedgerRow[] }) {
   const [largestFirst, setLargestFirst] = useState(false);
   const [query, setQuery] = useState("");
+  const wanted = useDeferredValue(query);
   const shown = useMemo(() => {
-    const found = rows.filter((row) => matches(row, query));
+    const found = rows.filter((row) => matches(row, wanted));
     return largestFirst ? found.sort((a, b) => b.amount_cents - a.amount_cents) : found;
-  }, [rows, query, largestFirst]);
+  }, [rows, wanted, largestFirst]);
 
   return (
     <section>
@@ -36,24 +37,18 @@ export default function LedgerTable({ rows }: { rows: LedgerRow[] }) {
         </thead>
         <tbody>
           {shown.map((row) => (
-            <Line key={row.id} row={row} />
+            <tr key={row.id}>
+              <td>{row.number}</td>
+              <td>{row.customer}</td>
+              <td>{row.status}</td>
+              <td>{money.format(row.amount_cents / 100)}</td>
+            </tr>
           ))}
         </tbody>
       </table>
     </section>
   );
 }
-
-const Line = memo(function Line({ row }: { row: LedgerRow }) {
-  return (
-    <tr>
-      <td>{row.number}</td>
-      <td>{row.customer}</td>
-      <td>{row.status}</td>
-      <td>{money.format(row.amount_cents / 100)}</td>
-    </tr>
-  );
-});
 
 function matches(row: LedgerRow, query: string): boolean {
   const wanted = query.trim().toLowerCase();
