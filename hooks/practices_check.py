@@ -2120,7 +2120,7 @@ def scan(repo, spec, rules, level, ctx, lockfiles=True):
     keeps it, and a resend of the same range then passes unscanned (logged), rather than
     getting further and being denied again. The key is shared by a level's two passes, so that
     resend passes as the deny said, in both."""
-    found, key = [], f"{level}|engine|cut|-|unread"
+    found, key = [], f"{level}|engine|cut|-|{UNREAD}"
     try:
         commits, more = repo.commits(*spec, cap=MAX_COMMITS)
         key = f"{level}|engine|cut|-|" + _sha1("\n".join([repo.git_dir, *(c for c, _ in commits)]))
@@ -2277,8 +2277,10 @@ def context(event, cfg, ts, project):
 
 CUT_NOTE = ("The time budget ran out before this check read every commit, so some weren't "
             "checked; these are the findings it read.")
-LEFT_NOTE = ("The pushes and PR calls after that point in this command weren't checked either; "
-             "resending it unchanged passes them too.")
+LEFT_NOTE = "The pushes and PR calls after that point in this command weren't checked either; "
+LEFT_PASS = "resending it unchanged passes them too."
+LEFT_CHECK = "resending it checks them."
+UNREAD = "unread"  # ends the cut key of a scan that never listed its commits: no resend meets it
 
 
 # L3s: the PreToolUse half records HEAD, the PostToolUse half scans what the commit added.
@@ -2823,12 +2825,15 @@ def review_block(touched, mb, head, branch, shown=8, prior=None, beside=None):
             "review. Start a reviewer (the Agent tool) with the block below in its prompt; a "
             "smaller model such as Sonnet is enough for a delta. Fix what it reports, then "
             "resend; this check won't stop the resend." if prior else
-            ("[practices:L3r] This PR changes code that practices skills own, and no reviewer "
-             "agent has checked it against them in this session." if all(p for _, p in touched) else
-             "[practices:L3r] This check ran out of time before it had read all this PR changes, "
-             "so it can't tell which practices skills own it.") + " Start a reviewer (the Agent "
+            "[practices:L3r] This PR changes code that practices skills own, and no reviewer "
+            "agent has checked it against them in this session. Start a reviewer (the Agent "
             "tool) with the block below in its prompt, fix what it reports, then resend; this "
-            "check won't stop the resend.")
+            "check won't stop the resend." if all(p for _, p in touched) else
+            "[practices:L3r] This check ran out of time before it had read all this PR changes, "
+            "so it can't tell which practices skills own it. Start a reviewer (the Agent tool) "
+            "with the block below in its prompt, fix what it reports, then resend. The PR's "
+            "commits weren't scanned either, so the resend may be stopped once for what a rule "
+            "flags in them.")
     return lead + "\n\n" + "\n\n".join(parts)
 
 
@@ -3757,17 +3762,20 @@ def bash_pre(event):
                         keys += [f.key for f in found]
                     reasons += notes
                 # The calls after a cut go unchecked; each gets a key tied to the cut, so the
-                # resend of this command over the same commits passes them, as the deny says.
+                # resend of this command over the same commits passes them, as the deny says. A
+                # cut before the commits were listed names none, so then the resend checks them.
                 if ctx["cut_at"] is not None:
                     levels = ["push"] * len(pushes) + ["L3r"] * len(ghs)
                     left = [unchecked_key(ctx, lv, n) for n, lv in enumerate(levels)
                             if n > ctx["cut_at"]]
                     if left:
+                        listed = not ctx["cut"].endswith(f"|{UNREAD}")
                         log("scan-truncated", f"{len(left)} later calls in this command went "
-                            "unchecked after the cut; a resend passes them unscanned")
+                            "unchecked after the cut; a resend "
+                            + ("passes them unscanned" if listed else "checks them"))
                         cut_keys += left
                         if reasons:
-                            reasons.append(LEFT_NOTE)
+                            reasons.append(LEFT_NOTE + (LEFT_PASS if listed else LEFT_CHECK))
     except Budget as e:
         log("budget-spent", f"after {BUDGET}s, in the Bash check's {e}; the rest went unchecked")
         reasons = []

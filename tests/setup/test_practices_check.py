@@ -3156,7 +3156,7 @@ class L3r(BashBase):
         self.assertIn("app/api/y/route.ts", reason)
         self.assertEqual({p for paths in read for p in paths}, {"app/api/y/route.ts"})
 
-    def pre_spending(self, owner, name, path, sid):
+    def pre_spending(self, owner, name, path, sid, command="gh pr ready"):
         """pre_tool_use's output as JSON when the budget runs out as owner's function name
         returns from its first call with path among the arguments (None: any call)."""
         real, calls = getattr(owner, name), []
@@ -3171,7 +3171,7 @@ class L3r(BashBase):
         with mock.patch.dict(os.environ, self.env, clear=True), \
                 mock.patch.object(PC, "START", time.monotonic()), \
                 mock.patch.object(owner, name, spends):
-            out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", sid, session_id=sid))
+            out = PC.pre_tool_use(self.event(command, "PreToolUse", sid, session_id=sid))
         PC.CRUMB.clear()
         self.assertTrue(calls)
         return json.dumps(out)
@@ -3278,6 +3278,23 @@ class L3r(BashBase):
         second = self.two_pass_cut("project", "b-p2")
         self.assertIn("demo (", second)
         self.assertNotIn("Do the same for each skill in", second)  # this pass loaded them
+
+    def test_a_cut_read_says_the_resend_still_checks_the_commits_and_later_calls(self):
+        # Review round 5, low: the deny promised the resend would pass, but nothing had scanned
+        # the commits, and the command's second PR call was still to be checked.
+        self.sh("branch", "side", self.off_history(
+            self.base, **{"app__api__s__route.ts": "export const s = 1\n"}))
+        self.commit(**{"a.ts": "x({ ...body })\n"})
+        command, sid = "gh pr ready && gh pr ready side", "s-promise"
+        out = self.pre_spending(PC.Repo, "blobs", None, sid, command=command)
+        self.assertIn("the resend may be stopped once for what a rule flags", out)
+        self.assertIn("resending it checks them", out)
+        for promise in ("won't stop the resend", "passes them too"):
+            self.assertNotIn(promise, out)
+        self.review()
+        reason, _ = self.pre_watching(command, sid)
+        self.assertIn("a.ts:1", reason)
+        self.assertIn("app/api/s/route.ts", reason)
 
     def test_the_heads_marker_outside_an_agent_prompt_still_asks(self):
         self.add({"type": "user", "message": {"role": "user", "content": f"{self.marker()} typed"}},
