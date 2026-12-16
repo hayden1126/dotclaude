@@ -188,8 +188,10 @@ Each level reads commits, never the index or the working tree:
         (review_delta), the delta coming from git, and only those files are read. None left
         keeps the clearance (logged as l3r-reuse); otherwise the block asks for that delta alone
         and suggests a smaller reviewer model. With no such marker, or once
-        PRIOR_SHARE of the budget is spent looking for one (logged), every changed file is read,
-        and a delta the budget cuts short asks for a whole review of what it showed. A budget
+        PRIOR_SHARE of the budget is spent looking for one (logged), the whole change is read.
+        With a marker found, or that share spent, a read the budget cuts short asks for a whole
+        review against every skill with an event; with neither, for the skills it found, so a
+        read cut before any passes the PR (logged). A budget
         spent in the head's own read (logged) leaves none for the files, so the PR goes
         unchecked, as when it runs out before L3r. So a clean merge of the base is no delta, and a
         file resolved by hand, or kept over a fix on the base, is. The line-scoped and commit-time rules also run
@@ -2730,52 +2732,63 @@ def versions(rows):
             + [(c[5], side(c[1], c[3])) for c in rows if c[1] != NO_FILE])
 
 
-def watched(repo, files, events, cfg, bytes_max=None):
-    """{skill name: (skill, its paths)} among files, a list of (path, blob), that fire an event;
-    at most bytes_max (BYTES_MAX) of blobs are read. Once the budget is spent, what the files
-    read so far have told."""
-    blobs, _ = repo.blobs([oid for _, oid in files], FILE_MAX, bytes_max or BYTES_MAX)
+def watched(repo, files, events, cfg, every=False):
+    """({skill name: (skill, its paths)} among files, a list of (path, blob), that fire an event;
+    whether the budget ran out first, when it holds what the files read so far have told). At
+    most BYTES_MAX of blobs are read or, with every, that much at a time until all are. Of a
+    file whose blob goes unread, only the path is matched."""
     hits = {}
-    for path, oid in files:
-        if time.monotonic() - START > BUDGET:
-            log("budget-spent", f"after {BUDGET}s, L3r stopped reading the changed files")
-            break
-        text = scan_text(text_of(blobs.get(oid)) or "")
-        for s, _ in run_patterns(events, lambda x: event_fires(x[1], path, text,
-                                                              cfg["helpers"], CRUMB)):
-            hits.setdefault(s["name"], (s, []))[1].append(path)
-    return hits
+    while files:
+        try:
+            blobs, skipped = repo.blobs([oid for _, oid in files], FILE_MAX, BYTES_MAX)
+        except Budget as e:
+            log("budget-spent", f"after {BUDGET}s, in the L3r {e} of the changed files")
+            return hits, True
+        # Once no blob is read, those left are all over FILE_MAX.
+        later = set(skipped) if every and blobs else ()
+        for path, oid in files:
+            if oid in later:
+                continue
+            if time.monotonic() - START > BUDGET:
+                log("budget-spent", f"after {BUDGET}s, L3r stopped reading the changed files")
+                return hits, True
+            text = scan_text(text_of(blobs.get(oid)) or "")
+            for s, _ in run_patterns(events, lambda x: event_fires(x[1], path, text,
+                                                                  cfg["helpers"], CRUMB)):
+                hits.setdefault(s["name"], (s, []))[1].append(path)
+        files = [f for f in files if f[1] in later]
+    return hits, time.monotonic() - START > BUDGET
 
 
 PRIOR_SHARE = 0.5  # of BUDGET, from the start of the run, to find a prior review and its delta
-# Blob bytes read for a delta: more than the patterns get through in BUDGET, so what goes unread is
-# the budget's doing, which unreviewed() sees, and never this cap's, which nothing would tell.
-DELTA_BYTES_MAX = 32 << 20
 
 
 def unreviewed(ts, repo, diff, head, mb, base, events, cfg):
     """(what still needs a review, in watched()'s form, the commit last reviewed or None), for a
     head with no review of its own (head_reviewed, read first). The markers are read before any
     changed file, so a PR with a prior review costs only its delta. With no prior review, one
-    that can't be compared, or PRIOR_SHARE spent finding out, every changed file is read. A delta
-    the budget cuts short carries no review over: its block's marker would clear what went
-    unread."""
+    that can't be compared, or PRIOR_SHARE spent finding out, the whole change is read. When the
+    budget cuts that read short and there is a prior review, or the search for one took its
+    share, every skill needs a whole review, with no paths: passing the PR would let the prior
+    review stand for files nobody read, and a part of them would get a marker that clears the
+    rest.
+    Known limit: with no prior review, a read cut short asks only for the skills it found."""
     global BUDGET  # noqa: PLW0603
-    whole, BUDGET = BUDGET, BUDGET * PRIOR_SHARE
+    whole, BUDGET, searched = BUDGET, BUDGET * PRIOR_SHARE, True
     try:
         prior = last_review(repo, review_marks(ts), head)
         delta = review_delta(repo, diff, prior, mb, base) if prior else None
     except Budget as e:
-        log("budget-spent", f"after {BUDGET}s, in the L3r {e} for a prior review; reading every "
-            "changed file")
-        prior = delta = None
+        log("budget-spent", f"after {BUDGET}s, in the L3r {e} for a prior review; going on to the "
+            "whole change")
+        prior, delta, searched = None, None, False
     finally:
         BUDGET = whole
-    if delta is None:
-        return watched(repo, versions(diff), events, cfg), prior
-    now, was = delta
-    touched = watched(repo, versions(now) + versions(was), events, cfg, DELTA_BYTES_MAX)
-    return touched, prior if time.monotonic() - START <= BUDGET else None
+    files = versions(diff) if delta is None else versions(delta[0]) + versions(delta[1])
+    touched, cut = watched(repo, files, events, cfg, every=delta is not None)
+    if cut and (prior or not searched):
+        return {s["name"]: (s, []) for s, _ in events}, None
+    return touched, prior
 
 
 def review_delta(repo, diff, prior, mb, base):
@@ -2803,7 +2816,7 @@ def review_delta(repo, diff, prior, mb, base):
 
 
 def review_block(touched, mb, head, branch, shown=8, prior=None):
-    """The deny's text. With prior, the commit last reviewed, it asks for the delta alone, naming
+    """The deny's text. A skill with no paths is to find its own (unreviewed). With prior, the commit last reviewed, it asks for the delta alone, naming
     every file: the marker clears them all, so none may hide behind "and N more"."""
     if prior:
         shown = None
@@ -2820,15 +2833,18 @@ def review_block(touched, mb, head, branch, shown=8, prior=None):
     for s, paths in touched:
         paths = list(dict.fromkeys(paths))
         more = f", and {len(paths) - shown} more" if shown and len(paths) > shown else ""
-        parts.append(f"{s['name']} ({os.path.join(s['dir'], 'SKILL.md')}), for "
-                     f"{', '.join(paths[:shown])}{more}:" + "".join(
+        where = f"{', '.join(paths[:shown])}{more}" if paths else (
+            "every changed file it covers (the check ran out of time to list them)")
+        parts.append(f"{s['name']} ({os.path.join(s['dir'], 'SKILL.md')}), for {where}:" + "".join(
                          f"\n- {line}" for line in s["gate"]))
     lead = ("[practices:L3r] This PR changed code that practices skills own since its last "
             "review. Start a reviewer (the Agent tool) with the block below in its prompt; a "
             "smaller model such as Sonnet is enough for a delta. Fix what it reports, then "
             "resend; this check won't stop the resend." if prior else
-            "[practices:L3r] This PR changes code that practices skills own, and no reviewer "
-            "agent has checked it against them in this session. Start a reviewer (the Agent "
+            ("[practices:L3r] This PR changes code that practices skills own, and no reviewer "
+             "agent has checked it against them in this session." if all(p for _, p in touched) else
+             "[practices:L3r] This check ran out of time before it had read all this PR changes, "
+             "so it can't tell whether an earlier review covers it.") + " Start a reviewer (the Agent "
             "tool) with the block below in its prompt, fix what it reports, then resend; this "
             "check won't stop the resend.")
     return lead + "\n\n" + "\n\n".join(parts)

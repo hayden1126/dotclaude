@@ -3176,41 +3176,75 @@ class L3r(BashBase):
         self.assertTrue(calls)
         return json.dumps(out)
 
-    def test_a_delta_read_cut_short_carries_no_review_over(self):
-        # Review round 1, high: with only new files since the review, a budget that ran out
-        # reading them left the earlier review standing, or asked for a part of the delta whose
-        # marker then cleared the rest.
-        self.review()
-        self.commit(**{"app__api__y__route.ts": "export const y = 1\n",
-                       "app__api__z__route.ts": "export const z = 1\n"})
-        out = self.pre_spending(PC, "event_fires", "app/api/y/route.ts", "s-cut-some")
-        self.assertIn("app/api/y/route.ts", out)
+    def asks_for_everything(self, out):
         self.assertIn("Review the changes of main", out)
-        before = self.log()
-        self.pre_spending(PC.Repo, "blobs", None, "s-cut-all")  # no file is matched
-        self.assertNotIn("l3r-reuse", self.log()[len(before):])
-        self.assertIn("L3r stopped reading the changed files", self.log()[len(before):])
+        self.assertIn("SKILL.md), for every changed file it covers", out)
+        self.assertIn("[practices:L3r] This check ran out of time", out)
 
-    def test_a_marker_read_past_its_share_leaves_time_to_read_the_files(self):
-        # Review round 1, medium: a marker read that took the whole budget left none for the
-        # files, so the PR passed unchecked.
+    def test_a_delta_read_cut_short_asks_for_a_whole_review(self):
+        # Review rounds 1 and 2, high: a budget that ran out on the delta left the earlier review
+        # standing, or passed the PR, or asked for a part whose marker then cleared the rest.
+        self.review()
+        self.commit(**{"app__api__y__route.ts": "export const y = 1\n", "b.txt": "b\n",
+                       "z__act.ts": '"use server"\n'})
+        for n, (owner, name, path) in enumerate((
+                (PC.Repo, "blobs", None),                      # no file matched yet
+                (PC, "event_fires", "app/api/y/route.ts"),     # one that fires
+                (PC, "event_fires", "b.txt"),                  # one that doesn't
+                (PC, "event_fires", "z/act.ts"))):             # the last
+            with self.subTest(name=name, path=path):
+                before = self.log()
+                self.asks_for_everything(self.pre_spending(owner, name, path, f"s-cut-{n}"))
+                self.assertNotIn("l3r-reuse", self.log()[len(before):])
+
+    def test_a_git_call_refused_for_time_in_the_delta_read_asks_for_a_whole_review(self):
+        # git is refused GIT_MARGIN before the budget ends, so the clock alone doesn't show it.
         self.review()
         self.commit(**{"app__api__y__route.ts": "export const y = 1\n"})
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "START", time.monotonic()), \
+                mock.patch.object(PC.Repo, "blobs", side_effect=PC.Budget("git cat-file")):
+            out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", "b-git",
+                                             session_id="s-git"))
+        PC.CRUMB.clear()
+        self.asks_for_everything(json.dumps(out))
 
-        def slow(ts):
-            PC.START -= 0.6 * PC.BUDGET / PC.PRIOR_SHARE  # past the share, inside the budget
+    def pre_slow_marks(self, sid, slow_file=None):
+        """pre_tool_use's output as JSON when the marker read takes 60 s of a 100 s budget, and
+        slow_file's first event 50 s more."""
+        fires, burnt = PC.event_fires, []
+
+        def marks(ts):
+            PC.START -= 60
             PC.check_budget()
+
+        def slow(event, path, *a):
+            if path == slow_file and not burnt:
+                burnt.append(1)
+                PC.START -= 50
+            return fires(event, path, *a)
 
         with mock.patch.dict(os.environ, self.env, clear=True), \
                 mock.patch.object(PC, "BUDGET", 100.0), \
                 mock.patch.object(PC, "START", time.monotonic()), \
-                mock.patch.object(PC, "review_marks", slow):
-            out = json.dumps(PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", "b-share",
-                                                        session_id="s-share")))
+                mock.patch.object(PC, "review_marks", marks), \
+                mock.patch.object(PC, "event_fires", slow):
+            out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", sid, session_id=sid))
             self.assertEqual(PC.BUDGET, 100.0)
         PC.CRUMB.clear()
-        self.assertIn("app/api/y/route.ts", out)
+        return json.dumps(out)
+
+    def test_a_marker_read_past_its_share_leaves_time_to_read_the_files(self):
+        # Review round 1, medium: a marker read that took the whole budget left none for the
+        # files, so the PR passed unchecked.
+        out = self.pre_slow_marks("s-share")
+        self.assertIn("app/api/x/route.ts", out)
         self.assertIn("Review the changes of main", out)
+
+    def test_a_slow_marker_read_then_a_cut_file_read_asks_for_a_whole_review(self):
+        # Review round 2, medium: the time the markers took was the late files' time.
+        self.commit(**{"a.txt": "a\n"})
+        self.asks_for_everything(self.pre_slow_marks("s-late", "a.txt"))
 
     def test_the_heads_marker_outside_an_agent_prompt_still_asks(self):
         self.add({"type": "user", "message": {"role": "user", "content": f"{self.marker()} typed"}},
@@ -3494,6 +3528,30 @@ class L3r(BashBase):
             out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", "b-big", session_id="s-big"))
         PC.CRUMB.clear()
         self.assertIn("z/act.ts", json.dumps(out))
+
+    def test_big_binaries_in_a_delta_hide_no_file(self):
+        # Review round 2, medium: files the patterns never read filled a bigger cap.
+        self.review()
+        for n in range(4):
+            with open(os.path.join(self.proj, f"d{n}.bin"), "wb") as f:
+                f.write(bytes([0, n]) * 50)
+        self.commit(**{"z__act.ts": '"use server"\n'})
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "START", time.monotonic()), \
+                mock.patch.object(PC, "FILE_MAX", 100), mock.patch.object(PC, "BYTES_MAX", 100):
+            out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", "b-bin", session_id="s-bin"))
+        PC.CRUMB.clear()
+        self.assertIn("z/act.ts", json.dumps(out))
+
+    def test_a_file_over_the_size_cap_ends_the_delta_read(self):
+        self.review()
+        self.commit(**{"app__api__y__route.ts": "y" * 200 + "\n", "b.txt": "b\n"})
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "START", time.monotonic()), \
+                mock.patch.object(PC, "FILE_MAX", 100):
+            out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", "b-over", session_id="s-over"))
+        PC.CRUMB.clear()
+        self.assertIn("app/api/y/route.ts", json.dumps(out))  # its path is still matched
 
     def test_a_link_at_a_watched_path_retargeted_after_a_review_is_delta(self):
         d = os.path.join(self.proj, "app", "api", "l")
