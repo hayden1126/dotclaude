@@ -480,6 +480,7 @@ def _split_alts(s):
     return alts + [cur]
 
 
+@functools.lru_cache(maxsize=None)
 def glob_regex(glob):
     """A regex (for fullmatch) for one glob; a glob with no / matches the basename."""
     glob = glob.removeprefix("./")
