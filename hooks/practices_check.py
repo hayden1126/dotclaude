@@ -112,7 +112,7 @@ when it is spent are skipped and logged, and a transcript read checks it on ever
 (once spent, the call is allowed and that is logged). A pattern that throws is skipped and
 logged; a malformed events.toml disables that skill only, logged. Any crash allows the call (no
 output) and is logged to $XDG_STATE_HOME/dotclaude/practices/errors.log (size-capped). Before
-each pattern, each transcript read (level "transcript") and a Bash command's parse (level
+each event's patterns, each rule, each transcript read (level "transcript") and a Bash command's parse (level
 "bash", which also checks the budget before each substitution body), a breadcrumb (file, level,
 pattern) is written under the state dir and removed on a normal exit; Claude Code's
 timeout kill takes the whole process group, so a killed scan leaves it behind. SessionStart
@@ -187,9 +187,11 @@ Each level reads commits, never the index or the working tree:
         file whose PR change differs from the one the nearest such commit showed counts
         (review_delta), the delta coming from git, and only those files are read. None left
         keeps the clearance (logged as l3r-reuse); otherwise the block asks for that delta alone
-        and suggests a smaller reviewer model. With no such marker every changed file is read. A
-        budget spent in either marker read (logged) leaves none for the files, so the PR goes
-        unchecked, as when the budget runs out before L3r. So a clean merge of the base is no delta, and a
+        and suggests a smaller reviewer model. With no such marker, or once
+        PRIOR_SHARE of the budget is spent looking for one (logged), every changed file is read,
+        and a delta the budget cuts short asks for a whole review of what it showed. A budget
+        spent in the head's own read (logged) leaves none for the files, so the PR goes
+        unchecked, as when it runs out before L3r. So a clean merge of the base is no delta, and a
         file resolved by hand, or kept over a fix on the base, is. The line-scoped and commit-time rules also run
         over every commit in the range.
   skipped  The same two calls are refused, not denied once, until the PR body has a `Skipped:`
@@ -400,7 +402,7 @@ def check_budget(what="transcript read"):
 
 
 class Crumb:
-    """The scan breadcrumb: rewritten before each pattern, removed on a normal exit."""
+    """The scan breadcrumb: rewritten before each event or rule, removed on a normal exit."""
 
     def __init__(self):
         self.fd = self.path = None
@@ -535,6 +537,7 @@ def needs(pattern):
     when there are none to read, or when the pattern or the parser gives no answer, so the
     pattern is then run."""
     try:
+        re.compile(pattern, re.MULTILINE)  # one that parses but doesn't compile must run, to throw
         return tuple(_needs(_parser.parse(pattern, re.MULTILINE)))
     except (re.error, RecursionError, AttributeError, IndexError, TypeError, ValueError,
             OverflowError):
@@ -2727,12 +2730,14 @@ def versions(rows):
             + [(c[5], side(c[1], c[3])) for c in rows if c[1] != NO_FILE])
 
 
-def watched(repo, files, events, cfg):
-    """{skill name: (skill, its paths)} among files, a list of (path, blob), that fire an event."""
-    blobs, _ = repo.blobs([oid for _, oid in files], FILE_MAX, BYTES_MAX)
+def watched(repo, files, events, cfg, bytes_max=None):
+    """{skill name: (skill, its paths)} among files, a list of (path, blob), that fire an event;
+    at most bytes_max (BYTES_MAX) of blobs are read. Once the budget is spent, what the files
+    read so far have told."""
+    blobs, _ = repo.blobs([oid for _, oid in files], FILE_MAX, bytes_max or BYTES_MAX)
     hits = {}
     for path, oid in files:
-        if time.monotonic() - START > BUDGET:  # keep what the files read so far have told
+        if time.monotonic() - START > BUDGET:
             log("budget-spent", f"after {BUDGET}s, L3r stopped reading the changed files")
             break
         text = scan_text(text_of(blobs.get(oid)) or "")
@@ -2742,28 +2747,35 @@ def watched(repo, files, events, cfg):
     return hits
 
 
+PRIOR_SHARE = 0.5  # of BUDGET, from the start of the run, to find a prior review and its delta
+# Blob bytes read for a delta: more than the patterns get through in BUDGET, so what goes unread is
+# the budget's doing, which unreviewed() sees, and never this cap's, which nothing would tell.
+DELTA_BYTES_MAX = 32 << 20
+
+
 def unreviewed(ts, repo, diff, head, mb, base, events, cfg):
     """(what still needs a review, in watched()'s form, the commit last reviewed or None), for a
     head with no review of its own (head_reviewed, read first). The markers are read before any
     changed file, so a PR with a prior review costs only its delta. With no prior review, one
-    that can't be compared, or a budget spent finding out, every changed file is read."""
+    that can't be compared, or PRIOR_SHARE spent finding out, every changed file is read. A delta
+    the budget cuts short carries no review over: its block's marker would clear what went
+    unread."""
+    global BUDGET  # noqa: PLW0603
+    whole, BUDGET = BUDGET, BUDGET * PRIOR_SHARE
     try:
         prior = last_review(repo, review_marks(ts), head)
         delta = review_delta(repo, diff, prior, mb, base) if prior else None
     except Budget as e:
-        log("budget-spent", f"after {BUDGET}s, in the L3r {e}; asking for a whole review")
+        log("budget-spent", f"after {BUDGET}s, in the L3r {e} for a prior review; reading every "
+            "changed file")
         prior = delta = None
+    finally:
+        BUDGET = whole
     if delta is None:
         return watched(repo, versions(diff), events, cfg), prior
     now, was = delta
-    touched = watched(repo, versions(now), events, cfg)
-    try:  # a read of its own, so the reviewed versions take no size cap from the current ones
-        for name, (s, paths) in watched(repo, versions(was), events, cfg).items():
-            touched.setdefault(name, (s, []))[1].extend(paths)
-    except Budget as e:
-        log("budget-spent", f"after {BUDGET}s, in the L3r {e}; asking for a whole review")
-        prior = None
-    return touched, prior
+    touched = watched(repo, versions(now) + versions(was), events, cfg, DELTA_BYTES_MAX)
+    return touched, prior if time.monotonic() - START <= BUDGET else None
 
 
 def review_delta(repo, diff, prior, mb, base):
@@ -2775,7 +2787,7 @@ def review_delta(repo, diff, prior, mb, base):
     to the base's blob, deleted, moved, made a link or retargeted. A file a clean merge took from
     the base has no pair at either. The caller reads each file at every version() of both pairs,
     so one that's gone since the review counts, and so does a skill that fires only on what the
-    review saw; past the size caps, only its path is read.
+    review saw; of a file over FILE_MAX, only its path is read.
     Known limits: a marker names no base, so `gh pr create --base <older>` widens the diff with
     what the review never saw, and a merge of history the local base ref doesn't hold yet (an
     unfetched or other remote's main) reads as the branch's own. The gate denies once and the

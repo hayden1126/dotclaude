@@ -1664,12 +1664,13 @@ class Needs(unittest.TestCase):
         with mock.patch.object(PC, "guarded", side_effect=AssertionError("ran")):
             self.assertFalse(PC.event_fires(event, "a.ts", "export const x = 1\n"))
 
-    def test_a_pattern_that_parses_but_does_not_compile_throws_where_its_literal_is(self):
+    def test_a_pattern_that_parses_but_does_not_compile_always_throws(self):
         # A variable-width lookbehind fails at compile, after the parse the literals come from.
-        event = {"id": "e", "content": [r"(?<=a+)bull"]}
-        with self.assertRaises(PC.PatternError):
-            PC.event_fires(event, "a.ts", "aabull")
-        self.assertFalse(PC.event_fires(event, "a.ts", "nothing here"))
+        # Review round 1, low: skipped for its literal, it let the event's next pattern fire.
+        event = {"id": "e", "content": [r"(?<=a+)bull", "cron"]}
+        for text in ("aabull", "cron", "nothing here"):
+            with self.subTest(text=text), self.assertRaises(PC.PatternError):
+                PC.event_fires(event, "a.ts", text)
 
     def test_without_the_parser_every_pattern_runs(self):
         PC.needs.cache_clear()
@@ -3155,26 +3156,61 @@ class L3r(BashBase):
         self.assertIn("app/api/y/route.ts", reason)
         self.assertEqual({p for paths in read for p in paths}, {"app/api/y/route.ts"})
 
-    def test_a_budget_spent_on_the_reviewed_versions_keeps_the_current_ones(self):
-        self.review()
-        self.commit(**{"app__api__y__route.ts": "export const y = 1\n"})
-        real, calls = PC.watched, []
+    def pre_spending(self, owner, name, path, sid):
+        """pre_tool_use's output as JSON when the budget runs out as owner's function name
+        returns from its first call with path among the arguments (None: any call)."""
+        real, calls = getattr(owner, name), []
 
-        def second_spent(*a):
-            calls.append(1)
-            if len(calls) > 1:
-                raise PC.Budget("git cat-file")
-            return real(*a)
+        def spends(*a, **kw):
+            out = real(*a, **kw)
+            if path is None or path in a:
+                calls.append(1)
+                PC.START -= 100
+            return out
 
         with mock.patch.dict(os.environ, self.env, clear=True), \
                 mock.patch.object(PC, "START", time.monotonic()), \
-                mock.patch.object(PC, "watched", second_spent):
-            out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", "b-was",
-                                             session_id="s-was"))
+                mock.patch.object(owner, name, spends):
+            out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", sid, session_id=sid))
         PC.CRUMB.clear()
-        self.assertEqual(len(calls), 2)
-        self.assertIn("app/api/y/route.ts", json.dumps(out))
-        self.assertIn("Review the changes of main", json.dumps(out))  # unread: the whole range
+        self.assertTrue(calls)
+        return json.dumps(out)
+
+    def test_a_delta_read_cut_short_carries_no_review_over(self):
+        # Review round 1, high: with only new files since the review, a budget that ran out
+        # reading them left the earlier review standing, or asked for a part of the delta whose
+        # marker then cleared the rest.
+        self.review()
+        self.commit(**{"app__api__y__route.ts": "export const y = 1\n",
+                       "app__api__z__route.ts": "export const z = 1\n"})
+        out = self.pre_spending(PC, "event_fires", "app/api/y/route.ts", "s-cut-some")
+        self.assertIn("app/api/y/route.ts", out)
+        self.assertIn("Review the changes of main", out)
+        before = self.log()
+        self.pre_spending(PC.Repo, "blobs", None, "s-cut-all")  # no file is matched
+        self.assertNotIn("l3r-reuse", self.log()[len(before):])
+        self.assertIn("L3r stopped reading the changed files", self.log()[len(before):])
+
+    def test_a_marker_read_past_its_share_leaves_time_to_read_the_files(self):
+        # Review round 1, medium: a marker read that took the whole budget left none for the
+        # files, so the PR passed unchecked.
+        self.review()
+        self.commit(**{"app__api__y__route.ts": "export const y = 1\n"})
+
+        def slow(ts):
+            PC.START -= 0.6 * PC.BUDGET / PC.PRIOR_SHARE  # past the share, inside the budget
+            PC.check_budget()
+
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "BUDGET", 100.0), \
+                mock.patch.object(PC, "START", time.monotonic()), \
+                mock.patch.object(PC, "review_marks", slow):
+            out = json.dumps(PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", "b-share",
+                                                        session_id="s-share")))
+            self.assertEqual(PC.BUDGET, 100.0)
+        PC.CRUMB.clear()
+        self.assertIn("app/api/y/route.ts", out)
+        self.assertIn("Review the changes of main", out)
 
     def test_the_heads_marker_outside_an_agent_prompt_still_asks(self):
         self.add({"type": "user", "message": {"role": "user", "content": f"{self.marker()} typed"}},
@@ -3443,6 +3479,19 @@ class L3r(BashBase):
                 mock.patch.object(PC, "START", time.monotonic()), \
                 mock.patch.object(PC, "BYTES_MAX", 130):  # in-process: run_hook's child can't see it
             out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", "b-cap", session_id="s-cap"))
+        PC.CRUMB.clear()
+        self.assertIn("z/act.ts", json.dumps(out))
+
+    def test_a_big_delta_reads_the_small_file_behind_the_big_ones(self):
+        # Review round 1, medium: with the reviewed files out of the read, a bigger blob fitted
+        # under the cap and pushed out a later, smaller one the whole read had room for.
+        self.review()
+        self.commit(**{"b.txt": "b" * 49 + "\n", "c.txt": "c" * 39 + "\n",
+                       "z__act.ts": '"use server"\n'})
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(PC, "START", time.monotonic()), \
+                mock.patch.object(PC, "BYTES_MAX", 100):
+            out = PC.pre_tool_use(self.event("gh pr ready", "PreToolUse", "b-big", session_id="s-big"))
         PC.CRUMB.clear()
         self.assertIn("z/act.ts", json.dumps(out))
 
