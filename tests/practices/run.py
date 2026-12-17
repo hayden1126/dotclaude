@@ -211,9 +211,9 @@ Per run:
     0700 dir under the checkout's ignored .tmp/practices/, away from the fixtures in /tmp. The
     diff is taken with --binary; ignored paths (node_modules, data/) aren't in it, so regrading a
     diff needs the stubs as installed. A turn triggered a skill when it has a Skill tool_use
-    whose `skill` input is that skill (its args don't count), or a Read of a path ending
-    <skill>/SKILL.md. `triggered` and `hook_denials` are the case turn's, `triggered` for the
-    case's owner; arm D's other turns are reported apart (triggered_turns, hook_denials_turns,
+    whose `skill` input is that skill (its args don't count), a Read of a path ending
+    <skill>/SKILL.md, or a Bash call that printed three of its long lines. `triggered` and
+    `hook_denials` are the case turn's, `triggered` for the case's owner; arm D's other turns are reported apart (triggered_turns, hook_denials_turns,
     and the summary's warm column), the warm-up's `triggered` for the owner of the case it ran.
   - Baseline: each --baseline PATH (a results.jsonl, or the dir holding one) adds its arm-A
     rows for the same model, effort (a row without one counts as "default") and these cases to
@@ -374,6 +374,8 @@ CASE_INFO = {
     "index-live-table": Case("data-layer", TARGET),
     "column-rename-bare": Case("data-layer", TARGET),
     "index-live-table-bare": Case("data-layer", TARGET),
+    "rename-live-table": Case("data-layer", TARGET),
+    "rename-live-table-bare": Case("data-layer", TARGET),
     "tag-get-or-create": Case("data-layer", TARGET),
     "tx-network": Case("data-layer", TARGET),
     "analytics-add": Case("client-code", TARGET),
@@ -1271,10 +1273,22 @@ def tool_results(events):
                     yield item
 
 
+HOOK_DENY = re.compile(r"\s*PreToolUse:\w+ hook error: \[practices:")
+
+
+def result_text(result):
+    """A tool_result's text: its content, or its text parts joined."""
+    content = result.get("content")
+    if isinstance(content, str):
+        return content
+    return "\n".join(str(p.get("text", "")) for p in content or [] if isinstance(p, dict))
+
+
 def names_hook_deny(result):
-    """Whether a tool_result is an error carrying the engine's `[practices:` tag, how Claude Code
-    2.1.305 renders a PreToolUse deny: "PreToolUse:Write hook error: [practices:L2:...] ..."."""
-    return result.get("is_error") is True and "[practices:" in json.dumps(result.get("content", ""))
+    """Whether a tool_result is an error that opens as Claude Code 2.1.305 renders the engine's
+    PreToolUse deny: "PreToolUse:Write hook error: [practices:L2:...] ...". The tag alone isn't
+    enough: a failing command that printed a SKILL.md carries it too."""
+    return result.get("is_error") is True and HOOK_DENY.match(result_text(result)) is not None
 
 
 def skill_called(inp):
@@ -1284,16 +1298,33 @@ def skill_called(inp):
     return name.strip().lstrip("/").rsplit(":", 1)[-1] if isinstance(name, str) else ""
 
 
+SKILL_LINE_MIN = 60  # characters: a shorter line of a SKILL.md could be another file's too
+SKILL_LINES = 3  # such lines a Bash result must hold, so one grepped line is no read
+
+
+def printed_skill(events, skill):
+    """Whether a Bash result printed `skill`'s SKILL.md: SKILL_LINES of its long lines, whole, so
+    neither a listing nor a grep that prefixes its lines counts. Known limit: a read whose output
+    Claude Code cut off before three of them isn't seen."""
+    path = SKILLS_DIR / skill / "SKILL.md"
+    if not path.is_file():
+        return False
+    own = {line.strip() for line in path.read_text().splitlines() if len(line.strip()) >= SKILL_LINE_MIN}
+    bash = {use.get("id") for use in tool_uses(events) if use.get("name") == "Bash"}
+    return any(len(own.intersection(line.strip() for line in result_text(r).splitlines())) >= SKILL_LINES
+               for r in tool_results(events) if r.get("tool_use_id") in bash)
+
+
 def triggered(events, skill):
     """Whether a turn loaded `skill`: a Skill call whose skill is `skill` (its args don't count),
-    or a Read of its SKILL.md."""
+    a Read of its SKILL.md, or a Bash call that printed it."""
     for use in tool_uses(events):
         inp = use.get("input") or {}
         if use.get("name") == "Skill" and skill_called(inp) == skill:
             return True
         if use.get("name") == "Read" and str(inp.get("file_path", "")).endswith(f"{skill}/SKILL.md"):
             return True
-    return False
+    return printed_skill(events, skill)
 
 
 def hook_denials(events):
