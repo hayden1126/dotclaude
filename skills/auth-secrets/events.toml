@@ -2,7 +2,8 @@
 #
 # [[event]] (L1): this edit is the event; the hook denies once until the skill is loaded.
 #   Fires when any path glob matches the path relative to the project OR any content regex
-#   matches the file as it will read after the edit (a .md matches on its path only).
+#   matches the file as it will read after the edit (a .md matches on its path only, unless
+#   it is a plan under ~/.claude/plans).
 # [[rule]] (L2): denies once per file and rule when `paths` (if given) match, `when` matches
 #   the new text the edit writes, and neither `unless` nor a `practices-allow: <id> <reason>`
 #   comment appears in the file as it will read after the edit.

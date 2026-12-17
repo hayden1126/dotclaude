@@ -23,7 +23,7 @@ Why it comes first: in the repo's eval (`tests/practices`), the commonest failur
 | level | what | when |
 |---|---|---|
 | L0 | The description, written as "Use when" plus concrete triggers, with no workflow summary | the model's choice |
-| L1 | The practices hook detects an event in `events.toml`, by the file's path or by content anywhere in the file as it will read after the edit (a `.md` by its path only), and denies the edit once, with the event's lines, until the skill is loaded | at the edit |
+| L1 | The practices hook detects an event in `events.toml`, by the file's path or by content anywhere in the file as it will read after the edit (a `.md` by its path only, unless it is a plan under `~/.claude/plans`), and denies the edit once, with the event's lines, until the skill is loaded | at the edit |
 | L2 | The hook matches a rule's `when` against the new text the edit writes, so only newly written code triggers, and denies once per file and rule. A guard (`unless`) or a `practices-allow: <id> <reason>` comment anywhere in the file as it will read after the edit suppresses it | before the edit lands |
 | T | A test the skill tells the agent to write: the rule's proof | in the repo |
 | L3s | A staged-diff scan at `git commit` | later PR |

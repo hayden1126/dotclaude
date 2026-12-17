@@ -226,10 +226,11 @@ Merges, pure renames (the same blob), symlinks and binaries are skipped, and so 
 SCAN_FILE_MAX, logged by path. At most MAX_COMMITS commits are scanned, a cut logged as
 scan-truncated; their files are read in rounds of BYTES_MAX until the time budget ends: newest
 commit first, with every file that has a version over FILE_MAX to read after the rest. A line rule
-reads every added line, CONTENT_MAX characters at a time; a whole-file rule reads the first
-CONTENT_MAX characters of the added lines, its guards the whole file, and it skips a file over
-FILE_MAX (logged by path). When it runs out mid-scan (logged as scan-truncated), the level denies
-or tells once on what it read, saying some commits weren't read, and keeps the range's cut key
+reads the first LINE_MAX characters of every added line (a longer line's cut isn't logged),
+CONTENT_MAX characters at a time; a whole-file rule reads the first CONTENT_MAX characters of the
+added lines, its guards the whole file, and it skips a file over FILE_MAX (logged by path). When it
+runs out mid-scan (logged as scan-truncated), the level denies or tells once on what it read,
+saying some commits weren't read, and keeps the range's cut key
 (`<level>|engine|cut|-|sha1(the git dir and the commits)`), so a resend of the same range passes
 unscanned (a cut before the commits were listed keeps a key ending in `unread`, which no resend
 meets, so the resend scans them); with nothing found the call is allowed, and a deny by another
