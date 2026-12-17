@@ -259,6 +259,42 @@ class L1(Base):
     def test_a_file_outside_every_event_passes(self):
         self.assertIsNone(self.fire("lib/util.ts", "export const x = 1\n"))
 
+    def test_a_docs_text_is_no_event(self):
+        # 67 of 149 L1 denies in 30 days of real repos were on docs that only describe code.
+        for tool in ("Write", "Edit", "MultiEdit"):
+            for rel in ("docs/x.md", "STATUS.md", "docs/X.MD"):
+                with self.subTest(tool=tool, rel=rel):
+                    self.assertIsNone(self.fire(rel, "'use server'\n", tool=tool))
+        for rel in ("docs/x.ts", "docs/x.mdx", "docs/x.md.ts", "docs/md"):  # not docs
+            with self.subTest(rel=rel):
+                self.assertIsNotNone(self.fire(rel, "'use server'\n", session_id=f"s-{rel}"))
+
+    def test_a_doc_at_an_events_path_is_still_the_event(self):
+        self.assertIsNotNone(self.fire("pages/api/notes.md", "what each one does\n"))
+
+    def test_a_plans_text_is_still_an_event(self):
+        # A plan is where the design is picked, so it loads the skill before the code exists.
+        plans = os.path.join(self.config, "plans")
+        os.makedirs(plans)
+        link = os.path.join(self.tmp, "linked")
+        os.symlink(self.config, link)
+        for n, path in enumerate((os.path.join(plans, "p.md"), f"{link}/plans/p.md")):
+            with self.subTest(path=path):
+                self.assertIsNotNone(self.fire(path, "'use server'\n", session_id=f"s-plan-{n}"))
+        self.assertIsNone(self.fire(os.path.join(self.config, "plans-old", "p.md"),
+                                    "'use server'\n"))
+        self.skill("demo", DEMO, where="user")
+        self.env["CLAUDE_PROJECT_DIR"] = self.home  # a session started in ~
+        self.assertIsNotNone(self.fire(os.path.join(plans, "p.md"), "'use server'\n",
+                                       session_id="s-plan-home"))
+
+    def test_a_key_in_a_doc_is_still_denied(self):
+        shutil.copytree(os.path.join(REPO, "skills", "auth-secrets"),
+                        os.path.join(self.config, "skills", "auth-secrets"))
+        key = expand_keys("Set `STRIPE_KEY={key:stripe}` and run the app.\n")
+        self.assertIn("[practices:L2:auth-secrets:SEC-41:docs/setup.md]",
+                      self.fire("docs/setup.md", key))
+
     def test_bash_passes_unchecked(self):
         out = self.run_hook({"session_id": SID, "transcript_path": self.transcript,
                              "cwd": self.proj, "hook_event_name": "PreToolUse",
@@ -2470,6 +2506,11 @@ class L3s(BashBase):
         self.assertIn("b.ts:1", told)
         self.assertNotIn("a.ts", told)
 
+    def test_a_key_in_a_doc_is_told(self):
+        self.skill("keys", KEYS, where="user")
+        self.assertIn("KEY-1 (keys) at docs/setup.md:1",
+                      self.committed(**{"docs__setup.md": "Set TOKEN_ABCDEFGH first.\n"}))
+
     def test_a_finding_accepted_at_l2_is_skipped(self):
         self.loaded()
         self.assertIsNotNone(self.fire("lib/save.ts", "x({ ...body })\n"))
@@ -3383,6 +3424,34 @@ class L3r(BashBase):
         self.assertIsNone(self.pre("gh pr ready", session_id="s-carry"))
         self.assertIn("l3r-reuse", self.log())
         self.assertNotIn("l3r", (self.start("startup") or {}).get("systemMessage", ""))
+
+    def test_a_docs_text_asks_for_no_review(self):
+        # 55 of 139 review asks in 30 days named docs alone.
+        self.sh("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.commit(**{"docs__x.md": "'use server'\n"})
+        self.assertIsNone(self.pre("gh pr ready", session_id="s-doc"))
+        self.commit(**{"lib__act.ts": "'use server'\n"})
+        reason = self.pre("gh pr ready", session_id="s-doc-and-code")
+        self.assertIn("for lib/act.ts:", reason)
+        self.assertNotIn("docs/x.md", reason)
+
+    def test_a_docs_text_after_a_review_keeps_the_clearance(self):
+        self.review()
+        self.commit(**{"docs__x.md": "'use server'\n"})
+        self.assertIsNone(self.pre("gh pr ready", session_id="s-doc-carry"))
+        self.assertIn("l3r-reuse", self.log())
+
+    def test_a_doc_renamed_to_code_asks_for_a_review(self):
+        self.commit(**{"notes.md": "'use server'\n"})
+        self.sh("update-ref", "refs/remotes/origin/main", "HEAD")
+        os.remove(os.path.join(self.repo, "notes.md"))
+        self.commit(**{"notes.ts": "'use server'\n"})
+        self.assertIn("for notes.ts:", self.pre("gh pr ready", session_id="s-doc-renamed"))
+
+    def test_a_doc_at_an_events_path_still_asks_for_a_review(self):
+        self.sh("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.commit(**{"pages__api__notes.md": "what each one does\n"})
+        self.assertIn("for pages/api/notes.md:", self.pre("gh pr ready", session_id="s-doc-path"))
 
     def test_a_watched_change_after_a_review_asks_for_the_delta_alone(self):
         prior = self.sh("rev-parse", "HEAD")

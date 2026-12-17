@@ -31,13 +31,14 @@ it): `**` spans folders, `*` and `?` stay within one, `{a,b}` is alternation, an
          occurrence, every one with `replace_all`). When the file can't be read or an old_string
          isn't in it, after is the new text alone, logged as `fragment-only` (not an engine
          error, so the health line doesn't count it).
-An event fires when a glob matches the path or a content regex matches after, so an edit deep in
-an existing "use server" file is still that event. A rule fires when `paths` (when given) match,
-`when` matches new (only newly written code triggers), and neither `unless` nor an inline
-`practices-allow: <id>` is in after (a guard elsewhere in the file counts). Scanned text is capped
-at CONTENT_MAX characters and each line at LINE_MAX. The token `{auth_helpers}` inside a regex
-expands to an alternation of AUTH_HELPERS plus the repo's `[auth] helpers`, each regex-escaped,
-so SEC-01 can name a repo's own auth helper.
+An event fires when a glob matches the path or a content regex matches after, so an edit deep in an
+existing "use server" file is still that event. A .md's text is no event, at an edit or in a PR: it
+describes code (is_doc; a saved plan's text still is one). The rules still read it. A rule fires
+when `paths` (when given) match, `when` matches new (only newly written code triggers), and neither
+`unless` nor an inline `practices-allow: <id>` is in after (a guard elsewhere in the file counts).
+Scanned text is capped at CONTENT_MAX characters and each line at LINE_MAX. The token
+`{auth_helpers}` inside a regex expands to an alternation of AUTH_HELPERS plus the repo's `[auth]
+helpers`, each regex-escaped, so SEC-01 can name a repo's own auth helper.
 
 Skills are found in ${CLAUDE_CONFIG_DIR:-~/.claude}/skills/*/ and in <project>/.claude/skills/*/,
 links followed. An edit, commit, push or PR call runs twice, installed skills first, and stops at the
@@ -175,7 +176,8 @@ Each level reads commits, never the index or the working tree:
         says so in the deny, since it may be another branch's PR); each choice is logged. The
         files changed since the merge base with --base, else origin/HEAD, origin/main,
         origin/master (none: logged, allowed), are matched against every skill's L1 events
-        (paths, and content on either end of each change, so code a PR takes away counts).
+        (paths, and content on either end of each change, so code a PR takes away counts; of a
+        .md, only the path).
         Denied once per touched skill and head unless
         the transcript (or the parent's, for a subagent) holds an Agent or Task call whose
         prompt has that head's marker, `[practices:review:<sha12>]`, so a review clears only
@@ -1573,6 +1575,15 @@ def relative(path, project):
     return path if rel.startswith("..") else rel.replace(os.sep, "/")
 
 
+def is_doc(path):
+    """Whether only the path of the file there is matched against the events: a .md, whose text
+    describes code rather than being it. Not a plan Claude Code saves, which is where a design is
+    picked, so its text still loads the skill. An .mdx holds components, so it is code."""
+    plans = os.path.join(config_home(), "plans")
+    planned = os.path.isabs(path) and relative(path, plans) != path
+    return path.lower().endswith(".md") and not planned
+
+
 def run_patterns(items, fn, cut=False):
     """[item for item in items if fn(item)], each inside its own guard; a throwing pattern is
     logged and skipped, and once the budget is spent the rest are skipped and logged (with
@@ -1652,7 +1663,8 @@ def pre_tool_use(event):
     events = [(s, ev) for s in skills.values() for ev in s["events"] if not is_off(cfg, s, ev["id"])]
     rules = [(s, r) for s in skills.values() for r in s["rules"]
              if "edit" in r.get("at", AT) and not is_off(cfg, s, r["id"])]
-    fired = run_patterns(events, lambda x: event_fires(x[1], rel, after_text, helpers, CRUMB))
+    event_text = "" if is_doc(path) else after_text
+    fired = run_patterns(events, lambda x: event_fires(x[1], rel, event_text, helpers, CRUMB))
 
     m, f = open_transcript(event)
     reason, keys = None, []
@@ -2836,8 +2848,9 @@ def versions(rows):
 def watched(repo, files, events, cfg):
     """{skill name: (skill, its paths)} among files, a list of (path, blob), that fire an event;
     Budget when there isn't time to read them all. BYTES_MAX of blobs are held at a time. Of a
-    file over FILE_MAX, only the path is matched."""
+    file over FILE_MAX or a doc, only the path is matched."""
     hits = {}
+    files = [(path, None if is_doc(path) else oid) for path, oid in files]
     while files:
         blobs, skipped = repo.blobs([oid for _, oid in files], FILE_MAX, BYTES_MAX)
         later = set(skipped) if blobs else ()  # no blob read: those left are all over FILE_MAX

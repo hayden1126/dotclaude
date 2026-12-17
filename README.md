@@ -922,7 +922,9 @@ need nothing extra.
     `npm view <pkg> scripts` shows only that package's own scripts; only `--ignore-scripts` covers
     its dependencies. The rule reads the common spellings and is a prompt to check, not a boundary.
 
-  Events match on the path or on the file as it will read after the edit. L1 and L2 don't judge a
+  Events match on the path or on the file as it will read after the edit. A `.md` file matches on
+  its path only, since its text describes code; a plan Claude Code saves still matches on its text,
+  and the rules, leaked keys among them, still read docs. L1 and L2 don't judge a
   file written through Bash, which only L2b reads, from the command; L3s sees its content at commit
   and push. The git levels read git
   objects only (no index, no working tree, no program a repo's config names) and never echo a
