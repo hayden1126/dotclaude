@@ -4403,6 +4403,34 @@ class Budgets(BashBase):
         self.assertIn("c.ts:1", reason)
         self.assertIn("[practices:review:", reason)
 
+    def test_a_budget_spent_between_two_calls_is_named_in_the_deny(self):
+        # Only a budget that ended inside a scan was named; one that ended before the next call's
+        # scan began left those calls unchecked with a log line alone.
+        self.sh("update-ref", "refs/remotes/origin/main", self.commit(**{"seed": "1\n"}))
+        self.commit(**{"a.ts": "x({ ...body })\n"})
+        real = PC.open_repo
+        for tid, then in (("b-gap-push", "git push origin other"),
+                          ("b-gap-pr", "gh pr create --fill --body 'Skipped: nothing'")):
+            opened = []
+
+            def open_repo(*args, opened=opened):
+                opened.append(args)
+                if len(opened) > 1:
+                    raise PC.Budget("git rev-parse")
+                return real(*args)
+
+            with self.subTest(then):
+                command = f"git push origin main && {then}"
+                with mock.patch.object(PC, "state_keys", lambda event: set()):  # tell a.ts anew
+                    reason = self.call(PC.pre_tool_use, command, tid, open_repo=open_repo)[
+                        "hookSpecificOutput"]["permissionDecisionReason"]
+                self.assertIn("a.ts:1", reason)
+                self.assertIn(PC.SPENT_NOTE, reason)
+                self.assertNotIn("some weren't checked", reason)
+        self.assertNotIn(PC.SPENT_NOTE, self.call(
+            PC.pre_tool_use, "git push origin main", "b-gap-none", state_keys=lambda event: set())[
+            "hookSpecificOutput"]["permissionDecisionReason"])
+
     def test_the_parse_leaves_a_breadcrumb_and_checks_the_budget_per_body(self):
         # Review round 3, low 11: parsing had no budget check and no breadcrumb, so a parse
         # the 5 s kill ended left no trace.

@@ -2311,7 +2311,7 @@ def context(event, cfg, ts, project):
 
     return {"cfg": cfg, "helpers": cfg["helpers"], "audited": was_audited,
             "seen": state_keys(event), "project": project, "command": command_of(event),
-            "cut": None, "cut_at": None}
+            "cut": None, "cut_at": None, "spent": False}
 
 
 CUT_NOTE = ("The time budget ran out before this check read every commit, so some weren't "
@@ -2319,6 +2319,8 @@ CUT_NOTE = ("The time budget ran out before this check read every commit, so som
 LEFT_NOTE = "The pushes and PR calls after that point in this command weren't checked either; "
 LEFT_PASS = "resending it unchanged passes them too."
 LEFT_CHECK = "a resend checks them if it has time."
+SPENT_NOTE = ("The time budget ran out before this check got through every push and PR call in this "
+              "command; a resend checks the rest if it has time.")
 UNREAD = "unread"  # ends the cut key of a scan that never listed its commits: no resend meets it
 
 
@@ -2535,6 +2537,7 @@ def push_gate(event, pushes, skills, cfg, ts, ctx, bounds):
                 break
     except Budget as e:
         log("budget-spent", f"after {BUDGET}s, in the push {e}; the pushes left went unchecked")
+        ctx["spent"] = True
     return out, cuts
 
 
@@ -2693,6 +2696,7 @@ def l3r(event, ghs, skills, cfg, ts, ctx, bounds, first=0):
     except Budget as e:
         log("budget-spent", f"after {BUDGET}s, in the L3r {e}; the PR calls left went "
             "unchecked")
+        ctx["spent"] = True
     return out
 
 
@@ -3818,6 +3822,8 @@ def bash_pre(event):
                         cut_keys += left
                         if reasons:
                             reasons.append(LEFT_NOTE + (LEFT_PASS if listed else LEFT_CHECK))
+                if ctx["spent"] and reasons:
+                    reasons.append(SPENT_NOTE)
     except Budget as e:
         log("budget-spent", f"after {BUDGET}s, in the Bash check's {e}; the rest went unchecked")
         reasons = []
