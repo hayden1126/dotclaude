@@ -33,12 +33,12 @@ it): `**` spans folders, `*` and `?` stay within one, `{a,b}` is alternation, an
          error, so the health line doesn't count it).
 An event fires when a glob matches the path or a content regex matches after, so an edit deep in an
 existing "use server" file is still that event. A .md's text is no event, at an edit or in a PR: it
-describes code (is_doc; a saved plan's text still is one). The rules still read it. A rule fires
-when `paths` (when given) match, `when` matches new (only newly written code triggers), and neither
-`unless` nor an inline `practices-allow: <id>` is in after (a guard elsewhere in the file counts).
-Scanned text is capped at CONTENT_MAX characters and each line at LINE_MAX. The token
-`{auth_helpers}` inside a regex expands to an alternation of AUTH_HELPERS plus the repo's `[auth]
-helpers`, each regex-escaped, so SEC-01 can name a repo's own auth helper.
+describes code (is_doc; editing a plan under ~/.claude/plans still is one). The rules still read
+it. A rule fires when `paths` (when given) match, `when` matches new (only newly written code
+triggers), and neither `unless` nor an inline `practices-allow: <id>` is in after (a guard
+elsewhere in the file counts). Scanned text is capped at CONTENT_MAX characters and each line at
+LINE_MAX. The token `{auth_helpers}` inside a regex expands to an alternation of AUTH_HELPERS plus
+the repo's `[auth] helpers`, each regex-escaped, so SEC-01 can name a repo's own auth helper.
 
 Skills are found in ${CLAUDE_CONFIG_DIR:-~/.claude}/skills/*/ and in <project>/.claude/skills/*/,
 links followed. An edit, commit, push or PR call runs twice, installed skills first, and stops at the
@@ -1577,8 +1577,11 @@ def relative(path, project):
 
 def is_doc(path):
     """Whether only the path of the file there is matched against the events: a .md, whose text
-    describes code rather than being it. Not a plan Claude Code saves, which is where a design is
-    picked, so its text still loads the skill. An .mdx holds components, so it is code."""
+    describes code rather than being it. Not a plan under ~/.claude/plans, which is where a design
+    is picked, so editing it still loads the skill. An .mdx holds components, so it is code.
+    Known limits: a .md a site generator compiles (VitePress, Docusaurus) can hold code that no
+    event sees, and a plan in a repo's own `plansDirectory` is a doc. No repo here had either on
+    2026-12-16; one that does needs its .md or its plans folder kept out of this."""
     plans = os.path.join(config_home(), "plans")
     planned = os.path.isabs(path) and relative(path, plans) != path
     return path.lower().endswith(".md") and not planned

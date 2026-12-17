@@ -1611,7 +1611,8 @@ def check_samples(sample_file, skill_dir):
             got = bool(PC.bash_lines(item, PC.bash_text(content)))
         else:
             fn = PC.event_fires if s["kind"] == "event" else PC.rule_fires
-            got = fn(item, s["path"], PC.scan_text(content))
+            doc = s["kind"] == "event" and PC.is_doc(s["path"])  # as the hook reads it
+            got = fn(item, s["path"], "" if doc else PC.scan_text(content))
         if got != s["fires"]:
             wrong.append(f"{s['kind']} {s['id']} on {s.get('path', 'a Bash call')}: fired={got}, "
                          f"want {s['fires']}")
@@ -1737,9 +1738,12 @@ class Shipped(unittest.TestCase):
                         "path = 'lib/a.ts'\ncontent = 'x({ ...body })'\n"
                         "[[sample]]\nkind = 'rule'\nid = 'SEC-01'\nfires = false\n"
                         "path = 'app/route.ts'\ncontent = 'export async function GET() "
-                        "{ await auth() }'\n")
+                        "{ await auth() }'\n"
+                        "[[sample]]\nkind = 'event'\nid = 'route-handler'\nfires = true\n"
+                        "path = 'docs/a.md'\ncontent = '\"use server\"'\n")  # only its path counts
             self.assertEqual(check_samples(samples, skill),
-                             ["rule SEC-17 on lib/a.ts: fired=True, want False"])
+                             ["rule SEC-17 on lib/a.ts: fired=True, want False",
+                              "event route-handler on docs/a.md: fired=False, want True"])
 
     def test_key_placeholders_expand_to_key_shapes(self):
         shapes = {"aws": r"\bAKIA[0-9A-Z]{16}\b", "github": r"\bghp_[A-Za-z0-9]{36}\b",
