@@ -4403,6 +4403,27 @@ class Budgets(BashBase):
         self.assertIn("c.ts:1", reason)
         self.assertIn("[practices:review:", reason)
 
+    def test_a_cut_scan_with_no_finding_is_named_beside_another_reason(self):
+        # Review round 3: the review block was told alone, then the resend passed the range
+        # unscanned, with only the log saying that its commits were never read.
+        self.sh("update-ref", "refs/remotes/origin/main", self.commit(**{"seed": "1\n"}))
+        self.commit(**{"a.ts": "x({ ...body })\n", "app__api__x__route.ts": "export const x = 1\n"})
+        real = PC.CRUMB.mark
+
+        def mark(file, level, pattern):
+            if file == "a.ts" and level == "L3r":
+                raise PC.Budget(f"{level} {pattern}")
+            return real(file, level, pattern)
+
+        command = "gh pr create --fill --body 'Skipped: nothing'"
+        with mock.patch.object(PC.CRUMB, "mark", mark):
+            reason = self.call(PC.pre_tool_use, command, "b-alone")[
+                "hookSpecificOutput"]["permissionDecisionReason"]
+            self.assertIn("[practices:review:", reason)
+            self.assertIn("some weren't checked. Resending it unchanged passes them unscanned.", reason)
+            self.assertNotIn(PC.SPENT_NOTE, reason)
+            self.assertIsNone(self.call(PC.pre_tool_use, command, "b-alone"))
+
     def test_a_budget_spent_between_two_calls_is_named_in_the_deny(self):
         # Only a budget that ended inside a scan was named; one that ended before the next call's
         # scan began left those calls unchecked with a log line alone.
@@ -4533,6 +4554,7 @@ class Budgets(BashBase):
     def test_a_key_in_a_file_over_the_edit_cap_is_found(self):
         self.skill("keys", 'skill = "keys"\n[[rule]]\nid = "K-1"\nscope = "line"\n'
                            'when = "LIVEKEY[0-9]{4}"\nsay = "s"\n')
+        self.env["PRACTICES_TEST_BUDGET"] = "60"  # what is read, not how fast, on a busy machine
         old = "a line of a long log\n" * 190_000  # 3.8 MB, so the pair is over one round
         self.commit(**{"LOG.md": old})
         told = self.committed(**{"LOG.md": old + "LIVEKEY1234\n"})
@@ -4614,7 +4636,7 @@ class Budgets(BashBase):
             "hookSpecificOutput"]["additionalContext"]
         self.assertIn("K-1 (keys) at big.ts:2", told)
         self.assertNotIn("SEC-17", told)
-        self.assertRegex(self.log(), r"scan-truncated L3s: .*line by line only.*: big\.ts\n")
+        self.assertRegex(self.log(), r"scan-partial L3s: .*line by line only.*: big\.ts\n")
 
     def test_added_lines_past_the_edit_cap_meet_the_line_rules_alone(self):
         self.skill("keys", 'skill = "keys"\n[[rule]]\nid = "K-1"\nscope = "line"\n'
@@ -4627,7 +4649,18 @@ class Budgets(BashBase):
         self.assertIn("K-1 (keys) at a.ts:23", told)
         self.assertIn("a.ts:1:", told)
         self.assertNotIn("a.ts:22", told)
-        self.assertRegex(self.log(), r"scan-truncated L3s: .*line by line only.*: a\.ts\n")
+        self.assertRegex(self.log(), r"scan-partial L3s: .*line by line only.*: a\.ts\n")
+
+    def test_a_partly_read_file_is_logged_when_a_later_one_is_cut(self):
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-partly"))
+        self.commit(**{"a.ts": "// filler\n" * 20, "b.ts": "// other\n" * 20})
+        self.skill("keys", 'skill = "keys"\n[[rule]]\nid = "K-1"\nscope = "line"\n'
+                           'when = "LIVEKEY[0-9]{4}"\nsay = "s"\n')
+        with self.cut_at("b.ts"):
+            self.assertIsNone(self.call(PC.post_tool_use, "git commit -m x", "b-partly", FILE_MAX=100))
+        self.assertRegex(self.log(), r"scan-partial L3s: .*: a\.ts, b\.ts\n")
+        self.assertIn("scan-partial", PC.QUIET)  # a limit by design, so no startup warning
 
     def test_a_slow_piece_loses_only_its_own_lines(self):
         # Review round 1: a line rule that ran out of time lost every hit in the file.
@@ -4690,6 +4723,16 @@ class Budgets(BashBase):
         self.assertEqual(rounds([a, c], a0=21, a1=3, c1=3), [(["a", "c"], ["a1", "c1"])])
         self.assertEqual(rounds([a], a1=3), [(["a"], ["a1"])])
         self.assertEqual(rounds([]), [])
+
+    def test_a_small_file_paired_with_a_big_deleted_one_meets_every_rule(self):
+        # Review round 3: the deleted file's size kept the whole-file rules off the new one.
+        self.commit(**{"dist__index.js": "// built\n" * 20})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-small"))
+        os.unlink(os.path.join(self.proj, "dist", "index.js"))
+        self.commit(**{"src__index.js": "x({ ...body })\n"})
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-small", FILE_MAX=100)
+        self.assertIn("src/index.js:1", told["hookSpecificOutput"]["additionalContext"])
+        self.assertNotIn("line by line only", self.log())
 
     def test_a_large_range_is_cut_short_and_logged(self):
         self.commit(**{"seed": "1\n"})
@@ -5036,7 +5079,9 @@ class FileHits(unittest.TestCase):
     def test_pieces_hold_whole_lines_up_to_the_edit_cap(self):
         with mock.patch.object(PC, "CONTENT_MAX", 10):
             self.assertEqual(PC.pieces([(1, "aaaa"), (2, "bbbb"), (3, "cc"), (4, "d" * 30), (5, "")]),
-                             [[(1, "aaaa"), (2, "bbbb"), (3, "cc")], [(4, "d" * 30)], [(5, "")]])
+                             [[(1, "aaaa"), (2, "bbbb")], [(3, "cc")], [(4, "d" * 30)], [(5, "")]])
+            # a blank line counts its line break, so a file of them is split too
+            self.assertEqual([len(p) for p in PC.pieces([(n, "") for n in range(25)])], [10, 10, 5])
             self.assertEqual(PC.pieces([]), [])
 
 

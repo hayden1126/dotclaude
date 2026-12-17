@@ -1777,14 +1777,15 @@ def text_of(data, limit=CONTENT_MAX):
 
 
 def pieces(lines):
-    """[(number, line)] in lists of at most CONTENT_MAX characters, whole lines each."""
+    """[(number, line)] in lists of at most CONTENT_MAX characters with their line breaks; a
+    longer line gets a list of its own."""
     out, size = [], 0
     for item in lines:
-        if not out or size + len(item[1]) > CONTENT_MAX:
+        if not out or size + len(item[1]) + 1 > CONTENT_MAX:
             out.append([])
             size = 0
         out[-1].append(item)
-        size += len(item[1])
+        size += len(item[1]) + 1  # its line break
     return out
 
 
@@ -2248,8 +2249,22 @@ def _scan(repo, commits, more, rules, level, ctx, lockfiles, found):
             f"couldn't find, was not read: {some(over)}")
     # Big files last (sorted keeps the order otherwise): one can spend the budget, which would
     # leave the small files behind it unread.
-    wanted.sort(key=lambda f: max(sizes.get(f[2], 0), sizes.get(f[3], 0)) > FILE_MAX)
-    cut, partly = 0, []
+    wanted.sort(key=lambda f: sizes.get(f[3], 0) > FILE_MAX)
+    cut, partly = [], []
+    try:
+        _scan_files(repo, wanted, sizes, rules, level, ctx, found, cut, partly)
+    finally:  # what a spent budget left unread is no reason to lose these
+        if cut:
+            log("scan-truncated", f"{level}: {len(cut)} changed files were not scanned: their old "
+                "blob was over the size caps, so what they add can't be told")
+        if partly:
+            log("scan-partial", f"{level}: a big file or change, read line by line only past "
+                f"{CONTENT_MAX >> 10} KB of added text or {FILE_MAX >> 20} MB: {some(partly)}")
+
+
+def _scan_files(repo, wanted, sizes, rules, level, ctx, found, cut, partly):
+    """Reads and scans the wanted files in rounds, appending to found, to cut each path skipped
+    for its old blob, and to partly each path whose whole-file rules didn't read all it adds."""
     for batch, oids in read_rounds(wanted, sizes):
         blobs = repo.read(oids)
         for commit, path, ooid, noid, paired in batch:
@@ -2260,7 +2275,7 @@ def _scan(repo, commits, more, rules, level, ctx, lockfiles, found):
             if ooid and ooid not in blobs and paired:
                 ooid = None  # a guess at a rename: unread, the file is scanned as all new
             elif ooid and ooid not in blobs:
-                cut += 1  # unread, the old blob would make every line of the file read as added
+                cut.append(path)  # with it unread, every line of the file would read as added
                 continue
             old = text_of(blobs[ooid], SCAN_FILE_MAX) if ooid else ""
             added = added_lines(old or "", new)
@@ -2270,7 +2285,7 @@ def _scan(repo, commits, more, rules, level, ctx, lockfiles, found):
             # A line rule reads every piece, each on its own clock. A whole-file rule costs seconds
             # a MB, so it reads the first piece, and no file over FILE_MAX.
             parts = pieces(added)
-            whole = parts[:1] if max(sizes[noid], sizes.get(ooid, 0)) <= FILE_MAX else []
+            whole = parts[:1] if sizes[noid] <= FILE_MAX else []
             if len(whole) < len(parts) and any(r.get("scope") != "line" for _, r in mine):
                 partly.append(path)
             items = [(s, r, part) for s, r in mine
@@ -2285,12 +2300,6 @@ def _scan(repo, commits, more, rules, level, ctx, lockfiles, found):
                 return False
 
             run_patterns(items, hits, cut=True)
-    if cut:
-        log("scan-truncated", f"{level}: {cut} changed files were not scanned: their old blob "
-            "was over the size caps, so what they add can't be told")
-    if partly:
-        log("scan-truncated", f"{level}: a big file or change, read line by line only past "
-            f"{CONTENT_MAX >> 10} KB of added text or {FILE_MAX >> 20} MB: {some(partly)}")
 
 
 def some(paths):
@@ -2349,8 +2358,10 @@ def context(event, cfg, ts, project):
             "cut": None, "cut_at": None, "spent": False}
 
 
-CUT_NOTE = ("The time budget ran out before this check read every commit, so some weren't "
-            "checked; these are the findings it read.")
+CUT = "The time budget ran out before this check read every commit, so some weren't checked"
+CUT_NOTE = CUT + "; these are the findings it read."
+CUT_PASS = ". Resending it unchanged passes them unscanned."
+CUT_CHECK = "; a resend checks them if it has time."
 LEFT_NOTE = "The pushes and PR calls after that point in this command weren't checked either; "
 LEFT_PASS = "resending it unchanged passes them too."
 LEFT_CHECK = "a resend checks them if it has time."
@@ -3849,15 +3860,17 @@ def bash_pre(event):
                     levels = ["push"] * len(pushes) + ["L3r"] * len(ghs)
                     left = [unchecked_key(ctx, lv, n) for n, lv in enumerate(levels)
                             if n > ctx["cut_at"]]
+                    listed = not ctx["cut"].endswith(f"|{UNREAD}")
+                    if reasons and not any(CUT_NOTE in r for r in reasons):
+                        reasons.append(CUT + (CUT_PASS if listed else CUT_CHECK))
                     if left:
-                        listed = not ctx["cut"].endswith(f"|{UNREAD}")
                         log("scan-truncated", f"{len(left)} later calls in this command went "
                             "unchecked after the cut; a resend "
                             + ("passes them unscanned" if listed else "checks them if it has time"))
                         cut_keys += left
                         if reasons:
                             reasons.append(LEFT_NOTE + (LEFT_PASS if listed else LEFT_CHECK))
-                # A cut scan's own notes ride on its findings; with none, SPENT_NOTE stands in.
+                # With no reason yet, the cut is named only if the `Skipped:` check below denies.
                 spent = ctx["spent"] or (ctx["cut_at"] is not None and not reasons)
     except Budget as e:
         log("budget-spent", f"after {BUDGET}s, in the Bash check's {e}; the rest went unchecked")
@@ -4101,8 +4114,8 @@ LABELS = {"skill-disabled": ("skill disabled", "skills disabled"),
           "project-unknown": ("edit without a project dir", "edits without a project dir")}
 # For debugging, never an engine error: a deliberate choice (a delete push sends nothing to
 # scan), not a check that failed open.
-QUIET = {"fragment-only", "bash-unparsed", "l3r-target", "l3r-reuse", "push-unscanned",
-         "gh-publish-yield", "handoff-gate-yield"}
+QUIET = {"fragment-only", "scan-partial", "bash-unparsed", "l3r-target", "l3r-reuse",
+         "push-unscanned", "gh-publish-yield", "handoff-gate-yield"}
 
 
 def new_errors(d):
