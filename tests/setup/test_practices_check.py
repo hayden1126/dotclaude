@@ -4337,6 +4337,11 @@ class Budgets(BashBase):
 
         return mock.patch.object(PC.CRUMB, "mark", mark)
 
+    def line_rule(self):
+        """A `scope = "line"` rule, the only kind a file over FILE_MAX meets, so cut_at sees one."""
+        self.skill("keys", 'skill = "keys"\n[[rule]]\nid = "K-1"\nscope = "line"\n'
+                           'when = "LIVEKEY[0-9]{4}"\nsay = "s"\n')
+
     def test_a_scan_cut_short_denies_once_on_what_it_read_and_the_resend_passes(self):
         # Review round 2, low 5: a partial scan denied, and a resend that got further was
         # denied again. Now a cut scan denies once on what it read, keyed on repo and range.
@@ -4392,7 +4397,7 @@ class Budgets(BashBase):
                 "hookSpecificOutput"]["permissionDecisionReason"]
         self.assertIn("a.ts:1", reason)
         self.assertIn("some weren't checked", reason)
-        self.assertIn("resending it unchanged passes them too", reason)
+        self.assertIn(PC.LEFT_PASS, reason)
         self.assertNotIn("[practices:review:", reason)
         before = self.log()
         self.assertIsNone(self.call(PC.pre_tool_use, command, "b-left"))  # the full budget now
@@ -4426,6 +4431,23 @@ class Budgets(BashBase):
             self.assertIn(f"{PC.CUT}. {PC.CUT_PASS}", reason)
             self.assertNotIn(PC.SPENT_NOTE, reason)
             self.assertIsNone(self.call(PC.pre_tool_use, command, "b-alone"))
+
+    def test_a_scan_cut_before_it_lists_the_commits_says_a_resend_checks_them(self):
+        self.sh("update-ref", "refs/remotes/origin/main", self.commit(**{"seed": "1\n"}))
+        self.commit(**{"a.ts": "x({ ...body })\n", "app__api__x__route.ts": "export const x = 1\n"})
+
+        def commits(repo, *spec, cap):
+            raise PC.Budget("git rev-list")
+
+        command = "gh pr create --fill --body 'Skipped: nothing'"
+        with mock.patch.object(PC.Repo, "commits", commits):
+            reason = self.call(PC.pre_tool_use, command, "b-list")[
+                "hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("[practices:review:", reason)
+        self.assertIn(f"{PC.CUT}. {PC.CUT_CHECK}", reason)
+        reason = self.call(PC.pre_tool_use, command, "b-list")[
+            "hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("a.ts:1", reason)  # and it does
 
     def test_a_review_read_cut_short_names_the_unread_commits_once(self):
         # Review round 4: the review block says no commit was scanned; "some weren't" beside it
@@ -4571,8 +4593,7 @@ class Budgets(BashBase):
         self.assertNotIn("scan-truncated", self.log())
 
     def test_a_key_in_a_file_over_the_edit_cap_is_found(self):
-        self.skill("keys", 'skill = "keys"\n[[rule]]\nid = "K-1"\nscope = "line"\n'
-                           'when = "LIVEKEY[0-9]{4}"\nsay = "s"\n')
+        self.line_rule()
         self.env["PRACTICES_TEST_BUDGET"] = "60"  # what is read, not how fast, on a busy machine
         old = "a line of a long log\n" * 190_000  # 3.8 MB, so the pair is over one round
         self.commit(**{"LOG.md": old})
@@ -4593,6 +4614,7 @@ class Budgets(BashBase):
     def test_big_files_are_scanned_after_the_small_ones(self):
         # Review round 1: a commit's files were read in path order, so big data files could
         # spend the budget before the source files behind them were read.
+        self.line_rule()
         self.commit(**{"seed": "1\n"})
         self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-last"))
         self.commit(**{"a__big.ts": "x({ ...body })\n" + "// filler\n" * 20, "z.ts": "y({ ...body })\n"})
@@ -4609,6 +4631,18 @@ class Budgets(BashBase):
         with self.cut_at("a/big.ts"):
             told = self.call(PC.post_tool_use, "git commit -m x", "b-shrunk", FILE_MAX=100)
         self.assertIn("z.ts:1", told["hookSpecificOutput"]["additionalContext"])
+
+    def test_a_version_too_big_to_read_does_not_put_its_file_last(self):
+        # Review of 7a3e57d: an old version over SCAN_FILE_MAX is never read, so it costs nothing.
+        self.line_rule()
+        self.commit(**{"dist__index.js": "// built\n" * 50})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-unread"))
+        os.unlink(os.path.join(self.proj, "dist", "index.js"))
+        self.commit(**{"b__big.ts": "// filler\n" * 20, "src__index.js": "x({ ...body })\n"})
+        with self.cut_at("b/big.ts"):
+            told = self.call(PC.post_tool_use, "git commit -m x", "b-unread", FILE_MAX=100,
+                             SCAN_FILE_MAX=300)
+        self.assertIn("src/index.js:1", told["hookSpecificOutput"]["additionalContext"])
 
     def test_the_budget_is_checked_before_each_file(self):
         self.commit(**{"seed": "1\n"})
@@ -4655,8 +4689,7 @@ class Budgets(BashBase):
     def test_a_whole_file_rule_skips_a_file_over_the_edit_read_cap(self):
         # Its patterns take 2.5 to 3 s a MB of new code, and a guard search too slow to finish
         # excuses nothing, so on a big file it would spend the budget or flag guarded code.
-        self.skill("keys", 'skill = "keys"\n[[rule]]\nid = "K-1"\nscope = "line"\n'
-                           'when = "LIVEKEY[0-9]{4}"\nsay = "s"\n')
+        self.line_rule()
         self.commit(**{"seed": "1\n"})
         self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-kind"))
         self.commit(**{"big.ts": "x({ ...body })\nLIVEKEY1234\n" + "// filler\n" * 20})
@@ -4667,8 +4700,7 @@ class Budgets(BashBase):
         self.assertRegex(self.log(), r"scan-partial L3s: .*line by line only.*: big\.ts\n")
 
     def test_added_lines_past_the_edit_cap_meet_the_line_rules_alone(self):
-        self.skill("keys", 'skill = "keys"\n[[rule]]\nid = "K-1"\nscope = "line"\n'
-                           'when = "LIVEKEY[0-9]{4}"\nsay = "s"\n')
+        self.line_rule()
         self.commit(**{"seed": "1\n"})
         self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-piece"))
         self.commit(**{"a.ts": "x({ ...body })\n" + "// filler\n" * 20 + "y({ ...body })\nLIVEKEY1234\n"})
@@ -4683,8 +4715,7 @@ class Budgets(BashBase):
         self.commit(**{"seed": "1\n"})
         self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-partly"))
         self.commit(**{"a.ts": "// filler\n" * 20, "b.ts": "// other\n" * 20})
-        self.skill("keys", 'skill = "keys"\n[[rule]]\nid = "K-1"\nscope = "line"\n'
-                           'when = "LIVEKEY[0-9]{4}"\nsay = "s"\n')
+        self.line_rule()
         with self.cut_at("b.ts"):
             self.assertIsNone(self.call(PC.post_tool_use, "git commit -m x", "b-partly", FILE_MAX=100))
         self.assertRegex(self.log(), r"scan-partial L3s: .*: a\.ts, b\.ts\n")
@@ -4692,8 +4723,7 @@ class Budgets(BashBase):
 
     def test_a_slow_piece_loses_only_its_own_lines(self):
         # Review round 1: a line rule that ran out of time lost every hit in the file.
-        self.skill("keys", 'skill = "keys"\n[[rule]]\nid = "K-1"\nscope = "line"\n'
-                           'when = "LIVEKEY[0-9]{4}"\nsay = "s"\n')
+        self.line_rule()
         self.commit(**{"seed": "1\n"})
         self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-slow-piece"))
         self.commit(**{"LOG.md": "LIVEKEY1234\n" + "filler 123\n" * 9 + "slow\n" + "filler 123\n" * 9 + "LIVEKEY5678\n"})

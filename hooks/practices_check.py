@@ -223,15 +223,16 @@ over it is skipped, logged).
 Merges, pure renames (the same blob), symlinks and binaries are skipped, and so is a blob over
 SCAN_FILE_MAX, logged by path. At most MAX_COMMITS commits are scanned, a cut logged as
 scan-truncated; their files are read in rounds of BYTES_MAX until the time budget ends: newest
-commit first, with every file over FILE_MAX after the rest. A line rule reads every added line,
-CONTENT_MAX characters at a time; a whole-file rule reads the first CONTENT_MAX characters of the
-added lines, its guards the whole file, and it skips a file over FILE_MAX (logged by path). When it
-runs out mid-scan (logged as scan-truncated), the level denies or tells once on what it read,
-saying some commits weren't read, and keeps the range's cut key (`<level>|engine|cut|-|sha1(the git
-dir and the commits)`), so a resend of the same range passes unscanned (a cut before the commits
-were listed keeps a key ending in `unread`, which no resend meets, so the resend scans them); with
-nothing read the call is allowed, unless another check denies it, which then names the cut too.
-L3s and push also run SEC-60, the engine's own rule: a lockfile changed in the range (LOCKFILES, requirements*.txt) with no audit Bash call (AUDIT) in the
+commit first, with every file that has a version over FILE_MAX to read after the rest. A line rule
+reads every added line, CONTENT_MAX characters at a time; a whole-file rule reads the first
+CONTENT_MAX characters of the added lines, its guards the whole file, and it skips a file over
+FILE_MAX (logged by path). When it runs out mid-scan (logged as scan-truncated), the level denies
+or tells once on what it read, saying some commits weren't read, and keeps the range's cut key
+(`<level>|engine|cut|-|sha1(the git dir and the commits)`), so a resend of the same range passes
+unscanned (a cut before the commits were listed keeps a key ending in `unread`, which no resend
+meets, so the resend scans them); with nothing found the call is allowed, and a deny by another
+check in the same pass names the cut. L3s and push also run SEC-60, the engine's own rule: a
+lockfile changed in the range (LOCKFILES, requirements*.txt) with no audit Bash call (AUDIT) in the
 transcript or, for a subagent, the parent's.
 A finding's key is `<level>|<skill>|<rule>|<path>|sha1(the stripped line)`; a level denies or
 tells only the findings whose key is new for this session and agent (the denies/ state file),
@@ -2247,9 +2248,9 @@ def _scan(repo, commits, more, rules, level, ctx, lockfiles, found):
     if over:
         log("scan-truncated", f"{level}: a version over {SCAN_FILE_MAX >> 20} MB, or one git "
             f"couldn't find, was not read: {some(over)}")
-    # Files big in either version last (sorted keeps the order otherwise): one can spend the
+    # Files with a big version to read last (sorted keeps the order otherwise): one can spend the
     # budget, which would leave the small files behind it unread.
-    wanted.sort(key=lambda f: max(sizes.get(f[2], 0), sizes.get(f[3], 0)) > FILE_MAX)
+    wanted.sort(key=lambda f: any(FILE_MAX < sizes.get(o, 0) <= SCAN_FILE_MAX for o in f[2:4]))
     cut, partly = [], []
     try:
         _scan_files(repo, wanted, sizes, rules, level, ctx, found, cut, partly)
@@ -2364,7 +2365,7 @@ CUT_PASS = "A resend over the same commits passes the unread ones unscanned."
 CUT_CHECK = "A resend checks the unread ones if it has time."
 UNSCANNED = "The PR's commits weren't scanned either"  # a review block's own word for a cut
 LEFT_NOTE = "The pushes and PR calls after that point in this command weren't checked either; "
-LEFT_PASS = "resending it unchanged passes them too."
+LEFT_PASS = "the same command resent passes them, and an edited one has them checked."
 LEFT_CHECK = "a resend checks them if it has time."
 SPENT_NOTE = ("The time budget ran out before this check got through every push and PR call in this "
               "command; a resend checks the rest if it has time.")
@@ -3880,7 +3881,8 @@ def bash_pre(event):
     except GitError as e:
         log("git-skipped", f"Bash check: {e}")
         reasons = []
-    # A cut scan's key rides on any deny of this call, so its resend passes that range unscanned.
+    # A cut scan's key rides on a deny for a finding or a review, so the resend passes that range
+    # unscanned. A deny for the `Skipped:` line alone keeps no key, so its resend is scanned.
     if reasons and not state_add(event, keys + cut_keys):  # an unkept key: allow, logged
         reasons = []
     reasons += skipped_reasons(checks)  # needs no key, so it stands when the others are dropped
