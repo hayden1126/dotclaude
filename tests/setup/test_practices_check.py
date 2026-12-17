@@ -4427,6 +4427,14 @@ class Budgets(BashBase):
                 self.assertIn("a.ts:1", reason)
                 self.assertIn(PC.SPENT_NOTE, reason)
                 self.assertNotIn("some weren't checked", reason)
+        # Also when the PR body's missing `Skipped:` line is all the deny has.
+        def spent(*args):
+            raise PC.Budget("git rev-parse")
+
+        reason = self.call(PC.pre_tool_use, "gh pr create --fill --body x", "b-gap-skip", open_repo=spent)[
+            "hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("Skipped:", reason)
+        self.assertIn(PC.SPENT_NOTE, reason)
         self.assertNotIn(PC.SPENT_NOTE, self.call(
             PC.pre_tool_use, "git push origin main", "b-gap-none", state_keys=lambda event: set())[
             "hookSpecificOutput"]["permissionDecisionReason"])
@@ -4530,6 +4538,49 @@ class Budgets(BashBase):
         self.assertIn("small.ts:1", told)
         self.assertNotIn("big.ts", told)
         self.assertRegex(self.log(), r"scan-truncated L3s: .*not read: big\.ts\n")
+
+    def test_big_files_are_scanned_after_the_small_ones(self):
+        # Review round 1: a commit's files were read in path order, so big data files could
+        # spend the budget before the source files behind them were read.
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-last"))
+        self.commit(**{"a__big.ts": "x({ ...body })\n" + "// filler\n" * 20, "z.ts": "y({ ...body })\n"})
+        with self.cut_at("a/big.ts"):
+            told = self.call(PC.post_tool_use, "git commit -m x", "b-last", FILE_MAX=100)[
+                "hookSpecificOutput"]["additionalContext"]
+        self.assertIn("z.ts:1", told)
+
+    def test_the_budget_is_checked_before_each_file(self):
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-each"))
+        self.commit(**{"a.ts": "x({ ...body })\n", "b.ts": "y({ ...body })\n"})
+        seen = []
+
+        def added_lines(old, new):
+            seen.append(new)
+            PC.START -= 1e10  # this file spent the budget
+            return []
+
+        with mock.patch.object(PC, "added_lines", added_lines), mock.patch.object(PC, "START", PC.START):
+            self.assertIsNone(self.call(PC.post_tool_use, "git commit -m x", "b-each"))
+        self.assertEqual(len(seen), 1)
+
+    def test_a_submodule_replaced_by_a_file_is_scanned_as_all_new(self):
+        # Review round 1: its old side is a commit, not a blob, so the file was skipped as one
+        # whose old version was too big.
+        self.commit(**{"seed": "1\n"})
+        self.sh("update-index", "--add", "--cacheinfo", f"160000,{self.sh('rev-parse', 'HEAD')},mod.ts")
+        self.sh("commit", "-q", "-m", "a submodule")
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-link"))
+        self.commit(**{"mod.ts": "x({ ...body })\n"})
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-link")
+        self.assertIn("mod.ts:1", told["hookSpecificOutput"]["additionalContext"])
+
+    def test_a_path_cannot_forge_a_log_line(self):
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            PC.log("scan-truncated", "a\n2026-12-16 00:00:00 crash x\r.md")
+        self.assertEqual(self.log().count("\n"), 1)
+        self.assertIn("a\\n2026-12-16 00:00:00 crash x\\r.md", self.log())
 
     def test_a_guard_past_the_edit_cap_still_excuses_the_file(self):
         self.skill("guard", 'skill = "guard"\n[[rule]]\nid = "G-1"\nwhen = "danger\\\\("\n'
@@ -4915,6 +4966,45 @@ class FileHits(unittest.TestCase):
                 mock.patch.object(PC, "allowed", side_effect=AssertionError("allow read")):
             self.assertEqual(PC.file_hits(self.RULE, [(1, "other()")], "other()\nguard()\n"), [])
         self.assertNotIn(self.RULE["unless"], seen)
+
+
+    def slow_after(self, *lines):
+        """lines, then the alarm a slow rule gets."""
+        yield from lines
+        raise PC.SlowPattern("ran past 0.4s on this text")
+
+    def test_a_slow_line_rule_keeps_the_lines_it_found(self):
+        # Review round 1: the time-out threw away every hit, so a key on line 1 of a long new
+        # file went untold.
+        rule = {"id": "K-1", "scope": "line", "when": "LIVEKEY"}
+        with mock.patch.object(PC, "log") as log:
+            self.assertEqual(PC.line_hits(rule, self.slow_after((1, "LIVEKEY"), (2, "x"))), [(1, "LIVEKEY")])
+            self.assertIn("pattern-skipped", log.call_args[0])
+            with self.assertRaises(PC.SlowPattern):  # nothing found: skipped, as before
+                PC.line_hits(rule, self.slow_after((1, "x")))
+
+    def test_a_slow_whole_file_rule_keeps_the_lines_it_found(self):
+        real = re.finditer
+
+        def finditer(pattern, *args, **kw):
+            return self.slow_after(next(real(pattern, *args, **kw)))
+
+        with mock.patch.object(PC, "log"), mock.patch.object(PC.re, "finditer", finditer):
+            self.assertEqual(PC.file_hits(self.RULE, [(1, "x"), (2, "save(a)"), (3, "save(b)")], "x\n"),
+                             [(2, "save(a)")])
+
+    def test_a_line_rule_is_expanded_once_however_many_lines(self):
+        # Expanding SEC-41's pattern for each line cost 17 times the search, so a new file of
+        # about 80,000 lines ran out of PATTERN_TIME.
+        with mock.patch.object(PC, "expand", wraps=PC.expand) as expand:
+            self.assertEqual(PC.line_hits({"id": "K-1", "scope": "line", "when": "LIVEKEY"},
+                                          [(n, "x") for n in range(100)] + [(100, "LIVEKEY")]), [(100, "LIVEKEY")])
+        self.assertEqual(expand.call_count, 1)
+
+    def test_a_blob_too_slow_to_read_for_a_guard_excuses_nothing(self):
+        with mock.patch.object(PC, "log"), \
+                mock.patch.object(PC, "scan_text", side_effect=PC.SlowPattern("slow")):
+            self.assertEqual(PC.file_hits(self.RULE, [(1, "save(x)")], "save(x)\nguard()\n"), [(1, "save(x)")])
 
 
 # SEC-64: (the command, the packages its deny names). Nothing here is ever run: the tests feed

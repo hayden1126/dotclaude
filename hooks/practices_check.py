@@ -223,13 +223,13 @@ or scanned as all new when that blob is over SCAN_FILE_MAX (a changed file whose
 over it is skipped, logged).
 Merges, pure renames (the same blob), symlinks and binaries are skipped, and so is a blob over
 SCAN_FILE_MAX, logged by path. At most MAX_COMMITS commits are scanned, a cut logged as
-scan-truncated; their files are read in rounds of BYTES_MAX, newest commit first, until the
-time budget ends. When it runs out mid-scan (logged as scan-truncated), the level denies or tells once on what it read,
-saying some commits weren't read, and keeps the range's cut key
-(`<level>|engine|cut|-|sha1(the git dir and the commits)`), so a resend of the same range
-passes unscanned (a cut before the commits were listed keeps a key ending in `unread`, which no
-resend meets, so the resend scans them);
-with nothing read the call is allowed. L3s and push also
+scan-truncated; their files are read in rounds of BYTES_MAX until the time budget ends: newest
+commit first, with every file over FILE_MAX after the rest. When it runs out mid-scan (logged as
+scan-truncated), the level denies or tells once on what it read, saying some commits weren't read,
+and keeps the range's cut key (`<level>|engine|cut|-|sha1(the git dir and the commits)`), so a
+resend of the same range passes unscanned (a cut before the commits were listed keeps a key ending
+in `unread`, which no resend meets, so the resend scans them); with nothing read the call is
+allowed. L3s and push also
 run SEC-60, the engine's own rule: a lockfile changed in the range (LOCKFILES, requirements*.txt)
 with no audit Bash call (AUDIT) in the transcript or, for a subagent, the parent's.
 A finding's key is `<level>|<skill>|<rule>|<path>|sha1(the stripped line)`; a level denies or
@@ -380,7 +380,9 @@ def state_dir():
 
 
 def log(kind, detail):
-    """One line in errors.log; kind is what the startup health line counts."""
+    """One line in errors.log; kind is what the startup health line counts. A line break in detail
+    (a repo can put one in a path) is escaped, so it can't start a line of its own."""
+    detail = detail.replace("\r", "\\r").replace("\n", "\\n")
     try:
         d = state_dir()
         os.makedirs(d, exist_ok=True)
@@ -619,15 +621,32 @@ def rule_fires(rule, rel, text, helpers=(), crumb=None, after_text=None, after=N
 
 def line_hits(rule, lines, helpers=()):
     """[(number, line)] that a `scope = "line"` rule flags: `when` matches the line, and neither
-    `unless` nor `practices-allow: <id>` is on that same line."""
-    out = []
-    for n, line in lines:
-        if not guarded(rule["when"], line, helpers, rule["id"]) or allowed(rule["id"], line):
-            continue
-        if excused(rule, line, helpers):
-            continue
-        out.append((n, line))
+    `unless` nor `practices-allow: <id>` is on that same line. Out of time, the lines it found."""
+    when, out = compiled(rule, helpers), []
+    try:
+        for n, line in lines:
+            if not when.search(line) or allowed(rule["id"], line) or excused(rule, line, helpers):
+                continue
+            out.append((n, line))
+    except SlowPattern as e:
+        keep_found(rule, out, e)
     return out
+
+
+def compiled(rule, helpers):
+    """A rule's `when`, expanded and compiled once for all the lines or text it will search."""
+    try:
+        return re.compile(expand(rule["when"], helpers), re.MULTILINE)
+    except (re.error, RecursionError, TypeError, ValueError, OverflowError) as e:
+        raise PatternError(f"{rule['id']}: {type(e).__name__}: {e}") from e
+
+
+def keep_found(rule, found, slow):
+    """Logs a rule that ran out of time with lines found, which still count; with none, the
+    time-out goes on up and the rule is skipped."""
+    if not found:
+        raise slow
+    log("pattern-skipped", f"{rule['id']}: {slow}; the lines it found before that count")
 
 
 def file_hits(rule, lines, blob, helpers=()):
@@ -639,14 +658,15 @@ def file_hits(rule, lines, blob, helpers=()):
     hits = when_lines(rule, lines, helpers)
     if not hits:
         return []
-    if allowed(rule["id"], blob) or excused(rule, scan_text(blob, SCAN_FILE_MAX), helpers):
+    if allowed(rule["id"], blob) or excused(
+            rule, lambda: scan_text(blob, SCAN_FILE_MAX), helpers):
         return []
     return hits
 
 
 def when_lines(rule, lines, helpers=()):
     """[(number, line)] of the lines that a match of a rule's `when`, over the lines joined,
-    starts on."""
+    starts on. Out of time, the lines it found."""
     lines, blanks, kept = list(lines), 0, []
     for n, line in lines:  # the numbers stay with the lines, so blank ones can go from the join
         blank = not line.strip()
@@ -659,11 +679,12 @@ def when_lines(rule, lines, helpers=()):
     for item in kept:
         starts.append(pos)
         pos += len(item[2]) + 1
+    found = set()
     try:
-        found = {bisect_right(starts, m.start()) - 1
-                 for m in re.finditer(expand(rule["when"], helpers), text, re.MULTILINE)}
-    except (re.error, RecursionError, TypeError, ValueError, OverflowError) as e:
-        raise PatternError(f"{rule['id']}: {type(e).__name__}: {e}") from e
+        for m in re.finditer(compiled(rule, helpers), text):
+            found.add(bisect_right(starts, m.start()) - 1)
+    except SlowPattern as e:
+        keep_found(rule, found, e)
     return [lines[k] for k in sorted(found)]
 
 
@@ -705,10 +726,11 @@ def guarded(pattern, text, helpers, owner):
 
 
 def excused(rule, text, helpers):
-    """Whether a rule's `unless` matches. One that runs out of time excuses nothing, so slow text
-    can't stand in for the guard the rule asks for."""
+    """Whether a rule's `unless` matches text, which may be a call that gives it. One that runs
+    out of time excuses nothing, so slow text can't stand in for the guard the rule asks for."""
     try:
-        return bool(rule.get("unless")) and guarded(rule["unless"], text, helpers, rule["id"])
+        return bool(rule.get("unless")) and guarded(rule["unless"], text() if callable(text) else text,
+                                                    helpers, rule["id"])
     except SlowPattern as e:
         log("pattern-skipped", f"{rule['id']}'s unless: {e}; the rule still fires")
         return False
@@ -2144,7 +2166,7 @@ def commit_rules(skills, cfg, line_only=False):
 
 def scan(repo, spec, rules, level, ctx, lockfiles=True):
     """([Finding], cut) for what the commits of rev-list spec add (merges left out, the newest
-    MAX_COMMITS, BYTES_MAX of blobs), skipping pure renames and anything but regular files.
+    MAX_COMMITS), skipping pure renames and anything but regular files of up to SCAN_FILE_MAX.
     With lockfiles, a changed lockfile with no audit in the transcripts is a SEC-60 finding.
     cut is None when the scan read all it meant to. When the time budget ran out mid-scan
     (logged as scan-truncated), the findings are those read before it and cut is the range's
@@ -2206,12 +2228,13 @@ def _scan(repo, commits, more, rules, level, ctx, lockfiles, found):
         for status, omode, _, ooid, _, path in changes:
             if status == "D" and omode in ("100644", "100755") and ooid not in moved:
                 deleted.setdefault(path.rsplit("/", 1)[-1], []).append(ooid)
-        for status, _, nmode, ooid, noid, path in changes:
+        for status, omode, nmode, ooid, noid, path in changes:
             if status not in ("A", "M", "T") or nmode not in ("100644", "100755"):
                 continue
             if status == "A" and noid in gone:
                 continue  # a pure rename: the same blob under a new name
-            old, paired = (ooid if status != "A" else None), False
+            # An added file has no old text, nor has one that was a link or a submodule.
+            old, paired = (ooid if omode in ("100644", "100755") else None), False
             if status == "A" and deleted.get(path.rsplit("/", 1)[-1]):
                 old, paired = deleted[path.rsplit("/", 1)[-1]].pop(0), True
             files.append((commit, path, old, noid, paired))
@@ -2232,10 +2255,14 @@ def _scan(repo, commits, more, rules, level, ctx, lockfiles, found):
         more = f" and {len(over) - 5} more" if len(over) > 5 else ""
         log("scan-truncated", f"{level}: a version over {SCAN_FILE_MAX >> 20} MB, or one git "
             f"couldn't find, was not read: {', '.join(over[:5])}{more}")
+    # Big files last (sorted keeps the order otherwise): one can spend the budget, which would
+    # leave the small files behind it unread.
+    wanted.sort(key=lambda f: max(sizes.get(f[2], 0), sizes.get(f[3], 0)) > FILE_MAX)
     cut = 0
     for batch, oids in read_rounds(wanted, sizes):
         blobs = repo.read(oids)
         for commit, path, ooid, noid, paired in batch:
+            check_budget("changed files")
             new = text_of(blobs.get(noid), SCAN_FILE_MAX)
             if new is None:
                 continue
@@ -3774,7 +3801,7 @@ def bash_pre(event):
                 "still scans the commits already made that no remote has, and stops the resend "
                 "once for any finding in them; what the new commit adds is only told after it "
                 "is made.")
-    reasons, keys, cut_keys, checks = [], [], [], []
+    reasons, keys, cut_keys, checks, spent = [], [], [], [], False
     try:
         bounds = bounds_of(project)
         checks = skipped_checks(event, ghs, cfg, bounds)
@@ -3822,8 +3849,7 @@ def bash_pre(event):
                         cut_keys += left
                         if reasons:
                             reasons.append(LEFT_NOTE + (LEFT_PASS if listed else LEFT_CHECK))
-                if ctx["spent"] and reasons:
-                    reasons.append(SPENT_NOTE)
+                spent = ctx["spent"]
     except Budget as e:
         log("budget-spent", f"after {BUDGET}s, in the Bash check's {e}; the rest went unchecked")
         reasons = []
@@ -3834,6 +3860,8 @@ def bash_pre(event):
     if reasons and not state_add(event, keys + cut_keys):  # an unkept key: allow, logged
         reasons = []
     reasons += skipped_reasons(checks)  # needs no key, so it stands when the others are dropped
+    if spent and reasons:
+        reasons.append(SPENT_NOTE)
     return deny("\n\n".join(reasons)) if reasons else None
 
 
