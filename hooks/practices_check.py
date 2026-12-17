@@ -230,8 +230,8 @@ runs out mid-scan (logged as scan-truncated), the level denies or tells once on 
 saying some commits weren't read, and keeps the range's cut key (`<level>|engine|cut|-|sha1(the git
 dir and the commits)`), so a resend of the same range passes unscanned (a cut before the commits
 were listed keeps a key ending in `unread`, which no resend meets, so the resend scans them); with
-nothing read the call is allowed. L3s and push also run SEC-60, the engine's own rule: a lockfile
-changed in the range (LOCKFILES, requirements*.txt) with no audit Bash call (AUDIT) in the
+nothing read the call is allowed, unless another check denies it, which then names the cut too.
+L3s and push also run SEC-60, the engine's own rule: a lockfile changed in the range (LOCKFILES, requirements*.txt) with no audit Bash call (AUDIT) in the
 transcript or, for a subagent, the parent's.
 A finding's key is `<level>|<skill>|<rule>|<path>|sha1(the stripped line)`; a level denies or
 tells only the findings whose key is new for this session and agent (the denies/ state file),
@@ -2247,9 +2247,9 @@ def _scan(repo, commits, more, rules, level, ctx, lockfiles, found):
     if over:
         log("scan-truncated", f"{level}: a version over {SCAN_FILE_MAX >> 20} MB, or one git "
             f"couldn't find, was not read: {some(over)}")
-    # Big files last (sorted keeps the order otherwise): one can spend the budget, which would
-    # leave the small files behind it unread.
-    wanted.sort(key=lambda f: sizes.get(f[3], 0) > FILE_MAX)
+    # Files big in either version last (sorted keeps the order otherwise): one can spend the
+    # budget, which would leave the small files behind it unread.
+    wanted.sort(key=lambda f: max(sizes.get(f[2], 0), sizes.get(f[3], 0)) > FILE_MAX)
     cut, partly = [], []
     try:
         _scan_files(repo, wanted, sizes, rules, level, ctx, found, cut, partly)
@@ -2360,8 +2360,9 @@ def context(event, cfg, ts, project):
 
 CUT = "The time budget ran out before this check read every commit, so some weren't checked"
 CUT_NOTE = CUT + "; these are the findings it read."
-CUT_PASS = ". Resending it unchanged passes them unscanned."
-CUT_CHECK = "; a resend checks them if it has time."
+CUT_PASS = "A resend over the same commits passes the unread ones unscanned."
+CUT_CHECK = "A resend checks the unread ones if it has time."
+UNSCANNED = "The PR's commits weren't scanned either"  # a review block's own word for a cut
 LEFT_NOTE = "The pushes and PR calls after that point in this command weren't checked either; "
 LEFT_PASS = "resending it unchanged passes them too."
 LEFT_CHECK = "a resend checks them if it has time."
@@ -2922,9 +2923,8 @@ def review_block(touched, mb, head, branch, shown=8, prior=None, beside=None):
             if all(p for _, p in touched) else
             "[practices:L3r] This check ran out of time before it had read all this PR changes, "
             "so it can't tell which practices skills own it. Start a reviewer (the Agent tool) "
-            "with the block below in its prompt, fix what it reports, then resend. The PR's "
-            "commits weren't scanned either, so the resend may be stopped once for what a rule "
-            "flags in them.")
+            "with the block below in its prompt, fix what it reports, then resend. "
+            f"{UNSCANNED}, so the resend may be stopped once for what a rule flags in them.")
     return lead + "\n\n" + "\n\n".join(parts)
 
 
@@ -3861,8 +3861,10 @@ def bash_pre(event):
                     left = [unchecked_key(ctx, lv, n) for n, lv in enumerate(levels)
                             if n > ctx["cut_at"]]
                     listed = not ctx["cut"].endswith(f"|{UNREAD}")
-                    if reasons and not any(CUT_NOTE in r for r in reasons):
-                        reasons.append(CUT + (CUT_PASS if listed else CUT_CHECK))
+                    if reasons and (listed or not any(UNSCANNED in r for r in reasons)):
+                        named = any(CUT_NOTE in r for r in reasons)
+                        reasons.append(("" if named else f"{CUT}. ")
+                                       + (CUT_PASS if listed else CUT_CHECK))
                     if left:
                         log("scan-truncated", f"{len(left)} later calls in this command went "
                             "unchecked after the cut; a resend "

@@ -944,12 +944,12 @@ need nothing extra.
   only add rules: session start names the clash and tells the model to compare the copies and propose
   what to do. A project folder that resolves to an installed skill's folder (a session started
   in `~`, or a linked skill) is that skill, not a copy.
-  The engine keeps a 2 s budget under the 5 s kill. A scan the budget cuts short is judged on
-  what it read and says so; with no finding there the call passes, logged. A resend over the
-  same range passes unscanned, unless the first try never got to list its commits. When it runs
-  out before a readied PR's changed files are all read, the gate asks for a whole review against
-  every skill. Fails open but loud: a crash lets the edit through, the next session start names
-  the error, and a deny whose resend couldn't pass (its state write failed, with no transcript
+  The engine keeps a 2 s budget under the 5 s kill. A scan the budget cuts short is judged on what it
+  read and says so; with no finding there, and nothing else to stop it, the call passes, logged. A
+  resend over the same range passes unscanned, unless the first try never got to list its commits.
+  When it runs out before a readied PR's changed files are all read, the gate asks for a whole review
+  against every skill. Fails open but loud: a crash lets the edit through, the next session start
+  names the error, and a deny whose resend couldn't pass (its state write failed, with no transcript
   to fall back on) is dropped and logged rather than repeated.
   Errors go to `$XDG_STATE_HOME/dotclaude/practices/errors.log`.
 - **PreToolUse(`Bash`): `long-runs-check.sh`** (in this repo). Sessions skip the `long-runs` skill

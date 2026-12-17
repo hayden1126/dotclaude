@@ -4351,6 +4351,8 @@ class Budgets(BashBase):
             self.assertIn("a.ts:1", reason)
             self.assertNotIn("b.ts", reason)
             self.assertIn("some weren't checked", reason)
+            self.assertIn(PC.CUT_PASS, reason)
+            self.assertEqual(reason.count(PC.CUT), 1)
             self.assertIsNone(self.call(PC.pre_tool_use, "git push", "b-cut"))
         self.assertIn("resent after a scan the time budget cut short", self.log())
         self.assertIsNone(self.call(PC.pre_tool_use, "git push", "b-cut"))  # same range
@@ -4369,6 +4371,7 @@ class Budgets(BashBase):
         self.assertIn("d.ts:1", told)
         self.assertNotIn("e.ts", told)
         self.assertIn("some weren't checked", told)
+        self.assertNotIn(PC.CUT_PASS, told)  # nothing resends a commit's tell
 
     def test_the_calls_a_cut_leaves_unchecked_pass_on_the_resend_as_the_deny_says(self):
         # Review round 3, low 1: after a cut the PR call in the same command got no budget, so
@@ -4420,9 +4423,25 @@ class Budgets(BashBase):
             reason = self.call(PC.pre_tool_use, command, "b-alone")[
                 "hookSpecificOutput"]["permissionDecisionReason"]
             self.assertIn("[practices:review:", reason)
-            self.assertIn("some weren't checked. Resending it unchanged passes them unscanned.", reason)
+            self.assertIn(f"{PC.CUT}. {PC.CUT_PASS}", reason)
             self.assertNotIn(PC.SPENT_NOTE, reason)
             self.assertIsNone(self.call(PC.pre_tool_use, command, "b-alone"))
+
+    def test_a_review_read_cut_short_names_the_unread_commits_once(self):
+        # Review round 4: the review block says no commit was scanned; "some weren't" beside it
+        # said it twice, differently.
+        self.sh("update-ref", "refs/remotes/origin/main", self.commit(**{"seed": "1\n"}))
+        self.commit(**{"app__api__x__route.ts": "export const x = 1\n"})
+
+        def watched(*args):
+            PC.START -= 1e10
+            raise PC.Budget("L3r file read")
+
+        with mock.patch.object(PC, "START", PC.START):
+            reason = self.call(PC.pre_tool_use, "gh pr create --fill --body 'Skipped: nothing'", "b-once",
+                               watched=watched)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn(PC.UNSCANNED, reason)
+        self.assertNotIn(PC.CUT, reason)
 
     def test_a_budget_spent_between_two_calls_is_named_in_the_deny(self):
         # Only a budget that ended inside a scan was named; one that ended before the next call's
@@ -4581,6 +4600,15 @@ class Budgets(BashBase):
             told = self.call(PC.post_tool_use, "git commit -m x", "b-last", FILE_MAX=100)[
                 "hookSpecificOutput"]["additionalContext"]
         self.assertIn("z.ts:1", told)
+
+    def test_a_big_file_made_small_is_still_scanned_after_the_small_ones(self):
+        # Review round 4: its old version costs as much to read and compare as a big new one.
+        self.commit(**{"a__big.ts": "// filler\n" * 20})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-shrunk"))
+        self.commit(**{"a__big.ts": "x({ ...body })\n", "z.ts": "y({ ...body })\n"})
+        with self.cut_at("a/big.ts"):
+            told = self.call(PC.post_tool_use, "git commit -m x", "b-shrunk", FILE_MAX=100)
+        self.assertIn("z.ts:1", told["hookSpecificOutput"]["additionalContext"])
 
     def test_the_budget_is_checked_before_each_file(self):
         self.commit(**{"seed": "1\n"})
