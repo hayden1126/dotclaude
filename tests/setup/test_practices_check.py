@@ -4457,7 +4457,7 @@ class Budgets(BashBase):
         self.commit(**{"a.ts": "x({ ...body })\n" + "// filler\n" * 20})
         self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-cut"))
         self.commit(**{"a.ts": "x({ ...body })\n"})
-        self.assertIsNone(self.call(PC.post_tool_use, "git commit -m x", "b-cut", FILE_MAX=100))
+        self.assertIsNone(self.call(PC.post_tool_use, "git commit -m x", "b-cut", SCAN_FILE_MAX=100))
         self.assertIn("1 changed files were not scanned", self.log())
 
     def test_a_file_paired_by_basename_with_an_unread_blob_is_scanned_as_all_new(self):
@@ -4467,9 +4467,93 @@ class Budgets(BashBase):
         self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-pair"))
         os.unlink(os.path.join(self.proj, "dist", "index.js"))
         self.commit(**{"src__index.js": "x({ ...body })\n"})
-        told = self.call(PC.post_tool_use, "git commit -m x", "b-pair", FILE_MAX=100)
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-pair", SCAN_FILE_MAX=100)
         self.assertIn("src/index.js:1", told["hookSpecificOutput"]["additionalContext"])
         self.assertNotIn("changed files were not scanned", self.log())
+
+    def test_a_range_over_the_round_size_is_read_whole(self):
+        # 79 of 295 PRs merged in two weeks held more than one read's 4 MB, and the scan
+        # dropped every file past it.
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-rounds"))
+        self.commit(**{f"f{n}.ts": f"x{n}({{ ...body }})\n" + "// filler\n" * 10
+                       for n in range(5)})
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-rounds", BYTES_MAX=150)[
+            "hookSpecificOutput"]["additionalContext"]
+        for n in range(5):
+            self.assertIn(f"f{n}.ts:1", told)
+        self.assertNotIn("scan-truncated", self.log())
+
+    def test_a_key_in_a_file_over_the_edit_cap_is_found(self):
+        self.skill("keys", 'skill = "keys"\n[[rule]]\nid = "K-1"\nscope = "line"\n'
+                           'when = "LIVEKEY[0-9]{4}"\nsay = "s"\n')
+        old = "a line of a long log\n" * 190_000  # 3.8 MB, so the pair is over one round
+        self.commit(**{"LOG.md": old})
+        told = self.committed(**{"LOG.md": old + "LIVEKEY1234\n"})
+        self.assertIn("LOG.md:190001", told)
+
+    def test_a_file_over_the_scan_cap_is_logged_by_path(self):
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-over"))
+        self.commit(**{"big.ts": "x({ ...body })\n" + "// filler\n" * 20,
+                       "small.ts": "y({ ...body })\n"})
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-over", SCAN_FILE_MAX=100)[
+            "hookSpecificOutput"]["additionalContext"]
+        self.assertIn("small.ts:1", told)
+        self.assertNotIn("big.ts", told)
+        self.assertRegex(self.log(), r"scan-truncated L3s: .*not read: big\.ts\n")
+
+    def test_a_guard_past_the_edit_cap_still_excuses_the_file(self):
+        self.skill("guard", 'skill = "guard"\n[[rule]]\nid = "G-1"\nwhen = "danger\\\\("\n'
+                            'unless = "guardedHere"\nsay = "s"\n')
+        filler = "// filler\n" * (PC.CONTENT_MAX // 10 + 1)
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.committed(**{"a.ts": "danger()\n" + filler + "guardedHere\n"}))
+        told = self.committed(**{"b.ts": filler + "danger()\n"})  # past the cap, flagged too
+        self.assertIn("G-1", told)
+
+    def test_a_cut_in_a_later_round_keeps_the_earlier_rounds_findings(self):
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-late"))
+        self.commit(**{f"f{n}.ts": f"x{n}({{ ...body }})\n" + "// filler\n" * 10
+                       for n in range(3)})
+        real, reads = PC.Repo.run, []
+
+        def run(repo, sub, *args, **kw):
+            if args == ("--batch",):
+                reads.append(sub)
+                if len(reads) == 2:
+                    raise PC.Budget("git cat-file")
+            return real(repo, sub, *args, **kw)
+
+        with mock.patch.object(PC.Repo, "run", run):
+            told = self.call(PC.post_tool_use, "git commit -m x", "b-late", BYTES_MAX=150)[
+                "hookSpecificOutput"]["additionalContext"]
+        self.assertIn("f0.ts:1", told)
+        self.assertNotIn("f1.ts", told)
+        self.assertIn("some weren't checked", told)
+
+    def test_read_rounds_keep_each_files_two_blobs_together(self):
+        # files are (commit, path, old blob, new blob, paired by basename)
+        def rounds(files, **sizes):
+            with mock.patch.object(PC, "BYTES_MAX", 10), mock.patch.object(PC, "SCAN_FILE_MAX", 20):
+                return [([f[1] for f in batch], sorted(oids))
+                        for batch, oids in PC.read_rounds(files, sizes)]
+
+        a, b, c = ("c1", "a", "a0", "a1", False), ("c1", "b", "b0", "b1", True), \
+            ("c0", "c", None, "c1", False)
+        self.assertEqual(rounds([a, b, c], a0=3, a1=3, b0=3, b1=3, c1=4),
+                         [(["a"], ["a0", "a1"]), (["b", "c"], ["b0", "b1", "c1"])])
+        # a pair over the round size alone gets its own round, and a blob two files share
+        # (the new side of one commit is the old side of the next) counts once
+        self.assertEqual(rounds([a, b, c], a0=1, a1=1, b0=9, b1=9, c1=1),
+                         [(["a"], ["a0", "a1"]), (["b"], ["b0", "b1"]), (["c"], ["c1"])])
+        d = ("c0", "a", "z", "a0", False)
+        self.assertEqual(rounds([a, d], a0=4, a1=4, z=2), [(["a", "a"], ["a0", "a1", "z"])])
+        # a blob over the file cap, or one git didn't name, is never asked for
+        self.assertEqual(rounds([a, c], a0=21, a1=3, c1=3), [(["a", "c"], ["a1", "c1"])])
+        self.assertEqual(rounds([a], a1=3), [(["a"], ["a1"])])
+        self.assertEqual(rounds([]), [])
 
     def test_a_large_range_is_cut_short_and_logged(self):
         self.commit(**{"seed": "1\n"})

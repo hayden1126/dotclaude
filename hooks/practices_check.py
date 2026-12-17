@@ -35,7 +35,8 @@ An event fires when a glob matches the path or a content regex matches after, so
 an existing "use server" file is still that event. A rule fires when `paths` (when given) match,
 `when` matches new (only newly written code triggers), and neither `unless` nor an inline
 `practices-allow: <id>` is in after (a guard elsewhere in the file counts). Scanned text is capped
-at CONTENT_MAX characters and each line at LINE_MAX. The token `{auth_helpers}` inside a regex
+at CONTENT_MAX characters (SCAN_FILE_MAX in a commit, push or PR scan) and each line at LINE_MAX.
+The token `{auth_helpers}` inside a regex
 expands to an alternation of AUTH_HELPERS plus the repo's `[auth] helpers`, each regex-escaped,
 so SEC-01 can name a repo's own auth helper.
 
@@ -218,11 +219,12 @@ commit's added lines (lines its blob has that the parent's doesn't, by count and
 trailing \\r: a moved line isn't new, nor is a CRLF rewrite) of regular files matching `paths`,
 `unless` and practices-allow on the blob the commit leaves. A file added where the same commit
 deleted one with the same basename (a rename with edits) is diffed against the deleted blob,
-or scanned as all new when that blob is over the size caps (a changed file whose old blob is
-over them is skipped, logged).
-Merges, pure renames (the same blob), symlinks and binaries are skipped; at most MAX_COMMITS
-commits and BYTES_MAX blob bytes, a cut logged as scan-truncated. When the time budget runs
-out mid-scan (logged as scan-truncated), the level denies or tells once on what it read,
+or scanned as all new when that blob is over SCAN_FILE_MAX (a changed file whose old blob is
+over it is skipped, logged).
+Merges, pure renames (the same blob), symlinks and binaries are skipped, and so is a blob over
+SCAN_FILE_MAX, logged by path. At most MAX_COMMITS commits are scanned, a cut logged as
+scan-truncated; their files are read in rounds of BYTES_MAX, newest commit first, until the
+time budget ends. When it runs out mid-scan (logged as scan-truncated), the level denies or tells once on what it read,
 saying some commits weren't read, and keeps the range's cut key
 (`<level>|engine|cut|-|sha1(the git dir and the commits)`), so a resend of the same range
 passes unscanned (a cut before the commits were listed keeps a key ending in `unread`, which no
@@ -323,7 +325,9 @@ except ValueError:
     pass
 GH_PATHS = ("/usr/bin/gh", "/usr/local/bin/gh", "/opt/homebrew/bin/gh")
 CONTENT_MAX = 256 << 10
-FILE_MAX = 1 << 20  # bytes of the current file read to apply an Edit; scans still cap at CONTENT_MAX
+FILE_MAX = 1 << 20  # bytes of the current file read to apply an Edit; an edit's own scan still
+# caps at CONTENT_MAX
+SCAN_FILE_MAX = 8 << 20  # bytes of a file a commit, push or PR scan reads, and characters it scans
 LINE_MAX = 4000
 # Patterns' \\s* cross lines, so a whitespace run across lines costs each of them n^2 wherever a
 # literal comes before it, past any line cap. No pattern needs one this long: past it, such a run
@@ -520,10 +524,10 @@ def squeeze(text):
     return WS_RUN.sub(_cut_run, text)
 
 
-def scan_text(content):
-    """The content as scanned: CONTENT_MAX characters, each line cut to LINE_MAX, each whitespace
+def scan_text(content, limit=CONTENT_MAX):
+    """The content as scanned: limit characters, each line cut to LINE_MAX, each whitespace
     run across lines to WS_RUN_MAX line breaks."""
-    return squeeze("\n".join(line[:LINE_MAX] for line in content[:CONTENT_MAX].split("\n")))
+    return squeeze("\n".join(line[:LINE_MAX] for line in content[:limit].split("\n")))
 
 
 LITERAL_MIN = 3  # characters: a shorter literal is in most files, so looking for it saves nothing
@@ -635,7 +639,7 @@ def file_hits(rule, lines, blob, helpers=()):
     hits = when_lines(rule, lines, helpers)
     if not hits:
         return []
-    if allowed(rule["id"], blob) or excused(rule, scan_text(blob), helpers):
+    if allowed(rule["id"], blob) or excused(rule, scan_text(blob, SCAN_FILE_MAX), helpers):
         return []
     return hits
 
@@ -1452,25 +1456,20 @@ class Repo:
             i += 2
         return out
 
-    def blobs(self, oids, each_max, total_max):
-        """({oid: bytes}, [oids left out for size]) for the blobs, each at most each_max bytes
-        and all together at most total_max."""
+    def sizes(self, oids):
+        """{oid: bytes} of the blobs among oids; one git can't find, or no blob, is left out."""
         oids = list(dict.fromkeys(o for o in oids if o and set(o) != {"0"}))
         if not oids:
-            return {}, []
+            return {}
         check = self.run("cat-file", "--batch-check", stdin="\n".join(oids).encode() + b"\n")
-        keep, skipped, total = [], [], 0
-        for line in check.decode().splitlines():
-            f = line.split()
-            if len(f) == 3 and f[1] == "blob" and int(f[2]) <= each_max \
-                    and total + int(f[2]) <= total_max:
-                keep.append(f[0])
-                total += int(f[2])
-            elif f:
-                skipped.append(f[0])
-        if not keep:
-            return {}, skipped
-        data = self.run("cat-file", "--batch", stdin="\n".join(keep).encode() + b"\n")
+        rows = [line.split() for line in check.decode().splitlines()]
+        return {f[0]: int(f[2]) for f in rows if len(f) == 3 and f[1] == "blob"}
+
+    def read(self, oids):
+        """{oid: bytes} of the blobs, all held at once: the caller bounds them by sizes()."""
+        if not oids:
+            return {}
+        data = self.run("cat-file", "--batch", stdin="\n".join(oids).encode() + b"\n")
         out, pos = {}, 0
         while pos < len(data):
             nl = data.index(b"\n", pos)
@@ -1480,7 +1479,20 @@ class Repo:
             size = int(head[2])
             out[head[0]] = data[nl + 1:nl + 1 + size]
             pos = nl + 1 + size + 1
-        return out, skipped
+        return out
+
+    def blobs(self, oids, each_max, total_max):
+        """({oid: bytes}, [oids left out for size]) for the blobs, each at most each_max bytes
+        and all together at most total_max."""
+        oids = list(dict.fromkeys(o for o in oids if o and set(o) != {"0"}))
+        sizes, keep, skipped, total = self.sizes(oids), [], [], 0
+        for oid in oids:
+            if oid in sizes and sizes[oid] <= each_max and total + sizes[oid] <= total_max:
+                keep.append(oid)
+                total += sizes[oid]
+            else:
+                skipped.append(oid)
+        return self.read(keep), skipped
 
 
 # ---------------------------------------------------------------- PreToolUse
@@ -1707,7 +1719,7 @@ def pre_tool_use(event):
 # ---------------------------------------------------------------- Bash: L3s, push, L3r
 
 MAX_COMMITS = 50   # commits scanned per call, newest first
-BYTES_MAX = 4 << 20  # blob bytes a scan reads per call, and L3r's file read holds at a time
+BYTES_MAX = 4 << 20  # blob bytes a scan or L3r's file read holds at a time (read_rounds)
 LOCKFILES = {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "poetry.lock", "uv.lock",
              "Pipfile.lock", "Cargo.lock", "Gemfile.lock", "composer.lock", "go.sum"}
 LOCK_GLOB = re.compile(r"requirements[^/]*\.txt")
@@ -1754,11 +1766,29 @@ def added_lines(old, new):
     return out
 
 
-def text_of(data):
-    """A blob as text, or None for a binary one."""
+def text_of(data, limit=CONTENT_MAX):
+    """A blob as text, its first limit characters, or None for a binary one."""
     if data is None or b"\0" in data[:8000]:
         return None
-    return data.decode("utf-8", "replace")[:CONTENT_MAX]
+    return data.decode("utf-8", "replace")[:limit]
+
+
+def read_rounds(files, sizes):
+    """(files, the oids to read for them) per round, the files ((commit, path, old blob, new
+    blob, paired)) in order: a round's blobs hold at most BYTES_MAX together, and a file's two
+    blobs share one, so a pair over that gets a round of its own. A blob over SCAN_FILE_MAX, or
+    one sizes doesn't name, is left out of its round."""
+    batch, oids, total = [], set(), 0
+    for f in files:
+        own = {o for o in f[2:4] if sizes.get(o, SCAN_FILE_MAX + 1) <= SCAN_FILE_MAX}
+        if batch and total + sum(sizes[o] for o in own - oids) > BYTES_MAX:
+            yield batch, oids
+            batch, oids, total = [], set(), 0
+        total += sum(sizes[o] for o in own - oids)
+        oids |= own
+        batch.append(f)
+    if batch:
+        yield batch, oids
 
 
 class Finding:
@@ -2194,35 +2224,41 @@ def _scan(repo, commits, more, rules, level, ctx, lockfiles, found):
         check_budget("changed-file list")
         if any(not r.get("paths") or path_matches(r["paths"], f[1]) for _, r in rules):
             wanted.append(f)
-    blobs, skipped = repo.blobs([x for _, _, o, n, _ in wanted for x in (n, o)], FILE_MAX,
-                                BYTES_MAX)
-    if skipped:
-        log("scan-truncated", f"{level}: {len(skipped)} blobs over the size caps were not read")
+    sizes = repo.sizes([x for _, _, o, n, _ in wanted for x in (n, o)])
+    over = list(dict.fromkeys(
+        path for _, path, o, n, _ in wanted
+        if any(x and sizes.get(x, SCAN_FILE_MAX + 1) > SCAN_FILE_MAX for x in (o, n))))
+    if over:
+        more = f" and {len(over) - 5} more" if len(over) > 5 else ""
+        log("scan-truncated", f"{level}: a version over {SCAN_FILE_MAX >> 20} MB, or one git "
+            f"couldn't find, was not read: {', '.join(over[:5])}{more}")
     cut = 0
-    for commit, path, ooid, noid, paired in wanted:
-        new = text_of(blobs.get(noid))
-        if new is None:
-            continue
-        if ooid and ooid not in blobs and paired:
-            ooid = None  # a guess at a rename: unread, the file is scanned as all new
-        elif ooid and ooid not in blobs:
-            cut += 1  # unread, the old blob would make every line of the file read as added
-            continue
-        old = text_of(blobs[ooid]) if ooid else ""
-        added = added_lines(old or "", new)
-        if not added:
-            continue
-        mine = [(s, r) for s, r in rules if not r.get("paths") or path_matches(r["paths"], path)]
+    for batch, oids in read_rounds(wanted, sizes):
+        blobs = repo.read(oids)
+        for commit, path, ooid, noid, paired in batch:
+            new = text_of(blobs.get(noid), SCAN_FILE_MAX)
+            if new is None:
+                continue
+            if ooid and ooid not in blobs and paired:
+                ooid = None  # a guess at a rename: unread, the file is scanned as all new
+            elif ooid and ooid not in blobs:
+                cut += 1  # unread, the old blob would make every line of the file read as added
+                continue
+            old = text_of(blobs[ooid], SCAN_FILE_MAX) if ooid else ""
+            added = added_lines(old or "", new)
+            if not added:
+                continue
+            mine = [(s, r) for s, r in rules if not r.get("paths") or path_matches(r["paths"], path)]
 
-        def hits(item, path=path, added=added, new=new):
-            s, r = item
-            CRUMB.mark(path, level, r["id"])
-            got = (line_hits(r, added, ctx["helpers"]) if r.get("scope") == "line"
-                   else file_hits(r, added, new, ctx["helpers"]))
-            found.extend(Finding(level, s, r, path, n, line, commit) for n, line in got)
-            return False
+            def hits(item, commit=commit, path=path, added=added, new=new):
+                s, r = item
+                CRUMB.mark(path, level, r["id"])
+                got = (line_hits(r, added, ctx["helpers"]) if r.get("scope") == "line"
+                       else file_hits(r, added, new, ctx["helpers"]))
+                found.extend(Finding(level, s, r, path, n, line, commit) for n, line in got)
+                return False
 
-        run_patterns(mine, hits, cut=True)
+            run_patterns(mine, hits, cut=True)
     if cut:
         log("scan-truncated", f"{level}: {cut} changed files were not scanned: their old blob "
             "was over the size caps, so what they add can't be told")
