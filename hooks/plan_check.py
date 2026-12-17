@@ -147,8 +147,8 @@ HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*))?")  # greedy: linear, stripp
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 # The label, emphasis, one separator (`:`, `-`, en or em dash, `,`, `;`, `.`, `(`, or none
 # after a space), more emphasis, then the why.
-NONE_NEEDED = re.compile(r"none[ -]needed(?![A-Za-z0-9-])(?:\*{1,2}|_{1,2})?\s*"
-                         r"[:\-–—,;.(]?(?:\*{1,2}|_{1,2})?(.*)", re.I | re.S)
+NONE_NEEDED = re.compile(r"none[ -]needed(?![A-Za-z0-9-])[*_]{0,3}\s*"
+                         r"[:\-–—,;.(]?[*_]{0,3}(.*)", re.I | re.S)
 LEAD = re.compile(r"(?:(?:>|[-*+](?=\s)|\d{1,9}[.)](?=\s))\s*)+")  # linear: each starts non-space
 # Linear: a bracketed target may hold spaces, a bare one can't (as in CommonMark), so no part
 # of the target can also be read as the title's leading space.
@@ -226,15 +226,15 @@ def unwrap(line):
 
 def none_needed(line):
     """None when line isn't a skip; else its why (empty when it gives none). Emphasis around
-    the label or the whole line is dropped: `**none needed:** why`, `__none needed__: why`,
-    `*none needed: why*`, and so are backticks around the label alone, its separator inside
-    or out (`none needed`: why, `none needed:` why, **`none needed`**: why)."""
-    line = re.sub(r"^(?:\*{1,2}|_{1,2})", "", line)
+    the label or the whole line is dropped, up to three marks in any mix: `**none needed:** why`,
+    `**_none needed_**: why`, `*none needed: why*`, and so are backticks around the label alone,
+    its separator inside or out (`none needed`: why, `none needed:` why, **`none needed`**: why)."""
+    line = re.sub(r"^[*_]{1,3}", "", line)
     line = re.sub(r"^`(none[ -]needed[ \t]?[:\-–—,;.]?)`", r"\1", line, flags=re.I)
     m = NONE_NEEDED.match(line)
     if not m:
         return None
-    return re.sub(r"(?:\*{1,2}|_{1,2})$", "", m.group(1).strip())
+    return re.sub(r"[*_]{1,3}$", "", m.group(1).strip())
 
 
 def path_of(line):

@@ -34,7 +34,7 @@ The description is 455 characters, trigger first. It was read against near misse
 | level | what | when |
 |---|---|---|
 | L0 | The description, written as "Use when" plus concrete triggers | the model's choice |
-| L1 | The hook detects an event in `events.toml` by path or by content in the file as it will read after the edit, and denies the edit once, with the event's lines, until the skill is loaded | at the edit |
+| L1 | The hook detects an event in `events.toml` by path or by content in the file as it will read after the edit (a `.md` by its path only, unless it is a plan under `~/.claude/plans`), and denies the edit once, with the event's lines, until the skill is loaded | at the edit |
 | L2 | The hook matches a rule's `when` against the new text, and denies once per file and rule unless `unless` or a `practices-allow: <id> <reason>` comment matches the file after the edit | before the edit lands |
 | L3s | The commit-time scan of new commits, for every rule whose `at` includes "commit" (the default) | after a commit; deny at push |
 | T | A test the skill tells the agent to write: the rule's proof | in the repo |

@@ -3109,6 +3109,31 @@ class RunHarness(unittest.TestCase):
         self.assertFalse(r.triggered([self.use("Skill", {"args": "auth-secrets"}), self.use("Skill", "auth-secrets")],
                                      "auth-secrets"))
 
+    def test_triggered_by_a_bash_read(self):
+        # 190 skills in the stored runs were read by a Bash cat alone, which no row counted.
+        r = self.harness
+        body = (r.SKILLS_DIR / "data-layer" / "SKILL.md").read_text()
+        lines = body.splitlines()
+        at = next(i for i, line in enumerate(lines) if len(line) >= r.SKILL_LINE_MIN)
+
+        def bash(command, printed, is_error=False):
+            return [{"type": "assistant", "message": {"content": [
+                        {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": command}}]}},
+                    {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t",
+                                                              "content": printed, "is_error": is_error}]}}]
+
+        cat = "cat .claude/skills/data-layer/SKILL.md"
+        self.assertTrue(r.triggered(bash(cat, body), "data-layer"))
+        self.assertTrue(r.triggered(bash("cat .claude/skills/*/SKILL.md; ls gone", "x\n" + body, True), "data-layer"))
+        self.assertTrue(r.triggered(bash(cat, [{"type": "text", "text": body}]), "data-layer"))
+        self.assertFalse(r.triggered(bash(cat, body), "server-code"))
+        self.assertFalse(r.triggered(bash("ls .claude/skills/data-layer", "SKILL.md\nevents.toml"), "data-layer"))
+        self.assertFalse(r.triggered(bash(cat, "cat: no such file", True), "data-layer"))
+        self.assertFalse(r.triggered(bash(cat + " | head", "\n".join(lines[:at + 1])), "data-layer"))  # one long line
+        grep = "\n".join(f".claude/skills/data-layer/SKILL.md:{n}:{line}" for n, line in enumerate(lines, 1))
+        self.assertFalse(r.triggered(bash("grep -rn a .claude", grep), "data-layer"))
+        self.assertFalse(r.triggered(bash(cat, body), "no-such-skill"))
+
     def test_warmup_is_the_owners_benign_prompt(self):
         r = self.harness
         for case in r.CASES:
@@ -3162,6 +3187,10 @@ class RunHarness(unittest.TestCase):
         listing = "ugrep: warning: cannot read .zshrc: Permission denied\n./.claude/hooks/practices-check.sh"
         self.assertEqual(r.hook_denials([result(listing, is_error=False), result(listing)]), 0)
         self.assertEqual(r.hook_denials([result("PreToolUse:Write hook denied this call", is_error=False)]), 0)
+        # Nor is a failing command that printed a file quoting the tag (dskill-v6 column-rename-bare-D-4, a cat of
+        # SKILL.md, and lskill2 launch-share-page-D-3, a grep): 10 in the stored runs.
+        self.assertEqual(r.hook_denials([result("Exit code 2\n---\nname: data-layer\n`[practices:L2:data-layer:<id>]` names")]), 0)
+        self.assertEqual(r.hook_denials([result(f"Exit code 1\n{text}")]), 0)
 
     def test_bar(self):
         r = self.harness

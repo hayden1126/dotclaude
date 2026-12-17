@@ -31,13 +31,14 @@ it): `**` spans folders, `*` and `?` stay within one, `{a,b}` is alternation, an
          occurrence, every one with `replace_all`). When the file can't be read or an old_string
          isn't in it, after is the new text alone, logged as `fragment-only` (not an engine
          error, so the health line doesn't count it).
-An event fires when a glob matches the path or a content regex matches after, so an edit deep in
-an existing "use server" file is still that event. A rule fires when `paths` (when given) match,
-`when` matches new (only newly written code triggers), and neither `unless` nor an inline
-`practices-allow: <id>` is in after (a guard elsewhere in the file counts). Scanned text is capped
-at CONTENT_MAX characters and each line at LINE_MAX. The token `{auth_helpers}` inside a regex
-expands to an alternation of AUTH_HELPERS plus the repo's `[auth] helpers`, each regex-escaped,
-so SEC-01 can name a repo's own auth helper.
+An event fires when a glob matches the path or a content regex matches after, so an edit deep in an
+existing "use server" file is still that event. A .md's text is no event, at an edit or in a PR: it
+describes code (is_doc; editing a plan under ~/.claude/plans still is one). The rules still read
+it. A rule fires when `paths` (when given) match, `when` matches new (only newly written code
+triggers), and neither `unless` nor an inline `practices-allow: <id>` is in after (a guard
+elsewhere in the file counts). Scanned text is capped at CONTENT_MAX characters and each line at
+LINE_MAX. The token `{auth_helpers}` inside a regex expands to an alternation of AUTH_HELPERS plus
+the repo's `[auth] helpers`, each regex-escaped, so SEC-01 can name a repo's own auth helper.
 
 Skills are found in ${CLAUDE_CONFIG_DIR:-~/.claude}/skills/*/ and in <project>/.claude/skills/*/,
 links followed. An edit, commit, push or PR call runs twice, installed skills first, and stops at the
@@ -175,7 +176,8 @@ Each level reads commits, never the index or the working tree:
         says so in the deny, since it may be another branch's PR); each choice is logged. The
         files changed since the merge base with --base, else origin/HEAD, origin/main,
         origin/master (none: logged, allowed), are matched against every skill's L1 events
-        (paths, and content on either end of each change, so code a PR takes away counts).
+        (paths, and content on either end of each change, so code a PR takes away counts; of a
+        .md, only the path).
         Denied once per touched skill and head unless
         the transcript (or the parent's, for a subagent) holds an Agent or Task call whose
         prompt has that head's marker, `[practices:review:<sha12>]`, so a review clears only
@@ -218,18 +220,23 @@ commit's added lines (lines its blob has that the parent's doesn't, by count and
 trailing \\r: a moved line isn't new, nor is a CRLF rewrite) of regular files matching `paths`,
 `unless` and practices-allow on the blob the commit leaves. A file added where the same commit
 deleted one with the same basename (a rename with edits) is diffed against the deleted blob,
-or scanned as all new when that blob is over the size caps (a changed file whose old blob is
-over them is skipped, logged).
-Merges, pure renames (the same blob), symlinks and binaries are skipped; at most MAX_COMMITS
-commits and BYTES_MAX blob bytes, a cut logged as scan-truncated. When the time budget runs
-out mid-scan (logged as scan-truncated), the level denies or tells once on what it read,
+or scanned as all new when that blob is over SCAN_FILE_MAX (a changed file whose old blob is
+over it is skipped, logged).
+Merges, pure renames (the same blob), symlinks and binaries are skipped, and so is a blob over
+SCAN_FILE_MAX, logged by path. At most MAX_COMMITS commits are scanned, a cut logged as
+scan-truncated; their files are read in rounds of BYTES_MAX until the time budget ends: newest
+commit first, with every file that has a version over FILE_MAX to read after the rest. A line rule
+reads the first LINE_MAX characters of every added line (a longer line's cut isn't logged),
+CONTENT_MAX characters at a time; a whole-file rule reads the first CONTENT_MAX characters of the
+added lines, its guards the whole file, and it skips a file over FILE_MAX (logged by path). When it
+runs out mid-scan (logged as scan-truncated), the level denies or tells once on what it read,
 saying some commits weren't read, and keeps the range's cut key
-(`<level>|engine|cut|-|sha1(the git dir and the commits)`), so a resend of the same range
-passes unscanned (a cut before the commits were listed keeps a key ending in `unread`, which no
-resend meets, so the resend scans them);
-with nothing read the call is allowed. L3s and push also
-run SEC-60, the engine's own rule: a lockfile changed in the range (LOCKFILES, requirements*.txt)
-with no audit Bash call (AUDIT) in the transcript or, for a subagent, the parent's.
+(`<level>|engine|cut|-|sha1(the git dir and the commits)`), so a resend of the same range passes
+unscanned (a cut before the commits were listed keeps a key ending in `unread`, which no resend
+meets, so the resend scans them); with nothing found the call is allowed, and a deny by another
+check in the same pass names the cut. L3s and push also run SEC-60, the engine's own rule: a
+lockfile changed in the range (LOCKFILES, requirements*.txt) with no audit Bash call (AUDIT) in the
+transcript or, for a subagent, the parent's.
 A finding's key is `<level>|<skill>|<rule>|<path>|sha1(the stripped line)`; a level denies or
 tells only the findings whose key is new for this session and agent (the denies/ state file),
 so the resend passes and a partial fix re-tells only what is new. An L2 deny also records a
@@ -323,7 +330,9 @@ except ValueError:
     pass
 GH_PATHS = ("/usr/bin/gh", "/usr/local/bin/gh", "/opt/homebrew/bin/gh")
 CONTENT_MAX = 256 << 10
-FILE_MAX = 1 << 20  # bytes of the current file read to apply an Edit; scans still cap at CONTENT_MAX
+FILE_MAX = 1 << 20  # bytes of the current file read to apply an Edit; an edit's own scan still
+# caps at CONTENT_MAX
+SCAN_FILE_MAX = 8 << 20  # bytes of a file a commit, push or PR scan reads for its line rules
 LINE_MAX = 4000
 # Patterns' \\s* cross lines, so a whitespace run across lines costs each of them n^2 wherever a
 # literal comes before it, past any line cap. No pattern needs one this long: past it, such a run
@@ -376,7 +385,10 @@ def state_dir():
 
 
 def log(kind, detail):
-    """One line in errors.log; kind is what the startup health line counts."""
+    """One line in errors.log; kind is what the startup health line counts. A line break in detail
+    (a repo can put one in a path) is escaped, every kind new_errors splits on, so it can't start
+    a line of its own."""
+    detail = "\\n".join(detail.splitlines())
     try:
         d = state_dir()
         os.makedirs(d, exist_ok=True)
@@ -520,10 +532,10 @@ def squeeze(text):
     return WS_RUN.sub(_cut_run, text)
 
 
-def scan_text(content):
-    """The content as scanned: CONTENT_MAX characters, each line cut to LINE_MAX, each whitespace
+def scan_text(content, limit=CONTENT_MAX):
+    """The content as scanned: limit characters, each line cut to LINE_MAX, each whitespace
     run across lines to WS_RUN_MAX line breaks."""
-    return squeeze("\n".join(line[:LINE_MAX] for line in content[:CONTENT_MAX].split("\n")))
+    return squeeze("\n".join(line[:LINE_MAX] for line in content[:limit].split("\n")))
 
 
 LITERAL_MIN = 3  # characters: a shorter literal is in most files, so looking for it saves nothing
@@ -616,14 +628,17 @@ def rule_fires(rule, rel, text, helpers=(), crumb=None, after_text=None, after=N
 def line_hits(rule, lines, helpers=()):
     """[(number, line)] that a `scope = "line"` rule flags: `when` matches the line, and neither
     `unless` nor `practices-allow: <id>` is on that same line."""
-    out = []
-    for n, line in lines:
-        if not guarded(rule["when"], line, helpers, rule["id"]) or allowed(rule["id"], line):
-            continue
-        if excused(rule, line, helpers):
-            continue
-        out.append((n, line))
-    return out
+    when = compiled(rule, helpers)
+    return [(n, line) for n, line in lines if when.search(line) and not allowed(rule["id"], line)
+            and not excused(rule, line, helpers)]
+
+
+def compiled(rule, helpers):
+    """A rule's `when`, expanded and compiled once for all the lines or text it will search."""
+    try:
+        return re.compile(expand(rule["when"], helpers), re.MULTILINE)
+    except (re.error, RecursionError, TypeError, ValueError, OverflowError) as e:
+        raise PatternError(f"{rule['id']}: {type(e).__name__}: {e}") from e
 
 
 def file_hits(rule, lines, blob, helpers=()):
@@ -635,7 +650,7 @@ def file_hits(rule, lines, blob, helpers=()):
     hits = when_lines(rule, lines, helpers)
     if not hits:
         return []
-    if allowed(rule["id"], blob) or excused(rule, scan_text(blob), helpers):
+    if allowed(rule["id"], blob) or excused(rule, scan_text(blob, FILE_MAX), helpers):
         return []
     return hits
 
@@ -655,11 +670,7 @@ def when_lines(rule, lines, helpers=()):
     for item in kept:
         starts.append(pos)
         pos += len(item[2]) + 1
-    try:
-        found = {bisect_right(starts, m.start()) - 1
-                 for m in re.finditer(expand(rule["when"], helpers), text, re.MULTILINE)}
-    except (re.error, RecursionError, TypeError, ValueError, OverflowError) as e:
-        raise PatternError(f"{rule['id']}: {type(e).__name__}: {e}") from e
+    found = {bisect_right(starts, m.start()) - 1 for m in compiled(rule, helpers).finditer(text)}
     return [lines[k] for k in sorted(found)]
 
 
@@ -1452,25 +1463,20 @@ class Repo:
             i += 2
         return out
 
-    def blobs(self, oids, each_max, total_max):
-        """({oid: bytes}, [oids left out for size]) for the blobs, each at most each_max bytes
-        and all together at most total_max."""
+    def sizes(self, oids):
+        """{oid: bytes} of the blobs among oids; one git can't find, or no blob, is left out."""
         oids = list(dict.fromkeys(o for o in oids if o and set(o) != {"0"}))
         if not oids:
-            return {}, []
+            return {}
         check = self.run("cat-file", "--batch-check", stdin="\n".join(oids).encode() + b"\n")
-        keep, skipped, total = [], [], 0
-        for line in check.decode().splitlines():
-            f = line.split()
-            if len(f) == 3 and f[1] == "blob" and int(f[2]) <= each_max \
-                    and total + int(f[2]) <= total_max:
-                keep.append(f[0])
-                total += int(f[2])
-            elif f:
-                skipped.append(f[0])
-        if not keep:
-            return {}, skipped
-        data = self.run("cat-file", "--batch", stdin="\n".join(keep).encode() + b"\n")
+        rows = [line.split() for line in check.decode().splitlines()]
+        return {f[0]: int(f[2]) for f in rows if len(f) == 3 and f[1] == "blob"}
+
+    def read(self, oids):
+        """{oid: bytes} of the blobs, all held at once: the caller bounds them by sizes()."""
+        if not oids:
+            return {}
+        data = self.run("cat-file", "--batch", stdin="\n".join(oids).encode() + b"\n")
         out, pos = {}, 0
         while pos < len(data):
             nl = data.index(b"\n", pos)
@@ -1480,7 +1486,20 @@ class Repo:
             size = int(head[2])
             out[head[0]] = data[nl + 1:nl + 1 + size]
             pos = nl + 1 + size + 1
-        return out, skipped
+        return out
+
+    def blobs(self, oids, each_max, total_max):
+        """({oid: bytes}, [oids left out for size]) for the blobs, each at most each_max bytes
+        and all together at most total_max."""
+        oids = list(dict.fromkeys(o for o in oids if o and set(o) != {"0"}))
+        sizes, keep, skipped, total = self.sizes(oids), [], [], 0
+        for oid in oids:
+            if oid in sizes and sizes[oid] <= each_max and total + sizes[oid] <= total_max:
+                keep.append(oid)
+                total += sizes[oid]
+            else:
+                skipped.append(oid)
+        return self.read(keep), skipped
 
 
 # ---------------------------------------------------------------- PreToolUse
@@ -1557,6 +1576,18 @@ def relative(path, project):
     return path if rel.startswith("..") else rel.replace(os.sep, "/")
 
 
+def is_doc(path):
+    """Whether only the path of the file there is matched against the events: a .md, whose text
+    describes code rather than being it. Not a plan under ~/.claude/plans, which is where a design
+    is picked, so editing it still loads the skill. An .mdx holds components, so it is code.
+    Known limits: a .md a site generator compiles (VitePress, Docusaurus) can hold code that no
+    event sees, and a plan in a repo's own `plansDirectory` is a doc. No repo here had either on
+    2026-12-16; one that does needs its .md or its plans folder kept out of this."""
+    plans = os.path.join(config_home(), "plans")
+    planned = os.path.isabs(path) and relative(path, plans) != path
+    return path.lower().endswith(".md") and not planned
+
+
 def run_patterns(items, fn, cut=False):
     """[item for item in items if fn(item)], each inside its own guard; a throwing pattern is
     logged and skipped, and once the budget is spent the rest are skipped and logged (with
@@ -1571,7 +1602,7 @@ def run_patterns(items, fn, cut=False):
         except PatternError as e:
             log("pattern-skipped", str(e))
         except Budget:
-            left = ", ".join(f"{s['name']}:{x['id']}" for s, x in items[n:])
+            left = ", ".join(dict.fromkeys(f"{x[0]['name']}:{x[1]['id']}" for x in items[n:]))
             log("budget-spent", f"after {BUDGET}s, skipped {left}")
             if cut:
                 raise
@@ -1636,7 +1667,8 @@ def pre_tool_use(event):
     events = [(s, ev) for s in skills.values() for ev in s["events"] if not is_off(cfg, s, ev["id"])]
     rules = [(s, r) for s in skills.values() for r in s["rules"]
              if "edit" in r.get("at", AT) and not is_off(cfg, s, r["id"])]
-    fired = run_patterns(events, lambda x: event_fires(x[1], rel, after_text, helpers, CRUMB))
+    event_text = "" if is_doc(path) else after_text
+    fired = run_patterns(events, lambda x: event_fires(x[1], rel, event_text, helpers, CRUMB))
 
     m, f = open_transcript(event)
     reason, keys = None, []
@@ -1707,7 +1739,7 @@ def pre_tool_use(event):
 # ---------------------------------------------------------------- Bash: L3s, push, L3r
 
 MAX_COMMITS = 50   # commits scanned per call, newest first
-BYTES_MAX = 4 << 20  # blob bytes a scan reads per call, and L3r's file read holds at a time
+BYTES_MAX = 4 << 20  # blob bytes a scan or L3r's file read holds at a time (read_rounds)
 LOCKFILES = {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "poetry.lock", "uv.lock",
              "Pipfile.lock", "Cargo.lock", "Gemfile.lock", "composer.lock", "go.sum"}
 LOCK_GLOB = re.compile(r"requirements[^/]*\.txt")
@@ -1754,11 +1786,42 @@ def added_lines(old, new):
     return out
 
 
-def text_of(data):
-    """A blob as text, or None for a binary one."""
+def text_of(data, limit=CONTENT_MAX):
+    """A blob as text, its first limit characters, or None for a binary one."""
     if data is None or b"\0" in data[:8000]:
         return None
-    return data.decode("utf-8", "replace")[:CONTENT_MAX]
+    return data.decode("utf-8", "replace")[:limit]
+
+
+def pieces(lines):
+    """[(number, line)] in lists of at most CONTENT_MAX characters with their line breaks; a
+    longer line gets a list of its own."""
+    out, size = [], 0
+    for item in lines:
+        if not out or size + len(item[1]) + 1 > CONTENT_MAX:
+            out.append([])
+            size = 0
+        out[-1].append(item)
+        size += len(item[1]) + 1  # its line break
+    return out
+
+
+def read_rounds(files, sizes):
+    """(files, the oids to read for them) per round, the files ((commit, path, old blob, new
+    blob, paired)) in order: a round's blobs hold at most BYTES_MAX together, and a file's two
+    blobs share one, so a pair over that gets a round of its own. A blob over SCAN_FILE_MAX, or
+    one sizes doesn't name, is left out of its round."""
+    batch, oids, total = [], set(), 0
+    for f in files:
+        own = {o for o in f[2:4] if sizes.get(o, SCAN_FILE_MAX + 1) <= SCAN_FILE_MAX}
+        if batch and total + sum(sizes[o] for o in own - oids) > BYTES_MAX:
+            yield batch, oids
+            batch, oids, total = [], set(), 0
+        total += sum(sizes[o] for o in own - oids)
+        oids |= own
+        batch.append(f)
+    if batch:
+        yield batch, oids
 
 
 class Finding:
@@ -2114,7 +2177,7 @@ def commit_rules(skills, cfg, line_only=False):
 
 def scan(repo, spec, rules, level, ctx, lockfiles=True):
     """([Finding], cut) for what the commits of rev-list spec add (merges left out, the newest
-    MAX_COMMITS, BYTES_MAX of blobs), skipping pure renames and anything but regular files.
+    MAX_COMMITS), skipping pure renames and anything but regular files of up to SCAN_FILE_MAX.
     With lockfiles, a changed lockfile with no audit in the transcripts is a SEC-60 finding.
     cut is None when the scan read all it meant to. When the time budget ran out mid-scan
     (logged as scan-truncated), the findings are those read before it and cut is the range's
@@ -2176,12 +2239,13 @@ def _scan(repo, commits, more, rules, level, ctx, lockfiles, found):
         for status, omode, _, ooid, _, path in changes:
             if status == "D" and omode in ("100644", "100755") and ooid not in moved:
                 deleted.setdefault(path.rsplit("/", 1)[-1], []).append(ooid)
-        for status, _, nmode, ooid, noid, path in changes:
+        for status, omode, nmode, ooid, noid, path in changes:
             if status not in ("A", "M", "T") or nmode not in ("100644", "100755"):
                 continue
             if status == "A" and noid in gone:
                 continue  # a pure rename: the same blob under a new name
-            old, paired = (ooid if status != "A" else None), False
+            # An added file has no old text, nor has one that was a link or a submodule.
+            old, paired = (ooid if omode in ("100644", "100755") else None), False
             if status == "A" and deleted.get(path.rsplit("/", 1)[-1]):
                 old, paired = deleted[path.rsplit("/", 1)[-1]].pop(0), True
             files.append((commit, path, old, noid, paired))
@@ -2194,38 +2258,71 @@ def _scan(repo, commits, more, rules, level, ctx, lockfiles, found):
         check_budget("changed-file list")
         if any(not r.get("paths") or path_matches(r["paths"], f[1]) for _, r in rules):
             wanted.append(f)
-    blobs, skipped = repo.blobs([x for _, _, o, n, _ in wanted for x in (n, o)], FILE_MAX,
-                                BYTES_MAX)
-    if skipped:
-        log("scan-truncated", f"{level}: {len(skipped)} blobs over the size caps were not read")
-    cut = 0
-    for commit, path, ooid, noid, paired in wanted:
-        new = text_of(blobs.get(noid))
-        if new is None:
-            continue
-        if ooid and ooid not in blobs and paired:
-            ooid = None  # a guess at a rename: unread, the file is scanned as all new
-        elif ooid and ooid not in blobs:
-            cut += 1  # unread, the old blob would make every line of the file read as added
-            continue
-        old = text_of(blobs[ooid]) if ooid else ""
-        added = added_lines(old or "", new)
-        if not added:
-            continue
-        mine = [(s, r) for s, r in rules if not r.get("paths") or path_matches(r["paths"], path)]
+    sizes = repo.sizes([x for _, _, o, n, _ in wanted for x in (n, o)])
+    over = [path for _, path, o, n, _ in wanted
+            if any(x and sizes.get(x, SCAN_FILE_MAX + 1) > SCAN_FILE_MAX for x in (o, n))]
+    if over:
+        log("scan-truncated", f"{level}: a version over {SCAN_FILE_MAX >> 20} MB, or one git "
+            f"couldn't find, was not read: {some(over)}")
+    # Files with a big version to read last (sorted keeps the order otherwise): one can spend the
+    # budget, which would leave the small files behind it unread.
+    wanted.sort(key=lambda f: any(FILE_MAX < sizes.get(o, 0) <= SCAN_FILE_MAX for o in f[2:4]))
+    cut, partly = [], []
+    try:
+        _scan_files(repo, wanted, sizes, rules, level, ctx, found, cut, partly)
+    finally:  # what a spent budget left unread is no reason to lose these
+        if cut:
+            log("scan-truncated", f"{level}: {len(cut)} changed files were not scanned: their old "
+                "blob was over the size caps, so what they add can't be told")
+        if partly:
+            log("scan-partial", f"{level}: a big file or change, read line by line only past "
+                f"{CONTENT_MAX >> 10} KB of added text or {FILE_MAX >> 20} MB: {some(partly)}")
 
-        def hits(item, path=path, added=added, new=new):
-            s, r = item
-            CRUMB.mark(path, level, r["id"])
-            got = (line_hits(r, added, ctx["helpers"]) if r.get("scope") == "line"
-                   else file_hits(r, added, new, ctx["helpers"]))
-            found.extend(Finding(level, s, r, path, n, line, commit) for n, line in got)
-            return False
 
-        run_patterns(mine, hits, cut=True)
-    if cut:
-        log("scan-truncated", f"{level}: {cut} changed files were not scanned: their old blob "
-            "was over the size caps, so what they add can't be told")
+def _scan_files(repo, wanted, sizes, rules, level, ctx, found, cut, partly):
+    """Reads and scans the wanted files in rounds, appending to found, to cut each path skipped
+    for its old blob, and to partly each path whose whole-file rules didn't read all it adds."""
+    for batch, oids in read_rounds(wanted, sizes):
+        blobs = repo.read(oids)
+        for commit, path, ooid, noid, paired in batch:
+            check_budget("changed files")
+            new = text_of(blobs.get(noid), SCAN_FILE_MAX)
+            if new is None:
+                continue
+            if ooid and ooid not in blobs and paired:
+                ooid = None  # a guess at a rename: unread, the file is scanned as all new
+            elif ooid and ooid not in blobs:
+                cut.append(path)  # with it unread, every line of the file would read as added
+                continue
+            old = text_of(blobs[ooid], SCAN_FILE_MAX) if ooid else ""
+            added = added_lines(old or "", new)
+            if not added:
+                continue
+            mine = [(s, r) for s, r in rules if not r.get("paths") or path_matches(r["paths"], path)]
+            # A line rule reads every piece, each on its own clock. A whole-file rule costs seconds
+            # a MB, so it reads the first piece, and no file over FILE_MAX.
+            parts = pieces(added)
+            whole = parts[:1] if sizes[noid] <= FILE_MAX else []
+            if len(whole) < len(parts) and any(r.get("scope") != "line" for _, r in mine):
+                partly.append(path)
+            items = [(s, r, part) for s, r in mine
+                     for part in (parts if r.get("scope") == "line" else whole)]
+
+            def hits(item, commit=commit, path=path, new=new):
+                s, r, part = item
+                CRUMB.mark(path, level, r["id"])
+                got = (line_hits(r, part, ctx["helpers"]) if r.get("scope") == "line"
+                       else file_hits(r, part, new, ctx["helpers"]))
+                found.extend(Finding(level, s, r, path, n, line, commit) for n, line in got)
+                return False
+
+            run_patterns(items, hits, cut=True)
+
+
+def some(paths):
+    """Up to five paths, each once, and how many more there are."""
+    paths = list(dict.fromkeys(paths))
+    return ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
 
 
 def fresh(findings, event, repo, project):
@@ -2275,14 +2372,19 @@ def context(event, cfg, ts, project):
 
     return {"cfg": cfg, "helpers": cfg["helpers"], "audited": was_audited,
             "seen": state_keys(event), "project": project, "command": command_of(event),
-            "cut": None, "cut_at": None}
+            "cut": None, "cut_at": None, "spent": False}
 
 
-CUT_NOTE = ("The time budget ran out before this check read every commit, so some weren't "
-            "checked; these are the findings it read.")
+CUT = "The time budget ran out before this check read every commit, so some weren't checked"
+CUT_NOTE = CUT + "; these are the findings it read."
+CUT_PASS = "A resend over the same commits passes the unread ones unscanned."
+CUT_CHECK = "A resend checks the unread ones if it has time."
+UNSCANNED = "The PR's commits weren't scanned either"  # a review block's own word for a cut
 LEFT_NOTE = "The pushes and PR calls after that point in this command weren't checked either; "
-LEFT_PASS = "resending it unchanged passes them too."
+LEFT_PASS = "the same command resent passes them, and an edited one has them checked."
 LEFT_CHECK = "a resend checks them if it has time."
+SPENT_NOTE = ("The time budget ran out before this check got through every push and PR call in this "
+              "command; a resend checks the rest if it has time.")
 UNREAD = "unread"  # ends the cut key of a scan that never listed its commits: no resend meets it
 
 
@@ -2499,6 +2601,7 @@ def push_gate(event, pushes, skills, cfg, ts, ctx, bounds):
                 break
     except Budget as e:
         log("budget-spent", f"after {BUDGET}s, in the push {e}; the pushes left went unchecked")
+        ctx["spent"] = True
     return out, cuts
 
 
@@ -2657,6 +2760,7 @@ def l3r(event, ghs, skills, cfg, ts, ctx, bounds, first=0):
     except Budget as e:
         log("budget-spent", f"after {BUDGET}s, in the L3r {e}; the PR calls left went "
             "unchecked")
+        ctx["spent"] = True
     return out
 
 
@@ -2748,8 +2852,9 @@ def versions(rows):
 def watched(repo, files, events, cfg):
     """{skill name: (skill, its paths)} among files, a list of (path, blob), that fire an event;
     Budget when there isn't time to read them all. BYTES_MAX of blobs are held at a time. Of a
-    file over FILE_MAX, only the path is matched."""
+    file over FILE_MAX or a doc, only the path is matched."""
     hits = {}
+    files = [(path, None if is_doc(path) else oid) for path, oid in files]
     while files:
         blobs, skipped = repo.blobs([oid for _, oid in files], FILE_MAX, BYTES_MAX)
         later = set(skipped) if blobs else ()  # no blob read: those left are all over FILE_MAX
@@ -2836,9 +2941,8 @@ def review_block(touched, mb, head, branch, shown=8, prior=None, beside=None):
             if all(p for _, p in touched) else
             "[practices:L3r] This check ran out of time before it had read all this PR changes, "
             "so it can't tell which practices skills own it. Start a reviewer (the Agent tool) "
-            "with the block below in its prompt, fix what it reports, then resend. The PR's "
-            "commits weren't scanned either, so the resend may be stopped once for what a rule "
-            "flags in them.")
+            "with the block below in its prompt, fix what it reports, then resend. "
+            f"{UNSCANNED}, so the resend may be stopped once for what a rule flags in them.")
     return lead + "\n\n" + "\n\n".join(parts)
 
 
@@ -3734,7 +3838,7 @@ def bash_pre(event):
                 "still scans the commits already made that no remote has, and stops the resend "
                 "once for any finding in them; what the new commit adds is only told after it "
                 "is made.")
-    reasons, keys, cut_keys, checks = [], [], [], []
+    reasons, keys, cut_keys, checks, spent = [], [], [], [], False
     try:
         bounds = bounds_of(project)
         checks = skipped_checks(event, ghs, cfg, bounds)
@@ -3774,24 +3878,33 @@ def bash_pre(event):
                     levels = ["push"] * len(pushes) + ["L3r"] * len(ghs)
                     left = [unchecked_key(ctx, lv, n) for n, lv in enumerate(levels)
                             if n > ctx["cut_at"]]
+                    listed = not ctx["cut"].endswith(f"|{UNREAD}")
+                    if reasons and (listed or not any(UNSCANNED in r for r in reasons)):
+                        named = any(CUT_NOTE in r for r in reasons)
+                        reasons.append(("" if named else f"{CUT}. ")
+                                       + (CUT_PASS if listed else CUT_CHECK))
                     if left:
-                        listed = not ctx["cut"].endswith(f"|{UNREAD}")
                         log("scan-truncated", f"{len(left)} later calls in this command went "
                             "unchecked after the cut; a resend "
                             + ("passes them unscanned" if listed else "checks them if it has time"))
                         cut_keys += left
                         if reasons:
                             reasons.append(LEFT_NOTE + (LEFT_PASS if listed else LEFT_CHECK))
+                # With no reason yet, the cut is named only if the `Skipped:` check below denies.
+                spent = ctx["spent"] or (ctx["cut_at"] is not None and not reasons)
     except Budget as e:
         log("budget-spent", f"after {BUDGET}s, in the Bash check's {e}; the rest went unchecked")
-        reasons = []
+        reasons, spent = [], True
     except GitError as e:
         log("git-skipped", f"Bash check: {e}")
         reasons = []
-    # A cut scan's key rides on any deny of this call, so its resend passes that range unscanned.
+    # A cut scan's key rides on a deny for a finding or a review, so the resend passes that range
+    # unscanned. A deny for the `Skipped:` line alone keeps no key, so its resend is scanned.
     if reasons and not state_add(event, keys + cut_keys):  # an unkept key: allow, logged
         reasons = []
     reasons += skipped_reasons(checks)  # needs no key, so it stands when the others are dropped
+    if spent and reasons:
+        reasons.append(SPENT_NOTE)
     return deny("\n\n".join(reasons)) if reasons else None
 
 
@@ -4022,8 +4135,8 @@ LABELS = {"skill-disabled": ("skill disabled", "skills disabled"),
           "project-unknown": ("edit without a project dir", "edits without a project dir")}
 # For debugging, never an engine error: a deliberate choice (a delete push sends nothing to
 # scan), not a check that failed open.
-QUIET = {"fragment-only", "bash-unparsed", "l3r-target", "l3r-reuse", "push-unscanned",
-         "gh-publish-yield", "handoff-gate-yield"}
+QUIET = {"fragment-only", "scan-partial", "bash-unparsed", "l3r-target", "l3r-reuse",
+         "push-unscanned", "gh-publish-yield", "handoff-gate-yield"}
 
 
 def new_errors(d):

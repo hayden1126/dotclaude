@@ -259,6 +259,42 @@ class L1(Base):
     def test_a_file_outside_every_event_passes(self):
         self.assertIsNone(self.fire("lib/util.ts", "export const x = 1\n"))
 
+    def test_a_docs_text_is_no_event(self):
+        # 67 of 149 L1 denies in 30 days of real repos were on docs that only describe code.
+        for tool in ("Write", "Edit", "MultiEdit"):
+            for rel in ("docs/x.md", "STATUS.md", "docs/X.MD"):
+                with self.subTest(tool=tool, rel=rel):
+                    self.assertIsNone(self.fire(rel, "'use server'\n", tool=tool))
+        for rel in ("docs/x.ts", "docs/x.mdx", "docs/x.md.ts", "docs/md"):  # not docs
+            with self.subTest(rel=rel):
+                self.assertIsNotNone(self.fire(rel, "'use server'\n", session_id=f"s-{rel}"))
+
+    def test_a_doc_at_an_events_path_is_still_the_event(self):
+        self.assertIsNotNone(self.fire("pages/api/notes.md", "what each one does\n"))
+
+    def test_a_plans_text_is_still_an_event(self):
+        # A plan is where the design is picked, so it loads the skill before the code exists.
+        plans = os.path.join(self.config, "plans")
+        os.makedirs(plans)
+        link = os.path.join(self.tmp, "linked")
+        os.symlink(self.config, link)
+        for n, path in enumerate((os.path.join(plans, "p.md"), f"{link}/plans/p.md")):
+            with self.subTest(path=path):
+                self.assertIsNotNone(self.fire(path, "'use server'\n", session_id=f"s-plan-{n}"))
+        self.assertIsNone(self.fire(os.path.join(self.config, "plans-old", "p.md"),
+                                    "'use server'\n"))
+        self.skill("demo", DEMO, where="user")
+        self.env["CLAUDE_PROJECT_DIR"] = self.home  # a session started in ~
+        self.assertIsNotNone(self.fire(os.path.join(plans, "p.md"), "'use server'\n",
+                                       session_id="s-plan-home"))
+
+    def test_a_key_in_a_doc_is_still_denied(self):
+        shutil.copytree(os.path.join(REPO, "skills", "auth-secrets"),
+                        os.path.join(self.config, "skills", "auth-secrets"))
+        key = expand_keys("Set `STRIPE_KEY={key:stripe}` and run the app.\n")
+        self.assertIn("[practices:L2:auth-secrets:SEC-41:docs/setup.md]",
+                      self.fire("docs/setup.md", key))
+
     def test_bash_passes_unchecked(self):
         out = self.run_hook({"session_id": SID, "transcript_path": self.transcript,
                              "cwd": self.proj, "hook_event_name": "PreToolUse",
@@ -1575,7 +1611,8 @@ def check_samples(sample_file, skill_dir):
             got = bool(PC.bash_lines(item, PC.bash_text(content)))
         else:
             fn = PC.event_fires if s["kind"] == "event" else PC.rule_fires
-            got = fn(item, s["path"], PC.scan_text(content))
+            doc = s["kind"] == "event" and PC.is_doc(s["path"])  # as the hook reads it
+            got = fn(item, s["path"], "" if doc else PC.scan_text(content))
         if got != s["fires"]:
             wrong.append(f"{s['kind']} {s['id']} on {s.get('path', 'a Bash call')}: fired={got}, "
                          f"want {s['fires']}")
@@ -1701,9 +1738,12 @@ class Shipped(unittest.TestCase):
                         "path = 'lib/a.ts'\ncontent = 'x({ ...body })'\n"
                         "[[sample]]\nkind = 'rule'\nid = 'SEC-01'\nfires = false\n"
                         "path = 'app/route.ts'\ncontent = 'export async function GET() "
-                        "{ await auth() }'\n")
+                        "{ await auth() }'\n"
+                        "[[sample]]\nkind = 'event'\nid = 'route-handler'\nfires = true\n"
+                        "path = 'docs/a.md'\ncontent = '\"use server\"'\n")  # only its path counts
             self.assertEqual(check_samples(samples, skill),
-                             ["rule SEC-17 on lib/a.ts: fired=True, want False"])
+                             ["rule SEC-17 on lib/a.ts: fired=True, want False",
+                              "event route-handler on docs/a.md: fired=False, want True"])
 
     def test_key_placeholders_expand_to_key_shapes(self):
         shapes = {"aws": r"\bAKIA[0-9A-Z]{16}\b", "github": r"\bghp_[A-Za-z0-9]{36}\b",
@@ -2469,6 +2509,11 @@ class L3s(BashBase):
         told = self.committed(**{"a.ts": "x(pick(body))\n", "b.ts": "y({ ...body, z })\n"})
         self.assertIn("b.ts:1", told)
         self.assertNotIn("a.ts", told)
+
+    def test_a_key_in_a_doc_is_told(self):
+        self.skill("keys", KEYS, where="user")
+        self.assertIn("KEY-1 (keys) at docs/setup.md:1",
+                      self.committed(**{"docs__setup.md": "Set TOKEN_ABCDEFGH first.\n"}))
 
     def test_a_finding_accepted_at_l2_is_skipped(self):
         self.loaded()
@@ -3383,6 +3428,34 @@ class L3r(BashBase):
         self.assertIsNone(self.pre("gh pr ready", session_id="s-carry"))
         self.assertIn("l3r-reuse", self.log())
         self.assertNotIn("l3r", (self.start("startup") or {}).get("systemMessage", ""))
+
+    def test_a_docs_text_asks_for_no_review(self):
+        # 55 of 139 review asks in 30 days named docs alone.
+        self.sh("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.commit(**{"docs__x.md": "'use server'\n"})
+        self.assertIsNone(self.pre("gh pr ready", session_id="s-doc"))
+        self.commit(**{"lib__act.ts": "'use server'\n"})
+        reason = self.pre("gh pr ready", session_id="s-doc-and-code")
+        self.assertIn("for lib/act.ts:", reason)
+        self.assertNotIn("docs/x.md", reason)
+
+    def test_a_docs_text_after_a_review_keeps_the_clearance(self):
+        self.review()
+        self.commit(**{"docs__x.md": "'use server'\n"})
+        self.assertIsNone(self.pre("gh pr ready", session_id="s-doc-carry"))
+        self.assertIn("l3r-reuse", self.log())
+
+    def test_a_doc_renamed_to_code_asks_for_a_review(self):
+        self.commit(**{"notes.md": "'use server'\n"})
+        self.sh("update-ref", "refs/remotes/origin/main", "HEAD")
+        os.remove(os.path.join(self.repo, "notes.md"))
+        self.commit(**{"notes.ts": "'use server'\n"})
+        self.assertIn("for notes.ts:", self.pre("gh pr ready", session_id="s-doc-renamed"))
+
+    def test_a_doc_at_an_events_path_still_asks_for_a_review(self):
+        self.sh("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.commit(**{"pages__api__notes.md": "what each one does\n"})
+        self.assertIn("for pages/api/notes.md:", self.pre("gh pr ready", session_id="s-doc-path"))
 
     def test_a_watched_change_after_a_review_asks_for_the_delta_alone(self):
         prior = self.sh("rev-parse", "HEAD")
@@ -4337,6 +4410,11 @@ class Budgets(BashBase):
 
         return mock.patch.object(PC.CRUMB, "mark", mark)
 
+    def line_rule(self):
+        """A `scope = "line"` rule, the only kind a file over FILE_MAX meets, so cut_at sees one."""
+        self.skill("keys", 'skill = "keys"\n[[rule]]\nid = "K-1"\nscope = "line"\n'
+                           'when = "LIVEKEY[0-9]{4}"\nsay = "s"\n')
+
     def test_a_scan_cut_short_denies_once_on_what_it_read_and_the_resend_passes(self):
         # Review round 2, low 5: a partial scan denied, and a resend that got further was
         # denied again. Now a cut scan denies once on what it read, keyed on repo and range.
@@ -4351,6 +4429,8 @@ class Budgets(BashBase):
             self.assertIn("a.ts:1", reason)
             self.assertNotIn("b.ts", reason)
             self.assertIn("some weren't checked", reason)
+            self.assertIn(PC.CUT_PASS, reason)
+            self.assertEqual(reason.count(PC.CUT), 1)
             self.assertIsNone(self.call(PC.pre_tool_use, "git push", "b-cut"))
         self.assertIn("resent after a scan the time budget cut short", self.log())
         self.assertIsNone(self.call(PC.pre_tool_use, "git push", "b-cut"))  # same range
@@ -4369,6 +4449,7 @@ class Budgets(BashBase):
         self.assertIn("d.ts:1", told)
         self.assertNotIn("e.ts", told)
         self.assertIn("some weren't checked", told)
+        self.assertNotIn(PC.CUT_PASS, told)  # nothing resends a commit's tell
 
     def test_the_calls_a_cut_leaves_unchecked_pass_on_the_resend_as_the_deny_says(self):
         # Review round 3, low 1: after a cut the PR call in the same command got no budget, so
@@ -4389,7 +4470,7 @@ class Budgets(BashBase):
                 "hookSpecificOutput"]["permissionDecisionReason"]
         self.assertIn("a.ts:1", reason)
         self.assertIn("some weren't checked", reason)
-        self.assertIn("resending it unchanged passes them too", reason)
+        self.assertIn(PC.LEFT_PASS, reason)
         self.assertNotIn("[practices:review:", reason)
         before = self.log()
         self.assertIsNone(self.call(PC.pre_tool_use, command, "b-left"))  # the full budget now
@@ -4402,6 +4483,106 @@ class Budgets(BashBase):
             "hookSpecificOutput"]["permissionDecisionReason"]
         self.assertIn("c.ts:1", reason)
         self.assertIn("[practices:review:", reason)
+
+    def test_a_cut_scan_with_no_finding_is_named_beside_another_reason(self):
+        # Review round 3: the review block was told alone, then the resend passed the range
+        # unscanned, with only the log saying that its commits were never read.
+        self.sh("update-ref", "refs/remotes/origin/main", self.commit(**{"seed": "1\n"}))
+        self.commit(**{"a.ts": "x({ ...body })\n", "app__api__x__route.ts": "export const x = 1\n"})
+        real = PC.CRUMB.mark
+
+        def mark(file, level, pattern):
+            if file == "a.ts" and level == "L3r":
+                raise PC.Budget(f"{level} {pattern}")
+            return real(file, level, pattern)
+
+        command = "gh pr create --fill --body 'Skipped: nothing'"
+        with mock.patch.object(PC.CRUMB, "mark", mark):
+            reason = self.call(PC.pre_tool_use, command, "b-alone")[
+                "hookSpecificOutput"]["permissionDecisionReason"]
+            self.assertIn("[practices:review:", reason)
+            self.assertIn(f"{PC.CUT}. {PC.CUT_PASS}", reason)
+            self.assertNotIn(PC.SPENT_NOTE, reason)
+            self.assertIsNone(self.call(PC.pre_tool_use, command, "b-alone"))
+
+    def test_a_scan_cut_before_it_lists_the_commits_says_a_resend_checks_them(self):
+        self.sh("update-ref", "refs/remotes/origin/main", self.commit(**{"seed": "1\n"}))
+        self.commit(**{"a.ts": "x({ ...body })\n", "app__api__x__route.ts": "export const x = 1\n"})
+
+        def commits(repo, *spec, cap):
+            raise PC.Budget("git rev-list")
+
+        command = "gh pr create --fill --body 'Skipped: nothing'"
+        with mock.patch.object(PC.Repo, "commits", commits):
+            reason = self.call(PC.pre_tool_use, command, "b-list")[
+                "hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("[practices:review:", reason)
+        self.assertIn(f"{PC.CUT}. {PC.CUT_CHECK}", reason)
+        reason = self.call(PC.pre_tool_use, command, "b-list")[
+            "hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("a.ts:1", reason)  # and it does
+
+    def test_a_review_read_cut_short_names_the_unread_commits_once(self):
+        # Review round 4: the review block says no commit was scanned; "some weren't" beside it
+        # said it twice, differently.
+        self.sh("update-ref", "refs/remotes/origin/main", self.commit(**{"seed": "1\n"}))
+        self.commit(**{"app__api__x__route.ts": "export const x = 1\n"})
+
+        def watched(*args):
+            PC.START -= 1e10
+            raise PC.Budget("L3r file read")
+
+        with mock.patch.object(PC, "START", PC.START):
+            reason = self.call(PC.pre_tool_use, "gh pr create --fill --body 'Skipped: nothing'", "b-once",
+                               watched=watched)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn(PC.UNSCANNED, reason)
+        self.assertNotIn(PC.CUT, reason)
+
+    def test_a_budget_spent_between_two_calls_is_named_in_the_deny(self):
+        # Only a budget that ended inside a scan was named; one that ended before the next call's
+        # scan began left those calls unchecked with a log line alone.
+        self.sh("update-ref", "refs/remotes/origin/main", self.commit(**{"seed": "1\n"}))
+        self.commit(**{"a.ts": "x({ ...body })\n"})
+        real = PC.open_repo
+        for tid, then in (("b-gap-push", "git push origin other"),
+                          ("b-gap-pr", "gh pr create --fill --body 'Skipped: nothing'")):
+            opened = []
+
+            def open_repo(*args, opened=opened):
+                opened.append(args)
+                if len(opened) > 1:
+                    raise PC.Budget("git rev-parse")
+                return real(*args)
+
+            with self.subTest(then):
+                command = f"git push origin main && {then}"
+                with mock.patch.object(PC, "state_keys", lambda event: set()):  # tell a.ts anew
+                    reason = self.call(PC.pre_tool_use, command, tid, open_repo=open_repo)[
+                        "hookSpecificOutput"]["permissionDecisionReason"]
+                self.assertIn("a.ts:1", reason)
+                self.assertIn(PC.SPENT_NOTE, reason)
+                self.assertNotIn("some weren't checked", reason)
+        # Also when the PR body's missing `Skipped:` line is all the deny has.
+        def spent(*args):
+            raise PC.Budget("git rev-parse")
+
+        reason = self.call(PC.pre_tool_use, "gh pr create --fill --body x", "b-gap-skip", open_repo=spent)[
+            "hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("Skipped:", reason)
+        self.assertIn(PC.SPENT_NOTE, reason)
+        # And after a push scan cut before it read anything, and when the budget ends before the
+        # commit's own repo is recorded.
+        with self.cut_at("a.ts"):
+            reason = self.call(PC.pre_tool_use, "git push origin main && gh pr create --fill --body x", "b-gap-cut")[
+                "hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertNotIn("a.ts", reason)
+        self.assertIn(PC.SPENT_NOTE, reason)
+        reason = self.call(PC.pre_tool_use, "git commit -m x && gh pr create --fill --body x", "b-gap-rec",
+                           record_heads=spent)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn(PC.SPENT_NOTE, reason)
+        self.assertNotIn(PC.SPENT_NOTE, self.call(
+            PC.pre_tool_use, "git push origin main", "b-gap-none", state_keys=lambda event: set())[
+            "hookSpecificOutput"]["permissionDecisionReason"])
 
     def test_the_parse_leaves_a_breadcrumb_and_checks_the_budget_per_body(self):
         # Review round 3, low 11: parsing had no budget check and no breadcrumb, so a parse
@@ -4457,7 +4638,7 @@ class Budgets(BashBase):
         self.commit(**{"a.ts": "x({ ...body })\n" + "// filler\n" * 20})
         self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-cut"))
         self.commit(**{"a.ts": "x({ ...body })\n"})
-        self.assertIsNone(self.call(PC.post_tool_use, "git commit -m x", "b-cut", FILE_MAX=100))
+        self.assertIsNone(self.call(PC.post_tool_use, "git commit -m x", "b-cut", SCAN_FILE_MAX=100))
         self.assertIn("1 changed files were not scanned", self.log())
 
     def test_a_file_paired_by_basename_with_an_unread_blob_is_scanned_as_all_new(self):
@@ -4467,9 +4648,222 @@ class Budgets(BashBase):
         self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-pair"))
         os.unlink(os.path.join(self.proj, "dist", "index.js"))
         self.commit(**{"src__index.js": "x({ ...body })\n"})
-        told = self.call(PC.post_tool_use, "git commit -m x", "b-pair", FILE_MAX=100)
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-pair", SCAN_FILE_MAX=100)
         self.assertIn("src/index.js:1", told["hookSpecificOutput"]["additionalContext"])
         self.assertNotIn("changed files were not scanned", self.log())
+
+    def test_a_range_over_the_round_size_is_read_whole(self):
+        # 79 of 295 PRs merged in two weeks held more than one read's 4 MB, and the scan
+        # dropped every file past it.
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-rounds"))
+        self.commit(**{f"f{n}.ts": f"x{n}({{ ...body }})\n" + "// filler\n" * 10
+                       for n in range(5)})
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-rounds", BYTES_MAX=150)[
+            "hookSpecificOutput"]["additionalContext"]
+        for n in range(5):
+            self.assertIn(f"f{n}.ts:1", told)
+        self.assertNotIn("scan-truncated", self.log())
+
+    def test_a_key_in_a_file_over_the_edit_cap_is_found(self):
+        self.line_rule()
+        self.env["PRACTICES_TEST_BUDGET"] = "60"  # what is read, not how fast, on a busy machine
+        old = "a line of a long log\n" * 190_000  # 3.8 MB, so the pair is over one round
+        self.commit(**{"LOG.md": old})
+        told = self.committed(**{"LOG.md": old + "LIVEKEY1234\n"})
+        self.assertIn("LOG.md:190001", told)
+
+    def test_a_file_over_the_scan_cap_is_logged_by_path(self):
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-over"))
+        self.commit(**{"big.ts": "x({ ...body })\n" + "// filler\n" * 20,
+                       "small.ts": "y({ ...body })\n"})
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-over", SCAN_FILE_MAX=100)[
+            "hookSpecificOutput"]["additionalContext"]
+        self.assertIn("small.ts:1", told)
+        self.assertNotIn("big.ts", told)
+        self.assertRegex(self.log(), r"scan-truncated L3s: .*not read: big\.ts\n")
+
+    def test_big_files_are_scanned_after_the_small_ones(self):
+        # Review round 1: a commit's files were read in path order, so big data files could
+        # spend the budget before the source files behind them were read.
+        self.line_rule()
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-last"))
+        self.commit(**{"a__big.ts": "x({ ...body })\n" + "// filler\n" * 20, "z.ts": "y({ ...body })\n"})
+        with self.cut_at("a/big.ts"):
+            told = self.call(PC.post_tool_use, "git commit -m x", "b-last", FILE_MAX=100)[
+                "hookSpecificOutput"]["additionalContext"]
+        self.assertIn("z.ts:1", told)
+
+    def test_a_big_file_made_small_is_still_scanned_after_the_small_ones(self):
+        # Review round 4: its old version costs as much to read and compare as a big new one.
+        self.commit(**{"a__big.ts": "// filler\n" * 20})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-shrunk"))
+        self.commit(**{"a__big.ts": "x({ ...body })\n", "z.ts": "y({ ...body })\n"})
+        with self.cut_at("a/big.ts"):
+            told = self.call(PC.post_tool_use, "git commit -m x", "b-shrunk", FILE_MAX=100)
+        self.assertIn("z.ts:1", told["hookSpecificOutput"]["additionalContext"])
+
+    def test_a_version_too_big_to_read_does_not_put_its_file_last(self):
+        # Review of 7a3e57d: an old version over SCAN_FILE_MAX is never read, so it costs nothing.
+        self.line_rule()
+        self.commit(**{"dist__index.js": "// built\n" * 50})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-unread"))
+        os.unlink(os.path.join(self.proj, "dist", "index.js"))
+        self.commit(**{"b__big.ts": "// filler\n" * 20, "src__index.js": "x({ ...body })\n"})
+        with self.cut_at("b/big.ts"):
+            told = self.call(PC.post_tool_use, "git commit -m x", "b-unread", FILE_MAX=100,
+                             SCAN_FILE_MAX=300)
+        self.assertIn("src/index.js:1", told["hookSpecificOutput"]["additionalContext"])
+
+    def test_the_budget_is_checked_before_each_file(self):
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-each"))
+        self.commit(**{"a.ts": "x({ ...body })\n", "b.ts": "y({ ...body })\n"})
+        seen = []
+
+        def added_lines(old, new):
+            seen.append(new)
+            PC.START -= 1e10  # this file spent the budget
+            return []
+
+        with mock.patch.object(PC, "added_lines", added_lines), mock.patch.object(PC, "START", PC.START):
+            self.assertIsNone(self.call(PC.post_tool_use, "git commit -m x", "b-each"))
+        self.assertEqual(len(seen), 1)
+
+    def test_a_submodule_replaced_by_a_file_is_scanned_as_all_new(self):
+        # Review round 1: its old side is a commit, not a blob, so the file was skipped as one
+        # whose old version was too big.
+        self.commit(**{"seed": "1\n"})
+        self.sh("update-index", "--add", "--cacheinfo", f"160000,{self.sh('rev-parse', 'HEAD')},mod.ts")
+        self.sh("commit", "-q", "-m", "a submodule")
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-link"))
+        self.commit(**{"mod.ts": "x({ ...body })\n"})
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-link")
+        self.assertIn("mod.ts:1", told["hookSpecificOutput"]["additionalContext"])
+
+    def test_a_path_cannot_forge_a_log_line(self):
+        for br in ("\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"):
+            with self.subTest(br=br), mock.patch.dict(os.environ, self.env, clear=True):
+                before = len(self.log().splitlines())
+                PC.log("scan-truncated", f"a{br}2026-12-16 00:00:00 crash x.md")
+                self.assertEqual(len(self.log().splitlines()), before + 1)  # as new_errors splits
+
+    def test_a_guard_past_the_edit_cap_still_excuses_the_file(self):
+        self.skill("guard", 'skill = "guard"\n[[rule]]\nid = "G-1"\nwhen = "danger\\\\("\n'
+                            'unless = "guardedHere"\nsay = "s"\n')
+        filler = "// filler\n" * (PC.CONTENT_MAX // 10 + 1)
+        self.commit(**{"seed": "1\n", "b.ts": filler})
+        self.assertIsNone(self.committed(**{"a.ts": "danger()\n" + filler + "guardedHere\n"}))
+        told = self.committed(**{"b.ts": filler + "danger()\n"})  # an added line past the cap
+        self.assertIn("G-1", told)
+
+    def test_a_whole_file_rule_skips_a_file_over_the_edit_read_cap(self):
+        # Its patterns take 2.5 to 3 s a MB of new code, and a guard search too slow to finish
+        # excuses nothing, so on a big file it would spend the budget or flag guarded code.
+        self.line_rule()
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-kind"))
+        self.commit(**{"big.ts": "x({ ...body })\nLIVEKEY1234\n" + "// filler\n" * 20})
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-kind", FILE_MAX=100)[
+            "hookSpecificOutput"]["additionalContext"]
+        self.assertIn("K-1 (keys) at big.ts:2", told)
+        self.assertNotIn("SEC-17", told)
+        self.assertRegex(self.log(), r"scan-partial L3s: .*line by line only.*: big\.ts\n")
+
+    def test_added_lines_past_the_edit_cap_meet_the_line_rules_alone(self):
+        self.line_rule()
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-piece"))
+        self.commit(**{"a.ts": "x({ ...body })\n" + "// filler\n" * 20 + "y({ ...body })\nLIVEKEY1234\n"})
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-piece", CONTENT_MAX=100)[
+            "hookSpecificOutput"]["additionalContext"]
+        self.assertIn("K-1 (keys) at a.ts:23", told)
+        self.assertIn("a.ts:1:", told)
+        self.assertNotIn("a.ts:22", told)
+        self.assertRegex(self.log(), r"scan-partial L3s: .*line by line only.*: a\.ts\n")
+
+    def test_a_partly_read_file_is_logged_when_a_later_one_is_cut(self):
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-partly"))
+        self.commit(**{"a.ts": "// filler\n" * 20, "b.ts": "// other\n" * 20})
+        self.line_rule()
+        with self.cut_at("b.ts"):
+            self.assertIsNone(self.call(PC.post_tool_use, "git commit -m x", "b-partly", FILE_MAX=100))
+        self.assertRegex(self.log(), r"scan-partial L3s: .*: a\.ts, b\.ts\n")
+        self.assertIn("scan-partial", PC.QUIET)  # a limit by design, so no startup warning
+
+    def test_a_slow_piece_loses_only_its_own_lines(self):
+        # Review round 1: a line rule that ran out of time lost every hit in the file.
+        self.line_rule()
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-slow-piece"))
+        self.commit(**{"LOG.md": "LIVEKEY1234\n" + "filler 123\n" * 9 + "slow\n" + "filler 123\n" * 9 + "LIVEKEY5678\n"})
+        real = PC.line_hits
+
+        def line_hits(rule, lines, helpers=()):
+            if any(line == "slow" for _, line in lines):
+                raise PC.SlowPattern("ran past 0.4s on this text")
+            return real(rule, lines, helpers)
+
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-slow-piece", CONTENT_MAX=50, line_hits=line_hits)[
+            "hookSpecificOutput"]["additionalContext"]
+        self.assertIn("LOG.md:1, LOG.md:21", told)
+        self.assertIn("pattern-skipped keys:K-1", self.log())
+
+    def test_a_cut_in_a_later_round_keeps_the_earlier_rounds_findings(self):
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-late"))
+        self.commit(**{f"f{n}.ts": f"x{n}({{ ...body }})\n" + "// filler\n" * 10
+                       for n in range(3)})
+        real, reads = PC.Repo.run, []
+
+        def run(repo, sub, *args, **kw):
+            if args == ("--batch",):
+                reads.append(sub)
+                if len(reads) == 2:
+                    raise PC.Budget("git cat-file")
+            return real(repo, sub, *args, **kw)
+
+        with mock.patch.object(PC.Repo, "run", run):
+            told = self.call(PC.post_tool_use, "git commit -m x", "b-late", BYTES_MAX=150)[
+                "hookSpecificOutput"]["additionalContext"]
+        self.assertIn("f0.ts:1", told)
+        self.assertNotIn("f1.ts", told)
+        self.assertIn("some weren't checked", told)
+
+    def test_read_rounds_keep_each_files_two_blobs_together(self):
+        # files are (commit, path, old blob, new blob, paired by basename)
+        def rounds(files, **sizes):
+            with mock.patch.object(PC, "BYTES_MAX", 10), mock.patch.object(PC, "SCAN_FILE_MAX", 20):
+                return [([f[1] for f in batch], sorted(oids))
+                        for batch, oids in PC.read_rounds(files, sizes)]
+
+        a, b, c = ("c1", "a", "a0", "a1", False), ("c1", "b", "b0", "b1", True), \
+            ("c0", "c", None, "c1", False)
+        self.assertEqual(rounds([a, b, c], a0=3, a1=3, b0=3, b1=3, c1=4),
+                         [(["a"], ["a0", "a1"]), (["b", "c"], ["b0", "b1", "c1"])])
+        # a pair over the round size alone gets its own round, and a blob two files share
+        # (the new side of one commit is the old side of the next) counts once
+        self.assertEqual(rounds([a, b, c], a0=1, a1=1, b0=9, b1=9, c1=1),
+                         [(["a"], ["a0", "a1"]), (["b"], ["b0", "b1"]), (["c"], ["c1"])])
+        d = ("c0", "a", "z", "a0", False)
+        self.assertEqual(rounds([a, d], a0=4, a1=4, z=2), [(["a", "a"], ["a0", "a1", "z"])])
+        # a blob over the file cap, or one git didn't name, is never asked for
+        self.assertEqual(rounds([a, c], a0=21, a1=3, c1=3), [(["a", "c"], ["a1", "c1"])])
+        self.assertEqual(rounds([a], a1=3), [(["a"], ["a1"])])
+        self.assertEqual(rounds([]), [])
+
+    def test_a_small_file_paired_with_a_big_deleted_one_meets_every_rule(self):
+        # Review round 3: the deleted file's size kept the whole-file rules off the new one.
+        self.commit(**{"dist__index.js": "// built\n" * 20})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-small"))
+        os.unlink(os.path.join(self.proj, "dist", "index.js"))
+        self.commit(**{"src__index.js": "x({ ...body })\n"})
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-small", FILE_MAX=100)
+        self.assertIn("src/index.js:1", told["hookSpecificOutput"]["additionalContext"])
+        self.assertNotIn("line by line only", self.log())
 
     def test_a_large_range_is_cut_short_and_logged(self):
         self.commit(**{"seed": "1\n"})
@@ -4803,6 +5197,23 @@ class FileHits(unittest.TestCase):
                 mock.patch.object(PC, "allowed", side_effect=AssertionError("allow read")):
             self.assertEqual(PC.file_hits(self.RULE, [(1, "other()")], "other()\nguard()\n"), [])
         self.assertNotIn(self.RULE["unless"], seen)
+
+
+    def test_a_line_rule_is_expanded_once_however_many_lines(self):
+        # Expanding SEC-41's pattern for each line cost 17 times the search, so a new file of
+        # about 80,000 lines ran out of PATTERN_TIME.
+        with mock.patch.object(PC, "expand", wraps=PC.expand) as expand:
+            self.assertEqual(PC.line_hits({"id": "K-1", "scope": "line", "when": "LIVEKEY"},
+                                          [(n, "x") for n in range(100)] + [(100, "LIVEKEY")]), [(100, "LIVEKEY")])
+        self.assertEqual(expand.call_count, 1)
+
+    def test_pieces_hold_whole_lines_up_to_the_edit_cap(self):
+        with mock.patch.object(PC, "CONTENT_MAX", 10):
+            self.assertEqual(PC.pieces([(1, "aaaa"), (2, "bbbb"), (3, "cc"), (4, "d" * 30), (5, "")]),
+                             [[(1, "aaaa"), (2, "bbbb")], [(3, "cc")], [(4, "d" * 30)], [(5, "")]])
+            # a blank line counts its line break, so a file of them is split too
+            self.assertEqual([len(p) for p in PC.pieces([(n, "") for n in range(25)])], [10, 10, 5])
+            self.assertEqual(PC.pieces([]), [])
 
 
 # SEC-64: (the command, the packages its deny names). Nothing here is ever run: the tests feed
