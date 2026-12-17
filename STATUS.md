@@ -721,6 +721,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     - **Where it shows (Hayden, 2026-12-17; a note, plan it later):** the first plan was Claude Code's
       built-in side window. `/btw` chats now use that window too (his report, not checked), and he likes
       that interface. Open: how the checklist and `/btw` share it, or where else the checklist goes.
+  - **exam-prep round 5 retro, two hub-exams** (Hayden, 2026-12-17): the databases final (done
+    2026-12-17) and the security final (Mon 2026-12-21). The retro waits for the second, since
+    `12-retro` runs only once every exam of the round is over. Then a new lane, `exam-prep-retro-5`,
+    with K04 and K05 on trial from round 4. The databases hub left notes in
+    `~/scratch/exam-prep/rounds/5/notes-for-retro.md` (private): how they study, which is the theme they
+    wants explored.
   - **Click a file path in a tmux pane to show it in File Explorer (Windows) or Finder (Mac)** (Hayden,
     2026-12-17; nothing built or researched): the follow-up to web links, which #236 fixed
     ([[tmux-osc8-hyperlinks-wt]]). Lean: show the file selected in its folder rather than open it, since
