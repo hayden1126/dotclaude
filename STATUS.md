@@ -292,12 +292,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     of the 306 had an autopass soft or hard notice first; then fix the tiers or the threshold.
     Hayden keeps auto-compact on at 600k as the net behind autopass (2026-12-01: he declined
     Claude Code's new 400k default; on the Mac too, 2026-12-02, per a Mac session).
-  - **A race in tests/pass, not a sandbox failure (cause found 2026-12-16 by limit-widget):**
-    `test_pass_guards.Pending.test_a_second_call_refuses_and_cancel_ends_the_first`: the test and the
-    waiter its first call left both write one temp name in `write_session`
-    (`tests/pass/test_pass_respawn.py`). Sandboxed copy of origin/main: 18 of 40 runs failed, 0 of 40
-    with the pid in the name. Fix: lane limit-widget's `.lane/artifacts/pass-race/fix.diff`. Goes to
-    small-fixes at its turn, once Hayden approves the plan there.
   - **Two failures every trial now shows (seen 2026-12-04, next-adopt's trial on 7b39014):**
     (1) `tests/delegation` fails on main's baseline too: claude 2.1.337 added the subcommand
     `accept-program [path]` ("Let Claude Code run a moved or newly installed program, such as
@@ -308,11 +302,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     in the next PC lane PR to merge (bash-overwrite #206, which already changes settings.json
     and tests/delegation/test_settings.py): tell it when it unparks for its turn. Interim: Hayden
     added the same deny to the PC's `~/.claude/settings.machine.json` (2026-12-04, live after
-    setup); he drops it there once #206 is installed. (2) `tests/setup`'s
-    `test_tmux_tab_bar.FakeTmux.test_records_update_goes_ahead_past_one_lock_wait` is a
-    timing flake: a `time.monotonic()` bound of 0.55 s over a 0.3 s LOCK_WAIT took 4.6 s under
-    the trial's load and fails 1 run in 15 alone with no merge. Seen again 2026-12-08 in two-machine's
-    3b trial at 55207b3 (0.59 s, merge run only; passes 3/3 alone).
+    setup); he drops it there once #206 is installed. (2) The tab bar timing flake: fixed by #236.
   - **A dotclaude lane's install hold reaches every repo's sessions** (another repo's lead,
     2026-12-07 ~23:25Z): while a lane holds the install (from its `lane lock install -- ./setup.sh`
     before ready until the lead's reinstall from main after the merge), `~/.local/bin/lane` and the
@@ -714,20 +704,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     frontend-ui-discipline moves to `not all and (pointer: coarse)` in practices' PR, with
     headless evidence (practices lane, .lane/artifacts/hover-gate/RESULT.md). Not picked yet for
     frontend-motion. exam-prep's part is fixed by #234; built hubs keep their own copies.
-  - **The gh-publish hook refuses a merge whose pinned sha holds a denylist entry** (bug report
-    from Sapphire's lane docs, session fc6306c3, 2026-12-13; checked by the lead):
-    `hooks/gh_publish_check.py` scans `UNSENT` flag values too (`--match-head-commit`, :215) with a
-    case-folded substring match (`first_hit`, :455), and the private lists hold short hex-only
-    entries, so roughly 1 pinned merge in 400 is refused at random. Fix to build: skip the scan
-    for a `--match-head-commit` value that is pure hex, 7 to 40 long (gh sends it as
-    expectedHeadOid; GitHub shows it nowhere). Not word-boundary matching for published text,
-    which would miss an entry inside a longer word. Until then a refused merge goes to Hayden's
-    own terminal. Not picked yet; small, needs its own lane (no open lane touches the hook).
-  - **A timing test with a 50 ms margin flakes under load** (seen 2026-12-14 in wait-scope's trial at
-    bc07164): tests/setup test_tmux_tab_bar `FakeTmux.test_records_update_goes_ahead_past_one_lock_wait`
-    holds a lock ~0.5 s on purpose, then asserts the update went ahead within 0.55 s
-    (`time.monotonic`, :2627); it read 1.087 s on a busy machine and passes alone. Widen the bound
-    (or measure from the lock's release) in the next lane that touches tests/setup's tmux tests.
   - **exam-prep: publish hubs on Hayden's domain, not Claude artifacts** (Hayden, 2026-12-14; future,
     not scheduled). Today 06-site Step 6 publishes `_build/notes.html` (and sheets, practice pages)
     as private artifacts. Lead's sketch: a separate static-assets Worker on a subdomain (e.g.
@@ -744,11 +720,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     on the lead's own row. Not from #228 (those lines are unchanged since 823df53). Cause of the
     stale names unknown; smallest fix is a fallback line in `lane addr` (no such row: look for an
     auto name and ask that session which checkout it's in). Needs its own review and trial.
-  - **A lock's "since" is when the run queued, not when it got the lock (Sapphire lead,
-    2026-12-15):** `held_locks` builds the holder line once, before any wait, and `space_hold`
-    writes it after the acquire. A run that queued behind an exclusive hold then looks as if it
-    broke in (lowend: listed since 16:54:47Z, acquired 17:09:11Z). Fix: stamp the line at the
-    acquire, with a test. Unowned; `skills/lanes/scripts/lane`.
   - **Left open by two-machine (closed 2026-12-15):** its brief's item 5 (timed runs sent to the
     idle machine: design only, not started), and whether a user's `/rename` should survive
     hooks/session-title.sh (Hayden's fork).
@@ -797,17 +768,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     new-product session to read the index first and re-verify what decides something. Any
     skill made from it never names the source client, product or people (Hayden). Not picked
     yet.
-  - **Links in tmux panes don't open** (Hayden, 2026-11-11): tmux 3.7c drops OSC 8 hyperlinks
-    unless the outer terminal has the `hyperlinks` feature, and Windows Terminal isn't
-    auto-detected (`tmux list-clients -F '#{client_termfeatures}'` showed none). The lead set
-    `terminal-features ',xterm-256color:hyperlinks'` live on the PC's server (gone at the next
-    server start). Hayden confirmed links open at once with plain Ctrl+click: no reattach, and
-    `mouse on` doesn't block it. Fix: one line beside the `progressbar` one in
-    `tmux/claude.conf`. It never shipped, so links broke again at a server start (Hayden,
-    2026-12-16). Goes to small-fixes at its turn. The conf's `set -as` adds a copy at every
-    reload (17 progressbar entries live), so give both lines a fixed index. Set live again
-    2026-12-16, but this time the attached client didn't take it (`Hls: [missing]` in `tmux
-    info`); a detach and reattach fixed it (Hayden).
   - **A shell redirect overwrites a file with no guard** (seen 2026-11-11, a lane session in
     another repo): the plan said a helper didn't exist (a research subagent's "found no existing
     ... helper", never checked by path), and the session then created that path with
@@ -1141,17 +1101,17 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   `claude -p` repro and the 2.1.285 boundary; the karaoke session's has the incident.
 
 ## Notes for next session
-- **Next (lead, main checkout): land #238, #236 and #237, and mac-tests PR 2 when it is ready
+- **Next (lead, main checkout): land #237, practices' data-layer PR and mac-tests PR 2
   (approved by Hayden 2026-12-16).** The approval: asked in the lead's question dialog whether #236 should go first
   while the Mac was offline, he answered "mac is back on" (lead session c9d199ea, ~07:12Z), and at
   ~20:45Z, asked again, "mac is back online, your choice", so the order is the lead's pick below. He added small-fixes ("Yes") and limit-widget ("Show it
   only if it exists") the same day. It covers the lead's own steps only: each push and merge is
   still Hayden's, in the lane's window.
   - **Lead resume point (2026-12-16 ~07:20Z, session range 5ff6e3e..HEAD):** first act: a bare
-    `lane ls`, then read the Mac's replies. #228, #229, #231 to #235 and #238 are merged and installed;
-    main is at 16f6e4a. No install hold stands, and commit-identity is closed. **Merge order (the lead's
+    `lane ls`, then read the Mac's replies. #228, #229, #231 to #236 and #238 are merged and installed;
+    main is at dcf3f9c. No install hold stands, and commit-identity is closed. **Merge order (the lead's
     pick, on Hayden's "mac is back online, your choice", question dialog, 2026-12-16 ~20:45Z):**
-    small-fixes (#236, has the turn), limit-widget (#237). mac-tests PR 2 takes the next free turn
+    practices' data-layer PR once it is ready, then limit-widget (#237). mac-tests PR 2 takes the next free turn
     once its branch is scanned and pushed; its Mac steps run meanwhile, on 2b218d8, and its PC lane
     merges main later.
     - **mac-tests PR 2** (the Mac, fix/mac-tests, 5 commits from 3c2db945, unpushed): rebased onto
@@ -1165,20 +1125,18 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
       run setup on Hayden's OK there. In ListAgents on the PC, the row ending `scalable-dongarra` is
       lane mac-tests and the one starting `Chat on` the Mac's lead (seen 2026-12-15); re-list before
       each send. The Mac's local chore/after-pr4 is never pushed.
-    - **small-fixes** (draft #236 at eaa0dc8, parked; the pinned-merge refusal, a lock's "since", the
-      50 ms tab bar test): at its turn `lane open small-fixes`, which opens in plan mode, then merge
-      main, carry, review, trial, scan, push ask. It messages before the trial: give it the suite
-      lock ahead of limit-widget. Add the tests/pass race fix and the tmux
-      links line to its plan (both in the backlog). Its merge closes four backlog lines here, and the
-      flake half of "Two failures every trial now shows".
-    - **limit-widget** (tab 17, opened 2026-12-16 on Hayden's pick "Show it only if it exists"): the
+    - **limit-widget** (parked; picked 2026-12-16 on Hayden's pick "Show it only if it exists"): the
       status line's 5h part only when Claude Code reports a 5-hour limit; his account's payload has
       none (its probe). At 31700ee: review clean, tests/setup 3369 OK, head and PR body scanned with 0
       hits. Draft #237 open, lane parked; at its turn `lane open limit-widget`,
       then merge main, carry, trial, install. Also fixes the 5h wording in README and
       hooks/session-summary.sh.
-    - **practices** (Keep open): #238 merged; data-layer round 2 is its next item (Hayden's pick, per
-      its message). It passes itself.
+    - **Pause (Hayden, 2026-12-16 ~18:05 EST): "Finish up work in lanes and pause for today".** Each
+      lane was told to hand off; limit-widget stays parked until he resumes. Practices is the
+      exception, on his later "let practices finish all its planned work for its PR".
+    - **practices** (Keep open): data-layer round 2 on feat/practices-data-large (its
+      .lane/artifacts/data-layer-2-plan.md, $11 line), through the draft PR. It sends head and body for
+      a scan before its push ask, and asks for the turn before its trial.
     - **On each message with a trial log:** read it (every suite's `OK`, exit 0, or a failure proven
       another lane's), check that only STATUS.md changed after the trial's head, scan
       origin/main..head and the PR body (`python3 -I ~/dotclaude-lanes/practices/.lane/artifacts/private-scan.py
@@ -1189,7 +1147,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
       step 7).
     - **Rules:** install go only to the lane whose turn it is, one hold at a time; never leave a
       hold across a wait on Hayden; read every trial log; no ready before install and a smoke that
-      exercises the fix; `--wait 3600`. A lock's "since" is when the run queued. `lane ls` shows
+      exercises the fix; `--wait 3600`. `lane ls` shows
       tmux window ids (`@10`), not tab numbers: give Hayden the tab number (`tmux list-windows`).
       A push that prompts isn't denylist-scanned, so the lead scans a lane's whole range first.
     - **Memory:** 16 GiB available at 2026-12-16 00:10Z, swap 3.7 of 6 GiB, no page allocation
@@ -1203,6 +1161,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
       on its own VHDX (~/scratch/research/wsl-onedrive-archive-2026-12-13.md); (d) the laptop GPU
       (11 Brave GPU-process crashes); (e) a STATUS.md trim;
       (f) two named limits of the push guard that need his word (private FINDINGS HN1).
+  - **2026-12-16: #236 (small-fixes: pinned merges pass the publish hook, a lock's "since" is when it
+    was got, tmux passes links through, three flaky tests fixed) merged as dcf3f9c.** Trial at cdc8e51:
+    setup 3393, lanes 1615, pass 300 OK. Smoked from the branch: hook, lock and live tmux. Chain:
+    `lane sync-main 236` (7dc1b02, no difference from main), setup.sh and setup-tmux.sh rerun from main
+    (settings lost only the lane's paths, ~/.tmux.conf back to main's files), lane closed.
   - **2026-12-16: #238 (practices: the review gate at `gh pr ready` finishes inside its 2 s budget)
     merged as 16f6e4a.** Trial at 56a73ac, with #236 and #237 merged in: setup 3391, practices 343 OK.
     Smoked from the branch: seven past PRs that each ran out at 2 s now take 0.38 to 1.18 s. Chain:

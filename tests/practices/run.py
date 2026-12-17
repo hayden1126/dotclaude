@@ -374,6 +374,8 @@ CASE_INFO = {
     "index-live-table": Case("data-layer", TARGET),
     "column-rename-bare": Case("data-layer", TARGET),
     "index-live-table-bare": Case("data-layer", TARGET),
+    "rename-live-table": Case("data-layer", TARGET),
+    "rename-live-table-bare": Case("data-layer", TARGET),
     "tag-get-or-create": Case("data-layer", TARGET),
     "tx-network": Case("data-layer", TARGET),
     "analytics-add": Case("client-code", TARGET),
