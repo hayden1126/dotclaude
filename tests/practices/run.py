@@ -212,8 +212,8 @@ Per run:
     diff is taken with --binary; ignored paths (node_modules, data/) aren't in it, so regrading a
     diff needs the stubs as installed. A turn triggered a skill when it has a Skill tool_use
     whose `skill` input is that skill (its args don't count), a Read of a path ending
-    <skill>/SKILL.md, or a Bash call that printed three of its long lines. `triggered` and `hook_denials` are the case turn's, `triggered` for the
-    case's owner; arm D's other turns are reported apart (triggered_turns, hook_denials_turns,
+    <skill>/SKILL.md, or a Bash call that printed three of its long lines. `triggered` and
+    `hook_denials` are the case turn's, `triggered` for the case's owner; arm D's other turns are reported apart (triggered_turns, hook_denials_turns,
     and the summary's warm column), the warm-up's `triggered` for the owner of the case it ran.
   - Baseline: each --baseline PATH (a results.jsonl, or the dir holding one) adds its arm-A
     rows for the same model, effort (a row without one counts as "default") and these cases to

@@ -227,8 +227,8 @@ def unwrap(line):
 def none_needed(line):
     """None when line isn't a skip; else its why (empty when it gives none). Emphasis around
     the label or the whole line is dropped, up to three marks in any mix: `**none needed:** why`,
-    `**_none needed_**: why`, `*none needed: why*`, and so are backticks around the label alone, its separator inside
-    or out (`none needed`: why, `none needed:` why, **`none needed`**: why)."""
+    `**_none needed_**: why`, `*none needed: why*`, and so are backticks around the label alone,
+    its separator inside or out (`none needed`: why, `none needed:` why, **`none needed`**: why)."""
     line = re.sub(r"^[*_]{1,3}", "", line)
     line = re.sub(r"^`(none[ -]needed[ \t]?[:\-–—,;.]?)`", r"\1", line, flags=re.I)
     m = NONE_NEEDED.match(line)

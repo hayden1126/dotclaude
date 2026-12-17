@@ -4435,6 +4435,16 @@ class Budgets(BashBase):
             "hookSpecificOutput"]["permissionDecisionReason"]
         self.assertIn("Skipped:", reason)
         self.assertIn(PC.SPENT_NOTE, reason)
+        # And after a push scan cut before it read anything, and when the budget ends before the
+        # commit's own repo is recorded.
+        with self.cut_at("a.ts"):
+            reason = self.call(PC.pre_tool_use, "git push origin main && gh pr create --fill --body x", "b-gap-cut")[
+                "hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertNotIn("a.ts", reason)
+        self.assertIn(PC.SPENT_NOTE, reason)
+        reason = self.call(PC.pre_tool_use, "git commit -m x && gh pr create --fill --body x", "b-gap-rec",
+                           record_heads=spent)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn(PC.SPENT_NOTE, reason)
         self.assertNotIn(PC.SPENT_NOTE, self.call(
             PC.pre_tool_use, "git push origin main", "b-gap-none", state_keys=lambda event: set())[
             "hookSpecificOutput"]["permissionDecisionReason"])
@@ -4577,19 +4587,66 @@ class Budgets(BashBase):
         self.assertIn("mod.ts:1", told["hookSpecificOutput"]["additionalContext"])
 
     def test_a_path_cannot_forge_a_log_line(self):
-        with mock.patch.dict(os.environ, self.env, clear=True):
-            PC.log("scan-truncated", "a\n2026-12-16 00:00:00 crash x\r.md")
-        self.assertEqual(self.log().count("\n"), 1)
-        self.assertIn("a\\n2026-12-16 00:00:00 crash x\\r.md", self.log())
+        for br in ("\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"):
+            with self.subTest(br=br), mock.patch.dict(os.environ, self.env, clear=True):
+                before = len(self.log().splitlines())
+                PC.log("scan-truncated", f"a{br}2026-12-16 00:00:00 crash x.md")
+                self.assertEqual(len(self.log().splitlines()), before + 1)  # as new_errors splits
 
     def test_a_guard_past_the_edit_cap_still_excuses_the_file(self):
         self.skill("guard", 'skill = "guard"\n[[rule]]\nid = "G-1"\nwhen = "danger\\\\("\n'
                             'unless = "guardedHere"\nsay = "s"\n')
         filler = "// filler\n" * (PC.CONTENT_MAX // 10 + 1)
-        self.commit(**{"seed": "1\n"})
+        self.commit(**{"seed": "1\n", "b.ts": filler})
         self.assertIsNone(self.committed(**{"a.ts": "danger()\n" + filler + "guardedHere\n"}))
-        told = self.committed(**{"b.ts": filler + "danger()\n"})  # past the cap, flagged too
+        told = self.committed(**{"b.ts": filler + "danger()\n"})  # an added line past the cap
         self.assertIn("G-1", told)
+
+    def test_a_whole_file_rule_skips_a_file_over_the_edit_read_cap(self):
+        # Its patterns take 2.5 to 3 s a MB of new code, and a guard search too slow to finish
+        # excuses nothing, so on a big file it would spend the budget or flag guarded code.
+        self.skill("keys", 'skill = "keys"\n[[rule]]\nid = "K-1"\nscope = "line"\n'
+                           'when = "LIVEKEY[0-9]{4}"\nsay = "s"\n')
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-kind"))
+        self.commit(**{"big.ts": "x({ ...body })\nLIVEKEY1234\n" + "// filler\n" * 20})
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-kind", FILE_MAX=100)[
+            "hookSpecificOutput"]["additionalContext"]
+        self.assertIn("K-1 (keys) at big.ts:2", told)
+        self.assertNotIn("SEC-17", told)
+        self.assertRegex(self.log(), r"scan-truncated L3s: .*line by line only.*: big\.ts\n")
+
+    def test_added_lines_past_the_edit_cap_meet_the_line_rules_alone(self):
+        self.skill("keys", 'skill = "keys"\n[[rule]]\nid = "K-1"\nscope = "line"\n'
+                           'when = "LIVEKEY[0-9]{4}"\nsay = "s"\n')
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-piece"))
+        self.commit(**{"a.ts": "x({ ...body })\n" + "// filler\n" * 20 + "y({ ...body })\nLIVEKEY1234\n"})
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-piece", CONTENT_MAX=100)[
+            "hookSpecificOutput"]["additionalContext"]
+        self.assertIn("K-1 (keys) at a.ts:23", told)
+        self.assertIn("a.ts:1:", told)
+        self.assertNotIn("a.ts:22", told)
+        self.assertRegex(self.log(), r"scan-truncated L3s: .*line by line only.*: a\.ts\n")
+
+    def test_a_slow_piece_loses_only_its_own_lines(self):
+        # Review round 1: a line rule that ran out of time lost every hit in the file.
+        self.skill("keys", 'skill = "keys"\n[[rule]]\nid = "K-1"\nscope = "line"\n'
+                           'when = "LIVEKEY[0-9]{4}"\nsay = "s"\n')
+        self.commit(**{"seed": "1\n"})
+        self.assertIsNone(self.call(PC.pre_tool_use, "git commit -m x", "b-slow-piece"))
+        self.commit(**{"LOG.md": "LIVEKEY1234\n" + "filler 123\n" * 9 + "slow\n" + "filler 123\n" * 9 + "LIVEKEY5678\n"})
+        real = PC.line_hits
+
+        def line_hits(rule, lines, helpers=()):
+            if any(line == "slow" for _, line in lines):
+                raise PC.SlowPattern("ran past 0.4s on this text")
+            return real(rule, lines, helpers)
+
+        told = self.call(PC.post_tool_use, "git commit -m x", "b-slow-piece", CONTENT_MAX=50, line_hits=line_hits)[
+            "hookSpecificOutput"]["additionalContext"]
+        self.assertIn("LOG.md:1, LOG.md:21", told)
+        self.assertIn("pattern-skipped keys:K-1", self.log())
 
     def test_a_cut_in_a_later_round_keeps_the_earlier_rounds_findings(self):
         self.commit(**{"seed": "1\n"})
@@ -4968,31 +5025,6 @@ class FileHits(unittest.TestCase):
         self.assertNotIn(self.RULE["unless"], seen)
 
 
-    def slow_after(self, *lines):
-        """lines, then the alarm a slow rule gets."""
-        yield from lines
-        raise PC.SlowPattern("ran past 0.4s on this text")
-
-    def test_a_slow_line_rule_keeps_the_lines_it_found(self):
-        # Review round 1: the time-out threw away every hit, so a key on line 1 of a long new
-        # file went untold.
-        rule = {"id": "K-1", "scope": "line", "when": "LIVEKEY"}
-        with mock.patch.object(PC, "log") as log:
-            self.assertEqual(PC.line_hits(rule, self.slow_after((1, "LIVEKEY"), (2, "x"))), [(1, "LIVEKEY")])
-            self.assertIn("pattern-skipped", log.call_args[0])
-            with self.assertRaises(PC.SlowPattern):  # nothing found: skipped, as before
-                PC.line_hits(rule, self.slow_after((1, "x")))
-
-    def test_a_slow_whole_file_rule_keeps_the_lines_it_found(self):
-        real = re.finditer
-
-        def finditer(pattern, *args, **kw):
-            return self.slow_after(next(real(pattern, *args, **kw)))
-
-        with mock.patch.object(PC, "log"), mock.patch.object(PC.re, "finditer", finditer):
-            self.assertEqual(PC.file_hits(self.RULE, [(1, "x"), (2, "save(a)"), (3, "save(b)")], "x\n"),
-                             [(2, "save(a)")])
-
     def test_a_line_rule_is_expanded_once_however_many_lines(self):
         # Expanding SEC-41's pattern for each line cost 17 times the search, so a new file of
         # about 80,000 lines ran out of PATTERN_TIME.
@@ -5001,10 +5033,11 @@ class FileHits(unittest.TestCase):
                                           [(n, "x") for n in range(100)] + [(100, "LIVEKEY")]), [(100, "LIVEKEY")])
         self.assertEqual(expand.call_count, 1)
 
-    def test_a_blob_too_slow_to_read_for_a_guard_excuses_nothing(self):
-        with mock.patch.object(PC, "log"), \
-                mock.patch.object(PC, "scan_text", side_effect=PC.SlowPattern("slow")):
-            self.assertEqual(PC.file_hits(self.RULE, [(1, "save(x)")], "save(x)\nguard()\n"), [(1, "save(x)")])
+    def test_pieces_hold_whole_lines_up_to_the_edit_cap(self):
+        with mock.patch.object(PC, "CONTENT_MAX", 10):
+            self.assertEqual(PC.pieces([(1, "aaaa"), (2, "bbbb"), (3, "cc"), (4, "d" * 30), (5, "")]),
+                             [[(1, "aaaa"), (2, "bbbb"), (3, "cc")], [(4, "d" * 30)], [(5, "")]])
+            self.assertEqual(PC.pieces([]), [])
 
 
 # SEC-64: (the command, the packages its deny names). Nothing here is ever run: the tests feed
