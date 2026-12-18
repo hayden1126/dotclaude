@@ -14,7 +14,7 @@ it. The report gives each build's median and range per metric, the paired differ
 exact Wilcoxon signed-rank p, a verdict per metric, and the spec's pass rules. Exit 0 when every
 round ran and every rule passed, 1 when a rule failed, 2 when no sitting ran to its report (a
 refusal, or a failure before the rounds), 3 when a round failed (inconclusive). A and B must be
-on different hosts (localhost and 127.0.0.1), or Chrome may run both in one renderer.
+on different sites (localhost and 127.0.0.1), or Chrome may run both in one renderer.
 
 What `read` measures, for the input it picks (default the click whose dispatch ran longest):
   input    the main-thread task that holds the input's EventDispatch
@@ -55,6 +55,7 @@ import datetime
 import gzip
 import importlib.machinery
 import importlib.util
+import ipaddress
 import json
 import math
 import os
@@ -219,6 +220,8 @@ def measure(events, opts=None):
         "input": pk["dur"] / 1e3,
         "dispatch": press["dur"] / 1e3,
         "inputs": len(inputs),
+        # Which input by time order (1-based): ab holds every round to the warm-up's pick.
+        "picked": sorted(inputs, key=lambda e: e["ts"]).index(press) + 1,
         f"frame{n}": frame_ends[n - 1] if len(frame_ends) >= n else None,
         "frame_ends": frame_ends,
         "window": land["dur"] / 1e3 if land else None,
@@ -239,8 +242,8 @@ def fmt(v):
 
 def print_read(name, meta, m, o):
     cpu = meta.get("cpuThrottling")
-    print(f"== {name}: CPU {cpu if cpu is not None else 1}x, {m['inputs']} {o['input']} "
-          f"input(s), this one's dispatch {fmt(m['dispatch'])} ms")
+    print(f"== {name}: CPU {'?' if cpu is None else cpu}x, {m['inputs']} {o['input']} "
+          f"input(s), picked #{m['picked']}, its dispatch {fmt(m['dispatch'])} ms")
     print(f"   input task {fmt(m['input'])} | animation-frame tasks end +"
           + ", +".join(fmt(v) for v in m["frame_ends"])
           + f" | window {o['window'][0]}-{o['window'][1]} longest {fmt(m['window'])}"
@@ -500,7 +503,10 @@ def site(url):
         return None
     host = m.group(1).lower().rstrip(".")
     if host.startswith("["):
-        return host
+        try:  # [0::1] is [::1]
+            return f"[{ipaddress.IPv6Address(host[1:-1]).compressed}]"
+        except ValueError:
+            return host
     if re.fullmatch(r"[0-9a-fx.]+", host) and re.search(r"(?:^|\.)(?:0x[0-9a-f]*|\d+)$", host):
         try:  # 127.1, 2130706433, 0x7f.1: Chrome reads each as 127.0.0.1
             return socket.inet_ntoa(socket.inet_aton(host))
@@ -635,7 +641,7 @@ class Tab:
         deadline, last = time.monotonic() + timeout_ms / 1e3, None
         while True:
             try:
-                if self.eval(expr):
+                if self.eval(f"!!({expr})") is True:  # JS truth: [] and a node are true
                     return
             except Fail as e:
                 last = e
@@ -751,6 +757,8 @@ def record(tab, cpu, act, start_stamp):
                                                "includedCategories": CATEGORIES},
                                "transferMode": "ReturnAsStream", "streamFormat": "json",
                                "streamCompression": "none"})
+    tab.cdp.events = [m for m in tab.cdp.events if not (  # one that landed during the start
+        m.get("method") == "Tracing.tracingComplete" and m.get("sessionId") == tab.session)]
     pending = None
     try:
         tab.steps(act)
@@ -859,7 +867,7 @@ def cmd_ab(args, cb):
     os.makedirs(args.out, exist_ok=True)
     loads = {"at the start": machine_load()}
     nproc = os.cpu_count() or 1
-    rows, errors = {"a": [], "b": []}, []
+    rows, errors, picked = {"a": [], "b": []}, [], None
     cb.gc_first()
     w, h = spec["viewport"]
     run = None
@@ -900,7 +908,7 @@ def cmd_ab(args, cb):
                 with gzip.open(path, "wt") as f:
                     json.dump(doc, f)
                 problems = ["Chrome dropped trace data (dataLossOccurred)"] if lost else []
-                if spec.get("check") and not tab.eval(spec["check"]):
+                if spec.get("check") and tab.eval(f"!!({spec['check']})") is not True:
                     problems.append(f"check {spec['check'][:80]!r} was false after the act")
                 m = measure(doc["traceEvents"], spec["read"])
             except (Fail, OSError) as e:  # OSError: the trace's write (a full disk)
@@ -908,6 +916,13 @@ def cmd_ab(args, cb):
             names = metric_names(spec["read"])
             if m is not None:
                 problems += [f"no {k} in the trace" for k in names if m[k] is None]
+                # With several inputs in the act, `longest` may pick a different one per round;
+                # a pair of numbers about two different inputs is no comparison.
+                pick = (m["picked"], m["inputs"])
+                picked = picked or pick
+                if pick != picked:
+                    problems.append(f"read picked input {pick[0]} of {pick[1]}, where the first "
+                                    f"round picked {picked[0]} of {picked[1]}")
                 if m["short"]:
                     problems.append(f"the trace ends {m['end']:.0f} ms after the input, before "
                                     "the window's end or --until: lengthen the act's last wait")
@@ -922,7 +937,8 @@ def cmd_ab(args, cb):
             if problems:
                 errors += [f"{label}: {p}" for p in problems]
             elif not warm:
-                rows[build].append({"round": label, **{k: m[k] for k in names}})
+                rows[build].append({"round": label, "picked": m["picked"],
+                                    **{k: m[k] for k in names}})
     finally:
         if run is not None:
             cb.finish(run)

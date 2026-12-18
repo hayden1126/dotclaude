@@ -88,7 +88,7 @@ class Measure(unittest.TestCase):
         m = ct.measure(dive())
         self.assertEqual(m["input"], 800)       # the task holding the longest click
         self.assertEqual(m["dispatch"], 700)
-        self.assertEqual(m["inputs"], 2)
+        self.assertEqual((m["inputs"], m["picked"]), (2, 2))
         # The rAF inside the press's task is not a frame after it; two rAFs in one task are one.
         self.assertEqual(m["frame_ends"], [880, 990, 1020])
         self.assertEqual(m["frame2"], 990)
@@ -197,7 +197,9 @@ class LoadTrace(unittest.TestCase):
                                                 "metadata": {"cpuThrottling": 6}}).encode())
         r = self.run_cli("read", good)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("== a1.json: CPU 6x, 2 click input(s)", r.stdout)
+        self.assertIn("== a1.json: CPU 6x, 2 click input(s), picked #2", r.stdout)
+        bare = self.path("c1.json", json.dumps(dive()).encode())
+        self.assertIn("== c1.json: CPU ?x", self.run_cli("read", bare).stdout)  # unknown
         self.assertIn("input task 800 | animation-frame tasks end +880, +990, +1020", r.stdout)
         self.assertIn("frame gap +400 ms: 420 ms", r.stdout)
         bad = self.path("b1.json", json.dumps([task(1, 2)]).encode())
@@ -267,6 +269,7 @@ class Stats(unittest.TestCase):
             with self.subTest(spelled=spelled):
                 self.assertEqual(ct.site(spelled), "127.0.0.1")
         self.assertEqual(ct.site("http://cafe.de/"), "cafe.de")
+        self.assertEqual(ct.site("http://[0::1]:2/"), ct.site("http://[::1]:1/"))
         self.assertEqual(ct.site("http://a.0x1/"), "a.0x1")  # not a valid address: kept
 
     def test_round_order(self):
@@ -438,7 +441,10 @@ class FakeCDP:
 
     def send(self, method, params=None, session=None, timeout=15):
         self.calls.append((method, params or {}, session))
-        key = method if method != "Runtime.evaluate" else params["expression"]
+        expr = params.get("expression", "") if params else ""
+        wrapped = expr.startswith("!!(") and expr.endswith(")")  # JS truth asked for
+        inner = expr[3:-1] if wrapped else expr
+        key = method if method != "Runtime.evaluate" else inner
         if key in self.fail:
             raise self.fail.pop(key)
         if method == "Target.createTarget":
@@ -458,7 +464,10 @@ class FakeCDP:
             data = __import__("base64").b64encode(chunk).decode() if self.b64 else chunk.decode()
             return {"data": data, "base64Encoded": self.b64, "eof": not self.chunks}
         if method == "Runtime.evaluate":
-            return {"result": {"value": self.values.get(params["expression"], {"x": 5, "y": 7})}}
+            v = self.values.get(inner, {"x": 5, "y": 7})
+            if wrapped:  # JS truthiness: [] and {} are true
+                v = v is not False and v is not None and v != 0 and v != ""
+            return {"result": {"value": v}}
         return {}
 
     def names(self):
@@ -521,6 +530,26 @@ class Driving(unittest.TestCase):
                 self.assertIn("disabled-by-default-v8.cpu_profiler", cats)  # JS samples on
                 self.assertEqual(cdp.calls[start][1]["transferMode"], "ReturnAsStream")
 
+    def test_js_truth_not_pythons(self):
+        cdp = FakeCDP([])
+        cdp.values = {"[]": [], "node()": {}}
+        self.tab(cdp).wait_for("[]", 300)  # an empty array is true in JS
+        self.tab(cdp).wait_for("node()", 300)
+        self.assertIn("!!([])", [c[1].get("expression") for c in cdp.calls])
+
+    def test_a_completion_landing_during_the_start_is_dropped(self):
+        cdp = FakeCDP({"traceEvents": dive()})
+        orig = cdp.send
+
+        def send(method, params=None, session=None, timeout=15):
+            if method == "Tracing.start":  # a late one from an earlier round, read with the reply
+                cdp.events.append({"method": "Tracing.tracingComplete", "sessionId": session,
+                                   "params": {"stream": "OLD"}})
+            return orig(method, params, session, timeout)
+        cdp.send = send
+        ct.record(self.tab(cdp), 6, [{"wait": 0}], "S")
+        self.assertEqual({c[1]["handle"] for c in cdp.calls if c[0] == "IO.read"}, {"H1"})
+
     def test_a_stale_completion_is_dropped(self):
         cdp = FakeCDP({"traceEvents": dive()})
         cdp.events.append({"method": "Tracing.tracingComplete", "sessionId": "S-T1",
@@ -566,7 +595,7 @@ class Driving(unittest.TestCase):
         orig, seen = cdp.send, []
 
         def send(method, params=None, session=None, timeout=15):
-            if method == "Runtime.evaluate" and params["expression"] == "ok()":
+            if method == "Runtime.evaluate" and params["expression"] == "!!(ok())":
                 seen.append(1)
                 if len(seen) == 1:
                     return {"exceptionDetails": {"text": "Cannot find context with specified id"}}
@@ -689,6 +718,9 @@ class AbSitting(unittest.TestCase):
                                  "DOMStorage.setDOMStorageItem:", "Page.navigate:about:blank",
                                  "Page.navigate:http://127.0.0.1:5405/x#/m"])
         self.assertNotIn(secret, out + self.stderr)
+        # Only DOMStorage carries it: as page script its source would land in the trace.
+        self.assertEqual({c[0] for c in cdp.calls if secret in json.dumps(c[1])},
+                         {"DOMStorage.setDOMStorageItem"})
         for name in os.listdir(self.out):
             with open(os.path.join(self.out, name), "rb") as f:
                 data = f.read()
@@ -700,6 +732,15 @@ class AbSitting(unittest.TestCase):
         with self.assertRaisesRegex(ct.Fail, "placed 1 run window"):
             self.sit(FakeCDP({"traceEvents": dive()}), windows=1)
         self.assertEqual(len(self.finished), 1)  # the run still ends
+
+    def test_every_round_reads_the_same_input(self):
+        other = [dict(e, dur=900 * 1000) if e["name"] == "EventDispatch" and e["ts"] < T0 else e
+                 for e in dive()]  # the first click now ran longest, so `longest` picks it
+        code, out = self.sit(FakeCDP(Traces([{"traceEvents": dive()}] * 2
+                                            + [{"traceEvents": other}])))
+        self.assertEqual(code, 3, out)
+        self.assertIn("ERROR: a1: read picked input 1 of 2, where the first round picked 2 of 2",
+                      out)
 
     def test_a_trace_with_no_frames_fails_its_round(self):
         bare = [e for e in dive() if e["name"] != "PipelineReporter"]
@@ -722,7 +763,7 @@ class AbSitting(unittest.TestCase):
         seen = []
 
         def send(method, params=None, session=None, timeout=15):
-            if method == "Runtime.evaluate" and params["expression"] == "true":
+            if method == "Runtime.evaluate" and params["expression"] == "!!(true)":
                 seen.append(1)
                 if len(seen) == 3:
                     raise self.cb.Fail("chrome-bg: no CDP reply to Runtime.evaluate in 10s")

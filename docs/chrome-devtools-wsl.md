@@ -349,9 +349,10 @@ one, never your own.
 - `chrome-time ab --spec SPEC --a URL --b URL --out DIR` times two builds in
   paired rounds. It runs sandbox-off, as chrome-bg does, and its pages are
   served from WSL over http, also sandbox-off. Serve A and B on different
-  hosts (`localhost` and `127.0.0.1`): on one host Chrome may run both in one
+  sites (`localhost` and `127.0.0.1`): on one site Chrome may run both in one
   renderer, and one build's tasks would land in the other's numbers. `ab`
-  refuses one host.
+  refuses one site: an IP address as Chrome reads it, else a host's last two
+  labels (so `a.example.test` and `b.example.test` are one site).
 
 **What `read` measures.** For the input it picks (by default the click whose
 dispatch ran longest), all in ms from that input:
@@ -416,6 +417,11 @@ the rounds), 3 when inconclusive.
   one of Escape, Enter, Tab, Space, the arrows, PageUp, PageDown, Home or End.
   `wait` takes ms. `waitFor` takes a JS expression, polled every 100 ms, with an
   optional `timeout` (default 10000).
+- `waitFor` and `check` are read as JS reads truth (`!!(expr)`), so a node or
+  an empty array counts as true.
+- With several inputs in `act` (two clicks, say), `read.pick` chooses one per
+  trace. `ab` fails a round that picked a different one (by time order) from
+  the first round, so A and B are never compared on different inputs.
 - A click's point and a `waitFor` run JS in the page, so in `act` they add
   small tasks to the trace. Put waits for readiness in `setup` and `reset`.
 - `settle` is the wait after setup and after each reset (default 3000).
