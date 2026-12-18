@@ -163,6 +163,16 @@ class Measure(unittest.TestCase):
         late = dive() + [task(T0 + 4600 * 1000, 401 * 1000)]  # starts after the read: not ours
         self.assertFalse(ct.measure(late)["cut"])
 
+    def test_the_drop_mark_is_where_the_read_stops(self):
+        drop = {"name": "chrome-time:drop", "ph": "R", "pid": PID, "tid": TID,
+                "ts": T0 + 4000 * 1000}
+        m = ct.measure(dive() + [drop])  # the trace runs on to +5001, but at 1x from +4000
+        self.assertEqual((m["end"], m["short"]), (4000, True))
+        late = dict(drop, ts=T0 + 4600 * 1000)
+        self.assertFalse(ct.measure(dive() + [late])["short"])
+        across = [late, task(T0 + 4400 * 1000, 180 * 1000)]  # runs to +4580, 20 ms before it
+        self.assertTrue(ct.measure(dive() + across)["cut"])
+
     def test_a_short_trace_says_so(self):
         m = ct.measure([task(0, 20_000), dispatch("click", 0, 10_000), task(3_000_000, 1)])
         self.assertEqual((m["end"], m["short"]), (3000.001, True))
@@ -236,6 +246,15 @@ class LoadTrace(unittest.TestCase):
                         ("--gap", "0")]:
             with self.subTest(flag=flag, v=v):
                 self.assertEqual(self.run_cli("read", flag, v, good).returncode, 2)
+
+    def test_cli_read_warns_on_a_short_or_cut_trace(self):
+        bad = self.path("s.json", json.dumps([task(0, 20_000), dispatch("click", 0, 10_000),
+                                               task(1_000_000, 300_000)]).encode())
+        r = self.run_cli("read", bad)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("window 900-4000 longest 300 at +1000", r.stdout)
+        self.assertIn("WARN: the trace stops 1300 ms after the input", r.stdout)
+        self.assertIn("WARN: a main-thread task inside the read was still running", r.stdout)
 
     def test_cli_read_json_keeps_the_good_files(self):
         good = self.path("a1.json", json.dumps({"traceEvents": dive()}).encode())
@@ -426,6 +445,28 @@ class Report(unittest.TestCase):
         lines, out, code = ct.report(self.spec(), r, ["a1: boom"], 3, 6, {}, 16)
         self.assertEqual(out["metrics"]["input"]["diffs"], [110 - 800, 120 - 900])
 
+    def test_windows_cpu_is_reported(self):
+        r = rows([859, 711, 775, 800, 760, 790], [134, 116, 110, 120, 125, 118])
+        lines, out, code = ct.report(self.spec(), r, [], 6, 6, {"at the start": 0.4}, 16,
+                                     {"at the start": 40.0, "at the end": None})
+        self.assertIn("Windows CPU: at the start 40%, at the end ?", lines)
+        self.assertIn("WARN: Windows' CPU passed 25%: something there competes with Chrome", lines)
+        self.assertEqual(code, 0)
+
+    def test_windows_cpu_reads_powershell(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cb = ct.chrome_bg()
+        for body, want in [("echo 37", 37.0), ("echo 12.5", 12.5), ("exit 1", None),
+                           ("echo nope", None)]:
+            ps = os.path.join(d, "ps")
+            with open(ps, "w") as f:
+                f.write("#!/bin/sh\n" + body + "\n")
+            os.chmod(ps, 0o755)
+            cb.powershell = lambda: ps
+            with self.subTest(body=body):
+                self.assertEqual(ct.windows_cpu(cb), want)
+
     def test_a_failed_round_leaves_no_verdict(self):
         r = rows([859, 711, 775, 800, 760], [134, 116, 110, 120, 125])
         lines, out, code = ct.report(self.spec(), r, ["a6: no click EventDispatch in the trace"],
@@ -546,6 +587,9 @@ class Driving(unittest.TestCase):
                 self.assertLess(start, names.index("Input.dispatchMouseEvent:mousePressed"))
                 self.assertEqual(names[names.index("Tracing.end") - 1],
                                  "Emulation.setCPUThrottlingRate:1")
+                mark = [i for i, c in enumerate(cdp.calls) if c[0] == "Runtime.evaluate"
+                        and "performance.mark('chrome-time:drop')" in c[1]["expression"]]
+                self.assertEqual(mark, [names.index("Tracing.end") - 2])  # just before the drop
                 self.assertEqual(names[-2:], ["IO.close", "Emulation.setCPUThrottlingRate:6"])
                 cats = cdp.calls[start][1]["traceConfig"]["includedCategories"]
                 self.assertIn("disabled-by-default-devtools.screenshot", cats)
@@ -690,9 +734,19 @@ class AbSitting(unittest.TestCase):
         self.finished = []
         self.cb = ct.chrome_bg()
 
-    def sit(self, cdp, pairs=1, storage=None, windows=2):
+    def sit(self, cdp, pairs=1, storage=None, windows=2, rules=None):
         cb = self.cb
         cb.sandboxed = lambda: False
+
+        def no_powershell():
+            raise cb.Fail("no powershell in the tests")
+        cb.powershell = no_powershell  # windows_cpu reads None
+        if rules is not None:
+            with open(self.spec) as f:
+                spec = json.load(f)
+            spec["rules"] = rules
+            with open(self.spec, "w") as f:
+                json.dump(spec, f)
         cb.gc_first = lambda: None
         cdp.values.update({VIEWPORT: [1200, 800, 1216, 900, 1], "true": True})
 
@@ -783,7 +837,8 @@ class AbSitting(unittest.TestCase):
     def test_a_trace_with_no_frames_fails_its_round(self):
         bare = [e for e in dive() if e["name"] != "PipelineReporter"]
         code, out = self.sit(FakeCDP(Traces([{"traceEvents": dive()}] * 2
-                                            + [{"traceEvents": bare}])))
+                                            + [{"traceEvents": bare}])),
+                             rules=[{"metric": "gap", "build": "a", "max": 2000}])
         self.assertEqual(code, 3, out)
         self.assertIn("ERROR: a1: no gap in the trace", out)
 
@@ -792,7 +847,7 @@ class AbSitting(unittest.TestCase):
         code, out = self.sit(FakeCDP(Traces([{"traceEvents": dive()}] * 2
                                             + [{"traceEvents": short}])))
         self.assertEqual(code, 3, out)
-        self.assertIn("ERROR: a1: the trace ends 2160 ms after the input", out)
+        self.assertIn("ERROR: a1: the trace stops 2160 ms after the input", out)
 
     def test_a_cdp_failure_in_a_round_is_inconclusive_with_a_report(self):
         cdp = FakeCDP({"traceEvents": dive()})
@@ -825,12 +880,21 @@ class AbSitting(unittest.TestCase):
         self.assertIn("ERROR: b1: [Errno 28] No space left on device", out)
         self.assertTrue(os.path.exists(os.path.join(self.out, "report.json")))
 
-    def test_a_metric_with_no_value_fails_its_round(self):
+    def test_a_metric_a_rule_judges_must_have_a_value(self):
         no_raf = [e for e in dive() if e["name"] != "FireAnimationFrame"]
-        code, out = self.sit(FakeCDP(Traces([{"traceEvents": dive()}] * 3
-                                            + [{"traceEvents": no_raf}])))
+        traces = [{"traceEvents": dive()}] * 3 + [{"traceEvents": no_raf}]
+        code, out = self.sit(FakeCDP(Traces(traces)),
+                             rules=[{"metric": "frame2", "build": "b", "max": 2000}])
         self.assertEqual(code, 3, out)
         self.assertIn("ERROR: b1: no frame2 in the trace", out)
+        # No rule on it: the round counts, and only frame2's own verdict stays open.
+        shutil.rmtree(self.out)
+        code, out = self.sit(FakeCDP(Traces(traces)), rules=[])
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.out, "report.json")) as f:
+            metrics = json.load(f)["metrics"]
+        self.assertEqual(metrics["frame2"]["verdict"], "INCONCLUSIVE")
+        self.assertEqual(metrics["input"]["diffs"], [0])  # the round counted
 
 
 class AbRefusals(unittest.TestCase):

@@ -30,7 +30,9 @@ What `read` measures, for the input it picks (default the click whose dispatch r
            frames, so idle time is never a stall; a trace with no frames gives no gap
 All in ms from the input's dispatch. input, frameN and window are lane lowend's sit-metrics.mjs
 measures (Sapphire #573), and read gives its numbers exactly on that lane's six traces.
-A trace must run at least --until and the window's end past the input (`short` says otherwise).
+A trace must run at least --until and the window's end past the input (to the drop mark, in
+chrome-time's own), with no main-thread task in the read still running when it stops: otherwise
+read prints a WARN under it and exits 1, and ab fails the round.
 Long tasks over --long ms and frame gaps over --gap ms are listed under each trace.
 
 Run `ab` on a quiet machine: `lane lock quiet -- chrome-time ab ...`. The spec's format is in
@@ -64,6 +66,7 @@ import re
 import signal
 import socket
 import statistics
+import subprocess
 import stat
 import time
 import zlib
@@ -92,6 +95,7 @@ INSIDE = ("UpdateLayoutTree", "Layout", "Paint", "FireAnimationFrame", "TimerFir
 INSIDE_LABEL = {"UpdateLayoutTree": "style", "Layout": "layout", "Paint": "paint",
                 "FireAnimationFrame": "raf", "TimerFire": "timer"}
 P_BAR = 0.05
+DROP_MARK = "chrome-time:drop"  # performance.mark set just before the throttle drops to 1x
 CUT_MS = 50  # a task ending this close to the trace's end ran into it
 
 
@@ -239,6 +243,11 @@ def measure(events, opts=None):
                if isinstance(e, dict) and is_num(e.get("ts"))), default=t0)
     n = o["frame"]
     horizon = max(o["until"], o["window"][1])
+    # In chrome-time's traces the read must end before the throttle dropped to 1x (the mark);
+    # in a DevTools save, before the trace's end.
+    drops = [e["ts"] for e in events if isinstance(e, dict) and e.get("name") == DROP_MARK
+             and is_num(e.get("ts")) and e["ts"] > t0]
+    stop = min(drops) if drops else end
     return {
         "input": pk["dur"] / 1e3,
         "dispatch": press["dur"] / 1e3,
@@ -253,15 +262,15 @@ def measure(events, opts=None):
         # stall": None fails the round, as for the other metrics.
         "gap": max((g["ms"] for g in gaps), default=0.0) if frames else None,
         "gaps": [g for g in gaps if g["ms"] > o["gap"]],
-        "end": (end - t0) / 1e3,
-        "short": (end - t0) / 1e3 < max(o["until"], o["window"][1]),
-        # A main-thread task that starts inside the read and runs to the trace's end (within
-        # CUT_MS), or one begun and never ended, was cut: its length, and the throttle's drop to
-        # 1x before Tracing.end, would hide in the numbers. Only complete (X) and begin/end
-        # (B/E) RunTasks are tasks: DevTools saves also hold instant (I) RunTask markers.
+        "end": (stop - t0) / 1e3,
+        "short": (stop - t0) / 1e3 < horizon,
+        # A main-thread task that starts inside the read and runs to the stop (the drop mark,
+        # or the trace's end, within CUT_MS), or one begun and never ended, was cut: its
+        # length would hide in the numbers. Only complete (X) and begin/end (B/E) RunTasks
+        # are tasks: DevTools saves also hold instant (I) RunTask markers.
         "cut": any(e.get("name") == "RunTask" and e.get("ph") == "X" and _x(e)
                    and t0 - 1e6 <= e["ts"] < t0 + horizon * 1e3
-                   and e["ts"] + e["dur"] >= end - CUT_MS * 1e3 for e in main)
+                   and e["ts"] + e["dur"] >= stop - CUT_MS * 1e3 for e in main)
         or any(t0 - 1e6 <= ts < t0 + horizon * 1e3 for ts in unended(main)),
         "long_tasks": longs,
     }
@@ -285,6 +294,20 @@ def print_read(name, meta, m, o):
               + ", ".join(f"{k} {fmt(t[k])}" for k in INSIDE_LABEL.values()) + ")")
     for g in m["gaps"]:
         print(f"   frame gap +{fmt(g['at'])} ms: {fmt(g['ms'])} ms")
+    for w in trace_warnings(m):
+        print(f"   WARN: {w}")
+
+
+def trace_warnings(m):
+    """Why a trace's numbers can't be trusted as they stand, or []."""
+    out = []
+    if m["short"]:
+        out.append(f"the trace stops {m['end']:.0f} ms after the input, before the window's "
+                   "end or --until: a later task or stall is missing")
+    if m["cut"]:
+        out.append("a main-thread task inside the read was still running when the trace "
+                   "stopped: its length is understated")
+    return out
 
 
 def read_opts(args):
@@ -307,6 +330,8 @@ def cmd_read(args):
             out.append({"file": path, "cpuThrottling": meta.get("cpuThrottling"), **m})
         else:
             print_read(os.path.basename(path), meta, m, o)
+        if trace_warnings(m):
+            code = 1
     if args.json:
         print(json.dumps(out, indent=1))
     return code
@@ -555,6 +580,19 @@ def round_order(pairs):
     return out
 
 
+def windows_cpu(cb):
+    """Windows' CPU use in percent (where Chrome runs), or None: WSL's load average can't see a
+    Windows build or game."""
+    try:
+        r = subprocess.run([cb.powershell(), "-NoProfile", "-NonInteractive", "-Command",
+                            "(Get-CimInstance Win32_Processor | Measure-Object LoadPercentage "
+                            "-Average).Average"], capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL, preexec_fn=cb.unblock_held)
+        return float(r.stdout.strip()) if r.returncode == 0 else None
+    except (cb.Fail, OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
 def machine_load():
     try:
         return os.getloadavg()[0]
@@ -579,7 +617,7 @@ def judge_rules(spec, rows):
     return out, failed
 
 
-def report(spec, rows, errors, pairs, cpu, loads, nproc):
+def report(spec, rows, errors, pairs, cpu, loads, nproc, win_cpu=None):
     """The report's lines, its JSON and its exit code."""
     o = spec["read"]
     lines = []
@@ -589,12 +627,19 @@ def report(spec, rows, errors, pairs, cpu, loads, nproc):
                  "build left out; p from an exact Wilcoxon signed-rank test on B-A by pair")
     lines.append("load: " + ", ".join(f"{k} {'?' if v is None else f'{v:.2f}'}"
                                       for k, v in loads.items()) + f" (nproc {nproc})")
+    win_cpu = win_cpu or {}
+    if win_cpu:
+        lines.append("Windows CPU: " + ", ".join(f"{k} {'?' if v is None else f'{v:.0f}%'}"
+                                                 for k, v in win_cpu.items()))
     if any(v is not None and v > 0.25 * nproc for v in loads.values()):
         lines.append(f"WARN: the 1-minute load passed a quarter of {nproc} cores; run under "
                      "`lane lock quiet`")
+    if any(v is not None and v > 25 for v in win_cpu.values()):
+        lines.append("WARN: Windows' CPU passed 25%: something there competes with Chrome")
     lines.append(f"{'metric':10} {'A median (range)':>22} {'B median (range)':>22} "
                  f"{'B-A median':>11} {'p':>7}  verdict")
-    out = {"pairs": pairs, "cpu": cpu, "loads": loads, "nproc": nproc, "errors": errors,
+    out = {"pairs": pairs, "cpu": cpu, "loads": loads, "nproc": nproc, "windows_cpu": win_cpu,
+           "errors": errors,
            "metrics": {}, "rounds": rows}
     inconclusive = bool(errors)
     for metric in metric_names(o):
@@ -798,6 +843,11 @@ def record(tab, cpu, act, start_stamp):
         pending = e
     with tab.cb.cleaning():  # no stop signal cuts this short
         try:
+            # The mark runs when the main thread is free, so no task straddles the drop, and
+            # it puts the drop's time in the trace for read's short and cut.
+            with contextlib.suppress(Fail):
+                tab.call("Runtime.evaluate", {"expression": f"performance.mark('{DROP_MARK}')"},
+                         timeout=30)
             with contextlib.suppress(Fail):
                 tab.call("Emulation.setCPUThrottlingRate", {"rate": 1})
             tab.call("Tracing.end")
@@ -898,6 +948,7 @@ def cmd_ab(args, cb):
                    "are unreachable inside it)")
     os.makedirs(args.out, exist_ok=True)
     loads = {"at the start": machine_load()}
+    win_cpu = {"at the start": windows_cpu(cb)}
     nproc = os.cpu_count() or 1
     rows, errors, picked = {"a": [], "b": []}, [], None
     cb.gc_first()
@@ -951,15 +1002,13 @@ def cmd_ab(args, cb):
                 problems, m = [str(e)], None
             names = metric_names(spec["read"])
             if m is not None:
-                problems += [f"no {k} in the trace" for k in names if m[k] is None]
+                # A metric a rule judges must have a value (no false pass); another may be
+                # missing (no rAF, nothing in the window), which leaves only its verdict open.
+                needed = {"input"} | {r["metric"] for r in spec["rules"]}
+                problems += [f"no {k} in the trace" for k in names if m[k] is None and k in needed]
                 # With several inputs in the act, `longest` may pick a different one per round;
                 # a pair of numbers about two different inputs is no comparison.
-                if m["cut"]:
-                    problems.append("a main-thread task inside the read was still running when "
-                                    "the trace ended: lengthen the act's last wait")
-                if m["short"]:
-                    problems.append(f"the trace ends {m['end']:.0f} ms after the input, before "
-                                    "the window's end or --until: lengthen the act's last wait")
+                problems += [w + "; lengthen the act's last wait" for w in trace_warnings(m)]
             if m is not None:
                 print(f"chrome-time: {label}{' (warm-up)' if warm else ''}: "
                       + ", ".join(f"{k} {fmt(m[k])}" for k in names), file=sys.stderr)
@@ -977,7 +1026,8 @@ def cmd_ab(args, cb):
         if run is not None:
             cb.finish(run)
     loads["at the end"] = machine_load()
-    lines, out, code = report(spec, rows, errors, args.pairs, args.cpu, loads, nproc)
+    win_cpu["at the end"] = windows_cpu(cb)
+    lines, out, code = report(spec, rows, errors, args.pairs, args.cpu, loads, nproc, win_cpu)
     with open(os.path.join(args.out, "report.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
     with open(os.path.join(args.out, "report.json"), "w") as f:

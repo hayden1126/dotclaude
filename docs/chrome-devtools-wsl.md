@@ -369,8 +369,10 @@ layout, paint, rAF and timer time inside it, and each frame gap over `--gap`.
 `input`, `frameN` and `window` are the measures Sapphire lane lowend read by
 hand for #573. On its six hand-recorded traces, `read` gives the same numbers
 to the millisecond. `gap` and the lists are chrome-time's own. A trace must run
-at least `--until` and the window's end past the input; `read --json` gives
-`end` and `short`, and `ab` fails a round whose trace is short.
+at least `--until` and the window's end past the input, with no main-thread
+task inside the read still running when it stops: otherwise `read` prints a
+WARN line under the trace and exits 1 (`--json` gives `short` and `cut`), and
+`ab` fails the round.
 
 **A round of `ab`.** One chrome-bg run holds a window for each build. Both
 load, get `--storage`'s entries if it is given, are sized to the spec's viewport,
@@ -382,7 +384,10 @@ and are throttled for the whole sitting, as DevTools' throttle is. Then:
   (screenshots and JS samples on, as the panel records by default and as the
   hand recordings had them), the spec's `act` steps as real input events, then
   `Tracing.end`. The CPU drops to 1x while Chrome hands the trace over, as
-  DevTools does. The round then runs `check` and the `reset` steps;
+  DevTools does. First a `performance.mark` runs in the page: it waits for
+  the main thread to be free, so no task runs across the drop, and it marks
+  the drop's time in the trace, where `read` stops. The round then runs
+  `check` and the `reset` steps;
 - each trace goes to `DIR/<a|b><n>.json.gz`, with DevTools' `metadata` block
   (`startTime`, `cpuThrottling`), so tools written for DevTools saves read it.
 
@@ -392,9 +397,10 @@ differences by pair, with an exact two-sided Wilcoxon signed-rank p, and a
 verdict per metric: B FASTER, B SLOWER, NO MEASURABLE DIFFERENCE, or TOO FEW
 PAIRS (under 6 pairs, p can't reach 0.05). The claim and the load at the start
 and the end come before the table, the spec's rules after it. A round that fails makes the whole
-sitting INCONCLUSIVE: no input in its trace, a metric with no value, a trace
-that ends before `until` or the window's end, a main-thread task the trace's
-end cut off, another count of inputs than the first round's, a `check` that came back false, trace data Chrome dropped, or a step or CDP call
+sitting INCONCLUSIVE: no input in its trace, no value for a metric a rule
+judges (another metric with no value, say no rAF after the click, leaves only
+its own verdict INCONCLUSIVE), a trace that stops before `until` or the
+window's end, a main-thread task the stop cut off, another count of inputs than the first round's, a `check` that came back false, trace data Chrome dropped, or a step or CDP call
 that failed. Exit 0 when every round ran and every rule passed, 1 when a rule
 failed, 2 when no sitting ran to its report (a refusal, or a failure before
 the rounds), 3 when inconclusive, and 128+n when a stop signal ended it (the
@@ -449,7 +455,10 @@ signed-out page.
 **What to know when comparing.**
 
 - Take the machine quiet: `lane lock quiet -- chrome-time ab ...`. The report
-  warns when the 1-minute load passes a quarter of the cores.
+  gives WSL's load average and Windows' CPU use (where Chrome runs) at the
+  start and the end, and warns when the load passes a quarter of the cores or
+  Windows' CPU passes 25%. Neither sees what happens between the two
+  readings.
 - At 6x the throttle is coarse on short tasks. A click doing a fixed 4 million
   `Math.sqrt` took 24 to 32 ms at 1x and 170 to 285 ms at 6x, the same page
   in both rounds (2026-12-18, 12 cores). Read a difference smaller than the
