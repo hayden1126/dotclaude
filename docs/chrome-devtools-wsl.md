@@ -348,7 +348,10 @@ one, never your own.
   under a `.json` name) and chrome-time's. It works in the sandbox.
 - `chrome-time ab --spec SPEC --a URL --b URL --out DIR` times two builds in
   paired rounds. It runs sandbox-off, as chrome-bg does, and its pages are
-  served from WSL over http, also sandbox-off.
+  served from WSL over http, also sandbox-off. Serve A and B on different
+  hosts (`localhost` and `127.0.0.1`): on one host Chrome may run both in one
+  renderer, and one build's tasks would land in the other's numbers. `ab`
+  refuses one host.
 
 **What `read` measures.** For the input it picks (by default the click whose
 dispatch ran longest), all in ms from that input:
@@ -358,7 +361,7 @@ dispatch ran longest), all in ms from that input:
 | `input` | The main-thread task that holds the input's `EventDispatch` |
 | `frameN` | The end of the Nth task after it that runs animation-frame callbacks (default 2: the first places a moving picture, the second moves it) |
 | `window` | The longest main-thread task that starts inside a window after the input (default 0.9 to 4 s) |
-| `gap` | The longest gap between frames presented with the main thread's content (`PipelineReporter` `STATE_PRESENTED_ALL`). The compositor's own frames go on while the main thread is stuck, so counting them hides the stall |
+| `gap` | The longest gap between frames presented with the main thread's content (`PipelineReporter` `STATE_PRESENTED_ALL`), up to `--until` or the trace's end. The compositor's own frames go on while the main thread is stuck, so counting them hides the stall |
 
 It also lists each long task (over `--long`, default 50 ms) with the style,
 layout, paint, rAF and timer time inside it, and each frame gap over `--gap`.
@@ -366,7 +369,7 @@ These are the measures Sapphire lane lowend read by hand for #573. On its six
 hand-recorded traces, `read` gives the same numbers to the millisecond.
 
 **A round of `ab`.** One chrome-bg run holds a window for each build. Both
-load, are signed in if `--storage` is given, are sized to the spec's viewport,
+load, get `--storage`'s entries if it is given, are sized to the spec's viewport,
 and are throttled for the whole sitting, as DevTools' throttle is. Then:
 
 - each build gets one warm-up round, saved but left out of the numbers;
@@ -384,9 +387,11 @@ differences by pair, with an exact two-sided Wilcoxon signed-rank p, and a
 verdict per metric: B FASTER, B SLOWER, NO MEASURABLE DIFFERENCE, or TOO FEW
 PAIRS (under 6 pairs, p can't reach 0.05). After those come the spec's rules
 and the load at the start and the end. A round that fails makes the whole
-sitting INCONCLUSIVE: no input in its trace, a `check` that came back false,
-trace data Chrome dropped, or a step that threw. Exit 0 when every round ran
-and every rule passed, 1 when a rule failed, 3 when inconclusive.
+sitting INCONCLUSIVE: no input in its trace, a metric with no value, a
+`check` that came back false, trace data Chrome dropped, or a step or CDP call
+that failed. Exit 0 when every round ran and every rule passed, 1 when a rule
+failed, 2 when no sitting ran to its report (a refusal, or a failure before
+the rounds), 3 when inconclusive.
 
 **The spec** (JSON, checked whole before Chrome starts):
 
@@ -417,7 +422,9 @@ and every rule passed, 1 when a rule failed, 3 when inconclusive.
 writes it into each build's origin through `DOMStorage` before the page loads
 again, never as page script: a script's source would land in the trace's
 source rundown. It never prints the file, and it refuses one that others can
-read.
+read. Nothing confirms the app took the session: make the spec's `check`
+prove you are signed in, or an expired session gives rounds of the
+signed-out page.
 
 **What to know when comparing.**
 

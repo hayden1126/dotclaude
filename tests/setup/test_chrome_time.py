@@ -91,9 +91,10 @@ class Measure(unittest.TestCase):
         self.assertEqual(m["frame2"], 990)
         # The window opens strictly after 900 ms: the 90 ms task at +900 is outside it.
         self.assertEqual((m["window"], m["window_at"]), (70, 2000))
-        # Full frames only, this pid only: 0 -> 5 -> 820.
-        self.assertEqual(m["gap"], 815)
-        self.assertEqual(m["gaps"], [{"at": 5, "ms": 815}])
+        # Full frames only, this pid only: 0 -> 5 -> 820, then on to the trace's end (+2160,
+        # the other thread's task), before --until: a stall after the last full frame counts.
+        self.assertEqual(m["gap"], 1340)
+        self.assertEqual(m["gaps"], [{"at": 5, "ms": 815}, {"at": 820, "ms": 1340}])
         longs = {t["at"]: t for t in m["long_tasks"]}
         self.assertEqual(sorted(longs), [-10, 900, 2000])
         self.assertEqual((longs[-10]["style"], longs[-10]["layout"], longs[-10]["raf"]), (40, 10, 5))
@@ -108,6 +109,13 @@ class Measure(unittest.TestCase):
         self.assertEqual(ct.measure(dive(), {"pick": "last"})["input"], 800)
         self.assertEqual([t["at"] for t in ct.measure(dive(), {"long": 85})["long_tasks"]],
                          [-10, 900])
+
+    def test_a_stall_with_few_or_no_full_frames(self):
+        stuck = [task(0, 4_000_000), dispatch("click", 10, 3_990_000)]
+        # The press is at 10 us and the trace ends at 4 s: +5 to +3999.99.
+        self.assertAlmostEqual(ct.measure(stuck + [frame(5010)])["gap"], 3994.99)
+        self.assertAlmostEqual(ct.measure(stuck)["gap"], 3999.99)  # no full frame at all
+        self.assertEqual(ct.measure(stuck, {"until": 1000})["gap"], 1000)
 
     def test_no_input_no_number(self):
         with self.assertRaisesRegex(ct.Fail, "no keydown EventDispatch"):
@@ -233,7 +241,10 @@ class Spec(unittest.TestCase):
                dict(rules=[{"metric": "speed", "build": "b", "max": 1}]),
                dict(rules=[{"metric": "input", "build": "c", "max": 1}]),
                dict(read={"window": [4000, 900]}), dict(read={"pick": "median"}),
-               dict(read={"frames": 2}), dict(check=5), dict(settle=-5)]
+               dict(read={"frames": 2}), dict(check=5), dict(settle=-5),
+               dict(act=[{"click": {"js": ""}}]), dict(act=[{"click": {"selector": " "}}]),
+               dict(act=[{"click": {"selector": "#a", "js": "b"}}]),
+               dict(act=[{"click": {"css": "#a"}}])]
         for change in bad:
             with self.subTest(change=change), self.assertRaises(ct.Fail):
                 ct.load_spec(self.spec(**change))
@@ -296,6 +307,12 @@ class Report(unittest.TestCase):
         self.assertIn("FAIL: B input every <= 150 ms (max 160)", lines)
         self.assertTrue([ln for ln in lines if ln.startswith("WARN: the 1-minute load")])
 
+    def test_pairs_go_by_round_number(self):
+        r = rows([700, 800, 900], [100, 110, 120])
+        del r["a"][0]  # a1 failed: a2 pairs with b2, a3 with b3, and b1 with nothing
+        lines, out, code = ct.report(self.spec(), r, ["a1: boom"], 3, 6, {}, 16)
+        self.assertEqual(out["metrics"]["input"]["diffs"], [110 - 800, 120 - 900])
+
     def test_a_failed_round_leaves_no_verdict(self):
         r = rows([859, 711, 775, 800, 760], [134, 116, 110, 120, 125])
         lines, out, code = ct.report(self.spec(), r, ["a6: no click EventDispatch in the trace"],
@@ -312,21 +329,41 @@ class FakeWS:
         raise TimeoutError
 
 
+class Traces:
+    """The traces a fake Chrome hands over, one per Tracing.end, the last one repeating."""
+
+    def __init__(self, docs):
+        self.docs = list(docs)
+
+    def next(self):
+        return self.docs.pop(0) if len(self.docs) > 1 else self.docs[0]
+
+
 class FakeCDP:
     """Records (method, params, session); answers as Chrome does for the calls ab makes."""
 
     def __init__(self, trace, chunks=2, loss=False, base64=False):
         self.calls, self.events, self.replies, self.ws = [], [], {}, FakeWS()
-        data = json.dumps(trace).encode()
-        step = len(data) // chunks + 1
-        self.chunks = [data[i:i + step] for i in range(0, len(data), step)]
+        self.traces = trace if isinstance(trace, Traces) else Traces([trace])
+        self.n_chunks, self.chunks = chunks, []
         self.loss, self.b64, self.values = loss, base64, {}
+        self.fail = {}  # method -> the exception its call raises
 
     def send(self, method, params=None, session=None, timeout=15):
         self.calls.append((method, params or {}, session))
+        key = method if method != "Runtime.evaluate" else params["expression"]
+        if key in self.fail:
+            raise self.fail.pop(key)
+        if method == "Target.createTarget":
+            return {"targetId": "T2"}
+        if method == "Browser.getWindowForTarget":
+            return {"windowId": 1, "bounds": {}}
         if method == "Target.attachToTarget":
             return {"sessionId": "S-" + params["targetId"]}
         if method == "Tracing.end":
+            data = json.dumps(self.traces.next()).encode()
+            step = len(data) // self.n_chunks + 1
+            self.chunks = [data[i:i + step] for i in range(0, len(data), step)]
             self.events.append({"method": "Tracing.tracingComplete", "sessionId": session,
                                 "params": {"stream": "H1", "dataLossOccurred": self.loss}})
         if method == "IO.read":
@@ -415,6 +452,100 @@ class Driving(unittest.TestCase):
             ct.put_storage(self.tab(FakeCDP([])), "file:///x", {"k": "v"})
 
 
+    def test_a_stop_in_the_act_outlives_a_failing_cleanup(self):
+        cdp = FakeCDP([task(1, 2)])
+        cdp.fail["Tracing.end"] = self.cb.Fail("chrome-bg: no CDP reply to Tracing.end in 15s")
+        tab = self.tab(cdp)
+
+        def stop(s):
+            raise self.cb.Stopped(15)
+        tab.step = stop
+        with self.assertRaises(self.cb.Stopped):
+            ct.record(tab, 6, [{"wait": 0}], "S")
+
+
+VIEWPORT = "[innerWidth, innerHeight, outerWidth, outerHeight, devicePixelRatio]"
+
+
+class FakeSup:
+    def call(self, op, **fields):
+        return {"ok": True, "windows": [{"hwnd": 1, "rect": {"x": 0, "y": 0, "w": 9, "h": 9}}]}
+
+
+class AbSitting(unittest.TestCase):
+    """A whole sitting on a fake Chrome: chrome-bg's real module, its run swapped for a fake."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.spec = os.path.join(self.dir, "spec.json")
+        spec = dict(SPEC, viewport=[1200, 800], settle=0,
+                    setup=[], act=[{"click": {"selector": "#go"}}], reset=[{"key": "Escape"}],
+                    rules=[{"metric": "input", "build": "b", "max": 1000}])
+        with open(self.spec, "w") as f:
+            json.dump(spec, f)
+        self.out = os.path.join(self.dir, "out")
+        self.finished = []
+        self.cb = ct.chrome_bg()
+
+    def sit(self, cdp, pairs=1):
+        cb = self.cb
+        cb.sandboxed = lambda: False
+        cb.gc_first = lambda: None
+        cdp.values.update({VIEWPORT: [1200, 800, 1216, 900, 1], "true": True})
+
+        class Run:
+            pass
+        run = Run()
+        run.cdp, run.target, run.sup = cdp, "T1", FakeSup()
+        run.hello = {"screen": (0, 0, 1920, 1080), "primary": {"work": (0, 0, 1920, 1032),
+                                                                 "dpi": 96}}
+        cb.start_run = lambda *a, **k: run
+        cb.finish = lambda r: self.finished.append(r)
+        args = ct.build_parser().parse_args([
+            "ab", "--spec", self.spec, "--a", "http://localhost:5404/x", "--b",
+            "http://127.0.0.1:5405/x", "--out", self.out, "--pairs", str(pairs)])
+        with contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(io.StringIO()):
+            code = ct.cmd_ab(args, cb)
+        return code, out.getvalue()
+
+    def test_a_clean_sitting(self):
+        code, out = self.sit(FakeCDP({"traceEvents": dive()}))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(os.listdir(self.out)), ["a0.json.gz", "a1.json.gz", "b0.json.gz",
+                                                        "b1.json.gz", "report.json", "report.txt"])
+        with gzip.open(os.path.join(self.out, "b1.json.gz"), "rt") as f:
+            self.assertEqual(json.load(f)["metadata"]["cpuThrottling"], 6)
+        self.assertIn("PASS: B input every <= 1000 ms (max 800)", out)
+        self.assertEqual(len(self.finished), 1)
+
+    def test_a_cdp_failure_in_a_round_is_inconclusive_with_a_report(self):
+        cdp = FakeCDP({"traceEvents": dive()})
+        # The round loop's check gets no reply: chrome-bg's own Fail, not chrome-time's.
+        orig = cdp.send
+        seen = []
+
+        def send(method, params=None, session=None, timeout=15):
+            if method == "Runtime.evaluate" and params["expression"] == "true":
+                seen.append(1)
+                if len(seen) == 3:
+                    raise self.cb.Fail("chrome-bg: no CDP reply to Runtime.evaluate in 10s")
+            return orig(method, params, session, timeout)
+        cdp.send = send
+        code, out = self.sit(cdp)
+        self.assertEqual(code, 3, out)
+        self.assertIn("ERROR: a1: A: Runtime.evaluate: chrome-bg: no CDP reply", out)
+        self.assertTrue(os.path.exists(os.path.join(self.out, "report.txt")))
+
+    def test_a_metric_with_no_value_fails_its_round(self):
+        no_raf = [e for e in dive() if e["name"] != "FireAnimationFrame"]
+        code, out = self.sit(FakeCDP(Traces([{"traceEvents": dive()}] * 3
+                                            + [{"traceEvents": no_raf}])))
+        self.assertEqual(code, 3, out)
+        self.assertIn("ERROR: b1: no frame2 in the trace", out)
+
+
 class AbRefusals(unittest.TestCase):
     """What ab refuses before it starts any Chrome."""
 
@@ -429,8 +560,8 @@ class AbRefusals(unittest.TestCase):
         cb = ct.chrome_bg()
         cb.sandboxed = lambda: sandboxed
         cb.start_run = lambda *a, **k: self.fail("Chrome must not start")
-        argv = ["ab", "--spec", self.spec, "--a", "http://localhost:1", "--b",
-                "http://localhost:2", "--out", out]
+        argv = ["ab", "--spec", self.spec, "--a", extra.pop("a", "http://localhost:1"), "--b",
+                extra.pop("b", "http://127.0.0.1:2"), "--out", out]
         for k, v in extra.items():
             argv += [f"--{k}", str(v)]
         args = ct.build_parser().parse_args(argv)
@@ -449,6 +580,10 @@ class AbRefusals(unittest.TestCase):
             self.ab(os.path.join(self.dir, "new"), pairs=0)
         with self.assertRaisesRegex(ct.Fail, "--cpu"):
             self.ab(os.path.join(self.dir, "new"), cpu=0.5)
+        with self.assertRaisesRegex(ct.Fail, "one host"):
+            self.ab(os.path.join(self.dir, "new"), b="http://LOCALHOST:2/x")
+        with self.assertRaisesRegex(ct.Fail, "http"):
+            self.ab(os.path.join(self.dir, "new"), b="file:///x")
 
 
 if __name__ == "__main__":

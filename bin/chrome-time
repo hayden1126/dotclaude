@@ -12,7 +12,9 @@ and --pairs pairs of rounds in ABBA order. A round records a trace around the sp
 with the Performance panel's categories, screenshots on, writes DIR/<a|b><n>.json.gz and reads
 it. The report gives each build's median and range per metric, the paired differences with an
 exact Wilcoxon signed-rank p, a verdict per metric, and the spec's pass rules. Exit 0 when every
-round ran and every rule passed, 1 when a rule failed, 3 when a round failed (inconclusive).
+round ran and every rule passed, 1 when a rule failed, 2 when no sitting ran to its report (a
+refusal, or a failure before the rounds), 3 when a round failed (inconclusive). A and B must be
+on different hosts (localhost and 127.0.0.1), or Chrome may run both in one renderer.
 
 What `read` measures, for the input it picks (default the click whose dispatch ran longest):
   input    the main-thread task that holds the input's EventDispatch
@@ -21,7 +23,8 @@ What `read` measures, for the input it picks (default the click whose dispatch r
   window   the longest main-thread task starting inside the window after the input
            (default 0.9 to 4 s)
   gap      the longest gap between frames presented with the main thread's content
-           (PipelineReporter STATE_PRESENTED_ALL), from the input to --until
+           (PipelineReporter STATE_PRESENTED_ALL), from the input to --until or the trace's
+           end, whichever comes first
 All in ms from the input's dispatch, as lane lowend's sit-metrics.mjs read them (Sapphire #573).
 Long tasks over --long ms and frame gaps over --gap ms are listed under each trace.
 
@@ -173,8 +176,13 @@ def measure(events, opts=None):
                    and isinstance(e["args"].get("frame_reporter"), dict)
                    and e["args"]["frame_reporter"].get("state") == "STATE_PRESENTED_ALL"
                    and t0 <= e["ts"] <= t0 + o["until"] * 1e3)
+    # The last gap runs to --until, or to the trace's end if that comes first: a stall after the
+    # last full frame, or one with no full frame at all, is still a gap.
+    end = max((e["ts"] + (e["dur"] if is_num(e.get("dur")) else 0) for e in events
+               if isinstance(e, dict) and is_num(e.get("ts"))), default=t0)
     marks = [0.0] + [(ts - t0) / 1e3 for ts in shown]
-    gaps = [{"at": a, "ms": b - a} for a, b in zip(marks, marks[1:])]
+    marks.append(max(marks[-1], min(o["until"], (end - t0) / 1e3)))
+    gaps = [{"at": a, "ms": b - a} for a, b in zip(marks, marks[1:]) if b > a]
     n = o["frame"]
     return {
         "input": pk["dur"] / 1e3,
@@ -319,7 +327,8 @@ def check_step(step, where):
         raise Fail(f"chrome-time: spec {where} has keys {sorted(extra)} a {kind} step doesn't take")
     v = step[kind]
     if kind == "click":
-        if not (isinstance(v, dict) and len(v) == 1 and isinstance(v.get("selector", v.get("js")), str)):
+        if not (isinstance(v, dict) and len(v) == 1 and set(v) <= {"selector", "js"}
+                and isinstance(next(iter(v.values())), str) and next(iter(v.values())).strip()):
             raise Fail(f"chrome-time: spec {where}.click wants {{selector: CSS}} or {{js: an "
                        "expression giving {x, y}}}")
         if "hover" in step and not (is_num(step["hover"]) and 0 <= step["hover"] <= 60000):
@@ -475,8 +484,10 @@ def report(spec, rows, errors, pairs, cpu, loads, nproc):
     inconclusive = bool(errors)
     for metric in metric_names(o):
         sa, sb = summary(rows["a"], metric), summary(rows["b"], metric)
-        diffs = [b[metric] - a[metric] for a, b in zip(rows["a"], rows["b"])
-                 if a.get(metric) is not None and b.get(metric) is not None]
+        by_n = {r["round"][1:]: r for r in rows["b"]}  # pair a<n> with b<n>, never by position
+        diffs = [by_n[a["round"][1:]][metric] - a[metric] for a in rows["a"]
+                 if a["round"][1:] in by_n and a.get(metric) is not None
+                 and by_n[a["round"][1:]].get(metric) is not None]
         p, n = wilcoxon(diffs)
         med = statistics.median(diffs) if diffs else None
         v = verdict(p, n, med, inconclusive or len(diffs) < pairs)
@@ -517,7 +528,19 @@ class Tab:
                                 {"targetId": target, "flatten": True})["sessionId"]
 
     def call(self, method, params=None, timeout=15):
-        return self.cdp.send(method, params, session=self.session, timeout=timeout)
+        """A CDP call on this page. chrome-bg's errors (no reply, an error reply) and a dropped
+        socket come back as chrome-time's Fail, so a round that meets one fails, not the run."""
+        try:
+            return self.cdp.send(method, params, session=self.session, timeout=timeout)
+        except (self.cb.Fail, OSError) as e:
+            raise Fail(f"{self.name}: {method}: {e}") from None
+
+    def browser(self, method, params=None, timeout=15):
+        """A browser-level CDP call (no session), its errors as call()'s."""
+        try:
+            return self.cdp.send(method, params, timeout=timeout)
+        except (self.cb.Fail, OSError) as e:
+            raise Fail(f"{self.name}: {method}: {e}") from None
 
     def eval(self, expr, timeout=10):
         res = self.call("Runtime.evaluate", {"expression": expr, "returnByValue": True,
@@ -546,7 +569,7 @@ class Tab:
     def step(self, s):
         if "click" in s:
             c = s["click"]
-            expr = c.get("js") or (
+            expr = c["js"] if "js" in c else (
                 "(() => { const e = document.querySelector(" + json.dumps(c["selector"]) + ");"
                 " if (!e) return null; const r = e.getBoundingClientRect();"
                 " return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()")
@@ -607,6 +630,8 @@ def wait_event(cb, cdp, method, session, timeout):
             continue
         except (ValueError, RecursionError) as e:
             raise Fail(f"a CDP frame doesn't parse: {e!r}") from None
+        except OSError as e:  # the socket closed: Chrome is gone
+            raise Fail(f"waiting for {method}: {e}") from None
         if isinstance(m, dict):
             if "id" in m:
                 cdp.replies[m["id"]] = m
@@ -621,15 +646,24 @@ def record(tab, cpu, act, start_stamp):
                                                "includedCategories": CATEGORIES},
                                "transferMode": "ReturnAsStream", "streamFormat": "json",
                                "streamCompression": "none"})
+    pending = None
     try:
         tab.steps(act)
-    finally:
-        with tab.cb.cleaning():  # the trace is ended and the throttle reset even on a signal
-            with contextlib.suppress(Fail, OSError):
+    except BaseException as e:  # a stop signal too: the trace still ends first
+        pending = e
+    with tab.cb.cleaning():  # no stop signal cuts this short
+        try:
+            with contextlib.suppress(Fail):
                 tab.call("Emulation.setCPUThrottlingRate", {"rate": 1})
             tab.call("Tracing.end")
             done = wait_event(tab.cb, tab.cdp, "Tracing.tracingComplete", tab.session, 120)
             data = read_stream(tab, done.get("stream"))
+        except BaseException:
+            if pending is not None:
+                raise pending from None  # the act's own error, or the stop, wins
+            raise
+    if pending is not None:
+        raise pending
     tab.call("Emulation.setCPUThrottlingRate", {"rate": cpu})
     try:
         doc = json.loads(data)
@@ -659,7 +693,7 @@ def read_stream(tab, handle):
             if chunk.get("eof"):
                 break
     finally:
-        with contextlib.suppress(Fail, OSError):
+        with contextlib.suppress(Fail):
             tab.call("IO.close", {"handle": handle})
     return b"".join(parts)
 
@@ -672,8 +706,8 @@ def fit_viewport(tab, run, want, dpr):
         raise Fail(f"{tab.name}: devicePixelRatio is {got_dpr}, the spec wants {dpr} (the "
                    "primary monitor's scale)")
     if [iw, ih] != want:
-        win = tab.cdp.send("Browser.getWindowForTarget", {"targetId": tab.target})["windowId"]
-        tab.cdp.send("Browser.setWindowBounds", {"windowId": win, "bounds": {
+        win = tab.browser("Browser.getWindowForTarget", {"targetId": tab.target})["windowId"]
+        tab.browser("Browser.setWindowBounds", {"windowId": win, "bounds": {
             "width": ow + want[0] - iw, "height": oh + want[1] - ih}})
         tab.sleep(500)
         iw, ih = tab.eval("[innerWidth, innerHeight]")
@@ -703,6 +737,13 @@ def cmd_ab(args, cb):
         raise Fail("chrome-time: --pairs is 1 to 20")
     if not is_num(args.cpu) or not 1 <= args.cpu <= 20:
         raise Fail("chrome-time: --cpu is a rate from 1 to 20")
+    hosts = [re.match(r"https?://([^/:?#]+)", u) for u in (args.a, args.b)]
+    if not all(hosts):
+        raise Fail("chrome-time: --a and --b want http(s) URLs")
+    if hosts[0].group(1).lower() == hosts[1].group(1).lower():
+        raise Fail("chrome-time: --a and --b are on one host, so Chrome may run both builds in "
+                   "one renderer and mix their tasks; serve one at localhost and the other at "
+                   "127.0.0.1")
     if os.path.exists(args.out) and os.listdir(args.out):
         raise Fail(f"chrome-time: --out {args.out} is not empty; each sitting gets its own")
     if cb.sandboxed():
@@ -752,6 +793,8 @@ def cmd_ab(args, cb):
             except Fail as e:
                 problems, m = [str(e)], None
             names = metric_names(spec["read"])
+            if m is not None:
+                problems += [f"no {k} in the trace" for k in names if m[k] is None]
             if m is not None:
                 print(f"chrome-time: {label}{' (warm-up)' if warm else ''}: "
                       + ", ".join(f"{k} {fmt(m[k])}" for k in names), file=sys.stderr)
@@ -834,12 +877,12 @@ def main(argv=None):
         return args.func(args, cb)
     except cb.Stopped as e:
         return 128 + e.signum
-    except (Fail, cb.Fail) as e:
+    except (Fail, cb.Fail) as e:  # no sitting ran to its report
         print(str(e), file=sys.stderr)
-        return 1
+        return 2
     except OSError as e:
         print(f"chrome-time: {e}", file=sys.stderr)
-        return 1
+        return 2
     finally:
         handlers = {s: signal.signal(s, signal.SIG_DFL) for s in cb.HELD}
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
