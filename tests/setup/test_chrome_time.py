@@ -170,8 +170,32 @@ class Measure(unittest.TestCase):
         self.assertEqual((m["end"], m["short"]), (4000, True))
         late = dict(drop, ts=T0 + 4600 * 1000)
         self.assertFalse(ct.measure(dive() + [late])["short"])
-        across = [late, task(T0 + 4400 * 1000, 180 * 1000)]  # runs to +4580, 20 ms before it
-        self.assertTrue(ct.measure(dive() + across)["cut"])
+        # The mark runs only once the main thread is free, so a task ending 20 ms before it
+        # ran to completion, and the mark's own task is no cut.
+        before = [late, task(T0 + 4400 * 1000, 180 * 1000)]  # ends at +4580
+        self.assertFalse(ct.measure(dive() + before)["cut"])
+        own = [late, task(T0 + 4599 * 1000, 2 * 1000)]  # holds the mark
+        self.assertFalse(ct.measure(dive() + own)["cut"])
+        # A task begun and never ended still is, mark or not.
+        begun = {"name": "RunTask", "ph": "B", "pid": PID, "tid": TID, "ts": T0 + 4400 * 1000}
+        self.assertTrue(ct.measure(dive() + [late, begun])["cut"])
+        # With no mark (a DevTools save) a task ending within CUT_MS of the end is still cut.
+        self.assertTrue(ct.measure(dive() + [task(T0 + 4400 * 1000, 580 * 1000)])["cut"])
+        self.assertEqual((ct.measure(dive() + [late])["marked"], ct.measure(dive())["marked"]),
+                         (True, False))
+        # A mark on another thread is not the input's: no mark at all.
+        other = dict(late, tid=TID + 1)
+        self.assertEqual((ct.measure(dive() + [other])["marked"],
+                          ct.measure(dive() + [other])["end"]), (False, 5001))
+
+    def test_no_frame_after_the_drop(self):
+        # A frame after the throttle drops to 1x is no 6x frame end.
+        drop = {"name": "chrome-time:drop", "ph": "R", "pid": PID, "tid": TID,
+                "ts": T0 + 895 * 1000}  # between the +850 and +900 rAF tasks
+        m = ct.measure(dive() + [drop])
+        self.assertEqual(m["frame_ends"], [880])
+        self.assertIsNone(m["frame2"])
+        self.assertEqual(ct.measure(dive() + [dict(drop, ts=T0 + 4600 * 1000)])["frame2"], 990)
 
     def test_a_short_trace_says_so(self):
         m = ct.measure([task(0, 20_000), dispatch("click", 0, 10_000), task(3_000_000, 1)])
@@ -283,6 +307,15 @@ class Stats(unittest.TestCase):
         self.assertEqual(ct.wilcoxon([1, -1, 2]), (0.75, 3))
         self.assertEqual(ct.wilcoxon([0, 0, 3]), (1.0, 1))  # zeros dropped
         self.assertEqual(ct.wilcoxon([]), (1.0, 0))
+
+    def test_float_noise_keeps_ties(self):
+        # 0.1-0.3 and 0.5-0.3 are -0.2 and 0.2 to the us: tied ranks, as the true values give.
+        noisy = [0.1, 0.1 - 0.3, 0.5 - 0.3, 1, 2, 3, 4]
+        exact = [0.1, -0.2, 0.2, 1, 2, 3, 4]
+        self.assertEqual(ct.wilcoxon(noisy), ct.wilcoxon(exact))
+        self.assertEqual(ct.wilcoxon(exact), (0.0625, 7))
+        self.assertEqual(ct.rank_sum(noisy), ct.rank_sum(exact))
+        self.assertEqual(ct.wilcoxon([0.0001, 3]), (1.0, 1))  # under a us is no difference
 
     def test_the_direction_ignores_zero_differences(self):
         d = [-5] * 6 + [0] * 7  # B faster in every pair that differs; the median is 0
@@ -502,6 +535,7 @@ class FakeCDP:
         self.n_chunks, self.chunks = chunks, []
         self.loss, self.b64, self.values = loss, base64, {}
         self.fail = {}  # method -> the exception its call raises
+        self.marked = False  # the drop mark was asked for since the last Tracing.end
 
     def send(self, method, params=None, session=None, timeout=15):
         self.calls.append((method, params or {}, session))
@@ -518,7 +552,19 @@ class FakeCDP:
         if method == "Target.attachToTarget":
             return {"sessionId": "S-" + params["targetId"]}
         if method == "Tracing.end":
-            data = json.dumps(self.traces.next()).encode()
+            doc = self.traces.next()
+            if self.marked and isinstance(doc, dict) and isinstance(doc.get("traceEvents"), list) \
+                    and not any(isinstance(e, dict) and e.get("name") == ct.DROP_MARK
+                                for e in doc["traceEvents"]):
+                # Chrome writes the mark into the trace at the main thread's next free moment:
+                # here, the trace's end.
+                evs = doc["traceEvents"]
+                at = max((e["ts"] + e.get("dur", 0) for e in evs if isinstance(e, dict)
+                          and isinstance(e.get("ts"), int)), default=0)
+                doc = dict(doc, traceEvents=evs + [{"name": ct.DROP_MARK, "ph": "R", "pid": PID,
+                                                    "tid": TID, "ts": at}])
+            self.marked = False
+            data = json.dumps(doc).encode()
             step = len(data) // self.n_chunks + 1
             self.chunks = [data[i:i + step] for i in range(0, len(data), step)]
             self.events.append({"method": "Tracing.tracingComplete", "sessionId": session,
@@ -528,6 +574,8 @@ class FakeCDP:
             data = __import__("base64").b64encode(chunk).decode() if self.b64 else chunk.decode()
             return {"data": data, "base64Encoded": self.b64, "eof": not self.chunks}
         if method == "Runtime.evaluate":
+            if inner == f"performance.mark('{ct.DROP_MARK}')":
+                self.marked = True
             v = self.values.get(inner, {"x": 5, "y": 7})
             if wrapped:  # JS truthiness: [] and {} are true
                 v = v is not False and v is not None and v != 0 and v != ""
@@ -577,7 +625,8 @@ class Driving(unittest.TestCase):
                 cdp = FakeCDP({"traceEvents": dive(), "metadata": {"x": 1}}, chunks, base64=b64)
                 doc, lost = ct.record(self.tab(cdp), 6, [{"click": {"selector": "#h"}}], "STAMP")
                 self.assertFalse(lost)
-                self.assertEqual(len(doc["traceEvents"]), len(dive()))
+                self.assertEqual(len(doc["traceEvents"]), len(dive()) + 1)
+                self.assertEqual(doc["traceEvents"][-1]["name"], "chrome-time:drop")
                 self.assertEqual(doc["metadata"], {"x": 1, "source": "chrome-time",
                                                    "startTime": "STAMP", "cpuThrottling": 6})
                 names = cdp.names()
@@ -827,12 +876,31 @@ class AbSitting(unittest.TestCase):
         self.assertEqual(code, 3, out)
         self.assertIn("ERROR: b1: the trace has 1 click inputs where the first round had 2", out)
 
-    def test_a_task_cut_by_the_trace_end_fails_its_round(self):
-        cut = dive() + [task(T0 + 3950 * 1000, 1051 * 1000)]  # runs to +5001, the trace's end
+    def test_a_task_cut_by_the_drop_fails_its_round(self):
+        mark = {"name": ct.DROP_MARK, "ph": "R", "pid": PID, "tid": TID, "ts": T0 + 4600 * 1000}
+        begun = {"name": "RunTask", "ph": "B", "pid": PID, "tid": TID, "ts": T0 + 4400 * 1000}
+        cut = dive() + [mark, begun]  # begun in the read and never ended
         code, out = self.sit(FakeCDP(Traces([{"traceEvents": dive()}] * 2
                                             + [{"traceEvents": cut}])))
         self.assertEqual(code, 3, out)
         self.assertIn("ERROR: a1: a main-thread task inside the read was still running", out)
+
+    def test_a_round_with_no_drop_mark_fails(self):
+        # The mark's evaluate failing leaves the 1x tail unmarked: the read can't tell it from
+        # the 6x part, so the round is no reading.
+        cdp = FakeCDP({"traceEvents": dive()})
+        orig, marks = cdp.send, []
+
+        def send(method, params=None, session=None, timeout=15):
+            if params and params.get("expression") == f"performance.mark('{ct.DROP_MARK}')":
+                marks.append(1)
+                if len(marks) == 3:  # a1, after the two warm-ups
+                    raise self.cb.Fail("no reply")
+            return orig(method, params, session, timeout)
+        cdp.send = send
+        code, out = self.sit(cdp)
+        self.assertEqual(code, 3, out)
+        self.assertIn("ERROR: a1: no chrome-time:drop mark in the trace", out)
 
     def test_a_trace_with_no_frames_fails_its_round(self):
         bare = [e for e in dive() if e["name"] != "PipelineReporter"]

@@ -20,7 +20,8 @@ on different sites (localhost and 127.0.0.1), or Chrome may run both in one rend
 What `read` measures, for the input it picks (default the click whose dispatch ran longest):
   input    the main-thread task that holds the input's EventDispatch
   frameN   the end of the Nth task after it that runs animation-frame callbacks (default 2:
-           the first only places a moving picture, the second moves it)
+           the first only places a moving picture, the second moves it); in chrome-time's
+           own traces, only before the drop mark
   window   the longest main-thread task starting inside the window after the input
            (default 0.9 to 4 s)
   gap      the longest stall: a run of frames Chrome drew without the main thread's content
@@ -32,7 +33,8 @@ All in ms from the input's dispatch. input, frameN and window are lane lowend's 
 measures (Sapphire #573), and read gives its numbers exactly on that lane's six traces.
 A trace must run at least --until and the window's end past the input (to the drop mark, in
 chrome-time's own), with no main-thread task in the read still running when it stops: otherwise
-read prints a WARN under it and exits 1, and ab fails the round.
+read prints a WARN under it and exits 1, and ab fails the round. ab also fails a round whose
+trace has no drop mark on the input's thread.
 Long tasks over --long ms and frame gaps over --gap ms are listed under each trace.
 
 Run `ab` on a quiet machine: `lane lock quiet -- chrome-time ab ...`. The spec's format is in
@@ -191,8 +193,16 @@ def measure(events, opts=None):
     pk = holder(t0)
     if pk is None:
         raise Fail(f"no main-thread task holds the {kind} at ts {t0}")
+    end = max((e["ts"] + (e["dur"] if is_num(e.get("dur")) else 0) for e in events
+               if isinstance(e, dict) and is_num(e.get("ts"))), default=t0)
+    # In chrome-time's traces the read must end before the throttle dropped to 1x (the mark,
+    # on the input's own main thread); in a DevTools save, before the trace's end.
+    drops = [e["ts"] for e in main if e.get("name") == DROP_MARK and is_num(e.get("ts"))
+             and e["ts"] > t0]
+    stop = min(drops) if drops else end
+    # A frame after the drop ran at 1x: it is no frame end of the throttled run.
     rafs = sorted((e for e in main if e.get("name") == "FireAnimationFrame" and is_num(e.get("ts"))
-                   and e["ts"] > pk["ts"]), key=lambda e: e["ts"])
+                   and pk["ts"] < e["ts"] < stop), key=lambda e: e["ts"])
     frames, after = [], []
     for r in rafs:  # stops once it has the frames it reports: the search is linear per raf
         k = holder(r["ts"])
@@ -236,18 +246,11 @@ def measure(events, opts=None):
             last = ts
             continue
         if start is not None:
-            stop = ts if state == "STATE_PRESENTED_ALL" else last
-            gaps.append({"at": (start - t0) / 1e3, "ms": (stop - start) / 1e3})
+            close = ts if state == "STATE_PRESENTED_ALL" else last
+            gaps.append({"at": (start - t0) / 1e3, "ms": (close - start) / 1e3})
             start = None
-    end = max((e["ts"] + (e["dur"] if is_num(e.get("dur")) else 0) for e in events
-               if isinstance(e, dict) and is_num(e.get("ts"))), default=t0)
     n = o["frame"]
     horizon = max(o["until"], o["window"][1])
-    # In chrome-time's traces the read must end before the throttle dropped to 1x (the mark);
-    # in a DevTools save, before the trace's end.
-    drops = [e["ts"] for e in events if isinstance(e, dict) and e.get("name") == DROP_MARK
-             and is_num(e.get("ts")) and e["ts"] > t0]
-    stop = min(drops) if drops else end
     return {
         "input": pk["dur"] / 1e3,
         "dispatch": press["dur"] / 1e3,
@@ -263,14 +266,17 @@ def measure(events, opts=None):
         "gap": max((g["ms"] for g in gaps), default=0.0) if frames else None,
         "gaps": [g for g in gaps if g["ms"] > o["gap"]],
         "end": (stop - t0) / 1e3,
+        "marked": bool(drops),
         "short": (stop - t0) / 1e3 < horizon,
-        # A main-thread task that starts inside the read and runs to the stop (the drop mark,
-        # or the trace's end, within CUT_MS), or one begun and never ended, was cut: its
-        # length would hide in the numbers. Only complete (X) and begin/end (B/E) RunTasks
-        # are tasks: DevTools saves also hold instant (I) RunTask markers.
-        "cut": any(e.get("name") == "RunTask" and e.get("ph") == "X" and _x(e)
-                   and t0 - 1e6 <= e["ts"] < t0 + horizon * 1e3
-                   and e["ts"] + e["dur"] >= stop - CUT_MS * 1e3 for e in main)
+        # A main-thread task that starts inside the read and was still running when the
+        # recording stopped, or one begun and never ended, was cut: its length would hide in
+        # the numbers. The mark runs on that thread only once it is free, so with it no task
+        # (X) of the read can be; a DevTools save stops at a button press, so there a task
+        # ending within CUT_MS of the trace's end ran into it. Only complete (X) and begin/end
+        # (B/E) RunTasks are tasks: DevTools saves also hold instant (I) RunTask markers.
+        "cut": not drops and any(e.get("name") == "RunTask" and e.get("ph") == "X" and _x(e)
+                                 and t0 - 1e6 <= e["ts"] < t0 + horizon * 1e3
+                                 and e["ts"] + e["dur"] >= stop - CUT_MS * 1e3 for e in main)
         or any(t0 - 1e6 <= ts < t0 + horizon * 1e3 for ts in unended(main)),
         "long_tasks": longs,
     }
@@ -339,10 +345,16 @@ def cmd_read(args):
 
 # ---- statistics -----------------------------------------------------------------------------
 
+def us(diffs):
+    """Differences in ms, rounded to the us the traces count in: float noise (0.1-0.3 is not
+    -0.2) would otherwise split a tie and shift every rank above it."""
+    return [round(x, 3) for x in diffs]
+
+
 def wilcoxon(diffs):
     """Exact two-sided Wilcoxon signed-rank p for paired differences, zeros dropped, ties given
     average ranks (exact over the 2^n sign patterns, by counting rank sums). (p, n used)."""
-    d = [x for x in diffs if x != 0]
+    d = [x for x in us(diffs) if x != 0]
     n = len(d)
     if n == 0:
         return 1.0, 0
@@ -384,7 +396,7 @@ def summary(rows, metric):
 def rank_sum(diffs):
     """W+ minus W- of the signed-rank test (doubled ranks, zeros dropped): its sign is the
     direction the p is about. A median over the zeros can point the other way."""
-    d = [x for x in diffs if x != 0]
+    d = [x for x in us(diffs) if x != 0]
     order = sorted(range(len(d)), key=lambda i: abs(d[i]))
     total, i = 0, 0
     while i < len(d):
@@ -1006,6 +1018,8 @@ def cmd_ab(args, cb):
                 # missing (no rAF, nothing in the window), which leaves only its verdict open.
                 needed = {"input"} | {r["metric"] for r in spec["rules"]}
                 problems += [f"no {k} in the trace" for k in names if m[k] is None and k in needed]
+                if not m["marked"]:  # the 1x tail can't be told from the throttled run
+                    problems.append(f"no {DROP_MARK} mark in the trace")
                 # With several inputs in the act, `longest` may pick a different one per round;
                 # a pair of numbers about two different inputs is no comparison.
                 problems += [w + "; lengthen the act's last wait" for w in trace_warnings(m)]

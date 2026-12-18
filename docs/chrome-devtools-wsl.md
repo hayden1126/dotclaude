@@ -360,7 +360,7 @@ dispatch ran longest), all in ms from that input:
 | Metric | What it is |
 | --- | --- |
 | `input` | The main-thread task that holds the input's `EventDispatch` |
-| `frameN` | The end of the Nth task after it that runs animation-frame callbacks (default 2: the first places a moving picture, the second moves it) |
+| `frameN` | The end of the Nth task after it that runs animation-frame callbacks (default 2: the first places a moving picture, the second moves it), before the drop mark in chrome-time's own traces |
 | `window` | The longest main-thread task that starts inside a window after the input (default 0.9 to 4 s) |
 | `gap` | The longest stall: a run of frames Chrome drew without the main thread's content (`PipelineReporter` `PRESENTED_PARTIAL` or `DROPPED`), from its first frame to the next frame with that content (`PRESENTED_ALL`). A frame nothing wanted (`NO_UPDATE_DESIRED`) or `--until` ends a run at its own last frame instead. An idle page asks for no frames, so idle time is never a stall. A trace with no frames for the page gives no `gap`, which fails an `ab` round |
 
@@ -386,21 +386,23 @@ and are throttled for the whole sitting, as DevTools' throttle is. Then:
   `Tracing.end`. The CPU drops to 1x while Chrome hands the trace over, as
   DevTools does. First a `performance.mark` runs in the page: it waits for
   the main thread to be free, so no task runs across the drop, and it marks
-  the drop's time in the trace, where `read` stops. The round then runs
+  the drop's time in the trace, where `read` stops (a frame after it is no
+  `frameN`). The round then runs
   `check` and the `reset` steps;
 - each trace goes to `DIR/<a|b><n>.json.gz`, with DevTools' `metadata` block
   (`startTime`, `cpuThrottling`), so tools written for DevTools saves read it.
 
 The report (`DIR/report.txt`, `DIR/report.json`, and on stdout) gives each
 build's median and range per metric. It also gives the median of the B-A
-differences by pair, with an exact two-sided Wilcoxon signed-rank p, and a
+differences by pair, with an exact two-sided Wilcoxon signed-rank p (on
+differences rounded to the microsecond, so float noise can't split a tie), and a
 verdict per metric: B FASTER, B SLOWER, NO MEASURABLE DIFFERENCE, or TOO FEW
 PAIRS (under 6 pairs, p can't reach 0.05). The claim and the load at the start
 and the end come before the table, the spec's rules after it. A round that fails makes the whole
 sitting INCONCLUSIVE: no input in its trace, no value for a metric a rule
 judges (another metric with no value, say no rAF after the click, leaves only
 its own verdict INCONCLUSIVE), a trace that stops before `until` or the
-window's end, a main-thread task the stop cut off, another count of inputs than the first round's, a `check` that came back false, trace data Chrome dropped, or a step or CDP call
+window's end, a trace with no drop mark, a main-thread task the stop cut off, another count of inputs than the first round's, a `check` that came back false, trace data Chrome dropped, or a step or CDP call
 that failed. Exit 0 when every round ran and every rule passed, 1 when a rule
 failed, 2 when no sitting ran to its report (a refusal, or a failure before
 the rounds), 3 when inconclusive, and 128+n when a stop signal ended it (the
