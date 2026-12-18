@@ -238,8 +238,8 @@ def cmd_read(args):
     o = read_opts(args)
     out, code = [], 0
     for path in args.traces:
-        events, meta = load_trace(path)
         try:
+            events, meta = load_trace(path)
             m = measure(events, o)
         except Fail as e:
             print(f"chrome-time: {path}: {e}", file=sys.stderr)
@@ -345,7 +345,7 @@ def check_step(step, where):
         if "hover" in step and not (is_num(step["hover"]) and 0 <= step["hover"] <= 60000):
             raise Fail(f"chrome-time: spec {where}.hover is ms between 0 and 60000")
     elif kind == "key":
-        if v not in KEYS:
+        if not isinstance(v, str) or v not in KEYS:
             raise Fail(f"chrome-time: spec {where}.key {v!r} is not one of {', '.join(KEYS)}")
     elif kind == "wait":
         if not (is_num(v) and 0 <= v <= 600000):
@@ -365,6 +365,13 @@ def load_spec(path):
             spec = json.load(f)
     except (OSError, ValueError, RecursionError) as e:
         raise Fail(f"chrome-time: can't read the spec {path}: {e}") from None
+    try:
+        return check_spec(spec)
+    except (TypeError, AttributeError, KeyError, IndexError) as e:  # a wrong type somewhere
+        raise Fail(f"chrome-time: the spec is malformed ({e!r})") from None
+
+
+def check_spec(spec):
     if not isinstance(spec, dict):
         raise Fail("chrome-time: the spec is not a JSON object")
     extra = set(spec) - SPEC_KEYS
@@ -441,6 +448,19 @@ def load_storage(path):
             and all(isinstance(k, str) and isinstance(v, str) for k, v in items.items())):
         raise Fail(f"chrome-time: --storage {path} wants {{\"localStorage\": {{key: string}}}}")
     return items
+
+
+def site(url):
+    """A URL's site as Chrome groups renderers: an IP address whole, else the host's last two
+    labels. With no public-suffix list, a.co.uk and b.co.uk read as one site: refused, the safe
+    way. None for a URL that is not http(s)."""
+    m = re.match(r"https?://(?:[^/?#@]*@)?(\[[^\]/]*\]|[^/:?#]+)", url, re.I)
+    if not m:
+        return None
+    host = m.group(1).lower().rstrip(".")
+    if host.startswith("[") or re.fullmatch(r"[\d.]+", host):
+        return host
+    return ".".join(host.split(".")[-2:])
 
 
 def round_order(pairs):
@@ -614,11 +634,26 @@ class Tab:
             self.step(s)
 
     def load(self, url, timeout_ms=60000):
+        """Navigate and wait for the new document to finish loading. A reload of the URL the tab
+        shows reads 'complete' at once from the old document, so the wait is for a document
+        whose timeOrigin differs; an eval lost to the swap of documents is tried again."""
+        before = json.dumps(self.eval("performance.timeOrigin"))
         nav = self.call("Page.navigate", {"url": url}, timeout=30)
         if nav.get("errorText"):
             raise Fail(f"{self.name}: {url} did not load: {nav['errorText']}")
-        self.wait_for("document.readyState === 'complete' && location.href !== 'about:blank'",
-                      timeout_ms)
+        expr = (f"performance.timeOrigin !== {before} && document.readyState === 'complete'"
+                " && location.href !== 'about:blank'")
+        deadline, last = time.monotonic() + timeout_ms / 1e3, None
+        while True:
+            try:
+                if self.eval(expr):
+                    return
+            except Fail as e:  # "Execution context was destroyed" while the page swaps
+                last = e
+            if time.monotonic() >= deadline:
+                raise Fail(f"{self.name}: {url} did not finish loading in {timeout_ms:g} ms"
+                           + (f" ({last})" if last else ""))
+            self.cb.take_signal(0.1)
 
 
 def wait_event(cb, cdp, method, session, timeout):
@@ -652,7 +687,8 @@ def wait_event(cb, cdp, method, session, timeout):
 
 def record(tab, cpu, act, start_stamp):
     """One traced act: (trace document, dataLossOccurred). Throttle drops to 1x while Chrome
-    hands the trace over, as DevTools does, and comes back after."""
+    hands the trace over, as DevTools does, and comes back after, whatever failed."""
+    tab.call("Emulation.setCPUThrottlingRate", {"rate": cpu})  # the trace's label is the truth
     tab.call("Tracing.start", {"traceConfig": {"recordMode": "recordUntilFull",
                                                "includedCategories": CATEGORIES},
                                "transferMode": "ReturnAsStream", "streamFormat": "json",
@@ -673,9 +709,11 @@ def record(tab, cpu, act, start_stamp):
             if pending is not None:
                 raise pending from None  # the act's own error, or the stop, wins
             raise
+        finally:
+            with contextlib.suppress(Fail):  # the next record() sets it again, or fails
+                tab.call("Emulation.setCPUThrottlingRate", {"rate": cpu})
     if pending is not None:
         raise pending
-    tab.call("Emulation.setCPUThrottlingRate", {"rate": cpu})
     try:
         doc = json.loads(data)
     except (ValueError, RecursionError) as e:
@@ -748,13 +786,13 @@ def cmd_ab(args, cb):
         raise Fail("chrome-time: --pairs is 1 to 20")
     if not is_num(args.cpu) or not 1 <= args.cpu <= 20:
         raise Fail("chrome-time: --cpu is a rate from 1 to 20")
-    hosts = [re.match(r"https?://([^/:?#]+)", u) for u in (args.a, args.b)]
-    if not all(hosts):
+    sites = [site(u) for u in (args.a, args.b)]
+    if None in sites:
         raise Fail("chrome-time: --a and --b want http(s) URLs")
-    if hosts[0].group(1).lower() == hosts[1].group(1).lower():
-        raise Fail("chrome-time: --a and --b are on one host, so Chrome may run both builds in "
-                   "one renderer and mix their tasks; serve one at localhost and the other at "
-                   "127.0.0.1")
+    if sites[0] == sites[1]:
+        raise Fail(f"chrome-time: --a and --b are on one site ({sites[0]}), so Chrome may run "
+                   "both builds in one renderer and mix their tasks; serve one at localhost "
+                   "and the other at 127.0.0.1")
     if os.path.exists(args.out) and os.listdir(args.out):
         raise Fail(f"chrome-time: --out {args.out} is not empty; each sitting gets its own")
     if cb.sandboxed():
@@ -801,7 +839,7 @@ def cmd_ab(args, cb):
                 if spec.get("check") and not tab.eval(spec["check"]):
                     problems.append(f"check {spec['check'][:80]!r} was false after the act")
                 m = measure(doc["traceEvents"], spec["read"])
-            except Fail as e:
+            except (Fail, OSError) as e:  # OSError: the trace's write (a full disk)
                 problems, m = [str(e)], None
             names = metric_names(spec["read"])
             if m is not None:
@@ -812,7 +850,7 @@ def cmd_ab(args, cb):
             try:
                 tab.steps(spec["reset"])
                 tab.sleep(spec["settle"])
-            except Fail as e:
+            except (Fail, OSError) as e:
                 problems.append(f"reset: {e}")
             if problems:
                 errors += [f"{label}: {p}" for p in problems]
@@ -840,6 +878,18 @@ def window_arg(text):
     return [float(m.group(1)), float(m.group(2))]
 
 
+def positive(kind):
+    def parse(text):
+        try:
+            v = kind(text)
+        except ValueError:
+            v = None
+        if v is None or not math.isfinite(v) or v <= 0:
+            raise argparse.ArgumentTypeError(f"wants a number above 0, not {text!r}")
+        return v
+    return parse
+
+
 def build_parser():
     ap = argparse.ArgumentParser(prog="chrome-time", description=__doc__.split("\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -852,11 +902,14 @@ def build_parser():
                    help="which input when several (default: the longest dispatch)")
     p.add_argument("--window", type=window_arg, default=[900, 4000], metavar="START,END",
                    help="ms after the input for the window's longest task (default 900,4000)")
-    p.add_argument("--frame", type=int, default=2, help="which animation-frame task (default 2)")
-    p.add_argument("--until", type=float, default=4500,
+    p.add_argument("--frame", type=positive(int), default=2,
+                   help="which animation-frame task (default 2)")
+    p.add_argument("--until", type=positive(float), default=4500,
                    help="ms after the input that long tasks and gaps are read to (default 4500)")
-    p.add_argument("--long", type=float, default=50, help="long task threshold, ms (default 50)")
-    p.add_argument("--gap", type=float, default=50, help="frame gap threshold, ms (default 50)")
+    p.add_argument("--long", type=positive(float), default=50,
+                   help="long task threshold, ms (default 50)")
+    p.add_argument("--gap", type=positive(float), default=50,
+                   help="frame gap threshold, ms (default 50)")
     p.add_argument("--json", action="store_true", help="print JSON")
     p.set_defaults(func=cmd_read)
     p = sub.add_parser("ab", help="paired A/B rounds in Windows Chrome (sandbox-off)")

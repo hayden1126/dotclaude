@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import _host
 
@@ -176,6 +177,24 @@ class LoadTrace(unittest.TestCase):
         self.assertEqual([(o["file"], o["input"], o["cpuThrottling"]) for o in out],
                          [(good, 800, 6)])
         self.assertEqual(self.run_cli("read", "--window", "5,1", good).returncode, 2)
+        for flag, v in [("--frame", "0"), ("--frame", "-1"), ("--until", "-5"), ("--long", "nan"),
+                        ("--gap", "0")]:
+            with self.subTest(flag=flag, v=v):
+                self.assertEqual(self.run_cli("read", flag, v, good).returncode, 2)
+
+    def test_cli_read_json_keeps_the_good_files(self):
+        good = self.path("a1.json", json.dumps({"traceEvents": dive()}).encode())
+        r = self.run_cli("read", "--json", good, os.path.join(self.dir, "missing.json"))
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual([o["input"] for o in json.loads(r.stdout)], [800])
+        self.assertIn("missing.json", r.stderr)
+
+    def test_cli_ab_malformed_spec_exits_2(self):
+        spec = self.path("s.json", b'{"viewport": [800, 600], "act": [{"key": ["Escape"]}]}')
+        r = self.run_cli("ab", "--spec", spec, "--a", "http://localhost:1", "--b",
+                         "http://127.0.0.1:2", "--out", os.path.join(self.dir, "o"))
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
 
 
 # ---- statistics -----------------------------------------------------------------------------
@@ -197,6 +216,13 @@ class Stats(unittest.TestCase):
         self.assertEqual(ct.verdict(0.4, 6, 40, False), "NO MEASURABLE DIFFERENCE")
         self.assertTrue(ct.verdict(0.0625, 5, -600, False).startswith("TOO FEW PAIRS (5"))
         self.assertEqual(ct.verdict(0.03, 6, -600, True), "INCONCLUSIVE")
+
+    def test_site(self):
+        self.assertEqual(ct.site("http://u:p@127.0.0.1:5405/x"), "127.0.0.1")
+        self.assertEqual(ct.site("http://LocalHost./"), "localhost")
+        self.assertEqual(ct.site("https://a.b.example.test/x"), "example.test")
+        self.assertEqual(ct.site("http://[::1]:80/"), "[::1]")
+        self.assertIsNone(ct.site("file:///x"))
 
     def test_round_order(self):
         self.assertEqual(["".join(map(str, r[:2])) + ("w" if r[2] else "")
@@ -244,10 +270,19 @@ class Spec(unittest.TestCase):
                dict(read={"frames": 2}), dict(check=5), dict(settle=-5),
                dict(act=[{"click": {"js": ""}}]), dict(act=[{"click": {"selector": " "}}]),
                dict(act=[{"click": {"selector": "#a", "js": "b"}}]),
-               dict(act=[{"click": {"css": "#a"}}])]
+               dict(act=[{"click": {"css": "#a"}}]), dict(act=[{"key": ["Escape"]}]),
+               dict(act=[{"wait": 5}], read={"window": [1]}), dict(rules=[["input"]])]
         for change in bad:
             with self.subTest(change=change), self.assertRaises(ct.Fail):
                 ct.load_spec(self.spec(**change))
+
+    def test_a_wrong_type_names_the_step_or_reads_as_malformed(self):
+        with self.assertRaisesRegex(ct.Fail, r"act\[0\]\.key \['Escape'\] is not one of"):
+            ct.load_spec(self.spec(act=[{"key": ["Escape"]}]))
+        # A type error the checks did not foresee is still a Fail, never a traceback.
+        with mock.patch.object(ct, "check_spec", side_effect=TypeError("unhashable")), \
+                self.assertRaisesRegex(ct.Fail, "the spec is malformed"):
+            ct.load_spec(self.spec())
 
     def storage(self, doc, mode=0o600):
         p = os.path.join(self.dir, "s.json")
@@ -433,6 +468,39 @@ class Driving(unittest.TestCase):
                 self.assertIn("disabled-by-default-v8.cpu_profiler.hires", cats)
                 self.assertEqual(cdp.calls[start][1]["transferMode"], "ReturnAsStream")
 
+    def test_a_failed_act_still_ends_at_the_stated_rate(self):
+        cdp = FakeCDP([task(1, 2)])
+        cdp.values = {"({x: 1})": {"x": 1}}  # no y: the click finds no point
+        with self.assertRaisesRegex(ct.Fail, "found no point"):
+            ct.record(self.tab(cdp), 6, [{"click": {"js": "({x: 1})"}}], "S")
+        rates = [n for n in cdp.names() if "Throttl" in n]
+        self.assertEqual(rates, ["Emulation.setCPUThrottlingRate:6",
+                                 "Emulation.setCPUThrottlingRate:1",
+                                 "Emulation.setCPUThrottlingRate:6"])
+        self.assertIn("Tracing.end", cdp.names())
+
+    def test_load_waits_for_the_new_document(self):
+        cdp = FakeCDP([])
+        orig, waits = cdp.send, []
+
+        def send(method, params=None, session=None, timeout=15):
+            if method == "Runtime.evaluate" and params["expression"] == "performance.timeOrigin":
+                return {"result": {"value": 1234.5}}
+            if method == "Runtime.evaluate" and "timeOrigin !==" in params["expression"]:
+                # A new document (another timeOrigin) AND it finished loading.
+                self.assertIn("performance.timeOrigin !== 1234.5 && document.readyState === "
+                              "'complete'", params["expression"])
+                waits.append(1)
+                if len(waits) == 1:
+                    return {"result": {"value": False}}  # the old document, still complete
+                if len(waits) == 2:
+                    return {"exceptionDetails": {"text": "Execution context was destroyed"}}
+                return {"result": {"value": True}}
+            return orig(method, params, session, timeout)
+        cdp.send = send
+        self.tab(cdp).load("http://localhost:5404/x")
+        self.assertEqual(len(waits), 3)
+
     def test_record_reports_data_loss(self):
         cdp = FakeCDP([task(1, 2)], loss=True)
         doc, lost = ct.record(self.tab(cdp), 4, [{"wait": 0}], "S")
@@ -538,6 +606,19 @@ class AbSitting(unittest.TestCase):
         self.assertIn("ERROR: a1: A: Runtime.evaluate: chrome-bg: no CDP reply", out)
         self.assertTrue(os.path.exists(os.path.join(self.out, "report.txt")))
 
+    def test_a_failed_trace_write_fails_its_round(self):
+        real = gzip.open
+
+        def write(path, *a, **k):
+            if path.endswith("b1.json.gz"):
+                raise OSError(28, "No space left on device")
+            return real(path, *a, **k)
+        with mock.patch.object(ct.gzip, "open", write):
+            code, out = self.sit(FakeCDP({"traceEvents": dive()}))
+        self.assertEqual(code, 3, out)
+        self.assertIn("ERROR: b1: [Errno 28] No space left on device", out)
+        self.assertTrue(os.path.exists(os.path.join(self.out, "report.json")))
+
     def test_a_metric_with_no_value_fails_its_round(self):
         no_raf = [e for e in dive() if e["name"] != "FireAnimationFrame"]
         code, out = self.sit(FakeCDP(Traces([{"traceEvents": dive()}] * 3
@@ -580,8 +661,11 @@ class AbRefusals(unittest.TestCase):
             self.ab(os.path.join(self.dir, "new"), pairs=0)
         with self.assertRaisesRegex(ct.Fail, "--cpu"):
             self.ab(os.path.join(self.dir, "new"), cpu=0.5)
-        with self.assertRaisesRegex(ct.Fail, "one host"):
+        with self.assertRaisesRegex(ct.Fail, r"one site \(localhost\)"):
             self.ab(os.path.join(self.dir, "new"), b="http://LOCALHOST:2/x")
+        with self.assertRaisesRegex(ct.Fail, r"one site \(example\.test\)"):
+            self.ab(os.path.join(self.dir, "new"), a="http://a.example.test/",
+                    b="https://u@b.example.test:8/")
         with self.assertRaisesRegex(ct.Fail, "http"):
             self.ab(os.path.join(self.dir, "new"), b="file:///x")
 

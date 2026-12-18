@@ -385,8 +385,8 @@ The report (`DIR/report.txt`, `DIR/report.json`, and on stdout) gives each
 build's median and range per metric. It also gives the median of the B-A
 differences by pair, with an exact two-sided Wilcoxon signed-rank p, and a
 verdict per metric: B FASTER, B SLOWER, NO MEASURABLE DIFFERENCE, or TOO FEW
-PAIRS (under 6 pairs, p can't reach 0.05). After those come the spec's rules
-and the load at the start and the end. A round that fails makes the whole
+PAIRS (under 6 pairs, p can't reach 0.05). The claim and the load at the start
+and the end come before the table, the spec's rules after it. A round that fails makes the whole
 sitting INCONCLUSIVE: no input in its trace, a metric with no value, a
 `check` that came back false, trace data Chrome dropped, or a step or CDP call
 that failed. Exit 0 when every round ran and every rule passed, 1 when a rule
