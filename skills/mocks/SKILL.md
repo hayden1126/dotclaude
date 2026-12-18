@@ -9,7 +9,7 @@ Every clickable mock uses one layout, so it is easy to view, use and customize. 
 
 The shell is fixed. Design freedom goes into the render.
 
-When the project has its own `.claude/skills/mocks/` (a team's copy, which never loads here because this personal skill shares its name and takes its place), also read that copy's SKILL.md and its `references/`, and follow the copy wherever its lines differ from this page's, except that this page's template, layout check and Publish step still apply.
+When the project has its own `.claude/skills/mocks/` (a team's copy, which never loads here because this personal skill shares its name and takes its place), also read that copy's SKILL.md and its `references/`, and follow the team copy wherever its lines differ from this page's, even where it says it covers less, except that this page's template and its Run the check and Publish steps still apply in full.
 
 ## Build a mock
 
