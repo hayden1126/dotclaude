@@ -9,6 +9,8 @@ Every clickable mock uses one layout, so it is easy to view, use and customize. 
 
 The shell is fixed. Design freedom goes into the render.
 
+When the project has its own `.claude/skills/mocks/` (a team's copy, which this skill loads in place of), also read that copy's SKILL.md and references: where it keeps mocks, how its renders should look and its patterns for its screens win over this page's general lines.
+
 ## Build a mock
 
 1. **Copy** `<skill dir>/template/mock.html` to the project: `.lane/mock/` in a lane, otherwise wherever the project keeps design work.
