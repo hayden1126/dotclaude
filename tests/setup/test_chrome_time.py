@@ -174,8 +174,11 @@ class Measure(unittest.TestCase):
         # ran to completion, and the mark's own task is no cut.
         before = [late, task(T0 + 4400 * 1000, 180 * 1000)]  # ends at +4580
         self.assertFalse(ct.measure(dive() + before)["cut"])
-        own = [late, task(T0 + 4599 * 1000, 2 * 1000)]  # holds the mark
-        self.assertFalse(ct.measure(dive() + own)["cut"])
+        # The +1000 task holds a mark at +1010, inside a read that ends at +1001: it is the
+        # mark's own task, which the CUT_MS rule would flag.
+        own = ct.measure(dive() + [dict(drop, ts=T0 + 1010 * 1000)],
+                         {"until": 1001, "window": [900, 1001]})
+        self.assertEqual((own["short"], own["cut"]), (False, False))
         # A task begun and never ended still is, mark or not.
         begun = {"name": "RunTask", "ph": "B", "pid": PID, "tid": TID, "ts": T0 + 4400 * 1000}
         self.assertTrue(ct.measure(dive() + [late, begun])["cut"])
@@ -316,6 +319,7 @@ class Stats(unittest.TestCase):
         self.assertEqual(ct.wilcoxon(exact), (0.0625, 7))
         self.assertEqual(ct.rank_sum(noisy), ct.rank_sum(exact))
         self.assertEqual(ct.wilcoxon([0.0001, 3]), (1.0, 1))  # under a us is no difference
+        self.assertEqual(ct.wilcoxon([0.001, 3]), (0.5, 2))  # one us is
 
     def test_the_direction_ignores_zero_differences(self):
         d = [-5] * 6 + [0] * 7  # B faster in every pair that differs; the median is 0
@@ -628,7 +632,8 @@ class Driving(unittest.TestCase):
                 self.assertEqual(len(doc["traceEvents"]), len(dive()) + 1)
                 self.assertEqual(doc["traceEvents"][-1]["name"], "chrome-time:drop")
                 self.assertEqual(doc["metadata"], {"x": 1, "source": "chrome-time",
-                                                   "startTime": "STAMP", "cpuThrottling": 6})
+                                                   "startTime": "STAMP", "cpuThrottling": 6,
+                                                   "dropMarked": True})
                 names = cdp.names()
                 start = names.index("Tracing.start")
                 # The act runs inside the trace; the throttle drops to 1x for the hand-over
@@ -886,21 +891,32 @@ class AbSitting(unittest.TestCase):
         self.assertIn("ERROR: a1: a main-thread task inside the read was still running", out)
 
     def test_a_round_with_no_drop_mark_fails(self):
-        # The mark's evaluate failing leaves the 1x tail unmarked: the read can't tell it from
-        # the 6x part, so the round is no reading.
+        # The mark's evaluate timing out: the throttle drops under a task still running, and
+        # the mark may still land in the trace after it. Only the answer proves the order.
         cdp = FakeCDP({"traceEvents": dive()})
         orig, marks = cdp.send, []
 
         def send(method, params=None, session=None, timeout=15):
+            reply = orig(method, params, session, timeout)  # the mark lands in the trace
             if params and params.get("expression") == f"performance.mark('{ct.DROP_MARK}')":
                 marks.append(1)
                 if len(marks) == 3:  # a1, after the two warm-ups
                     raise self.cb.Fail("no reply")
-            return orig(method, params, session, timeout)
+            return reply
         cdp.send = send
         code, out = self.sit(cdp)
         self.assertEqual(code, 3, out)
-        self.assertIn("ERROR: a1: no chrome-time:drop mark in the trace", out)
+        self.assertIn("ERROR: a1: the chrome-time:drop mark got no answer before the throttle "
+                      "dropped", out)
+
+    def test_a_mark_off_the_inputs_thread_fails_its_round(self):
+        # Chrome answered the mark, but it sits in another process than the input's.
+        mark = {"name": ct.DROP_MARK, "ph": "R", "pid": PID + 1, "tid": TID,
+                "ts": T0 + 4600 * 1000}
+        code, out = self.sit(FakeCDP(Traces([{"traceEvents": dive()}] * 2
+                                            + [{"traceEvents": dive() + [mark]}])))
+        self.assertEqual(code, 3, out)
+        self.assertIn("ERROR: a1: no chrome-time:drop mark on the input's thread", out)
 
     def test_a_trace_with_no_frames_fails_its_round(self):
         bare = [e for e in dive() if e["name"] != "PipelineReporter"]

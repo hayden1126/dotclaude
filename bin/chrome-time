@@ -856,10 +856,14 @@ def record(tab, cpu, act, start_stamp):
     with tab.cb.cleaning():  # no stop signal cuts this short
         try:
             # The mark runs when the main thread is free, so no task straddles the drop, and
-            # it puts the drop's time in the trace for read's short and cut.
+            # it puts the drop's time in the trace for read's short and cut. Only its answer
+            # proves it ran before the drop: one that timed out may still land in the trace,
+            # after a task the drop cut, so ab fails that round.
+            marked = False
             with contextlib.suppress(Fail):
                 tab.call("Runtime.evaluate", {"expression": f"performance.mark('{DROP_MARK}')"},
                          timeout=30)
+                marked = True
             with contextlib.suppress(Fail):
                 tab.call("Emulation.setCPUThrottlingRate", {"rate": 1})
             tab.call("Tracing.end")
@@ -885,7 +889,7 @@ def record(tab, cpu, act, start_stamp):
     # DevTools writes this block itself (RecordingMetadata.ts); CDP gives none of it.
     meta = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
     doc["metadata"] = {**meta, "source": "chrome-time", "startTime": start_stamp,
-                       "cpuThrottling": cpu}
+                       "cpuThrottling": cpu, "dropMarked": marked}
     return doc, bool(done.get("dataLossOccurred"))
 
 
@@ -1018,8 +1022,13 @@ def cmd_ab(args, cb):
                 # missing (no rAF, nothing in the window), which leaves only its verdict open.
                 needed = {"input"} | {r["metric"] for r in spec["rules"]}
                 problems += [f"no {k} in the trace" for k in names if m[k] is None and k in needed]
-                if not m["marked"]:  # the 1x tail can't be told from the throttled run
-                    problems.append(f"no {DROP_MARK} mark in the trace")
+                if doc["metadata"]["dropMarked"] is not True:
+                    problems.append(f"the {DROP_MARK} mark got no answer before the throttle "
+                                    "dropped: a task may have run across the drop")
+                elif not m["marked"]:  # the 1x tail can't be told from the throttled run
+                    problems.append(f"no {DROP_MARK} mark on the input's thread in the trace "
+                                    "(did the input land in another process, such as a "
+                                    "cross-site iframe?)")
                 # With several inputs in the act, `longest` may pick a different one per round;
                 # a pair of numbers about two different inputs is no comparison.
                 problems += [w + "; lengthen the act's last wait" for w in trace_warnings(m)]

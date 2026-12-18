@@ -387,7 +387,8 @@ and are throttled for the whole sitting, as DevTools' throttle is. Then:
   DevTools does. First a `performance.mark` runs in the page: it waits for
   the main thread to be free, so no task runs across the drop, and it marks
   the drop's time in the trace, where `read` stops (a frame after it is no
-  `frameN`). The round then runs
+  `frameN`). If the mark gets no answer within 30 s, the drop goes ahead
+  and the round fails. The round then runs
   `check` and the `reset` steps;
 - each trace goes to `DIR/<a|b><n>.json.gz`, with DevTools' `metadata` block
   (`startTime`, `cpuThrottling`), so tools written for DevTools saves read it.
@@ -402,7 +403,7 @@ and the end come before the table, the spec's rules after it. A round that fails
 sitting INCONCLUSIVE: no input in its trace, no value for a metric a rule
 judges (another metric with no value, say no rAF after the click, leaves only
 its own verdict INCONCLUSIVE), a trace that stops before `until` or the
-window's end, a trace with no drop mark, a main-thread task the stop cut off, another count of inputs than the first round's, a `check` that came back false, trace data Chrome dropped, or a step or CDP call
+window's end, a drop mark that got no answer or is not on the input's thread, a main-thread task the stop cut off, another count of inputs than the first round's, a `check` that came back false, trace data Chrome dropped, or a step or CDP call
 that failed. Exit 0 when every round ran and every rule passed, 1 when a rule
 failed, 2 when no sitting ran to its report (a refusal, or a failure before
 the rounds), 3 when inconclusive, and 128+n when a stop signal ended it (the
