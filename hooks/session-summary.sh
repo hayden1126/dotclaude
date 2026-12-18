@@ -7,7 +7,7 @@
 # Generation is a direct Haiku Messages-API call authenticated with the Claude
 # subscription OAuth token from <config-dir>/.credentials.json (no API key on this
 # machine), through hooks/haiku.py, which the tab glyph's classifier shares. That is
-# ~3x cheaper on the 5h/7d quota than spinning a headless `claude -p` session, because
+# ~3x cheaper on the subscription quota than spinning a headless `claude -p` session, because
 # it skips the full system-prompt overhead. Uses only the Python stdlib -- no deps, no jq.
 #
 # Detaches the call so Stop never blocks the turn. Fails open on everything (exit

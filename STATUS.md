@@ -6,7 +6,7 @@
 > [[dotclaude-chrome-devtools-wsl]]). Per-effort design lives in the repo's `PLAN.md` or its doc,
 > not only under `~/.claude/plans/`, which the next plan overwrites ([[plan-file-not-durable]]).
 
-Last updated: 2026-12-16
+Last updated: 2026-12-17
 Base: `main`. For branch / PR / push state, run `gh pr list` and `git log main..HEAD` (derive it; not
 stored here).
 Lead branch: `chore/after-pr4` (the lead's STATUS commits; the lane next in merge order carries
@@ -492,16 +492,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     lives in STATUS prose, so lane inventory installed ahead of stop-check without telling the
     lead, and stop-check's install was refused. Fix to design: a machine-readable merge order
     (a `lane` command the lead sets) that the install lock checks. Not picked yet.
-  - **Closed: the practices start note reports installed skills as project copies of
-    themselves.** Shipped in #172 as 3bdc6de (`discover()` skips a folder whose realpath is the
-    installed skill's; verified on main 2026-12-06). Was (another repo's session, 2026-11-19; the
-    lead read the code): in a session started in `~`,
-    `discover()` in `hooks/practices_check.py` loads `<project>/.claude/skills`, which is
-    `~/.claude/skills`, so each installed practices skill counts as its own copy, and the start
-    note says "this project has its own copy" for all five. Fix shape: skip a project skill folder
-    whose realpath equals the installed one's (also covers a project that links an installed
-    skill). Small; it changes lane practices' file. Picked: rides practices' next turn (Hayden,
-    2026-11-19).
   - **A macOS port of setup** (Hayden, 2026-11-19: "Remote now, port later"; a new MacBook
     reaches the PC over ssh meanwhile): setup has never run on macOS. Known gaps from the code:
     lanes, /pass, the delete guard, the session registry and the tmux scripts read /proc; the
@@ -722,6 +712,88 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     stating a project's real sizes in its CLAUDE.md is what made the code fast
     ([[state-sizes-in-claude-md]]). The eval cases stay on origin's feat/practices-speed (8246ce2),
     with no PR, on Hayden's pick; its README row never reaches main.
+  - **Reposition the project, and a shared checklist/board** (Hayden's idea for later, 2026-12-17; nothing
+    picked): the README opens with "My Claude Code setup", which undersells the lanes, locks and policy
+    hooks. Candidate: "a multi-agent orchestration layer for Claude Code"; "agent workspace" fits only
+    once there is something visual, such as the board. The board has no spec yet: ask Hayden what it
+    should do. Keep the repo name until then, since a rename breaks installed paths and links. Notes:
+    [[dotclaude-positioning]].
+    - **Where it shows (Hayden, 2026-12-17; a note, plan it later):** the first plan was Claude Code's
+      built-in side window. `/btw` chats now use that window too (his report, not checked), and he likes
+      that interface. Open: how the checklist and `/btw` share it, or where else the checklist goes.
+  - **exam-prep round 5 retro, two hub-exams** (Hayden, 2026-12-17): the databases final (done
+    2026-12-17) and the security final (Mon 2026-12-21). The retro waits for the second, since
+    `12-retro` runs only once every exam of the round is over. Then a new lane, `exam-prep-retro-5`,
+    with K04 and K05 on trial from round 4. The databases hub left notes in
+    `~/scratch/exam-prep/rounds/5/notes-for-retro.md` (private): how they study, which is the theme they
+    wants explored.
+  - **Click a file path in a tmux pane to show it in File Explorer (Windows) or Finder (Mac)** (Hayden,
+    2026-12-17; nothing built or researched): the follow-up to web links, which #236 fixed
+    ([[tmux-osc8-hyperlinks-wt]]). Lean: show the file selected in its folder rather than open it, since
+    opening can run a script or program. Check first: whether Claude Code prints paths as links at all
+    and in what form, what Windows Terminal does with a `file://` link to a WSL path, and the Mac over
+    ssh, where the file is on the PC and Finder can't see it.
+  - **Ask Hayden less, decide by his priorities** (Hayden, 2026-12-17: for many questions he doesn't know
+    enough to judge, answers by instinct or priorities, and has often said to use the pillars). Where one
+    option was recommended he took it about 4 times in 5 (counts are private). CLAUDE.md's
+    "present the options clearly and ask before implementing" is the likely cause (unmeasured). Proposed rule, for
+    his yes on the wording: when his order ([[hayden-design-priorities]]) and the evidence settle a
+    reversible choice, decide, and list it in the report with the pillar that decided and how to undo
+    it. Ask only on product direction or taste, money past an agreed limit, anything public,
+    destructive or looser on security, or a real tie; ask in terms of what he'd see, not mechanisms.
+    Push and merge approvals stay. **Homes (the lead's pick):** the order and the rule go in CLAUDE.md
+    only, replacing that line, with no new skill, since a skill that loads by its description rarely
+    loads. Skills point to it or say how they differ: hackathon (bars 1 and 4 drop to "survives the
+    demo", secrets and the sandbox don't), the delegation brief, lanes ("Who asks Hayden what"),
+    coding-practices ("clean, not just simple" means no quick hacks), and hooks/ask_check.py. The away skill needs the same rule, so this goes first.
+    - **Look first (Hayden's worry: Claude decides without knowing a tool exists):** before deciding,
+      check the repo, the installed skills and tools (manual ones too) and current docs, and name what
+      was checked. A large choice also gets a fresh reviewer asked what option or tool was missed.
+    - **Test it before shipping (from the eval video Hayden sent, youtube rjI-Xieb9v8):** "fewer
+      questions" is a proxy that rewards deciding silently. Replay his real answered questions from the
+      transcripts, split in two, writing the rule on one half only. Goal: questions saved. Pass
+      mark (the lead's pick, 2026-12-17; Hayden said "dont know") and how answers count: `PLAN.md`,
+      "First targets".
+  - **Lane plans that start without Hayden's accept** (**his yes, 2026-12-17**, to the idea; nothing built; he
+    wants plan mode for thinking and questions, with fewer stops). The boundary (the lead's answer to
+    his question): not the plan's topic, but what can take effect before the next prompt he must click.
+    - **A step with its own prompt doesn't hold a plan up:** a merge, a push to main. Neither does a risky
+      file edit (permissions, hooks, security, a migration), since it takes effect only after the merge:
+      the push ask names it first, from the real diff.
+    - **These still stop the plan:** spend past the limit, a step that takes effect with no prompt, and
+      any plan outside a lane. An open product choice is a question, asked before planning.
+    - **First, a prompt on every direct deploy and database write** (list: the private research file). In
+      place of the stop: two lines on what he wants, a plan reviewer, a note of picks and their undo.
+    - **Then** test whether a PreToolUse hook's `allow` with `updatedInput` accepts ExitPlanMode and which
+      mode follows, and mark such a start apart from his approval in all that read one: handoff's marker
+      and "plan checkpoint", an unattended /pass, plan_check's second try, ask_check's window,
+      `lanelib.turn_kind`, stop_check, the lanes skill. Build it with the rule above.
+  - **The setup improver and, separately, the repo improver** (Hayden, 2026-12-17; design approved, nothing
+    built): `PLAN.md`, "Next: the setup improver and the repo improver". A weekly script finds problems
+    in real sessions, and a change ships only once approved, and proven or marked as a trial. It covers
+    the skill evals' gaps (cases we wrote ourselves, none held out). First targets: the replay above and handoff.
+  - **An "away" skill (Hayden's idea, 2026-12-17; not started):** he says he'll be away, from 1 hour to
+    24 or more (asleep or off the keyboard), and the session does everything it can without him first,
+    then comes back with questions, a dashboard or both, sized to how much got done.
+    - **First step, his ask:** research existing plugins and skills for the same purpose, and Claude
+      Code's own parts (`/loop`, scheduled tasks, push notifications), before any design.
+    - **To settle in the design:** what it asks before he leaves (time away, spend limit, which lanes);
+      that pushes, merges and spend past a limit still wait for him; work ordered so a blocked item
+      never stops the rest; a stop rule for each length of absence; questions batched in one place
+      (`lane asks` already collects the lanes'); when a few lines are enough and when a page is.
+    - **Why it's needed, seen 2026-12-16:** lane mac-tests' rebase ask was held by a hook before its
+      dialog showed, the turn ended, and the lane sat idle about 8 hours. An away run must notice an
+      ask that never reached him, and a permission prompt that stops a lane.
+    - **Softer mode (Hayden, same day):** for about 2 hours, or one PR's worth of work, it asks nothing
+      on the way out. It takes the approved work, picks at a fork by his order of priorities
+      ([[hayden-design-priorities]]) and logs the pick.
+    - **Both modes must know what stops a session (Hayden):** a permission prompt, plan mode's approval,
+      a question dialog, a fresh lane or /pass session opening in plan mode, a new folder's trust
+      dialog, or a hook that denies an ask and ends the turn. Before such a step, finish everything that
+      doesn't need him, then leave that step for last. Build the list from settings.json's ask rules
+      and the hooks, not from memory, and test that it stays current. Open question for the design:
+      whether a script can say "this command would prompt" before it runs.
+    - **Reuse:** exam-prep's "plan, then run unattended" and hackathon's "before an unattended block".
   - **Automate the timed Chrome runs Hayden does by hand (Hayden, 2026-12-15 and again 2026-12-17, in
     Sapphire lane lowend's window: "can it not be automated by you?", "when are we automating
     this").** Unowned, nothing built. It was step 3 of practices' speed plan, tied to a review skill
@@ -732,9 +804,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     that it gives his hand-run numbers. References: Sapphire lane lowend's
     `.lane/artifacts/sitting/` (six traces at 6x, two builds, 2026-12-17; in Sapphire's closed-lane
     archive once that lane closes). Design notes (private):
-    ~/scratch/research/practices-performance-2026-12-15.md. Needs Hayden's go and a lane.
-  - **The commit and push scans in `hooks/practices_check.py` skip part of a big file or long branch:**
-    draft #240 (lane practices) reads them in rounds. Whole-file rules still skip a file over 1 MB.
+    ~/scratch/research/practices-performance-2026-12-15.md. A lane after
+    limit-widget merges (Hayden, 2026-12-17). Vet its numbers with pstack's `benchmark-checklist`.
+  - **Practices leftovers** (lane practices closed 2026-12-17, none started or picked): its archived
+    record's `.lane/artifacts/leftovers.md` (`.git/lanes/_closed/practices-2026-12-16/`). Most are
+    grader fixes for a test case's next real change. With numbers: REL-31's Bash check (column renames
+    and drops) denied 37 commands in 30 days of real repos, 17 of them read-only; Hayden passed on it
+    twice (2026-12-16).
   - **MCP reads run only on general-purpose** (lane policy-local's live check through another
     repo's lane, 2026-11-17): Explore and researcher list no MCP tools, so a delegated MCP read
     needs general-purpose, which also has every write tool. The policy hook still holds its MCP
@@ -1089,39 +1165,43 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   `claude -p` repro and the 2.1.285 boundary; the karaoke session's has the incident.
 
 ## Notes for next session
-- **Next (lead, main checkout): land practices' #240, then, when Hayden resumes the lanes, limit-widget
-  (#237); scan mac-tests PR 2 once its files are on the PC.** Paused on his word (2026-12-16 ~18:05 EST: "Finish up
-  work in lanes and pause for today"), so open nothing until he says to go on. Each push and merge
-  stays his, in the lane's window.
+- **Next (lead, main checkout): resume the lanes at 18:00 ET on 2026-12-17, limit-widget (#237) first**
+  (approved by Hayden 2026-12-17), in his words "resume at 18 ET". Open nothing before then: right away set
+  a one-time timer (CronCreate, `0 18 17 12 *`, not recurring) to resume from this block, tell him its time,
+  and end the turn. Past 18:00 already: resume at once, with the first act below, then `lane open
+  limit-widget`. Each push and merge stays his, in the lane's window.
   - **Lead resume point (2026-12-16 evening, session range 4378dee..HEAD):** first act: a bare
-    `lane ls`, then `ls ~/scratch/mac-tests-pr2/`. #228, #229, #231 to #236, #238 and #239 are merged
-    and installed; main is at 490cbce. No install hold stands. Merge order: practices' #240 first (Hayden's
-    pick "#240 first, now", question dialog in its window, 2026-12-17 03:52Z; it lifts the pause for
-    that lane only), then limit-widget, then mac-tests PR 2, or the Mac first if it is scanned and
-    pushed before limit-widget starts.
+    `lane ls`, then `ls ~/scratch/mac-tests-pr2/`. #228, #229, #231 to #236 and #238 to #240 are merged
+    and installed; main is at a219c6c. No install hold stands and no lane session is open. Merge
+    order: limit-widget, then mac-tests PR 2, or the Mac first if it is scanned and pushed before
+    limit-widget starts.
     - **limit-widget** (draft #237 at 31700ee, parked; "Show it only if it exists"): the status line's
       5h part only when Claude Code reports a 5-hour limit. Review clean, tests/setup 3369 OK, scanned
       with 0 hits. At its turn `lane open limit-widget` (plan mode), then merge main, carry, rescan,
       push ask, trial with tests/setup, install go, smoke, ready, merge ask.
-    - **mac-tests PR 2** (the Mac, fix/mac-tests, unpushed): rebased onto 2b218d8 as private FINDINGS
-      HN1 says, head 7956edce, 7 commits, its last review clean (the Mac's report). It was running
-      tests/lanes sandboxed, then sandbox-off. If both pass it copies mac-tests.bundle and pr-body.md
-      to ~/scratch/mac-tests-pr2/ and sends their sha256; if not, it hands off with the copy left.
+    - **mac-tests PR 2** (the Mac, fix/mac-tests, unpushed): paused and handed off there (its report,
+      2026-12-17 04:48 ET; its claims below are unchecked here). Head 5182c79e, 8 commits on 2b218d8, last
+      review clean. tests/lanes at 7956edce: sandbox-off 1614 OK; sandboxed 7 failures, all in main's
+      test_lead_claim. Six were InterruptedPublish's `finally` masking a skip, fixed in 5182c79e. The
+      seventh is a timing assert (`Board.test_a_newer_claim_on_another_device_shows` wants "1m ago" for a
+      60 s old claim and saw "5m ago" under load; read here, the assert is that strict).
+      **On resume, message it, in this order:** loosen that assert to any minute count in its PR, so the
+      full run isn't spent on a known flake, and get that reviewed; then the full sandboxed tests/lanes
+      run at the new head (the last took 2355 s, after about 12.5 h waiting on the suite lock: ask what held
+      it); then copy mac-tests.bundle and pr-body.md to ~/scratch/mac-tests-pr2/ (made; the ssh route is
+      in hq's private remote-access doc, port 2222) and send their sha256. Hayden confirmed the copy host
+      in its window (its report).
       **On its files:** compare the sha256, fetch the bundle into a scratch clone (never this repo's
       refs), check every author and committer, scan origin/main..head and the body, then let it ask
       Hayden for the push. Then a PC lane takes the branch (`lane new mac-tests --branch
       fix/mac-tests --reuse-branch`): merge main, carry, review, Linux trial, install, merge.
     - **The Mac's install:** its lead was asked to move from 32ae2e0 to 2b218d8 and run setup on
-      Hayden's OK there; no reply seen. Main has moved since: ask for 490cbce. In ListAgents on the
+      Hayden's OK there; no reply seen. Main has moved since: ask for a219c6c. In ListAgents on the
       PC, the row ending `scalable-dongarra` is lane mac-tests and the one starting `Chat on` the
       Mac's lead; re-list before each send. The Mac's local chore/after-pr4 is never pushed.
-    - **practices** (Keep open): draft #240, the scan of big files and long branches, plus a docs fix
-      Hayden added (a .md file asks for no practices skill or review). It sends each new head and body
-      for a scan before its push ask, and has the merge turn now: review, carry, trial with tests/setup,
-      tests/practices and tests/long_runs, scan, push ask, install go, smoke, ready, merge ask.
     - **On each message with a trial log:** read it (every suite's `OK`, exit 0, or a failure proven
       another lane's), check that only STATUS.md changed after the trial's head, scan
-      origin/main..head and the PR body (`python3 -I ~/dotclaude-lanes/practices/.lane/artifacts/private-scan.py
+      origin/main..head and the PR body (`python3 -I ~/dotclaude/.git/lanes/_closed/practices-2026-12-16/.lane/artifacts/private-scan.py
       <range> <body>` from this checkout; read the script first), then give the install go, valid
       once his push has landed. Then smoke, ready, the merge ask, and a 45-minute timer from the
       install that ends in a reinstall from main. Don't commit on chore/after-pr4 between a lane's
@@ -1137,12 +1217,22 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     - **Settled:** Hayden's "you do it" (2026-12-16): `Edit(~/.claude/rm-guard/**)` and
       `Edit(~/.cache/AMD/**)` are in settings.machine.json and live after a setup rerun.
       `isolatePeerMachines` was removed on his word 2026-12-11 and isn't in the PC's files.
-    - **Open with Hayden (none urgent):** (b) the
-      stale-install-hold fix; (c) a compaction with `sudo fstrim -v /` first (about 116 GB of slack;
+    - **After limit-widget merges:** the Chrome timing lane (his pick), then the lead's suggested order, not
+      yet his: the setup improver, question replay first (cost shown before any full run); the
+      decide-by-priorities rule with the plan-accept change (his yes on the wording in
+      [[decide-by-pillars-ask-less]]); the away skill; the repo improver; the board (ask what it should do).
+    - `lane ls`'s "coord: synced 1d ago" is by design: lane acts sync only in a `--push-ok` repo.
+    - **Open with Hayden (none urgent):** (a) settled 2026-12-17: one repo's deploys
+      now ask first, on his word (which: the private research file, "Which outside steps prompt today"); (b) the stale-install-hold fix; (c) a compaction with `sudo fstrim -v /` first (about 116 GB of slack;
       C: had 117 GB free on 2026-12-14), the OneDrive archive of cold karaoke research and ~/shadows
       on its own VHDX (~/scratch/research/wsl-onedrive-archive-2026-12-13.md); (d) the laptop GPU
       (11 Brave GPU-process crashes); (e) a STATUS.md trim;
       (f) two named limits of the push guard that need his word (private FINDINGS HN1).
+  - **2026-12-17: #240 (practices: the commit and push scans read big files and long branches in rounds,
+    and a .md file's text asks for no skill or review) merged as a219c6c.** Trial at 528beb8, with #237
+    merged in: setup 3425, practices 355, long_runs 54 OK. Smoked from the install, 5 of 5. Chain:
+    `lane sync-main 240` (484e2a2, no difference from main), setup.sh and setup-tmux.sh rerun from main
+    (settings lost only the lane's paths), lane closed on Hayden's pick.
   - **2026-12-16: #239 (practices' data-layer round 2: rename cases on a large table, and the measured
     results in SPEC.md; the skill's text is unchanged) merged as 490cbce.** With the skill 1 of 30 runs
     missed, against 18 of 18 without; after a compaction 2 of 10, past the bar of 1. Trial at 2669e91:
@@ -1485,7 +1575,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     file is overwritten by the next plan: [[plan-file-not-durable]]). Fix: say so in
     research-discipline's "Every plan has a Research section", and name it in the hook's refusal
     text. For practices' next PR (it owns the RESEARCH rule). Not picked.
-  - **Backlog: 137 subagent worktrees under `.claude/worktrees/agent-*`** in the main checkout
+  - **Backlog: 137 subagent worktrees (198 and 4.2 GB on 2026-12-17) under `.claude/worktrees/agent-*`** in the main checkout
     (two from session a48ef73a checked: clean, heads in main). Cleanup must not remove by path
     from sandbox-off code (the path is sandbox-writable; [[git-worktree-remove-follows-symlink]]):
     check each is clean and merged, then remove by admin dir, or extend `lane`'s O_NOFOLLOW
