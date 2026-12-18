@@ -727,6 +727,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
     with K04 and K05 on trial from round 4. The databases hub left notes in
     `~/scratch/exam-prep/rounds/5/notes-for-retro.md` (private): how they study, which is the theme they
     wants explored.
+  - **`lane new --private-fix` on a private repo** (Hayden's yes, 2026-12-18; nothing built): warn or
+    refuse when the repo's GitHub visibility is private, where the flag guards nothing a push publishes.
+    Seen in vulcan: lane hardening's flag made every branch push ask; Hayden removed it by hand
+    (2026-12-18 00:23 ET) after its lead found no public angle. One gh call at `lane new`; when the
+    call fails, keep the flag.
   - **Click a file path in a tmux pane to show it in File Explorer (Windows) or Finder (Mac)** (Hayden,
     2026-12-17; nothing built or researched): the follow-up to web links, which #236 fixed
     ([[tmux-osc8-hyperlinks-wt]]). Lean: show the file selected in its folder rather than open it, since
@@ -1165,20 +1170,19 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   `claude -p` repro and the 2.1.285 boundary; the karaoke session's has the incident.
 
 ## Notes for next session
-- **Next (lead, main checkout): resume the lanes at 18:00 ET on 2026-12-17, limit-widget (#237) first**
-  (approved by Hayden 2026-12-17), in his words "resume at 18 ET". Open nothing before then: right away set
-  a one-time timer (CronCreate, `0 18 17 12 *`, not recurring) to resume from this block, tell him its time,
-  and end the turn. Past 18:00 already: resume at once, with the first act below, then `lane open
-  limit-widget`. Each push and merge stays his, in the lane's window.
+- **Next (lead, main checkout): mac-tests PR 2, waiting on the Mac** (the lanes resumed 2026-12-17
+  17:51 ET; #237 merged 2026-12-18). The Mac's lead was sent the three resume steps at 17:53 ET; no reply
+  yet. Each push and merge stays Hayden's, in the lane's window.
   - **Lead resume point (2026-12-16 evening, session range 4378dee..HEAD):** first act: a bare
     `lane ls`, then `ls ~/scratch/mac-tests-pr2/`. #228, #229, #231 to #236 and #238 to #240 are merged
     and installed; main is at a219c6c. No install hold stands and no lane session is open. Merge
     order: limit-widget, then mac-tests PR 2, or the Mac first if it is scanned and pushed before
     limit-widget starts.
-    - **limit-widget** (draft #237 at 31700ee, parked; "Show it only if it exists"): the status line's
-      5h part only when Claude Code reports a 5-hour limit. Review clean, tests/setup 3369 OK, scanned
-      with 0 hits. At its turn `lane open limit-widget` (plan mode), then merge main, carry, rescan,
-      push ask, trial with tests/setup, install go, smoke, ready, merge ask.
+    - **limit-widget** merged as #237 (2026-12-18); the log line below. Lanes opened 2026-12-18 on
+      Hayden's yes: chrome-timing (the Chrome timing backlog item) and mocks-pointer (one sentence in
+      skills/mocks/SKILL.md: read a repo's own `.claude/skills/mocks/` too; his "Same name + pointer"
+      pick in Vulcan lane appplan, whose repo copies track 3559737 and are copied over by hand). Merge
+      order: whichever of mocks-pointer and mac-tests PR 2 is ready first, then chrome-timing.
     - **mac-tests PR 2** (the Mac, fix/mac-tests, unpushed): paused and handed off there (its report,
       2026-12-17 04:48 ET; its claims below are unchecked here). Head 5182c79e, 8 commits on 2b218d8, last
       review clean. tests/lanes at 7956edce: sandbox-off 1614 OK; sandboxed 7 failures, all in main's
@@ -1228,6 +1232,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
       on its own VHDX (~/scratch/research/wsl-onedrive-archive-2026-12-13.md); (d) the laptop GPU
       (11 Brave GPU-process crashes); (e) a STATUS.md trim;
       (f) two named limits of the push guard that need his word (private FINDINGS HN1).
+  - **2026-12-18: #237 (limit-widget: the status line's 5h part shows only when Claude Code reports a
+    5-hour limit) merged as 58537ae.** Trial at 3d5a34e: setup 3425 OK. Smoked from the lane's install
+    (the 5h part with a five_hour payload, none without). Chain: `lane sync-main 237` (5f98b30, no
+    difference from main), setup.sh and setup-tmux.sh rerun from main (settings and tmux unchanged; the
+    widget's command gained `-I`, since main now ships limit-5h.py), widget smoked from main, lane closed.
+    A reinstall from main before a merge leaves the lane's new widget in ccstatusline's settings,
+    pointing at a script main lacks, until the merge: harmless here, the 5h part was blank meanwhile.
   - **2026-12-17: #240 (practices: the commit and push scans read big files and long branches in rounds,
     and a .md file's text asks for no skill or review) merged as a219c6c.** Trial at 528beb8, with #237
     merged in: setup 3425, practices 355, long_runs 54 OK. Smoked from the install, 5 of 5. Chain:
