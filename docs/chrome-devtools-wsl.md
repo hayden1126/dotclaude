@@ -393,10 +393,18 @@ verdict per metric: B FASTER, B SLOWER, NO MEASURABLE DIFFERENCE, or TOO FEW
 PAIRS (under 6 pairs, p can't reach 0.05). The claim and the load at the start
 and the end come before the table, the spec's rules after it. A round that fails makes the whole
 sitting INCONCLUSIVE: no input in its trace, a metric with no value, a trace
-that ends before `until` or the window's end, a `check` that came back false, trace data Chrome dropped, or a step or CDP call
+that ends before `until` or the window's end, a main-thread task the trace's
+end cut off, another count of inputs than the first round's, a `check` that came back false, trace data Chrome dropped, or a step or CDP call
 that failed. Exit 0 when every round ran and every rule passed, 1 when a rule
 failed, 2 when no sitting ran to its report (a refusal, or a failure before
-the rounds), 3 when inconclusive.
+the rounds), 3 when inconclusive, and 128+n when a stop signal ended it (the
+traces so far stay, with no report).
+
+Each metric's verdict is its own test at p < 0.05, with no correction across
+the four. With no real difference, each still reads FASTER or SLOWER about 1
+time in 32 at 6 pairs, so about 1 sitting in 8 shows at least one. Name the
+metric your claim is about in the spec before the run, and read that one; the
+others are leads, not findings.
 
 **The spec** (JSON, checked whole before Chrome starts):
 
@@ -419,9 +427,10 @@ the rounds), 3 when inconclusive.
   optional `timeout` (default 10000).
 - `waitFor` and `check` are read as JS reads truth (`!!(expr)`), so a node or
   an empty array counts as true.
-- With several inputs in `act` (two clicks, say), `read.pick` chooses one per
-  trace. `ab` fails a round that picked a different one (by time order) from
-  the first round, so A and B are never compared on different inputs.
+- With several inputs in `act` (two clicks, say), `read.pick` chooses one in
+  the first round. Every later round reads the input at that same position
+  (by time order), so A and B are compared on the same input even when a fix
+  makes it shorter than the others.
 - A click's point and a `waitFor` run JS in the page, so in `act` they add
   small tasks to the trace. Put waits for readiness in `setup` and `reset`.
 - `settle` is the wait after setup and after each reset (default 3000).

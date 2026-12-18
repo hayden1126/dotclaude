@@ -144,6 +144,25 @@ class Measure(unittest.TestCase):
                dict(frame(5000), args={"frame_reporter": {"state": 7}}), frame(5000, "STATE_DROPPED")]
         self.assertEqual(ct.measure(base + odd)["gap"], 295)  # the odd ones are skipped
 
+    def test_a_cut_task_says_so(self):
+        self.assertFalse(ct.measure(dive())["cut"])
+        ended = dive() + [task(T0 + 3950 * 1000, 1000 * 1000)]  # ends +4950, 51 ms before the end
+        self.assertFalse(ct.measure(ended)["cut"])
+        self.assertTrue(ct.measure(dive() + [task(T0 + 3950 * 1000, 1002 * 1000)])["cut"])
+        open_task = {"name": "RunTask", "ph": "B", "pid": PID, "tid": TID, "ts": T0 + 3000 * 1000}
+        self.assertTrue(ct.measure(dive() + [open_task])["cut"])
+        closed = [open_task, dict(open_task, ph="E", ts=T0 + 3100 * 1000)]
+        self.assertFalse(ct.measure(dive() + closed)["cut"])
+        # DevTools saves hold instant RunTask markers (ph I, no dur): no task, so never cut.
+        marker = {"name": "RunTask", "ph": "I", "s": "t", "pid": PID, "tid": TID,
+                  "ts": T0 + 3000 * 1000}
+        self.assertFalse(ct.measure(dive() + [marker])["cut"])
+        # The task running when tracing stopped, begun after the read: not this read's.
+        stopped = dict(open_task, ts=T0 + 4900 * 1000)
+        self.assertFalse(ct.measure(dive() + [stopped])["cut"])
+        late = dive() + [task(T0 + 4600 * 1000, 401 * 1000)]  # starts after the read: not ours
+        self.assertFalse(ct.measure(late)["cut"])
+
     def test_a_short_trace_says_so(self):
         m = ct.measure([task(0, 20_000), dispatch("click", 0, 10_000), task(3_000_000, 1)])
         self.assertEqual((m["end"], m["short"]), (3000.001, True))
@@ -182,7 +201,10 @@ class LoadTrace(unittest.TestCase):
         self.assertEqual((len(ev), meta), (len(dive()), {}))
 
     def test_not_a_trace(self):
-        for name, data in [("c", b"{"), ("d", b'{"x": 1}'), ("e", b"\x1f\x8bnot gzip")]:
+        bad = gzip.compress(b"[]" * 100)
+        bad = bad[:10] + b"\xff" + bad[11:]  # a corrupt deflate body: zlib.error
+        for name, data in [("c", b"{"), ("d", b'{"x": 1}'), ("e", b"\x1f\x8bnot gzip"),
+                           ("f", bad)]:
             with self.assertRaises(ct.Fail):
                 ct.load_trace(self.path(name, data))
         with self.assertRaises(ct.Fail):
@@ -319,7 +341,8 @@ class Spec(unittest.TestCase):
                dict(act=[{"click": {"js": ""}}]), dict(act=[{"click": {"selector": " "}}]),
                dict(act=[{"click": {"selector": "#a", "js": "b"}}]),
                dict(act=[{"click": {"css": "#a"}}]), dict(act=[{"key": ["Escape"]}]),
-               dict(act=[{"wait": 5}], read={"window": [1]}), dict(rules=[["input"]])]
+               dict(act=[{"wait": 5}], read={"window": [1]}), dict(rules=[["input"]]),
+               dict(check=""), dict(check="  ")]
         for change in bad:
             with self.subTest(change=change), self.assertRaises(ct.Fail):
                 ct.load_spec(self.spec(**change))
@@ -733,14 +756,29 @@ class AbSitting(unittest.TestCase):
             self.sit(FakeCDP({"traceEvents": dive()}), windows=1)
         self.assertEqual(len(self.finished), 1)  # the run still ends
 
-    def test_every_round_reads_the_same_input(self):
+    def test_every_round_reads_the_input_the_first_round_picked(self):
         other = [dict(e, dur=900 * 1000) if e["name"] == "EventDispatch" and e["ts"] < T0 else e
-                 for e in dive()]  # the first click now ran longest, so `longest` picks it
+                 for e in dive()]  # the first click now ran longest: `longest` alone would pick it
         code, out = self.sit(FakeCDP(Traces([{"traceEvents": dive()}] * 2
                                             + [{"traceEvents": other}])))
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.out, "report.json")) as f:
+            a1 = json.load(f)["rounds"]["a"][0]
+        self.assertEqual((a1["round"], a1["picked"], a1["input"]), ("a1", 2, 800))
+        # A trace with another count of inputs is no match for the first round's pick.
+        one = [e for e in dive() if not (e["name"] == "EventDispatch" and e["ts"] < T0)]
+        shutil.rmtree(self.out)
+        code, out = self.sit(FakeCDP(Traces([{"traceEvents": dive()}] * 3
+                                            + [{"traceEvents": one}])))
         self.assertEqual(code, 3, out)
-        self.assertIn("ERROR: a1: read picked input 1 of 2, where the first round picked 2 of 2",
-                      out)
+        self.assertIn("ERROR: b1: the trace has 1 click inputs where the first round had 2", out)
+
+    def test_a_task_cut_by_the_trace_end_fails_its_round(self):
+        cut = dive() + [task(T0 + 3950 * 1000, 1051 * 1000)]  # runs to +5001, the trace's end
+        code, out = self.sit(FakeCDP(Traces([{"traceEvents": dive()}] * 2
+                                            + [{"traceEvents": cut}])))
+        self.assertEqual(code, 3, out)
+        self.assertIn("ERROR: a1: a main-thread task inside the read was still running", out)
 
     def test_a_trace_with_no_frames_fails_its_round(self):
         bare = [e for e in dive() if e["name"] != "PipelineReporter"]

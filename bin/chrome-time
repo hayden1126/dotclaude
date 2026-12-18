@@ -13,7 +13,8 @@ with the Performance panel's categories, screenshots on, writes DIR/<a|b><n>.jso
 it. The report gives each build's median and range per metric, the paired differences with an
 exact Wilcoxon signed-rank p, a verdict per metric, and the spec's pass rules. Exit 0 when every
 round ran and every rule passed, 1 when a rule failed, 2 when no sitting ran to its report (a
-refusal, or a failure before the rounds), 3 when a round failed (inconclusive). A and B must be
+refusal, or a failure before the rounds), 3 when a round failed (inconclusive), 128+n when a
+stop signal ended it (traces kept, no report). A and B must be
 on different sites (localhost and 127.0.0.1), or Chrome may run both in one renderer.
 
 What `read` measures, for the input it picks (default the click whose dispatch ran longest):
@@ -65,6 +66,7 @@ import socket
 import statistics
 import stat
 import time
+import zlib
 
 SELF = os.path.realpath(__file__)
 CHROME_BG = os.path.join(os.path.dirname(SELF), "chrome-bg")  # its sibling, never from PATH
@@ -90,6 +92,7 @@ INSIDE = ("UpdateLayoutTree", "Layout", "Paint", "FireAnimationFrame", "TimerFir
 INSIDE_LABEL = {"UpdateLayoutTree": "style", "Layout": "layout", "Paint": "paint",
                 "FireAnimationFrame": "raf", "TimerFire": "timer"}
 P_BAR = 0.05
+CUT_MS = 50  # a task ending this close to the trace's end ran into it
 
 
 class Fail(Exception):
@@ -111,7 +114,7 @@ def load_trace(path):
         if raw[:2] == b"\x1f\x8b":
             raw = gzip.decompress(raw)
         doc = json.loads(raw)
-    except (OSError, EOFError, ValueError, RecursionError) as e:
+    except (OSError, EOFError, ValueError, RecursionError, zlib.error) as e:
         raise Fail(f"chrome-time: can't read the trace {path}: {e}") from None
     if isinstance(doc, list):
         return doc, {}
@@ -135,6 +138,19 @@ def frame_state(e):
     return rep.get("state") if isinstance(rep, dict) else None
 
 
+def unended(main):
+    """The start of each RunTask begun (ph B) and never ended (no E after it). DevTools saves
+    end with one: the task running when tracing stopped."""
+    stack = []
+    for e in sorted((e for e in main if e.get("name") == "RunTask" and e.get("ph") in ("B", "E")
+                     and is_num(e.get("ts"))), key=lambda e: e["ts"]):
+        if e["ph"] == "B":
+            stack.append(e["ts"])
+        elif stack:
+            stack.pop()
+    return stack
+
+
 def measure(events, opts=None):
     """The metrics of one trace (the module docstring), as a dict of ms values and lists. Raises
     Fail when the trace has no such input or no task holds it: no number for work not seen."""
@@ -145,7 +161,13 @@ def measure(events, opts=None):
               and e["args"]["data"].get("type") == kind and _x(e)]
     if not inputs:
         raise Fail(f"no {kind} EventDispatch in the trace")
-    if o["pick"] == "longest":
+    if o.get("nth"):  # ab: the input the first round picked, by time order, of as many
+        ordered = sorted(inputs, key=lambda e: e["ts"])
+        if len(ordered) != o["count"]:
+            raise Fail(f"the trace has {len(ordered)} {kind} inputs where the first round had "
+                       f"{o['count']}")
+        press = ordered[o["nth"] - 1]
+    elif o["pick"] == "longest":
         press = max(inputs, key=lambda e: e["dur"])  # the first of equals, as a stable sort's [0]
     elif o["pick"] == "first":
         press = min(inputs, key=lambda e: e["ts"])
@@ -216,6 +238,7 @@ def measure(events, opts=None):
     end = max((e["ts"] + (e["dur"] if is_num(e.get("dur")) else 0) for e in events
                if isinstance(e, dict) and is_num(e.get("ts"))), default=t0)
     n = o["frame"]
+    horizon = max(o["until"], o["window"][1])
     return {
         "input": pk["dur"] / 1e3,
         "dispatch": press["dur"] / 1e3,
@@ -232,6 +255,14 @@ def measure(events, opts=None):
         "gaps": [g for g in gaps if g["ms"] > o["gap"]],
         "end": (end - t0) / 1e3,
         "short": (end - t0) / 1e3 < max(o["until"], o["window"][1]),
+        # A main-thread task that starts inside the read and runs to the trace's end (within
+        # CUT_MS), or one begun and never ended, was cut: its length, and the throttle's drop to
+        # 1x before Tracing.end, would hide in the numbers. Only complete (X) and begin/end
+        # (B/E) RunTasks are tasks: DevTools saves also hold instant (I) RunTask markers.
+        "cut": any(e.get("name") == "RunTask" and e.get("ph") == "X" and _x(e)
+                   and t0 - 1e6 <= e["ts"] < t0 + horizon * 1e3
+                   and e["ts"] + e["dur"] >= end - CUT_MS * 1e3 for e in main)
+        or any(t0 - 1e6 <= ts < t0 + horizon * 1e3 for ts in unended(main)),
         "long_tasks": longs,
     }
 
@@ -437,7 +468,8 @@ def check_spec(spec):
             raise Fail(f"chrome-time: spec {part} wants a list of steps")
         for i, s in enumerate(steps):
             check_step(s, f"{part}[{i}]")
-    if spec.get("check") is not None and not isinstance(spec["check"], str):
+    if spec.get("check") is not None and not (isinstance(spec["check"], str)
+                                              and spec["check"].strip()):
         raise Fail("chrome-time: spec check wants a JS expression, true when the act happened")
     spec.setdefault("settle", 3000)
     if not (is_num(spec["settle"]) and 0 <= spec["settle"] <= 600000):
@@ -910,7 +942,11 @@ def cmd_ab(args, cb):
                 problems = ["Chrome dropped trace data (dataLossOccurred)"] if lost else []
                 if spec.get("check") and tab.eval(f"!!({spec['check']})") is not True:
                     problems.append(f"check {spec['check'][:80]!r} was false after the act")
-                m = measure(doc["traceEvents"], spec["read"])
+                # The first round picks by read.pick; every later one reads that same input, so
+                # a fix that shortens the measured click can't move the pick to another one.
+                m = measure(doc["traceEvents"], dict(spec["read"], nth=picked[0],
+                                                     count=picked[1]) if picked else spec["read"])
+                picked = picked or (m["picked"], m["inputs"])
             except (Fail, OSError) as e:  # OSError: the trace's write (a full disk)
                 problems, m = [str(e)], None
             names = metric_names(spec["read"])
@@ -918,11 +954,9 @@ def cmd_ab(args, cb):
                 problems += [f"no {k} in the trace" for k in names if m[k] is None]
                 # With several inputs in the act, `longest` may pick a different one per round;
                 # a pair of numbers about two different inputs is no comparison.
-                pick = (m["picked"], m["inputs"])
-                picked = picked or pick
-                if pick != picked:
-                    problems.append(f"read picked input {pick[0]} of {pick[1]}, where the first "
-                                    f"round picked {picked[0]} of {picked[1]}")
+                if m["cut"]:
+                    problems.append("a main-thread task inside the read was still running when "
+                                    "the trace ended: lengthen the act's last wait")
                 if m["short"]:
                     problems.append(f"the trace ends {m['end']:.0f} ms after the input, before "
                                     "the window's end or --until: lengthen the act's last wait")
