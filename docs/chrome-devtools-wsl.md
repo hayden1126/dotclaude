@@ -11,7 +11,9 @@ apply it, and users who are not on WSL2 need none of this.
 Two strategies. **A is the recommended default.** B is a switch for when you
 need your real, logged-in Windows browser. Separately, `chrome-bg` runs Windows
 Chrome behind all your windows for headed puppeteer probes (see
-[Background Windows Chrome for probes](#background-windows-chrome-for-probes-chrome-bg)).
+[Background Windows Chrome for probes](#background-windows-chrome-for-probes-chrome-bg)), and
+`chrome-time` uses it to time one action in two builds from their traces (see
+[Timed runs](#timed-runs-chrome-time)).
 
 ## Strategy A (default): native Linux Chrome, headless, autonomous
 
@@ -334,6 +336,102 @@ hook also tells the model why, and to use `chrome-bg run` sandbox-off for a
 visible browser. It is never a settings `env` entry: Claude Code's own image
 paste runs `xclip` and `wl-paste` with that env, so paste would break. Errors
 go to `$XDG_STATE_HOME/dotclaude/blank-display.log`, and the hook fails open.
+
+## Timed runs (chrome-time)
+
+`bin/chrome-time` does what a person does at the Performance panel: throttle the
+CPU, record, take one action, stop, save, read the numbers. It runs the action
+in a chrome-bg run, so the window stays behind yours and the profile is a fresh
+one, never your own.
+
+- `chrome-time read TRACE...` reads saved traces: DevTools' own saves (gzipped
+  under a `.json` name) and chrome-time's. It works in the sandbox.
+- `chrome-time ab --spec SPEC --a URL --b URL --out DIR` times two builds in
+  paired rounds. It runs sandbox-off, as chrome-bg does, and its pages are
+  served from WSL over http, also sandbox-off.
+
+**What `read` measures.** For the input it picks (by default the click whose
+dispatch ran longest), all in ms from that input:
+
+| Metric | What it is |
+| --- | --- |
+| `input` | The main-thread task that holds the input's `EventDispatch` |
+| `frameN` | The end of the Nth task after it that runs animation-frame callbacks (default 2: the first places a moving picture, the second moves it) |
+| `window` | The longest main-thread task that starts inside a window after the input (default 0.9 to 4 s) |
+| `gap` | The longest gap between frames presented with the main thread's content (`PipelineReporter` `STATE_PRESENTED_ALL`). The compositor's own frames go on while the main thread is stuck, so counting them hides the stall |
+
+It also lists each long task (over `--long`, default 50 ms) with the style,
+layout, paint, rAF and timer time inside it, and each frame gap over `--gap`.
+These are the measures Sapphire lane lowend read by hand for #573. On its six
+hand-recorded traces, `read` gives the same numbers to the millisecond.
+
+**A round of `ab`.** One chrome-bg run holds a window for each build. Both
+load, are signed in if `--storage` is given, are sized to the spec's viewport,
+and are throttled for the whole sitting, as DevTools' throttle is. Then:
+
+- each build gets one warm-up round, saved but left out of the numbers;
+- `--pairs` pairs follow in ABBA order (default 6);
+- a round runs `Tracing.start` with the Performance panel's categories
+  (screenshots on), the spec's `act` steps as real input events, then
+  `Tracing.end`. The CPU drops to 1x while Chrome hands the trace over, as
+  DevTools does. The round then runs `check` and the `reset` steps;
+- each trace goes to `DIR/<a|b><n>.json.gz`, with DevTools' `metadata` block
+  (`startTime`, `cpuThrottling`), so tools written for DevTools saves read it.
+
+The report (`DIR/report.txt`, `DIR/report.json`, and on stdout) gives each
+build's median and range per metric. It also gives the median of the B-A
+differences by pair, with an exact two-sided Wilcoxon signed-rank p, and a
+verdict per metric: B FASTER, B SLOWER, NO MEASURABLE DIFFERENCE, or TOO FEW
+PAIRS (under 6 pairs, p can't reach 0.05). After those come the spec's rules
+and the load at the start and the end. A round that fails makes the whole
+sitting INCONCLUSIVE: no input in its trace, a `check` that came back false,
+trace data Chrome dropped, or a step that threw. Exit 0 when every round ran
+and every rule passed, 1 when a rule failed, 3 when inconclusive.
+
+**The spec** (JSON, checked whole before Chrome starts):
+
+```json
+{"claim": "B's press task is under 150 ms",
+ "viewport": [1920, 945], "dpr": 1,
+ "setup": [{"waitFor": "!!document.querySelector('#app')", "timeout": 60000}],
+ "act": [{"click": {"selector": "#go"}}, {"wait": 3000}],
+ "reset": [{"key": "Escape"}],
+ "check": "location.pathname.startsWith('/module')",
+ "settle": 3000,
+ "read": {"input": "click", "pick": "longest", "window": [900, 4000], "frame": 2},
+ "rules": [{"metric": "input", "build": "b", "max": 150, "of": "every"}]}
+```
+
+- Steps: `click` takes `{selector}` or `{js}` (an expression giving `{x, y}`),
+  with an optional `hover` in ms between the move and the press. `key` takes
+  one of Escape, Enter, Tab, Space, the arrows, PageUp, PageDown, Home or End.
+  `wait` takes ms. `waitFor` takes a JS expression, polled every 100 ms, with an
+  optional `timeout` (default 10000).
+- A click's point and a `waitFor` run JS in the page, so in `act` they add
+  small tasks to the trace. Put waits for readiness in `setup` and `reset`.
+- `settle` is the wait after setup and after each reset (default 3000).
+- A rule's `of` is `every` (each row of that build) or `median`.
+
+**Signing in.** `--storage FILE` takes `{"localStorage": {key: value}}`, mode
+600, written by your app's own sign-in step with a test account. chrome-time
+writes it into each build's origin through `DOMStorage` before the page loads
+again, never as page script: a script's source would land in the trace's
+source rundown. It never prints the file, and it refuses one that others can
+read.
+
+**What to know when comparing.**
+
+- Take the machine quiet: `lane lock quiet -- chrome-time ab ...`. The report
+  warns when the 1-minute load passes a quarter of the cores.
+- At 6x the throttle is coarse on short tasks. A click doing a fixed 4 million
+  `Math.sqrt` took 24 to 32 ms at 1x and 170 to 285 ms at 6x, the same page
+  in both rounds (2026-12-18, 12 cores). Read a difference smaller than the
+  spread as no difference.
+- The input is real (`Input.dispatchMouseEvent` and `dispatchKeyEvent` go
+  through the renderer's input path), but it skips the OS, so latency figures
+  stamped by hardware (`EventLatency`) can differ from a person's.
+- The window sits behind yours. chrome-bg keeps a covered page rendering at
+  the monitor's rate; `chrome-bg check` proves it on your machine.
 
 ## Troubleshooting
 

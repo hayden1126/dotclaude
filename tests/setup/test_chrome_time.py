@@ -1,0 +1,455 @@
+"""bin/chrome-time: timed Chrome runs, A/B, from traces (stdlib only).
+
+`read` is tested on synthetic traces built here: the real ones (lane lowend's sitting) hold
+Sapphire's URLs and code names, and the repo is public; their parity run is in the lane's
+artifacts. `ab`'s driving is tested on a fake CDP object that records each call and answers as
+Chrome does, with chrome-bg's real module for its signal waits; nothing launches Chrome."""
+import contextlib
+import gzip
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import _host
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+CLI = os.path.join(REPO, "bin", "chrome-time")
+
+
+def load():
+    loader = importlib.machinery.SourceFileLoader("chrome_time", CLI)
+    spec = importlib.util.spec_from_loader("chrome_time", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+ct = load()
+PID, TID = 10, 20
+
+
+# ---- a synthetic trace ----------------------------------------------------------------------
+
+def task(ts, dur, pid=PID, tid=TID):
+    return {"name": "RunTask", "ph": "X", "pid": pid, "tid": tid, "ts": ts, "dur": dur}
+
+
+def child(name, ts, dur, pid=PID, tid=TID):
+    return {"name": name, "ph": "X", "pid": pid, "tid": tid, "ts": ts, "dur": dur}
+
+
+def dispatch(kind, ts, dur, pid=PID, tid=TID):
+    return {"name": "EventDispatch", "ph": "X", "pid": pid, "tid": tid, "ts": ts, "dur": dur,
+            "args": {"data": {"type": kind}}}
+
+
+def frame(ts, state="STATE_PRESENTED_ALL", pid=PID):
+    return {"name": "PipelineReporter", "ph": "b", "pid": pid, "tid": 99, "ts": ts,
+            "id2": {"local": "0x1"}, "args": {"frame_reporter": {"state": state}}}
+
+
+T0 = 1_000_000  # the press, in us
+
+
+def dive():
+    """A press at T0 inside an 800 ms task; rAF tasks at +850 (two rAFs in it), +900 and +1000;
+    a 70 ms task at +2000 in the window and a 90 ms one at +900 exactly (outside it); a short
+    click before it all; full frames at +5 and +820 and a compositor-only one between."""
+    ms = 1000
+    return [
+        task(T0 - 600 * ms, 20 * ms), dispatch("click", T0 - 590 * ms, 1 * ms),
+        task(T0 - 10 * ms, 800 * ms), dispatch("click", T0, 700 * ms),
+        child("FireAnimationFrame", T0 + 100 * ms, 5 * ms),  # inside the press's own task
+        child("UpdateLayoutTree", T0 + 300 * ms, 40 * ms), child("Layout", T0 + 350 * ms, 10 * ms),
+        task(T0 + 850 * ms, 30 * ms), child("FireAnimationFrame", T0 + 851 * ms, 2 * ms),
+        child("FireAnimationFrame", T0 + 860 * ms, 2 * ms),
+        task(T0 + 900 * ms, 90 * ms), child("FireAnimationFrame", T0 + 901 * ms, 3 * ms),
+        task(T0 + 1000 * ms, 20 * ms), child("FireAnimationFrame", T0 + 1001 * ms, 3 * ms),
+        task(T0 + 2000 * ms, 70 * ms), child("Paint", T0 + 2010 * ms, 6 * ms),
+        task(T0 + 2100 * ms, 60 * ms, tid=TID + 1),  # another thread: never this input's
+        frame(T0 + 5 * ms), frame(T0 + 400 * ms, "STATE_PRESENTED_PARTIAL"),
+        frame(T0 + 820 * ms), frame(T0 + 500 * ms, pid=PID + 1),
+    ]
+
+
+class Measure(unittest.TestCase):
+    def test_the_dive(self):
+        m = ct.measure(dive())
+        self.assertEqual(m["input"], 800)       # the task holding the longest click
+        self.assertEqual(m["dispatch"], 700)
+        self.assertEqual(m["inputs"], 2)
+        # The rAF inside the press's task is not a frame after it; two rAFs in one task are one.
+        self.assertEqual(m["frame_ends"], [880, 990, 1020])
+        self.assertEqual(m["frame2"], 990)
+        # The window opens strictly after 900 ms: the 90 ms task at +900 is outside it.
+        self.assertEqual((m["window"], m["window_at"]), (70, 2000))
+        # Full frames only, this pid only: 0 -> 5 -> 820.
+        self.assertEqual(m["gap"], 815)
+        self.assertEqual(m["gaps"], [{"at": 5, "ms": 815}])
+        longs = {t["at"]: t for t in m["long_tasks"]}
+        self.assertEqual(sorted(longs), [-10, 900, 2000])
+        self.assertEqual((longs[-10]["style"], longs[-10]["layout"], longs[-10]["raf"]), (40, 10, 5))
+        self.assertEqual(longs[2000]["paint"], 6)
+
+    def test_the_options(self):
+        m = ct.measure(dive(), {"pick": "first", "window": [0, 100], "frame": 3})
+        self.assertEqual(m["input"], 20)  # the first click's task
+        # From the click at -590: the 800 ms task (it runs a rAF too), +850, then +900's end.
+        self.assertEqual(m["frame3"], 1580)
+        self.assertIsNone(m["window"])  # nothing starts within 100 ms after it
+        self.assertEqual(ct.measure(dive(), {"pick": "last"})["input"], 800)
+        self.assertEqual([t["at"] for t in ct.measure(dive(), {"long": 85})["long_tasks"]],
+                         [-10, 900])
+
+    def test_no_input_no_number(self):
+        with self.assertRaisesRegex(ct.Fail, "no keydown EventDispatch"):
+            ct.measure(dive(), {"input": "keydown"})
+        orphan = [dispatch("click", T0, 5000), task(T0 + 10, 10)]
+        with self.assertRaisesRegex(ct.Fail, "no main-thread task holds the click"):
+            ct.measure(orphan)
+
+    def test_malformed_events_are_skipped(self):
+        events = dive() + [None, "x", {"name": "RunTask", "ts": "1", "dur": 5},
+                           {"name": "EventDispatch", "args": {"data": {"type": "click"}}, "ts": 1,
+                            "dur": True}]
+        self.assertEqual(ct.measure(events)["input"], 800)
+
+
+class LoadTrace(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def path(self, name, data):
+        p = os.path.join(self.dir, name)
+        with open(p, "wb") as f:
+            f.write(data)
+        return p
+
+    def test_gzip_under_a_json_name_and_both_shapes(self):
+        doc = {"traceEvents": dive(), "metadata": {"cpuThrottling": 6}}
+        ev, meta = ct.load_trace(self.path("a.json", gzip.compress(json.dumps(doc).encode())))
+        self.assertEqual((len(ev), meta), (len(dive()), {"cpuThrottling": 6}))
+        ev, meta = ct.load_trace(self.path("b.json", json.dumps(dive()).encode()))
+        self.assertEqual((len(ev), meta), (len(dive()), {}))
+
+    def test_not_a_trace(self):
+        for name, data in [("c", b"{"), ("d", b'{"x": 1}'), ("e", b"\x1f\x8bnot gzip")]:
+            with self.assertRaises(ct.Fail):
+                ct.load_trace(self.path(name, data))
+        with self.assertRaises(ct.Fail):
+            ct.load_trace(os.path.join(self.dir, "missing"))
+
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, CLI, *args], capture_output=True, text=True,
+                              timeout=60)
+
+    def test_cli_read(self):
+        good = self.path("a1.json", json.dumps({"traceEvents": dive(),
+                                                "metadata": {"cpuThrottling": 6}}).encode())
+        r = self.run_cli("read", good)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("== a1.json: CPU 6x, 2 click input(s)", r.stdout)
+        self.assertIn("input task 800 | animation-frame tasks end +880, +990, +1020", r.stdout)
+        self.assertIn("frame gap +5 ms: 815 ms", r.stdout)
+        bad = self.path("b1.json", json.dumps([task(1, 2)]).encode())
+        r = self.run_cli("read", "--json", good, bad)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no click EventDispatch", r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual([(o["file"], o["input"], o["cpuThrottling"]) for o in out],
+                         [(good, 800, 6)])
+        self.assertEqual(self.run_cli("read", "--window", "5,1", good).returncode, 2)
+
+
+# ---- statistics -----------------------------------------------------------------------------
+
+class Stats(unittest.TestCase):
+    def test_wilcoxon_exact(self):
+        self.assertEqual(ct.wilcoxon([5, 4, 3, 2, 1, 6]), (2 / 64, 6))
+        self.assertEqual(ct.wilcoxon([-5, -4, -3, -2, -1, -6]), (2 / 64, 6))
+        # W+ 17 of 21: P(W+ >= 17) = P(W+ <= 4) = 7/64, two-sided 14/64.
+        self.assertEqual(ct.wilcoxon([1, 2, 3, -4, 5, 6]), (14 / 64, 6))
+        # Ties take average ranks (1.5, 1.5, 3); W+ = 4.5 of 6: two-sided 2 * 3/8.
+        self.assertEqual(ct.wilcoxon([1, -1, 2]), (0.75, 3))
+        self.assertEqual(ct.wilcoxon([0, 0, 3]), (1.0, 1))  # zeros dropped
+        self.assertEqual(ct.wilcoxon([]), (1.0, 0))
+
+    def test_verdicts(self):
+        self.assertEqual(ct.verdict(0.03, 6, -600, False), "B FASTER")
+        self.assertEqual(ct.verdict(0.03, 6, 40, False), "B SLOWER")
+        self.assertEqual(ct.verdict(0.4, 6, 40, False), "NO MEASURABLE DIFFERENCE")
+        self.assertTrue(ct.verdict(0.0625, 5, -600, False).startswith("TOO FEW PAIRS (5"))
+        self.assertEqual(ct.verdict(0.03, 6, -600, True), "INCONCLUSIVE")
+
+    def test_round_order(self):
+        self.assertEqual(["".join(map(str, r[:2])) + ("w" if r[2] else "")
+                          for r in ct.round_order(3)],
+                         ["a0w", "b0w", "a1", "b1", "b2", "a2", "a3", "b3"])
+
+
+# ---- the spec and the storage file ----------------------------------------------------------
+
+SPEC = {"claim": "B's press is faster", "viewport": [1920, 945],
+        "setup": [{"waitFor": "!!document.body", "timeout": 5000}, {"key": "Escape"}],
+        "act": [{"click": {"selector": "#h"}}, {"wait": 800},
+                {"click": {"js": "({x: 1, y: 2})"}, "hover": 100}, {"wait": 3000}],
+        "reset": [{"key": "Escape"}], "check": "true",
+        "read": {"window": [900, 4000]},
+        "rules": [{"metric": "input", "build": "b", "max": 150}]}
+
+
+class Spec(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def spec(self, **change):
+        doc = dict(SPEC, **change)
+        p = os.path.join(self.dir, "spec.json")
+        with open(p, "w") as f:
+            json.dump(doc, f)
+        return p
+
+    def test_a_good_spec_gets_its_defaults(self):
+        s = ct.load_spec(self.spec())
+        self.assertEqual((s["dpr"], s["settle"], s["read"]["frame"], s["rules"][0]["of"]),
+                         (1, 3000, 2, "every"))
+
+    def test_bad_specs_fail_before_anything_runs(self):
+        bad = [dict(viewport=[10, 10]), dict(act=[]), dict(typo=1),
+               dict(act=[{"click": {"selector": "#h"}, "wait": 5}]),
+               dict(act=[{"click": {"selector": "#h"}, "timeout": 5}]),
+               dict(act=[{"key": "F13"}]), dict(act=[{"wait": -1}]),
+               dict(act=[{"click": {"selector": 5}}]), dict(setup={"key": "Escape"}),
+               dict(rules=[{"metric": "speed", "build": "b", "max": 1}]),
+               dict(rules=[{"metric": "input", "build": "c", "max": 1}]),
+               dict(read={"window": [4000, 900]}), dict(read={"pick": "median"}),
+               dict(read={"frames": 2}), dict(check=5), dict(settle=-5)]
+        for change in bad:
+            with self.subTest(change=change), self.assertRaises(ct.Fail):
+                ct.load_spec(self.spec(**change))
+
+    def storage(self, doc, mode=0o600):
+        p = os.path.join(self.dir, "s.json")
+        with open(p, "w") as f:
+            json.dump(doc, f)
+        os.chmod(p, mode)
+        return p
+
+    def test_storage(self):
+        secret = "eyJ-a-session-token"
+        self.assertEqual(ct.load_storage(self.storage({"localStorage": {"k": secret}})),
+                         {"k": secret})
+        cases = [({"localStorage": {"k": secret}}, 0o644), ({"localStorage": {"k": secret}}, 0o640),
+                 ({"localStorage": {}}, 0o600), ({"localStorage": {"k": 1}}, 0o600),
+                 ({"localStorage": {"k": secret}, "x": 1}, 0o600), ([secret], 0o600)]
+        for doc, mode in cases:
+            with self.subTest(doc=doc, mode=oct(mode)):
+                with self.assertRaises(ct.Fail) as cm:
+                    ct.load_storage(self.storage(doc, mode))
+                self.assertNotIn(secret, str(cm.exception))  # the session is never printed
+        with self.assertRaises(ct.Fail):
+            ct.load_storage(self.dir)
+
+
+# ---- the report -----------------------------------------------------------------------------
+
+def rows(a, b):
+    return {"a": [{"round": f"a{i}", "input": v, "frame2": v + 80, "window": 75, "gap": v}
+                  for i, v in enumerate(a, 1)],
+            "b": [{"round": f"b{i}", "input": v, "frame2": v + 100, "window": 220, "gap": v}
+                  for i, v in enumerate(b, 1)]}
+
+
+class Report(unittest.TestCase):
+    def spec(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        p = os.path.join(d, "s.json")
+        with open(p, "w") as f:
+            json.dump(SPEC, f)
+        return ct.load_spec(p)
+
+    def test_a_clean_sitting(self):
+        r = rows([859, 711, 775, 800, 760, 790], [134, 116, 110, 120, 125, 118])
+        lines, out, code = ct.report(self.spec(), r, [], 6, 6, {"at the start": 0.4}, 16)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(out["metrics"]["input"]["verdict"], "B FASTER")
+        self.assertEqual(out["metrics"]["window"]["verdict"], "B SLOWER")
+        self.assertIn("PASS: B input every <= 150 ms (max 134)", lines)
+        self.assertEqual(lines[0], "claim: B's press is faster")
+        self.assertFalse([ln for ln in lines if ln.startswith("WARN")])
+
+    def test_a_failed_rule_and_a_busy_machine(self):
+        r = rows([859, 711, 775, 800, 760, 790], [134, 116, 160, 120, 125, 118])
+        lines, out, code = ct.report(self.spec(), r, [], 6, 6, {"at the start": 5.0}, 16)
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL: B input every <= 150 ms (max 160)", lines)
+        self.assertTrue([ln for ln in lines if ln.startswith("WARN: the 1-minute load")])
+
+    def test_a_failed_round_leaves_no_verdict(self):
+        r = rows([859, 711, 775, 800, 760], [134, 116, 110, 120, 125])
+        lines, out, code = ct.report(self.spec(), r, ["a6: no click EventDispatch in the trace"],
+                                     6, 6, {}, 16)
+        self.assertEqual(code, 3)
+        self.assertEqual({m["verdict"] for m in out["metrics"].values()}, {"INCONCLUSIVE"})
+        self.assertEqual(lines[-1], "INCONCLUSIVE: a round failed, so no verdict stands")
+
+
+# ---- driving Chrome, on a fake CDP ----------------------------------------------------------
+
+class FakeWS:
+    def recv(self, timeout=None):
+        raise TimeoutError
+
+
+class FakeCDP:
+    """Records (method, params, session); answers as Chrome does for the calls ab makes."""
+
+    def __init__(self, trace, chunks=2, loss=False, base64=False):
+        self.calls, self.events, self.replies, self.ws = [], [], {}, FakeWS()
+        data = json.dumps(trace).encode()
+        step = len(data) // chunks + 1
+        self.chunks = [data[i:i + step] for i in range(0, len(data), step)]
+        self.loss, self.b64, self.values = loss, base64, {}
+
+    def send(self, method, params=None, session=None, timeout=15):
+        self.calls.append((method, params or {}, session))
+        if method == "Target.attachToTarget":
+            return {"sessionId": "S-" + params["targetId"]}
+        if method == "Tracing.end":
+            self.events.append({"method": "Tracing.tracingComplete", "sessionId": session,
+                                "params": {"stream": "H1", "dataLossOccurred": self.loss}})
+        if method == "IO.read":
+            chunk = self.chunks.pop(0)
+            data = __import__("base64").b64encode(chunk).decode() if self.b64 else chunk.decode()
+            return {"data": data, "base64Encoded": self.b64, "eof": not self.chunks}
+        if method == "Runtime.evaluate":
+            return {"result": {"value": self.values.get(params["expression"], {"x": 5, "y": 7})}}
+        return {}
+
+    def names(self):
+        return [c[0] + (":" + str(c[1].get("type") or c[1].get("rate", "")) if c[0] in (
+            "Input.dispatchMouseEvent", "Input.dispatchKeyEvent",
+            "Emulation.setCPUThrottlingRate") else "") for c in self.calls]
+
+
+class Driving(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cb = ct.chrome_bg()
+
+    def tab(self, cdp):
+        return ct.Tab(self.cb, cdp, "T1", "A")
+
+    def test_click_and_key_are_real_input(self):
+        cdp = FakeCDP([])
+        tab = self.tab(cdp)
+        tab.step({"click": {"selector": "#h"}})
+        tab.step({"key": "Escape"})
+        tab.step({"key": "Enter"})
+        self.assertEqual([n for n in cdp.names() if n.startswith("Input")], [
+            "Input.dispatchMouseEvent:mouseMoved", "Input.dispatchMouseEvent:mousePressed",
+            "Input.dispatchMouseEvent:mouseReleased", "Input.dispatchKeyEvent:rawKeyDown",
+            "Input.dispatchKeyEvent:keyUp", "Input.dispatchKeyEvent:keyDown",
+            "Input.dispatchKeyEvent:keyUp"])
+        pressed = [c for c in cdp.calls if c[1].get("type") == "mousePressed"][0]
+        self.assertEqual((pressed[1]["x"], pressed[1]["y"], pressed[1]["button"], pressed[2]),
+                         (5, 7, "left", "S-T1"))
+        self.assertIn('document.querySelector("#h")', cdp.calls[1][1]["expression"])
+
+    def test_a_click_with_nothing_to_hit_fails(self):
+        cdp = FakeCDP([])
+        cdp.values = {"({x: 1})": {"x": 1}}
+        with self.assertRaisesRegex(ct.Fail, "found no point"):
+            self.tab(cdp).step({"click": {"js": "({x: 1})"}})
+        self.assertFalse([c for c in cdp.calls if c[0] == "Input.dispatchMouseEvent"])
+
+    def test_record(self):
+        for b64, chunks in [(False, 1), (True, 3)]:
+            with self.subTest(base64=b64, chunks=chunks):
+                cdp = FakeCDP({"traceEvents": dive(), "metadata": {"x": 1}}, chunks, base64=b64)
+                doc, lost = ct.record(self.tab(cdp), 6, [{"click": {"selector": "#h"}}], "STAMP")
+                self.assertFalse(lost)
+                self.assertEqual(len(doc["traceEvents"]), len(dive()))
+                self.assertEqual(doc["metadata"], {"x": 1, "source": "chrome-time",
+                                                   "startTime": "STAMP", "cpuThrottling": 6})
+                names = cdp.names()
+                start = names.index("Tracing.start")
+                # The act runs inside the trace; the throttle drops to 1x for the hand-over
+                # and comes back after the stream is read and closed.
+                self.assertLess(start, names.index("Input.dispatchMouseEvent:mousePressed"))
+                self.assertEqual(names[names.index("Tracing.end") - 1],
+                                 "Emulation.setCPUThrottlingRate:1")
+                self.assertEqual(names[-2:], ["IO.close", "Emulation.setCPUThrottlingRate:6"])
+                cats = cdp.calls[start][1]["traceConfig"]["includedCategories"]
+                self.assertIn("disabled-by-default-devtools.screenshot", cats)
+                self.assertIn("disabled-by-default-v8.cpu_profiler.hires", cats)
+                self.assertEqual(cdp.calls[start][1]["transferMode"], "ReturnAsStream")
+
+    def test_record_reports_data_loss(self):
+        cdp = FakeCDP([task(1, 2)], loss=True)
+        doc, lost = ct.record(self.tab(cdp), 4, [{"wait": 0}], "S")
+        self.assertTrue(lost)
+        self.assertEqual(doc["traceEvents"], [task(1, 2)])
+
+    def test_storage_goes_by_domstorage_never_as_script(self):
+        cdp = FakeCDP([])
+        ct.put_storage(self.tab(cdp), "http://localhost:5404/mainline?x=1", {"k": "SECRET"})
+        sets = [c[1] for c in cdp.calls if c[0] == "DOMStorage.setDOMStorageItem"]
+        self.assertEqual(sets, [{"storageId": {"securityOrigin": "http://localhost:5404",
+                                               "isLocalStorage": True},
+                                 "key": "k", "value": "SECRET"}])
+        self.assertFalse([c for c in cdp.calls if "SECRET" in json.dumps(c[1])
+                          and c[0] != "DOMStorage.setDOMStorageItem"])
+        with self.assertRaises(ct.Fail):
+            ct.put_storage(self.tab(FakeCDP([])), "file:///x", {"k": "v"})
+
+
+class AbRefusals(unittest.TestCase):
+    """What ab refuses before it starts any Chrome."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.spec = os.path.join(self.dir, "spec.json")
+        with open(self.spec, "w") as f:
+            json.dump(SPEC, f)
+
+    def ab(self, out, sandboxed=False, **extra):
+        cb = ct.chrome_bg()
+        cb.sandboxed = lambda: sandboxed
+        cb.start_run = lambda *a, **k: self.fail("Chrome must not start")
+        argv = ["ab", "--spec", self.spec, "--a", "http://localhost:1", "--b",
+                "http://localhost:2", "--out", out]
+        for k, v in extra.items():
+            argv += [f"--{k}", str(v)]
+        args = ct.build_parser().parse_args(argv)
+        return ct.cmd_ab(args, cb)
+
+    def test_refusals(self):
+        full = os.path.join(self.dir, "full")
+        os.mkdir(full)
+        open(os.path.join(full, "a1.json.gz"), "w").close()
+        with self.assertRaisesRegex(ct.Fail, "not empty"):
+            self.ab(full)
+        with self.assertRaisesRegex(ct.Fail, "sandbox off"):
+            self.ab(os.path.join(self.dir, "new"), sandboxed=True)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "new")))
+        with self.assertRaisesRegex(ct.Fail, "--pairs"):
+            self.ab(os.path.join(self.dir, "new"), pairs=0)
+        with self.assertRaisesRegex(ct.Fail, "--cpu"):
+            self.ab(os.path.join(self.dir, "new"), cpu=0.5)
+
+
+if __name__ == "__main__":
+    unittest.main()

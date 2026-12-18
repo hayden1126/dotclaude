@@ -1,0 +1,851 @@
+#!/usr/bin/python3 -I
+"""chrome-time: time one action in Windows Chrome from WSL, two builds side by side, from traces.
+
+  chrome-time read [options] TRACE...           metrics from saved traces (DevTools' or ours)
+  chrome-time ab --spec SPEC --a URL --b URL --out DIR [--pairs 6] [--cpu 6] [--storage FILE]
+
+`read` works anywhere. `ab` runs sandbox-off, like chrome-bg, whose run it starts: a fresh
+Chrome profile behind your windows, never your own profile or a port it did not launch. In it,
+one window per build, both loaded, signed in from --storage, and throttled (--cpu) for the whole
+sitting, as DevTools' throttle is. Then a warm-up round a build (saved, left out of the numbers)
+and --pairs pairs of rounds in ABBA order. A round records a trace around the spec's `act` steps
+with the Performance panel's categories, screenshots on, writes DIR/<a|b><n>.json.gz and reads
+it. The report gives each build's median and range per metric, the paired differences with an
+exact Wilcoxon signed-rank p, a verdict per metric, and the spec's pass rules. Exit 0 when every
+round ran and every rule passed, 1 when a rule failed, 3 when a round failed (inconclusive).
+
+What `read` measures, for the input it picks (default the click whose dispatch ran longest):
+  input    the main-thread task that holds the input's EventDispatch
+  frameN   the end of the Nth task after it that runs animation-frame callbacks (default 2:
+           the first only places a moving picture, the second moves it)
+  window   the longest main-thread task starting inside the window after the input
+           (default 0.9 to 4 s)
+  gap      the longest gap between frames presented with the main thread's content
+           (PipelineReporter STATE_PRESENTED_ALL), from the input to --until
+All in ms from the input's dispatch, as lane lowend's sit-metrics.mjs read them (Sapphire #573).
+Long tasks over --long ms and frame gaps over --gap ms are listed under each trace.
+
+Run `ab` on a quiet machine: `lane lock quiet -- chrome-time ab ...`. The spec's format is in
+docs/chrome-devtools-wsl.md "Timed runs (chrome-time)".
+"""
+import argparse
+import base64
+import bisect
+import contextlib
+import datetime
+import gzip
+import importlib.machinery
+import importlib.util
+import json
+import math
+import os
+import re
+import signal
+import statistics
+import stat
+import sys
+import time
+
+SELF = os.path.realpath(__file__)
+CHROME_BG = os.path.join(os.path.dirname(SELF), "chrome-bg")  # its sibling, never from PATH
+
+# The Performance panel's recording categories: devtools-frontend's DefaultCategories
+# (front_end/models/trace/types/TraceEvents.ts) plus Screenshots. JS sampling stays off, as in
+# the panel by default; .hires gives the call stacks `read` names.
+CATEGORIES = [
+    "blink.console", "blink.user_timing", "loading", "devtools.timeline",
+    "disabled-by-default-devtools.target-rundown", "disabled-by-default-devtools.timeline.frame",
+    "disabled-by-default-devtools.timeline.stack", "disabled-by-default-devtools.timeline",
+    "disabled-by-default-devtools.v8-source-rundown-sources",
+    "disabled-by-default-devtools.v8-source-rundown", "disabled-by-default-layout_shift.debug",
+    "disabled-by-default-v8.inspector", "disabled-by-default-v8.cpu_profiler.hires",
+    "disabled-by-default-lighthouse", "v8.execute", "v8", "cppgc", "navigation", "rail",
+    "disabled-by-default-devtools.screenshot"]
+
+READ_DEFAULTS = {"input": "click", "pick": "longest", "window": [900, 4000], "frame": 2,
+                 "until": 4500, "long": 50, "gap": 50}
+INSIDE = ("UpdateLayoutTree", "Layout", "Paint", "FireAnimationFrame", "TimerFire")
+INSIDE_LABEL = {"UpdateLayoutTree": "style", "Layout": "layout", "Paint": "paint",
+                "FireAnimationFrame": "raf", "TimerFire": "timer"}
+P_BAR = 0.05
+
+
+class Fail(Exception):
+    """An error with a message for the user."""
+
+
+def is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+# ---- read -----------------------------------------------------------------------------------
+
+def load_trace(path):
+    """(events, metadata) from a trace file: gzipped or not, a bare event array or an object with
+    traceEvents (DevTools saves gzip under a .json name)."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        doc = json.loads(raw)
+    except (OSError, EOFError, ValueError, RecursionError) as e:
+        raise Fail(f"chrome-time: can't read the trace {path}: {e}") from None
+    if isinstance(doc, list):
+        return doc, {}
+    if isinstance(doc, dict) and isinstance(doc.get("traceEvents"), list):
+        meta = doc.get("metadata")
+        return doc["traceEvents"], meta if isinstance(meta, dict) else {}
+    raise Fail(f"chrome-time: {path} is not a trace (no traceEvents list)")
+
+
+def _x(e):
+    """A complete event's (ts, dur) in microseconds, or None."""
+    ts, dur = e.get("ts"), e.get("dur")
+    return (ts, dur) if is_num(ts) and is_num(dur) else None
+
+
+def measure(events, opts=None):
+    """The metrics of one trace (the module docstring), as a dict of ms values and lists. Raises
+    Fail when the trace has no such input or no task holds it: no number for work not seen."""
+    o = dict(READ_DEFAULTS, **(opts or {}))
+    kind = o["input"]
+    inputs = [e for e in events if isinstance(e, dict) and e.get("name") == "EventDispatch"
+              and isinstance(e.get("args"), dict) and isinstance(e["args"].get("data"), dict)
+              and e["args"]["data"].get("type") == kind and _x(e)]
+    if not inputs:
+        raise Fail(f"no {kind} EventDispatch in the trace")
+    if o["pick"] == "longest":
+        press = max(inputs, key=lambda e: e["dur"])  # the first of equals, as a stable sort's [0]
+    elif o["pick"] == "first":
+        press = min(inputs, key=lambda e: e["ts"])
+    else:
+        press = max(inputs, key=lambda e: e["ts"])
+    pid, tid, t0 = press.get("pid"), press.get("tid"), press["ts"]
+    main = [e for e in events if isinstance(e, dict) and e.get("pid") == pid and e.get("tid") == tid]
+    # File order kept: `find` below takes the first holder in it, as sit-metrics.mjs does.
+    tasks = [e for e in main if e.get("name") == "RunTask" and _x(e) and e["dur"] > 0]
+
+    def holder(ts):
+        for k in tasks:
+            if k["ts"] <= ts < k["ts"] + k["dur"]:
+                return k
+        return None
+
+    pk = holder(t0)
+    if pk is None:
+        raise Fail(f"no main-thread task holds the {kind} at ts {t0}")
+    rafs = sorted((e for e in main if e.get("name") == "FireAnimationFrame" and is_num(e.get("ts"))
+                   and e["ts"] > pk["ts"]), key=lambda e: e["ts"])
+    frames, after = [], []
+    for r in rafs:  # stops once it has the frames it reports: the search is linear per raf
+        k = holder(r["ts"])
+        if k is not None and (not frames or frames[-1] is not k):
+            frames.append(k)
+            if k["ts"] > pk["ts"]:
+                after.append(k)
+                if len(after) >= max(3, o["frame"]):
+                    break
+    frame_ends = [(k["ts"] + k["dur"] - t0) / 1e3 for k in after]
+    w0, w1 = o["window"]
+    in_window = [k for k in tasks if t0 + w0 * 1e3 < k["ts"] < t0 + w1 * 1e3]
+    land = max(in_window, key=lambda k: k["dur"]) if in_window else None
+
+    inner = sorted((e for e in main if e.get("name") in INSIDE and _x(e)), key=lambda e: e["ts"])
+    starts = [e["ts"] for e in inner]
+    longs = []
+    for k in sorted(tasks, key=lambda k: k["ts"]):
+        if pk["ts"] <= k["ts"] < pk["ts"] + o["until"] * 1e3 and k["dur"] > o["long"] * 1e3:
+            sums = dict.fromkeys(INSIDE, 0.0)
+            i = bisect.bisect_left(starts, k["ts"])
+            while i < len(inner) and inner[i]["ts"] < k["ts"] + k["dur"]:
+                sums[inner[i]["name"]] += inner[i]["dur"] / 1e3
+                i += 1
+            longs.append({"at": (k["ts"] - t0) / 1e3, "ms": k["dur"] / 1e3,
+                          **{INSIDE_LABEL[n]: v for n, v in sums.items()}})
+
+    # Frames presented with the main thread's content, by their reporter's begin: a compositor
+    # frame (STATE_PRESENTED_PARTIAL) goes on while the main thread is stuck, so it hides stalls.
+    shown = sorted(e["ts"] for e in events if isinstance(e, dict)
+                   and e.get("name") == "PipelineReporter" and e.get("ph") == "b"
+                   and e.get("pid") == pid and is_num(e.get("ts"))
+                   and isinstance(e.get("args"), dict)
+                   and isinstance(e["args"].get("frame_reporter"), dict)
+                   and e["args"]["frame_reporter"].get("state") == "STATE_PRESENTED_ALL"
+                   and t0 <= e["ts"] <= t0 + o["until"] * 1e3)
+    marks = [0.0] + [(ts - t0) / 1e3 for ts in shown]
+    gaps = [{"at": a, "ms": b - a} for a, b in zip(marks, marks[1:])]
+    n = o["frame"]
+    return {
+        "input": pk["dur"] / 1e3,
+        "dispatch": press["dur"] / 1e3,
+        "inputs": len(inputs),
+        f"frame{n}": frame_ends[n - 1] if len(frame_ends) >= n else None,
+        "frame_ends": frame_ends,
+        "window": land["dur"] / 1e3 if land else None,
+        "window_at": (land["ts"] - t0) / 1e3 if land else None,
+        "gap": max((g["ms"] for g in gaps), default=None),
+        "gaps": [g for g in gaps if g["ms"] > o["gap"]],
+        "long_tasks": longs,
+    }
+
+
+def fmt(v):
+    return "-" if v is None else f"{v:.0f}"
+
+
+def print_read(name, meta, m, o):
+    cpu = meta.get("cpuThrottling")
+    print(f"== {name}: CPU {cpu if cpu is not None else 1}x, {m['inputs']} {o['input']} "
+          f"input(s), this one's dispatch {fmt(m['dispatch'])} ms")
+    print(f"   input task {fmt(m['input'])} | animation-frame tasks end +"
+          + ", +".join(fmt(v) for v in m["frame_ends"])
+          + f" | window {o['window'][0]}-{o['window'][1]} longest {fmt(m['window'])}"
+          + (f" at +{fmt(m['window_at'])}" if m["window_at"] is not None else "")
+          + f" | longest frame gap {fmt(m['gap'])}")
+    for t in m["long_tasks"]:
+        print(f"   long task +{fmt(t['at'])} ms: {fmt(t['ms'])} ms ("
+              + ", ".join(f"{k} {fmt(t[k])}" for k in INSIDE_LABEL.values()) + ")")
+    for g in m["gaps"]:
+        print(f"   frame gap +{fmt(g['at'])} ms: {fmt(g['ms'])} ms")
+
+
+def read_opts(args):
+    return {"input": args.input, "pick": args.pick, "window": args.window, "frame": args.frame,
+            "until": args.until, "long": args.long, "gap": args.gap}
+
+
+def cmd_read(args):
+    o = read_opts(args)
+    out, code = [], 0
+    for path in args.traces:
+        events, meta = load_trace(path)
+        try:
+            m = measure(events, o)
+        except Fail as e:
+            print(f"chrome-time: {path}: {e}", file=sys.stderr)
+            code = 1
+            continue
+        if args.json:
+            out.append({"file": path, "cpuThrottling": meta.get("cpuThrottling"), **m})
+        else:
+            print_read(os.path.basename(path), meta, m, o)
+    if args.json:
+        print(json.dumps(out, indent=1))
+    return code
+
+
+# ---- statistics -----------------------------------------------------------------------------
+
+def wilcoxon(diffs):
+    """Exact two-sided Wilcoxon signed-rank p for paired differences, zeros dropped, ties given
+    average ranks (exact over the 2^n sign patterns, by counting rank sums). (p, n used)."""
+    d = [x for x in diffs if x != 0]
+    n = len(d)
+    if n == 0:
+        return 1.0, 0
+    order = sorted(range(n), key=lambda i: abs(d[i]))
+    ranks2 = [0] * n  # doubled ranks: whole numbers even with ties
+    i = 0
+    while i < n:
+        j = i
+        while j + 1 < n and abs(d[order[j + 1]]) == abs(d[order[i]]):
+            j += 1
+        for k in range(i, j + 1):
+            ranks2[order[k]] = i + j + 2  # 2 * (mean of ranks i+1 .. j+1)
+        i = j + 1
+    w = sum(r for r, x in zip(ranks2, d) if x > 0)
+    counts = {0: 1}
+    for r in ranks2:
+        nxt = dict(counts)
+        for s, c in counts.items():
+            nxt[s + r] = nxt.get(s + r, 0) + c
+        counts = nxt
+    total = 2 ** n
+    lo = sum(c for s, c in counts.items() if s <= w) / total
+    hi = sum(c for s, c in counts.items() if s >= w) / total
+    return min(1.0, 2 * min(lo, hi)), n
+
+
+def min_p(n):
+    """The smallest two-sided p n nonzero pairs can give: every sign the same."""
+    return min(1.0, 2 / 2 ** n) if n else 1.0
+
+
+def summary(rows, metric):
+    vals = [r[metric] for r in rows if r.get(metric) is not None]
+    if not vals:
+        return None
+    return {"median": statistics.median(vals), "min": min(vals), "max": max(vals), "n": len(vals)}
+
+
+def verdict(p, n, med_diff, inconclusive):
+    if inconclusive:
+        return "INCONCLUSIVE"
+    if n == 0 or med_diff is None:
+        return "NO MEASURABLE DIFFERENCE"
+    if p < P_BAR:
+        return "B FASTER" if med_diff < 0 else "B SLOWER"
+    if min_p(n) >= P_BAR:
+        return f"TOO FEW PAIRS ({n} can't reach p < {P_BAR})"
+    return "NO MEASURABLE DIFFERENCE"
+
+
+# ---- the spec -------------------------------------------------------------------------------
+
+STEP_KEYS = {"click", "key", "wait", "waitFor"}
+SPEC_KEYS = {"claim", "viewport", "dpr", "setup", "act", "reset", "check", "read", "rules",
+             "settle"}
+RULE_KEYS = {"metric", "build", "max", "of"}
+KEYS = {  # key: (code, Windows virtual key code, text)
+    "Escape": ("Escape", 27, None), "Enter": ("Enter", 13, "\r"), "Tab": ("Tab", 9, None),
+    "Space": ("Space", 32, " "), "ArrowLeft": ("ArrowLeft", 37, None),
+    "ArrowUp": ("ArrowUp", 38, None), "ArrowRight": ("ArrowRight", 39, None),
+    "ArrowDown": ("ArrowDown", 40, None), "PageDown": ("PageDown", 34, None),
+    "PageUp": ("PageUp", 33, None), "Home": ("Home", 36, None), "End": ("End", 35, None)}
+
+
+STEP_EXTRAS = {"click": {"hover"}, "waitFor": {"timeout"}, "key": set(), "wait": set()}
+
+
+def check_step(step, where):
+    kinds = set(step) & STEP_KEYS if isinstance(step, dict) else set()
+    if len(kinds) != 1:
+        raise Fail(f"chrome-time: spec {where} is {step!r}: each step is one of click (with "
+                   "hover), key, wait or waitFor (with timeout)")
+    kind = kinds.pop()
+    extra = set(step) - {kind} - STEP_EXTRAS[kind]
+    if extra:
+        raise Fail(f"chrome-time: spec {where} has keys {sorted(extra)} a {kind} step doesn't take")
+    v = step[kind]
+    if kind == "click":
+        if not (isinstance(v, dict) and len(v) == 1 and isinstance(v.get("selector", v.get("js")), str)):
+            raise Fail(f"chrome-time: spec {where}.click wants {{selector: CSS}} or {{js: an "
+                       "expression giving {x, y}}}")
+        if "hover" in step and not (is_num(step["hover"]) and 0 <= step["hover"] <= 60000):
+            raise Fail(f"chrome-time: spec {where}.hover is ms between 0 and 60000")
+    elif kind == "key":
+        if v not in KEYS:
+            raise Fail(f"chrome-time: spec {where}.key {v!r} is not one of {', '.join(KEYS)}")
+    elif kind == "wait":
+        if not (is_num(v) and 0 <= v <= 600000):
+            raise Fail(f"chrome-time: spec {where}.wait is ms between 0 and 600000")
+    elif kind == "waitFor":
+        if not isinstance(v, str) or not v.strip():
+            raise Fail(f"chrome-time: spec {where}.waitFor wants a JS expression")
+        if "timeout" in step and not (is_num(step["timeout"]) and 0 < step["timeout"] <= 600000):
+            raise Fail(f"chrome-time: spec {where}.timeout is ms between 1 and 600000")
+    return step
+
+
+def load_spec(path):
+    """The spec, checked whole before anything starts: a typo fails here, not mid-sitting."""
+    try:
+        with open(path) as f:
+            spec = json.load(f)
+    except (OSError, ValueError, RecursionError) as e:
+        raise Fail(f"chrome-time: can't read the spec {path}: {e}") from None
+    if not isinstance(spec, dict):
+        raise Fail("chrome-time: the spec is not a JSON object")
+    extra = set(spec) - SPEC_KEYS
+    if extra:
+        raise Fail(f"chrome-time: the spec has unknown keys {sorted(extra)}; it takes "
+                   f"{sorted(SPEC_KEYS)}")
+    vp = spec.get("viewport")
+    if not (isinstance(vp, list) and len(vp) == 2 and all(isinstance(n, int) and 200 <= n <= 8000
+                                                         for n in vp)):
+        raise Fail("chrome-time: spec viewport wants [width, height] in CSS px, 200 to 8000")
+    spec.setdefault("dpr", 1)
+    if not is_num(spec["dpr"]) or spec["dpr"] <= 0:
+        raise Fail("chrome-time: spec dpr wants a number above 0")
+    if not isinstance(spec.get("act"), list) or not spec["act"]:
+        raise Fail("chrome-time: spec act wants a list of steps (the traced action)")
+    for part in ("setup", "act", "reset"):
+        steps = spec.setdefault(part, [])
+        if not isinstance(steps, list):
+            raise Fail(f"chrome-time: spec {part} wants a list of steps")
+        for i, s in enumerate(steps):
+            check_step(s, f"{part}[{i}]")
+    if spec.get("check") is not None and not isinstance(spec["check"], str):
+        raise Fail("chrome-time: spec check wants a JS expression, true when the act happened")
+    spec.setdefault("settle", 3000)
+    if not (is_num(spec["settle"]) and 0 <= spec["settle"] <= 600000):
+        raise Fail("chrome-time: spec settle is ms between 0 and 600000")
+    r = spec.setdefault("read", {})
+    if not isinstance(r, dict) or set(r) - set(READ_DEFAULTS):
+        raise Fail(f"chrome-time: spec read takes {sorted(READ_DEFAULTS)}")
+    spec["read"] = o = dict(READ_DEFAULTS, **r)
+    if o["pick"] not in ("longest", "first", "last") or not isinstance(o["input"], str):
+        raise Fail("chrome-time: spec read.pick is longest, first or last; read.input an event type")
+    if not (isinstance(o["window"], list) and len(o["window"]) == 2 and all(map(is_num, o["window"]))
+            and 0 <= o["window"][0] < o["window"][1]):
+        raise Fail("chrome-time: spec read.window wants [start ms, end ms] after the input")
+    for k in ("frame", "until", "long", "gap"):
+        if not is_num(o[k]) or o[k] <= 0 or (k == "frame" and not isinstance(o[k], int)):
+            raise Fail(f"chrome-time: spec read.{k} wants a number above 0")
+    metrics = metric_names(o)
+    rules = spec.setdefault("rules", [])
+    if not isinstance(rules, list):
+        raise Fail("chrome-time: spec rules wants a list")
+    for i, rule in enumerate(rules):
+        if not (isinstance(rule, dict) and set(rule) <= RULE_KEYS and rule.get("metric") in metrics
+                and rule.get("build") in ("a", "b") and is_num(rule.get("max"))
+                and rule.setdefault("of", "every") in ("every", "median")):
+            raise Fail(f"chrome-time: spec rules[{i}] wants {{metric: one of {metrics}, build: "
+                       "a or b, max: ms, of: every or median}")
+    if spec.get("claim") is not None and not isinstance(spec["claim"], str):
+        raise Fail("chrome-time: spec claim wants a sentence")
+    return spec
+
+
+def metric_names(o):
+    return ["input", f"frame{o['frame']}", "window", "gap"]
+
+
+def load_storage(path):
+    """{"localStorage": {key: value}} from a file only you can read: it holds a session. Fail
+    closed on anything else."""
+    try:
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode):
+            raise Fail(f"chrome-time: --storage {path} is not a regular file")
+        if st.st_mode & 0o077 or st.st_uid != os.getuid():
+            raise Fail(f"chrome-time: --storage {path} must be yours and mode 600: it holds a "
+                       "session")
+        with open(path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError, RecursionError) as e:
+        raise Fail(f"chrome-time: can't read --storage {path}: {type(e).__name__}") from None
+    items = doc.get("localStorage") if isinstance(doc, dict) else None
+    if not (isinstance(items, dict) and items and set(doc) == {"localStorage"}
+            and all(isinstance(k, str) and isinstance(v, str) for k, v in items.items())):
+        raise Fail(f"chrome-time: --storage {path} wants {{\"localStorage\": {{key: string}}}}")
+    return items
+
+
+def round_order(pairs):
+    """[(build, n, warm-up)]: one warm-up a build, then pairs in ABBA order."""
+    out = [("a", 0, True), ("b", 0, True)]
+    for i in range(pairs):
+        out += [("a", i + 1, False), ("b", i + 1, False)][:: 1 if i % 2 == 0 else -1]
+    return out
+
+
+def machine_load():
+    try:
+        return os.getloadavg()[0]
+    except OSError:
+        return None
+
+
+def judge_rules(spec, rows):
+    out, failed = [], False
+    for rule in spec["rules"]:
+        vals = [r[rule["metric"]] for r in rows[rule["build"]] if r.get(rule["metric"]) is not None]
+        if not vals:
+            ok, got = False, "no values"
+        elif rule["of"] == "every":
+            ok, got = max(vals) <= rule["max"], f"max {max(vals):.0f}"
+        else:
+            med = statistics.median(vals)
+            ok, got = med <= rule["max"], f"median {med:.0f}"
+        failed = failed or not ok
+        out.append(f"{'PASS' if ok else 'FAIL'}: {rule['build'].upper()} {rule['metric']} "
+                   f"{rule['of']} <= {rule['max']:g} ms ({got})")
+    return out, failed
+
+
+def report(spec, rows, errors, pairs, cpu, loads, nproc):
+    """The report's lines, its JSON and its exit code."""
+    o = spec["read"]
+    lines = []
+    if spec.get("claim"):
+        lines.append(f"claim: {spec['claim']}")
+    lines.append(f"chrome-time ab: {pairs} pairs at {cpu:g}x, ABBA order, one warm-up round a "
+                 "build left out; p from an exact Wilcoxon signed-rank test on B-A by pair")
+    lines.append("load: " + ", ".join(f"{k} {'?' if v is None else f'{v:.2f}'}"
+                                      for k, v in loads.items()) + f" (nproc {nproc})")
+    if any(v is not None and v > 0.25 * nproc for v in loads.values()):
+        lines.append(f"WARN: the 1-minute load passed a quarter of {nproc} cores; run under "
+                     "`lane lock quiet`")
+    lines.append(f"{'metric':10} {'A median (range)':>22} {'B median (range)':>22} "
+                 f"{'B-A median':>11} {'p':>7}  verdict")
+    out = {"pairs": pairs, "cpu": cpu, "loads": loads, "nproc": nproc, "errors": errors,
+           "metrics": {}, "rounds": rows}
+    inconclusive = bool(errors)
+    for metric in metric_names(o):
+        sa, sb = summary(rows["a"], metric), summary(rows["b"], metric)
+        diffs = [b[metric] - a[metric] for a, b in zip(rows["a"], rows["b"])
+                 if a.get(metric) is not None and b.get(metric) is not None]
+        p, n = wilcoxon(diffs)
+        med = statistics.median(diffs) if diffs else None
+        v = verdict(p, n, med, inconclusive or len(diffs) < pairs)
+
+        def cell(s):
+            return "-" if s is None else f"{s['median']:.0f} ({s['min']:.0f} to {s['max']:.0f})"
+        lines.append(f"{metric:10} {cell(sa):>22} {cell(sb):>22} {fmt(med):>11} {p:>7.3f}  {v}")
+        out["metrics"][metric] = {"a": sa, "b": sb, "diffs": diffs, "median_diff": med, "p": p,
+                                  "n": n, "verdict": v}
+    rule_lines, failed = judge_rules(spec, rows)
+    lines += rule_lines
+    for e in errors:
+        lines.append(f"ERROR: {e}")
+    code = 3 if inconclusive else 1 if failed else 0
+    lines.append({0: "OK", 1: "FAIL: a rule failed",
+                  3: "INCONCLUSIVE: a round failed, so no verdict stands"}[code])
+    out["exit"] = code
+    return lines, out, code
+
+
+# ---- driving Chrome -------------------------------------------------------------------------
+
+def chrome_bg():
+    """bin/chrome-bg beside this file, loaded as a module (its main() does not run)."""
+    loader = importlib.machinery.SourceFileLoader("chrome_bg", CHROME_BG)
+    spec = importlib.util.spec_from_loader("chrome_bg", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+class Tab:
+    """One build's page target, on a flat session of the run's browser socket."""
+
+    def __init__(self, cb, cdp, target, name):
+        self.cb, self.cdp, self.target, self.name = cb, cdp, target, name
+        self.session = cdp.send("Target.attachToTarget",
+                                {"targetId": target, "flatten": True})["sessionId"]
+
+    def call(self, method, params=None, timeout=15):
+        return self.cdp.send(method, params, session=self.session, timeout=timeout)
+
+    def eval(self, expr, timeout=10):
+        res = self.call("Runtime.evaluate", {"expression": expr, "returnByValue": True,
+                                             "awaitPromise": True}, timeout=timeout)
+        if res.get("exceptionDetails"):
+            text = (res["exceptionDetails"].get("exception") or {}).get("description") or \
+                res["exceptionDetails"].get("text")
+            raise Fail(f"{self.name}: {expr[:80]!r} threw {str(text)[:200]}")
+        return (res.get("result") or {}).get("value")
+
+    def wait_for(self, expr, timeout_ms):
+        deadline = time.monotonic() + timeout_ms / 1e3
+        while not self.eval(expr):
+            if time.monotonic() >= deadline:
+                raise Fail(f"{self.name}: {expr[:80]!r} was not true in {timeout_ms:g} ms")
+            self.cb.take_signal(0.1)
+
+    def sleep(self, ms):
+        deadline = time.monotonic() + ms / 1e3
+        while (left := deadline - time.monotonic()) > 0:
+            self.cb.take_signal(min(left, 0.5))
+
+    def mouse(self, kind, x, y, **extra):
+        self.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, **extra})
+
+    def step(self, s):
+        if "click" in s:
+            c = s["click"]
+            expr = c.get("js") or (
+                "(() => { const e = document.querySelector(" + json.dumps(c["selector"]) + ");"
+                " if (!e) return null; const r = e.getBoundingClientRect();"
+                " return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()")
+            pt = self.eval(expr)
+            if not (isinstance(pt, dict) and is_num(pt.get("x")) and is_num(pt.get("y"))):
+                raise Fail(f"{self.name}: click {c} found no point (got {pt!r})")
+            x, y = pt["x"], pt["y"]
+            self.mouse("mouseMoved", x, y, button="none", buttons=0)
+            if s.get("hover"):
+                self.sleep(s["hover"])
+            self.mouse("mousePressed", x, y, button="left", buttons=1, clickCount=1)
+            self.mouse("mouseReleased", x, y, button="left", buttons=0, clickCount=1)
+        elif "key" in s:
+            code, vk, text = KEYS[s["key"]]
+            key = " " if s["key"] == "Space" else s["key"]
+            down = {"type": "keyDown" if text else "rawKeyDown", "key": key, "code": code,
+                    "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk}
+            if text:
+                down.update(text=text, unmodifiedText=text)
+            self.call("Input.dispatchKeyEvent", down)
+            self.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": key, "code": code,
+                                                 "windowsVirtualKeyCode": vk,
+                                                 "nativeVirtualKeyCode": vk})
+        elif "wait" in s:
+            self.sleep(s["wait"])
+        else:
+            self.wait_for(s["waitFor"], s.get("timeout", 10000))
+
+    def steps(self, steps):
+        for s in steps:
+            self.step(s)
+
+    def load(self, url, timeout_ms=60000):
+        nav = self.call("Page.navigate", {"url": url}, timeout=30)
+        if nav.get("errorText"):
+            raise Fail(f"{self.name}: {url} did not load: {nav['errorText']}")
+        self.wait_for("document.readyState === 'complete' && location.href !== 'about:blank'",
+                      timeout_ms)
+
+
+def wait_event(cb, cdp, method, session, timeout):
+    """The first event `method` on `session`: from the events CDP.send buffered, else read off
+    the socket (replies to other calls are kept for them)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        for i, m in enumerate(cdp.events):
+            if m.get("method") == method and m.get("sessionId") == session:
+                del cdp.events[i]
+                return m.get("params") or {}
+        cdp.events = [m for m in cdp.events if m.get("method", "").startswith("Tracing.")]
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise Fail(f"no {method} in {timeout:g}s")
+        cb.take_signal()
+        try:
+            m = json.loads(cdp.ws.recv(min(left, 0.2)))
+        except TimeoutError:
+            continue
+        except (ValueError, RecursionError) as e:
+            raise Fail(f"a CDP frame doesn't parse: {e!r}") from None
+        if isinstance(m, dict):
+            if "id" in m:
+                cdp.replies[m["id"]] = m
+            elif "method" in m:
+                cdp.events.append(m)
+
+
+def record(tab, cpu, act, start_stamp):
+    """One traced act: (trace document, dataLossOccurred). Throttle drops to 1x while Chrome
+    hands the trace over, as DevTools does, and comes back after."""
+    tab.call("Tracing.start", {"traceConfig": {"recordMode": "recordUntilFull",
+                                               "includedCategories": CATEGORIES},
+                               "transferMode": "ReturnAsStream", "streamFormat": "json",
+                               "streamCompression": "none"})
+    try:
+        tab.steps(act)
+    finally:
+        with tab.cb.cleaning():  # the trace is ended and the throttle reset even on a signal
+            with contextlib.suppress(Fail, OSError):
+                tab.call("Emulation.setCPUThrottlingRate", {"rate": 1})
+            tab.call("Tracing.end")
+            done = wait_event(tab.cb, tab.cdp, "Tracing.tracingComplete", tab.session, 120)
+            data = read_stream(tab, done.get("stream"))
+    tab.call("Emulation.setCPUThrottlingRate", {"rate": cpu})
+    try:
+        doc = json.loads(data)
+    except (ValueError, RecursionError) as e:
+        raise Fail(f"{tab.name}: the trace stream doesn't parse: {e!r}") from None
+    if isinstance(doc, list):
+        doc = {"traceEvents": doc}
+    if not isinstance(doc, dict) or not isinstance(doc.get("traceEvents"), list):
+        raise Fail(f"{tab.name}: the trace stream holds no traceEvents")
+    # DevTools writes this block itself (RecordingMetadata.ts); CDP gives none of it.
+    meta = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
+    doc["metadata"] = {**meta, "source": "chrome-time", "startTime": start_stamp,
+                       "cpuThrottling": cpu}
+    return doc, bool(done.get("dataLossOccurred"))
+
+
+def read_stream(tab, handle):
+    if not isinstance(handle, str):
+        raise Fail(f"{tab.name}: Tracing.tracingComplete gave no stream")
+    parts = []
+    try:
+        while True:
+            chunk = tab.call("IO.read", {"handle": handle, "size": 1 << 20}, timeout=30)
+            data = chunk.get("data") or ""
+            parts.append(base64.b64decode(data) if chunk.get("base64Encoded")
+                         else data.encode())
+            if chunk.get("eof"):
+                break
+    finally:
+        with contextlib.suppress(Fail, OSError):
+            tab.call("IO.close", {"handle": handle})
+    return b"".join(parts)
+
+
+def fit_viewport(tab, run, want, dpr):
+    """Size the build's window so its page is `want` CSS px at `dpr`; refuse otherwise."""
+    expr = "[innerWidth, innerHeight, outerWidth, outerHeight, devicePixelRatio]"
+    iw, ih, ow, oh, got_dpr = tab.eval(expr)
+    if got_dpr != dpr:
+        raise Fail(f"{tab.name}: devicePixelRatio is {got_dpr}, the spec wants {dpr} (the "
+                   "primary monitor's scale)")
+    if [iw, ih] != want:
+        win = tab.cdp.send("Browser.getWindowForTarget", {"targetId": tab.target})["windowId"]
+        tab.cdp.send("Browser.setWindowBounds", {"windowId": win, "bounds": {
+            "width": ow + want[0] - iw, "height": oh + want[1] - ih}})
+        tab.sleep(500)
+        iw, ih = tab.eval("[innerWidth, innerHeight]")
+        if [iw, ih] != want:
+            raise Fail(f"{tab.name}: the page is {iw}x{ih} CSS px after a resize, the spec "
+                       f"wants {want[0]}x{want[1]} (it may not fit the primary monitor)")
+
+
+def put_storage(tab, url, items):
+    """Write the session into the build's origin with DOMStorage, never as page script: a
+    script's source would land in the trace's source rundown."""
+    origin = re.match(r"(https?://[^/?#]+)", url)
+    if not origin:
+        raise Fail(f"--storage needs an http(s) build URL, not {url!r}")
+    tab.call("DOMStorage.enable")
+    for k, v in items.items():
+        tab.call("DOMStorage.setDOMStorageItem", {
+            "storageId": {"securityOrigin": origin.group(1), "isLocalStorage": True},
+            "key": k, "value": v})
+    tab.call("DOMStorage.disable")
+
+
+def cmd_ab(args, cb):
+    spec = load_spec(args.spec)
+    items = load_storage(args.storage) if args.storage else None
+    if args.pairs < 1 or args.pairs > 20:
+        raise Fail("chrome-time: --pairs is 1 to 20")
+    if not is_num(args.cpu) or not 1 <= args.cpu <= 20:
+        raise Fail("chrome-time: --cpu is a rate from 1 to 20")
+    if os.path.exists(args.out) and os.listdir(args.out):
+        raise Fail(f"chrome-time: --out {args.out} is not empty; each sitting gets its own")
+    if cb.sandboxed():
+        raise Fail("chrome-time: run ab with the sandbox off (powershell.exe and Chrome's port "
+                   "are unreachable inside it)")
+    os.makedirs(args.out, exist_ok=True)
+    loads = {"at the start": machine_load()}
+    nproc = os.cpu_count() or 1
+    rows, errors = {"a": [], "b": []}, []
+    cb.gc_first()
+    w, h = spec["viewport"]
+    run = None
+    try:
+        run = cb.start_run(cb.new_id(), "about:blank", (w, h), "time", keep_cdp=True)
+        cdp = run.cdp
+        second = cdp.send("Target.createTarget", {
+            "url": "about:blank", "newWindow": True, "background": True,
+            "left": cb.offscreen_x(run.hello["screen"][0], w), "top": 10, "width": w,
+            "height": h})["targetId"]
+        cb.parse_place(run.sup.call("place", **cb.place_args(run.hello, (w, h))))
+        tabs = {"a": Tab(cb, cdp, run.target, "A"), "b": Tab(cb, cdp, second, "B")}
+        urls = {"a": args.a, "b": args.b}
+        for name, tab in tabs.items():
+            tab.call("Page.enable")
+            if items:
+                tab.load(urls[name])
+                put_storage(tab, urls[name], items)
+            tab.load(urls[name])
+            fit_viewport(tab, run, spec["viewport"], spec["dpr"])
+            tab.call("Emulation.setCPUThrottlingRate", {"rate": args.cpu})
+            tab.steps(spec["setup"])
+            tab.sleep(spec["settle"])
+        for build, n, warm in round_order(args.pairs):
+            tab = tabs[build]
+            label = f"{build}{n}"
+            stamp = datetime.datetime.fromtimestamp(
+                time.time(), datetime.timezone.utc).isoformat()  # wall clock
+            try:
+                doc, lost = record(tab, args.cpu, spec["act"], stamp)
+                path = os.path.join(args.out, label + ".json.gz")
+                with gzip.open(path, "wt") as f:
+                    json.dump(doc, f)
+                problems = ["Chrome dropped trace data (dataLossOccurred)"] if lost else []
+                if spec.get("check") and not tab.eval(spec["check"]):
+                    problems.append(f"check {spec['check'][:80]!r} was false after the act")
+                m = measure(doc["traceEvents"], spec["read"])
+            except Fail as e:
+                problems, m = [str(e)], None
+            names = metric_names(spec["read"])
+            if m is not None:
+                print(f"chrome-time: {label}{' (warm-up)' if warm else ''}: "
+                      + ", ".join(f"{k} {fmt(m[k])}" for k in names), file=sys.stderr)
+            try:
+                tab.steps(spec["reset"])
+                tab.sleep(spec["settle"])
+            except Fail as e:
+                problems.append(f"reset: {e}")
+            if problems:
+                errors += [f"{label}: {p}" for p in problems]
+            elif not warm:
+                rows[build].append({"round": label, **{k: m[k] for k in names}})
+    finally:
+        if run is not None:
+            cb.finish(run)
+    loads["at the end"] = machine_load()
+    lines, out, code = report(spec, rows, errors, args.pairs, args.cpu, loads, nproc)
+    with open(os.path.join(args.out, "report.txt"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    with open(os.path.join(args.out, "report.json"), "w") as f:
+        json.dump({"spec": spec, **out}, f, indent=1)
+    print("\n".join(lines))
+    return code
+
+
+# ---- CLI ------------------------------------------------------------------------------------
+
+def window_arg(text):
+    m = re.fullmatch(r"(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)", text.strip())
+    if not m or float(m.group(1)) >= float(m.group(2)):
+        raise argparse.ArgumentTypeError(f"--window wants START,END ms, not {text!r}")
+    return [float(m.group(1)), float(m.group(2))]
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(prog="chrome-time", description=__doc__.split("\n")[0],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter,
+                                 epilog="\n".join(__doc__.split("\n")[2:]))
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("read", help="metrics from saved traces")
+    p.add_argument("traces", nargs="+", metavar="TRACE")
+    p.add_argument("--input", default="click", help="the input's event type (default click)")
+    p.add_argument("--pick", default="longest", choices=["longest", "first", "last"],
+                   help="which input when several (default: the longest dispatch)")
+    p.add_argument("--window", type=window_arg, default=[900, 4000], metavar="START,END",
+                   help="ms after the input for the window's longest task (default 900,4000)")
+    p.add_argument("--frame", type=int, default=2, help="which animation-frame task (default 2)")
+    p.add_argument("--until", type=float, default=4500,
+                   help="ms after the input that long tasks and gaps are read to (default 4500)")
+    p.add_argument("--long", type=float, default=50, help="long task threshold, ms (default 50)")
+    p.add_argument("--gap", type=float, default=50, help="frame gap threshold, ms (default 50)")
+    p.add_argument("--json", action="store_true", help="print JSON")
+    p.set_defaults(func=cmd_read)
+    p = sub.add_parser("ab", help="paired A/B rounds in Windows Chrome (sandbox-off)")
+    p.add_argument("--spec", required=True, help="the action and pass rules (JSON)")
+    p.add_argument("--a", required=True, metavar="URL", help="build A's page")
+    p.add_argument("--b", required=True, metavar="URL", help="build B's page")
+    p.add_argument("--out", required=True, metavar="DIR", help="a new or empty dir for traces")
+    p.add_argument("--pairs", type=int, default=6, help="pairs of rounds (default 6, 1 to 20)")
+    p.add_argument("--cpu", type=float, default=6, help="CPU slowdown rate (default 6)")
+    p.add_argument("--storage", metavar="FILE",
+                   help='{"localStorage": {key: value}} to sign in with, mode 600')
+    p.set_defaults(func=cmd_ab)
+    return ap
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    if args.cmd == "read":
+        try:
+            return args.func(args)
+        except Fail as e:
+            print(str(e), file=sys.stderr)
+            return 1
+    cb = chrome_bg()
+    # chrome-bg's stop signals: blocked for the whole command, taken at its waits (see there).
+    cb.HELD.difference_update({s for s in cb.HELD if signal.getsignal(s) is signal.SIG_IGN})
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, cb.HELD)
+    try:
+        return args.func(args, cb)
+    except cb.Stopped as e:
+        return 128 + e.signum
+    except (Fail, cb.Fail) as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"chrome-time: {e}", file=sys.stderr)
+        return 1
+    finally:
+        handlers = {s: signal.signal(s, signal.SIG_DFL) for s in cb.HELD}
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        for s, h in handlers.items():
+            signal.signal(s, h)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
