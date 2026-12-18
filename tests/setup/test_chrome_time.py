@@ -130,6 +130,20 @@ class Measure(unittest.TestCase):
                         frame(300_000, "STATE_NO_UPDATE_DESIRED")]
         self.assertEqual(ct.measure(ended)["gap"], 100)
 
+    def test_no_frames_no_gap(self):
+        bare = [task(0, 20_000), dispatch("click", 0, 10_000), task(5_000_000, 1)]
+        self.assertIsNone(ct.measure(bare)["gap"])
+        self.assertIsNone(ct.measure(bare + [frame(5000, pid=PID + 1)])["gap"])  # not this page
+
+    def test_the_other_key_name_and_odd_states(self):
+        other = dict(frame(100_000, "STATE_PRESENTED_PARTIAL"))
+        other["args"] = {"chrome_frame_reporter": other["args"]["frame_reporter"]}
+        base = [task(0, 20_000), dispatch("click", 0, 10_000), frame(300_000)]
+        self.assertEqual(ct.measure(base + [other])["gap"], 200)
+        odd = [dict(frame(5000), args={"frame_reporter": {}}),
+               dict(frame(5000), args={"frame_reporter": {"state": 7}}), frame(5000, "STATE_DROPPED")]
+        self.assertEqual(ct.measure(base + odd)["gap"], 295)  # the odd ones are skipped
+
     def test_a_short_trace_says_so(self):
         m = ct.measure([task(0, 20_000), dispatch("click", 0, 10_000), task(3_000_000, 1)])
         self.assertEqual((m["end"], m["short"]), (3000.001, True))
@@ -547,6 +561,25 @@ class Driving(unittest.TestCase):
         self.tab(cdp).load("http://localhost:5404/x")
         self.assertEqual(len(waits), 3)
 
+    def test_wait_for_outlasts_a_lost_context(self):
+        cdp = FakeCDP([])
+        orig, seen = cdp.send, []
+
+        def send(method, params=None, session=None, timeout=15):
+            if method == "Runtime.evaluate" and params["expression"] == "ok()":
+                seen.append(1)
+                if len(seen) == 1:
+                    return {"exceptionDetails": {"text": "Cannot find context with specified id"}}
+                return {"result": {"value": len(seen) >= 3}}
+            return orig(method, params, session, timeout)
+        cdp.send = send
+        self.tab(cdp).wait_for("ok()", 5000)
+        self.assertEqual(len(seen), 3)
+        cdp = FakeCDP([])
+        cdp.values = {"never()": False}
+        with self.assertRaisesRegex(ct.Fail, "was not true in 300 ms"):
+            self.tab(cdp).wait_for("never()", 300)
+
     def test_record_reports_data_loss(self):
         cdp = FakeCDP([task(1, 2)], loss=True)
         doc, lost = ct.record(self.tab(cdp), 4, [{"wait": 0}], "S")
@@ -667,6 +700,13 @@ class AbSitting(unittest.TestCase):
         with self.assertRaisesRegex(ct.Fail, "placed 1 run window"):
             self.sit(FakeCDP({"traceEvents": dive()}), windows=1)
         self.assertEqual(len(self.finished), 1)  # the run still ends
+
+    def test_a_trace_with_no_frames_fails_its_round(self):
+        bare = [e for e in dive() if e["name"] != "PipelineReporter"]
+        code, out = self.sit(FakeCDP(Traces([{"traceEvents": dive()}] * 2
+                                            + [{"traceEvents": bare}])))
+        self.assertEqual(code, 3, out)
+        self.assertIn("ERROR: a1: no gap in the trace", out)
 
     def test_a_short_trace_fails_its_round(self):
         short = [e for e in dive() if e["ts"] < T0 + 4000 * 1000]

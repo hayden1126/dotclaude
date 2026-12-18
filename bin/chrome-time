@@ -24,8 +24,9 @@ What `read` measures, for the input it picks (default the click whose dispatch r
            (default 0.9 to 4 s)
   gap      the longest stall: a run of frames Chrome drew without the main thread's content
            (PipelineReporter PRESENTED_PARTIAL or DROPPED), from its first frame to the next
-           frame with it (PRESENTED_ALL), or to its last frame before --until. An idle page
-           draws no frames, so idle time is never a stall
+           frame with it (PRESENTED_ALL). A frame nothing wanted (NO_UPDATE_DESIRED) or the
+           end of --until ends a run at its own last frame instead. An idle page draws no
+           frames, so idle time is never a stall; a trace with no frames gives no gap
 All in ms from the input's dispatch. input, frameN and window are lane lowend's sit-metrics.mjs
 measures (Sapphire #573), and read gives its numbers exactly on that lane's six traces.
 A trace must run at least --until and the window's end past the input (`short` says otherwise).
@@ -125,6 +126,14 @@ def _x(e):
     return (ts, dur) if is_num(ts) and is_num(dur) else None
 
 
+def frame_state(e):
+    """A PipelineReporter begin's state. DevTools saves (and Chrome's JSON export here) put it
+    under args.frame_reporter; other exports name it chrome_frame_reporter: either is read."""
+    args = e.get("args") if isinstance(e.get("args"), dict) else {}
+    rep = args.get("frame_reporter", args.get("chrome_frame_reporter"))
+    return rep.get("state") if isinstance(rep, dict) else None
+
+
 def measure(events, opts=None):
     """The metrics of one trace (the module docstring), as a dict of ms values and lists. Raises
     Fail when the trace has no such input or no task holds it: no number for work not seen."""
@@ -188,11 +197,10 @@ def measure(events, opts=None):
     # still draws (PRESENTED_PARTIAL) or drops frames, so a run of those is a stall; it ends at
     # the next frame with the main thread's content (PRESENTED_ALL) or one nothing wanted
     # (NO_UPDATE_DESIRED). An idle page asks for no frames, so idle time makes no run.
-    frames = sorted((e["ts"], e["args"]["frame_reporter"].get("state")) for e in events
+    frames = sorted((e["ts"], frame_state(e)) for e in events
                     if isinstance(e, dict) and e.get("name") == "PipelineReporter"
                     and e.get("ph") == "b" and e.get("pid") == pid and is_num(e.get("ts"))
-                    and isinstance(e.get("args"), dict)
-                    and isinstance(e["args"].get("frame_reporter"), dict)
+                    and isinstance(frame_state(e), str)
                     and t0 <= e["ts"] <= t0 + o["until"] * 1e3)
     gaps, start, last = [], None, None
     for ts, state in frames + [(None, "END")]:
@@ -215,7 +223,9 @@ def measure(events, opts=None):
         "frame_ends": frame_ends,
         "window": land["dur"] / 1e3 if land else None,
         "window_at": (land["ts"] - t0) / 1e3 if land else None,
-        "gap": max((g["ms"] for g in gaps), default=0.0),
+        # No frame at all in range is no reading (a missing category, another pid), not "no
+        # stall": None fails the round, as for the other metrics.
+        "gap": max((g["ms"] for g in gaps), default=0.0) if frames else None,
         "gaps": [g for g in gaps if g["ms"] > o["gap"]],
         "end": (end - t0) / 1e3,
         "short": (end - t0) / 1e3 < max(o["until"], o["window"][1]),
@@ -619,10 +629,19 @@ class Tab:
         return (res.get("result") or {}).get("value")
 
     def wait_for(self, expr, timeout_ms):
-        deadline = time.monotonic() + timeout_ms / 1e3
-        while not self.eval(expr):
+        """Poll expr until true. An eval that throws (the context destroyed while a page swaps,
+        or the expression's own error) counts as not yet, and the last error is named if time
+        runs out."""
+        deadline, last = time.monotonic() + timeout_ms / 1e3, None
+        while True:
+            try:
+                if self.eval(expr):
+                    return
+            except Fail as e:
+                last = e
             if time.monotonic() >= deadline:
-                raise Fail(f"{self.name}: {expr[:80]!r} was not true in {timeout_ms:g} ms")
+                raise Fail(f"{self.name}: {expr[:80]!r} was not true in {timeout_ms:g} ms"
+                           + (f" (last: {last})" if last else ""))
             self.cb.take_signal(0.1)
 
     def sleep(self, ms):

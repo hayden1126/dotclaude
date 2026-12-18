@@ -361,7 +361,7 @@ dispatch ran longest), all in ms from that input:
 | `input` | The main-thread task that holds the input's `EventDispatch` |
 | `frameN` | The end of the Nth task after it that runs animation-frame callbacks (default 2: the first places a moving picture, the second moves it) |
 | `window` | The longest main-thread task that starts inside a window after the input (default 0.9 to 4 s) |
-| `gap` | The longest stall: a run of frames Chrome drew without the main thread's content (`PipelineReporter` `PRESENTED_PARTIAL` or `DROPPED`), from its first frame to the next frame with that content (`PRESENTED_ALL`), or to its last frame before `--until`. An idle page asks for no frames, so idle time is never a stall |
+| `gap` | The longest stall: a run of frames Chrome drew without the main thread's content (`PipelineReporter` `PRESENTED_PARTIAL` or `DROPPED`), from its first frame to the next frame with that content (`PRESENTED_ALL`). A frame nothing wanted (`NO_UPDATE_DESIRED`) or `--until` ends a run at its own last frame instead. An idle page asks for no frames, so idle time is never a stall. A trace with no frames for the page gives no `gap`, which fails an `ab` round |
 
 It also lists each long task (over `--long`, default 50 ms) with the style,
 layout, paint, rAF and timer time inside it, and each frame gap over `--gap`.
