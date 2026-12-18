@@ -22,10 +22,13 @@ What `read` measures, for the input it picks (default the click whose dispatch r
            the first only places a moving picture, the second moves it)
   window   the longest main-thread task starting inside the window after the input
            (default 0.9 to 4 s)
-  gap      the longest gap between frames presented with the main thread's content
-           (PipelineReporter STATE_PRESENTED_ALL), from the input to --until or the trace's
-           end, whichever comes first
-All in ms from the input's dispatch, as lane lowend's sit-metrics.mjs read them (Sapphire #573).
+  gap      the longest stall: a run of frames Chrome drew without the main thread's content
+           (PipelineReporter PRESENTED_PARTIAL or DROPPED), from its first frame to the next
+           frame with it (PRESENTED_ALL), or to its last frame before --until. An idle page
+           draws no frames, so idle time is never a stall
+All in ms from the input's dispatch. input, frameN and window are lane lowend's sit-metrics.mjs
+measures (Sapphire #573), and read gives its numbers exactly on that lane's six traces.
+A trace must run at least --until and the window's end past the input (`short` says otherwise).
 Long tasks over --long ms and frame gaps over --gap ms are listed under each trace.
 
 Run `ab` on a quiet machine: `lane lock quiet -- chrome-time ab ...`. The spec's format is in
@@ -56,6 +59,7 @@ import math
 import os
 import re
 import signal
+import socket
 import statistics
 import stat
 import time
@@ -64,15 +68,17 @@ SELF = os.path.realpath(__file__)
 CHROME_BG = os.path.join(os.path.dirname(SELF), "chrome-bg")  # its sibling, never from PATH
 
 # The Performance panel's recording categories: devtools-frontend's DefaultCategories
-# (front_end/models/trace/types/TraceEvents.ts) plus Screenshots. JS sampling stays off, as in
-# the panel by default; .hires gives the call stacks `read` names.
+# (front_end/models/trace/types/TraceEvents.ts) plus Screenshots and JS samples, as the panel
+# records by default: lowend's hand recordings hold ProfileChunk samples, and the sampler's cost
+# is part of the numbers they read.
 CATEGORIES = [
     "blink.console", "blink.user_timing", "loading", "devtools.timeline",
     "disabled-by-default-devtools.target-rundown", "disabled-by-default-devtools.timeline.frame",
     "disabled-by-default-devtools.timeline.stack", "disabled-by-default-devtools.timeline",
     "disabled-by-default-devtools.v8-source-rundown-sources",
     "disabled-by-default-devtools.v8-source-rundown", "disabled-by-default-layout_shift.debug",
-    "disabled-by-default-v8.inspector", "disabled-by-default-v8.cpu_profiler.hires",
+    "disabled-by-default-v8.inspector", "disabled-by-default-v8.cpu_profiler",
+    "disabled-by-default-v8.cpu_profiler.hires",
     "disabled-by-default-lighthouse", "v8.execute", "v8", "cppgc", "navigation", "rail",
     "disabled-by-default-devtools.screenshot"]
 
@@ -178,22 +184,28 @@ def measure(events, opts=None):
             longs.append({"at": (k["ts"] - t0) / 1e3, "ms": k["dur"] / 1e3,
                           **{INSIDE_LABEL[n]: v for n, v in sums.items()}})
 
-    # Frames presented with the main thread's content, by their reporter's begin: a compositor
-    # frame (STATE_PRESENTED_PARTIAL) goes on while the main thread is stuck, so it hides stalls.
-    shown = sorted(e["ts"] for e in events if isinstance(e, dict)
-                   and e.get("name") == "PipelineReporter" and e.get("ph") == "b"
-                   and e.get("pid") == pid and is_num(e.get("ts"))
-                   and isinstance(e.get("args"), dict)
-                   and isinstance(e["args"].get("frame_reporter"), dict)
-                   and e["args"]["frame_reporter"].get("state") == "STATE_PRESENTED_ALL"
-                   and t0 <= e["ts"] <= t0 + o["until"] * 1e3)
-    # The last gap runs to --until, or to the trace's end if that comes first: a stall after the
-    # last full frame, or one with no full frame at all, is still a gap.
+    # Stalls, from the frame reporter's begins. While the main thread is stuck the compositor
+    # still draws (PRESENTED_PARTIAL) or drops frames, so a run of those is a stall; it ends at
+    # the next frame with the main thread's content (PRESENTED_ALL) or one nothing wanted
+    # (NO_UPDATE_DESIRED). An idle page asks for no frames, so idle time makes no run.
+    frames = sorted((e["ts"], e["args"]["frame_reporter"].get("state")) for e in events
+                    if isinstance(e, dict) and e.get("name") == "PipelineReporter"
+                    and e.get("ph") == "b" and e.get("pid") == pid and is_num(e.get("ts"))
+                    and isinstance(e.get("args"), dict)
+                    and isinstance(e["args"].get("frame_reporter"), dict)
+                    and t0 <= e["ts"] <= t0 + o["until"] * 1e3)
+    gaps, start, last = [], None, None
+    for ts, state in frames + [(None, "END")]:
+        if state in ("STATE_PRESENTED_PARTIAL", "STATE_DROPPED"):
+            start = ts if start is None else start
+            last = ts
+            continue
+        if start is not None:
+            stop = ts if state == "STATE_PRESENTED_ALL" else last
+            gaps.append({"at": (start - t0) / 1e3, "ms": (stop - start) / 1e3})
+            start = None
     end = max((e["ts"] + (e["dur"] if is_num(e.get("dur")) else 0) for e in events
                if isinstance(e, dict) and is_num(e.get("ts"))), default=t0)
-    marks = [0.0] + [(ts - t0) / 1e3 for ts in shown]
-    marks.append(max(marks[-1], min(o["until"], (end - t0) / 1e3)))
-    gaps = [{"at": a, "ms": b - a} for a, b in zip(marks, marks[1:]) if b > a]
     n = o["frame"]
     return {
         "input": pk["dur"] / 1e3,
@@ -203,8 +215,10 @@ def measure(events, opts=None):
         "frame_ends": frame_ends,
         "window": land["dur"] / 1e3 if land else None,
         "window_at": (land["ts"] - t0) / 1e3 if land else None,
-        "gap": max((g["ms"] for g in gaps), default=None),
+        "gap": max((g["ms"] for g in gaps), default=0.0),
         "gaps": [g for g in gaps if g["ms"] > o["gap"]],
+        "end": (end - t0) / 1e3,
+        "short": (end - t0) / 1e3 < max(o["until"], o["window"][1]),
         "long_tasks": longs,
     }
 
@@ -298,13 +312,30 @@ def summary(rows, metric):
     return {"median": statistics.median(vals), "min": min(vals), "max": max(vals), "n": len(vals)}
 
 
-def verdict(p, n, med_diff, inconclusive):
+def rank_sum(diffs):
+    """W+ minus W- of the signed-rank test (doubled ranks, zeros dropped): its sign is the
+    direction the p is about. A median over the zeros can point the other way."""
+    d = [x for x in diffs if x != 0]
+    order = sorted(range(len(d)), key=lambda i: abs(d[i]))
+    total, i = 0, 0
+    while i < len(d):
+        j = i
+        while j + 1 < len(d) and abs(d[order[j + 1]]) == abs(d[order[i]]):
+            j += 1
+        for k in range(i, j + 1):
+            total += (i + j + 2) * (1 if d[order[k]] > 0 else -1)
+        i = j + 1
+    return total
+
+
+def verdict(p, n, direction, inconclusive):
+    """direction: rank_sum of B-A, negative when B was faster."""
     if inconclusive:
         return "INCONCLUSIVE"
-    if n == 0 or med_diff is None:
+    if n == 0 or direction is None:
         return "NO MEASURABLE DIFFERENCE"
     if p < P_BAR:
-        return "B FASTER" if med_diff < 0 else "B SLOWER"
+        return "B FASTER" if direction < 0 else "B SLOWER"
     if min_p(n) >= P_BAR:
         return f"TOO FEW PAIRS ({n} can't reach p < {P_BAR})"
     return "NO MEASURABLE DIFFERENCE"
@@ -458,8 +489,13 @@ def site(url):
     if not m:
         return None
     host = m.group(1).lower().rstrip(".")
-    if host.startswith("[") or re.fullmatch(r"[\d.]+", host):
+    if host.startswith("["):
         return host
+    if re.fullmatch(r"[0-9a-fx.]+", host) and re.search(r"(?:^|\.)(?:0x[0-9a-f]*|\d+)$", host):
+        try:  # 127.1, 2130706433, 0x7f.1: Chrome reads each as 127.0.0.1
+            return socket.inet_ntoa(socket.inet_aton(host))
+        except OSError:
+            pass
     return ".".join(host.split(".")[-2:])
 
 
@@ -521,7 +557,7 @@ def report(spec, rows, errors, pairs, cpu, loads, nproc):
                  and by_n[a["round"][1:]].get(metric) is not None]
         p, n = wilcoxon(diffs)
         med = statistics.median(diffs) if diffs else None
-        v = verdict(p, n, med, inconclusive or len(diffs) < pairs)
+        v = verdict(p, n, rank_sum(diffs), inconclusive or len(diffs) < pairs)
 
         def cell(s):
             return "-" if s is None else f"{s['median']:.0f} ({s['min']:.0f} to {s['max']:.0f})"
@@ -689,6 +725,9 @@ def record(tab, cpu, act, start_stamp):
     """One traced act: (trace document, dataLossOccurred). Throttle drops to 1x while Chrome
     hands the trace over, as DevTools does, and comes back after, whatever failed."""
     tab.call("Emulation.setCPUThrottlingRate", {"rate": cpu})  # the trace's label is the truth
+    # A completion left from a round whose wait timed out must not stand in for this one's.
+    tab.cdp.events = [m for m in tab.cdp.events if not (
+        m.get("method") == "Tracing.tracingComplete" and m.get("sessionId") == tab.session)]
     tab.call("Tracing.start", {"traceConfig": {"recordMode": "recordUntilFull",
                                                "includedCategories": CATEGORIES},
                                "transferMode": "ReturnAsStream", "streamFormat": "json",
@@ -812,7 +851,10 @@ def cmd_ab(args, cb):
             "url": "about:blank", "newWindow": True, "background": True,
             "left": cb.offscreen_x(run.hello["screen"][0], w), "top": 10, "width": w,
             "height": h})["targetId"]
-        cb.parse_place(run.sup.call("place", **cb.place_args(run.hello, (w, h))))
+        placed = cb.parse_place(run.sup.call("place", **cb.place_args(run.hello, (w, h))))
+        if len(placed) < 2:
+            raise Fail(f"chrome-time: the supervisor placed {len(placed)} run window(s), not "
+                       "both builds': one would sit unwatched")
         tabs = {"a": Tab(cb, cdp, run.target, "A"), "b": Tab(cb, cdp, second, "B")}
         urls = {"a": args.a, "b": args.b}
         for name, tab in tabs.items():
@@ -820,6 +862,9 @@ def cmd_ab(args, cb):
             if items:
                 tab.load(urls[name])
                 put_storage(tab, urls[name], items)
+                # Via about:blank: the URL again, fragment and all, would be the same document.
+                tab.call("Page.navigate", {"url": "about:blank"}, timeout=30)
+                tab.wait_for("location.href === 'about:blank'", 10000)
             tab.load(urls[name])
             fit_viewport(tab, run, spec["viewport"], spec["dpr"])
             tab.call("Emulation.setCPUThrottlingRate", {"rate": args.cpu})
@@ -844,6 +889,9 @@ def cmd_ab(args, cb):
             names = metric_names(spec["read"])
             if m is not None:
                 problems += [f"no {k} in the trace" for k in names if m[k] is None]
+                if m["short"]:
+                    problems.append(f"the trace ends {m['end']:.0f} ms after the input, before "
+                                    "the window's end or --until: lengthen the act's last wait")
             if m is not None:
                 print(f"chrome-time: {label}{' (warm-up)' if warm else ''}: "
                       + ", ".join(f"{k} {fmt(m[k])}" for k in names), file=sys.stderr)

@@ -361,12 +361,15 @@ dispatch ran longest), all in ms from that input:
 | `input` | The main-thread task that holds the input's `EventDispatch` |
 | `frameN` | The end of the Nth task after it that runs animation-frame callbacks (default 2: the first places a moving picture, the second moves it) |
 | `window` | The longest main-thread task that starts inside a window after the input (default 0.9 to 4 s) |
-| `gap` | The longest gap between frames presented with the main thread's content (`PipelineReporter` `STATE_PRESENTED_ALL`), up to `--until` or the trace's end. The compositor's own frames go on while the main thread is stuck, so counting them hides the stall |
+| `gap` | The longest stall: a run of frames Chrome drew without the main thread's content (`PipelineReporter` `PRESENTED_PARTIAL` or `DROPPED`), from its first frame to the next frame with that content (`PRESENTED_ALL`), or to its last frame before `--until`. An idle page asks for no frames, so idle time is never a stall |
 
 It also lists each long task (over `--long`, default 50 ms) with the style,
 layout, paint, rAF and timer time inside it, and each frame gap over `--gap`.
-These are the measures Sapphire lane lowend read by hand for #573. On its six
-hand-recorded traces, `read` gives the same numbers to the millisecond.
+`input`, `frameN` and `window` are the measures Sapphire lane lowend read by
+hand for #573. On its six hand-recorded traces, `read` gives the same numbers
+to the millisecond. `gap` and the lists are chrome-time's own. A trace must run
+at least `--until` and the window's end past the input; `read --json` gives
+`end` and `short`, and `ab` fails a round whose trace is short.
 
 **A round of `ab`.** One chrome-bg run holds a window for each build. Both
 load, get `--storage`'s entries if it is given, are sized to the spec's viewport,
@@ -375,7 +378,8 @@ and are throttled for the whole sitting, as DevTools' throttle is. Then:
 - each build gets one warm-up round, saved but left out of the numbers;
 - `--pairs` pairs follow in ABBA order (default 6);
 - a round runs `Tracing.start` with the Performance panel's categories
-  (screenshots on), the spec's `act` steps as real input events, then
+  (screenshots and JS samples on, as the panel records by default and as the
+  hand recordings had them), the spec's `act` steps as real input events, then
   `Tracing.end`. The CPU drops to 1x while Chrome hands the trace over, as
   DevTools does. The round then runs `check` and the `reset` steps;
 - each trace goes to `DIR/<a|b><n>.json.gz`, with DevTools' `metadata` block
@@ -387,8 +391,8 @@ differences by pair, with an exact two-sided Wilcoxon signed-rank p, and a
 verdict per metric: B FASTER, B SLOWER, NO MEASURABLE DIFFERENCE, or TOO FEW
 PAIRS (under 6 pairs, p can't reach 0.05). The claim and the load at the start
 and the end come before the table, the spec's rules after it. A round that fails makes the whole
-sitting INCONCLUSIVE: no input in its trace, a metric with no value, a
-`check` that came back false, trace data Chrome dropped, or a step or CDP call
+sitting INCONCLUSIVE: no input in its trace, a metric with no value, a trace
+that ends before `until` or the window's end, a `check` that came back false, trace data Chrome dropped, or a step or CDP call
 that failed. Exit 0 when every round ran and every rule passed, 1 when a rule
 failed, 2 when no sitting ran to its report (a refusal, or a failure before
 the rounds), 3 when inconclusive.
@@ -399,7 +403,7 @@ the rounds), 3 when inconclusive.
 {"claim": "B's press task is under 150 ms",
  "viewport": [1920, 945], "dpr": 1,
  "setup": [{"waitFor": "!!document.querySelector('#app')", "timeout": 60000}],
- "act": [{"click": {"selector": "#go"}}, {"wait": 3000}],
+ "act": [{"click": {"selector": "#go"}}, {"wait": 5000}],
  "reset": [{"key": "Escape"}],
  "check": "location.pathname.startsWith('/module')",
  "settle": 3000,
@@ -419,9 +423,10 @@ the rounds), 3 when inconclusive.
 
 **Signing in.** `--storage FILE` takes `{"localStorage": {key: value}}`, mode
 600, written by your app's own sign-in step with a test account. chrome-time
-writes it into each build's origin through `DOMStorage` before the page loads
-again, never as page script: a script's source would land in the trace's
-source rundown. It never prints the file, and it refuses one that others can
+writes it into each build's origin through `DOMStorage`, never as page script:
+a script's source would land in the trace's source rundown. It then loads the
+page again by way of `about:blank`, since a URL with a fragment would otherwise
+stay the same document. It never prints the file, and it refuses one that others can
 read. Nothing confirms the app took the session: make the spec's `check`
 prove you are signed in, or an expired session gives rounds of the
 signed-out page.

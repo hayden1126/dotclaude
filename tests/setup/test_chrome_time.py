@@ -63,7 +63,8 @@ T0 = 1_000_000  # the press, in us
 def dive():
     """A press at T0 inside an 800 ms task; rAF tasks at +850 (two rAFs in it), +900 and +1000;
     a 70 ms task at +2000 in the window and a 90 ms one at +900 exactly (outside it); a short
-    click before it all; full frames at +5 and +820 and a compositor-only one between."""
+    click before it all; full frames at +5 and +820 and a compositor-only one at +400 between
+(a stall from +400 to +820); the trace ends at +5001."""
     ms = 1000
     return [
         task(T0 - 600 * ms, 20 * ms), dispatch("click", T0 - 590 * ms, 1 * ms),
@@ -77,7 +78,8 @@ def dive():
         task(T0 + 2000 * ms, 70 * ms), child("Paint", T0 + 2010 * ms, 6 * ms),
         task(T0 + 2100 * ms, 60 * ms, tid=TID + 1),  # another thread: never this input's
         frame(T0 + 5 * ms), frame(T0 + 400 * ms, "STATE_PRESENTED_PARTIAL"),
-        frame(T0 + 820 * ms), frame(T0 + 500 * ms, pid=PID + 1),
+        frame(T0 + 820 * ms), frame(T0 + 500 * ms, "STATE_PRESENTED_PARTIAL", pid=PID + 1),
+        task(T0 + 5000 * ms, 1 * ms, tid=TID + 1),  # the trace runs past --until
     ]
 
 
@@ -92,10 +94,11 @@ class Measure(unittest.TestCase):
         self.assertEqual(m["frame2"], 990)
         # The window opens strictly after 900 ms: the 90 ms task at +900 is outside it.
         self.assertEqual((m["window"], m["window_at"]), (70, 2000))
-        # Full frames only, this pid only: 0 -> 5 -> 820, then on to the trace's end (+2160,
-        # the other thread's task), before --until: a stall after the last full frame counts.
-        self.assertEqual(m["gap"], 1340)
-        self.assertEqual(m["gaps"], [{"at": 5, "ms": 815}, {"at": 820, "ms": 1340}])
+        # The compositor-only frame at +400 opens a stall that the full frame at +820 ends; the
+        # other process's compositor-only frame is not this page's.
+        self.assertEqual(m["gap"], 420)
+        self.assertEqual(m["gaps"], [{"at": 400, "ms": 420}])
+        self.assertEqual((m["end"], m["short"]), (5001, False))
         longs = {t["at"]: t for t in m["long_tasks"]}
         self.assertEqual(sorted(longs), [-10, 900, 2000])
         self.assertEqual((longs[-10]["style"], longs[-10]["layout"], longs[-10]["raf"]), (40, 10, 5))
@@ -111,12 +114,26 @@ class Measure(unittest.TestCase):
         self.assertEqual([t["at"] for t in ct.measure(dive(), {"long": 85})["long_tasks"]],
                          [-10, 900])
 
-    def test_a_stall_with_few_or_no_full_frames(self):
-        stuck = [task(0, 4_000_000), dispatch("click", 10, 3_990_000)]
-        # The press is at 10 us and the trace ends at 4 s: +5 to +3999.99.
-        self.assertAlmostEqual(ct.measure(stuck + [frame(5010)])["gap"], 3994.99)
-        self.assertAlmostEqual(ct.measure(stuck)["gap"], 3999.99)  # no full frame at all
-        self.assertEqual(ct.measure(stuck, {"until": 1000})["gap"], 1000)
+    def test_stalls_are_runs_of_frames_without_the_main_thread(self):
+        stuck = [task(0, 4_000_000), dispatch("click", 0, 3_990_000)]
+        partial = [frame(5000 + k * 100_000, "STATE_PRESENTED_PARTIAL") for k in range(40)]
+        # A run from +5 to the full frame at +3950.
+        self.assertEqual(ct.measure(stuck + partial + [frame(3_950_000)])["gap"], 3945)
+        # No full frame before --until: the run ends at its last frame (+3905).
+        self.assertEqual(ct.measure(stuck + partial)["gap"], 3900)
+        self.assertEqual(ct.measure(stuck + partial, {"until": 1000})["gap"], 900)
+        # Idle between two full frames is no stall, nor is the idle tail after the last one.
+        idle = [task(0, 20_000), dispatch("click", 0, 10_000), frame(5000), frame(3_000_000)]
+        self.assertEqual(ct.measure(idle)["gap"], 0)
+        # A frame nothing wanted ends a run: +100 to +200.
+        ended = idle + [frame(100_000, "STATE_DROPPED"), frame(200_000, "STATE_PRESENTED_PARTIAL"),
+                        frame(300_000, "STATE_NO_UPDATE_DESIRED")]
+        self.assertEqual(ct.measure(ended)["gap"], 100)
+
+    def test_a_short_trace_says_so(self):
+        m = ct.measure([task(0, 20_000), dispatch("click", 0, 10_000), task(3_000_000, 1)])
+        self.assertEqual((m["end"], m["short"]), (3000.001, True))
+        self.assertFalse(ct.measure(dive(), {"until": 1000, "window": [0, 4000]})["short"])
 
     def test_no_input_no_number(self):
         with self.assertRaisesRegex(ct.Fail, "no keydown EventDispatch"):
@@ -168,7 +185,7 @@ class LoadTrace(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("== a1.json: CPU 6x, 2 click input(s)", r.stdout)
         self.assertIn("input task 800 | animation-frame tasks end +880, +990, +1020", r.stdout)
-        self.assertIn("frame gap +5 ms: 815 ms", r.stdout)
+        self.assertIn("frame gap +400 ms: 420 ms", r.stdout)
         bad = self.path("b1.json", json.dumps([task(1, 2)]).encode())
         r = self.run_cli("read", "--json", good, bad)
         self.assertEqual(r.returncode, 1)
@@ -210,6 +227,14 @@ class Stats(unittest.TestCase):
         self.assertEqual(ct.wilcoxon([0, 0, 3]), (1.0, 1))  # zeros dropped
         self.assertEqual(ct.wilcoxon([]), (1.0, 0))
 
+    def test_the_direction_ignores_zero_differences(self):
+        d = [-5] * 6 + [0] * 7  # B faster in every pair that differs; the median is 0
+        p, n = ct.wilcoxon(d)
+        self.assertEqual((p, n), (2 / 64, 6))
+        self.assertLess(ct.rank_sum(d), 0)
+        self.assertEqual(ct.verdict(p, n, ct.rank_sum(d), False), "B FASTER")
+        self.assertEqual(ct.rank_sum([1, -1, 2]), 3 - 3 + 6)
+
     def test_verdicts(self):
         self.assertEqual(ct.verdict(0.03, 6, -600, False), "B FASTER")
         self.assertEqual(ct.verdict(0.03, 6, 40, False), "B SLOWER")
@@ -223,6 +248,12 @@ class Stats(unittest.TestCase):
         self.assertEqual(ct.site("https://a.b.example.test/x"), "example.test")
         self.assertEqual(ct.site("http://[::1]:80/"), "[::1]")
         self.assertIsNone(ct.site("file:///x"))
+        for spelled in ("http://127.1:5405/", "http://2130706433/", "http://0x7f.1/",
+                        "http://0177.0.0.1/"):
+            with self.subTest(spelled=spelled):
+                self.assertEqual(ct.site(spelled), "127.0.0.1")
+        self.assertEqual(ct.site("http://cafe.de/"), "cafe.de")
+        self.assertEqual(ct.site("http://a.0x1/"), "a.0x1")  # not a valid address: kept
 
     def test_round_order(self):
         self.assertEqual(["".join(map(str, r[:2])) + ("w" if r[2] else "")
@@ -341,6 +372,13 @@ class Report(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("FAIL: B input every <= 150 ms (max 160)", lines)
         self.assertTrue([ln for ln in lines if ln.startswith("WARN: the 1-minute load")])
+
+    def test_the_verdict_follows_the_signed_ranks(self):
+        a = [100] * 13
+        r = rows(a, [95] * 6 + [100] * 7)  # B 5 ms faster in 6 pairs, tied in 7
+        lines, out, code = ct.report(self.spec(), r, [], 13, 6, {}, 16)
+        self.assertEqual(out["metrics"]["input"]["median_diff"], 0)
+        self.assertEqual(out["metrics"]["input"]["verdict"], "B FASTER")
 
     def test_pairs_go_by_round_number(self):
         r = rows([700, 800, 900], [100, 110, 120])
@@ -466,7 +504,15 @@ class Driving(unittest.TestCase):
                 cats = cdp.calls[start][1]["traceConfig"]["includedCategories"]
                 self.assertIn("disabled-by-default-devtools.screenshot", cats)
                 self.assertIn("disabled-by-default-v8.cpu_profiler.hires", cats)
+                self.assertIn("disabled-by-default-v8.cpu_profiler", cats)  # JS samples on
                 self.assertEqual(cdp.calls[start][1]["transferMode"], "ReturnAsStream")
+
+    def test_a_stale_completion_is_dropped(self):
+        cdp = FakeCDP({"traceEvents": dive()})
+        cdp.events.append({"method": "Tracing.tracingComplete", "sessionId": "S-T1",
+                           "params": {"stream": "OLD", "dataLossOccurred": False}})
+        ct.record(self.tab(cdp), 6, [{"wait": 0}], "S")
+        self.assertEqual({c[1]["handle"] for c in cdp.calls if c[0] == "IO.read"}, {"H1"})
 
     def test_a_failed_act_still_ends_at_the_stated_rate(self):
         cdp = FakeCDP([task(1, 2)])
@@ -536,8 +582,11 @@ VIEWPORT = "[innerWidth, innerHeight, outerWidth, outerHeight, devicePixelRatio]
 
 
 class FakeSup:
+    windows = 2
+
     def call(self, op, **fields):
-        return {"ok": True, "windows": [{"hwnd": 1, "rect": {"x": 0, "y": 0, "w": 9, "h": 9}}]}
+        return {"ok": True, "windows": [{"hwnd": i, "rect": {"x": 0, "y": 0, "w": 9, "h": 9}}
+                                        for i in range(self.windows)]}
 
 
 class AbSitting(unittest.TestCase):
@@ -556,7 +605,7 @@ class AbSitting(unittest.TestCase):
         self.finished = []
         self.cb = ct.chrome_bg()
 
-    def sit(self, cdp, pairs=1):
+    def sit(self, cdp, pairs=1, storage=None, windows=2):
         cb = self.cb
         cb.sandboxed = lambda: False
         cb.gc_first = lambda: None
@@ -566,16 +615,19 @@ class AbSitting(unittest.TestCase):
             pass
         run = Run()
         run.cdp, run.target, run.sup = cdp, "T1", FakeSup()
+        run.sup.windows = windows
         run.hello = {"screen": (0, 0, 1920, 1080), "primary": {"work": (0, 0, 1920, 1032),
                                                                  "dpi": 96}}
         cb.start_run = lambda *a, **k: run
         cb.finish = lambda r: self.finished.append(r)
         args = ct.build_parser().parse_args([
             "ab", "--spec", self.spec, "--a", "http://localhost:5404/x", "--b",
-            "http://127.0.0.1:5405/x", "--out", self.out, "--pairs", str(pairs)])
+            "http://127.0.0.1:5405/x#/m", "--out", self.out, "--pairs", str(pairs)]
+            + (["--storage", storage] if storage else []))
         with contextlib.redirect_stdout(io.StringIO()) as out, \
-                contextlib.redirect_stderr(io.StringIO()):
+                contextlib.redirect_stderr(io.StringIO()) as err:
             code = ct.cmd_ab(args, cb)
+        self.stderr = err.getvalue()
         return code, out.getvalue()
 
     def test_a_clean_sitting(self):
@@ -587,6 +639,41 @@ class AbSitting(unittest.TestCase):
             self.assertEqual(json.load(f)["metadata"]["cpuThrottling"], 6)
         self.assertIn("PASS: B input every <= 1000 ms (max 800)", out)
         self.assertEqual(len(self.finished), 1)
+
+    def test_storage_goes_in_before_a_fresh_load_and_never_out(self):
+        secret = "eyJ-SESSION-SECRET"
+        path = os.path.join(self.dir, "s.json")
+        with open(path, "w") as f:
+            json.dump({"localStorage": {"sb-x-auth-token": secret}}, f)
+        os.chmod(path, 0o600)
+        cdp = FakeCDP({"traceEvents": dive()})
+        code, out = self.sit(cdp, storage=path)
+        self.assertEqual(code, 0, out)
+        b = [c for c in cdp.calls if c[2] == "S-T2"]
+        names = [c[0] + ":" + str(c[1].get("url", "")) for c in b
+                 if c[0] in ("Page.navigate", "DOMStorage.setDOMStorageItem")]
+        self.assertEqual(names, ["Page.navigate:http://127.0.0.1:5405/x#/m",
+                                 "DOMStorage.setDOMStorageItem:", "Page.navigate:about:blank",
+                                 "Page.navigate:http://127.0.0.1:5405/x#/m"])
+        self.assertNotIn(secret, out + self.stderr)
+        for name in os.listdir(self.out):
+            with open(os.path.join(self.out, name), "rb") as f:
+                data = f.read()
+            if name.endswith(".gz"):
+                data = gzip.decompress(data)
+            self.assertNotIn(secret.encode(), data, name)
+
+    def test_one_placed_window_is_refused(self):
+        with self.assertRaisesRegex(ct.Fail, "placed 1 run window"):
+            self.sit(FakeCDP({"traceEvents": dive()}), windows=1)
+        self.assertEqual(len(self.finished), 1)  # the run still ends
+
+    def test_a_short_trace_fails_its_round(self):
+        short = [e for e in dive() if e["ts"] < T0 + 4000 * 1000]
+        code, out = self.sit(FakeCDP(Traces([{"traceEvents": dive()}] * 2
+                                            + [{"traceEvents": short}])))
+        self.assertEqual(code, 3, out)
+        self.assertIn("ERROR: a1: the trace ends 2160 ms after the input", out)
 
     def test_a_cdp_failure_in_a_round_is_inconclusive_with_a_report(self):
         cdp = FakeCDP({"traceEvents": dive()})
