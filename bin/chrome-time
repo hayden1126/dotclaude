@@ -637,17 +637,28 @@ def throttle_warns(log):
     if log is None:
         return ["WARN: the supervisor's log was unreadable, so whether Chrome ran unthrottled is "
                 "unknown"]
-    tagged, last = set(), {}  # last: pid -> its newest THROTTLE-OFF; a re-tag's result wins
+    # A process is (pid, created): Windows reuses pids, so one process's success must not
+    # clear another's failure. The one exception is a pid tagged with an unreadable start
+    # time (created=0) and re-tagged before its UNTAG: the same process, read again, so the
+    # re-tag's result replaces the first.
+    tagged, last, cur = set(), {}, {}  # last: process -> its THROTTLE-OFF; cur: pid -> created
     for line in log.splitlines():
-        m = re.match(r"t=\d+ (TAG|THROTTLE-OFF) pid=(\d+)(.*)", line)
+        m = re.match(r"t=\d+ (TAG|UNTAG|THROTTLE-OFF) pid=(\d+)(.*)", line)
         if not m:
             continue
         kind, pid, rest = m.groups()
-        if kind == "TAG":
-            tagged.add(pid)
-            continue
-        last[pid] = rest
-    failed = [f"pid {pid}{rest}" for pid, rest in last.items()
+        if kind == "UNTAG":
+            cur.pop(pid, None)
+        elif kind == "TAG":
+            c = re.search(r"\bcreated=(\d+)", rest)
+            if cur.get(pid) == "0":
+                tagged.discard((pid, "0"))
+                last.pop((pid, "0"), None)
+            cur[pid] = c.group(1) if c else None
+            tagged.add((pid, cur[pid]))
+        else:
+            last[(pid, cur.get(pid))] = rest
+    failed = [f"pid {pid}{rest}" for (pid, _), rest in last.items()
               if "ok=True" not in rest.split() and "gone=1" not in rest.split()]
     out = []
     if not tagged:

@@ -540,6 +540,24 @@ class Throttle(unittest.TestCase):
             "t=1 TAG pid=5 created=7\nt=1 THROTTLE-OFF pid=5 ok=True\n"
             "t=600 TAG pid=5 created=99\nt=601 THROTTLE-OFF pid=5 ok=False err=5\n")), 1)
 
+    def test_a_reused_pid_keeps_the_earlier_process_failure(self):
+        # Process 1 (created=7) stayed throttled; Windows reused its pid for process 2.
+        w = ct.throttle_warns(
+            "t=1 TAG pid=5 created=7\nt=1 THROTTLE-OFF pid=5 ok=False err=5\n"
+            "t=600 TAG pid=5 created=99\nt=601 THROTTLE-OFF pid=5 ok=True\n")
+        self.assertEqual(len(w), 1)
+        self.assertIn("stayed on for 1 Chrome process(es) (pid 5 ok=False err=5)", w[0])
+
+    def test_an_untag_ends_an_unreadable_start_process(self):
+        # created=0 that exited (UNTAG) before the pid's reuse: a different process, so its
+        # failure holds.
+        w = ct.throttle_warns(
+            "t=1 TAG pid=5 created=0\nt=1 THROTTLE-OFF pid=5 ok=False err=times\n"
+            "t=300 UNTAG pid=5\n"
+            "t=600 TAG pid=5 created=99\nt=601 THROTTLE-OFF pid=5 ok=True\n")
+        self.assertEqual(len(w), 1)
+        self.assertIn("pid 5 ok=False err=times", w[0])
+
     def test_a_tag_without_opt_out_warns(self):
         w = ct.throttle_warns(self.LOG + "t=700 TAG pid=13 created=7\n")
         self.assertEqual(len(w), 1)
