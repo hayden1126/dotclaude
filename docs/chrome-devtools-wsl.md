@@ -293,7 +293,7 @@ path), does the Windows half. The rules, and why:
 - **Run processes run unthrottled.** Windows' power throttling (EcoQoS) slows
   a process it judges to be in the background, and Chrome's flags can't turn
   that off. Throttled, a run ran the same main-thread work 1.3 to 1.7 times
-  slower than a person recording in DevTools (2026-12-18, a Ryzen 9 7940HX
+  slower than a person recording in DevTools (2026-12-18, one Windows
   laptop). So when the supervisor tags a run process, it opens a handle,
   checks that the process's start time matches the tag's, and turns
   throttling off for it (`SetProcessInformation`, `ProcessPowerThrottling`,
