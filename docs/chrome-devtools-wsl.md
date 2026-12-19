@@ -433,7 +433,7 @@ others are leads, not findings.
  "act": [{"click": {"selector": "#go"}}, {"wait": 5000}],
  "reset": [{"key": "Escape"}],
  "check": "location.pathname.startsWith('/module')",
- "settle": 3000,
+ "settle": 15000,
  "read": {"input": "click", "pick": "longest", "window": [900, 4000], "frame": 2},
  "rules": [{"metric": "input", "build": "b", "max": 150, "of": "every"}]}
 ```
@@ -451,7 +451,13 @@ others are leads, not findings.
   makes it shorter than the others.
 - A click's point and a `waitFor` run JS in the page, so in `act` they add
   small tasks to the trace. Put waits for readiness in `setup` and `reset`.
-- `settle` is the wait after setup and after each reset (default 3000).
+- `settle` is the wait after setup and after each reset (default 15000). A
+  heavy round slows the machine for some seconds after it ends: at 3000, a
+  140 ms task run right after a 1 s one read up to 1.7 times its hand-recorded
+  time, and at 15000 the medians came within 4% (2026-12-19, 6 pairs; a short
+  round right after a heavy one was still slow in 2 of 3). Hand traces taken
+  about 30 s apart don't see it. Shorter settles trade that for speed: a
+  6-pair sitting takes about 10 minutes at 15000.
 - A rule's `of` is `every` (each row of that build) or `median`.
 
 **Signing in.** `--storage FILE` takes `{"localStorage": {key: value}}`, mode
@@ -476,6 +482,12 @@ signed-out page.
   the background Chrome when they compete for CPU. At the end chrome-time asks Windows when its last keyboard or mouse input
   was and warns when it fell within the rounds. Its own input goes through
   CDP, which Windows doesn't count.
+- Compare with hand traces recorded the same day. Overnight, the same action
+  on the same builds moved 15% in hand traces (A slower, B faster), with the
+  page's data. Against same-day hand traces, a sitting at the default settle
+  read a 140 ms task at 0.96 to 1.03 times and a 1 s task at 0.82 to 0.89
+  times the hand numbers (2026-12-19). The 1 s task reading faster is likely
+  DevTools' own cost in a hand recording (unmeasured).
 - At 6x the throttle is coarse on short tasks. A click doing a fixed 4 million
   `Math.sqrt` took 24 to 32 ms at 1x and 170 to 285 ms at 6x, the same page
   in both rounds (2026-12-18, 12 cores). Read a difference smaller than the

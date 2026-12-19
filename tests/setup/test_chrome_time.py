@@ -382,7 +382,7 @@ class Spec(unittest.TestCase):
     def test_a_good_spec_gets_its_defaults(self):
         s = ct.load_spec(self.spec())
         self.assertEqual((s["dpr"], s["settle"], s["read"]["frame"], s["rules"][0]["of"]),
-                         (1, 3000, 2, "every"))
+                         (1, 15000, 2, "every"))
 
     def test_bad_specs_fail_before_anything_runs(self):
         bad = [dict(viewport=[10, 10]), dict(act=[]), dict(typo=1),

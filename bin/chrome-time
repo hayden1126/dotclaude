@@ -508,7 +508,8 @@ def check_spec(spec):
     if spec.get("check") is not None and not (isinstance(spec["check"], str)
                                               and spec["check"].strip()):
         raise Fail("chrome-time: spec check wants a JS expression, true when the act happened")
-    spec.setdefault("settle", 3000)
+    # 15 s: a heavy round slowed the next round started 3 s later by up to 1.7x (docs).
+    spec.setdefault("settle", 15000)
     if not (is_num(spec["settle"]) and 0 <= spec["settle"] <= 600000):
         raise Fail("chrome-time: spec settle is ms between 0 and 600000")
     r = spec.setdefault("read", {})
