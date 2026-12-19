@@ -637,12 +637,13 @@ def throttle_warns(log):
     if log is None:
         return ["WARN: the supervisor's log was unreadable, so whether Chrome ran unthrottled is "
                 "unknown"]
-    # A process is (pid, created): Windows reuses pids, so one process's success must not
+    # Each TAG is its own process: Windows reuses pids, so one process's success must not
     # clear another's failure. The one exception is a pid tagged with an unreadable start
-    # time (created=0) and re-tagged before its UNTAG: the same process, read again, so the
-    # re-tag's result replaces the first.
-    tagged, last, cur = set(), {}, {}  # last: process -> its THROTTLE-OFF; cur: pid -> created
-    for line in log.splitlines():
+    # time (created=0) and re-tagged before its UNTAG: the re-tag's result replaces the
+    # first. That is the same process read again, unless Windows reused the pid within
+    # UNTAG's ~1.5 s; the log can't tell the two apart, and chrome-bg assumes the same.
+    tagged, last, cur = set(), {}, {}  # a key is (pid, n), n the TAG's line number
+    for n, line in enumerate(log.splitlines()):
         m = re.match(r"t=\d+ (TAG|UNTAG|THROTTLE-OFF) pid=(\d+)(.*)", line)
         if not m:
             continue
@@ -650,14 +651,14 @@ def throttle_warns(log):
         if kind == "UNTAG":
             cur.pop(pid, None)
         elif kind == "TAG":
+            if pid in cur and cur[pid][1] == "0":
+                tagged.discard((pid, cur[pid][0]))
+                last.pop((pid, cur[pid][0]), None)
             c = re.search(r"\bcreated=(\d+)", rest)
-            if cur.get(pid) == "0":
-                tagged.discard((pid, "0"))
-                last.pop((pid, "0"), None)
-            cur[pid] = c.group(1) if c else None
-            tagged.add((pid, cur[pid]))
-        else:
-            last[(pid, cur.get(pid))] = rest
+            cur[pid] = (n, c.group(1) if c else None)
+            tagged.add((pid, n))
+        else:  # a THROTTLE-OFF with no TAG keys as (pid, None)
+            last[(pid, cur[pid][0] if pid in cur else None)] = rest
     failed = [f"pid {pid}{rest}" for (pid, _), rest in last.items()
               if "ok=True" not in rest.split() and "gone=1" not in rest.split()]
     out = []

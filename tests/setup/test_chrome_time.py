@@ -558,6 +558,15 @@ class Throttle(unittest.TestCase):
         self.assertEqual(len(w), 1)
         self.assertIn("pid 5 ok=False err=times", w[0])
 
+    def test_two_unreadable_start_processes_on_one_pid_stay_apart(self):
+        # Both tagged created=0, split by an UNTAG: the second's result can't clear the first's.
+        w = ct.throttle_warns(
+            "t=1 TAG pid=5 created=0\nt=1 THROTTLE-OFF pid=5 ok=False err=times\n"
+            "t=300 UNTAG pid=5\n"
+            "t=600 TAG pid=5 created=0\nt=600 THROTTLE-OFF pid=5 ok=False gone=1\n")
+        self.assertEqual(len(w), 1)
+        self.assertIn("pid 5 ok=False err=times", w[0])
+
     def test_a_tag_without_opt_out_warns(self):
         w = ct.throttle_warns(self.LOG + "t=700 TAG pid=13 created=7\n")
         self.assertEqual(len(w), 1)
