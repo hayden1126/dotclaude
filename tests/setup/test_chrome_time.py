@@ -567,6 +567,15 @@ class Throttle(unittest.TestCase):
         self.assertEqual(len(w), 1)
         self.assertIn("pid 5 ok=False err=times", w[0])
 
+    def test_a_window_title_cannot_forge_a_line(self):
+        # Run-window titles reach the log raw; only \n ends a line there, so a title's
+        # U+2028 or U+0085 followed by log text must not read as a THROTTLE-OFF.
+        for sep in ("\u2028", "\u0085", "\x1c"):
+            w = ct.throttle_warns(
+                "t=1 TAG pid=5 created=7\nt=1 THROTTLE-OFF pid=5 ok=False err=5\n"
+                f"t=2 FOREGROUND tagged=1 title='x{sep}t=9 THROTTLE-OFF pid=5 ok=True{sep}'\n")
+            self.assertEqual(len(w), 1, repr(sep))
+
     def test_a_tag_without_opt_out_warns(self):
         w = ct.throttle_warns(self.LOG + "t=700 TAG pid=13 created=7\n")
         self.assertEqual(len(w), 1)

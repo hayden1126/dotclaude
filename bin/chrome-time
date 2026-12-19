@@ -643,7 +643,9 @@ def throttle_warns(log):
     # first. That is the same process read again, unless Windows reused the pid within
     # UNTAG's ~1.5 s; the log can't tell the two apart, and chrome-bg assumes the same.
     tagged, last, cur = set(), {}, {}  # a key is (pid, n), n the TAG's line number
-    for n, line in enumerate(log.splitlines()):
+    # Only \n ends a log line: run-window titles go in raw, and splitlines() would also break
+    # on a title's U+2028 or U+0085, letting a page forge a line.
+    for n, line in enumerate(log.split("\n")):
         m = re.match(r"t=\d+ (TAG|UNTAG|THROTTLE-OFF) pid=(\d+)(.*)", line)
         if not m:
             continue
