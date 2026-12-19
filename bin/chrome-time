@@ -605,6 +605,48 @@ def windows_cpu(cb):
         return None
 
 
+def throttle_warns(log):
+    """WARN lines for run processes left power-throttled, from the run's supervisor log text
+    (None: unreadable). chrome-bg turns throttling off for each run process (THROTTLE-OFF);
+    one left on read the same work 1.3-1.7x slower. gone=1 is a process that exited first."""
+    if log is None:
+        return ["WARN: the supervisor's log was unreadable, so whether Chrome ran unthrottled is "
+                "unknown"]
+    tagged, done, failed = set(), set(), []
+    for line in log.splitlines():
+        m = re.match(r"t=\d+ (TAG|THROTTLE-OFF) pid=(\d+)(.*)", line)
+        if not m:
+            continue
+        kind, pid, rest = m.groups()
+        if kind == "TAG":
+            tagged.add(pid)
+            continue
+        done.add(pid)
+        words = rest.split()
+        if "ok=True" not in words and "gone=1" not in words:
+            failed.append(f"pid {pid}{rest}")
+    out = []
+    if not tagged:
+        out.append("WARN: the supervisor's log tags no Chrome process, so whether Chrome ran "
+                   "unthrottled is unknown")
+    if failed:
+        out.append(f"WARN: power throttling stayed on for {len(failed)} Chrome process(es) "
+                   f"({'; '.join(failed[:3])}): times may read 1.3-1.7x slow")
+    if tagged - done:
+        out.append(f"WARN: {len(tagged - done)} Chrome process(es) got no THROTTLE-OFF: an old "
+                   "chrome-bg.ps1? Times may read 1.3-1.7x slow")
+    return out
+
+
+def run_log(cb, run):
+    """The run's supervisor log text, or None."""
+    try:
+        with open(cb.wslpath("-u", run.rec["log"]), encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except (cb.Fail, OSError, TypeError, KeyError):
+        return None
+
+
 def machine_load():
     try:
         return os.getloadavg()[0]
@@ -629,7 +671,7 @@ def judge_rules(spec, rows):
     return out, failed
 
 
-def report(spec, rows, errors, pairs, cpu, loads, nproc, win_cpu=None):
+def report(spec, rows, errors, pairs, cpu, loads, nproc, win_cpu=None, warns=()):
     """The report's lines, its JSON and its exit code."""
     o = spec["read"]
     lines = []
@@ -648,10 +690,11 @@ def report(spec, rows, errors, pairs, cpu, loads, nproc, win_cpu=None):
                      "`lane lock quiet`")
     if any(v is not None and v > 25 for v in win_cpu.values()):
         lines.append("WARN: Windows' CPU passed 25%: something there competes with Chrome")
+    lines += warns
     lines.append(f"{'metric':10} {'A median (range)':>22} {'B median (range)':>22} "
                  f"{'B-A median':>11} {'p':>7}  verdict")
     out = {"pairs": pairs, "cpu": cpu, "loads": loads, "nproc": nproc, "windows_cpu": win_cpu,
-           "errors": errors,
+           "errors": errors, "warnings": list(warns),
            "metrics": {}, "rounds": rows}
     inconclusive = bool(errors)
     for metric in metric_names(o):
@@ -1048,9 +1091,11 @@ def cmd_ab(args, cb):
     finally:
         if run is not None:
             cb.finish(run)
+    warns = throttle_warns(run_log(cb, run)) if run is not None else []
     loads["at the end"] = machine_load()
     win_cpu["at the end"] = windows_cpu(cb)
-    lines, out, code = report(spec, rows, errors, args.pairs, args.cpu, loads, nproc, win_cpu)
+    lines, out, code = report(spec, rows, errors, args.pairs, args.cpu, loads, nproc, win_cpu,
+                              warns)
     with open(os.path.join(args.out, "report.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
     with open(os.path.join(args.out, "report.json"), "w") as f:

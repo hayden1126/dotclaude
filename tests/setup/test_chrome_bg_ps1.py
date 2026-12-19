@@ -28,7 +28,7 @@ OPS = {"hello", "launch", "place", "procs", "fg", "mark"}
 LOG_KINDS = [
     "VSCREEN", "FGLOCK", "MONITOR", "READY", "FOREGROUND", "TOP", "RANKS", "EV", "SINK-AT-CREATE",
     "KEEP-SINK", "PLACE", "LAUNCHED", "PROC", "PROCS", "MARK", "EOF", "EOFKILL", "EOFCLEAN", "EXIT",
-    "UNTAG", "TAG", "STALE",
+    "UNTAG", "TAG", "STALE", "THROTTLE-OFF",
 ]
 FUNCTION = r"(?m)^[ \t]*function[ \t]+[\w-]+[^{\n]*"
 KEYWORD_BLOCK = re.compile(
@@ -583,6 +583,41 @@ def kill_problems(src):
     return problems
 
 
+def throttle_problems(src):
+    """Every freshly tagged run pid has power throttling turned off (speed bit controlled, state
+    clear), through a handle whose creation time is checked against the tag's before the call."""
+    p = Parts(src)
+    setters = [n for n in p.methods if "SetProcessInformation(" in p.body(n)]
+    if len(setters) != 1:
+        return ["%d methods call SetProcessInformation, not 1" % len(setters)]
+    name = setters[0]
+    body = p.body(name)
+    problems = []
+    confirm = p.body("Confirm") if "Confirm" in p.methods else ""
+    fresh = re.search(r"if\s*\(\s*fresh\s*\)\s*\{([^}]*)\}", confirm)
+    if not fresh or not re.search(r"\b%s\s*\(\s*pid\s*,\s*created\s*\)" % name, fresh.group(1)):
+        problems.append("Confirm doesn't call %s(pid, created) for a fresh tag" % name)
+    opened = re.search(r"\bOpenProcess\s*\(", body)
+    times = re.search(r"\bGetProcessTimes\s*\(", body)
+    compare = re.search(r"\b\w+\s*!=\s*created\b", body)
+    setter = re.search(r"\bSetProcessInformation\s*\(", body)
+    if not (opened and times and compare and setter
+            and opened.start() < times.start() < compare.start() < setter.start()):
+        problems.append("%s must open the process, read and compare its creation time, then set" % name)
+    consts = dict(re.findall(r"\b(\w+)\s*=\s*(0x[0-9a-fA-F]+|\d+)\s*[;,]", p.cs))
+    def value(token):
+        token = consts.get(token, token)
+        return int(token, 0) if re.fullmatch(r"0x[0-9a-fA-F]+|\d+", token) else None
+    cls = re.search(r"SetProcessInformation\s*\(\s*\w+\s*,\s*(\w+)", body)
+    if not cls or value(cls.group(1)) != 4:
+        problems.append("SetProcessInformation isn't given ProcessPowerThrottling (4)")
+    control = re.search(r"\bControlMask\s*=\s*(\w+)", body)
+    state = re.search(r"\bStateMask\s*=\s*(\w+)", body)
+    if not control or value(control.group(1)) != 1 or not state or value(state.group(1)) != 0:
+        problems.append("throttling isn't turned off (ControlMask 1, StateMask 0)")
+    return problems
+
+
 def log_kind_problems(src):
     p = Parts(src)
     return ["no log line of kind %s" % kind for kind in LOG_KINDS
@@ -648,6 +683,9 @@ class Rules(unittest.TestCase):
 
     def test_kills_go_through_a_checked_handle(self):
         self.assertEqual(kill_problems(self.src), [])
+
+    def test_run_pids_run_unthrottled(self):
+        self.assertEqual(throttle_problems(self.src), [])
 
 
 def mutate(src, pattern, repl, flags=0):
@@ -877,3 +915,30 @@ class CatchesRegressions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CatchesThrottleRegressions(unittest.TestCase):
+    def setUp(self):
+        self.src = read()
+
+    def assertCaught(self, src):
+        self.assertNotEqual(throttle_problems(src), [])
+
+    def test_fresh_tag_not_unthrottled(self):
+        self.assertCaught(in_method(self.src, "Confirm", r"\s*Unthrottle\(pid, created\);", ""))
+
+    def test_throttling_left_on(self):
+        self.assertCaught(in_method(self.src, "Unthrottle", r"StateMask = 0", "StateMask = 1"))
+
+    def test_wrong_information_class(self):
+        self.assertCaught(mutate(self.src, r"ProcessPowerThrottling = 4", "ProcessPowerThrottling = 3"))
+
+    def test_no_creation_check(self):
+        self.assertCaught(in_method(self.src, "Unthrottle", r"if \(c != created\)", "if (false)"))
+
+    def test_throttle_log_kind(self):
+        bad = in_method(self.src, "Unthrottle", r'"THROTTLE-OFF', '"THROTTLED')
+        bad = in_method(bad, "Unthrottle", r'"THROTTLE-OFF', '"THROTTLED')
+        bad = in_method(bad, "Unthrottle", r'"THROTTLE-OFF', '"THROTTLED')
+        bad = in_method(bad, "Unthrottle", r'"THROTTLE-OFF', '"THROTTLED')
+        self.assertNotEqual(log_kind_problems(bad), [])

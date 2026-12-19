@@ -290,6 +290,15 @@ path), does the Windows half. The rules, and why:
   plus `CalculateNativeWinOcclusion` in the disabled features keep the page
   `visible`, at the monitor's frame rate, behind other windows. The flag alone
   sufficed in the probes; the feature entry is a second guard.
+- **Run processes run unthrottled.** Windows' power throttling (EcoQoS) slows
+  a process it judges to be in the background, and Chrome's flags can't turn
+  that off. Throttled, a run ran the same main-thread work 1.3 to 1.7 times
+  slower than a person recording in DevTools (2026-12-18, a Ryzen 9 7940HX
+  laptop). So when the supervisor tags a run process, it opens a handle,
+  checks that the process's start time matches the tag's, and turns
+  throttling off for it (`SetProcessInformation`, `ProcessPowerThrottling`,
+  log line `THROTTLE-OFF`). With it off, the same run read 0.87 to 1.08 times
+  the hand numbers. `gone=1` marks a process that exited before then.
 - **Window titles are logged only for run windows.** The log records which
   window holds the foreground and where run windows rank, so your windows show
   up in it, but by class and pid only. A log you share carries none of your
@@ -471,6 +480,10 @@ signed-out page.
   stamped by hardware (`EventLatency`) can differ from a person's.
 - The window sits behind yours. chrome-bg keeps a covered page rendering at
   the monitor's rate; `chrome-bg check` proves it on your machine.
+- chrome-bg turns Windows' power throttling off for every run process. After
+  a sitting, chrome-time reads the supervisor's log and warns when a process
+  kept it on or got no `THROTTLE-OFF` line: those times may read 1.3 to 1.7
+  times slow.
 
 ## Troubleshooting
 

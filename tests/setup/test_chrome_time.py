@@ -515,6 +515,44 @@ class Report(unittest.TestCase):
 
 # ---- driving Chrome, on a fake CDP ----------------------------------------------------------
 
+class Throttle(unittest.TestCase):
+    LOG = ("t=10 TAG pid=11 created=5\n"
+           "t=11 THROTTLE-OFF pid=11 ok=True\n"
+           "t=600 TAG pid=12 created=6\n"
+           "t=601 THROTTLE-OFF pid=12 ok=False gone=1\n")
+
+    def test_clean_log_warns_nothing(self):
+        self.assertEqual(ct.throttle_warns(self.LOG), [])
+
+    def test_a_failed_opt_out_warns(self):
+        w = ct.throttle_warns(self.LOG + "t=700 TAG pid=13 created=7\n"
+                              "t=701 THROTTLE-OFF pid=13 ok=False err=5\n")
+        self.assertEqual(len(w), 1)
+        self.assertIn("power throttling stayed on for 1 Chrome process(es) (pid 13 ok=False err=5)", w[0])
+
+    def test_a_tag_without_opt_out_warns(self):
+        w = ct.throttle_warns(self.LOG + "t=700 TAG pid=13 created=7\n")
+        self.assertEqual(len(w), 1)
+        self.assertIn("1 Chrome process(es) got no THROTTLE-OFF", w[0])
+
+    def test_pid_prefix_is_not_its_own_pid(self):
+        # pid=1 must not read pid=13's lines.
+        w = ct.throttle_warns("t=1 TAG pid=1 created=1\nt=2 THROTTLE-OFF pid=13 ok=True\n")
+        self.assertTrue(any("got no THROTTLE-OFF" in x for x in w))
+
+    def test_no_tags_or_no_log_warns(self):
+        self.assertEqual(len(ct.throttle_warns("t=1 READY\n")), 1)
+        self.assertIn("unreadable", ct.throttle_warns(None)[0])
+
+    def test_report_carries_the_warns(self):
+        r = rows([859, 711, 775, 800, 760, 790], [134, 116, 110, 120, 125, 118])
+        warns = ct.throttle_warns(None)
+        lines, out, code = ct.report(Report.spec(Report()), r, [], 6, 6, {}, 16, None, warns)
+        self.assertIn(warns[0], lines)
+        self.assertEqual(out["warnings"], warns)
+        self.assertEqual(code, 0)
+
+
 class FakeWS:
     def recv(self, timeout=None):
         raise TimeoutError
@@ -788,9 +826,15 @@ class AbSitting(unittest.TestCase):
         self.finished = []
         self.cb = ct.chrome_bg()
 
-    def sit(self, cdp, pairs=1, storage=None, windows=2, rules=None):
+    def sit(self, cdp, pairs=1, storage=None, windows=2, rules=None,
+            log="t=1 TAG pid=7 created=1\nt=2 THROTTLE-OFF pid=7 ok=True\n"):
         cb = self.cb
         cb.sandboxed = lambda: False
+        log_path = os.path.join(self.dir, "run.log")
+        if log is not None:
+            with open(log_path, "w") as f:
+                f.write(log)
+        cb.wslpath = lambda flag, path: path  # the log path is already a Linux one here
 
         def no_powershell():
             raise cb.Fail("no powershell in the tests")
@@ -808,6 +852,7 @@ class AbSitting(unittest.TestCase):
             pass
         run = Run()
         run.cdp, run.target, run.sup = cdp, "T1", FakeSup()
+        run.rec = {"log": log_path}
         run.sup.windows = windows
         run.hello = {"screen": (0, 0, 1920, 1080), "primary": {"work": (0, 0, 1920, 1032),
                                                                  "dpi": 96}}
@@ -831,7 +876,21 @@ class AbSitting(unittest.TestCase):
         with gzip.open(os.path.join(self.out, "b1.json.gz"), "rt") as f:
             self.assertEqual(json.load(f)["metadata"]["cpuThrottling"], 6)
         self.assertIn("PASS: B input every <= 1000 ms (max 800)", out)
+        self.assertNotIn("THROTTLE", out)
+        self.assertNotIn("unthrottled", out)
         self.assertEqual(len(self.finished), 1)
+
+    def test_a_throttled_run_warns_after_it_finishes(self):
+        code, out = self.sit(FakeCDP({"traceEvents": dive()}),
+                             log="t=1 TAG pid=7 created=1\nt=2 THROTTLE-OFF pid=7 ok=False err=5\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("WARN: power throttling stayed on for 1 Chrome process(es)", out)
+        with open(os.path.join(self.out, "report.json")) as f:
+            self.assertEqual(len(json.load(f)["warnings"]), 1)
+
+    def test_a_missing_log_warns(self):
+        code, out = self.sit(FakeCDP({"traceEvents": dive()}), log=None)
+        self.assertIn("WARN: the supervisor's log was unreadable", out)
 
     def test_storage_goes_in_before_a_fresh_load_and_never_out(self):
         secret = "eyJ-SESSION-SECRET"

@@ -46,6 +46,10 @@
 # - Kills go through a handle opened first, never by bare pid, and only to a process that was
 #   already running when its listing began: pids are unique among live processes, so that is the
 #   listed one. A later start means Chrome freed the pid while shutting down and Windows reused it.
+# - Every run process runs unthrottled: at tagging, through a handle whose creation time matches
+#   the tag's, power throttling (EcoQoS) is turned off for it (THROTTLE-OFF). Throttled, a
+#   background run ran the same main-thread work 1.3-1.7x slower than a foreground one (lane
+#   chrome-timing, 2026-12-18). gone=1 marks a process that exited or a pid reused before then.
 # - Each new run frame sinks to HWND_BOTTOM, unactivated, at EVENT_OBJECT_CREATE while it is still
 #   hidden. Off-screen bounds alone left a 7-9 ms flash on top of the screen.
 # - With -Keep, while no run window has the foreground, a run window seen above another on-screen
@@ -321,10 +325,14 @@ public static class ChromeBgSup {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string dev, int mode, ref DEVMODE dm);
   [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr hMon, int type, out uint dx, out uint dy);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int v, int size);
-  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
   [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long created, out long exited, out long kernel, out long user);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
-  const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+  const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000, PROCESS_SET_INFORMATION = 0x0200;
+  [StructLayout(LayoutKind.Sequential)] struct PowerThrottling { public uint Version, ControlMask, StateMask; }
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetProcessInformation(IntPtr h, int cls, ref PowerThrottling info, uint size);
+  const int ProcessPowerThrottling = 4;
+  const uint PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1;
 
   static readonly IntPtr HWND_BOTTOM = (IntPtr)1;
   const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10;
@@ -383,7 +391,25 @@ public static class ChromeBgSup {
       if (fresh) tagged[pid] = new RunPid { Created = created, Seen = seen };
       else if (r.Seen < seen) r.Seen = seen;
     }
-    if (fresh) Log("TAG pid=" + pid + " created=" + created);
+    if (fresh) { Log("TAG pid=" + pid + " created=" + created); Unthrottle(pid, created); }
+  }
+  // Power throttling off for run pid: the speed bit controlled (ControlMask) and clear (StateMask).
+  // The handle pins the process, so the creation time read through it is the one acted on.
+  static void Unthrottle(uint pid, long created) {
+    IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION, false, pid);
+    if (h == IntPtr.Zero) {
+      int err = Marshal.GetLastWin32Error();   // 87: the process already exited
+      Log("THROTTLE-OFF pid=" + pid + " ok=False" + (err == 87 ? " gone=1" : " err=" + err));
+      return;
+    }
+    try {
+      long c, x, k, u;
+      if (created == 0 || !GetProcessTimes(h, out c, out x, out k, out u)) { Log("THROTTLE-OFF pid=" + pid + " ok=False err=times"); return; }
+      if (c != created) { Log("THROTTLE-OFF pid=" + pid + " ok=False gone=1"); return; }
+      var st = new PowerThrottling { Version = 1, ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED, StateMask = 0 };
+      bool ok = SetProcessInformation(h, ProcessPowerThrottling, ref st, (uint)Marshal.SizeOf(typeof(PowerThrottling)));
+      Log("THROTTLE-OFF pid=" + pid + " ok=" + ok + (ok ? "" : " err=" + Marshal.GetLastWin32Error()));
+    } finally { CloseHandle(h); }
   }
   // A CIM datetime (yyyymmddHHMMSS.mmmmmmsUUU: local time and its UTC offset in minutes) as FILETIME
   // ticks, or 0 when it doesn't parse. The string carries its own offset, so no time zone lookup.
