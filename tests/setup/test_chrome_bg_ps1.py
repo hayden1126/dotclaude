@@ -237,7 +237,8 @@ def title_problems(src):
     for pos in calls:
         if not title_guarded(desc, pos):
             problems.append("Desc writes a title without the IsTagged check")
-    if not re.search(r"\bOneLine\s*\(", p.body("Title")):
+    rets = re.findall(r"\breturn\b[^;]*;", p.body("Title"))
+    if not rets or not all(re.match(r"return\s+OneLine\s*\(", r) for r in rets):
         problems.append("Title returns a title raw: a newline in it would end a log line")
     title_head = p.methods["Title"][0]
     for m in re.finditer(r"\bTitle\s*\(", p.cs):
@@ -754,6 +755,11 @@ class CatchesRegressions(unittest.TestCase):
     def test_raw_title(self):
         self.assertCaught(title_problems, in_method(self.src, "Title", r"return OneLine\((.*)\);",
                                                     r"return \1;"))
+        # OneLine's result thrown away, or named only in a trailing comment.
+        self.assertCaught(title_problems, in_method(self.src, "Title", r"return OneLine\((.*)\);",
+                                                    r"OneLine(\1); return \1;"))
+        self.assertCaught(title_problems, in_method(self.src, "Title", r"return OneLine\((.*)\);",
+                                                    r"return \1; // OneLine("))
 
     def test_guard_helper(self):
         def guarded(code):
