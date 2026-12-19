@@ -360,7 +360,7 @@ public static class ChromeBgSup {
   }
   static string OneLine(string s) { return s == null ? "" : s.Replace('\r', ' ').Replace('\n', ' '); }
   static uint Pid(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
-  static string Title(IntPtr h) { var s = new StringBuilder(256); GetWindowText(h, s, 256); return s.ToString(); }
+  static string Title(IntPtr h) { var s = new StringBuilder(256); GetWindowText(h, s, 256); return OneLine(s.ToString()); }
   static string Cls(IntPtr h) { var s = new StringBuilder(128); GetClassName(h, s, 128); return s.ToString(); }
   static bool Cloaked(IntPtr h) { int v; return DwmGetWindowAttribute(h, 14, out v, 4) == 0 && v != 0; }
   public static uint Idle() { var l = new LASTINPUTINFO(); l.cbSize = 8; GetLastInputInfo(ref l); return (uint)Environment.TickCount - l.dwTime; }

@@ -237,6 +237,8 @@ def title_problems(src):
     for pos in calls:
         if not title_guarded(desc, pos):
             problems.append("Desc writes a title without the IsTagged check")
+    if not re.search(r"\bOneLine\s*\(", p.body("Title")):
+        problems.append("Title returns a title raw: a newline in it would end a log line")
     title_head = p.methods["Title"][0]
     for m in re.finditer(r"\bTitle\s*\(", p.cs):
         if desc_start <= m.start() <= desc_end or title_head <= m.start() < p.methods["Title"][1]:
@@ -748,6 +750,10 @@ class CatchesRegressions(unittest.TestCase):
     def test_title_logged_elsewhere(self):
         leak = '{ Log("KEEP-SINK title=" + Title(h));'
         self.assertCaught(title_problems, in_method(self.src, "KeepSink", r"\{", leak))
+
+    def test_raw_title(self):
+        self.assertCaught(title_problems, in_method(self.src, "Title", r"return OneLine\((.*)\);",
+                                                    r"return \1;"))
 
     def test_guard_helper(self):
         def guarded(code):
