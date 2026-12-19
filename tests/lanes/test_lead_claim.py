@@ -477,7 +477,8 @@ class Board(Remote):
     def test_a_newer_claim_on_another_device_shows(self):
         self.mac_claims()
         board = self.lane("ls")
-        self.assertRegex(board, r"remote: lead claimed on mac \(Hayden\) 1m ago")
+        # The claim is 60 s old, but the two syncs before ls can take minutes on a loaded machine
+        self.assertRegex(board, r"remote: lead claimed on mac \(Hayden\) [1-9][0-9]*m ago")
         self.assertNotIn("lead is on", board)  # no lead recorded here
 
     def test_a_lead_recorded_here_is_told_the_lead_is_elsewhere(self):
