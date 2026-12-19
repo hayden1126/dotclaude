@@ -637,7 +637,7 @@ def throttle_warns(log):
     if log is None:
         return ["WARN: the supervisor's log was unreadable, so whether Chrome ran unthrottled is "
                 "unknown"]
-    tagged, done, failed = set(), set(), []
+    tagged, last = set(), {}  # last: pid -> its newest THROTTLE-OFF; a re-tag's result wins
     for line in log.splitlines():
         m = re.match(r"t=\d+ (TAG|THROTTLE-OFF) pid=(\d+)(.*)", line)
         if not m:
@@ -646,10 +646,9 @@ def throttle_warns(log):
         if kind == "TAG":
             tagged.add(pid)
             continue
-        done.add(pid)
-        words = rest.split()
-        if "ok=True" not in words and "gone=1" not in words:
-            failed.append(f"pid {pid}{rest}")
+        last[pid] = rest
+    failed = [f"pid {pid}{rest}" for pid, rest in last.items()
+              if "ok=True" not in rest.split() and "gone=1" not in rest.split()]
     out = []
     if not tagged:
         out.append("WARN: the supervisor's log tags no Chrome process, so whether Chrome ran "
@@ -657,8 +656,8 @@ def throttle_warns(log):
     if failed:
         out.append(f"WARN: power throttling stayed on for {len(failed)} Chrome process(es) "
                    f"({'; '.join(failed[:3])}): times may read 1.3-1.7x slow")
-    if tagged - done:
-        out.append(f"WARN: {len(tagged - done)} Chrome process(es) got no THROTTLE-OFF: an old "
+    if tagged - last.keys():
+        out.append(f"WARN: {len(tagged - last.keys())} Chrome process(es) got no THROTTLE-OFF: an old "
                    "chrome-bg.ps1? Times may read 1.3-1.7x slow")
     return out
 

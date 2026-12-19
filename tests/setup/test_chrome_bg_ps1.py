@@ -913,10 +913,6 @@ class CatchesRegressions(unittest.TestCase):
         self.assertCaught(log_kind_problems, mutate(self.src, r"EOFCLEAN dirExists", "CLEANED dirExists"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CatchesThrottleRegressions(unittest.TestCase):
     def setUp(self):
         self.src = read()
@@ -942,3 +938,7 @@ class CatchesThrottleRegressions(unittest.TestCase):
         bad = in_method(bad, "Unthrottle", r'"THROTTLE-OFF', '"THROTTLED')
         bad = in_method(bad, "Unthrottle", r'"THROTTLE-OFF', '"THROTTLED')
         self.assertNotEqual(log_kind_problems(bad), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

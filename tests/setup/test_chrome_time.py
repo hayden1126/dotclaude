@@ -530,6 +530,16 @@ class Throttle(unittest.TestCase):
         self.assertEqual(len(w), 1)
         self.assertIn("power throttling stayed on for 1 Chrome process(es) (pid 13 ok=False err=5)", w[0])
 
+    def test_a_retag_that_succeeds_clears_an_earlier_failure(self):
+        # Unreadable start time at launch (created=0), then the refresh re-tags it and succeeds.
+        self.assertEqual(ct.throttle_warns(
+            "t=1 TAG pid=5 created=0\nt=1 THROTTLE-OFF pid=5 ok=False err=times\n"
+            "t=600 TAG pid=5 created=99\nt=601 THROTTLE-OFF pid=5 ok=True\n"), [])
+        # The reverse order still warns: the newest result is the one that holds.
+        self.assertEqual(len(ct.throttle_warns(
+            "t=1 TAG pid=5 created=7\nt=1 THROTTLE-OFF pid=5 ok=True\n"
+            "t=600 TAG pid=5 created=99\nt=601 THROTTLE-OFF pid=5 ok=False err=5\n")), 1)
+
     def test_a_tag_without_opt_out_warns(self):
         w = ct.throttle_warns(self.LOG + "t=700 TAG pid=13 created=7\n")
         self.assertEqual(len(w), 1)
