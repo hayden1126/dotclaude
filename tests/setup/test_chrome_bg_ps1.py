@@ -224,6 +224,10 @@ def title_guarded(body, pos):
     return False
 
 
+TITLE_BODY = ("{ var s = new StringBuilder(256); GetWindowText(h, s, 256); "
+              "return OneLine(s.ToString()); }")
+
+
 def title_problems(src):
     p = Parts(src)
     if "Desc" not in p.methods or "Title" not in p.methods:
@@ -237,9 +241,12 @@ def title_problems(src):
     for pos in calls:
         if not title_guarded(desc, pos):
             problems.append("Desc writes a title without the IsTagged check")
-    rets = re.findall(r"\breturn\b[^;]*;", p.body("Title"))
-    if not rets or not all(re.match(r"return\s+OneLine\s*\(", r) for r in rets):
-        problems.append("Title returns a title raw: a newline in it would end a log line")
+    # Pinned whole, not pattern-matched: a raw title's newline would end a log line and could
+    # forge the next, and every looser check (OneLine anywhere, a return starting OneLine()
+    # had a way round it. Changing Title means changing this line.
+    if " ".join(p.body("Title").split()) != TITLE_BODY:
+        problems.append("Title changed: it must return OneLine(...) of the window text, as "
+                        "TITLE_BODY pins; a newline in a raw title would end a log line")
     title_head = p.methods["Title"][0]
     for m in re.finditer(r"\bTitle\s*\(", p.cs):
         if desc_start <= m.start() <= desc_end or title_head <= m.start() < p.methods["Title"][1]:
@@ -755,11 +762,11 @@ class CatchesRegressions(unittest.TestCase):
     def test_raw_title(self):
         self.assertCaught(title_problems, in_method(self.src, "Title", r"return OneLine\((.*)\);",
                                                     r"return \1;"))
-        # OneLine's result thrown away, or named only in a trailing comment.
-        self.assertCaught(title_problems, in_method(self.src, "Title", r"return OneLine\((.*)\);",
-                                                    r"OneLine(\1); return \1;"))
-        self.assertCaught(title_problems, in_method(self.src, "Title", r"return OneLine\((.*)\);",
-                                                    r"return \1; // OneLine("))
+        # OneLine's result thrown away, named only in a comment, or joined with the raw title.
+        for repl in (r"OneLine(\1); return \1;", r"return \1; /* OneLine( */",
+                     r"return OneLine(\1) + \1;", r"return OneLine(\1).Length > 0 ? \1 : \1;"):
+            self.assertCaught(title_problems,
+                              in_method(self.src, "Title", r"return OneLine\((.*)\);", repl))
 
     def test_guard_helper(self):
         def guarded(code):
