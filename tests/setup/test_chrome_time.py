@@ -553,6 +553,38 @@ class Throttle(unittest.TestCase):
         self.assertEqual(code, 0)
 
 
+class Activity(unittest.TestCase):
+    def test_input_within_the_rounds_warns(self):
+        w = ct.activity_warns(5000, 60000)
+        self.assertEqual(len(w), 1)
+        self.assertIn("input 5 s before the end, within the rounds' 60 s", w[0])
+
+    def test_input_before_the_rounds_is_quiet(self):
+        self.assertEqual(ct.activity_warns(60001, 60000), [])
+
+    def test_unread_idle_warns(self):
+        self.assertIn("unknown", ct.activity_warns(None, 60000)[0])
+
+    def test_last_input_rejects_bad_replies(self):
+        class Sup:
+            def __init__(self, reply):
+                self.reply = reply
+
+            def call(self, op):
+                if isinstance(self.reply, Exception):
+                    raise self.reply
+                return self.reply
+
+        class Run:
+            pass
+        for reply, want in [({"fg": {"idleMs": 42}}, 42), ({"fg": {"idleMs": True}}, None),
+                            ({"fg": {"idleMs": -1}}, None), ({"fg": {}}, None), ({}, None),
+                            (ValueError("hung"), None)]:
+            run = Run()
+            run.sup = Sup(reply)
+            self.assertEqual(ct.last_input_ms(run), want, reply)
+
+
 class FakeWS:
     def recv(self, timeout=None):
         raise TimeoutError
@@ -804,8 +836,11 @@ VIEWPORT = "[innerWidth, innerHeight, outerWidth, outerHeight, devicePixelRatio]
 
 class FakeSup:
     windows = 2
+    idle = 10 ** 9  # ms since Windows' last input: nobody touched the PC
 
     def call(self, op, **fields):
+        if op == "fg":
+            return {"ok": True, "fg": {"idleMs": self.idle}}
         return {"ok": True, "windows": [{"hwnd": i, "rect": {"x": 0, "y": 0, "w": 9, "h": 9}}
                                         for i in range(self.windows)]}
 
@@ -827,7 +862,7 @@ class AbSitting(unittest.TestCase):
         self.cb = ct.chrome_bg()
 
     def sit(self, cdp, pairs=1, storage=None, windows=2, rules=None,
-            log="t=1 TAG pid=7 created=1\nt=2 THROTTLE-OFF pid=7 ok=True\n"):
+            log="t=1 TAG pid=7 created=1\nt=2 THROTTLE-OFF pid=7 ok=True\n", idle=10 ** 9):
         cb = self.cb
         cb.sandboxed = lambda: False
         log_path = os.path.join(self.dir, "run.log")
@@ -854,6 +889,7 @@ class AbSitting(unittest.TestCase):
         run.cdp, run.target, run.sup = cdp, "T1", FakeSup()
         run.rec = {"log": log_path}
         run.sup.windows = windows
+        run.sup.idle = idle
         run.hello = {"screen": (0, 0, 1920, 1080), "primary": {"work": (0, 0, 1920, 1032),
                                                                  "dpi": 96}}
         cb.start_run = lambda *a, **k: run
@@ -878,6 +914,8 @@ class AbSitting(unittest.TestCase):
         self.assertIn("PASS: B input every <= 1000 ms (max 800)", out)
         self.assertNotIn("THROTTLE", out)
         self.assertNotIn("unthrottled", out)
+        self.assertNotIn("in use", out)
+        self.assertNotIn("keyboard", out)
         self.assertEqual(len(self.finished), 1)
 
     def test_a_throttled_run_warns_after_it_finishes(self):
@@ -887,6 +925,13 @@ class AbSitting(unittest.TestCase):
         self.assertIn("WARN: power throttling stayed on for 1 Chrome process(es)", out)
         with open(os.path.join(self.out, "report.json")) as f:
             self.assertEqual(len(json.load(f)["warnings"]), 1)
+
+    def test_input_during_the_rounds_warns(self):
+        code, out = self.sit(FakeCDP({"traceEvents": dive()}), idle=0)
+        self.assertEqual(code, 0, out)
+        self.assertIn("WARN: the PC had keyboard or mouse input 0 s before the end", out)
+        with open(os.path.join(self.out, "report.json")) as f:
+            self.assertTrue(any("keyboard or mouse" in w for w in json.load(f)["warnings"]))
 
     def test_a_missing_log_warns(self):
         code, out = self.sit(FakeCDP({"traceEvents": dive()}), log=None)

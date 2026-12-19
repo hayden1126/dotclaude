@@ -471,6 +471,11 @@ signed-out page.
   start and the end, and warns when the load passes a quarter of the cores or
   Windows' CPU passes 25%. Neither sees what happens between the two
   readings.
+- Leave the PC untouched while a sitting runs: no typing, clicking or window
+  switching. The window in use is Windows' foreground, which it favours over
+  the background Chrome when they compete for CPU. At the end chrome-time asks Windows when its last keyboard or mouse input
+  was and warns when it fell within the rounds. Its own input goes through
+  CDP, which Windows doesn't count.
 - At 6x the throttle is coarse on short tasks. A click doing a fixed 4 million
   `Math.sqrt` took 24 to 32 ms at 1x and 170 to 285 ms at 6x, the same page
   in both rounds (2026-12-18, 12 cores). Read a difference smaller than the

@@ -605,6 +605,30 @@ def windows_cpu(cb):
         return None
 
 
+def activity_warns(idle_ms, rounds_ms):
+    """WARN lines when someone used the PC during the rounds: Windows' last keyboard or mouse
+    input (idle_ms before the end; None: unread) came within the rounds' rounds_ms. Windows
+    favours the window in use over the background Chrome when they compete for CPU.
+    chrome-time's own input goes through CDP, which Windows doesn't count as input."""
+    if idle_ms is None:
+        return ["WARN: Windows' last input time was unreadable, so whether the PC was in use "
+                "during the rounds is unknown"]
+    if idle_ms < rounds_ms:
+        return [f"WARN: the PC had keyboard or mouse input {idle_ms / 1000:.0f} s before the end, "
+                f"within the rounds' {rounds_ms / 1000:.0f} s: leave it untouched while a sitting "
+                "runs; times may read slow"]
+    return []
+
+
+def last_input_ms(run):
+    """Windows' ms since the last keyboard or mouse input, from the supervisor, or None."""
+    try:
+        idle = run.sup.call("fg")["fg"]["idleMs"]
+    except Exception:  # a dead or hung supervisor, a malformed reply: the warning says unknown
+        return None
+    return idle if isinstance(idle, int) and not isinstance(idle, bool) and idle >= 0 else None
+
+
 def throttle_warns(log):
     """WARN lines for run processes left power-throttled, from the run's supervisor log text
     (None: unreadable). chrome-bg turns throttling off for each run process (THROTTLE-OFF);
@@ -1012,7 +1036,7 @@ def cmd_ab(args, cb):
     rows, errors, picked = {"a": [], "b": []}, [], None
     cb.gc_first()
     w, h = spec["viewport"]
-    run = None
+    run, warns = None, []
     try:
         run = cb.start_run(cb.new_id(), "about:blank", (w, h), "time", keep_cdp=True)
         cdp = run.cdp
@@ -1039,6 +1063,7 @@ def cmd_ab(args, cb):
             tab.call("Emulation.setCPUThrottlingRate", {"rate": args.cpu})
             tab.steps(spec["setup"])
             tab.sleep(spec["settle"])
+        rounds_start = time.monotonic()
         for build, n, warm in round_order(args.pairs):
             tab = tabs[build]
             label = f"{build}{n}"
@@ -1088,10 +1113,11 @@ def cmd_ab(args, cb):
             elif not warm:
                 rows[build].append({"round": label, "picked": m["picked"],
                                     **{k: m[k] for k in names}})
+        warns = activity_warns(last_input_ms(run), (time.monotonic() - rounds_start) * 1000)
     finally:
         if run is not None:
             cb.finish(run)
-    warns = throttle_warns(run_log(cb, run)) if run is not None else []
+    warns += throttle_warns(run_log(cb, run)) if run is not None else []
     loads["at the end"] = machine_load()
     win_cpu["at the end"] = windows_cpu(cb)
     lines, out, code = report(spec, rows, errors, args.pairs, args.cpu, loads, nproc, win_cpu,
