@@ -284,7 +284,8 @@ def line_count(text: str) -> int:
 def size_gap(repo: lanelib.Repo, lane: dict | None, text: str) -> tuple[bool, str] | None:
     """(fails, why) when the status file is too long, or None. Fails only in a repo whose lanes
     config sets `status-limit`, which only a bare `lane init` writes (out of the repo and the
-    sandbox's reach, so no session opts itself out); elsewhere a warning against STATUS_LIMIT."""
+    sandbox's reach; the flag asks Hayden, settings.json); elsewhere a warning against
+    STATUS_LIMIT."""
     cfg = {}
     if repo.has_lanes:
         try:

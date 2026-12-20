@@ -226,6 +226,7 @@
       "Bash(lane init *--root*)",
       "Bash(lane init *--push-ok*)",
       "Bash(lane init *--coord-repo*)",
+      "Bash(lane init *--status-limit*)",
       "Bash(lane done *--abandon*)",
       "Bash(codex-delegate *--network*)",
       "Bash(codex-delegate *--no-scope*)",

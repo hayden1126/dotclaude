@@ -2443,8 +2443,9 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   asks: `lane init --setup` names the command each new lane runs, `lane init --root` moves where
   lanes live, and `lane done --abandon` closes unmerged work. The push guard's PR adds
   `lane init --push-ok`, which turns on the standing push OKs, and the coordination PR adds
-  `lane init --coord-repo`, which names where `lane sync` pushes this device's ledger. The rest
-  of `lane` asks nothing.
+  `lane init --coord-repo`, which names where `lane sync` pushes this device's ledger. The size
+  check's PR adds `lane init --status-limit`, so no session lifts its own size limit unasked. The
+  rest of `lane` asks nothing.
   The excluded-command guard (docs/delegation.md) then let `ls`, `port`, `new`, `adopt`, `open`, `done`,
   `park`, `handover`, `go`, `sync`, `sync-main`, `addr` and `lead` take allow rules, so the classifier never refuses them: an allow rule skips the
   classifier, and the guard checks each call's git config, PATH and cwd first. The asks
@@ -2721,7 +2722,8 @@ copied as the link), and skips
   copy under its own name. Its size check makes the handoff skill's soft ceiling mechanical: a
   rule kept only in prose let STATUS.md pass 1,900 lines. A repo opts in per device with
   `lane init --status-limit N`, a key in the lanes config, never a file in the repo (Hayden,
-  2026-12-19), so no session can opt itself out and nothing lands in a shared repo. There a lane
+  2026-12-19), so nothing lands in a shared repo and no sandboxed command can write it; the
+  flag asks, so a session sets or lifts it only with Hayden's OK at a prompt. There a lane
   record past N fails, since it is never committed and has no copy to compare with, and a root
   STATUS.md past N fails only when it runs longer than its copy on the base, read with `git
   cat-file` and `GIT_NO_LAZY_FETCH` (no textconv, filter or fetch: it runs sandbox-off under

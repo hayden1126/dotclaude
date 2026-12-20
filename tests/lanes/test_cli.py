@@ -1484,8 +1484,8 @@ class ConfigTrust(LanesRepo):
         self.assertIn("push-ok = false\n", self.read(cfg))
 
     def test_init_sets_and_removes_the_status_limit(self):
-        # The opt-in handoff-check's size check reads: per device, out of the repo, so no
-        # session can opt itself out (Hayden, 2026-12-19: never a file in a shared repo).
+        # The opt-in handoff-check's size check reads: per device, out of the repo (Hayden,
+        # 2026-12-19: never a file in a shared repo); the flag asks (settings.json).
         (cfg,) = self.config_files()
         self.assertNotIn("status-limit", self.read(cfg))
         self.assertIn("status-limit = 120", self.lane("init", "--status-limit", "120"))

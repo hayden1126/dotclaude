@@ -282,7 +282,7 @@ Asks cover what an excluded command could still be made to run or read:
   the project checkout or the sandbox's temp dir and off every denyRead path, so a draft's
   `--body-file` asks nothing (Hayden, 2026-12-01). That check holds only while
   hooks run: a project setting that turns hooks off removes it;
-- `lane init --setup`, `--root` or `--push-ok`, `lane done --abandon`, `codex-delegate --network` and
+- `lane init --setup`, `--root`, `--push-ok` or `--status-limit`, `lane done --abandon`, `codex-delegate --network` and
   `--no-scope` (these wrappers take no abbreviated flag), and the Windows shells.
 
 The wrappers check their own path arguments the same way: `codex-delegate` refuses a `--dir` or
