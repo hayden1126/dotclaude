@@ -12,7 +12,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - **Next (lead, main checkout): a bare `lane ls`, then mac-tests #243 to its merge.** Each push and
-  merge is Hayden's, in the lane's window. Then mac-tests PR 3 (tests/pass, the Mac lane).
+  merge is Hayden's, in the lane's window. No PR 3: tests/pass already passes on the Mac
+  (300 OK, 2026-12-19). The Mac's lead parks its lane mac-tests now and closes it after #243 merges.
   - **2026-12-19: #242 (chrome-timing: `bin/chrome-time` times one action in two builds from Chrome
     traces; the supervisor turns off Windows power throttling for its run processes) merged as
     e657803.** Trial at f84dad8: setup 3509 OK; smoked from the lane's install. Chain: `lane
@@ -138,6 +139,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - setup.sh prints `SessionEnd ... Hook cancelled` after each `claude plugin install` (harmless).
 - bwrap can't start in the Bash sandbox: about 6 tests/practices tests skip (known).
 - ask-check held one AskUserQuestion twice on the Mac.
+- tests/delegation's Inventory test fails on the Mac on Claude Code's `accept-program` (green on the
+  PC; Mac lane mac-tests, 2026-12-19): check the Mac's `claude --help` against command_inventory.py.
 
 **Skills and UI**
 - Mocks template and check fixes (Greptile, 2026-12-18): `check_controls` clicks only `.m-seg`
