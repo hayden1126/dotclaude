@@ -91,6 +91,12 @@ function draw(state) {
 # The same mock, with its write put off to a timer.
 IN_PLACE_TIMER_RENDER = IN_PLACE_DEFERRED_RENDER.replace(
     "queueMicrotask(() => document", "setTimeout(() => document").replace('"data-look", look));', '"data-look", look), 0);')
+# The same mock, with its write put off to its own page's next frame, as a page that batches its writes
+# does: those callbacks run after the top page's in each frame.
+IN_PLACE_FRAME_RENDER = IN_PLACE_RENDER.replace(
+    'document.getElementById("app").contentDocument?.documentElement.setAttribute("data-look", look);',
+    'const win = document.getElementById("app").contentWindow;\n'
+    '  win?.requestAnimationFrame(() => win.document.documentElement.setAttribute("data-look", look));')
 # A control render() ignores.
 UNWIRED = (CONTROLS_OPEN, CONTROLS_OPEN + '  { label: "Unwired", options: ["One", "Two"] },\n')
 # A render script that throws 300 ms after its page's data-look turns to the corner's Compact.
@@ -592,6 +598,16 @@ class CleanPages(TemporaryPages):
         self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
         self.assertNotIn("doesn't count", warnings[0])
 
+    def test_a_render_updated_in_place_on_its_own_frame_warns_only_on_a_dead_control(self):
+        # Its writes land after the top page's frame callbacks: a read on the top page's next frame
+        # missed every wired control's change (b30eaf0 warned on all seven), and the pre-click's own
+        # write landed in time to read as the dead control's change.
+        result = run_check(self.page([UNWIRED, (RENDER_OPEN, IN_PLACE_FRAME_RENDER)]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
+        self.assertEqual(len(warnings), 1, result.stdout)
+        self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
+
     def test_a_render_updated_in_place_a_microtask_later_warns_only_on_a_dead_control_while_it_redraws(self):
         # The click's microtasks run before any timer of the render's can, so the change they make
         # counts as the click's own, ticker or not. The one WARN's words show the ticker was seen.
@@ -938,7 +954,8 @@ class LivePage(TemporaryPages):
     def test_the_pre_click_changes_no_state_on_a_fresh_open(self):
         # PRIME_JS picks a group's pressed option again. From a fresh open, where every click starts,
         # that changes nothing the shell shows, on today's template and on the three before it. A
-        # shipped set shows Render shows, so its pressed Mine is picked again too.
+        # shipped set shows Render shows, so its pressed Mine is picked again too. Storage isn't
+        # compared: a question's pick is saved again there, and every open clears it.
         titles = re.findall(r'\{ title: "([^"]+)"', self.template)
         text = "\n".join(["Orders page mock"] + [f"{i}. {t}: {o}" for i, (t, o) in
                                                   enumerate(zip(titles, ["Plain text", "Drop it", "Show it"]), 1)])

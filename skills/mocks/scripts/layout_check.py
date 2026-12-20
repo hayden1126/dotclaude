@@ -13,9 +13,10 @@ failed before the hooks appeared. A WARN line names a control that changed nothi
 in the render, or a copy of the template that kept the template's MOCK_ID; it doesn't
 fail. Script errors count from every frame, a frame from another origin inside the
 render included (a wrapped dev app). Every button the shell shows is clicked, each from
-a fresh open, and an option after its group's current one is picked again, which
-changes no state but lets a render that updates its page in place draw it. Once the
-page opens, and after each click that changes the render, the check waits
+a fresh open. Before an option is clicked, its group's current option is picked
+again: that changes nothing the render or the panel shows, and lets a render that
+updates its page in place draw the defaults first. Once the page opens, and after
+each click that changes the render, the check waits
 LATE_ERRORS_MS more for an error that lands after the render loads or changes. One
 thrown later can go unseen (the size checks may still catch it, since they read
 errors again at each device frame), and so can one in a state only the round trip
@@ -239,12 +240,23 @@ OPEN_WAIT_JS = """(async (late) => {
 # How many rounds of microtasks a click's change may take and still count as made within it.
 MICROTASK_ROUNDS = 20
 
+# Resolves once the render's own page has run its callbacks for the next frame, the ones a click
+# queued there included. In each frame the top page's callbacks run first, so a wait on the top
+# page's frame alone ends before them. A render page that paints no frame (one gone or still
+# loading) ends the wait after 100 ms.
+NEXT_FRAME_JS = """(() => new Promise((done) => {
+  setTimeout(done, 100);
+  try { document.getElementById("app").contentWindow.requestAnimationFrame(() => done()); }
+  catch { requestAnimationFrame(() => done()); }
+}))"""
+
 # Picks the button's group's pressed option again and waits for what that redraws. The shell's first
 # render() runs before the render's page loads, so a render that writes its state into that page only
 # when render() runs has written nothing there yet, and any first click would look like a change.
-# Every click starts from a fresh open, where that pick changes no state: no group's pick toggles,
-# and a question's pick also clears a shown set, which a fresh open never has. Errors it raises stay
-# in the list.
+# Every click starts from a fresh open, where that pick changes nothing the render or the panel
+# shows: no group's pick toggles, and a question's pick also clears a shown set, which a fresh open
+# never has. A question's pick is saved again, to storage that every open clears. Errors it raises
+# stay in the list.
 PRIME_JS = """(async (button, wait) => {
   const app = document.getElementById("app");
   const pressed = button.closest(".m-seg")?.querySelector('[aria-pressed="true"]');
@@ -253,7 +265,7 @@ PRIME_JS = """(async (button, wait) => {
   const loaded = new Promise((done) => { app.addEventListener("load", done, { once: true }); setTimeout(done, wait); });
   pressed.click();
   for (let round = 0; round < """ + str(MICROTASK_ROUNDS) + """; round++) await null;
-  await (app.srcdoc !== before ? loaded : new Promise(requestAnimationFrame));
+  await (app.srcdoc !== before ? loaded : """ + NEXT_FRAME_JS + """());
 })"""
 
 CLICK_JS = """(async (index, wait, late, redraws) => {
@@ -278,7 +290,7 @@ CLICK_JS = """(async (index, wait, late, redraws) => {
   // for one that does, a later read would see every click as a change. One answer serves the
   // late-error wait and the WARN.
   const reloads = app.srcdoc !== before, changedNow = reloads || live() !== liveBefore;
-  await (reloads ? loaded : new Promise(requestAnimationFrame));
+  await (reloads ? loaded : """ + NEXT_FRAME_JS + """());
   const changed = changedNow || (!redraws && (app.srcdoc !== before || live() !== liveBefore));
   // A render the click changed, reloaded or updated in place, can still throw after this.
   if (changed) await """ + LATE_ERRORS_JS + """(errorsBefore, late);
