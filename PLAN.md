@@ -1196,8 +1196,9 @@ full run.
     that differs when the earlier recommendation is taken on every remaining question. The gap's 95%
     interval, resampled by piece of work, must stay above zero.
   - The newest questions are also reported apart, since his answers have shifted over time.
-- **Handoff.** First STATUS.md is trimmed (Hayden's open call). Then `handoff-check` gets a size check
-  that a repo opts in to, dotclaude first: in a repo that has, it fails a status file over the limit
+- **Handoff.** First STATUS.md is trimmed (done 2026-12-19). Then `handoff-check` gets a size check
+  (built in lane status-size) that a repo opts in to on each device with `lane init --status-limit
+  N`, never a file in the repo (Hayden, 2026-12-19), dotclaude first: in a repo that has, it fails a status file over the limit
   that is longer than at the last commit the repo's main branch holds (for a lane's record, which
   is never committed, over the limit alone). In every other repo it only warns, so no merge or pass
   there stops. Then comes an eval of whether

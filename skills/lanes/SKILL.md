@@ -777,7 +777,7 @@ they run inherit their sandbox.
 
 `ls`, `port`, `new`, `adopt`, `open`, `done`, `park`, `handover`, `go`, `sync`, `sync-main`, `addr` and `lead` have allow rules, so auto mode's classifier never refuses
 them. Each call meets the excluded-command guard first (docs/delegation.md), and the asks on
-`init --setup`, `init --root`, `init --push-ok`, `init --coord-repo` and `done --abandon` still win over
+`init --setup`, `init --root`, `init --push-ok`, `init --coord-repo`, `init --status-limit` and `done --abandon` still win over
 the allow rules.
 
 ## What to write where

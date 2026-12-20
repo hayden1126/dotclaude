@@ -282,7 +282,7 @@ Asks cover what an excluded command could still be made to run or read:
   the project checkout or the sandbox's temp dir and off every denyRead path, so a draft's
   `--body-file` asks nothing (Hayden, 2026-12-01). That check holds only while
   hooks run: a project setting that turns hooks off removes it;
-- `lane init --setup`, `--root` or `--push-ok`, `lane done --abandon`, `codex-delegate --network` and
+- `lane init --setup`, `--root`, `--push-ok` or `--status-limit`, `lane done --abandon`, `codex-delegate --network` and
   `--no-scope` (these wrappers take no abbreviated flag), and the Windows shells.
 
 The wrappers check their own path arguments the same way: `codex-delegate` refuses a `--dir` or
@@ -1294,7 +1294,9 @@ and status single-writer:
 - `lane-identity.sh` and `lane-guard.sh` (Hooks, above) tell each session which lane it is and
   keep it out of other lanes' records.
 - The handoff skill's lane mode updates the lane record, not STATUS.md, and ends with
-  `handoff-check`, which fails on any gap.
+  `handoff-check`, which fails on any gap. A repo opted in on a device with `lane init
+  --status-limit N` also fails a lane record past N lines, and a STATUS.md past N that grew past
+  its copy on main; elsewhere that is a warning.
 
 A repo with no lanes is unchanged. `skills/lanes/SKILL.md` is the operating guide and
 `docs/lanes.md` the design. Run `lane init` once in the main checkout to start.

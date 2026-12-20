@@ -2328,7 +2328,7 @@ $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.toml
                                 the config: root, setup cmd, port range, block, live-lane cap, base
                                 (<remote>/<branch>, default origin/main), locks, autopass,
                                 model, effort, trial-link, trial-locks, lock-tickets,
-                                heavy-<lock>, short-run; written only
+                                heavy-<lock>, short-run, status-limit; written only
                                 by a bare `lane init`
 $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.lead.json
                                 the lead record: the main-checkout session that last acted as
@@ -2443,8 +2443,9 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   asks: `lane init --setup` names the command each new lane runs, `lane init --root` moves where
   lanes live, and `lane done --abandon` closes unmerged work. The push guard's PR adds
   `lane init --push-ok`, which turns on the standing push OKs, and the coordination PR adds
-  `lane init --coord-repo`, which names where `lane sync` pushes this device's ledger. The rest
-  of `lane` asks nothing.
+  `lane init --coord-repo`, which names where `lane sync` pushes this device's ledger. The size
+  check's PR adds `lane init --status-limit`, so no session lifts its own size limit unasked. The
+  rest of `lane` asks nothing.
   The excluded-command guard (docs/delegation.md) then let `ls`, `port`, `new`, `adopt`, `open`, `done`,
   `park`, `handover`, `go`, `sync`, `sync-main`, `addr` and `lead` take allow rules, so the classifier never refuses them: an allow rule skips the
   classifier, and the guard checks each call's git config, PATH and cwd first. The asks
@@ -2718,7 +2719,20 @@ copied as the link), and skips
   commits that neither the base nor any of origin's refs hold, never against one pushed copy:
   a lane that switched off a merged PR's old head once warned of 431 unpushed commits, measured
   against that PR's unpruned copy, and a lane made with `--reuse-branch` would meet the same
-  copy under its own name.
+  copy under its own name. Its size check makes the handoff skill's soft ceiling mechanical: a
+  rule kept only in prose let STATUS.md pass 1,900 lines. A repo opts in per device with
+  `lane init --status-limit N`, a key in the lanes config, never a file in the repo (Hayden,
+  2026-12-19), so nothing lands in a shared repo and no sandboxed command can write it; the
+  flag asks, so a session sets or lifts it only with Hayden's OK at a prompt. There a lane
+  record past N fails, since it is never committed and has no copy to compare with, and a root
+  STATUS.md past N fails only when it runs longer than its copy on the base, read with `git
+  cat-file` and `GIT_NO_LAZY_FETCH` (no textconv, filter or fetch: it runs sandbox-off under
+  park and /pass). So a repo opts in with a long file and passes while the file
+  holds or shrinks. A base that won't resolve, or a limit that isn't a whole number of at least
+  1, fails rather than opting out. Known limit: the base is the checkout's own remote-tracking
+  ref, which a session can move to a longer STATUS.md; the check guards against drift, not a
+  session forging refs, and a fetch puts the ref back. Every other repo gets the same check against 120 lines as a
+  warning. `--closing` skips it: the record is about to be archived.
 - **`lane done`** validates the id and asserts its deletes stay inside `<common-dir>/lanes/`. It
   needs commits past the lane's base, then either a merged PR whose head commit is the branch tip
   (a squash merge) or the tip in the base. An adopted lane's base is a merge-base: with nothing

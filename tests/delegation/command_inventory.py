@@ -408,6 +408,9 @@ OTHER_RULES = [
     Rule("Bash(lane init *--coord-repo*)", "names the repo `lane sync` pushes this device's "
          "lane ledger to", ["lane init --coord-repo https://github.com/o/r",
                             "lane init --device pc --coord-repo git@github.com:o/r"]),
+    Rule("Bash(lane init *--status-limit*)", "sets or lifts handoff-check's size limit, so a "
+         "session could opt itself out", ["lane init --status-limit 0",
+                                          "lane init --cap 3 --status-limit=500"]),
     Rule("Bash(lane done *--abandon*)", "closes a lane with unmerged work",
          ["lane done chart-fix --abandon"]),
     Rule("Bash(codex-delegate *--network*)", "opens the network to the delegated codex",
@@ -471,6 +474,8 @@ SKILL_ASKS = {"lane init --root": "moves where lanes live; the lead runs it once
                                      "repo and machine (CLAUDE.md Boundaries)",
               "lane init --coord-repo": "names where this device's lane ledger is pushed; "
                                         "Hayden okays it once per device",
+              "lane init --status-limit": "opts a repo in to handoff-check's size check, or "
+                                          "out; Hayden okays it once per repo and device",
               "claude stop": "ends a background session that lane done refuses to close",
               "gh pr merge": "a merge waits on Hayden's click (CLAUDE.md Boundaries)",
               "lane done --abandon": "closes unmerged or kept-open work, never in the lead's "
