@@ -870,6 +870,11 @@ class LivePage(TemporaryPages):
         # The template's own render keeps still, so a change that lands after a click counts there.
         still = self.open(self.page(), 1440, 800)
         self.assertFalse(still.evaluate(f"{layout_check.OPEN_WAIT_JS}({layout_check.LATE_ERRORS_MS})"))
+        # An error from before the wait doesn't end it, so the render is still watched for its length.
+        throwing = ticking.replace("</main>", "</main><script>throw new Error('at load')<\\/script>", 1)
+        broken = self.open(self.page([(RENDER_END, throwing)]), 1440, 800)
+        self.assertTrue(broken.evaluate(f"{layout_check.OPEN_WAIT_JS}({layout_check.LATE_ERRORS_MS})"),
+                        "an error at load cut the open wait short")
 
     def test_a_crashed_render_process_is_told_apart_at_once(self):
         browser = layout_check.Browser(BROWSER)

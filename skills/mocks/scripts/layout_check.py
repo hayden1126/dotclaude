@@ -16,9 +16,11 @@ render included (a wrapped dev app). Every button the shell shows is clicked, ea
 a fresh open. Once the page opens, and after each click that changes the render, the
 check waits LATE_ERRORS_MS more for an error that lands after the render loads or
 changes; one thrown later goes unseen, and so can one in a state only the round trip
-reaches. Choices copied with every question on its first option, then its second and
-so on, must paste back each to its own question. A script error during that round trip
-makes it print a SKIP line, since the controls' error line fails the page already.
+reaches. A click counts a change the render makes by the next frame, or, on a render
+that redraws itself on a timer, only one made within the click. Choices copied with
+every question on its first option, then its second and so on, must paste back each to
+its own question. A script error during that round trip makes it print a SKIP line,
+since the controls' error line fails the page already.
 Every page opens on empty storage, so a pick saved by one click never reaches the next
 open. Fit is judged at the page's default Zoom. Zoom
 200% must scroll to and paint twice the render's size; a page with no 200% button,
@@ -223,7 +225,8 @@ LATE_ERRORS_JS = """((seen, late) => new Promise((done) => {
 OPEN_WAIT_JS = """(async (late) => {
   const live = () => document.getElementById("app").contentDocument?.documentElement.outerHTML;
   const before = live();
-  await """ + LATE_ERRORS_JS + """(0, late);
+  // Only a new error ends it: one from the load would cut short the watch on the render.
+  await """ + LATE_ERRORS_JS + """((window.__mockErrors || []).length, late);
   return live() !== before;
 })"""
 
