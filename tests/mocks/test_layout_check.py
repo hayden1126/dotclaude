@@ -629,6 +629,17 @@ class CleanPages(TemporaryPages):
         self.assertEqual(len(warnings), 1, result.stdout)
         self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
 
+    def test_a_render_whose_source_changes_once_after_the_open_warns_on_a_dead_control(self):
+        # The shell's first render() runs while its page is still loading, and every later one after,
+        # so the pre-click alone changes the source here. The click must not read that reload as its
+        # own change.
+        once = (RENDER_END, '</main><p>${document.readyState === "complete" ? "after load" : "at load"}</p></body></html>`;')
+        result = run_check(self.page([UNWIRED, once]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
+        self.assertEqual(len(warnings), 1, result.stdout)
+        self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
+
     def test_a_render_updated_in_place_two_frames_later_warns_only_on_a_dead_control(self):
         # The check waits for the page to hold still after the pre-click and after the click, so the
         # pre-click's late write isn't read as the click's change, and a wired one's late write is.

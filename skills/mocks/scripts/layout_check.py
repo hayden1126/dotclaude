@@ -278,17 +278,20 @@ STILL_JS = """(async (late) => {
 # pick toggles, and a question's pick also clears a shown set, which a fresh open never has. A
 # question's pick is saved to storage, which every open clears. Errors it raises stay in the list.
 # It waits as a click does (CLICK_JS): on a render that redraws itself, only for its microtasks,
-# since only a change made within the click counts there. A render whose source changes on this
-# pick changes it on every call, so any click reloads it and it never gets a WARN: its load isn't
-# waited for.
+# since only a change made within the click counts there. It returns true when the pick reloads the
+# render, whose source then depends on more than its state (the time, or whether the shell has
+# loaded). It doesn't wait for that load: on a render that changes on every call the click's own
+# load replaces it, and CLICK_JS judges the click by the render's source alone.
 PRIME_JS = """(async (button, late, redraws) => {
   const app = document.getElementById("app");
   const pressed = button.closest(".m-seg")?.querySelector('[aria-pressed="true"]');
-  if (!pressed || pressed === button) return;
+  if (!pressed || pressed === button) return false;
   const before = app.srcdoc;
   pressed.click();
   for (let round = 0; round < """ + str(MICROTASK_ROUNDS) + """; round++) await null;
-  if (app.srcdoc === before && !redraws) await """ + STILL_JS + """(late);
+  if (app.srcdoc !== before) return true;
+  if (!redraws) await """ + STILL_JS + """(late);
+  return false;
 })"""
 
 CLICK_JS = """(async (index, wait, late, redraws) => {
@@ -298,7 +301,9 @@ CLICK_JS = """(async (index, wait, late, redraws) => {
   // Only a choice of the render's own is expected to change it: Copy or an info mark never does.
   const expected = !!button.closest(".m-seg") && !button.closest("#c-frame, #c-zoom")
     && button.getAttribute("aria-pressed") !== "true";
-  if (expected) await """ + PRIME_JS + """(button, late, redraws);
+  // True while the pre-click's reload is pending: the page read before the click is the old one, so
+  // only the source can show the click's change.
+  const reloading = expected && await """ + PRIME_JS + """(button, late, redraws);
   const live = () => app.contentDocument?.documentElement?.outerHTML;
   const where = group || button.closest(".m-box")?.querySelector("h2")?.textContent;
   const label = `${button.textContent.trim()} (${where})`, before = app.srcdoc, liveBefore = live();
@@ -310,13 +315,13 @@ CLICK_JS = """(async (index, wait, late, redraws) => {
   // render's can: this evaluation is one task, and a timer needs a task of its own.
   for (let round = 0; round < """ + str(MICROTASK_ROUNDS) + """; round++) await null;
   // On a render that doesn't redraw itself, a change counts until its page holds still, so one put
-  // off a frame or two, or to a timer that fires within them, counts too. One that redraws itself never holds still, and
-  // a later read would see every click as a change, so only a change made by now counts there. One
-  // answer serves the late-error wait and the WARN.
-  const reloads = app.srcdoc !== before, changedNow = reloads || live() !== liveBefore;
+  // off a frame or two, or to a timer that fires within them, counts too. One that redraws itself
+  // never holds still, and a later read would see every click as a change, so only a change made by
+  // now counts there. One answer serves the late-error wait and the WARN.
+  const reloads = app.srcdoc !== before, changedNow = reloads || (!reloading && live() !== liveBefore);
   if (reloads) await loaded;
   else if (!redraws) await """ + STILL_JS + """(late);
-  const changed = changedNow || (!redraws && (app.srcdoc !== before || live() !== liveBefore));
+  const changed = changedNow || (!redraws && (app.srcdoc !== before || (!reloading && live() !== liveBefore)));
   // A render the click changed, reloaded or updated in place, can still throw after this.
   if (changed) await """ + LATE_ERRORS_JS + """(errorsBefore, late);
   return expected && !changed ? label : null;
