@@ -9,6 +9,7 @@ import sys
 import time
 import types
 import unittest
+from unittest import mock
 
 from _fixture import HANDOFF_CHECK, REPO, LanesRepo, fifo_readers
 
@@ -944,6 +945,240 @@ class Lane(Check):
         self.finish()
         self.assertGap(self.check(self.path, "--closing"), "claims not named in the record: #42")
 
+
+
+def sized(n):
+    """A complete status file of exactly n lines (n >= 7): GOOD with filler in Direction."""
+    filler = "".join(f"- Note {i}.\n" for i in range(n - 7))
+    text = GOOD.replace("\n## Notes", filler + "\n## Notes")
+    assert text.count("\n") == n, n
+    return text
+
+
+class StatusSize(Check):
+    """The size check: in a repo opted in with `lane init --status-limit N` a root STATUS.md over
+    N lines may not grow past the base's copy, and a lane record may not run past N at all. Every
+    other repo only warns, against the default."""
+
+    LIMIT = "10"
+
+    def setUp(self):
+        super().setUp()
+        self.started = time.time() - 60  # wall clock
+        self.session(self.main, self.started)
+        self.lane("init", "--status-limit", self.LIMIT)
+
+    def publish(self, n):
+        """STATUS.md at n lines on origin/main, the base."""
+        self.commit("STATUS.md", sized(n), msg="Handoff on main")
+        self.git("push", "-q", "origin", "main")
+
+    def hand_off(self, n):
+        """The main checkout's own handoff: STATUS.md at n lines, committed, not pushed."""
+        self.commit("STATUS.md", sized(n), msg="Handoff")
+
+    def config(self, line):
+        (cfg,) = self.config_files()
+        self.write(cfg, self.read(cfg).replace(f"status-limit = {self.LIMIT}\n", "") + line)
+
+    def test_over_the_limit_and_longer_than_main_fails(self):
+        self.publish(12)
+        self.hand_off(13)
+        code, out = self.check()
+        self.assertGap((code, out), "13 lines, past the limit of 10")
+        self.assertIn("origin/main", out)
+        self.assertIn("12", out)
+        self.assertGap(self.check(None, "--gate"), "past the limit of 10")
+
+    def test_over_the_limit_but_not_longer_than_main_passes(self):
+        # The ratchet: a repo opts in with its STATUS.md already long, and passes while the file
+        # doesn't grow past main's copy.
+        self.publish(14)
+        for n in (13, 14):
+            with self.subTest(n=n):
+                self.hand_off(n)
+                self.assertPasses(self.check())
+
+    def test_under_the_limit_passes_even_when_longer_than_main(self):
+        self.publish(7)
+        self.hand_off(10)
+        self.assertPasses(self.check())
+
+    def test_a_status_file_main_lacks_counts_main_as_empty(self):
+        self.hand_off(11)
+        self.assertGap(self.check(), "11 lines, past the limit of 10, and grew past its copy at "
+                                     "the base (origin/main, 0 lines)")
+
+    def test_a_base_copy_that_is_not_utf8_still_counts(self):
+        # Review round 1: a strict decode read main's copy as unreadable and failed a file that
+        # shrank.
+        text = sized(12).replace("- Note 0.", "- Note caf\xe9.").encode("latin-1")
+        with open(os.path.join(self.main, "STATUS.md"), "wb") as f:
+            f.write(text)
+        self.git("add", "STATUS.md")
+        self.git("commit", "-q", "-m", "Handoff on main")
+        self.git("push", "-q", "origin", "main")
+        self.hand_off(11)
+        self.assertPasses(self.check())
+        self.hand_off(13)
+        self.assertGap(self.check(), "(origin/main, 12 lines)")
+
+    def test_an_unreadable_base_fails_in_an_opted_in_repo(self):
+        self.publish(12)
+        self.hand_off(13)
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        self.assertGap(self.check(), "can't be read to compare: origin/main doesn't resolve")
+
+    def test_a_base_git_cannot_take_fails_without_a_traceback(self):
+        # Review round 2: a NUL in the config's base made subprocess raise ValueError, which
+        # escaped the check.
+        self.publish(12)
+        self.hand_off(13)
+        (cfg,) = self.config_files()
+        text = self.read(cfg)
+        self.assertIn('base = "origin/main"\n', text)
+        for bad in ('"origin/ma\\u0000in"', "5"):  # review round 3: a number crashed too
+            with self.subTest(bad=bad):
+                self.write(cfg, text.replace('base = "origin/main"\n', f"base = {bad}\n"))
+                code, out = self.check()
+                self.assertEqual(code, 1, out)
+                self.assertIn("can't be read to compare", out)
+
+    def test_a_bad_limit_fails_in_place_of_opting_out(self):
+        self.publish(7)
+        self.hand_off(8)
+        self.assertPasses(self.check())
+        for bad in ('"ten"', "0", "-3", "true", "1.5"):
+            with self.subTest(bad=bad):
+                self.config(f"status-limit = {bad}\n")
+                self.assertGap(self.check(), "status-limit")
+                (cfg,) = self.config_files()
+                self.write(cfg, self.read(cfg).replace(f"status-limit = {bad}\n",
+                                                       f"status-limit = {self.LIMIT}\n"))
+
+    def test_not_opted_in_only_warns(self):
+        # Against the default 120. A file in the repo opts nothing in: the opt-in lives in the
+        # device's lanes config only (Hayden, 2026-12-19).
+        self.lane("init", "--status-limit", "0")
+        (cfg,) = self.config_files()
+        self.assertNotIn("status-limit", self.read(cfg))
+        self.commit(".handoff.toml", "status-limit = 10\nstatus_limit = 10\n")
+        self.publish(121)
+        self.hand_off(125)
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("warn  ", out)
+        self.assertIn("125 lines, past the limit of 120", out)
+        self.hand_off(119)
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("past the limit", out)
+
+    def test_a_lane_record_fails_on_the_limit_alone(self):
+        self.lane("new", "chart-fix", "--claim", "42")
+        path = self.lane_path("chart-fix")
+        self.hook("lane-identity.sh", {"session_id": "sess-0001", "cwd": path,
+                                       "source": "startup", "hook_event_name": "SessionStart"})
+        body = self.read(self.record("chart-fix")).replace(
+            "## Next\n", "## Next\n- Write the axis test for #42, then run it.\n")
+        time.sleep(1.05)  # past the session start's one-second resolution
+        self.write(self.record("chart-fix"), body)
+        n = body.count("\n")
+        self.assertGreater(n, 10)
+        self.assertGap(self.check(path), f"{n} lines, past the limit of 10")
+        self.assertGap(self.check(path, "--gate"), "past the limit of 10")
+        # --closing: the record is about to be archived, so its size stops nothing.
+        self.assertPasses(self.check(path, "--closing"))
+        self.lane("init", "--status-limit", str(n))
+        self.assertPasses(self.check(path))
+        self.lane("init", "--status-limit", "0")  # not opted in: at most a warning
+        code, out = self.check(path)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("past the limit", out)  # the template is far under 120
+
+
+class StatusSizePlain(Check):
+    init_lanes = False
+
+    def test_a_plain_repo_only_warns(self):
+        self.session(self.main, time.time() - 60)  # wall clock
+        self.commit("STATUS.md", sized(121))
+        self.git("push", "-q", "origin", "main")
+        self.commit("STATUS.md", sized(130))
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("warn  ", out)
+        self.assertIn("130 lines, past the limit of 120", out)
+
+
+    def test_a_partial_clone_never_fetches_the_base_copy(self):
+        # Review round 1: handoff-check runs sandbox-off under park and /pass, and a lazy fetch
+        # would run the transport the repo's config names. GIT_NO_LAZY_FETCH keeps it local.
+        self.git("config", "uploadpack.allowFilter", "true", cwd=self.origin)
+        self.commit("STATUS.md", sized(121))
+        self.git("push", "-q", "origin", "main")
+        part = os.path.join(self.tmp, "part")
+        self.git("clone", "-q", "--filter=blob:none", f"file://{self.origin}", part,
+                 cwd=self.tmp)
+        self.commit("STATUS.md", sized(122))  # on origin only: the clone lacks this blob
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin", cwd=part)
+        sha = self.git("rev-parse", "origin/main:STATUS.md", cwd=part).strip()
+        missing = subprocess.run(["git", "cat-file", "-e", sha], cwd=part, env=dict(
+            self.env, GIT_NO_LAZY_FETCH="1"), capture_output=True)
+        self.assertNotEqual(missing.returncode, 0, "the clone holds the blob: no case")
+        with open(os.path.join(part, "STATUS.md"), "w") as f:
+            f.write(sized(130))
+        self.git("commit", "-q", "-am", "Handoff", cwd=part)
+        self.session(part, time.time() - 60)  # wall clock
+        code, out = self.check(part)
+        self.assertEqual(code, 0, out)
+        self.assertIn("a partial clone may lack the blob", out)
+        self.assertNotEqual(subprocess.run(["git", "cat-file", "-e", sha], cwd=part, env=dict(
+            self.env, GIT_NO_LAZY_FETCH="1"), capture_output=True).returncode, 0)
+
+    def test_no_transport_runs_on_a_git_without_no_lazy_fetch(self):
+        # Review round 2: GIT_NO_LAZY_FETCH exists only from git 2.44 (the PC runs 2.43), so on
+        # older git a lazy fetch would run the uploadpack the repo's config names, sandbox-off.
+        # GIT_ALLOW_PROTOCOL=none must stop it alone: the variable is dropped here, as such a
+        # git ignores it, and a canary uploadpack shows whether any transport ran.
+        self.git("config", "uploadpack.allowFilter", "true", cwd=self.origin)
+        self.commit("STATUS.md", sized(121))
+        self.git("push", "-q", "origin", "main")
+        part = os.path.join(self.tmp, "part")
+        self.git("clone", "-q", "--filter=blob:none", f"file://{self.origin}", part,
+                 cwd=self.tmp)
+        self.commit("STATUS.md", sized(122))
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin", cwd=part)
+        marker = os.path.join(self.tmp, "uploadpack-ran")
+        canary = os.path.join(self.tmp, "canary")
+        self.write(canary, f'#!/bin/sh\ntouch "{marker}"\nexec git-upload-pack "$@"\n')
+        os.chmod(canary, 0o755)
+        self.git("config", "remote.origin.uploadpack", canary, cwd=part)
+        loader = importlib.machinery.SourceFileLoader("handoff_check", HANDOFF_CHECK)
+        mod = types.ModuleType(loader.name)
+        mod.__file__ = HANDOFF_CHECK
+        loader.exec_module(mod)
+        real = subprocess.run
+        repo = lanelib.resolve(part)
+
+        def gap(drop):
+            def run(*a, **kw):
+                if "env" in kw:
+                    kw["env"] = {k: v for k, v in kw["env"].items() if k not in drop}
+                return real(*a, **kw)
+            with mock.patch.object(mod.subprocess, "run", run), \
+                    mock.patch.dict(os.environ, self.env):
+                return mod.size_gap(repo, None, sized(130))
+
+        out = gap({"GIT_NO_LAZY_FETCH"})
+        self.assertFalse(os.path.exists(marker), "a transport ran")
+        self.assertIn("a partial clone may lack the blob", out[1])
+        # The canary works: with neither variable, the same read fetches through it.
+        out = gap({"GIT_NO_LAZY_FETCH", "GIT_ALLOW_PROTOCOL"})
+        self.assertTrue(os.path.exists(marker), "the canary never ran: no case")
+        self.assertIn("(origin/main, 122 lines)", out[1])
 
 if __name__ == "__main__":
     unittest.main()

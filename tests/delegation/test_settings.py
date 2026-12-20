@@ -1085,7 +1085,8 @@ class Baseline(unittest.TestCase):
         for raw in ("lane done x --abandon", "lane init --setup y", "lane init --root y",
                     "lane init --push-ok", "lane init --cap 3 --push-ok",
                     "lane init --coord-repo https://github.com/o/r",
-                    "lane init --device pc --coord-repo=git@github.com:o/r"):
+                    "lane init --device pc --coord-repo=git@github.com:o/r",
+                    "lane init --status-limit 0", "lane init --status-limit=120"):
             self.assertTrue(matching("ask", raw), raw)
         # Naming the device or the person sends nothing anywhere new.
         self.assertFalse(matching("ask", "lane init --device pc --person Hayden"))
