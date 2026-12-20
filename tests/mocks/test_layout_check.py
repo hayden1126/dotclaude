@@ -12,8 +12,11 @@ saved picks, and fixtures/template-2026-12.html the one from before the compact 
 built from any of them must keep passing. A temp copy gets its own MOCK_ID, as a
 mock built from the template does.
 """
+import ast
+import collections
 import http.server
 import importlib.util
+import json
 import os
 import pathlib
 import re
@@ -66,10 +69,20 @@ GUTTER_RULE = "@media (width < 1101px) { html { scrollbar-gutter: stable; } }"
 STACKED_COLUMNS = ".m-main { display: grid; grid-template-columns: minmax(0, 1fr);"
 STACKED_WIDTH = ": frameEl.parentElement.clientWidth) - 1;"
 RENDER_END = "</main></body></html>`;"
-# A mock that keeps one loaded page and flips an attribute on it for each choice.
+# The render's own timer rewrites its page every 4 ms, so it looks changed at any later read.
+TICKING_RENDER_END = "</main><script>setInterval(() => { document.body.dataset.t = performance.now(); }, 4)<\\/script></body></html>`;"
+def swap(text: str, old: str, new: str) -> str:
+    """One exact replacement: a needle that stops matching fails here, not as a fixture left as it was."""
+    if text.count(old) != 1:
+        raise AssertionError(f"needle matched {text.count(old)} times, not once: {old!r}")
+    return text.replace(old, new)
+
+
+# A mock that keeps one loaded page and flips an attribute on it for each choice. Like any render it
+# runs first before that page loads, so the page as it opens carries no look.
 IN_PLACE_RENDER = """function render(state) {
   window.page ??= draw(state);
-  const look = JSON.stringify([state.mode, state.Density, state.answers]);
+  const look = JSON.stringify([state.mode, state.screen, state.Density, state.answers]);
   document.getElementById("app").contentDocument?.documentElement.setAttribute("data-look", look);
   return window.page;
 }
@@ -78,12 +91,28 @@ function draw(state) {
 # The same mock, with its write to the page put off to a microtask, after the click's own code.
 IN_PLACE_DEFERRED_RENDER = """function render(state) {
   window.page ??= draw(state);
-  const look = JSON.stringify([state.mode, state.Density, state.answers]);
+  const look = JSON.stringify([state.mode, state.screen, state.Density, state.answers]);
   queueMicrotask(() => document.getElementById("app").contentDocument?.documentElement.setAttribute("data-look", look));
   return window.page;
 }
 function draw(state) {
 """
+# The same mock, with its write put off to a timer.
+IN_PLACE_TIMER_RENDER = swap(swap(IN_PLACE_DEFERRED_RENDER, "queueMicrotask(() => document", "setTimeout(() => document"),
+                             '"data-look", look));', '"data-look", look), 0);')
+# The same mock, with its write put off to its own page's next frame, as a page that batches its writes
+# does: those callbacks run after the top page's in each frame.
+IN_PLACE_FRAME_RENDER = swap(
+    IN_PLACE_RENDER, 'document.getElementById("app").contentDocument?.documentElement.setAttribute("data-look", look);',
+    'const win = document.getElementById("app").contentWindow;\n'
+    '  win?.requestAnimationFrame(() => win.document.documentElement.setAttribute("data-look", look));')
+# The same mock, with its write put off two frames, as a page that writes after it paints does.
+IN_PLACE_TWO_FRAME_RENDER = swap(
+    IN_PLACE_RENDER, 'document.getElementById("app").contentDocument?.documentElement.setAttribute("data-look", look);',
+    'const win = document.getElementById("app").contentWindow;\n'
+    '  win?.requestAnimationFrame(() => win.requestAnimationFrame(() => win.document.documentElement.setAttribute("data-look", look)));')
+# A control render() ignores.
+UNWIRED = (CONTROLS_OPEN, CONTROLS_OPEN + '  { label: "Unwired", options: ["One", "Two"] },\n')
 # A render script that throws 300 ms after its page's data-look turns to the corner's Compact.
 LOOK_COMPACT_THROWS = """</main><script>new MutationObserver(() => {
   if (document.documentElement.dataset.look?.includes('"Compact"')) setTimeout(() => { throw new Error('x'); }, 300);
@@ -129,8 +158,10 @@ def extra_groups(count: int) -> str:
 # as it opens. render_in_place_throws_late keeps one loaded page, and its own script throws
 # 300 ms after the corner's Compact flips an attribute on it, so it fails only while a click
 # that changes the render without reloading it waits too. render_in_place_throws_late_deferred
-# flips it in a microtask after the click's own code, so it fails only while a click also counts
-# a change that lands after the click, on a render that doesn't redraw itself.
+# flips it in a microtask after the click's own code, so it fails only while a click counts a
+# change its microtasks make. render_in_place_throws_late_timer flips it on a timer, so it fails
+# only while a click also counts a change that lands by the next frame, on a render that doesn't
+# redraw itself.
 # Each mutant: its edits, the assertion it must fail, and any other assertion
 # that its break also trips by design (a panel that stops scrolling spills past
 # the page, so the page scrolls too).
@@ -252,6 +283,12 @@ MUTANTS = {
     },
     "render_in_place_throws_late_deferred": {
         "edits": [(RENDER_OPEN, IN_PLACE_DEFERRED_RENDER), (RENDER_END, LOOK_COMPACT_THROWS)],
+        "kind": "no script errors",
+        "scope": "controls",
+        "also": set(),
+    },
+    "render_in_place_throws_late_timer": {
+        "edits": [(RENDER_OPEN, IN_PLACE_TIMER_RENDER), (RENDER_END, LOOK_COMPACT_THROWS)],
         "kind": "no script errors",
         "scope": "controls",
         "also": set(),
@@ -381,6 +418,19 @@ class StaticFiles(TemporaryPages):
         covered = {m["kind"] for m in MUTANTS.values()}
         covered |= {kind for m in MUTANTS.values() for kind in m.get("must", ())}
         self.assertEqual(kinds - covered, set())
+
+    def test_no_name_in_the_check_is_set_twice(self):
+        # A second constant of one name replaces the first for every use, the earlier ones included.
+        tree = ast.parse(CHECK.read_text(encoding="utf-8"))
+        names = collections.Counter(target.id for node in tree.body if isinstance(node, ast.Assign)
+                                    for target in node.targets if isinstance(target, ast.Name))
+        self.assertEqual([name for name, count in names.items() if count > 1], [])
+
+    def test_an_error_line_counts_the_errors_it_leaves_out(self):
+        self.assertEqual(layout_check.error_list([]), "none")
+        self.assertEqual(layout_check.error_list(["a", "b"]), "a; b")
+        self.assertEqual(layout_check.error_list(["a", "b", "c", "d"]), "a; b; and 2 more")
+        self.assertEqual(layout_check.error_list([""]), "an error with no message")
 
     def test_no_em_dash_in_shipped_files(self):
         for path in (TEMPLATE, CHECK, pathlib.Path(__file__)):
@@ -541,16 +591,75 @@ class CleanPages(TemporaryPages):
         self.assertRegex(result.stdout, r"WARN controls: Compact \(Density\) changed nothing")
         self.assertEqual(result.stdout.splitlines()[-1], "LAYOUT_OK")
 
+    def test_a_dead_control_warns_on_a_render_that_redraws_itself(self):
+        # A render whose timer rewrites its page looks changed at any later read, so there only a
+        # change made within the click counts. The wired controls (the corner's Density, every
+        # question's options) still change it at once, so the dead one alone warns.
+        result = run_check(self.page([UNWIRED, (RENDER_END, TICKING_RENDER_END)]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "LAYOUT_OK")
+        warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
+        self.assertEqual(len(warnings), 1, result.stdout)
+        self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
+        self.assertIn("a change put off to a timer, a message or the next frame doesn't count", warnings[0])
+
     def test_a_mock_s_own_zoom_group_changes_nothing(self):
         own = CONTROLS_OPEN + '  { label: "Zoom", options: ["Near", "Far"] },\n'
         result = run_check(self.page([(CONTROLS_OPEN, own)]))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertRegex(result.stdout, r"WARN controls: Far \(Zoom\) changed nothing")
 
-    def test_a_render_updated_in_place_does_not_warn(self):
-        result = run_check(self.page([(RENDER_OPEN, IN_PLACE_RENDER)]))
+    def test_a_render_updated_in_place_warns_only_on_a_dead_control(self):
+        # Its page as it opens carries no look, so without the pre-click any first click looked like
+        # a change, a dead control's included.
+        result = run_check(self.page([UNWIRED, (RENDER_OPEN, IN_PLACE_RENDER)]))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("WARN", result.stdout)
+        warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
+        self.assertEqual(len(warnings), 1, result.stdout)
+        self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
+        self.assertNotIn("doesn't count", warnings[0])
+
+    def test_a_render_updated_in_place_on_its_own_frame_warns_only_on_a_dead_control(self):
+        # Its writes land after the top page's frame callbacks: a read on the top page's next frame
+        # missed every wired control's change (b30eaf0 warned on all seven), and the pre-click's own
+        # write landed in time to read as the dead control's change.
+        result = run_check(self.page([UNWIRED, (RENDER_OPEN, IN_PLACE_FRAME_RENDER)]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
+        self.assertEqual(len(warnings), 1, result.stdout)
+        self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
+
+    def test_a_render_whose_source_changes_once_after_the_open_warns_on_a_dead_control(self):
+        # The shell's first render() runs while its page is still loading, and every later one after,
+        # so the pre-click alone changes the source here. The click must not read that reload as its
+        # own change.
+        once = (RENDER_END, '</main><p>${document.readyState === "complete" ? "after load" : "at load"}</p></body></html>`;')
+        result = run_check(self.page([UNWIRED, once]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
+        self.assertEqual(len(warnings), 1, result.stdout)
+        self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
+
+    def test_a_render_updated_in_place_two_frames_later_warns_only_on_a_dead_control(self):
+        # The check waits for the page to hold still after the pre-click and after the click, so the
+        # pre-click's late write isn't read as the click's change, and a wired one's late write is.
+        # Each wait is on the render's own page's frame: on the top page's, the reads see two still
+        # frames before the second-frame write lands.
+        result = run_check(self.page([UNWIRED, (RENDER_OPEN, IN_PLACE_TWO_FRAME_RENDER)]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
+        self.assertEqual(len(warnings), 1, result.stdout)
+        self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
+
+    def test_a_render_updated_in_place_a_microtask_later_warns_only_on_a_dead_control_while_it_redraws(self):
+        # The click's microtasks run before any timer of the render's can, so the change they make
+        # counts as the click's own, ticker or not. The one WARN's words show the ticker was seen.
+        result = run_check(self.page([UNWIRED, (RENDER_OPEN, IN_PLACE_DEFERRED_RENDER), (RENDER_END, TICKING_RENDER_END)]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
+        self.assertEqual(len(warnings), 1, result.stdout)
+        self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
+        self.assertIn("doesn't count", warnings[0])
 
     def test_a_page_hanging_at_load_is_the_page_s_failure(self):
         result = run_check(self.page([(RENDER_OPEN, RENDER_OPEN + "  for (;;) {}\n")]))
@@ -589,6 +698,7 @@ class Mutants(TemporaryPages):
         self.assertLessEqual(mutant.get("must", set()), {l["kind"] for l in failed}, out)
         self.assertLessEqual({l["kind"] for l in failed}, {mutant["kind"]} | mutant["also"], out)
         self.assertRegex(result.stdout.splitlines()[-1], r"^\d+ of \d+ assertions FAILED$")
+        return result
 
     def test_page_collapses(self):
         self.assert_mutant_fails("page_collapses")
@@ -618,7 +728,11 @@ class Mutants(TemporaryPages):
         self.assert_mutant_fails("render_too_small")
 
     def test_render_throws(self):
-        self.assert_mutant_fails("render_throws")
+        # render() throws on every call, so each fresh open in the controls' loop adds errors: the
+        # line names two and counts the rest.
+        result = self.assert_mutant_fails("render_throws")
+        line = [l for l in parsed(result.stdout) if l["scope"].startswith("controls") and l["kind"] == "no script errors"]
+        self.assertRegex(line[0]["got"], r"; and \d+ more$", result.stdout)
 
     def test_one_option_throws(self):
         self.assert_mutant_fails("one_option_throws")
@@ -681,6 +795,9 @@ class Mutants(TemporaryPages):
 
     def test_render_in_place_throws_late_deferred(self):
         self.assert_mutant_fails("render_in_place_throws_late_deferred")
+
+    def test_render_in_place_throws_late_timer(self):
+        self.assert_mutant_fails("render_in_place_throws_late_timer")
 
     def test_frame_clips_render(self):
         self.assert_mutant_fails("frame_clips_render")
@@ -858,7 +975,7 @@ class LivePage(TemporaryPages):
     def test_a_click_that_changes_nothing_never_waits_on_a_render_that_redraws_itself(self):
         # A render whose own timer rewrites its page looks changed at any later read. The wait on the
         # page as it opens tells so, and then only a change made within a click waits for late errors.
-        ticking = "</main><script>setInterval(() => { document.body.dataset.t = performance.now(); }, 4)<\\/script></body></html>`;"
+        ticking = TICKING_RENDER_END
         tab = self.open(self.page([(RENDER_END, ticking)]), 1440, 800)
         self.assertTrue(tab.evaluate(f"{layout_check.OPEN_WAIT_JS}({layout_check.LATE_ERRORS_MS})"),
                         "the open wait didn't see the render redraw itself")
@@ -876,6 +993,54 @@ class LivePage(TemporaryPages):
         self.assertIn("at load", " ".join(broken.evaluate(layout_check.READ_ERRORS_JS)), "no error before the wait")
         self.assertTrue(broken.evaluate(f"{layout_check.OPEN_WAIT_JS}({layout_check.LATE_ERRORS_MS})"),
                         "an error at load cut the open wait short")
+
+    def test_the_pre_click_changes_no_state_on_a_fresh_open(self):
+        # PRIME_JS picks a group's pressed option again. From a fresh open, where every click starts,
+        # that changes nothing the shell shows, on today's template and on the three before it. A
+        # shipped set shows Render shows, so its pressed Mine is picked again too. Storage isn't
+        # compared: a question's pick is saved again there, and every open clears it.
+        titles = re.findall(r'\{ title: "([^"]+)"', self.template)
+        text = "\n".join(["Orders page mock"] + [f"{i}. {t}: {o}" for i, (t, o) in
+                                                  enumerate(zip(titles, ["Plain text", "Drop it", "Show it"]), 1)])
+        shipped = ("const SETS = [];\n", f"const SETS = {json.dumps([{'name': 'Ann', 'text': text}])};\n")
+        snapshot = """(() => ({
+          srcdoc: document.getElementById("app").srcdoc,
+          live: document.getElementById("app").contentDocument?.documentElement.outerHTML,
+          buttons: [...document.querySelectorAll("button, summary")].map((b) => [b.textContent.trim(), b.getAttribute("aria-pressed"), b.className]),
+        }))()"""
+        primed = f"""{layout_check.CONTROLS_JS}.filter((b) => b.closest(".m-seg") && b.getAttribute("aria-pressed") !== "true"
+          && b.closest(".m-seg").querySelector('[aria-pressed="true"]')).length"""
+        for page in (self.page([shipped]), PREVIOUS_TEMPLATE, NOVEMBER_TEMPLATE, DECEMBER_TEMPLATE):
+            with self.subTest(page.name):
+                tab = self.open(page, 1440, 800)
+                if page.name == "page.html":
+                    self.assertFalse(tab.evaluate('document.getElementById("c-view").hidden'), "the shipped set isn't shown")
+                self.assertGreaterEqual(tab.evaluate(primed), 5, "too few options get the pre-click")
+                before = tab.evaluate(snapshot)
+                for index in range(tab.evaluate(f"{layout_check.CONTROLS_JS}.length")):
+                    tab.evaluate(f"{layout_check.PRIME_JS}({layout_check.CONTROLS_JS}[{index}], {layout_check.LATE_ERRORS_MS}, false)")
+                    self.assertEqual(tab.evaluate(snapshot), before, f"the pre-click for button {index} changed the page")
+                self.assertEqual(tab.evaluate(layout_check.READ_ERRORS_JS), [])
+
+    def test_a_render_that_differs_on_every_call_loads_once_a_click(self):
+        # Its source changes on the pre-click too. The pre-click doesn't wait for that load, and the
+        # click's own source change replaces it, so the render loads once a click.
+        tab = self.open(self.page([(RENDER_END, "</main><p>${Math.random()}</p></body></html>`;")]), 1440, 800)
+        compact = tab.evaluate(f'{layout_check.CONTROLS_JS}.findIndex((b) => b.textContent.trim() === "Compact")')
+        self.assertGreaterEqual(compact, 0)
+        tab.evaluate('window.loads = 0; document.getElementById("app").addEventListener("load", () => loads++)')
+        tab.evaluate(f"{layout_check.CLICK_JS}({compact}, {layout_check.LOAD_WAIT_MS}, {layout_check.LATE_ERRORS_MS}, false)")
+        self.assertEqual(tab.evaluate("loads"), 1)
+
+    def test_an_error_the_pre_click_raises_is_counted(self):
+        # render() throws only on the default Density, which only the pre-click for Compact picks.
+        armed = RENDER_OPEN + '  if (window.armed && state.Density === "Comfortable") throw new Error("pre-click");\n'
+        tab = self.open(self.page([(RENDER_OPEN, armed)]), 1440, 800)
+        compact = tab.evaluate(f'{layout_check.CONTROLS_JS}.findIndex((b) => b.textContent.trim() === "Compact")')
+        self.assertGreaterEqual(compact, 0)
+        tab.evaluate("window.armed = true")
+        tab.evaluate(f"{layout_check.CLICK_JS}({compact}, {layout_check.LOAD_WAIT_MS}, {layout_check.LATE_ERRORS_MS}, false)")
+        self.assertIn("pre-click", " ".join(tab.evaluate(layout_check.READ_ERRORS_JS)))
 
     def test_a_crashed_render_process_is_told_apart_at_once(self):
         browser = layout_check.Browser(BROWSER)
