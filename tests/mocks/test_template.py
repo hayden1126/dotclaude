@@ -1223,7 +1223,7 @@ class Template(unittest.TestCase):
             "a tip that isn't text": ([(LEAVE_IT_OUT, LEAVE_IT_OUT + ', tips: { "Show it": 3 }')],
                                       'the tip for "Show it" must be text'),
             "an empty options list": ([questions_edit('  { title: "One", options: [] },')],
-                                      'QUESTIONS[0] ("One") needs options, a list of names or numbers; leave options out'),
+                                      'QUESTIONS[0] ("One") has an empty options list; give it options, or leave options out'),
             "group not a name": ([questions_edit('  { title: "One", options: ["a"], group: 3 },')],
                                  'QUESTIONS[0] ("One"): group must be a name'),
             "a group split": ([questions_edit('  { title: "One", options: ["a"], group: "G" },\n'

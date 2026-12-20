@@ -85,6 +85,7 @@ QUESTIONS_OPEN = "const QUESTIONS = [\n"
 QUESTIONS_CLOSE = "\n];\nconst ABOUT"
 ID_LINE = 'const MOCK_ID = "orders-page-mock";'
 RESET_OPEN = "function resetChoices() {\n"
+REMOVE_FIXED = "  if (set.fixed) return;\n"
 STATUS_TITLE = '{ title: "How should an order\'s status read?"'
 OWN_ID = (ID_LINE, 'const MOCK_ID = "layout-test-mock";')
 
@@ -151,23 +152,24 @@ MUTANTS = {
         "kind": "render fit",
         "also": set(),
     },
+    # The round trip visits every option too, so a throw there stops it as well.
     "render_throws": {
         "edits": [(RENDER_OPEN, RENDER_OPEN + '  throw new Error("x");\n')],
         "kind": "no script errors",
-        "also": {"render fit"},
+        "also": {"render fit", "choices round trip"},
     },
     "one_option_throws": {
         "edits": [(PILLS_LINE, '  if (state.answers[0] === "Plain text") throw new Error("x");\n' + PILLS_LINE)],
         "kind": "no script errors",
         "scope": "controls",
-        "also": set(),
+        "also": {"choices round trip"},
     },
     "option_throws_at_the_defaults_only": {
         "edits": [(PILLS_LINE, '  if (state.frame.label === "Laptop" && state.answers[0] === "Plain text") '
                                'throw new Error("x");\n' + PILLS_LINE)],
         "kind": "no script errors",
         "scope": "controls",
-        "also": set(),
+        "also": {"choices round trip"},
     },
     "zoom_cannot_scroll": {
         "edits": [(FRAME_OVERFLOW, ".m-frame { overflow: clip;")],
@@ -196,7 +198,7 @@ MUTANTS = {
         "edits": [(RENDER_END, """</main>${!pills && summary ? "<script>throw new Error('x')<\\/script>" : ""}</body></html>`;""")],
         "kind": "no script errors",
         "scope": "controls",
-        "also": set(),
+        "also": {"choices round trip"},
     },
     # A shell control outside the top row, the corner and the questions: its handler only runs when
     # the check clicks every button the shell shows.
@@ -226,6 +228,12 @@ MUTANTS = {
     # default pick, so only a round trip of the second options reaches it.
     "option_with_a_trailing_space": {
         "edits": [('options: ["Keep it", "Drop it"]', 'options: ["Keep it", "Drop it "]')],
+        "kind": "choices round trip",
+        "also": set(),
+    },
+    # A pasted set that stays after its remove button: the round trip's own failure branch.
+    "pasted_set_stays": {
+        "edits": [(REMOVE_FIXED, "  if (set.fixed || set.name.startsWith(\"Round trip\")) return;\n")],
         "kind": "choices round trip",
         "also": set(),
     },
@@ -585,6 +593,14 @@ class Mutants(TemporaryPages):
 
     def test_option_with_a_trailing_space(self):
         self.assert_mutant_fails("option_with_a_trailing_space")
+
+    def test_pasted_set_stays(self):
+        self.assert_mutant_fails("pasted_set_stays")
+
+    def test_a_throw_during_the_round_trip_is_named_there(self):
+        result = run_check(self.page(MUTANTS["one_option_throws"]["edits"]))
+        self.assertRegex(result.stdout, r"FAIL round trip [^:]+: choices round trip: option 1 of each question, "
+                                        r"pasted back: a script error stopped it: Uncaught Error: x")
 
     def test_render_script_throws(self):
         self.assert_mutant_fails("render_script_throws")

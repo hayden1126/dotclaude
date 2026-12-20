@@ -715,7 +715,7 @@ def round_trip(tab: Page, counts: list[int]) -> dict:
     def at(k: int, lines: int, problem: str) -> dict:
         return {"problem": f"option {k + 1} of each question, pasted back: {problem}", "lines": lines}
 
-    lines = 0
+    lines, before = 0, len(tab.evaluate(READ_ERRORS_JS))
     for k in range(max(counts, default=0)):
         for i in range(len(counts)):
             tab.evaluate(f"__mockTrip.pick({i}, {k})")
@@ -731,6 +731,9 @@ def round_trip(tab: Page, counts: list[int]) -> dict:
         problem = problem or tab.evaluate("__mockTrip.show()")
         wrong = tab.evaluate(f"__mockTrip.wrong({k})")
         removed = tab.evaluate("__mockTrip.remove()")
+        errors = tab.evaluate(READ_ERRORS_JS)
+        if len(errors) > before:
+            return at(k, lines, f"a script error stopped it: {errors[before]}")
         if problem or wrong:
             return at(k, lines, problem or "; ".join(f'"{title}" doesn\'t show the pasted pick' for title in wrong[:2]))
         if not removed:
