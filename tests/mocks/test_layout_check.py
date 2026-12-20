@@ -214,11 +214,18 @@ MUTANTS = {
         "also": set(),
     },
     # Two questions whose title and option line up: Copy writes "Size: Big: Yes" for the second,
-    # and the paste's longest-title rule maps it to the first. Nothing is listed as unmatched,
-    # but the viewer's own choices, pasted back, outline a pick that differs from theirs.
+    # and the paste's longest-title rule maps it to the first, where it equals the default pick.
+    # Nothing is listed as unmatched; only a pasted pick that differs from the viewer's shows it.
     "option_maps_to_another_question": {
-        "edits": [(QUESTIONS_OPEN, QUESTIONS_OPEN + '  { title: "Size: Big", options: ["No", "Yes"] },\n'
+        "edits": [(QUESTIONS_OPEN, QUESTIONS_OPEN + '  { title: "Size: Big", options: ["Yes", "No"] },\n'
                                    '  { title: "Size", options: ["Big: Yes", "Small"] },\n')],
+        "kind": "choices round trip",
+        "also": set(),
+    },
+    # The paste trims each line, so an option that ends in a space never matches. It isn't a
+    # default pick, so only a round trip of the second options reaches it.
+    "option_with_a_trailing_space": {
+        "edits": [('options: ["Keep it", "Drop it"]', 'options: ["Keep it", "Drop it "]')],
         "kind": "choices round trip",
         "also": set(),
     },
@@ -575,6 +582,9 @@ class Mutants(TemporaryPages):
 
     def test_option_maps_to_another_question(self):
         self.assert_mutant_fails("option_maps_to_another_question")
+
+    def test_option_with_a_trailing_space(self):
+        self.assert_mutant_fails("option_with_a_trailing_space")
 
     def test_render_script_throws(self):
         self.assert_mutant_fails("render_script_throws")

@@ -13,8 +13,8 @@ failed before the hooks appeared. A WARN line names a control that changed nothi
 in the render, or a copy of the template that kept the template's MOCK_ID; it doesn't
 fail. Script errors count from every frame, a frame from another origin inside the
 render included (a wrapped dev app). Every button the shell shows is clicked, each from
-a fresh open, and the viewer's own copied choices must paste back with every line
-matched. Every page opens on empty storage, so a pick saved by one click never reaches
+a fresh open, and choices copied with every question on its first option, then its
+second and so on, must paste back each to its own question. Every page opens on empty storage, so a pick saved by one click never reaches
 the next open. Fit is judged at the page's default Zoom. Zoom
 200% must scroll to and paint twice the render's size; a page with no 200% button,
 built from the template before the corner zoom, skips that assertion. Python
@@ -215,9 +215,11 @@ CLICK_JS = """(async (index, wait) => {
   return expected && app.srcdoc === before && live() === liveBefore ? label : null;
 })"""
 
-# Copies the viewer's own choices, pastes them back as a set, shows it and removes it, as
-# a viewer comparing picks does. Shown, the set must outline no pick as differing from the
-# viewer's: a line the paste maps to another question would. Returns null on a page with
+# Round trips through Copy choices and the paste, as a viewer comparing picks does: once for
+# each option number k, every question is set to its k-th option and copied, the viewer's own
+# picks move one option on, and the text is pasted back as a set and shown. Each question with
+# two options or more must then outline exactly its k-th option as the set's pick: a line that
+# maps to no question, or to another one, leaves one without. Returns null on a page with
 # nothing to copy, or from a template before pasted sets. Each step that changes the render
 # waits for its load.
 ROUND_TRIP_JS = """(async (wait) => {
@@ -230,31 +232,54 @@ ROUND_TRIP_JS = """(async (wait) => {
     act();
     await (app.srcdoc === before ? new Promise(requestAnimationFrame) : loaded);
   };
+  const questions = () => [...document.querySelectorAll("#questions .m-box")]
+    .map((box) => ({ title: box.querySelector("h2")?.textContent.trim(), options: [...box.querySelectorAll(".m-seg button")] }))
+    .filter((q) => q.options.length);
+  // Read the panel afresh for each question: a click may redraw it.
+  const pick = async (k) => {
+    for (let i = 0; i < questions().length; i += 1) {
+      const options = questions()[i].options, button = options[k % options.length];
+      if (button.getAttribute("aria-pressed") !== "true") await step(() => button.click());
+    }
+  };
   let text = null;
   Object.defineProperty(navigator, "clipboard", { configurable: true,
     value: { writeText: (t) => { text = t; return Promise.resolve(); } } });
-  $("copy").click();
-  if (typeof text !== "string") return { problem: "Copy choices wrote nothing" };
-  const lines = text.split("\\n").length - 1;
-  $("compare").open = true;
-  $("paste").value = text;
-  $("paste-name").value = "Round trip";
-  await step(() => $("paste-add").click());
-  // The last removable row: a shipped set named "Round trip" makes the paste "Round trip 2".
-  const row = [...$("sets").querySelectorAll(".m-set")]
-    .filter((r) => r.querySelector(".m-drop") && r.querySelector("b")?.textContent.startsWith("Round trip")).pop();
-  if (!row) return { problem: `no set appeared: ${$("paste-note").textContent || "no note"}`, lines };
-  const name = row.querySelector("b").textContent;
-  const after = row.nextElementSibling;
-  const unmatched = after?.matches(".m-unmatched") ? [...after.querySelectorAll("li")].map((li) => li.textContent) : [];
-  const show = [...document.querySelectorAll("#c-view button")].find((b) => b.textContent === name);
-  if (show) await step(() => show.click());
-  const outlined = [...document.querySelectorAll("#questions .m-theirs")].map((b) => b.textContent);
-  await step(() => row.querySelector(".m-drop").click());
-  const gone = ![...$("sets").querySelectorAll(".m-set b")].some((b) => b.textContent === name);
-  return { lines, unmatched, problem: !show ? "its Render shows button is missing"
-    : outlined.length ? `your own choices, pasted back, differ at ${outlined.join(", ")}`
-    : !gone ? "it could not be removed" : "" };
+  const most = Math.max(0, ...questions().map((q) => q.options.length));
+  let lines = 0;
+  for (let k = 0; k < most; k += 1) {
+    await pick(k);
+    text = null;
+    $("copy").click();
+    if (typeof text !== "string") return { problem: "Copy choices wrote nothing" };
+    lines += text.split("\\n").length - 1;
+    await pick(k + 1);
+    $("compare").open = true;
+    $("paste").value = text;
+    $("paste-name").value = "Round trip";
+    await step(() => $("paste-add").click());
+    // The last removable row: a shipped set named "Round trip" makes the paste "Round trip 2".
+    const row = [...$("sets").querySelectorAll(".m-set")]
+      .filter((r) => r.querySelector(".m-drop") && r.querySelector("b")?.textContent.startsWith("Round trip")).pop();
+    if (!row) return { problem: `no set appeared: ${$("paste-note").textContent || "no note"}`, lines };
+    const name = row.querySelector("b").textContent;
+    const after = row.nextElementSibling;
+    const unmatched = after?.matches(".m-unmatched") ? [...after.querySelectorAll("li")].map((li) => li.textContent) : [];
+    const show = [...document.querySelectorAll("#c-view button")].find((b) => b.textContent === name);
+    if (!show) return { problem: "its Render shows button is missing", lines };
+    await step(() => show.click());
+    const wrong = questions().filter((q) => q.options.length > 1).filter((q) => {
+      const outlined = q.options.filter((b) => b.classList.contains("m-theirs"));
+      return outlined.length !== 1 || outlined[0] !== q.options[k % q.options.length];
+    }).map((q) => q.title);
+    await step(() => row.querySelector(".m-drop").click());
+    if ([...$("sets").querySelectorAll(".m-set b")].some((b) => b.textContent === name))
+      return { problem: "a pasted set could not be removed", lines };
+    if (unmatched.length || wrong.length)
+      return { problem: `option ${k + 1} of each question, pasted back: `
+        + [...unmatched, ...wrong.map((title) => `"${title}" doesn't show the pasted pick`)].slice(0, 2).join("; "), lines };
+  }
+  return { problem: "", lines, trips: most };
 })"""
 
 
@@ -692,8 +717,8 @@ def check_zoom(report: Report, browser: Browser, url: str):
 def check_controls(report: Report, browser: Browser, url: str):
     """Click each button the shell shows on a fresh page, so each option runs from the
     defaults a viewer opens on, not after every earlier click. render() runs per click,
-    so a throw on one option shows only here. Then one round trip of the viewer's own
-    choices through Copy and the paste, whose lines must all match the page's questions."""
+    so a throw on one option shows only here. Then the round trips through Copy and the
+    paste (ROUND_TRIP_JS)."""
     tab = Page(browser)
     tab.open(url, *CONTROLS_SIZE)
     count = tab.evaluate(f"{CONTROLS_JS}.length")
@@ -709,11 +734,9 @@ def check_controls(report: Report, browser: Browser, url: str):
     scope = "controls {}x{}, {} buttons".format(*CONTROLS_SIZE, count)
     report.check(scope, "no script errors", not errors, "; ".join(errors[:2]) or "none")
     if trip is not None:
-        unmatched = trip.get("unmatched", [])
-        report.check("round trip {}x{}".format(*CONTROLS_SIZE), "choices round trip",
-                     not trip["problem"] and not unmatched,
-                     trip["problem"] or ("; ".join(unmatched[:2]) if unmatched
-                                         else f"{trip['lines']} line{'s' * (trip['lines'] != 1)} pasted back, all matched"))
+        scope = "round trip {}x{}".format(*CONTROLS_SIZE)
+        report.check(scope, "choices round trip", not trip["problem"],
+                     trip["problem"] or f"{trip['trips']} round trips, {trip['lines']} lines pasted back, every one matched")
     for label in filter(None, unchanged):
         print(f"WARN controls: {label} changed nothing in the render; fine if it only shows beside another "
               "option or on another screen")
