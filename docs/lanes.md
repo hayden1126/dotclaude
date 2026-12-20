@@ -2754,6 +2754,15 @@ copied as the link), and skips
   - **pty host:** a process whose children are all background jobs (the supervisor's
     `bg-pty-host`); it ends with its job.
 
+  A job is weighed like a session: busy or waiting refuses, and so does a turn after the
+  record in its transcript. Its transcript appears only at its first turn (then carrying the
+  turns it was forked from, with their times), so until then the turn check reads the
+  transcript its argv's `--resume` names, under Claude Code's projects dir: `/background` ends
+  the host, whose turns would otherwise go unread. `claude stop` runs from `/` with PATH's
+  absolute entries alone, before the round that sweeps claude-restore's entries, so a stop
+  that fails forgets no session. `park --self` from a job refuses, naming `lane park <id>`:
+  only the supervisor ends a job, and this command with it.
+
   A session moved to the background with `←` forks into a background job and keeps its
   interactive process as a front end, its session file naming the job (`parkedJobId`). That
   file's own status freezes at the move and stays frozen (a prompt typed in that pane runs in

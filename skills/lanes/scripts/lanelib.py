@@ -2644,19 +2644,25 @@ def unparked(files: list[dict]) -> list[dict]:
     showed each step (its .lane/artifacts/repro-mac). A job file whose process is gone (a crash
     left it) is no job, where pids are in sight; one that can't be told counts as live, so its
     status, busy or not, still holds the host."""
-    jobs = {s["jobId"]: s for s in files
-            if s.get("kind") == "bg" and isinstance(s.get("jobId"), str)}
+    jobs = {}  # jobId -> its files
+    for s in files:
+        if s.get("kind") == "bg" and isinstance(s.get("jobId"), str):
+            jobs.setdefault(s["jobId"], []).append(s)
     out = []
     for s in files:
         job = s.get("parkedJobId")
         if isinstance(job, str) and SID.fullmatch(job) and s.get("kind") != "bg":
-            live = jobs.get(job)
-            if live is not None and pids_visible():
+            live = None
+            for cand in jobs.get(job, []):  # a live one over a stale one with the same id
+                if not pids_visible():
+                    live = live or cand
+                    continue
                 try:
-                    if session_state(live) is None:
-                        live = None
+                    if session_state(cand) is not None:
+                        live = cand
+                        break
                 except CantTell:
-                    pass
+                    live = live or cand
             s = dict(s, parkedStatus=s.get("status"),
                      status=live.get("status") if live else "idle")
         out.append(s)

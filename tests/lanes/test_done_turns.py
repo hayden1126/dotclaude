@@ -318,6 +318,32 @@ class DoneTurns(test_cli.Fakes):
         os.utime(self.record("chart-fix"), (later, later))
         self.assertClosed(self.lane("done", "chart-fix"))
 
+    def test_a_job_whose_host_exited_is_weighed_by_the_transcript_it_forked(self):
+        # `/background` ends the host; the job's own transcript appears only at its first turn,
+        # so Hayden's turn after the record is in the source's alone (lane lane-bg's review).
+        self.fake_claude_stop()
+        self.transcript_of(typed(self.w + 60))
+        pty, job = self.bg_job(forked_from=self.tpath)
+        p = self.run_lane("done", "chart-fix")
+        self.assertIn(f"lane chart-fix's session {SID} took a turn", p.stderr)
+        self.assertRefusedUntouched(p, pty, job)
+        later = self.w + 120
+        os.utime(self.record("chart-fix"), (later, later))
+        out = self.lane("done", "chart-fix")
+        self.assertIn(f"stopped background job {self.BG_JOB}", out)
+        self.assertClosed(out)
+
+    def test_a_jobs_own_turn_after_the_record_refuses(self):
+        self.fake_claude_stop()
+        (claude,) = self.claude()
+        self.transcript_of()
+        pty, job = self.bg_job(forked_from=self.tpath)
+        self.transcript_of(typed(self.w + 60), path=os.path.join(
+            self.home, ".claude", "projects", "-proj", f"{self.BG_SID}.jsonl"))
+        p = self.run_lane("done", "chart-fix")
+        self.assertIn(f"lane chart-fix's session {self.BG_SID} took a turn", p.stderr)
+        self.assertRefusedUntouched(p, claude, pty, job)
+
     def test_what_is_no_turn_never_refuses(self):
         self.claude()
         self.transcript_of(typed(self.w - 60), *not_turns(self.w + 60))

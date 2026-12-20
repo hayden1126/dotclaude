@@ -1911,6 +1911,7 @@ FAKE = r'''
   session   {file, sid}: Claude Code's session file it writes for itself (pid, procStart)
   procmac   the path of procmac.py, set on macOS only: session's procStart is then its start
             as a ctime string, as Claude Code writes it there (no /proc/self/stat)
+  tail      extra argv after the config, ignored (a background job's `--resume <transcript>`)
 It prints "ready <pid> <its descendants' pids>" once set up, then sleeps."""
 import json, os, signal, subprocess, sys, threading, time
 
@@ -1967,8 +1968,8 @@ if held and cfg.get("release"):
     threading.Thread(target=release, daemon=True).start()
 pids = []
 for child in cfg.get("children", []):
-    p = subprocess.Popen([sys.executable, __file__, json.dumps(child)], cwd=child["cwd"],
-                         env=child["env"], stdout=subprocess.PIPE, text=True)
+    p = subprocess.Popen([sys.executable, __file__, json.dumps(child), *child.get("tail", [])],
+                         cwd=child["cwd"], env=child["env"], stdout=subprocess.PIPE, text=True)
     pids += p.stdout.readline().split()[1:]
 print("ready", os.getpid(), *pids, flush=True)
 if then := cfg.get("then"):
@@ -2014,8 +2015,8 @@ class Fakes(LanesRepo):
 
     def start(self, cfg) -> list[int]:
         """Start the fake cfg describes; its pid, then its descendants' pids."""
-        p = subprocess.Popen([sys.executable, self.fake_py, json.dumps(cfg)], cwd=cfg["cwd"],
-                             env=cfg["env"], stdout=subprocess.PIPE, text=True)
+        p = subprocess.Popen([sys.executable, self.fake_py, json.dumps(cfg), *cfg.get("tail", [])],
+                             cwd=cfg["cwd"], env=cfg["env"], stdout=subprocess.PIPE, text=True)
         self.addCleanup(p.wait, 10)
         self.addCleanup(p.stdout.close)
         pids = [int(x) for x in p.stdout.readline().split()[1:]]
@@ -2090,11 +2091,13 @@ class Fakes(LanesRepo):
     BG_SID = "sess-bgjob-0002"
     BG_JOB = BG_SID[:8]  # Claude Code's job id is its session id's first 8 characters
 
-    def bg_job(self, sid=BG_SID, job=None, status="idle"):
+    def bg_job(self, sid=BG_SID, job=None, status="idle", forked_from=None):
         """A background job as Claude Code 2.1.353's supervisor runs it (.lane/artifacts of lane
         lane-bg, repro-mac): a pty host in the lane, and under it the job's claude with a
-        session file `kind: bg` and its jobId. (pty host pid, job pid)."""
-        host, pid = self.start(self.fake(self.path, children=[self.fake(self.path)]))
+        session file `kind: bg` and its jobId, started with `--fork-session --resume
+        <forked_from>` when given (a transcript path). (pty host pid, job pid)."""
+        tail = ["--fork-session", "--resume", forked_from] if forked_from else []
+        host, pid = self.start(self.fake(self.path, children=[self.fake(self.path, tail=tail)]))
         self.session_file(pid, sid, kind="bg", jobId=self.BG_JOB if job is None else job,
                           status=status)
         return host, pid
@@ -3095,6 +3098,7 @@ class Close(Fakes):
         log = self.fake_claude_stop("fail")
         host = self.parked_host()
         pty, job = self.bg_job()
+        entry = self.open_session_entry(self.SID, self.path)  # claude-restore's, for the host
         p = self.run_lane("done", "chart-fix", "--abandon")
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn(f"`claude stop {self.BG_JOB}` failed (exit 1: can't reach the "
@@ -3103,6 +3107,7 @@ class Close(Fakes):
         for pid in (host, pty, job):
             self.assertTrue(self.alive(pid), pid)
         self.assertEqual(self.lane_json("chart-fix")["state"], "closing")
+        self.assertTrue(os.path.exists(entry))  # nothing ended, so nothing is forgotten
         self.env["FAKE_CLAUDE_STOP"] = ""
         self.lane("done", "chart-fix", "--abandon")
         self.assertEqual(self.read(log).splitlines(), [f"stop {self.BG_JOB}"] * 2)
