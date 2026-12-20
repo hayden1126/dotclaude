@@ -42,7 +42,7 @@ LAST_ORDER_QUESTION = "Should a customer's last order show in the list?"
 ID_LINE = 'const MOCK_ID = "orders-page-mock";'
 DETAIL_ONLY_A = "Which order should the list open with?"
 SUMMARY_DETAIL = 'detail: "It answers the first question most people bring to this page, but it pushes the list down on a laptop."'
-STATUS_TIPS = 'tips: { Pill: "A grey rounded label behind the word.", "Plain text": "The word alone, in the row\'s own colour." }'
+STATUS_TIPS = 'tips: { Pill: "A gray rounded label behind the word.", "Plain text": "The word alone, in the row\'s own color." }'
 DETAILS_LINE = 'const DETAILS = "tip";\n'
 SETS_LINE = 'const SETS = [];\n'
 COMPARE_KEY = "mocks:compare:orders-page-mock"
@@ -956,7 +956,7 @@ class Template(unittest.TestCase):
         tab.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9})
         tab.evaluate(f'document.querySelector("{pill}").focus()')
         after = f'getComputedStyle(document.querySelector("{pill}"), "::after").content'
-        self.assertIn("grey rounded label", tab.evaluate(after))
+        self.assertIn("gray rounded label", tab.evaluate(after))
         tab.evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
         self.assertEqual(tab.evaluate(after), "none")
 
@@ -976,7 +976,7 @@ class Template(unittest.TestCase):
         tab.evaluate(f'document.querySelector("{pill}").blur()')
         tab.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9})
         tab.evaluate(f'document.querySelector("{pill}").focus()')
-        self.assertIn("grey rounded label", tab.evaluate(after), "a new visit opens it")
+        self.assertIn("gray rounded label", tab.evaluate(after), "a new visit opens it")
 
     def test_a_tab_that_failed_a_write_never_wipes_another_tab_s_sets(self):
         tab = self.open()

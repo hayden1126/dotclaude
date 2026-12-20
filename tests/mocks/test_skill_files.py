@@ -59,6 +59,13 @@ class Files(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertNotIn(EM_DASH, read(path))
 
+    def test_us_spellings(self):
+        # Team repos that copy the template and the check require US English in what people read.
+        uk = re.compile(r"\b(grey|colour|honour|behaviour|favour|centre|organis|recognis)", re.I)
+        for path in skill_files():
+            with self.subTest(path=path):
+                self.assertEqual(uk.findall(read(path)), [])
+
     def test_the_frontend_skill_points_here(self):
         text = read(os.path.join(REPO, "skills", "frontend-ui-discipline", "SKILL.md"))
         self.assertRegex(text, r"`mocks`")

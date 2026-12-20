@@ -18,7 +18,7 @@ When the project has its own `.claude/skills/mocks/` (a team's copy, which never
    - `MOCK_ID` is a short name no other mock uses, starting with the project's name, such as `shop-orders-page`: every mock opened from local files shares one browser storage. Keep it across versions: a viewer's picks are saved under it. The check warns when a copy keeps the template's own.
    - `render(state)` returns the full HTML of the screen, built from the project's own tokens, fonts and real screens.
    - `FRAMES` are the device sizes. The render sits in an iframe of that size, so its media queries see the frame's width.
-   - `MODES` are the themes `render` honours through `state.mode`. One entry hides the Mode buttons.
+   - `MODES` are the themes `render` honors through `state.mode`. One entry hides the Mode buttons.
    - `SCREENS` are the screens the mock shows, as a top-row group; `render` gets `state.screen`. Leave it out, or give one entry, and the group hides.
    - `QUESTIONS` holds each decision the mock exists to settle, with `options` that switch the render live, and a `detail` that explains it. Each of these is optional:
      - `screens: [...]` lists where the question's subject shows. Changing its answer jumps to the first listed screen when the current one isn't listed, and its title gets a chip for each screen, which jumps there.
