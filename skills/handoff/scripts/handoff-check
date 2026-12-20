@@ -305,7 +305,8 @@ def size_gap(repo: lanelib.Repo, lane: dict | None, text: str) -> tuple[bool, st
     fix = "collapse finished tracks to pointers (the handoff skill's soft ceiling)"
     if lane:  # the record is never committed: no copy to compare with
         return opted, f"size: the lane record runs {n} lines, past the limit of {limit}: {fix}"
-    base = cfg.get("base", "origin/main")
+    # A hand-edited `base = 5` is no ref: as text it fails to resolve, never a traceback.
+    base = str(cfg.get("base", "origin/main"))
     ref = base if base.startswith("refs/") else f"refs/remotes/{base}"
     rel = os.path.relpath(lanelib.status_path(repo, None), repo.toplevel)
     # Sandbox-off under park and /pass: cat-file, not show, runs no textconv or filter. A

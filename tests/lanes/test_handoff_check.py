@@ -9,6 +9,7 @@ import sys
 import time
 import types
 import unittest
+from unittest import mock
 
 from _fixture import HANDOFF_CHECK, REPO, LanesRepo, fifo_readers
 
@@ -1036,10 +1037,12 @@ class StatusSize(Check):
         (cfg,) = self.config_files()
         text = self.read(cfg)
         self.assertIn('base = "origin/main"\n', text)
-        self.write(cfg, text.replace('base = "origin/main"\n', 'base = "origin/ma\\u0000in"\n'))
-        code, out = self.check()
-        self.assertEqual(code, 1, out)
-        self.assertIn("can't be read to compare", out)
+        for bad in ('"origin/ma\\u0000in"', "5"):  # review round 3: a number crashed too
+            with self.subTest(bad=bad):
+                self.write(cfg, text.replace('base = "origin/main"\n', f"base = {bad}\n"))
+                code, out = self.check()
+                self.assertEqual(code, 1, out)
+                self.assertIn("can't be read to compare", out)
 
     def test_a_bad_limit_fails_in_place_of_opting_out(self):
         self.publish(7)
@@ -1133,6 +1136,49 @@ class StatusSizePlain(Check):
         self.assertIn("a partial clone may lack the blob", out)
         self.assertNotEqual(subprocess.run(["git", "cat-file", "-e", sha], cwd=part, env=dict(
             self.env, GIT_NO_LAZY_FETCH="1"), capture_output=True).returncode, 0)
+
+    def test_no_transport_runs_on_a_git_without_no_lazy_fetch(self):
+        # Review round 2: GIT_NO_LAZY_FETCH exists only from git 2.44 (the PC runs 2.43), so on
+        # older git a lazy fetch would run the uploadpack the repo's config names, sandbox-off.
+        # GIT_ALLOW_PROTOCOL=none must stop it alone: the variable is dropped here, as such a
+        # git ignores it, and a canary uploadpack shows whether any transport ran.
+        self.git("config", "uploadpack.allowFilter", "true", cwd=self.origin)
+        self.commit("STATUS.md", sized(121))
+        self.git("push", "-q", "origin", "main")
+        part = os.path.join(self.tmp, "part")
+        self.git("clone", "-q", "--filter=blob:none", f"file://{self.origin}", part,
+                 cwd=self.tmp)
+        self.commit("STATUS.md", sized(122))
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin", cwd=part)
+        marker = os.path.join(self.tmp, "uploadpack-ran")
+        canary = os.path.join(self.tmp, "canary")
+        self.write(canary, f'#!/bin/sh\ntouch "{marker}"\nexec git-upload-pack "$@"\n')
+        os.chmod(canary, 0o755)
+        self.git("config", "remote.origin.uploadpack", canary, cwd=part)
+        loader = importlib.machinery.SourceFileLoader("handoff_check", HANDOFF_CHECK)
+        mod = types.ModuleType(loader.name)
+        mod.__file__ = HANDOFF_CHECK
+        loader.exec_module(mod)
+        real = subprocess.run
+        repo = lanelib.resolve(part)
+
+        def gap(drop):
+            def run(*a, **kw):
+                if "env" in kw:
+                    kw["env"] = {k: v for k, v in kw["env"].items() if k not in drop}
+                return real(*a, **kw)
+            with mock.patch.object(mod.subprocess, "run", run), \
+                    mock.patch.dict(os.environ, self.env):
+                return mod.size_gap(repo, None, sized(130))
+
+        out = gap({"GIT_NO_LAZY_FETCH"})
+        self.assertFalse(os.path.exists(marker), "a transport ran")
+        self.assertIn("a partial clone may lack the blob", out[1])
+        # The canary works: with neither variable, the same read fetches through it.
+        out = gap({"GIT_NO_LAZY_FETCH", "GIT_ALLOW_PROTOCOL"})
+        self.assertTrue(os.path.exists(marker), "the canary never ran: no case")
+        self.assertIn("(origin/main, 122 lines)", out[1])
 
 if __name__ == "__main__":
     unittest.main()
