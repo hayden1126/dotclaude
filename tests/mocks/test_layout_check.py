@@ -86,6 +86,7 @@ QUESTIONS_CLOSE = "\n];\nconst ABOUT"
 ID_LINE = 'const MOCK_ID = "orders-page-mock";'
 RESET_OPEN = "function resetChoices() {\n"
 REMOVE_FIXED = "  if (set.fixed) return;\n"
+PASTE_OPEN = "function pasteChoices() {\n"
 STATUS_TITLE = '{ title: "How should an order\'s status read?"'
 OWN_ID = (ID_LINE, 'const MOCK_ID = "layout-test-mock";')
 
@@ -234,6 +235,14 @@ MUTANTS = {
     "pasted_set_stays": {
         "edits": [(REMOVE_FIXED, "  if (set.fixed || set.name.startsWith(\"Round trip\")) return;\n")],
         "kind": "choices round trip",
+        "also": set(),
+    },
+    # Only the round trip reaches the paste's Add (it sits in a closed <details>): its throw must
+    # fail the controls' error line, while the round trip itself only says SKIP.
+    "paste_throws": {
+        "edits": [(PASTE_OPEN, PASTE_OPEN + '  throw new Error("x");\n')],
+        "kind": "no script errors",
+        "scope": "controls",
         "also": set(),
     },
     "frame_clips_render": {
@@ -597,11 +606,18 @@ class Mutants(TemporaryPages):
         self.assert_mutant_fails("pasted_set_stays")
 
     def test_a_throw_during_the_round_trip_skips_it_and_names_the_step(self):
-        # The default is "Pill"; the throw comes when the round trip moves the viewer on to "Plain text".
-        result = run_check(self.page(MUTANTS["one_option_throws"]["edits"]))
-        self.assertRegex(result.stdout, r"(?m)^SKIP round trip [^:]+: a script error stopped it while moving "
-                                        r"your own picks one option on: Uncaught Error: x;")
-        self.assertNotIn("choices round trip", result.stdout)
+        # one_option_throws: the default is "Pill", and the throw comes when the round trip moves the
+        # viewer on to "Plain text". paste_throws: the paste's Add throws.
+        for name, step in (("one_option_throws", "moving your own picks one option on"),
+                           ("paste_throws", "pasting them back")):
+            with self.subTest(name):
+                result = run_check(self.page(MUTANTS[name]["edits"]))
+                self.assertRegex(result.stdout, rf"(?m)^SKIP round trip [^:]+: a script error stopped it while "
+                                                rf"{step}: Uncaught Error: x;")
+                self.assertNotIn("choices round trip", result.stdout)
+
+    def test_paste_throws(self):
+        self.assert_mutant_fails("paste_throws")
 
     def test_render_script_throws(self):
         self.assert_mutant_fails("render_script_throws")
