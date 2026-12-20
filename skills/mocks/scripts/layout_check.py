@@ -17,12 +17,13 @@ a fresh open. Once the page opens, and after each click that changes the render,
 check waits LATE_ERRORS_MS more for an error that lands after the render loads or
 changes; one thrown later goes unseen, and so can one in a state only the round trip
 reaches. A click counts a change the render makes by the next frame, or, on a render
-that redraws itself on a timer, only one made within the click. Choices copied with
-every question on its first option, then its second and so on, must paste back each to
-its own question. A script error during that round trip makes it print a SKIP line,
-since the controls' error line fails the page already.
-Every page opens on empty storage, so a pick saved by one click never reaches the next
-open. Fit is judged at the page's default Zoom. Zoom
+that changed its own page during the wait as the page opened (one that redraws itself
+on a timer, say), only one made within the click. Choices copied with every question
+on its first option, then its second and so on, must paste back each to its own
+question. A script error during that round trip makes it print a SKIP line, since the
+controls' error line fails the page already. Every page opens on empty storage, so a
+pick saved by one click never reaches the next open. Fit is judged at the page's
+default Zoom. Zoom
 200% must scroll to and paint twice the render's size; a page with no 200% button,
 built from the template before the corner zoom, skips that assertion. Python
 standard library only.

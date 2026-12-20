@@ -873,6 +873,7 @@ class LivePage(TemporaryPages):
         # An error from before the wait doesn't end it, so the render is still watched for its length.
         throwing = ticking.replace("</main>", "</main><script>throw new Error('at load')<\\/script>", 1)
         broken = self.open(self.page([(RENDER_END, throwing)]), 1440, 800)
+        self.assertIn("at load", " ".join(broken.evaluate(layout_check.READ_ERRORS_JS)), "no error before the wait")
         self.assertTrue(broken.evaluate(f"{layout_check.OPEN_WAIT_JS}({layout_check.LATE_ERRORS_MS})"),
                         "an error at load cut the open wait short")
 
