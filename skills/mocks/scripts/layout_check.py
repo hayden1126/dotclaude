@@ -215,8 +215,8 @@ SCROLL_RESET_JS = """(() => {
 # button's label when a choice that should reach the render left it unchanged.
 # Size and the corner's Zoom act on the frame, so they never need to. The live DOM counts as well
 # as srcdoc: a mock may keep one loaded page and flip attributes on it, to hold its
-# scroll position between looks. While a reload the pre-click caused is pending, only srcdoc
-# counts (CLICK_JS).
+# scroll position between looks. When the pre-click reloaded the render, only srcdoc counts for
+# that click (CLICK_JS).
 # Every button and toggle the shell shows, by selector, so a control added later is clicked too.
 CONTROLS_JS = """[...document.querySelectorAll("button, summary")].filter((b) => b.getClientRects().length)"""
 
@@ -302,8 +302,8 @@ CLICK_JS = """(async (index, wait, late, redraws) => {
   // Only a choice of the render's own is expected to change it: Copy or an info mark never does.
   const expected = !!button.closest(".m-seg") && !button.closest("#c-frame, #c-zoom")
     && button.getAttribute("aria-pressed") !== "true";
-  // True while the pre-click's reload is pending: the page read before the click is the old one, so
-  // only the source can show the click's change.
+  // True when the pre-click reloaded the render. The page read before the click is then the old
+  // one, so for this click only the source can show its change.
   const reloading = expected && await """ + PRIME_JS + """(button, late, redraws);
   const live = () => app.contentDocument?.documentElement?.outerHTML;
   const where = group || button.closest(".m-box")?.querySelector("h2")?.textContent;
