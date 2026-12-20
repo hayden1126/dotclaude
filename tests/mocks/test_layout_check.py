@@ -12,6 +12,8 @@ saved picks, and fixtures/template-2026-12.html the one from before the compact 
 built from any of them must keep passing. A temp copy gets its own MOCK_ID, as a
 mock built from the template does.
 """
+import ast
+import collections
 import http.server
 import importlib.util
 import json
@@ -97,6 +99,11 @@ IN_PLACE_FRAME_RENDER = IN_PLACE_RENDER.replace(
     'document.getElementById("app").contentDocument?.documentElement.setAttribute("data-look", look);',
     'const win = document.getElementById("app").contentWindow;\n'
     '  win?.requestAnimationFrame(() => win.document.documentElement.setAttribute("data-look", look));')
+# The same mock, with its write put off two frames, as a page that writes after it paints does.
+IN_PLACE_TWO_FRAME_RENDER = IN_PLACE_RENDER.replace(
+    'document.getElementById("app").contentDocument?.documentElement.setAttribute("data-look", look);',
+    'const win = document.getElementById("app").contentWindow;\n'
+    '  win?.requestAnimationFrame(() => win.requestAnimationFrame(() => win.document.documentElement.setAttribute("data-look", look)));')
 # A control render() ignores.
 UNWIRED = (CONTROLS_OPEN, CONTROLS_OPEN + '  { label: "Unwired", options: ["One", "Two"] },\n')
 # A render script that throws 300 ms after its page's data-look turns to the corner's Compact.
@@ -405,6 +412,13 @@ class StaticFiles(TemporaryPages):
         covered |= {kind for m in MUTANTS.values() for kind in m.get("must", ())}
         self.assertEqual(kinds - covered, set())
 
+    def test_no_name_in_the_check_is_set_twice(self):
+        # A second constant of one name replaces the first for every use, the earlier ones included.
+        tree = ast.parse(CHECK.read_text(encoding="utf-8"))
+        names = collections.Counter(target.id for node in tree.body if isinstance(node, ast.Assign)
+                                    for target in node.targets if isinstance(target, ast.Name))
+        self.assertEqual([name for name, count in names.items() if count > 1], [])
+
     def test_an_error_line_counts_the_errors_it_leaves_out(self):
         self.assertEqual(layout_check.error_list([]), "none")
         self.assertEqual(layout_check.error_list(["a", "b"]), "a; b")
@@ -603,6 +617,17 @@ class CleanPages(TemporaryPages):
         # missed every wired control's change (b30eaf0 warned on all seven), and the pre-click's own
         # write landed in time to read as the dead control's change.
         result = run_check(self.page([UNWIRED, (RENDER_OPEN, IN_PLACE_FRAME_RENDER)]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
+        self.assertEqual(len(warnings), 1, result.stdout)
+        self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
+
+    def test_a_render_updated_in_place_two_frames_later_warns_only_on_a_dead_control(self):
+        # The check waits for the page to hold still after the pre-click and after the click, so the
+        # pre-click's late write isn't read as the click's change, and a wired one's late write is.
+        # Each wait is on the render's own page's frame: on the top page's, the reads see two still
+        # frames before the second-frame write lands.
+        result = run_check(self.page([UNWIRED, (RENDER_OPEN, IN_PLACE_TWO_FRAME_RENDER)]))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
         self.assertEqual(len(warnings), 1, result.stdout)
@@ -975,7 +1000,8 @@ class LivePage(TemporaryPages):
                 self.assertGreaterEqual(tab.evaluate(primed), 5, "too few options get the pre-click")
                 before = tab.evaluate(snapshot)
                 for index in range(tab.evaluate(f"{layout_check.CONTROLS_JS}.length")):
-                    tab.evaluate(f"{layout_check.PRIME_JS}({layout_check.CONTROLS_JS}[{index}], {layout_check.LOAD_WAIT_MS})")
+                    tab.evaluate(f"{layout_check.PRIME_JS}({layout_check.CONTROLS_JS}[{index}], {layout_check.LOAD_WAIT_MS}, "
+                                 f"{layout_check.LATE_ERRORS_MS}, false)")
                     self.assertEqual(tab.evaluate(snapshot), before, f"the pre-click for button {index} changed the page")
                 self.assertEqual(tab.evaluate(layout_check.READ_ERRORS_JS), [])
 
