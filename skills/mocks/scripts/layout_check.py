@@ -14,15 +14,15 @@ in the render, or a copy of the template that kept the template's MOCK_ID; it do
 fail. Script errors count from every frame, a frame from another origin inside the
 render included (a wrapped dev app). Every button the shell shows is clicked, each from
 a fresh open. Before an option is clicked, its group's current option is picked
-again: that changes nothing the render or the panel shows, and lets a render that
-updates its page in place draw the defaults first, unless it writes them later than
-two frames of its page holding still. Once the page opens, and after
+again: that changes no state the shell holds, and lets a render that updates its page
+in place draw the defaults first, unless it draws them later than the click's own wait
+allows. Once the page opens, and after
 each click that changes the render, the check waits
 LATE_ERRORS_MS more for an error that lands after the render loads or changes. One
 thrown later can go unseen (the size checks may still catch it, since they read
 errors again at each device frame), and so can one in a state only the round trip
 reaches. For both that wait and the WARN line, a click counts a change the render
-makes before its page holds still for two frames (LATE_ERRORS_MS at most), or, on a
+makes before its page holds still for two frames (about LATE_ERRORS_MS at most), or, on a
 render that changed its own page during the wait as the page opened (one that redraws
 itself on a timer, say), only one made within the click or its microtasks; a WARN on
 such a render says so. An error line names the first two errors and how many more
@@ -245,9 +245,9 @@ MICROTASK_ROUNDS = 20
 # Resolves once the render's own page has run its callbacks for the next frame, the ones a click
 # queued there included. In each frame the top page's callbacks run first, so a wait on the top
 # page's frame alone ends before them. A render page that paints no frame (one gone or still
-# loading) ends the wait after 100 ms.
+# loading) ends the wait after 250 ms, well past a frame of a loaded machine.
 NEXT_FRAME_JS = """(() => new Promise((done) => {
-  setTimeout(done, 100);
+  setTimeout(done, 250);
   try { document.getElementById("app").contentWindow.requestAnimationFrame(() => done()); }
   catch { requestAnimationFrame(() => done()); }
 }))"""
@@ -274,21 +274,21 @@ STILL_JS = """(async (late) => {
 # Picks the button's group's pressed option again and waits for what that redraws. The shell's first
 # render() runs before the render's page loads, so a render that writes its state into that page only
 # when render() runs has written nothing there yet, and any first click would look like a change.
-# Every click starts from a fresh open, where that pick changes nothing the render or the panel
-# shows: no group's pick toggles, and a question's pick also clears a shown set, which a fresh open
-# never has. A question's pick is saved again, to storage that every open clears. Errors it raises
-# stay in the list. On a render that redraws itself only a change made within the click counts, so
-# what this pick puts off can't be taken for the click's, and it doesn't wait for that.
-PRIME_JS = """(async (button, wait, late, redraws) => {
+# Every click starts from a fresh open, where that pick changes no state the shell holds: no group's
+# pick toggles, and a question's pick also clears a shown set, which a fresh open never has. A
+# question's pick is saved to storage, which every open clears. Errors it raises stay in the list.
+# It waits as a click does (CLICK_JS): on a render that redraws itself, only for its microtasks,
+# since only a change made within the click counts there. A render whose source changes on this
+# pick changes it on every call, so any click reloads it and it never gets a WARN: its load isn't
+# waited for.
+PRIME_JS = """(async (button, late, redraws) => {
   const app = document.getElementById("app");
   const pressed = button.closest(".m-seg")?.querySelector('[aria-pressed="true"]');
   if (!pressed || pressed === button) return;
   const before = app.srcdoc;
-  const loaded = new Promise((done) => { app.addEventListener("load", done, { once: true }); setTimeout(done, wait); });
   pressed.click();
   for (let round = 0; round < """ + str(MICROTASK_ROUNDS) + """; round++) await null;
-  if (app.srcdoc !== before) await loaded;
-  else if (!redraws) await """ + STILL_JS + """(late);
+  if (app.srcdoc === before && !redraws) await """ + STILL_JS + """(late);
 })"""
 
 CLICK_JS = """(async (index, wait, late, redraws) => {
@@ -298,7 +298,7 @@ CLICK_JS = """(async (index, wait, late, redraws) => {
   // Only a choice of the render's own is expected to change it: Copy or an info mark never does.
   const expected = !!button.closest(".m-seg") && !button.closest("#c-frame, #c-zoom")
     && button.getAttribute("aria-pressed") !== "true";
-  if (expected) await """ + PRIME_JS + """(button, wait, late, redraws);
+  if (expected) await """ + PRIME_JS + """(button, late, redraws);
   const live = () => app.contentDocument?.documentElement?.outerHTML;
   const where = group || button.closest(".m-box")?.querySelector("h2")?.textContent;
   const label = `${button.textContent.trim()} (${where})`, before = app.srcdoc, liveBefore = live();

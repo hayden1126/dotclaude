@@ -71,6 +71,13 @@ STACKED_WIDTH = ": frameEl.parentElement.clientWidth) - 1;"
 RENDER_END = "</main></body></html>`;"
 # The render's own timer rewrites its page every 4 ms, so it looks changed at any later read.
 TICKING_RENDER_END = "</main><script>setInterval(() => { document.body.dataset.t = performance.now(); }, 4)<\\/script></body></html>`;"
+def swap(text: str, old: str, new: str) -> str:
+    """One exact replacement: a needle that stops matching fails here, not as a fixture left as it was."""
+    if text.count(old) != 1:
+        raise AssertionError(f"needle matched {text.count(old)} times, not once: {old!r}")
+    return text.replace(old, new)
+
+
 # A mock that keeps one loaded page and flips an attribute on it for each choice. Like any render it
 # runs first before that page loads, so the page as it opens carries no look.
 IN_PLACE_RENDER = """function render(state) {
@@ -91,17 +98,17 @@ IN_PLACE_DEFERRED_RENDER = """function render(state) {
 function draw(state) {
 """
 # The same mock, with its write put off to a timer.
-IN_PLACE_TIMER_RENDER = IN_PLACE_DEFERRED_RENDER.replace(
-    "queueMicrotask(() => document", "setTimeout(() => document").replace('"data-look", look));', '"data-look", look), 0);')
+IN_PLACE_TIMER_RENDER = swap(swap(IN_PLACE_DEFERRED_RENDER, "queueMicrotask(() => document", "setTimeout(() => document"),
+                             '"data-look", look));', '"data-look", look), 0);')
 # The same mock, with its write put off to its own page's next frame, as a page that batches its writes
 # does: those callbacks run after the top page's in each frame.
-IN_PLACE_FRAME_RENDER = IN_PLACE_RENDER.replace(
-    'document.getElementById("app").contentDocument?.documentElement.setAttribute("data-look", look);',
+IN_PLACE_FRAME_RENDER = swap(
+    IN_PLACE_RENDER, 'document.getElementById("app").contentDocument?.documentElement.setAttribute("data-look", look);',
     'const win = document.getElementById("app").contentWindow;\n'
     '  win?.requestAnimationFrame(() => win.document.documentElement.setAttribute("data-look", look));')
 # The same mock, with its write put off two frames, as a page that writes after it paints does.
-IN_PLACE_TWO_FRAME_RENDER = IN_PLACE_RENDER.replace(
-    'document.getElementById("app").contentDocument?.documentElement.setAttribute("data-look", look);',
+IN_PLACE_TWO_FRAME_RENDER = swap(
+    IN_PLACE_RENDER, 'document.getElementById("app").contentDocument?.documentElement.setAttribute("data-look", look);',
     'const win = document.getElementById("app").contentWindow;\n'
     '  win?.requestAnimationFrame(() => win.requestAnimationFrame(() => win.document.documentElement.setAttribute("data-look", look)));')
 # A control render() ignores.
@@ -1000,10 +1007,19 @@ class LivePage(TemporaryPages):
                 self.assertGreaterEqual(tab.evaluate(primed), 5, "too few options get the pre-click")
                 before = tab.evaluate(snapshot)
                 for index in range(tab.evaluate(f"{layout_check.CONTROLS_JS}.length")):
-                    tab.evaluate(f"{layout_check.PRIME_JS}({layout_check.CONTROLS_JS}[{index}], {layout_check.LOAD_WAIT_MS}, "
-                                 f"{layout_check.LATE_ERRORS_MS}, false)")
+                    tab.evaluate(f"{layout_check.PRIME_JS}({layout_check.CONTROLS_JS}[{index}], {layout_check.LATE_ERRORS_MS}, false)")
                     self.assertEqual(tab.evaluate(snapshot), before, f"the pre-click for button {index} changed the page")
                 self.assertEqual(tab.evaluate(layout_check.READ_ERRORS_JS), [])
+
+    def test_a_render_that_differs_on_every_call_loads_once_a_click(self):
+        # Its source changes on the pre-click too, and such a render never gets a WARN, so the pre-click
+        # doesn't wait for that load: the click's own load replaces it.
+        tab = self.open(self.page([(RENDER_END, "</main><p>${Math.random()}</p></body></html>`;")]), 1440, 800)
+        compact = tab.evaluate(f'{layout_check.CONTROLS_JS}.findIndex((b) => b.textContent.trim() === "Compact")')
+        self.assertGreaterEqual(compact, 0)
+        tab.evaluate('window.loads = 0; document.getElementById("app").addEventListener("load", () => loads++)')
+        tab.evaluate(f"{layout_check.CLICK_JS}({compact}, {layout_check.LOAD_WAIT_MS}, {layout_check.LATE_ERRORS_MS}, false)")
+        self.assertEqual(tab.evaluate("loads"), 1)
 
     def test_an_error_the_pre_click_raises_is_counted(self):
         # render() throws only on the default Density, which only the pre-click for Compact picks.
