@@ -2091,15 +2091,21 @@ class Fakes(LanesRepo):
     BG_SID = "sess-bgjob-0002"
     BG_JOB = BG_SID[:8]  # Claude Code's job id is its session id's first 8 characters
 
-    def bg_job(self, sid=BG_SID, job=None, status="idle", forked_from=None):
+    def bg_job(self, sid=BG_SID, job=None, status="idle", forked_from=None, moved_from=None,
+               **extra):
         """A background job as Claude Code 2.1.353's supervisor runs it (.lane/artifacts of lane
         lane-bg, repro-mac): a pty host in the lane, and under it the job's claude with a
         session file `kind: bg` and its jobId, started with `--fork-session --resume
-        <forked_from>` when given (a transcript path). (pty host pid, job pid)."""
+        <forked_from>` when given (a transcript path), and its job's state.json naming
+        moved_from (a session id) when given. extra goes in its session file. (pty host pid, job
+        pid)."""
+        job = self.BG_JOB if job is None else job
         tail = ["--fork-session", "--resume", forked_from] if forked_from else []
         host, pid = self.start(self.fake(self.path, children=[self.fake(self.path, tail=tail)]))
-        self.session_file(pid, sid, kind="bg", jobId=self.BG_JOB if job is None else job,
-                          status=status)
+        self.session_file(pid, sid, kind="bg", jobId=job, status=status, **extra)
+        if moved_from:
+            self.write(os.path.join(self.home, ".claude", "jobs", job, "state.json"), json.dumps(
+                {"state": "running", "sessionId": sid, "movedFromSessionId": moved_from}))
         return host, pid
 
     def parked_host(self, job=BG_JOB, status="busy"):

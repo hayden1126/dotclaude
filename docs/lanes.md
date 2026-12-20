@@ -2756,9 +2756,13 @@ copied as the link), and skips
 
   A job is weighed like a session: busy or waiting refuses, and so does a turn after the
   record in its transcript. Its transcript appears only at its first turn (then carrying the
-  turns it was forked from, with their times), so until then the turn check reads the
-  transcript its argv's `--resume` names, under Claude Code's projects dir: `/background` ends
-  the host, whose turns would otherwise go unread. `claude stop` runs from `/` with PATH's
+  turns it was forked from, with their times), so the turn check also reads the transcript of
+  each session it came from: the one its argv's `--resume` names, under Claude Code's projects
+  dir (a `←` job's), and the one its job's `<config>/jobs/<job>/state.json` names as
+  `movedFromSessionId` (a `/background` job's, which starts from a pre-warmed `claude
+  bg-spare` with no `--resume`). `/background` ends the host, whose turns would otherwise go
+  unread. A job with neither, no transcript of its own and no `spare: true` refuses the close
+  until `--abandon`, since its last turn can't be weighed. `claude stop` runs from `/` with PATH's
   absolute entries alone, before the round that sweeps claude-restore's entries, so a stop
   that fails forgets no session. `park --self` from a job refuses, naming `lane park <id>`:
   only the supervisor ends a job, and this command with it.

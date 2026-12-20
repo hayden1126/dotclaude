@@ -5826,7 +5826,8 @@ class Hit(NamedTuple):
     why: str
     sid: str | None = None
     job: str | None = None  # a BG's or PTY's job id
-    origin: str | None = None  # a BG's fork source: the session id its `--resume` transcript names
+    origins: tuple = ()  # a BG's sources: the session ids it was forked or moved from (fork_origins)
+    spare: bool = False  # a BG the supervisor pre-warmed (`spare: true`): no conversation yet
 
 
 def grace() -> float:
@@ -5912,7 +5913,7 @@ def survey(lane_id: str,
             job = match[0].get("jobId")
             if isinstance(job, str) and lanelib.SID.fullmatch(job) and sid.startswith(job):
                 hits[pid] = Hit(p, BG, f"background session {sid}, job {job}", sid, job,
-                                fork_origin(p))
+                                fork_origins(p, sid, job), match[0].get("spare") is True)
             elif isinstance(job, str) and lanelib.SID.fullmatch(job):
                 refused[pid] = described(p, f"background session {sid}, whose job id {job} is "
                                             f"not its own: run `claude stop {job}`")
@@ -6140,26 +6141,43 @@ def closing_check(lane_id: str, path: str, abandon: bool = False) -> None:
                         f"{(p.stdout + p.stderr).strip()}")
 
 
-def fork_origin(p: lanelib.Proc) -> str | None:
-    """The session id a background job was forked from: its supervisor starts it as `claude
-    --session-id <its id> --fork-session --resume <transcript>` (lane lane-bg's Mac repro), and
-    the transcript's name is that session's id. Only a transcript under Claude Code's projects
-    dir counts. The job's own transcript appears only at its first turn and then carries the
-    source's turns with their times; until then the source's is the only record of a turn
-    Hayden took after the lane's record (turn_gate). Read from argv for proof only, never
-    shown (described)."""
+JOB_STATE_MAX = 1 << 20  # bytes of a job's state.json fork_origins reads
+
+
+def fork_origins(p: lanelib.Proc, sid: str, job: str) -> tuple:
+    """The session ids a background job was forked or moved from, from either record Claude
+    Code 2.1.353 keeps (lane lane-bg's Mac repro): its argv, when the supervisor started it as
+    `claude --session-id <sid> --fork-session --resume <transcript>` (a transcript under its
+    projects dir, named for the session), and its job's state.json (`<config>/jobs/<job>/`,
+    which only Claude Code writes; sandboxed Bash can't), whose movedFromSessionId names the
+    session `/background` or `←` moved, when its sessionId is this job's. A job started from a
+    pre-warmed spare (`claude bg-spare`, `/background`'s) has no `--resume`, and some `←` jobs
+    have no movedFromSessionId. The job's own transcript appears only at its first turn, then
+    carrying the source's turns with their times; until then a source's is the only record of a
+    turn Hayden took after the lane's record (turn_gate). A wrong source only adds a transcript
+    to read. Read for proof only, never shown (described)."""
+    found = []
     argv = list(p.argv)
-    if "--resume" not in argv[:-1]:
-        return None
-    path = argv[argv.index("--resume") + 1]
-    name = os.path.basename(path)
-    sid = name[:-len(".jsonl")] if name.endswith(".jsonl") else ""
-    projects = os.path.join(lanelib.config_dir(), "projects")
-    if not (lanelib.SID.fullmatch(sid) and "\0" not in path and os.path.isabs(path)
-            and os.path.realpath(os.path.dirname(os.path.dirname(path)))
-            == os.path.realpath(projects)):
-        return None
-    return sid
+    if "--resume" in argv[:-1]:
+        path = argv[argv.index("--resume") + 1]
+        name = os.path.basename(path)
+        src = name[:-len(".jsonl")] if name.endswith(".jsonl") else ""
+        projects = os.path.join(lanelib.config_dir(), "projects")
+        if (lanelib.SID.fullmatch(src) and "\0" not in path and os.path.isabs(path)
+                and os.path.realpath(os.path.dirname(os.path.dirname(path)))
+                == os.path.realpath(projects)):
+            found.append(src)
+    try:
+        rec = json.loads(lanelib.read_head(
+            os.path.join(lanelib.config_dir(), "jobs", job, "state.json"), JOB_STATE_MAX)
+            or b"null")
+    except (ValueError, RecursionError, OSError):
+        rec = None
+    if (isinstance(rec, dict) and rec.get("sessionId") == sid
+            and isinstance(src := rec.get("movedFromSessionId"), str)
+            and lanelib.SID.fullmatch(src)):
+        found.append(src)
+    return tuple(dict.fromkeys(found))
 
 
 STOP_TIMEOUT = 30.0  # secs a `claude stop` may take (0.33 s in lane lane-bg's Mac repro)
@@ -7634,9 +7652,10 @@ def close_lane(args) -> None:
             # gone busy or opened a dialog meanwhile.
             mid_turn(args.id, hits, lanelib.session_files(), "done")
             if not args.abandon:
+                unread_jobs(args.id, hits)
                 turn_gate(repo, lane, list(dict.fromkeys(
                     s for h in hits.values() if h.kind in (SESSION, BG)
-                    for s in (h.sid, h.origin) if s)))
+                    for s in (h.sid, *h.origins) if s)))
     outside_serves(repo, args.id, path)  # nothing signalled yet: a serve left processes outside
     for hit in work_references(repo, lane) if present else []:
         warn(shown(f"reference into {lane['id']}/work: {hit}"))  # a path from another lane
@@ -8166,6 +8185,20 @@ def turn_gate(repo: Repo, lane: dict, sids: list) -> None:
                 f"lane {lane_id}'s session {sid} replied with a Waiting on you line at "
                 f"{clock(seen.waits)}, {order} its record's last write at {clock(mtime)}: it may "
                 f"still be waiting on Hayden, so nothing was signalled. {ask}"))
+
+
+def unread_jobs(lane_id: str, hits: dict[int, Hit]) -> None:
+    """Refuse, before any signal, a background job whose last turn can't be weighed: no
+    transcript of its own yet (it appears at the job's first turn) and no source fork_origins
+    can name, unless the supervisor pre-warmed it (`spare: true`), which holds no conversation.
+    turn_gate would read nothing for it and pass a turn Hayden took after the record. `done
+    --abandon` skips it, as it skips turn_gate."""
+    for h in hits.values():
+        if h.kind == BG and not h.spare and not h.origins and not lanelib.transcripts_of(h.sid):
+            raise LaneError(shown(
+                f"lane {lane_id}'s background session {h.sid} (job {h.job}) has no transcript "
+                "yet and names no session it was moved from, so its last turn can't be weighed "
+                f"against the lane's record: nothing was signalled. {HAYDEN_ONLY}"))
 
 
 def clock(t: float) -> str:

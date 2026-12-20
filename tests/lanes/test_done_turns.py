@@ -333,6 +333,37 @@ class DoneTurns(test_cli.Fakes):
         self.assertIn(f"stopped background job {self.BG_JOB}", out)
         self.assertClosed(out)
 
+    def test_a_job_whose_state_names_the_session_it_moved_from_is_weighed_by_it(self):
+        # `/background`'s job is a claimed spare, `claude bg-spare`, with no --resume: its job's
+        # state.json names the session (lane lane-bg's second review).
+        self.fake_claude_stop()
+        self.transcript_of(typed(self.w + 60))
+        pty, job = self.bg_job(moved_from=SID)
+        p = self.run_lane("done", "chart-fix")
+        self.assertIn(f"lane chart-fix's session {SID} took a turn", p.stderr)
+        self.assertRefusedUntouched(p, pty, job)
+        later = self.w + 120
+        os.utime(self.record("chart-fix"), (later, later))
+        self.assertClosed(self.lane("done", "chart-fix"))
+
+    def test_a_job_with_no_transcript_and_no_source_refuses_until_abandon(self):
+        self.fake_claude_stop()
+        pty, job = self.bg_job()
+        p = self.run_lane("done", "chart-fix")
+        self.assertIn(f"lane chart-fix's background session {self.BG_SID} (job {self.BG_JOB}) "
+                      "has no transcript yet and names no session it was moved from", p.stderr)
+        self.assertRefusedUntouched(p, pty, job)
+        out = self.lane("done", "chart-fix", "--abandon")
+        self.assertIn(f"stopped background job {self.BG_JOB}", out)
+
+    def test_a_prewarmed_spare_with_no_transcript_closes(self):
+        # The supervisor's spare after ← holds no conversation (FINDINGS 9).
+        self.fake_claude_stop()
+        pty, job = self.bg_job(spare=True)
+        out = self.lane("done", "chart-fix")
+        self.assertIn(f"stopped background job {self.BG_JOB}", out)
+        self.assertClosed(out)
+
     def test_a_jobs_own_turn_after_the_record_refuses(self):
         self.fake_claude_stop()
         (claude,) = self.claude()
