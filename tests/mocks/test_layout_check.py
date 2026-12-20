@@ -75,6 +75,19 @@ IN_PLACE_RENDER = """function render(state) {
 }
 function draw(state) {
 """
+# The same mock, with its write to the page put off to a microtask, after the click's own code.
+IN_PLACE_DEFERRED_RENDER = """function render(state) {
+  window.page ??= draw(state);
+  const look = JSON.stringify([state.mode, state.Density, state.answers]);
+  queueMicrotask(() => document.getElementById("app").contentDocument?.documentElement.setAttribute("data-look", look));
+  return window.page;
+}
+function draw(state) {
+"""
+# A render script that throws 300 ms after its page's data-look turns to the corner's Compact.
+LOOK_COMPACT_THROWS = """</main><script>new MutationObserver(() => {
+  if (document.documentElement.dataset.look?.includes('"Compact"')) setTimeout(() => { throw new Error('x'); }, 300);
+}).observe(document.documentElement, { attributes: true })<\\/script></body></html>`;"""
 FRAME_HEIGHT = 'frameEl.style.height = Math.min(height, heightLeft + 1) + "px";'
 SCALER_HEIGHT = 'scaler.style.height = height + "px";'
 ZOOM_SCALE = "parseInt(state.zoom, 10) / 100"
@@ -110,12 +123,14 @@ def extra_groups(count: int) -> str:
 # only while each click waits for that load before the page reopens.
 # render_script_throws_late throws 100 ms after the render that the corner's Compact loads,
 # a state only the click loop reaches, so it fails only while each click waits past that load.
-# render_script_throws_late_at_the_defaults throws 450 ms after the render a viewer opens on
+# render_script_throws_late_at_the_defaults throws 350 ms after the render a viewer opens on
 # loads, in the Laptop frame only, so the sizes' checks reload it at iPad first and the click
 # loop reads each fresh open sooner: it fails only while the controls' check waits on the page
 # as it opens. render_in_place_throws_late keeps one loaded page, and its own script throws
 # 300 ms after the corner's Compact flips an attribute on it, so it fails only while a click
-# that changes the render without reloading it waits too.
+# that changes the render without reloading it waits too. render_in_place_throws_late_deferred
+# flips it in a microtask after the click's own code, so it fails only while a click also counts
+# a change that lands after the click, on a render that doesn't redraw itself.
 # Each mutant: its edits, the assertion it must fail, and any other assertion
 # that its break also trips by design (a panel that stops scrolling spills past
 # the page, so the page scrolls too).
@@ -224,16 +239,19 @@ MUTANTS = {
         "also": set(),
     },
     "render_script_throws_late_at_the_defaults": {
-        "edits": [(RENDER_END, """</main>${state.frame.label === "Laptop" && state.screen === "Orders" && !dark && !compact && pills && summary ? "<script>addEventListener('load', () => setTimeout(() => { throw new Error('x'); }, 450))<\\/script>" : ""}</body></html>`;""")],
+        "edits": [(RENDER_END, """</main>${state.frame.label === "Laptop" && state.screen === "Orders" && !dark && !compact && pills && summary ? "<script>addEventListener('load', () => setTimeout(() => { throw new Error('x'); }, 350))<\\/script>" : ""}</body></html>`;""")],
         "kind": "no script errors",
         "scope": "controls",
         "also": set(),
     },
     "render_in_place_throws_late": {
-        "edits": [(RENDER_OPEN, IN_PLACE_RENDER),
-                  (RENDER_END, """</main><script>new MutationObserver(() => {
-  if (document.documentElement.dataset.look?.includes('"Compact"')) setTimeout(() => { throw new Error('x'); }, 300);
-}).observe(document.documentElement, { attributes: true })<\\/script></body></html>`;""")],
+        "edits": [(RENDER_OPEN, IN_PLACE_RENDER), (RENDER_END, LOOK_COMPACT_THROWS)],
+        "kind": "no script errors",
+        "scope": "controls",
+        "also": set(),
+    },
+    "render_in_place_throws_late_deferred": {
+        "edits": [(RENDER_OPEN, IN_PLACE_DEFERRED_RENDER), (RENDER_END, LOOK_COMPACT_THROWS)],
         "kind": "no script errors",
         "scope": "controls",
         "also": set(),
@@ -661,6 +679,9 @@ class Mutants(TemporaryPages):
     def test_render_in_place_throws_late(self):
         self.assert_mutant_fails("render_in_place_throws_late")
 
+    def test_render_in_place_throws_late_deferred(self):
+        self.assert_mutant_fails("render_in_place_throws_late_deferred")
+
     def test_frame_clips_render(self):
         self.assert_mutant_fails("frame_clips_render")
 
@@ -835,15 +856,20 @@ class LivePage(TemporaryPages):
         self.assertEqual(tab.evaluate(state)["on"], [], "a wide window clears the steps again")
 
     def test_a_click_that_changes_nothing_never_waits_on_a_render_that_redraws_itself(self):
-        # A render whose own timer rewrites its page looks changed at any later read, so the click
-        # compares the page at once: only a change the click made waits for late errors.
+        # A render whose own timer rewrites its page looks changed at any later read. The wait on the
+        # page as it opens tells so, and then only a change made within a click waits for late errors.
         ticking = "</main><script>setInterval(() => { document.body.dataset.t = performance.now(); }, 4)<\\/script></body></html>`;"
         tab = self.open(self.page([(RENDER_END, ticking)]), 1440, 800)
+        self.assertTrue(tab.evaluate(f"{layout_check.OPEN_WAIT_JS}({layout_check.LATE_ERRORS_MS})"),
+                        "the open wait didn't see the render redraw itself")
         fit = tab.evaluate(f'{layout_check.CONTROLS_JS}.findIndex((b) => b.closest("#c-zoom") && b.textContent.trim() === "Fit")')
         self.assertGreaterEqual(fit, 0)
         started = time.monotonic()
-        tab.evaluate(f"{layout_check.CLICK_JS}({fit}, {layout_check.LOAD_WAIT_MS}, 5000)")
+        tab.evaluate(f"{layout_check.CLICK_JS}({fit}, {layout_check.LOAD_WAIT_MS}, 5000, true)")
         self.assertLess(time.monotonic() - started, 2.5, "a 5 s late-error wait ran for a click that changed nothing")
+        # The template's own render keeps still, so a change that lands after a click counts there.
+        still = self.open(self.page(), 1440, 800)
+        self.assertFalse(still.evaluate(f"{layout_check.OPEN_WAIT_JS}({layout_check.LATE_ERRORS_MS})"))
 
     def test_a_crashed_render_process_is_told_apart_at_once(self):
         browser = layout_check.Browser(BROWSER)

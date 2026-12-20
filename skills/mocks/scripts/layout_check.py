@@ -66,7 +66,7 @@ LOAD_WAIT_MS = 10000
 # How long the check waits for an error that lands after a render loads or changes, once the page
 # opens and after each click that changes the render: a timer's, or one a frame from another
 # origin posts across processes. The first one ends the wait; a later throw goes unseen.
-LATE_ERRORS_MS = 500
+LATE_ERRORS_MS = 400
 
 CACHE_GLOBS = (
     "~/.cache/puppeteer/chrome-headless-shell/*/chrome-headless-shell-*/chrome-headless-shell",
@@ -218,7 +218,16 @@ LATE_ERRORS_JS = """((seen, late) => new Promise((done) => {
   })();
 }))"""
 
-CLICK_JS = """(async (index, wait, late) => {
+# The wait on the page as it opens, which no click returns to. Resolves true when the render changed
+# its own page meanwhile: one that redraws itself on a timer looks changed at any later read.
+OPEN_WAIT_JS = """(async (late) => {
+  const live = () => document.getElementById("app").contentDocument?.documentElement.outerHTML;
+  const before = live();
+  await """ + LATE_ERRORS_JS + """(0, late);
+  return live() !== before;
+})"""
+
+CLICK_JS = """(async (index, wait, late, redraws) => {
   const app = document.getElementById("app");
   const button = """ + CONTROLS_JS + """[index];
   const group = button.closest(".m-ctl")?.querySelector("span")?.textContent;
@@ -231,12 +240,13 @@ CLICK_JS = """(async (index, wait, late) => {
   const errorsBefore = (window.__mockErrors || []).length;
   const loaded = new Promise((done) => { app.addEventListener("load", done, { once: true }); setTimeout(done, wait); });
   button.click();
-  // Compared at once, before the render's own timers run: one that redraws itself would look
-  // changed by every click. The shell's update() runs render() within the click.
-  const reloads = app.srcdoc !== before, changed = reloads || live() !== liveBefore;
+  // The shell's update() runs render() within the click, so a change shows at once. A render that
+  // doesn't redraw itself may also put its change off past the click; for one that does, a later
+  // read would see every click as a change.
+  const reloads = app.srcdoc !== before, changedNow = reloads || live() !== liveBefore;
   await (reloads ? loaded : new Promise(requestAnimationFrame));
   // A render the click changed, reloaded or updated in place, can still throw after this.
-  if (changed) await """ + LATE_ERRORS_JS + """(errorsBefore, late);
+  if (changedNow || (!redraws && live() !== liveBefore)) await """ + LATE_ERRORS_JS + """(errorsBefore, late);
   return expected && app.srcdoc === before && live() === liveBefore ? label : null;
 })"""
 
@@ -791,15 +801,17 @@ def check_controls(report: Report, browser: Browser, url: str):
     defaults a viewer opens on, not after every earlier click. render() runs per click,
     so a throw on one option shows only here. Then the round trips through Copy and the
     paste (TRIP_JS). The page as it opens gets the late-error wait first: no click returns
-    to its defaults, and the sizes' own checks can reload its render before a late throw."""
+    to its defaults, and the sizes' own checks can reload its render before a late throw.
+    That wait also shows whether the render redraws itself, which decides what a click
+    counts as a change (CLICK_JS)."""
     tab = Page(browser)
     tab.open(url, *CONTROLS_SIZE)
     count = tab.evaluate(f"{CONTROLS_JS}.length")
-    tab.evaluate(f"{LATE_ERRORS_JS}(0, {LATE_ERRORS_MS})")
+    redraws = tab.evaluate(f"{OPEN_WAIT_JS}({LATE_ERRORS_MS})")
     errors, unchanged = tab.evaluate(READ_ERRORS_JS), []
     for index in range(count):
         tab.open(url, *CONTROLS_SIZE)
-        unchanged.append(tab.evaluate(f"{CLICK_JS}({index}, {LOAD_WAIT_MS}, {LATE_ERRORS_MS})"))
+        unchanged.append(tab.evaluate(f"{CLICK_JS}({index}, {LOAD_WAIT_MS}, {LATE_ERRORS_MS}, {json.dumps(redraws)})"))
         errors += tab.evaluate(READ_ERRORS_JS)
     tab.open(url, *CONTROLS_SIZE)
     counts = tab.evaluate(f"{TRIP_JS}({LOAD_WAIT_MS})")
