@@ -15,7 +15,8 @@ fail. Script errors count from every frame, a frame from another origin inside t
 render included (a wrapped dev app). Every button the shell shows is clicked, each from
 a fresh open. Before an option is clicked, its group's current option is picked
 again: that changes nothing the render or the panel shows, and lets a render that
-updates its page in place draw the defaults first. Once the page opens, and after
+updates its page in place draw the defaults first, unless it writes them later than
+two frames of its page holding still. Once the page opens, and after
 each click that changes the render, the check waits
 LATE_ERRORS_MS more for an error that lands after the render loads or changes. One
 thrown later can go unseen (the size checks may still catch it, since they read
@@ -256,8 +257,9 @@ NEXT_FRAME_JS = """(() => new Promise((done) => {
 STILL_FRAMES = 2
 
 # Resolves once the render's page has held still for STILL_FRAMES of its frames in a row, or after
-# `late` ms: a change put off to a later frame or a short timer has landed by then. A render that
-# redraws itself never holds still, so it is never asked to.
+# `late` ms: a change put off a frame or two, or to a timer that fires within them, has landed by
+# then; one put off longer hasn't. A render that redraws itself never holds still, so it is never
+# asked to.
 STILL_JS = """(async (late) => {
   const live = () => document.getElementById("app").contentDocument?.documentElement?.outerHTML;
   const until = performance.now() + late;
@@ -297,7 +299,7 @@ CLICK_JS = """(async (index, wait, late, redraws) => {
   const expected = !!button.closest(".m-seg") && !button.closest("#c-frame, #c-zoom")
     && button.getAttribute("aria-pressed") !== "true";
   if (expected) await """ + PRIME_JS + """(button, wait, late, redraws);
-  const live = () => app.contentDocument?.documentElement.outerHTML;
+  const live = () => app.contentDocument?.documentElement?.outerHTML;
   const where = group || button.closest(".m-box")?.querySelector("h2")?.textContent;
   const label = `${button.textContent.trim()} (${where})`, before = app.srcdoc, liveBefore = live();
   const errorsBefore = (window.__mockErrors || []).length;
@@ -308,7 +310,7 @@ CLICK_JS = """(async (index, wait, late, redraws) => {
   // render's can: this evaluation is one task, and a timer needs a task of its own.
   for (let round = 0; round < """ + str(MICROTASK_ROUNDS) + """; round++) await null;
   // On a render that doesn't redraw itself, a change counts until its page holds still, so one put
-  // off to a later frame or a short timer counts too. One that redraws itself never holds still, and
+  // off a frame or two, or to a timer that fires within them, counts too. One that redraws itself never holds still, and
   // a later read would see every click as a change, so only a change made by now counts there. One
   // answer serves the late-error wait and the WARN.
   const reloads = app.srcdoc !== before, changedNow = reloads || live() !== liveBefore;
