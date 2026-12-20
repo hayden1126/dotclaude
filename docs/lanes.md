@@ -2727,7 +2727,9 @@ copied as the link), and skips
   cat-file` and `GIT_NO_LAZY_FETCH` (no textconv, filter or fetch: it runs sandbox-off under
   park and /pass). So a repo opts in with a long file and passes while the file
   holds or shrinks. A base that won't resolve, or a limit that isn't a whole number of at least
-  1, fails rather than opting out. Every other repo gets the same check against 120 lines as a
+  1, fails rather than opting out. Known limit: the base is the checkout's own remote-tracking
+  ref, which a session can move to a longer STATUS.md; the check guards against drift, not a
+  session forging refs, and a fetch puts the ref back. Every other repo gets the same check against 120 lines as a
   warning. `--closing` skips it: the record is about to be archived.
 - **`lane done`** validates the id and asserts its deletes stay inside `<common-dir>/lanes/`. It
   needs commits past the lane's base, then either a merged PR whose head commit is the branch tip

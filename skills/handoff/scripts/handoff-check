@@ -308,16 +308,21 @@ def size_gap(repo: lanelib.Repo, lane: dict | None, text: str) -> tuple[bool, st
     base = cfg.get("base", "origin/main")
     ref = base if base.startswith("refs/") else f"refs/remotes/{base}"
     rel = os.path.relpath(lanelib.status_path(repo, None), repo.toplevel)
-    # Sandbox-off under park and /pass: cat-file, not show, runs no textconv or filter, and
-    # GIT_NO_LAZY_FETCH keeps a partial clone from fetching the blob through a transport the
-    # repo's config names (as lanelib's HANDED_ENV does). Bytes: main's copy may not be UTF-8.
-    env = dict(os.environ, LC_ALL="C", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1")
+    # Sandbox-off under park and /pass: cat-file, not show, runs no textconv or filter. A
+    # partial clone would fetch a missing blob through a transport the repo's config names:
+    # GIT_NO_LAZY_FETCH stops that from git 2.44, and GIT_ALLOW_PROTOCOL=none on any git (both
+    # as lanelib's HANDED_ENV sets them; review round 2). Bytes: main's copy may not be UTF-8.
+    # Known limit: the base is this checkout's own remote-tracking ref, which a session can
+    # move (update-ref) to a longer STATUS.md. The check guards against drift, not a session
+    # forging refs; a fetch puts the ref back.
+    env = dict(os.environ, LC_ALL="C", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1",
+               GIT_ALLOW_PROTOCOL="none")
 
     def run(*args: str) -> subprocess.CompletedProcess | None:
         try:
             return subprocess.run(["git", *args], cwd=repo.toplevel, env=env,
                                   capture_output=True, timeout=60)
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, ValueError, subprocess.SubprocessError):  # ValueError: a NUL in base
             return None
 
     unread = (f"size: the status file runs {n} lines, past the limit of {limit}, and its copy at "

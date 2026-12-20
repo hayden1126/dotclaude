@@ -1028,6 +1028,19 @@ class StatusSize(Check):
         self.git("update-ref", "-d", "refs/remotes/origin/main")
         self.assertGap(self.check(), "can't be read to compare: origin/main doesn't resolve")
 
+    def test_a_base_git_cannot_take_fails_without_a_traceback(self):
+        # Review round 2: a NUL in the config's base made subprocess raise ValueError, which
+        # escaped the check.
+        self.publish(12)
+        self.hand_off(13)
+        (cfg,) = self.config_files()
+        text = self.read(cfg)
+        self.assertIn('base = "origin/main"\n', text)
+        self.write(cfg, text.replace('base = "origin/main"\n', 'base = "origin/ma\\u0000in"\n'))
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("can't be read to compare", out)
+
     def test_a_bad_limit_fails_in_place_of_opting_out(self):
         self.publish(7)
         self.hand_off(8)
