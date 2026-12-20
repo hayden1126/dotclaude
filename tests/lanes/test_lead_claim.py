@@ -8,6 +8,7 @@ import datetime
 import fcntl
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -450,9 +451,12 @@ class Remote(test_coord.CoordBase):
                                          "tmux": None, "at": at})
 
     def mac_claims(self, secs_ago=60):
-        self.claim(ago(secs_ago), self.mac)
+        """The mac's claim, secs_ago old, synced to both devices; returns its stamp."""
+        at = ago(secs_ago)
+        self.claim(at, self.mac)
         self.mac.lane("sync")
         self.lane("sync")
+        return at
 
     def addr(self, lane_id):
         return self.run_lane("addr", lane_id)
@@ -475,10 +479,15 @@ class Remote(test_coord.CoordBase):
 
 class Board(Remote):
     def test_a_newer_claim_on_another_device_shows(self):
-        self.mac_claims()
+        at = self.mac_claims()
         board = self.lane("ls")
-        # The claim is 60 s old, but the two syncs before ls can take minutes on a loaded machine
-        self.assertRegex(board, r"remote: lead claimed on mac \(Hayden\) [1-9][0-9]*m ago")
+        # The claim is 60 s old, but the two syncs before ls can take minutes on a loaded machine:
+        # allow the stamp's age once ls is done, and no more
+        m = re.search(r"remote: lead claimed on mac \(Hayden\) (\d+)m ago", board)
+        self.assertIsNotNone(m, board)
+        self.assertLessEqual(1, int(m[1]), board)
+        age = time.time() - lanelib.parse_iso(at)  # wall clock
+        self.assertLessEqual(int(m[1]), int(age) // 60, board)
         self.assertNotIn("lead is on", board)  # no lead recorded here
 
     def test_a_lead_recorded_here_is_told_the_lead_is_elsewhere(self):
