@@ -14,7 +14,9 @@ in the render, or a copy of the template that kept the template's MOCK_ID; it do
 fail. Script errors count from every frame, a frame from another origin inside the
 render included (a wrapped dev app). Every button the shell shows is clicked, each from
 a fresh open, and choices copied with every question on its first option, then its
-second and so on, must paste back each to its own question. Every page opens on empty storage, so a pick saved by one click never reaches
+second and so on, must paste back each to its own question. A script error during
+that round trip makes it print a SKIP line, since the controls' error line fails the
+page already. Every page opens on empty storage, so a pick saved by one click never reaches
 the next open. Fit is judged at the page's default Zoom. Zoom
 200% must scroll to and paint twice the render's size; a page with no 200% button,
 built from the template before the corner zoom, skips that assertion. Python
@@ -711,33 +713,53 @@ def check_zoom(report: Report, browser: Browser, url: str):
 
 
 def round_trip(tab: Page, counts: list[int]) -> dict:
-    """Drives the steps TRIP_JS installed, one browser call each, for every option number."""
-    def at(k: int, lines: int, problem: str) -> dict:
-        return {"problem": f"option {k + 1} of each question, pasted back: {problem}", "lines": lines}
+    """Drives the steps TRIP_JS installed, one browser call each, for every option number.
+    A script error during it stops it with "stopped", naming the step: the controls' own
+    error line already fails the page, so the round trip adds no FAIL of its own."""
+    before = len(tab.evaluate(READ_ERRORS_JS))
 
-    lines, before = 0, len(tab.evaluate(READ_ERRORS_JS))
+    def stopped(doing: str) -> dict | None:
+        errors = tab.evaluate(READ_ERRORS_JS)
+        if len(errors) > before:
+            return {"stopped": f"a script error stopped it while {doing}: {errors[before]}"}
+        return None
+
+    def at(k: int, problem: str) -> dict:
+        return {"problem": f"option {k + 1} of each question, pasted back: {problem}"}
+
+    lines = 0
     for k in range(max(counts, default=0)):
         for i in range(len(counts)):
             tab.evaluate(f"__mockTrip.pick({i}, {k})")
+        if stop := stopped(f"putting every question on option {k + 1}"):
+            return stop
         text = tab.evaluate("__mockTrip.copy()")
+        if stop := stopped("copying the choices"):
+            return stop
         if not isinstance(text, str):
-            return {"problem": "Copy choices wrote nothing", "lines": lines}
+            return {"problem": "Copy choices wrote nothing"}
         lines += text.count("\n")
         for i in range(len(counts)):
             tab.evaluate(f"__mockTrip.pick({i}, {k + 1})")
+        if stop := stopped("moving your own picks one option on"):
+            return stop
         problem = tab.evaluate(f"__mockTrip.add({json.dumps(text)})")
+        if stop := stopped("pasting them back"):
+            return stop
         if problem.startswith("no set appeared"):
-            return {"problem": problem, "lines": lines}
-        problem = problem or tab.evaluate("__mockTrip.show()")
+            return {"problem": problem}
+        if not problem:
+            problem = tab.evaluate("__mockTrip.show()")
+            if stop := stopped("showing the pasted set"):
+                return stop
         wrong = tab.evaluate(f"__mockTrip.wrong({k})")
         removed = tab.evaluate("__mockTrip.remove()")
-        errors = tab.evaluate(READ_ERRORS_JS)
-        if len(errors) > before:
-            return at(k, lines, f"a script error stopped it: {errors[before]}")
+        if stop := stopped("removing the pasted set"):
+            return stop
         if problem or wrong:
-            return at(k, lines, problem or "; ".join(f'"{title}" doesn\'t show the pasted pick' for title in wrong[:2]))
+            return at(k, problem or "; ".join(f'"{title}" doesn\'t show the pasted pick' for title in wrong[:2]))
         if not removed:
-            return {"problem": "a pasted set could not be removed", "lines": lines}
+            return {"problem": "a pasted set could not be removed"}
     return {"problem": "", "lines": lines, "trips": max(counts, default=0)}
 
 
@@ -761,8 +783,10 @@ def check_controls(report: Report, browser: Browser, url: str):
     tab.close()
     scope = "controls {}x{}, {} buttons".format(*CONTROLS_SIZE, count)
     report.check(scope, "no script errors", not errors, "; ".join(errors[:2]) or "none")
-    if trip is not None:
-        scope = "round trip {}x{}".format(*CONTROLS_SIZE)
+    scope = "round trip {}x{}".format(*CONTROLS_SIZE)
+    if trip and "stopped" in trip:
+        print(f"SKIP {scope}: {trip['stopped']}; the controls' error line above fails the page for it", flush=True)
+    elif trip is not None:
         report.check(scope, "choices round trip", not trip["problem"],
                      trip["problem"] or f"{trip['trips']} round trips, {trip['lines']} lines pasted back, every one matched")
     for label in filter(None, unchanged):

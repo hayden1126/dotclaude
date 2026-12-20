@@ -152,24 +152,23 @@ MUTANTS = {
         "kind": "render fit",
         "also": set(),
     },
-    # The round trip visits every option too, so a throw there stops it as well.
     "render_throws": {
         "edits": [(RENDER_OPEN, RENDER_OPEN + '  throw new Error("x");\n')],
         "kind": "no script errors",
-        "also": {"render fit", "choices round trip"},
+        "also": {"render fit"},
     },
     "one_option_throws": {
         "edits": [(PILLS_LINE, '  if (state.answers[0] === "Plain text") throw new Error("x");\n' + PILLS_LINE)],
         "kind": "no script errors",
         "scope": "controls",
-        "also": {"choices round trip"},
+        "also": set(),
     },
     "option_throws_at_the_defaults_only": {
         "edits": [(PILLS_LINE, '  if (state.frame.label === "Laptop" && state.answers[0] === "Plain text") '
                                'throw new Error("x");\n' + PILLS_LINE)],
         "kind": "no script errors",
         "scope": "controls",
-        "also": {"choices round trip"},
+        "also": set(),
     },
     "zoom_cannot_scroll": {
         "edits": [(FRAME_OVERFLOW, ".m-frame { overflow: clip;")],
@@ -198,7 +197,7 @@ MUTANTS = {
         "edits": [(RENDER_END, """</main>${!pills && summary ? "<script>throw new Error('x')<\\/script>" : ""}</body></html>`;""")],
         "kind": "no script errors",
         "scope": "controls",
-        "also": {"choices round trip"},
+        "also": set(),
     },
     # A shell control outside the top row, the corner and the questions: its handler only runs when
     # the check clicks every button the shell shows.
@@ -597,10 +596,12 @@ class Mutants(TemporaryPages):
     def test_pasted_set_stays(self):
         self.assert_mutant_fails("pasted_set_stays")
 
-    def test_a_throw_during_the_round_trip_is_named_there(self):
+    def test_a_throw_during_the_round_trip_skips_it_and_names_the_step(self):
+        # The default is "Pill"; the throw comes when the round trip moves the viewer on to "Plain text".
         result = run_check(self.page(MUTANTS["one_option_throws"]["edits"]))
-        self.assertRegex(result.stdout, r"FAIL round trip [^:]+: choices round trip: option 1 of each question, "
-                                        r"pasted back: a script error stopped it: Uncaught Error: x")
+        self.assertRegex(result.stdout, r"(?m)^SKIP round trip [^:]+: a script error stopped it while moving "
+                                        r"your own picks one option on: Uncaught Error: x;")
+        self.assertNotIn("choices round trip", result.stdout)
 
     def test_render_script_throws(self):
         self.assert_mutant_fails("render_script_throws")
