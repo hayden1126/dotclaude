@@ -109,7 +109,8 @@ Claude Code's own session files and transcripts, never lane.json, and on a rerun
 shells an earlier run proved, recorded in the state dir before its first signal. Anything else
 with its cwd in the lane refuses the close by name before any signal, as do installed links into the
 lane (it holds the install: install-state.py, checked again under setup.sh's install.lock just
-before the remove), a dirty, locked or submodule worktree, a background session, a `done` run
+before the remove), a dirty, locked or submodule worktree, a background session whose job id
+isn't its own (one that is ends first, by `claude stop <job>`), a `done` run
 from anywhere but the main checkout or under a lane's session (only the lead closes lanes), a
 repo that sets extensions.worktreeConfig (git in the lane would read the lane-writable
 config.worktree), a record whose Next says `Keep open:` (more PRs to come; one inside a comment
@@ -5796,6 +5797,9 @@ OWNED = "owned"        # its parent chain reaches a SESSION: its Bash commands, 
 PANE = "pane shell"    # a tmux pane's shell whose children are all SESSIONs (claude-restore's zsh)
 LEFTOVER = "leftover"  # none of those, started with a lane session's CLAUDE_CODE_SESSION_ID
 SERVED = "served"      # none of those, a process of one of the lane's `lane serve` records
+BG = "background job"  # a session file's own process, `kind: bg`, its jobId its session id's
+                       # prefix: Claude Code's supervisor owns it, so `claude stop` ends it
+PTY = "pty host"       # a process whose children are all BGs (the supervisor's bg-pty-host)
 PROOF_MAX = 1 << 20  # bytes of a recorded proof (save_proof) load_proof reads
 # secs a round waits for what it signalled to exit: twice settings.json's SessionEnd hook
 # timeout (5 s), so round 2 never cuts off a hook Claude Code itself would still let run
@@ -5830,6 +5834,9 @@ class Hit(NamedTuple):
     kind: str
     why: str
     sid: str | None = None
+    job: str | None = None  # a BG's or PTY's job id
+    origins: tuple = ()  # a BG's sources: the session ids it was forked or moved from (fork_origins)
+    spare: bool = False  # a BG the supervisor pre-warmed (`spare: true`): no conversation yet
 
 
 def grace() -> float:
@@ -5913,14 +5920,31 @@ def survey(lane_id: str,
             refused[pid] = described(p, f"session {sid} is not lane {lane_id}'s")
         elif match[0].get("kind") == "bg" or "jobId" in match[0]:
             job = match[0].get("jobId")
-            stop = (f"`claude stop {job}`" if isinstance(job, str) and lanelib.SID.fullmatch(job)
-                    else "`claude stop` with its job id")
-            refused[pid] = described(p, f"background session {sid}, which the daemon owns: "
-                                        f"run {stop}")
+            if isinstance(job, str) and lanelib.SID.fullmatch(job) and sid.startswith(job):
+                # A host still naming the job (parkedJobId, lanelib.unparked) is a source too.
+                hosts = tuple(f["sessionId"] for f in files if f.get("parkedJobId") == job
+                              and f.get("kind") != "bg" and isinstance(f.get("sessionId"), str)
+                              and lanelib.SID.fullmatch(f["sessionId"]))
+                hits[pid] = Hit(p, BG, f"background session {sid}, job {job}", sid, job,
+                                tuple(dict.fromkeys((*fork_origins(p, sid, job), *hosts))),
+                                match[0].get("spare") is True)
+            elif isinstance(job, str) and lanelib.SID.fullmatch(job):
+                refused[pid] = described(p, f"background session {sid}, whose job id {job} is "
+                                            f"not its own: run `claude stop {job}`")
+            else:
+                refused[pid] = described(p, f"background session {sid}, with no job id: run "
+                                            "`claude stop` with its id from `claude agents`")
         else:
             hits[pid] = Hit(p, SESSION, f"lane session {sid}", sid)
-    # A known session still running counts, whether or not its session file is left.
-    sessions = {pid for pid, h in hits.items() if h.kind == SESSION}
+    # A known session still running counts, whether or not its session file is left. A BG's
+    # pty host, the supervisor's process between it and the supervisor, ends with its job.
+    sessions = {pid for pid, h in hits.items() if h.kind in (SESSION, BG)}
+    for pid, p in here.items():
+        if pid not in hits and pid not in refused and (mine := kids.get(pid)) and all(
+                hits.get(c) and hits[c].kind == BG for c in mine):
+            jobs = ", ".join(hits[c].job for c in mine)
+            hits[pid] = Hit(p, PTY, f"the pty host of background job {jobs}",
+                            job=hits[mine[0]].job if len(mine) == 1 else None)
     for pid, p in here.items():
         if pid not in hits and pid not in refused:
             up = next((a for a in lanelib.ancestors(pid, procs) if a in sessions), None)
@@ -6131,6 +6155,83 @@ def closing_check(lane_id: str, path: str, abandon: bool = False) -> None:
                         f"{(p.stdout + p.stderr).strip()}")
 
 
+JOB_STATE_MAX = 1 << 20  # bytes of a job's state.json fork_origins reads
+
+
+def fork_origins(p: lanelib.Proc, sid: str, job: str) -> tuple:
+    """The session ids a background job was forked or moved from, from either record Claude
+    Code 2.1.353 keeps (lane lane-bg's Mac repro): its argv, when the supervisor started it as
+    `claude --session-id <sid> --fork-session --resume <transcript>` (a transcript under its
+    projects dir, named for the session), and its job's state.json (`<config>/jobs/<job>/`,
+    which only Claude Code writes; sandboxed Bash can't), whose movedFromSessionId names the
+    session `/background` or `←` moved, when its sessionId is this job's. A job started from a
+    pre-warmed spare (`claude bg-spare`, `/background`'s) has no `--resume`, and some `←` jobs
+    have no movedFromSessionId. The job's own transcript appears only at its first turn, then
+    carrying the source's turns with their times; until then a source's is the only record of a
+    turn Hayden took after the lane's record (turn_gate). A wrong source only adds a transcript
+    to read. Read for proof only, never shown (described)."""
+    found = []
+    argv = list(p.argv)
+    if "--resume" in argv[:-1]:
+        path = argv[argv.index("--resume") + 1]
+        name = os.path.basename(path)
+        src = name[:-len(".jsonl")] if name.endswith(".jsonl") else ""
+        projects = os.path.join(lanelib.config_dir(), "projects")
+        if (lanelib.SID.fullmatch(src) and "\0" not in path and os.path.isabs(path)
+                and os.path.realpath(os.path.dirname(os.path.dirname(path)))
+                == os.path.realpath(projects)):
+            found.append(src)
+    try:
+        rec = json.loads(lanelib.read_head(
+            os.path.join(lanelib.config_dir(), "jobs", job, "state.json"), JOB_STATE_MAX)
+            or b"null")
+    except (ValueError, RecursionError, OSError):
+        rec = None
+    if (isinstance(rec, dict) and rec.get("sessionId") == sid
+            and isinstance(src := rec.get("movedFromSessionId"), str)
+            and lanelib.SID.fullmatch(src)):
+        found.append(src)
+    return tuple(dict.fromkeys(found))
+
+
+STOP_TIMEOUT = 30.0  # secs a `claude stop` may take (0.33 s in lane lane-bg's Mac repro)
+
+
+def stop_jobs(lane_id: str, rerun: str, hits: dict[int, Hit]) -> None:
+    """`claude stop <job>` for each BG in jobs, the way Claude Code's own CLI ends a background
+    session (lane lane-bg's Mac repro: exit 0 and `stopped <job>`, the job and its pty host gone
+    within 2 s, from a shell with no session above it too). The claude on PATH runs it, as
+    `claude` in Hayden's own terminal would; the job id comes from the job's session file,
+    which only Claude Code writes, and survey checked it is the session id's prefix. Any
+    failure refuses, naming rerun: nothing else has been signalled yet. Each caller runs it just
+    before end_lane, outside the try whose finally sweeps the open-sessions entries, so a stop
+    that fails leaves them. It runs from / with PATH's absolute entries alone, so neither a
+    relative entry nor the cwd (a lane's, under `park --self`) picks the program or its project
+    settings."""
+    jobs = [h for h in hits.values() if h.kind == BG]
+    if not jobs:
+        return
+    path = os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep)
+                           if os.path.isabs(d))
+    claude = shutil.which("claude", path=path)
+    if claude is None:
+        raise LaneError(f"lane {lane_id} runs background job {jobs[0].job}, and no `claude` is "
+                        f"on PATH to stop it, so nothing was signalled: run `claude stop "
+                        f"{jobs[0].job}`, then rerun `{rerun}`")
+    for h in jobs:
+        try:
+            p = subprocess.run([claude, "stop", h.job], stdin=subprocess.DEVNULL, cwd="/",
+                               capture_output=True, text=True, timeout=STOP_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise LaneError(shown(f"`claude stop {h.job}` failed ({type(e).__name__}: {e}), so "
+                                  f"nothing else was signalled: rerun `{rerun}`"))
+        if p.returncode != 0:
+            said = ((p.stderr or p.stdout).strip().splitlines() or ["no output"])[-1]
+            raise LaneError(shown(f"`claude stop {h.job}` failed (exit {p.returncode}: {said}), "
+                                  f"so nothing else was signalled: rerun `{rerun}`"))
+        say(f"stopped background job {h.job} (session {h.sid})")
+
+
 def signal_proc(p: lanelib.Proc, sig: int) -> bool:
     """Send sig to p only while its pid still names that process: through a pidfd, whose start
     time is checked once the pidfd pins the process, so a pid reused since the scan is never
@@ -6327,6 +6428,11 @@ def end_lane(repo: Repo, lane: dict, path: str, hits: dict[int, Hit], verb: str 
         return True
 
     if hits:
+        # Round 0: the background jobs, which the caller's stop_jobs already stopped by `claude
+        # stop` (their supervisor owns them; their pty hosts end with them). A survivor is held
+        # in round 2, never signalled.
+        if jobs := [h for h in hits.values() if h.kind in (BG, PTY)]:
+            settle(jobs, wait)
         # Round 1: the sessions and the leftovers. A session gets a plain SIGTERM, unchecked:
         # Claude Code handles it as when its tab closes, running its SessionEnd hooks and ending
         # its own children, which are left to it. Every other signal goes through guarded.
@@ -6391,8 +6497,11 @@ def end_lane(repo: Repo, lane: dict, path: str, hits: dict[int, Hit], verb: str 
             warn(f"can't record round 2's proof of lane {lane_id} ({e.strerror or e}): a rerun "
                  "keeps only round 1's")
         forget(now.values())
-        running = {pid for pid, h in now.items() if h.kind == SESSION}
+        running = {pid for pid, h in now.items() if h.kind in (SESSION, BG)}
         for pid, h in now.items():
+            if h.kind in (BG, PTY):  # `claude stop` said it stopped: a supervisor's to end
+                held[(h.proc.pid, h.proc.start)] = "`claude stop` left it running"
+                continue
             if h.kind == OWNED and any(a in running for a in lanelib.ancestors(pid, procs)):
                 continue  # a session's hook ends with it; the SIGKILL pass covers a survivor
             if h.kind == PANE:  # SIGHUP again: an interactive shell ignores SIGTERM
@@ -7557,7 +7666,10 @@ def close_lane(args) -> None:
             # gone busy or opened a dialog meanwhile.
             mid_turn(args.id, hits, lanelib.session_files(), "done")
             if not args.abandon:
-                turn_gate(repo, lane, [h.sid for h in hits.values() if h.kind == SESSION])
+                unread_jobs(args.id, hits)
+                turn_gate(repo, lane, list(dict.fromkeys(
+                    s for h in hits.values() if h.kind in (SESSION, BG)
+                    for s in (h.sid, *h.origins) if s)))
     outside_serves(repo, args.id, path)  # nothing signalled yet: a serve left processes outside
     for hit in work_references(repo, lane) if present else []:
         warn(shown(f"reference into {lane['id']}/work: {hit}"))  # a path from another lane
@@ -7578,6 +7690,7 @@ def close_lane(args) -> None:
                             f"{repo.closing_path(args.id)} ({e.strerror or e}), so nothing was "
                             f"signalled and the lane is left closing: rerun `lane done {args.id}` "
                             "once it can be written")
+        stop_jobs(args.id, f"lane done {args.id}", hits)
         try:
             end_lane(repo, lane, path, hits)
         finally:  # a close refused partway has ended sessions all the same
@@ -7993,11 +8106,12 @@ def mid_turn(lane_id: str, hits: dict[int, Hit], files: list[dict], verb: str,
 
 
 def hit_sessions(hits: dict[int, Hit], files: list[dict]) -> list[dict]:
-    """The lane sessions among hits, each as its session file's dict (from the same files survey
-    read; {} when none matches its pid and start) with the sid survey proved."""
+    """The lane sessions among hits, background jobs included, each as its session file's dict
+    (from the same files survey read; {} when none matches its pid and start) with the sid
+    survey proved."""
     sessions = []
     for h in sorted(hits.values(), key=lambda h: h.proc.pid):
-        if h.kind == SESSION:
+        if h.kind in (SESSION, BG):
             s = next((f for f in files if f.get("pid") == h.proc.pid
                       and lanelib.start_matches(lanelib.proc_start_of(f), h.proc.start)), {})
             sessions.append(dict(s, sessionId=h.sid))
@@ -8012,10 +8126,13 @@ def status_gate(lane_id: str, sessions: list[dict], verb: str, rerun: str | None
     stopped with Ctrl+Z keeps that status until `fg` continues it, so the refusal says so."""
     ing = ACTING[verb][0]
     rerun = rerun or f"lane {verb} {lane_id}"
+    jobs = {s.get("jobId") for s in sessions if s.get("kind") == "bg"}
     for s in sessions:
         sid, status = sid_of(s), status_of(s)
         if status not in ("busy", "waiting"):
             continue
+        if s.get("kind") != "bg" and s.get("parkedJobId") in jobs:
+            continue  # a parked host reads its job's status (lanelib.unparked): the job says it
         # Only Hayden, in the lane's window, can answer a dialog or fg a stopped session, so
         # those are the lead's ask to him; a busy one ends its turn by itself.
         if lanelib.session_stopped(s):
@@ -8029,8 +8146,11 @@ def status_gate(lane_id: str, sessions: list[dict], verb: str, rerun: str | None
         what = ("is busy (mid-turn), and {ing} would cut its turn off" if status == "busy" else
                 "is waiting on Hayden (a permission dialog or a question), which {ing} would "
                 "lose").format(ing=ing)
-        raise LaneError(shown(f"lane {lane_id}'s session {sid} {what}, so nothing was signalled: "
-                              f"{then}, then rerun `{rerun}`"))
+        which = "background session" if s.get("kind") == "bg" else "session"
+        if s.get("kind") != "bg" and isinstance(job := s.get("parkedJobId"), str):
+            sid = f"{sid} (the front end of background job {job})"  # lanelib.unparked
+        raise LaneError(shown(f"lane {lane_id}'s {which} {sid} {what}, so nothing was "
+                              f"signalled: {then}, then rerun `{rerun}`"))
 
 
 def turn_gate(repo: Repo, lane: dict, sids: list) -> None:
@@ -8079,6 +8199,22 @@ def turn_gate(repo: Repo, lane: dict, sids: list) -> None:
                 f"lane {lane_id}'s session {sid} replied with a Waiting on you line at "
                 f"{clock(seen.waits)}, {order} its record's last write at {clock(mtime)}: it may "
                 f"still be waiting on Hayden, so nothing was signalled. {ask}"))
+
+
+def unread_jobs(lane_id: str, hits: dict[int, Hit]) -> None:
+    """Refuse, before any signal, a background job whose last turn can't be weighed: no
+    transcript of its own yet (it appears at the job's first turn), nor one for any session it
+    came from (fork_origins, or a host naming it), unless the supervisor pre-warmed it (`spare:
+    true`), which holds no conversation.
+    turn_gate would read nothing for it and pass a turn Hayden took after the record. `done
+    --abandon` skips it, as it skips turn_gate."""
+    for h in hits.values():
+        if h.kind == BG and not h.spare and not any(
+                lanelib.transcripts_of(s) for s in (h.sid, *h.origins)):
+            raise LaneError(shown(
+                f"lane {lane_id}'s background session {h.sid} (job {h.job}) has no transcript "
+                "yet, nor one for a session it came from, so its last turn can't be weighed "
+                f"against the lane's record: nothing was signalled. {HAYDEN_ONLY}"))
 
 
 def clock(t: float) -> str:
@@ -8167,6 +8303,11 @@ def park_self(args) -> None:
     hits, refused = survey(lane_id, path, procs, load_proof(repo, lane, path, procs), files,
                            serve_proofs(repo, lane_id))
     me = hits.get(own_p.pid)
+    if me and me.kind == BG and me.proc.start == own_p.start:
+        raise LaneError(f"refusing: the session that runs this ({own_sid}) is lane {lane_id}'s "
+                        f"background job {me.job}, which only its supervisor ends (`claude stop`)"
+                        f", and this command with it, so nothing was signalled: the lead parks "
+                        f"it with `lane park {lane_id}`")
     if not (me and me.kind == SESSION and me.proc.start == own_p.start):
         raise LaneError(f"refusing: nothing proves the session that runs this ({own_sid}) lane "
                         f"{lane_id}'s own, so nothing was signalled")
@@ -8197,6 +8338,7 @@ def park_self(args) -> None:
         raise LaneError(f"can't record what lane {lane_id}'s park proved at "
                         f"{repo.closing_path(lane_id)} ({e.strerror or e}), so nothing was "
                         f"signalled: rerun `{SELF_PARK}` once it can be written")
+    stop_jobs(lane_id, SELF_PARK, rest)
     end_lane(repo, lane, path, rest, "park", spare)
     with lanes_lock(repo, f"lane {lane_id} is not parked: rerun `{SELF_PARK}`"):
         now = reread(repo, lane, path, "park")
@@ -8295,6 +8437,7 @@ def cmd_park(args) -> None:
                             f"{repo.closing_path(args.id)} ({e.strerror or e}), so nothing was "
                             f"signalled: rerun `lane park {args.id}` once it can be written")
     if hits:
+        stop_jobs(args.id, f"lane park {args.id}", hits)
         try:
             end_lane(repo, lane, path, hits, "park")
         finally:  # a park refused partway has ended sessions all the same
@@ -8427,6 +8570,7 @@ def hand_over(args) -> None:
             raise LaneError(f"can't record what lane {args.id}'s handover proved at "
                             f"{repo.closing_path(args.id)} ({e.strerror or e}), so nothing was "
                             f"signalled: rerun `{rerun}` once it can be written")
+        stop_jobs(args.id, rerun, hits)
         try:
             end_lane(repo, lane, path, hits, "handover")
         finally:  # a handover refused partway has ended sessions all the same

@@ -1930,6 +1930,7 @@ FAKE = r'''
   session   {file, sid}: Claude Code's session file it writes for itself (pid, procStart)
   procmac   the path of procmac.py, set on macOS only: session's procStart is then its start
             as a ctime string, as Claude Code writes it there (no /proc/self/stat)
+  tail      extra argv after the config, ignored (a background job's `--resume <transcript>`)
 It prints "ready <pid> <its descendants' pids>" once set up, then sleeps."""
 import json, os, signal, subprocess, sys, threading, time
 
@@ -1986,8 +1987,8 @@ if held and cfg.get("release"):
     threading.Thread(target=release, daemon=True).start()
 pids = []
 for child in cfg.get("children", []):
-    p = subprocess.Popen([sys.executable, __file__, json.dumps(child)], cwd=child["cwd"],
-                         env=child["env"], stdout=subprocess.PIPE, text=True)
+    p = subprocess.Popen([sys.executable, __file__, json.dumps(child), *child.get("tail", [])],
+                         cwd=child["cwd"], env=child["env"], stdout=subprocess.PIPE, text=True)
     pids += p.stdout.readline().split()[1:]
 print("ready", os.getpid(), *pids, flush=True)
 if then := cfg.get("then"):
@@ -2033,8 +2034,8 @@ class Fakes(LanesRepo):
 
     def start(self, cfg) -> list[int]:
         """Start the fake cfg describes; its pid, then its descendants' pids."""
-        p = subprocess.Popen([sys.executable, self.fake_py, json.dumps(cfg)], cwd=cfg["cwd"],
-                             env=cfg["env"], stdout=subprocess.PIPE, text=True)
+        p = subprocess.Popen([sys.executable, self.fake_py, json.dumps(cfg), *cfg.get("tail", [])],
+                             cwd=cfg["cwd"], env=cfg["env"], stdout=subprocess.PIPE, text=True)
         self.addCleanup(p.wait, 10)
         self.addCleanup(p.stdout.close)
         pids = [int(x) for x in p.stdout.readline().split()[1:]]
@@ -2105,6 +2106,71 @@ class Fakes(LanesRepo):
         pid, *rest = self.start(self.fake(self.path, **cfg))
         self.session_file(pid, sid)
         return [pid, *rest]
+
+    BG_SID = "sess-bgjob-0002"
+    BG_JOB = BG_SID[:8]  # Claude Code's job id is its session id's first 8 characters
+
+    def bg_job(self, sid=BG_SID, job=None, status="idle", forked_from=None, moved_from=None,
+               **extra):
+        """A background job as Claude Code 2.1.353's supervisor runs it (.lane/artifacts of lane
+        lane-bg, repro-mac): a pty host in the lane, and under it the job's claude with a
+        session file `kind: bg` and its jobId, started with `--fork-session --resume
+        <forked_from>` when given (a transcript path), and its job's state.json naming
+        moved_from (a session id) when given. extra goes in its session file. (pty host pid, job
+        pid)."""
+        job = self.BG_JOB if job is None else job
+        tail = ["--fork-session", "--resume", forked_from] if forked_from else []
+        host, pid = self.start(self.fake(self.path, children=[self.fake(self.path, tail=tail)]))
+        self.session_file(pid, sid, kind="bg", jobId=job, status=status, **extra)
+        if moved_from:
+            self.write(os.path.join(self.home, ".claude", "jobs", job, "state.json"), json.dumps(
+                {"state": "running", "sessionId": sid, "movedFromSessionId": moved_from}))
+        return host, pid
+
+    def parked_host(self, job=BG_JOB, status="busy"):
+        """A lane session moved to the background with ← : its own status frozen (busy in the
+        mac-tests close) and parkedJobId naming the job."""
+        (claude,) = self.claude()
+        self.session_file(claude, status=status, parkedJobId=job)
+        return claude
+
+    def fake_claude_stop(self, mode=""):
+        """A `claude` on PATH whose `stop <job>` acts as the real one did in the repro: it ends
+        the job's process and its pty host and removes the job's session file, prints `stopped
+        <job>` and exits 0; an unknown job exits 1. mode "fail" exits 1 touching nothing, "noop"
+        says stopped and ends nothing. Each call's args go to the returned log."""
+        log = os.path.join(self.tmp, "claude.log")
+        path = os.path.join(self.fake_bin, "claude")
+        self.write(path, f"#!{sys.executable}\n" + r'''
+import glob, json, os, signal, subprocess, sys
+with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+if sys.argv[1:2] != ["stop"]:
+    sys.exit(0)
+if os.environ.get("FAKE_CLAUDE_STOP") == "fail":
+    print("can't reach the supervisor", file=sys.stderr)
+    sys.exit(1)
+job, found = sys.argv[2], False
+for f in glob.glob(os.path.join(os.environ["HOME"], ".claude", "sessions", "*.json")):
+    s = json.load(open(f))
+    if s.get("jobId") != job:
+        continue
+    found = True
+    if os.environ.get("FAKE_CLAUDE_STOP") == "noop":
+        continue
+    ppid = int(subprocess.run(["ps", "-o", "ppid=", "-p", str(s["pid"])],
+                              capture_output=True, text=True).stdout.strip())
+    os.remove(f)
+    for pid in (s["pid"], ppid):
+        os.kill(pid, signal.SIGTERM)
+if not found:
+    print(f"No session matching '{job}'.", file=sys.stderr)
+    sys.exit(1)
+print(f"stopped {job}")
+''')
+        os.chmod(path, 0o755)
+        self.env.update(FAKE_CLAUDE_LOG=log, FAKE_CLAUDE_STOP=mode)
+        return log
 
     def hand_off(self):
         """A record `handoff-check --closing` passes: a Next step, written after HEAD."""
@@ -2968,14 +3034,127 @@ class Close(Fakes):
 
     # ---- 9. refusals that signal nothing ---------------------------------------------------
 
-    def test_a_background_session_refuses_with_its_claude_stop(self):
+    def test_a_background_session_whose_job_id_is_not_its_own_refuses(self):
+        # Claude Code's job id is its session id's first 8 characters; one that isn't proves
+        # nothing, so it is never stopped.
         self.hand_off()
+        log = self.fake_claude_stop()
         (bg,) = self.start(self.fake(self.path))
         self.session_file(bg, kind="bg", jobId="job-1234abcd")
         p = self.run_lane("done", "chart-fix", "--abandon")
-        self.assertIn(f"{bg} {self.comms[bg]} (background session {self.SID}, which the daemon "
-                      "owns: run `claude stop job-1234abcd`)", p.stderr)
+        self.assertIn(f"{bg} {self.comms[bg]} (background session {self.SID}, whose job id "
+                      "job-1234abcd is not its own: run `claude stop job-1234abcd`)", p.stderr)
         self.assertRefusedUntouched(p, bg)
+        self.assertFalse(os.path.exists(log))
+
+    # ---- 9b. Claude Code background sessions (lane lane-bg's Mac repro) --------------------
+
+    def test_a_parked_host_and_its_idle_job_close(self):
+        # The mac-tests close: the host froze busy when its session moved to the background,
+        # and the job is idle. done stops the job itself, then ends the host.
+        self.hand_off()
+        log = self.fake_claude_stop()
+        host = self.parked_host()
+        pty, job = self.bg_job()
+        out = self.lane("done", "chart-fix", "--abandon")
+        self.assertEqual(self.read(log), f"stop {self.BG_JOB}\n")
+        self.assertIn(f"stopped background job {self.BG_JOB} (session {self.BG_SID})", out)
+        self.assertIn((host, "SIGTERM"), self.signals())
+        for pid in (host, pty, job):
+            self.assertTrue(self.gone(pid), pid)
+        self.assertClosed()
+
+    def test_an_idle_job_alone_closes(self):
+        # The host already exited (`/background` ends it): the job is all that runs.
+        self.hand_off()
+        log = self.fake_claude_stop()
+        pty, job = self.bg_job()
+        self.lane("done", "chart-fix", "--abandon")
+        self.assertEqual(self.read(log), f"stop {self.BG_JOB}\n")
+        self.assertTrue(self.gone(job) and self.gone(pty))
+        self.assertClosed()
+
+    def job_refuses(self, status, says):
+        self.hand_off()
+        log = self.fake_claude_stop()
+        host = self.parked_host(status="idle")
+        pty, job = self.bg_job(status=status)
+        p = self.run_lane("done", "chart-fix", "--abandon")
+        # The host reads its job's status (lanelib.unparked); the job, in the lane too, says it.
+        self.assertIn(f"lane chart-fix's background session {self.BG_SID} {says}", p.stderr)
+        self.assertRefusedUntouched(p, host, pty, job)
+        self.assertFalse(os.path.exists(log))
+
+    def test_a_parked_host_whose_job_is_busy_refuses(self):
+        self.job_refuses("busy", "is busy (mid-turn)")
+
+    def test_a_parked_host_whose_job_is_waiting_refuses(self):
+        self.job_refuses("waiting", "is waiting on Hayden")
+
+    def test_a_parked_host_whose_busy_job_runs_elsewhere_refuses_naming_it(self):
+        self.hand_off()
+        host = self.parked_host(status="idle")
+        pty, job = self.start(self.fake(self.tmp, children=[self.fake(self.tmp)]))
+        self.session_file(job, self.BG_SID, cwd=self.tmp, kind="bg", jobId=self.BG_JOB,
+                          status="busy")
+        p = self.run_lane("done", "chart-fix", "--abandon")
+        self.assertIn(f"lane chart-fix's session {self.SID} (the front end of background job "
+                      f"{self.BG_JOB}) is busy", p.stderr)
+        self.assertRefusedUntouched(p, host, pty, job)
+
+    def test_a_busy_job_alone_refuses_by_its_own_name(self):
+        self.hand_off()
+        pty, job = self.bg_job(status="busy")
+        p = self.run_lane("done", "chart-fix", "--abandon")
+        self.assertIn(f"lane chart-fix's background session {self.BG_SID} is busy", p.stderr)
+        self.assertRefusedUntouched(p, pty, job)
+
+    def test_a_parked_host_whose_job_is_gone_counts_as_idle(self):
+        # parkedJobId stays set after the job stops; the host only shows agent view.
+        self.hand_off()
+        host = self.parked_host(job="sess-gon")
+        out = self.lane("done", "chart-fix", "--abandon")
+        self.assertEqual(self.signals(), [(host, "SIGTERM")])
+        self.assertIn(f"ended {host}", out)
+        self.assertClosed()
+
+    def test_a_failed_claude_stop_refuses_before_any_other_signal_and_a_rerun_closes(self):
+        self.hand_off()
+        log = self.fake_claude_stop("fail")
+        host = self.parked_host()
+        pty, job = self.bg_job()
+        entry = self.open_session_entry(self.SID, self.path)  # claude-restore's, for the host
+        p = self.run_lane("done", "chart-fix", "--abandon")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(f"`claude stop {self.BG_JOB}` failed (exit 1: can't reach the "
+                      "supervisor)", p.stderr)
+        self.assertEqual(self.signals(), [])
+        for pid in (host, pty, job):
+            self.assertTrue(self.alive(pid), pid)
+        self.assertEqual(self.lane_json("chart-fix")["state"], "closing")
+        self.assertTrue(os.path.exists(entry))  # nothing ended, so nothing is forgotten
+        self.env["FAKE_CLAUDE_STOP"] = ""
+        self.lane("done", "chart-fix", "--abandon")
+        self.assertEqual(self.read(log).splitlines(), [f"stop {self.BG_JOB}"] * 2)
+        self.assertClosed()
+
+    def test_a_job_claude_stop_leaves_running_keeps_the_lane(self):
+        # `stopped`, yet the job still runs: done never signals a supervisor's process itself.
+        self.hand_off()
+        self.fake_claude_stop("noop")
+        pty, job = self.bg_job()
+        p = self.run_lane("done", "chart-fix", "--abandon")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(f"{job} {self.comms[job]} (background session {self.BG_SID}", p.stderr)
+        self.assertIn("`claude stop` left it running", p.stderr)
+        self.assertEqual(self.signals(), [])
+        self.assertTrue(self.alive(job) and self.alive(pty))
+
+    def test_the_board_reads_a_parked_hosts_status_from_its_job(self):
+        self.parked_host()
+        self.bg_job()
+        row = {r["id"]: r for r in json.loads(self.lane("ls", "--json"))}["chart-fix"]
+        self.assertEqual(row["states"], ["idle", "idle"])
 
     def test_only_the_lead_closes_lanes(self):
         # Another lane's session, cd'd to the main checkout or not, never closes this lane.

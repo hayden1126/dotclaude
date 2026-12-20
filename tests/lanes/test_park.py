@@ -162,6 +162,28 @@ class Park(ParkBase):
         self.assertTrue(self.alive(server))
         self.assertParked(out)
 
+    def test_park_stops_a_background_job_and_ends_its_parked_host(self):
+        self.ready()
+        log = self.fake_claude_stop()
+        host = self.parked_host()
+        pty, job = self.bg_job()
+        out = self.lane("park", "chart-fix")
+        self.assertEqual(self.read(log), f"stop {self.BG_JOB}\n")
+        self.assertIn((host, "SIGTERM"), self.signals())
+        for pid in (host, pty, job):
+            self.assertTrue(self.gone(pid), pid)
+        self.assertParked(out)
+
+    def test_park_refuses_a_busy_background_job(self):
+        self.ready()
+        log = self.fake_claude_stop()
+        host = self.parked_host(status="idle")
+        pty, job = self.bg_job(status="busy")
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn(f"lane chart-fix's background session {self.BG_SID} is busy", p.stderr)
+        self.assertRefusedUntouched(p, host, pty, job)
+        self.assertFalse(os.path.exists(log))
+
     def test_a_lane_with_nothing_running_parks(self):
         self.ready()
         self.assertParked(self.lane("park", "chart-fix"))
@@ -1137,6 +1159,22 @@ class SelfPark(ParkBase):
         self.assertTrue(self.alive(pid))
         self.assertEqual(self.signals(), [])
         self.assertEqual(glob.glob(self.flag_glob()), [])
+
+    def test_a_background_job_of_the_lane_is_told_the_lead_parks_it(self):
+        # After ← the lead's message reaches the job, not the host: it can't end itself, since
+        # only its supervisor ends it, and this command with it (lane lane-bg's review).
+        self.ready()
+        log = self.fake_claude_stop()
+        pid, go = self.under()
+        self.session_file(pid, status="busy", kind="bg", jobId=self.SID[:8])
+        rc, out, err = self.go(go)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn(f"the session that runs this ({self.SID}) is lane chart-fix's background "
+                      f"job {self.SID[:8]}", err)
+        self.assertIn("the lead parks it with `lane park chart-fix`", err)
+        self.assertTrue(self.alive(pid))
+        self.assertEqual(self.signals(), [])
+        self.assertFalse(os.path.exists(log))
 
     def test_another_busy_session_still_refuses(self):
         # Only the caller's own session is left out of the busy gate.
