@@ -74,6 +74,14 @@ class Files(unittest.TestCase):
         self.assertRegex(edges, r"(?m)^- Drag to pan[^\n]*frame inside the render[^\n]*whatever its origin")
         self.assertNotRegex(edges, r"(?m)^- [^\n]*pan[^\n]*another origin")
 
+    def test_the_late_error_wait_it_states_is_the_check_s_own(self):
+        source = read(os.path.join(SKILL, "scripts", "layout_check.py"))
+        match = re.search(r"(?m)^LATE_ERRORS_MS = (\d+)$", source)
+        self.assertIsNotNone(match, "layout_check.py sets no LATE_ERRORS_MS")
+        wait_ms = int(match.group(1))
+        stated = re.findall(r"waits ([\d.]+) s more for errors", read(os.path.join(SKILL, "SKILL.md")))
+        self.assertEqual(stated, [f"{wait_ms / 1000:g}"])
+
     def test_the_frontend_skill_points_here(self):
         text = read(os.path.join(REPO, "skills", "frontend-ui-discipline", "SKILL.md"))
         self.assertRegex(text, r"`mocks`")

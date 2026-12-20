@@ -13,8 +13,10 @@ failed before the hooks appeared. A WARN line names a control that changed nothi
 in the render, or a copy of the template that kept the template's MOCK_ID; it doesn't
 fail. Script errors count from every frame, a frame from another origin inside the
 render included (a wrapped dev app). Every button the shell shows is clicked, each from
-a fresh open, and choices copied with every question on its first option, then its
-second and so on, must paste back each to its own question. A script error during
+a fresh open; after a click that reloads the render, the check waits LATE_ERRORS_MS more
+for an error that lands after the load, and one thrown later goes unseen. Choices copied
+with every question on its first option, then its second and so on, must paste back
+each to its own question. A script error during
 that round trip makes it print a SKIP line, since the controls' error line fails the
 page already. Every page opens on empty storage, so a pick saved by one click never reaches
 the next open. Fit is judged at the page's default Zoom. Zoom
@@ -60,6 +62,9 @@ WHEEL_DELTA = 100000
 # How long a click waits for the render's load, nested frames included: a wrapped dev app's
 # bundle can take seconds. The load ends the wait as soon as it comes.
 LOAD_WAIT_MS = 10000
+# After that load, how long a click waits for an error that lands later: a timer's, or one a frame
+# from another origin posts across processes. The first one ends the wait; a later throw goes unseen.
+LATE_ERRORS_MS = 500
 
 CACHE_GLOBS = (
     "~/.cache/puppeteer/chrome-headless-shell/*/chrome-headless-shell-*/chrome-headless-shell",
@@ -201,7 +206,7 @@ SCROLL_RESET_JS = """(() => {
 # Every button and toggle the shell shows, by selector, so a control added later is clicked too.
 CONTROLS_JS = """[...document.querySelectorAll("button, summary")].filter((b) => b.getClientRects().length)"""
 
-CLICK_JS = """(async (index, wait) => {
+CLICK_JS = """(async (index, wait, late) => {
   const app = document.getElementById("app");
   const button = """ + CONTROLS_JS + """[index];
   const group = button.closest(".m-ctl")?.querySelector("span")?.textContent;
@@ -211,9 +216,17 @@ CLICK_JS = """(async (index, wait) => {
   const live = () => app.contentDocument?.documentElement.outerHTML;
   const where = group || button.closest(".m-box")?.querySelector("h2")?.textContent;
   const label = `${button.textContent.trim()} (${where})`, before = app.srcdoc, liveBefore = live();
+  const errors = () => (window.__mockErrors || []).length, errorsBefore = errors();
   const loaded = new Promise((done) => { app.addEventListener("load", done, { once: true }); setTimeout(done, wait); });
   button.click();
-  await (app.srcdoc === before ? new Promise(requestAnimationFrame) : loaded);
+  if (app.srcdoc === before) {
+    await new Promise(requestAnimationFrame);
+  } else {
+    await loaded;
+    // Polled with timers, so the messages that frames from another origin post get delivered.
+    const until = performance.now() + late;
+    while (errors() === errorsBefore && performance.now() < until) await new Promise((done) => setTimeout(done, 25));
+  }
   return expected && app.srcdoc === before && live() === liveBefore ? label : null;
 })"""
 
@@ -774,7 +787,7 @@ def check_controls(report: Report, browser: Browser, url: str):
     errors, unchanged = [], []
     for index in range(count):
         tab.open(url, *CONTROLS_SIZE)
-        unchanged.append(tab.evaluate(f"{CLICK_JS}({index}, {LOAD_WAIT_MS})"))
+        unchanged.append(tab.evaluate(f"{CLICK_JS}({index}, {LOAD_WAIT_MS}, {LATE_ERRORS_MS})"))
         errors += tab.evaluate(READ_ERRORS_JS)
     tab.open(url, *CONTROLS_SIZE)
     counts = tab.evaluate(f"{TRIP_JS}({LOAD_WAIT_MS})")

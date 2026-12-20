@@ -99,6 +99,8 @@ def extra_groups(count: int) -> str:
 
 # render_script_throws throws only inside the render one option loads, so it fails
 # only while each click waits for that load before the page reopens.
+# render_script_throws_late throws 100 ms after the render that the corner's Compact loads,
+# a state only the click loop reaches, so it fails only while each click waits past that load.
 # Each mutant: its edits, the assertion it must fail, and any other assertion
 # that its break also trips by design (a panel that stops scrolling spills past
 # the page, so the page scrolls too).
@@ -196,6 +198,12 @@ MUTANTS = {
     },
     "render_script_throws": {
         "edits": [(RENDER_END, """</main>${!pills && summary ? "<script>throw new Error('x')<\\/script>" : ""}</body></html>`;""")],
+        "kind": "no script errors",
+        "scope": "controls",
+        "also": set(),
+    },
+    "render_script_throws_late": {
+        "edits": [(RENDER_END, """</main>${compact ? "<script>addEventListener('load', () => setTimeout(() => { throw new Error('x'); }, 100))<\\/script>" : ""}</body></html>`;""")],
         "kind": "no script errors",
         "scope": "controls",
         "also": set(),
@@ -622,6 +630,9 @@ class Mutants(TemporaryPages):
     def test_render_script_throws(self):
         self.assert_mutant_fails("render_script_throws")
 
+    def test_render_script_throws_late(self):
+        self.assert_mutant_fails("render_script_throws_late")
+
     def test_frame_clips_render(self):
         self.assert_mutant_fails("frame_clips_render")
 
@@ -641,7 +652,8 @@ class Mutants(TemporaryPages):
 class NestedApp(http.server.BaseHTTPRequestHandler):
     """Pages a render nests from another origin, as a wrapped dev app is: /ok is clean, /boom throws
     as it loads, /app throws only for ?opt=Plain%20text, /slow does the same after a 1.5 s wait, as a
-    big dev bundle can, and /outer nests /boom from a third origin. /ok?n=3 or more also waits
+    big dev bundle can, /late throws 100 ms after its own load for ?opt=Compact, as an app's timer or
+    late request can, and /outer nests /boom from a third origin. /ok?n=3 or more also waits
     1.5 s: n counts the questions on their second option, which only the round trip reaches."""
 
     def do_GET(self):
@@ -658,6 +670,8 @@ class NestedApp(http.server.BaseHTTPRequestHandler):
                      "throw new Error('nested option boom')</script>",
             "/app": "<script>if (new URLSearchParams(location.search).get('opt') === 'Plain text') "
                     "throw new Error('nested option boom')</script>",
+            "/late": "<script>if (new URLSearchParams(location.search).get('opt') === 'Compact') "
+                     "addEventListener('load', () => setTimeout(() => { throw new Error('nested late boom'); }, 100))</script>",
             "/outer": f"<iframe src='http://localhost:{port}/boom'></iframe>",
         }.get(path)
         self.send_response(200 if body else 404)
@@ -718,6 +732,14 @@ class NestedFrames(TemporaryPages):
         failed = self.failed(run_check(self.nesting(frame)))
         self.assertEqual([(l["scope"].split()[0], l["kind"]) for l in failed], [("controls", "no script errors")])
         self.assertIn("nested option boom", failed[0]["got"])
+
+    def test_a_nested_page_that_throws_after_its_load_fails_its_click(self):
+        # The corner's Compact is a state only the click loop reaches: the sizes keep the defaults and
+        # the round trip sets questions only. The error crosses processes as a message, after the load.
+        frame = f'<iframe src="{self.base}/late?opt=${{state.Density}}" title="app"></iframe>'
+        failed = self.failed(run_check(self.nesting(frame)))
+        self.assertEqual([(l["scope"].split()[0], l["kind"]) for l in failed], [("controls", "no script errors")])
+        self.assertIn("nested late boom", failed[0]["got"])
 
     def test_a_slow_wrapped_app_passes_the_round_trip(self):
         # Fifteen two-option questions: the round trip's states with three or more on their second
