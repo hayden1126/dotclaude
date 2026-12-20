@@ -66,6 +66,15 @@ GUTTER_RULE = "@media (width < 1101px) { html { scrollbar-gutter: stable; } }"
 STACKED_COLUMNS = ".m-main { display: grid; grid-template-columns: minmax(0, 1fr);"
 STACKED_WIDTH = ": frameEl.parentElement.clientWidth) - 1;"
 RENDER_END = "</main></body></html>`;"
+# A mock that keeps one loaded page and flips an attribute on it for each choice.
+IN_PLACE_RENDER = """function render(state) {
+  window.page ??= draw(state);
+  const look = JSON.stringify([state.mode, state.Density, state.answers]);
+  document.getElementById("app").contentDocument?.documentElement.setAttribute("data-look", look);
+  return window.page;
+}
+function draw(state) {
+"""
 FRAME_HEIGHT = 'frameEl.style.height = Math.min(height, heightLeft + 1) + "px";'
 SCALER_HEIGHT = 'scaler.style.height = height + "px";'
 ZOOM_SCALE = "parseInt(state.zoom, 10) / 100"
@@ -101,9 +110,12 @@ def extra_groups(count: int) -> str:
 # only while each click waits for that load before the page reopens.
 # render_script_throws_late throws 100 ms after the render that the corner's Compact loads,
 # a state only the click loop reaches, so it fails only while each click waits past that load.
-# render_script_throws_late_at_the_defaults throws 300 ms after the render a viewer opens on, at
-# the Laptop size only, so the sizes' checks reload it at iPad first: it fails only while the
-# controls' check waits on the page as it opens.
+# render_script_throws_late_at_the_defaults throws 450 ms after the render a viewer opens on
+# loads, in the Laptop frame only, so the sizes' checks reload it at iPad first and the click
+# loop reads each fresh open sooner: it fails only while the controls' check waits on the page
+# as it opens. render_in_place_throws_late keeps one loaded page, and its own script throws
+# 100 ms after the corner's Compact flips an attribute on it, so it fails only while a click
+# that changes the render without reloading it waits too.
 # Each mutant: its edits, the assertion it must fail, and any other assertion
 # that its break also trips by design (a panel that stops scrolling spills past
 # the page, so the page scrolls too).
@@ -212,7 +224,16 @@ MUTANTS = {
         "also": set(),
     },
     "render_script_throws_late_at_the_defaults": {
-        "edits": [(RENDER_END, """</main>${state.frame.label === "Laptop" && state.screen === "Orders" && !dark && !compact && pills && summary ? "<script>addEventListener('load', () => setTimeout(() => { throw new Error('x'); }, 300))<\\/script>" : ""}</body></html>`;""")],
+        "edits": [(RENDER_END, """</main>${state.frame.label === "Laptop" && state.screen === "Orders" && !dark && !compact && pills && summary ? "<script>addEventListener('load', () => setTimeout(() => { throw new Error('x'); }, 450))<\\/script>" : ""}</body></html>`;""")],
+        "kind": "no script errors",
+        "scope": "controls",
+        "also": set(),
+    },
+    "render_in_place_throws_late": {
+        "edits": [(RENDER_OPEN, IN_PLACE_RENDER),
+                  (RENDER_END, """</main><script>new MutationObserver(() => {
+  if (document.documentElement.dataset.look?.includes('"Compact"')) setTimeout(() => { throw new Error('x'); }, 100);
+}).observe(document.documentElement, { attributes: true })<\\/script></body></html>`;""")],
         "kind": "no script errors",
         "scope": "controls",
         "also": set(),
@@ -509,15 +530,7 @@ class CleanPages(TemporaryPages):
         self.assertRegex(result.stdout, r"WARN controls: Far \(Zoom\) changed nothing")
 
     def test_a_render_updated_in_place_does_not_warn(self):
-        in_place = """function render(state) {
-  window.page ??= draw(state);
-  const look = JSON.stringify([state.mode, state.Density, state.answers]);
-  document.getElementById("app").contentDocument?.documentElement.setAttribute("data-look", look);
-  return window.page;
-}
-function draw(state) {
-"""
-        result = run_check(self.page([(RENDER_OPEN, in_place)]))
+        result = run_check(self.page([(RENDER_OPEN, IN_PLACE_RENDER)]))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("WARN", result.stdout)
 
@@ -644,6 +657,9 @@ class Mutants(TemporaryPages):
 
     def test_render_script_throws_late_at_the_defaults(self):
         self.assert_mutant_fails("render_script_throws_late_at_the_defaults")
+
+    def test_render_in_place_throws_late(self):
+        self.assert_mutant_fails("render_in_place_throws_late")
 
     def test_frame_clips_render(self):
         self.assert_mutant_fails("frame_clips_render")

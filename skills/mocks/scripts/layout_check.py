@@ -13,7 +13,7 @@ failed before the hooks appeared. A WARN line names a control that changed nothi
 in the render, or a copy of the template that kept the template's MOCK_ID; it doesn't
 fail. Script errors count from every frame, a frame from another origin inside the
 render included (a wrapped dev app). Every button the shell shows is clicked, each from
-a fresh open. Once the page opens, and after each click that reloads the render, the
+a fresh open. Once the page opens, and after each click that changes the render, the
 check waits LATE_ERRORS_MS more for an error that lands after the load; one thrown later
 goes unseen, and so can one in a state only the round trip reaches. Choices copied
 with every question on its first option, then its second and so on, must paste back
@@ -62,9 +62,9 @@ WHEEL_DELTA = 100000
 # How long a click waits for the render's load, nested frames included: a wrapped dev app's
 # bundle can take seconds. The load ends the wait as soon as it comes.
 LOAD_WAIT_MS = 10000
-# How long the check waits for an error that lands after a render loads, once the page opens and
-# after each click that reloads the render: a timer's, or one a frame from another origin posts
-# across processes. The first one ends the wait; a later throw goes unseen.
+# How long the check waits for an error that lands after a render loads or changes, once the page
+# opens and after each click that changes the render: a timer's, or one a frame from another
+# origin posts across processes. The first one ends the wait; a later throw goes unseen.
 LATE_ERRORS_MS = 500
 
 CACHE_GLOBS = (
@@ -230,12 +230,9 @@ CLICK_JS = """(async (index, wait, late) => {
   const errorsBefore = (window.__mockErrors || []).length;
   const loaded = new Promise((done) => { app.addEventListener("load", done, { once: true }); setTimeout(done, wait); });
   button.click();
-  if (app.srcdoc === before) {
-    await new Promise(requestAnimationFrame);
-  } else {
-    await loaded;
-    await """ + LATE_ERRORS_JS + """(errorsBefore, late);
-  }
+  await (app.srcdoc === before ? new Promise(requestAnimationFrame) : loaded);
+  // A render the click changed, reloaded or updated in place, can still throw after this.
+  if (app.srcdoc !== before || live() !== liveBefore) await """ + LATE_ERRORS_JS + """(errorsBefore, late);
   return expected && app.srcdoc === before && live() === liveBefore ? label : null;
 })"""
 
