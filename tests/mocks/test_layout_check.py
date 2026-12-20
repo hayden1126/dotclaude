@@ -101,6 +101,9 @@ def extra_groups(count: int) -> str:
 # only while each click waits for that load before the page reopens.
 # render_script_throws_late throws 100 ms after the render that the corner's Compact loads,
 # a state only the click loop reaches, so it fails only while each click waits past that load.
+# render_script_throws_late_at_the_defaults throws 300 ms after the render a viewer opens on, at
+# the Laptop size only, so the sizes' checks reload it at iPad first: it fails only while the
+# controls' check waits on the page as it opens.
 # Each mutant: its edits, the assertion it must fail, and any other assertion
 # that its break also trips by design (a panel that stops scrolling spills past
 # the page, so the page scrolls too).
@@ -204,6 +207,12 @@ MUTANTS = {
     },
     "render_script_throws_late": {
         "edits": [(RENDER_END, """</main>${compact ? "<script>addEventListener('load', () => setTimeout(() => { throw new Error('x'); }, 100))<\\/script>" : ""}</body></html>`;""")],
+        "kind": "no script errors",
+        "scope": "controls",
+        "also": set(),
+    },
+    "render_script_throws_late_at_the_defaults": {
+        "edits": [(RENDER_END, """</main>${state.frame.label === "Laptop" && state.screen === "Orders" && !dark && !compact && pills && summary ? "<script>addEventListener('load', () => setTimeout(() => { throw new Error('x'); }, 300))<\\/script>" : ""}</body></html>`;""")],
         "kind": "no script errors",
         "scope": "controls",
         "also": set(),
@@ -632,6 +641,9 @@ class Mutants(TemporaryPages):
 
     def test_render_script_throws_late(self):
         self.assert_mutant_fails("render_script_throws_late")
+
+    def test_render_script_throws_late_at_the_defaults(self):
+        self.assert_mutant_fails("render_script_throws_late_at_the_defaults")
 
     def test_frame_clips_render(self):
         self.assert_mutant_fails("frame_clips_render")
