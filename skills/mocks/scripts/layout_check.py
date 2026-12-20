@@ -11,7 +11,12 @@ after a FAIL line), the path is no HTML file, or the page lacks a template hook 
 plain px value, as a page not built from the template does, or one whose script
 failed before the hooks appeared. A WARN line names a control that changed nothing
 in the render, or a copy of the template that kept the template's MOCK_ID; it doesn't
-fail. Every page opens on empty storage, so a pick saved by one click never reaches
+fail. Script errors count from every frame, a frame from another origin inside the
+render included (a wrapped dev app). Every button the shell shows is clicked, each from
+a fresh open, and choices copied with every question on its first option, then its
+second and so on, must paste back each to its own question. A script error during
+that round trip makes it print a SKIP line, since the controls' error line fails the
+page already. Every page opens on empty storage, so a pick saved by one click never reaches
 the next open. Fit is judged at the page's default Zoom. Zoom
 200% must scroll to and paint twice the render's size; a page with no 200% button,
 built from the template before the corner zoom, skips that assertion. Python
@@ -52,6 +57,9 @@ CONTROLS_SIZE = (1440, 800)
 ZOOM_SIZE = (1280, 680)
 EDGE, GAP, TOLERANCE, FIT_TOLERANCE, TOP_ROW_MAX = 16, 12, 1, 2, 56
 WHEEL_DELTA = 100000
+# How long a click waits for the render's load, nested frames included: a wrapped dev app's
+# bundle can take seconds. The load ends the wait as soon as it comes.
+LOAD_WAIT_MS = 10000
 
 CACHE_GLOBS = (
     "~/.cache/puppeteer/chrome-headless-shell/*/chrome-headless-shell-*/chrome-headless-shell",
@@ -65,14 +73,29 @@ HOOKS = ("header.m-top", "header.m-top h1", ".m-bar", ".m-ctl", ".m-seg", ".m-ma
 CSS_VARIABLES = ("--m-panel-min", "--m-gap")
 
 # Runs in every frame before the page's own script, so a throw in render(), in a
-# click handler or inside the render reaches the top window's list.
+# click handler or inside the render reaches the top window's list. A frame from another
+# origin (a wrapped dev app, a sandboxed frame) can't reach that list, so it posts each
+# error to the top window, which adds it. Frames in a process of their own get this script
+# through Browser.attached.
 ERRORS_JS = """(() => {
-  let sink;
-  try { sink = window.top.__mockErrors ||= []; } catch { sink = window.__mockErrors ||= []; }
+  let push;
+  try {
+    const sink = window.top.__mockErrors ||= [];
+    push = (message) => sink.push(message);
+    if (window === top) addEventListener("message", (e) => {
+      if (typeof e.data?.__mockError === "string") sink.push(e.data.__mockError);
+    });
+  } catch {
+    push = (message) => top.postMessage({ __mockError: message }, "*");
+  }
   // Chrome's ResizeObserver notice arrives as an error event but is no script failure.
-  addEventListener("error", (e) => { if (!e.message.startsWith("ResizeObserver loop")) sink.push(e.message); });
-  addEventListener("unhandledrejection", (e) => sink.push(String(e.reason)));
+  addEventListener("error", (e) => { if (!e.message.startsWith("ResizeObserver loop")) push(e.message); });
+  addEventListener("unhandledrejection", (e) => push(String(e.reason)));
 })()"""
+
+# Every frame the page or a frame in it opens in a process of its own becomes a target that
+# waits, before any script, until Browser.attached has given it ERRORS_JS.
+AUTO_ATTACH = {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True}
 
 READ_ERRORS_JS = "window.__mockErrors || []"
 
@@ -175,18 +198,86 @@ SCROLL_RESET_JS = """(() => {
 # Size and the corner's Zoom act on the frame, so they never need to. The live DOM counts as well
 # as srcdoc: a mock may keep one loaded page and flip attributes on it, to hold its
 # scroll position between looks.
-CLICK_JS = """(async (index) => {
+# Every button and toggle the shell shows, by selector, so a control added later is clicked too.
+CONTROLS_JS = """[...document.querySelectorAll("button, summary")].filter((b) => b.getClientRects().length)"""
+
+CLICK_JS = """(async (index, wait) => {
   const app = document.getElementById("app");
-  const button = document.querySelectorAll(".m-seg button")[index];
+  const button = """ + CONTROLS_JS + """[index];
   const group = button.closest(".m-ctl")?.querySelector("span")?.textContent;
-  const expected = !button.closest("#c-frame, #c-zoom") && button.getAttribute("aria-pressed") !== "true";
+  // Only a choice of the render's own is expected to change it: Copy or an info mark never does.
+  const expected = !!button.closest(".m-seg") && !button.closest("#c-frame, #c-zoom")
+    && button.getAttribute("aria-pressed") !== "true";
   const live = () => app.contentDocument?.documentElement.outerHTML;
   const where = group || button.closest(".m-box")?.querySelector("h2")?.textContent;
   const label = `${button.textContent.trim()} (${where})`, before = app.srcdoc, liveBefore = live();
-  const loaded = new Promise((done) => { app.addEventListener("load", done, { once: true }); setTimeout(done, 1000); });
+  const loaded = new Promise((done) => { app.addEventListener("load", done, { once: true }); setTimeout(done, wait); });
   button.click();
   await (app.srcdoc === before ? new Promise(requestAnimationFrame) : loaded);
   return expected && app.srcdoc === before && live() === liveBefore ? label : null;
+})"""
+
+# Round trips through Copy choices and the paste, as a viewer comparing picks does: once for
+# each option number k, every question is set to its k-th option and copied, the viewer's own
+# picks move one option on, and the text is pasted back as a set and shown. Each question with
+# two options or more must then outline exactly its k-th option as the set's pick: a line that
+# maps to no question, or to another one, leaves one without. This installs one function per
+# step in the page, and round_trip() calls each on its own, so no call waits for more than one
+# render load. Returns each question's option count, or null on a page with nothing to copy,
+# or from a template before pasted sets.
+TRIP_JS = """((wait) => {
+  const $ = (id) => document.getElementById(id), app = $("app");
+  if (["paste", "paste-name", "paste-add", "paste-note", "compare", "sets", "c-view", "copy"].some((id) => !$(id))
+      || !$("copy").getClientRects().length) return null;
+  const step = async (act) => {
+    const before = app.srcdoc;
+    const loaded = new Promise((done) => { app.addEventListener("load", done, { once: true }); setTimeout(done, wait); });
+    act();
+    await (app.srcdoc === before ? new Promise(requestAnimationFrame) : loaded);
+  };
+  // Read afresh at each step: a click may redraw the panel.
+  const questions = () => [...document.querySelectorAll("#questions .m-box")]
+    .map((box) => ({ title: box.querySelector("h2")?.textContent.trim(), options: [...box.querySelectorAll(".m-seg button")] }))
+    .filter((q) => q.options.length);
+  let text = null, row = null;
+  Object.defineProperty(navigator, "clipboard", { configurable: true,
+    value: { writeText: (t) => { text = t; return Promise.resolve(); } } });
+  window.__mockTrip = {
+    pick: async (i, k) => {
+      const options = questions()[i]?.options, button = options?.[k % options.length];
+      if (button && button.getAttribute("aria-pressed") !== "true") await step(() => button.click());
+    },
+    copy: () => { text = null; $("copy").click(); return text; },
+    add: async (copied) => {
+      $("compare").open = true;
+      $("paste").value = copied;
+      $("paste-name").value = "Round trip";
+      await step(() => $("paste-add").click());
+      // The last removable row: a shipped set named "Round trip" makes the paste "Round trip 2".
+      row = [...$("sets").querySelectorAll(".m-set")]
+        .filter((r) => r.querySelector(".m-drop") && r.querySelector("b")?.textContent.startsWith("Round trip")).pop();
+      if (!row) return `no set appeared: ${$("paste-note").textContent || "no note"}`;
+      const after = row.nextElementSibling;
+      return after?.matches(".m-unmatched") ? [...after.querySelectorAll("li")].map((li) => li.textContent).slice(0, 2).join("; ") : "";
+    },
+    show: async () => {
+      const name = row.querySelector("b").textContent;
+      const show = [...document.querySelectorAll("#c-view button")].find((b) => b.textContent === name);
+      if (!show) return "its Render shows button is missing";
+      await step(() => show.click());
+      return "";
+    },
+    wrong: (k) => questions().filter((q) => q.options.length > 1).filter((q) => {
+      const outlined = q.options.filter((b) => b.classList.contains("m-theirs"));
+      return outlined.length !== 1 || outlined[0] !== q.options[k % q.options.length];
+    }).map((q) => q.title),
+    remove: async () => {
+      const name = row.querySelector("b").textContent;
+      await step(() => row.querySelector(".m-drop").click());
+      return ![...$("sets").querySelectorAll(".m-set b")].some((b) => b.textContent === name);
+    },
+  };
+  return questions().map((q) => q.options.length);
 })"""
 
 
@@ -307,13 +398,8 @@ class Browser:
         raw, self._buf = self._buf.split(b"\0", 1)
         return json.loads(raw)
 
-    def call(self,
-        method: str,
-        params: dict | None = None,
-        session: str | None = None,
-        timeout: float = 30.0,
-    ) -> dict:
-        """Send one command and wait for its reply, dropping events."""
+    def send(self, method: str, params: dict | None = None, session: str | None = None) -> int:
+        """Send one command without waiting: call() drops its reply with the other events."""
         mid = next(self._ids)
         msg = {"id": mid, "method": method, "params": params or {}}
         if session:
@@ -324,11 +410,37 @@ class Browser:
                 data = data[os.write(self._cmd_w, data):]
         except BrokenPipeError:
             raise self._died("the browser exited", Crashed) from None
+        return mid
+
+    def attached(self, params: dict):
+        """A frame in a process of its own (one from another origin) waits here before any
+        script: it gets ERRORS_JS, the same for the frames it opens, and then runs. Page.enable
+        comes first: without it the script never runs in that frame (probed, 2026-12-19). A
+        reply that fails, for a frame gone since, is dropped like any other."""
+        session = params["sessionId"]
+        if params["targetInfo"].get("type") == "iframe":
+            self.send("Page.enable", session=session)
+            self.send("Page.addScriptToEvaluateOnNewDocument", {"source": ERRORS_JS}, session)
+            self.send("Target.setAutoAttach", AUTO_ATTACH, session)
+        if params.get("waitingForDebugger"):
+            self.send("Runtime.runIfWaitingForDebugger", session=session)
+
+    def call(self,
+        method: str,
+        params: dict | None = None,
+        session: str | None = None,
+        timeout: float = 30.0,
+    ) -> dict:
+        """Send one command and wait for its reply. Events are dropped, except that a new
+        frame target is set up as it attaches."""
+        mid = self.send(method, params, session)
         deadline = time.monotonic() + timeout
         while True:
             reply = self._message(deadline)
             if reply.get("method") == "Inspector.targetCrashed":
                 raise Crashed("the page's render process crashed")
+            if reply.get("method") == "Target.attachedToTarget":
+                self.attached(reply["params"])
             if reply.get("id") != mid:
                 continue                 # an event, or a reply nobody waits for
             if "error" in reply:
@@ -364,6 +476,7 @@ class Page:
         self.call("Page.enable")
         self.call("Inspector.enable")
         self.call("Page.addScriptToEvaluateOnNewDocument", {"source": ERRORS_JS})
+        self.call("Target.setAutoAttach", AUTO_ATTACH)
         if not keep_storage:
             self.call("Page.addScriptToEvaluateOnNewDocument", {"source": CLEAR_STORAGE_JS})
 
@@ -599,21 +712,83 @@ def check_zoom(report: Report, browser: Browser, url: str):
     tab.close()
 
 
+def round_trip(tab: Page, counts: list[int]) -> dict:
+    """Drives the steps TRIP_JS installed, one browser call each, for every option number.
+    A script error during it stops it with "stopped", naming the step: the controls' own
+    error line already fails the page, so the round trip adds no FAIL of its own."""
+    before = len(tab.evaluate(READ_ERRORS_JS))
+
+    def stopped(doing: str) -> dict | None:
+        errors = tab.evaluate(READ_ERRORS_JS)
+        if len(errors) > before:
+            return {"stopped": f"a script error stopped it while {doing}: {errors[before]}"}
+        return None
+
+    def at(k: int, problem: str) -> dict:
+        return {"problem": f"option {k + 1} of each question, pasted back: {problem}"}
+
+    lines = 0
+    for k in range(max(counts, default=0)):
+        for i in range(len(counts)):
+            tab.evaluate(f"__mockTrip.pick({i}, {k})")
+        if stop := stopped(f"putting every question on option {k + 1}"):
+            return stop
+        text = tab.evaluate("__mockTrip.copy()")
+        if stop := stopped("copying the choices"):
+            return stop
+        if not isinstance(text, str):
+            return {"problem": "Copy choices wrote nothing"}
+        lines += text.count("\n")
+        for i in range(len(counts)):
+            tab.evaluate(f"__mockTrip.pick({i}, {k + 1})")
+        if stop := stopped("moving your own picks one option on"):
+            return stop
+        problem = tab.evaluate(f"__mockTrip.add({json.dumps(text)})")
+        if stop := stopped("pasting them back"):
+            return stop
+        if problem.startswith("no set appeared"):
+            return {"problem": problem}
+        if not problem:
+            problem = tab.evaluate("__mockTrip.show()")
+            if stop := stopped("showing the pasted set"):
+                return stop
+        wrong = tab.evaluate(f"__mockTrip.wrong({k})")
+        removed = tab.evaluate("__mockTrip.remove()")
+        if stop := stopped("removing the pasted set"):
+            return stop
+        if problem or wrong:
+            return at(k, problem or "; ".join(f'"{title}" doesn\'t show the pasted pick' for title in wrong[:2]))
+        if not removed:
+            return {"problem": "a pasted set could not be removed"}
+    return {"problem": "", "lines": lines, "trips": max(counts, default=0)}
+
+
 def check_controls(report: Report, browser: Browser, url: str):
-    """Click each button on a fresh page, so each option runs from the defaults a
-    viewer opens on, not after every earlier click. render() runs per click, so a
-    throw on one option shows only here."""
+    """Click each button the shell shows on a fresh page, so each option runs from the
+    defaults a viewer opens on, not after every earlier click. render() runs per click,
+    so a throw on one option shows only here. Then the round trips through Copy and the
+    paste (TRIP_JS)."""
     tab = Page(browser)
     tab.open(url, *CONTROLS_SIZE)
-    count = tab.evaluate('document.querySelectorAll(".m-seg button").length')
+    count = tab.evaluate(f"{CONTROLS_JS}.length")
     errors, unchanged = [], []
     for index in range(count):
         tab.open(url, *CONTROLS_SIZE)
-        unchanged.append(tab.evaluate(f"{CLICK_JS}({index})"))
+        unchanged.append(tab.evaluate(f"{CLICK_JS}({index}, {LOAD_WAIT_MS})"))
         errors += tab.evaluate(READ_ERRORS_JS)
+    tab.open(url, *CONTROLS_SIZE)
+    counts = tab.evaluate(f"{TRIP_JS}({LOAD_WAIT_MS})")
+    trip = None if counts is None else round_trip(tab, counts)
+    errors += tab.evaluate(READ_ERRORS_JS)
     tab.close()
     scope = "controls {}x{}, {} buttons".format(*CONTROLS_SIZE, count)
     report.check(scope, "no script errors", not errors, "; ".join(errors[:2]) or "none")
+    scope = "round trip {}x{}".format(*CONTROLS_SIZE)
+    if trip and "stopped" in trip:
+        print(f"SKIP {scope}: {trip['stopped']}; the controls' error line above fails the page for it", flush=True)
+    elif trip is not None:
+        report.check(scope, "choices round trip", not trip["problem"],
+                     trip["problem"] or f"{trip['trips']} round trips, {trip['lines']} lines pasted back, every one matched")
     for label in filter(None, unchanged):
         print(f"WARN controls: {label} changed nothing in the render; fine if it only shows beside another "
               "option or on another screen")
