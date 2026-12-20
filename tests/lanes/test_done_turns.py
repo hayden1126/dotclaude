@@ -351,10 +351,50 @@ class DoneTurns(test_cli.Fakes):
         pty, job = self.bg_job()
         p = self.run_lane("done", "chart-fix")
         self.assertIn(f"lane chart-fix's background session {self.BG_SID} (job {self.BG_JOB}) "
-                      "has no transcript yet and names no session it was moved from", p.stderr)
+                      "has no transcript yet, nor one for a session it came from", p.stderr)
         self.assertRefusedUntouched(p, pty, job)
         out = self.lane("done", "chart-fix", "--abandon")
         self.assertIn(f"stopped background job {self.BG_JOB}", out)
+
+    def test_a_source_that_proves_nothing_still_refuses(self):
+        # Each refuses as having no source: a state.json written for another job, a --resume
+        # outside Claude Code's projects dir, and a source with no transcript.
+        self.fake_claude_stop()
+        outside = os.path.join(self.tmp, "elsewhere", "x", f"{SID}.jsonl")
+        self.write(outside, json.dumps(typed(self.w - 600)) + "\n")
+        for why, kw in (("another job's state", dict(moved_from=SID, sid="sess-bgjob-0003")),
+                        ("resume outside projects", dict(forked_from=outside)),
+                        ("source with no transcript", dict(moved_from="sess-nofile-0009"))):
+            with self.subTest(why):
+                pty, job = self.bg_job(**kw)
+                if why == "another job's state":  # its file names sess-bgjob-0003's job
+                    self.session_file(job, self.BG_SID, kind="bg", jobId=self.BG_JOB)
+                    self.write(os.path.join(self.home, ".claude", "jobs", self.BG_JOB,
+                                            "state.json"), json.dumps(
+                        {"sessionId": "sess-bgjob-0003", "movedFromSessionId": SID}))
+                self.transcript_of()  # SID's transcript exists in each case
+                p = self.run_lane("done", "chart-fix")
+                self.assertIn("has no transcript yet, nor one for a session it came from",
+                              p.stderr)
+                self.assertRefusedUntouched(p, pty, job)
+                self.kill_ours([pty, job])
+                self.gone(job)
+                os.remove(os.path.join(self.home, ".claude", "sessions", f"{job}.json"))
+                state = os.path.join(self.home, ".claude", "jobs", self.BG_JOB, "state.json")
+                if os.path.exists(state):
+                    os.remove(state)
+                os.remove(self.tpath)
+
+    def test_a_parked_host_naming_the_job_is_its_source(self):
+        # A ← job with neither record still has the host's parkedJobId (lane lane-bg's review).
+        self.fake_claude_stop()
+        host = self.parked_host(status="idle")
+        self.transcript_of()
+        self.bg_job()  # no --resume, no state.json: only the host's parkedJobId names it
+        out = self.lane("done", "chart-fix")
+        self.assertIn(f"stopped background job {self.BG_JOB}", out)
+        self.assertIn(f"ended {host}", out)
+        self.assertClosed(out)
 
     def test_a_prewarmed_spare_with_no_transcript_closes(self):
         # The supervisor's spare after ← holds no conversation (FINDINGS 9).

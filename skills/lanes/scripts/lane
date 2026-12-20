@@ -5912,8 +5912,13 @@ def survey(lane_id: str,
         elif match[0].get("kind") == "bg" or "jobId" in match[0]:
             job = match[0].get("jobId")
             if isinstance(job, str) and lanelib.SID.fullmatch(job) and sid.startswith(job):
+                # A host still naming the job (parkedJobId, lanelib.unparked) is a source too.
+                hosts = tuple(f["sessionId"] for f in files if f.get("parkedJobId") == job
+                              and f.get("kind") != "bg" and isinstance(f.get("sessionId"), str)
+                              and lanelib.SID.fullmatch(f["sessionId"]))
                 hits[pid] = Hit(p, BG, f"background session {sid}, job {job}", sid, job,
-                                fork_origins(p, sid, job), match[0].get("spare") is True)
+                                tuple(dict.fromkeys((*fork_origins(p, sid, job), *hosts))),
+                                match[0].get("spare") is True)
             elif isinstance(job, str) and lanelib.SID.fullmatch(job):
                 refused[pid] = described(p, f"background session {sid}, whose job id {job} is "
                                             f"not its own: run `claude stop {job}`")
@@ -8189,15 +8194,17 @@ def turn_gate(repo: Repo, lane: dict, sids: list) -> None:
 
 def unread_jobs(lane_id: str, hits: dict[int, Hit]) -> None:
     """Refuse, before any signal, a background job whose last turn can't be weighed: no
-    transcript of its own yet (it appears at the job's first turn) and no source fork_origins
-    can name, unless the supervisor pre-warmed it (`spare: true`), which holds no conversation.
+    transcript of its own yet (it appears at the job's first turn), nor one for any session it
+    came from (fork_origins, or a host naming it), unless the supervisor pre-warmed it (`spare:
+    true`), which holds no conversation.
     turn_gate would read nothing for it and pass a turn Hayden took after the record. `done
     --abandon` skips it, as it skips turn_gate."""
     for h in hits.values():
-        if h.kind == BG and not h.spare and not h.origins and not lanelib.transcripts_of(h.sid):
+        if h.kind == BG and not h.spare and not any(
+                lanelib.transcripts_of(s) for s in (h.sid, *h.origins)):
             raise LaneError(shown(
                 f"lane {lane_id}'s background session {h.sid} (job {h.job}) has no transcript "
-                "yet and names no session it was moved from, so its last turn can't be weighed "
+                "yet, nor one for a session it came from, so its last turn can't be weighed "
                 f"against the lane's record: nothing was signalled. {HAYDEN_ONLY}"))
 
 
