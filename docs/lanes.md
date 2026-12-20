@@ -2724,7 +2724,8 @@ copied as the link), and skips
   2026-12-19), so no session can opt itself out and nothing lands in a shared repo. There a lane
   record past N fails, since it is never committed and has no copy to compare with, and a root
   STATUS.md past N fails only when it runs longer than its copy on the base, read with `git
-  cat-file` (no textconv or filter). So a repo opts in with a long file and passes while the file
+  cat-file` and `GIT_NO_LAZY_FETCH` (no textconv, filter or fetch: it runs sandbox-off under
+  park and /pass). So a repo opts in with a long file and passes while the file
   holds or shrinks. A base that won't resolve, or a limit that isn't a whole number of at least
   1, fails rather than opting out. Every other repo gets the same check against 120 lines as a
   warning. `--closing` skips it: the record is about to be archived.

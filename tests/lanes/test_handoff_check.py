@@ -1005,13 +1005,28 @@ class StatusSize(Check):
 
     def test_a_status_file_main_lacks_counts_main_as_empty(self):
         self.hand_off(11)
-        self.assertGap(self.check(), "11 lines, past the limit of 10")
+        self.assertGap(self.check(), "11 lines, past the limit of 10, and grew past its copy at "
+                                     "the base (origin/main, 0 lines)")
+
+    def test_a_base_copy_that_is_not_utf8_still_counts(self):
+        # Review round 1: a strict decode read main's copy as unreadable and failed a file that
+        # shrank.
+        text = sized(12).replace("- Note 0.", "- Note caf\xe9.").encode("latin-1")
+        with open(os.path.join(self.main, "STATUS.md"), "wb") as f:
+            f.write(text)
+        self.git("add", "STATUS.md")
+        self.git("commit", "-q", "-m", "Handoff on main")
+        self.git("push", "-q", "origin", "main")
+        self.hand_off(11)
+        self.assertPasses(self.check())
+        self.hand_off(13)
+        self.assertGap(self.check(), "(origin/main, 12 lines)")
 
     def test_an_unreadable_base_fails_in_an_opted_in_repo(self):
         self.publish(12)
         self.hand_off(13)
         self.git("update-ref", "-d", "refs/remotes/origin/main")
-        self.assertGap(self.check(), "origin/main")
+        self.assertGap(self.check(), "can't be read to compare: origin/main doesn't resolve")
 
     def test_a_bad_limit_fails_in_place_of_opting_out(self):
         self.publish(7)
@@ -1079,6 +1094,32 @@ class StatusSizePlain(Check):
         self.assertIn("warn  ", out)
         self.assertIn("130 lines, past the limit of 120", out)
 
+
+    def test_a_partial_clone_never_fetches_the_base_copy(self):
+        # Review round 1: handoff-check runs sandbox-off under park and /pass, and a lazy fetch
+        # would run the transport the repo's config names. GIT_NO_LAZY_FETCH keeps it local.
+        self.git("config", "uploadpack.allowFilter", "true", cwd=self.origin)
+        self.commit("STATUS.md", sized(121))
+        self.git("push", "-q", "origin", "main")
+        part = os.path.join(self.tmp, "part")
+        self.git("clone", "-q", "--filter=blob:none", f"file://{self.origin}", part,
+                 cwd=self.tmp)
+        self.commit("STATUS.md", sized(122))  # on origin only: the clone lacks this blob
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin", cwd=part)
+        sha = self.git("rev-parse", "origin/main:STATUS.md", cwd=part).strip()
+        missing = subprocess.run(["git", "cat-file", "-e", sha], cwd=part, env=dict(
+            self.env, GIT_NO_LAZY_FETCH="1"), capture_output=True)
+        self.assertNotEqual(missing.returncode, 0, "the clone holds the blob: no case")
+        with open(os.path.join(part, "STATUS.md"), "w") as f:
+            f.write(sized(130))
+        self.git("commit", "-q", "-am", "Handoff", cwd=part)
+        self.session(part, time.time() - 60)  # wall clock
+        code, out = self.check(part)
+        self.assertEqual(code, 0, out)
+        self.assertIn("a partial clone may lack the blob", out)
+        self.assertNotEqual(subprocess.run(["git", "cat-file", "-e", sha], cwd=part, env=dict(
+            self.env, GIT_NO_LAZY_FETCH="1"), capture_output=True).returncode, 0)
 
 if __name__ == "__main__":
     unittest.main()
