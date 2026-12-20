@@ -36,7 +36,7 @@ When the project has its own `.claude/skills/mocks/` (a team's copy, which never
 3. **Inline everything** the render needs. A published page can't reach localhost. Inside `render`'s string, write `<\/script>`: a plain closing tag ends the page's own script. Screenshots in a mock are lossless (PNG, or lossless WebP): lossy compression smears small UI text, and lossless costs only about 10% more on flat UI.
 4. **Run the check**, and fix what it reports until the last line is `LAYOUT_OK`:
    `python3 <skill dir>/scripts/layout_check.py <page>`
-   It runs inside the sandbox, clicks every control, and needs headless Chromium. Exit 2 means it couldn't judge the page: it says why, and for a missing browser how to install one. If the top row won't fit on one row, move a control to the corner (`corner: true`) or into `QUESTIONS`. A `WARN` line names a control that changed nothing in the render: wire it into `render`, unless it only shows beside another option. It may also mean an option that only shows on another screen: give that question `screens`. A `WARN` about `MOCK_ID` means the copy kept the template's own: give it a name of its own.
+   It runs inside the sandbox and needs headless Chromium. It clicks every button the shell shows, then copies your choices, pastes them back as a set, shows it and removes it; a line that doesn't match its question fails, as a title with a leading space does. Script errors count from every frame, a frame from another origin inside the render (such as a wrapped dev app) included. Exit 2 means it couldn't judge the page: it says why, and for a missing browser how to install one. If the top row won't fit on one row, move a control to the corner (`corner: true`) or into `QUESTIONS`. A `WARN` line names a control that changed nothing in the render: wire it into `render`, unless it only shows beside another option. It may also mean an option that only shows on another screen: give that question `screens`. A `WARN` about `MOCK_ID` means the copy kept the template's own: give it a name of its own.
 5. **Look at it** at laptop and phone frames before showing it. The check measures layout, not whether the render looks right.
 6. **Publish** it as a plain page: the Artifact tool's quickstart with intent `other`, then publish the file. Skip this only when asked to. The local copy stays either way: it is the source for every change.
 
@@ -68,11 +68,13 @@ Saved picks stay in each viewer's own browser. To share picks across viewers, ad
 - Fit stops at 100%, so a big monitor leaves space under the render. Larger would misstate the real size.
 - Zoom above 100% enlarges the paint and doesn't reflow the render: its media queries still see the frame's width.
 - Drag to pan starts after a few pixels of movement. It never starts on a control (by tag, ARIA role or `onclick`), on an element with its own cursor such as `pointer` or `grab`, or on anything marked `data-no-pan`: add that to a render's own draggable or clickable piece that has none of these.
+- Drag to pan can't start over a frame from another origin inside the render, such as a wrapped dev app: the shell can't listen inside it. Pan with the frame's scrollbars, or use Fit.
 - The corner control sits over the render's bottom-left, so it covers what a render draws there, such as the first tab of a phone's bottom tab bar, at every zoom.
 - The switch to one screen goes by width alone, so a wide, very short window gets a small render.
 - Top-row buttons shrink to fit, below a touch target's size. Mocks are a desktop tool.
 - The check runs Chromium only, expects the page to open at Fit, and can't see published safe-area insets.
-- It clicks each control from the page's defaults, not every combination.
+- It clicks each button from the page's defaults, not every combination.
+- After each click it waits up to 10 s for the render to load, nested frames included. A wrapped app slower than that is judged before it finishes loading.
 - `WARN` is a hint: it can't see a canvas redrawn in place.
 - Saved picks never reach another viewer, another device or Claude: Copy choices is how they get to chat.
 - A reworded question, or a renamed option, opens on its first option again. A pasted line for it is listed as no longer matching, and the render shows your pick for that question.

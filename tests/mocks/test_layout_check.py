@@ -12,6 +12,7 @@ saved picks, and fixtures/template-2026-12.html the one from before the compact 
 built from any of them must keep passing. A temp copy gets its own MOCK_ID, as a
 mock built from the template does.
 """
+import http.server
 import importlib.util
 import os
 import pathlib
@@ -19,6 +20,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -81,6 +84,8 @@ FRAME_HOOK = 'id="frame"'
 QUESTIONS_OPEN = "const QUESTIONS = [\n"
 QUESTIONS_CLOSE = "\n];\nconst ABOUT"
 ID_LINE = 'const MOCK_ID = "orders-page-mock";'
+RESET_OPEN = "function resetChoices() {\n"
+STATUS_TITLE = '{ title: "How should an order\'s status read?"'
 OWN_ID = (ID_LINE, 'const MOCK_ID = "layout-test-mock";')
 
 
@@ -191,6 +196,30 @@ MUTANTS = {
         "edits": [(RENDER_END, """</main>${!pills && summary ? "<script>throw new Error('x')<\\/script>" : ""}</body></html>`;""")],
         "kind": "no script errors",
         "scope": "controls",
+        "also": set(),
+    },
+    # A shell control outside the top row, the corner and the questions: its handler only runs when
+    # the check clicks every button the shell shows.
+    "reset_throws": {
+        "edits": [(RESET_OPEN, RESET_OPEN + '  throw new Error("x");\n')],
+        "kind": "no script errors",
+        "scope": "controls",
+        "also": set(),
+    },
+    # Copy writes the title as it is; the paste's line parser trims the leading space, so the
+    # viewer's own choices no longer map back to the question.
+    "title_breaks_round_trip": {
+        "edits": [(STATUS_TITLE, STATUS_TITLE.replace('"How', '" How'))],
+        "kind": "choices round trip",
+        "also": set(),
+    },
+    # Two questions whose title and option line up: Copy writes "Size: Big: Yes" for the second,
+    # and the paste's longest-title rule maps it to the first. Nothing is listed as unmatched,
+    # but the viewer's own choices, pasted back, outline a pick that differs from theirs.
+    "option_maps_to_another_question": {
+        "edits": [(QUESTIONS_OPEN, QUESTIONS_OPEN + '  { title: "Size: Big", options: ["No", "Yes"] },\n'
+                                   '  { title: "Size", options: ["Big: Yes", "Small"] },\n')],
+        "kind": "choices round trip",
         "also": set(),
     },
     "frame_clips_render": {
@@ -538,6 +567,15 @@ class Mutants(TemporaryPages):
     def test_screens_typo(self):
         self.assert_mutant_fails("screens_typo")
 
+    def test_reset_throws(self):
+        self.assert_mutant_fails("reset_throws")
+
+    def test_title_breaks_round_trip(self):
+        self.assert_mutant_fails("title_breaks_round_trip")
+
+    def test_option_maps_to_another_question(self):
+        self.assert_mutant_fails("option_maps_to_another_question")
+
     def test_render_script_throws(self):
         self.assert_mutant_fails("render_script_throws")
 
@@ -555,6 +593,91 @@ class Mutants(TemporaryPages):
 
     def test_stacked_page_cannot_scroll(self):
         self.assert_mutant_fails("stacked_page_cannot_scroll")
+
+
+class NestedApp(http.server.BaseHTTPRequestHandler):
+    """Pages a render nests from another origin, as a wrapped dev app is: /ok is clean, /boom throws
+    as it loads, /app throws only for ?opt=Plain%20text, /slow does the same after a 1.5 s wait, as a
+    big dev bundle can, and /outer nests /boom from a third origin."""
+
+    def do_GET(self):
+        path, _, query = self.path.partition("?")
+        port = self.server.server_address[1]
+        if path == "/slow" and "Plain%20text" in query:
+            time.sleep(1.5)
+        body = {
+            "/ok": "<p>app</p>",
+            "/boom": "<script>throw new Error('nested boom')</script>",
+            "/slow": "<script>if (new URLSearchParams(location.search).get('opt') === 'Plain text') "
+                     "throw new Error('nested option boom')</script>",
+            "/app": "<script>if (new URLSearchParams(location.search).get('opt') === 'Plain text') "
+                    "throw new Error('nested option boom')</script>",
+            "/outer": f"<iframe src='http://localhost:{port}/boom'></iframe>",
+        }.get(path)
+        self.send_response(200 if body else 404)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(f"<!doctype html>{body or ''}".encode())
+
+    def log_message(self, *args):
+        pass
+
+
+@unittest.skipUnless(BROWSER, SKIP_REASON or "browser found")
+class NestedFrames(TemporaryPages):
+    """A render that nests a frame from another origin, out of process (http on 127.0.0.1 under a
+    file:// page) or in it (a sandboxed srcdoc): that frame's errors count as the page's own."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), NestedApp)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def nesting(self, frame: str) -> pathlib.Path:
+        return self.page([(RENDER_END, f"</main>{frame}</body></html>`;")])
+
+    def failed(self, result) -> list[dict]:
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        return [l for l in parsed(result.stdout) if l["result"] == "FAIL"]
+
+    def test_a_clean_nested_page_passes(self):
+        result = run_check(self.nesting(f'<iframe src="{self.base}/ok" title="app"></iframe>'))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("WARN", result.stdout)
+
+    def test_a_nested_page_that_throws_fails(self):
+        failed = self.failed(run_check(self.nesting(f'<iframe src="{self.base}/boom" title="app"></iframe>')))
+        self.assertEqual({l["kind"] for l in failed}, {"no script errors"})
+        self.assertTrue(all("nested boom" in l["got"] for l in failed), failed)
+
+    def test_an_error_two_origins_deep_fails(self):
+        failed = self.failed(run_check(self.nesting(f'<iframe src="{self.base}/outer" title="app"></iframe>')))
+        self.assertEqual({l["kind"] for l in failed}, {"no script errors"})
+        self.assertIn("nested boom", failed[0]["got"])
+
+    def test_a_nested_page_that_throws_on_one_option_fails_its_click(self):
+        frame = f'<iframe src="{self.base}/app?opt=${{encodeURIComponent(state.answers[0])}}" title="app"></iframe>'
+        failed = self.failed(run_check(self.nesting(frame)))
+        self.assertEqual([(l["scope"].split()[0], l["kind"]) for l in failed], [("controls", "no script errors")])
+        self.assertIn("nested option boom", failed[0]["got"])
+
+    def test_a_slow_nested_page_that_throws_on_one_option_fails_its_click(self):
+        frame = f'<iframe src="{self.base}/slow?opt=${{encodeURIComponent(state.answers[0])}}" title="app"></iframe>'
+        failed = self.failed(run_check(self.nesting(frame)))
+        self.assertEqual([(l["scope"].split()[0], l["kind"]) for l in failed], [("controls", "no script errors")])
+        self.assertIn("nested option boom", failed[0]["got"])
+
+    def test_a_sandboxed_frame_that_throws_fails(self):
+        frame = """<iframe sandbox="allow-scripts" srcdoc="<script>throw new Error('sandboxed boom')<\\/script>"></iframe>"""
+        failed = self.failed(run_check(self.nesting(frame)))
+        self.assertEqual({l["kind"] for l in failed}, {"no script errors"})
+        self.assertIn("sandboxed boom", failed[0]["got"])
 
 
 @unittest.skipUnless(BROWSER, SKIP_REASON or "browser found")
