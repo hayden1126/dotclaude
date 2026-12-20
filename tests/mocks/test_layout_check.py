@@ -66,6 +66,8 @@ GUTTER_RULE = "@media (width < 1101px) { html { scrollbar-gutter: stable; } }"
 STACKED_COLUMNS = ".m-main { display: grid; grid-template-columns: minmax(0, 1fr);"
 STACKED_WIDTH = ": frameEl.parentElement.clientWidth) - 1;"
 RENDER_END = "</main></body></html>`;"
+# The render's own timer rewrites its page every 4 ms, so it looks changed at any later read.
+TICKING_RENDER_END = "</main><script>setInterval(() => { document.body.dataset.t = performance.now(); }, 4)<\\/script></body></html>`;"
 # A mock that keeps one loaded page and flips an attribute on it for each choice.
 IN_PLACE_RENDER = """function render(state) {
   window.page ??= draw(state);
@@ -541,6 +543,19 @@ class CleanPages(TemporaryPages):
         self.assertRegex(result.stdout, r"WARN controls: Compact \(Density\) changed nothing")
         self.assertEqual(result.stdout.splitlines()[-1], "LAYOUT_OK")
 
+    def test_a_dead_control_warns_on_a_render_that_redraws_itself(self):
+        # A render whose timer rewrites its page looks changed at any later read, so there only a
+        # change made within the click counts. The wired controls (the corner's Density, every
+        # question's options) still change it at once, so the dead one alone warns.
+        unwired = CONTROLS_OPEN + '  { label: "Unwired", options: ["One", "Two"] },\n'
+        result = run_check(self.page([(CONTROLS_OPEN, unwired), (RENDER_END, TICKING_RENDER_END)]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "LAYOUT_OK")
+        warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
+        self.assertEqual(len(warnings), 1, result.stdout)
+        self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
+        self.assertIn("only a change made within the click counts", warnings[0])
+
     def test_a_mock_s_own_zoom_group_changes_nothing(self):
         own = CONTROLS_OPEN + '  { label: "Zoom", options: ["Near", "Far"] },\n'
         result = run_check(self.page([(CONTROLS_OPEN, own)]))
@@ -858,7 +873,7 @@ class LivePage(TemporaryPages):
     def test_a_click_that_changes_nothing_never_waits_on_a_render_that_redraws_itself(self):
         # A render whose own timer rewrites its page looks changed at any later read. The wait on the
         # page as it opens tells so, and then only a change made within a click waits for late errors.
-        ticking = "</main><script>setInterval(() => { document.body.dataset.t = performance.now(); }, 4)<\\/script></body></html>`;"
+        ticking = TICKING_RENDER_END
         tab = self.open(self.page([(RENDER_END, ticking)]), 1440, 800)
         self.assertTrue(tab.evaluate(f"{layout_check.OPEN_WAIT_JS}({layout_check.LATE_ERRORS_MS})"),
                         "the open wait didn't see the render redraw itself")

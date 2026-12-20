@@ -16,9 +16,10 @@ render included (a wrapped dev app). Every button the shell shows is clicked, ea
 a fresh open. Once the page opens, and after each click that changes the render, the
 check waits LATE_ERRORS_MS more for an error that lands after the render loads or
 changes; one thrown later goes unseen, and so can one in a state only the round trip
-reaches. A click counts a change the render makes by the next frame, or, on a render
-that changed its own page during the wait as the page opened (one that redraws itself
-on a timer, say), only one made within the click. Choices copied with every question
+reaches. For both that wait and the WARN line, a click counts a change the render
+makes by the next frame, or, on a render that changed its own page during the wait as
+the page opened (one that redraws itself on a timer, say), only one made within the
+click; a WARN on such a render says so. Choices copied with every question
 on its first option, then its second and so on, must paste back each to its own
 question. A script error during that round trip makes it print a SKIP line, since the
 controls' error line fails the page already. Every page opens on empty storage, so a
@@ -246,12 +247,13 @@ CLICK_JS = """(async (index, wait, late, redraws) => {
   button.click();
   // The shell's update() runs render() within the click, so a change shows at once. A render that
   // doesn't redraw itself may also put its change off past the click; for one that does, a later
-  // read would see every click as a change.
+  // read would see every click as a change. One answer serves the late-error wait and the WARN.
   const reloads = app.srcdoc !== before, changedNow = reloads || live() !== liveBefore;
   await (reloads ? loaded : new Promise(requestAnimationFrame));
+  const changed = changedNow || (!redraws && (app.srcdoc !== before || live() !== liveBefore));
   // A render the click changed, reloaded or updated in place, can still throw after this.
-  if (changedNow || (!redraws && live() !== liveBefore)) await """ + LATE_ERRORS_JS + """(errorsBefore, late);
-  return expected && app.srcdoc === before && live() === liveBefore ? label : null;
+  if (changed) await """ + LATE_ERRORS_JS + """(errorsBefore, late);
+  return expected && !changed ? label : null;
 })"""
 
 # Round trips through Copy choices and the paste, as a viewer comparing picks does: once for
@@ -807,7 +809,7 @@ def check_controls(report: Report, browser: Browser, url: str):
     paste (TRIP_JS). The page as it opens gets the late-error wait first: no click returns
     to its defaults, and the sizes' own checks can reload its render before a late throw.
     That wait also shows whether the render redraws itself, which decides what a click
-    counts as a change (CLICK_JS)."""
+    counts as a change (CLICK_JS), both for its late-error wait and for its WARN."""
     tab = Page(browser)
     tab.open(url, *CONTROLS_SIZE)
     count = tab.evaluate(f"{CONTROLS_JS}.length")
@@ -830,9 +832,11 @@ def check_controls(report: Report, browser: Browser, url: str):
     elif trip is not None:
         report.check(scope, "choices round trip", not trip["problem"],
                      trip["problem"] or f"{trip['trips']} round trips, {trip['lines']} lines pasted back, every one matched")
+    own_page = ("; this render changed its own page as it opened, so only a change made within the "
+                "click counts") if redraws else ""
     for label in filter(None, unchanged):
         print(f"WARN controls: {label} changed nothing in the render; fine if it only shows beside another "
-              "option or on another screen")
+              f"option or on another screen{own_page}")
 
 
 def template_id() -> str | None:
