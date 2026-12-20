@@ -343,6 +343,9 @@ an unregistered worktree: `lane whoami` tells you which.
    - its Claude sessions get SIGTERM (a `lane open` tab closes with its claude), and a stopped
      one SIGCONT right after, with its stopped tree (Ctrl+Z stops the whole job), so the
      SIGTERM lands;
+   - a background job of the lane's (Claude Code's background sessions) is stopped first, with
+     `claude stop <jobId>`, and its pty host with it; a session moved to the background with `←`
+     reads its job's status, never the one that froze at the move;
    - what runs under them ends with them;
    - a restored tab's shell gets SIGHUP;
    - leftovers started with a lane session's id get SIGTERM;
@@ -357,7 +360,8 @@ an unregistered worktree: `lane whoami` tells you which.
    - a tripwire finding in the shared git dir (the `git:` lines on `lane ls`);
    - a `new` or `adopt` finishing the lane (its finishing lock; docs/lanes.md, LR7);
    - anything else with its cwd in the lane;
-   - a background session (`claude stop <jobId>` ends it);
+   - a background session whose job id isn't its own session id's prefix (`claude stop
+     <jobId>` ends it);
    - a dirty, locked or submodule worktree, or one git doesn't list at the lane's path;
    - a repo that sets `extensions.worktreeConfig` (git in the lane would read its
      lane-writable `config.worktree`);

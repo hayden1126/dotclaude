@@ -2745,13 +2745,33 @@ copied as the link), and skips
     its descendants is ended too (a tmux server started from a lane's Bash carries the lane's
     id, and its panes run elsewhere).
 
+  - **background job:** a session file of `kind: bg` (Claude Code's background sessions, run
+    by its supervisor) whose `procStart` is the pid's start, with its cwd in the lane and its
+    `jobId` the first characters of its own session id. `done` ends it, and the supervisor's
+    pty host above it, with `claude stop <jobId>` before any other signal; a stop that fails
+    refuses with nothing else signalled, and a job the stop leaves running is held, never
+    signalled by `done` itself;
+  - **pty host:** a process whose children are all background jobs (the supervisor's
+    `bg-pty-host`); it ends with its job.
+
+  A session moved to the background with `←` forks into a background job and keeps its
+  interactive process as a front end, its session file naming the job (`parkedJobId`). That
+  file's own status freezes at the move and stays frozen (a prompt typed in that pane runs in
+  the job, and `parkedJobId` outlives the job's stop), so every reader of session files
+  (`lanelib.unparked`) takes such a host's status from its job's file, and idle once no live
+  job file is left. `done` and `park` then weigh the job's status, not the frozen one: the
+  2026-12-19 close of a Mac lane met a host frozen busy that refused it forever. `/background`
+  forks the same way but ends the interactive process. Lane lane-bg's repro on Claude Code
+  2.1.353 measured each step.
+
   A session id is the lane's only when a session file or a transcript
   (`projects/*/<sid>.jsonl`) records a cwd in the lane. `lane.json`'s `sessions[]` proves
   nothing: sandboxed Bash can write it, and it misses a registration that timed out.
 
   Before any signal, `done` refuses anything else by name (pid, comm and program name, never an
   argument: one can hold a secret). The same goes for each of these:
-  - a background session: `claude stop <jobId>` ends it;
+  - a background session whose `jobId` is not its own session id's prefix, or that has none:
+    `claude stop <jobId>` (its id from `claude agents`) ends it;
   - a dirty, locked or submodule worktree, which a plain `git worktree remove` would refuse
     after the kill (the dirt check runs again just before the worktree goes, as git's does);
   - a worktree git doesn't list at the lane's path though the gates find one there (its admin

@@ -2630,7 +2630,37 @@ def session_scan() -> Sessions:
                 unread.append(path)
         if unread and pids_visible():
             unread = [p for p in unread if (pid := file_pid(p)) is None or pid_present(pid)]
-    return Sessions(files, unread)
+    return Sessions(unparked(files), unread)
+
+
+def unparked(files: list[dict]) -> list[dict]:
+    """files, with each parked host's status replaced by its job's. A session moved to the
+    background with ← (Claude Code 2.1.353) forks into a background job (`kind: bg`, `jobId`)
+    and leaves its interactive process up as a front end, its file naming the job
+    (`parkedJobId`). That file's own status freezes at the move (busy, in the mac-tests close
+    of 2026-12-19) and stays frozen: what is typed in that pane runs in the job, and
+    parkedJobId outlives the job's stop. So the host's status is its job's, and with no job
+    file left, idle. Its frozen value is kept as parkedStatus. Lane lane-bg's repro on the Mac
+    showed each step (its .lane/artifacts/repro-mac). A job file whose process is gone (a crash
+    left it) is no job, where pids are in sight; one that can't be told counts as live, so its
+    status, busy or not, still holds the host."""
+    jobs = {s["jobId"]: s for s in files
+            if s.get("kind") == "bg" and isinstance(s.get("jobId"), str)}
+    out = []
+    for s in files:
+        job = s.get("parkedJobId")
+        if isinstance(job, str) and SID.fullmatch(job) and s.get("kind") != "bg":
+            live = jobs.get(job)
+            if live is not None and pids_visible():
+                try:
+                    if session_state(live) is None:
+                        live = None
+                except CantTell:
+                    pass
+            s = dict(s, parkedStatus=s.get("status"),
+                     status=live.get("status") if live else "idle")
+        out.append(s)
+    return out
 
 
 def session_files() -> list[dict]:

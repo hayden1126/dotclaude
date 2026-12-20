@@ -162,6 +162,28 @@ class Park(ParkBase):
         self.assertTrue(self.alive(server))
         self.assertParked(out)
 
+    def test_park_stops_a_background_job_and_ends_its_parked_host(self):
+        self.ready()
+        log = self.fake_claude_stop()
+        host = self.parked_host()
+        pty, job = self.bg_job()
+        out = self.lane("park", "chart-fix")
+        self.assertEqual(self.read(log), f"stop {self.BG_JOB}\n")
+        self.assertIn((host, "SIGTERM"), self.signals())
+        for pid in (host, pty, job):
+            self.assertTrue(self.gone(pid), pid)
+        self.assertParked(out)
+
+    def test_park_refuses_a_busy_background_job(self):
+        self.ready()
+        log = self.fake_claude_stop()
+        host = self.parked_host(status="idle")
+        pty, job = self.bg_job(status="busy")
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn(f"lane chart-fix's background session {self.BG_SID} is busy", p.stderr)
+        self.assertRefusedUntouched(p, host, pty, job)
+        self.assertFalse(os.path.exists(log))
+
     def test_a_lane_with_nothing_running_parks(self):
         self.ready()
         self.assertParked(self.lane("park", "chart-fix"))
