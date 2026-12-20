@@ -14,12 +14,13 @@ in the render, or a copy of the template that kept the template's MOCK_ID; it do
 fail. Script errors count from every frame, a frame from another origin inside the
 render included (a wrapped dev app). Every button the shell shows is clicked, each from
 a fresh open. Once the page opens, and after each click that changes the render, the
-check waits LATE_ERRORS_MS more for an error that lands after the load; one thrown later
-goes unseen, and so can one in a state only the round trip reaches. Choices copied
-with every question on its first option, then its second and so on, must paste back
-each to its own question. A script error during that round trip makes it print a SKIP
-line, since the controls' error line fails the page already. Every page opens on empty storage, so a pick saved by one click never reaches
-the next open. Fit is judged at the page's default Zoom. Zoom
+check waits LATE_ERRORS_MS more for an error that lands after the render loads or
+changes; one thrown later goes unseen, and so can one in a state only the round trip
+reaches. Choices copied with every question on its first option, then its second and
+so on, must paste back each to its own question. A script error during that round trip
+makes it print a SKIP line, since the controls' error line fails the page already.
+Every page opens on empty storage, so a pick saved by one click never reaches the next
+open. Fit is judged at the page's default Zoom. Zoom
 200% must scroll to and paint twice the render's size; a page with no 200% button,
 built from the template before the corner zoom, skips that assertion. Python
 standard library only.
@@ -230,9 +231,12 @@ CLICK_JS = """(async (index, wait, late) => {
   const errorsBefore = (window.__mockErrors || []).length;
   const loaded = new Promise((done) => { app.addEventListener("load", done, { once: true }); setTimeout(done, wait); });
   button.click();
-  await (app.srcdoc === before ? new Promise(requestAnimationFrame) : loaded);
+  // Compared at once, before the render's own timers run: one that redraws itself would look
+  // changed by every click. The shell's update() runs render() within the click.
+  const reloads = app.srcdoc !== before, changed = reloads || live() !== liveBefore;
+  await (reloads ? loaded : new Promise(requestAnimationFrame));
   // A render the click changed, reloaded or updated in place, can still throw after this.
-  if (app.srcdoc !== before || live() !== liveBefore) await """ + LATE_ERRORS_JS + """(errorsBefore, late);
+  if (changed) await """ + LATE_ERRORS_JS + """(errorsBefore, late);
   return expected && app.srcdoc === before && live() === liveBefore ? label : null;
 })"""
 

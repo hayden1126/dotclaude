@@ -114,7 +114,7 @@ def extra_groups(count: int) -> str:
 # loads, in the Laptop frame only, so the sizes' checks reload it at iPad first and the click
 # loop reads each fresh open sooner: it fails only while the controls' check waits on the page
 # as it opens. render_in_place_throws_late keeps one loaded page, and its own script throws
-# 100 ms after the corner's Compact flips an attribute on it, so it fails only while a click
+# 300 ms after the corner's Compact flips an attribute on it, so it fails only while a click
 # that changes the render without reloading it waits too.
 # Each mutant: its edits, the assertion it must fail, and any other assertion
 # that its break also trips by design (a panel that stops scrolling spills past
@@ -232,7 +232,7 @@ MUTANTS = {
     "render_in_place_throws_late": {
         "edits": [(RENDER_OPEN, IN_PLACE_RENDER),
                   (RENDER_END, """</main><script>new MutationObserver(() => {
-  if (document.documentElement.dataset.look?.includes('"Compact"')) setTimeout(() => { throw new Error('x'); }, 100);
+  if (document.documentElement.dataset.look?.includes('"Compact"')) setTimeout(() => { throw new Error('x'); }, 300);
 }).observe(document.documentElement, { attributes: true })<\\/script></body></html>`;""")],
         "kind": "no script errors",
         "scope": "controls",
@@ -833,6 +833,17 @@ class LivePage(TemporaryPages):
         self.assertEqual(seen, [steps[:n] for n in range(4)], "every step must fire, in order")
         self.assertTrue(tab.resize(1905, 800))
         self.assertEqual(tab.evaluate(state)["on"], [], "a wide window clears the steps again")
+
+    def test_a_click_that_changes_nothing_never_waits_on_a_render_that_redraws_itself(self):
+        # A render whose own timer rewrites its page looks changed at any later read, so the click
+        # compares the page at once: only a change the click made waits for late errors.
+        ticking = "</main><script>setInterval(() => { document.body.dataset.t = performance.now(); }, 4)<\\/script></body></html>`;"
+        tab = self.open(self.page([(RENDER_END, ticking)]), 1440, 800)
+        fit = tab.evaluate(f'{layout_check.CONTROLS_JS}.findIndex((b) => b.closest("#c-zoom") && b.textContent.trim() === "Fit")')
+        self.assertGreaterEqual(fit, 0)
+        started = time.monotonic()
+        tab.evaluate(f"{layout_check.CLICK_JS}({fit}, {layout_check.LOAD_WAIT_MS}, 5000)")
+        self.assertLess(time.monotonic() - started, 2.5, "a 5 s late-error wait ran for a click that changed nothing")
 
     def test_a_crashed_render_process_is_told_apart_at_once(self):
         browser = layout_check.Browser(BROWSER)
