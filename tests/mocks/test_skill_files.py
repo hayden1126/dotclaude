@@ -66,10 +66,13 @@ class Files(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(uk.findall(read(path)), [])
 
-    def test_known_edges_say_pan_never_reaches_a_frame_from_another_origin(self):
+    def test_known_edges_say_pan_never_reaches_a_nested_frame_of_any_origin(self):
+        # The shell listens for a drag only in the render's own page, so a same-origin frame
+        # inside the render stops it too, not only one from another origin.
         text = read(os.path.join(SKILL, "SKILL.md"))
         edges = text[text.index("## Known edges"):]
-        self.assertRegex(edges, r"(?m)^- [^\n]*pan[^\n]*another origin")
+        self.assertRegex(edges, r"(?m)^- Drag to pan[^\n]*frame inside the render[^\n]*whatever its origin")
+        self.assertNotRegex(edges, r"(?m)^- [^\n]*pan[^\n]*another origin")
 
     def test_the_frontend_skill_points_here(self):
         text = read(os.path.join(REPO, "skills", "frontend-ui-discipline", "SKILL.md"))

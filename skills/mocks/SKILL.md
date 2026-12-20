@@ -68,7 +68,7 @@ Saved picks stay in each viewer's own browser. To share picks across viewers, ad
 - Fit stops at 100%, so a big monitor leaves space under the render. Larger would misstate the real size.
 - Zoom above 100% enlarges the paint and doesn't reflow the render: its media queries still see the frame's width.
 - Drag to pan starts after a few pixels of movement. It never starts on a control (by tag, ARIA role or `onclick`), on an element with its own cursor such as `pointer` or `grab`, or on anything marked `data-no-pan`: add that to a render's own draggable or clickable piece that has none of these.
-- Drag to pan can't start over a frame from another origin inside the render, such as a wrapped dev app: the shell can't listen inside it. Pan with the frame's scrollbars, or use Fit.
+- Drag to pan can't start over a frame inside the render, whatever its origin: the shell listens only in the render's own page. Pan with the scrollbars around the render, or use Fit.
 - The corner control sits over the render's bottom-left, so it covers what a render draws there, such as the first tab of a phone's bottom tab bar, at every zoom.
 - The switch to one screen goes by width alone, so a wide, very short window gets a small render.
 - Top-row buttons shrink to fit, below a touch target's size. Mocks are a desktop tool.
