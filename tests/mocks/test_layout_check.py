@@ -1023,8 +1023,8 @@ class LivePage(TemporaryPages):
                 self.assertEqual(tab.evaluate(layout_check.READ_ERRORS_JS), [])
 
     def test_a_render_that_differs_on_every_call_loads_once_a_click(self):
-        # Its source changes on the pre-click too, and such a render never gets a WARN, so the pre-click
-        # doesn't wait for that load: the click's own load replaces it.
+        # Its source changes on the pre-click too. The pre-click doesn't wait for that load, and the
+        # click's own source change replaces it, so the render loads once a click.
         tab = self.open(self.page([(RENDER_END, "</main><p>${Math.random()}</p></body></html>`;")]), 1440, 800)
         compact = tab.evaluate(f'{layout_check.CONTROLS_JS}.findIndex((b) => b.textContent.trim() === "Compact")')
         self.assertGreaterEqual(compact, 0)

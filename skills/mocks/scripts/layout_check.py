@@ -215,7 +215,8 @@ SCROLL_RESET_JS = """(() => {
 # button's label when a choice that should reach the render left it unchanged.
 # Size and the corner's Zoom act on the frame, so they never need to. The live DOM counts as well
 # as srcdoc: a mock may keep one loaded page and flip attributes on it, to hold its
-# scroll position between looks.
+# scroll position between looks. While a reload the pre-click caused is pending, only srcdoc
+# counts (CLICK_JS).
 # Every button and toggle the shell shows, by selector, so a control added later is clicked too.
 CONTROLS_JS = """[...document.querySelectorAll("button, summary")].filter((b) => b.getClientRects().length)"""
 
