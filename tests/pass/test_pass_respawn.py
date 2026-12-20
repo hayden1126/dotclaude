@@ -319,8 +319,9 @@ class Base(LanesRepo):
         else:
             # Atomic: a waiter left running by an earlier call in the test keeps rewriting the
             # file, and a later call's load_session would otherwise catch it empty.
-            self.write(path + ".tmp", json.dumps(self.session_record(entry)))
-            os.replace(path + ".tmp", path)
+            tmp = f"{path}.{os.getpid()}.tmp"
+            self.write(tmp, json.dumps(self.session_record(entry)))
+            os.replace(tmp, path)
 
     def fake_load(self, pid):
         if pid != CLAUDE:  # the call's search for its session reads the ancestors below it

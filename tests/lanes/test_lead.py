@@ -600,7 +600,7 @@ class Lock(Lead):
                                side_effect=lambda _: fcntl.flock(probe, fcntl.LOCK_UN)) as nap, \
                 contextlib.redirect_stderr(err):
             try:
-                self.assertTrue(queue.take(0, "main since now: true"))
+                self.assertTrue(queue.take(0, lane_cli.Holder("main", "true")))
             finally:
                 queue.leave()
         nap.assert_called_once_with(lane_cli.QUEUE_POLL)

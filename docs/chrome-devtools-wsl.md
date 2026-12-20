@@ -11,7 +11,9 @@ apply it, and users who are not on WSL2 need none of this.
 Two strategies. **A is the recommended default.** B is a switch for when you
 need your real, logged-in Windows browser. Separately, `chrome-bg` runs Windows
 Chrome behind all your windows for headed puppeteer probes (see
-[Background Windows Chrome for probes](#background-windows-chrome-for-probes-chrome-bg)).
+[Background Windows Chrome for probes](#background-windows-chrome-for-probes-chrome-bg)), and
+`chrome-time` uses it to time one action in two builds from their traces (see
+[Timed runs](#timed-runs-chrome-time)).
 
 ## Strategy A (default): native Linux Chrome, headless, autonomous
 
@@ -288,6 +290,15 @@ path), does the Windows half. The rules, and why:
   plus `CalculateNativeWinOcclusion` in the disabled features keep the page
   `visible`, at the monitor's frame rate, behind other windows. The flag alone
   sufficed in the probes; the feature entry is a second guard.
+- **Run processes run unthrottled.** Windows' power throttling (EcoQoS) slows
+  a process it judges to be in the background, and Chrome's flags can't turn
+  that off. Throttled, a run ran the same main-thread work 1.3 to 1.7 times
+  slower than a person recording in DevTools (2026-12-18, one Windows
+  laptop). So when the supervisor tags a run process, it opens a handle,
+  checks that the process's start time matches the tag's, and turns
+  throttling off for it (`SetProcessInformation`, `ProcessPowerThrottling`,
+  log line `THROTTLE-OFF`). With it off, the same run read 0.87 to 1.08 times
+  the hand numbers. `gone=1` marks a process that exited before then.
 - **Window titles are logged only for run windows.** The log records which
   window holds the foreground and where run windows rank, so your windows show
   up in it, but by class and pid only. A log you share carries none of your
@@ -334,6 +345,162 @@ hook also tells the model why, and to use `chrome-bg run` sandbox-off for a
 visible browser. It is never a settings `env` entry: Claude Code's own image
 paste runs `xclip` and `wl-paste` with that env, so paste would break. Errors
 go to `$XDG_STATE_HOME/dotclaude/blank-display.log`, and the hook fails open.
+
+## Timed runs (chrome-time)
+
+`bin/chrome-time` does what a person does at the Performance panel: throttle the
+CPU, record, take one action, stop, save, read the numbers. It runs the action
+in a chrome-bg run, so the window stays behind yours and the profile is a fresh
+one, never your own.
+
+- `chrome-time read TRACE...` reads saved traces: DevTools' own saves (gzipped
+  under a `.json` name) and chrome-time's. It works in the sandbox.
+- `chrome-time ab --spec SPEC --a URL --b URL --out DIR` times two builds in
+  paired rounds. It runs sandbox-off, as chrome-bg does, and its pages are
+  served from WSL over http, also sandbox-off. Serve A and B on different
+  sites (`localhost` and `127.0.0.1`): on one site Chrome may run both in one
+  renderer, and one build's tasks would land in the other's numbers. `ab`
+  refuses one site: an IP address as Chrome reads it, else a host's last two
+  labels (so `a.example.test` and `b.example.test` are one site).
+
+**What `read` measures.** For the input it picks (by default the click whose
+dispatch ran longest), all in ms from that input:
+
+| Metric | What it is |
+| --- | --- |
+| `input` | The main-thread task that holds the input's `EventDispatch` |
+| `frameN` | The end of the Nth task after it that runs animation-frame callbacks (default 2: the first places a moving picture, the second moves it), before the drop mark in chrome-time's own traces |
+| `window` | The longest main-thread task that starts inside a window after the input (default 0.9 to 4 s) |
+| `gap` | The longest stall: a run of frames Chrome drew without the main thread's content (`PipelineReporter` `PRESENTED_PARTIAL` or `DROPPED`), from its first frame to the next frame with that content (`PRESENTED_ALL`). A frame nothing wanted (`NO_UPDATE_DESIRED`) or `--until` ends a run at its own last frame instead. An idle page asks for no frames, so idle time is never a stall. A trace with no frames for the page gives no `gap`, which fails an `ab` round |
+
+It also lists each long task (over `--long`, default 50 ms) with the style,
+layout, paint, rAF and timer time inside it, and each frame gap over `--gap`.
+`input`, `frameN` and `window` are the measures Sapphire lane lowend read by
+hand for #573. On its six hand-recorded traces, `read` gives the same numbers
+to the millisecond. `gap` and the lists are chrome-time's own. A trace must run
+at least `--until` and the window's end past the input, with no main-thread
+task inside the read still running when it stops: otherwise `read` prints a
+WARN line under the trace and exits 1 (`--json` gives `short` and `cut`), and
+`ab` fails the round.
+
+**A round of `ab`.** One chrome-bg run holds a window for each build. Both
+load, get `--storage`'s entries if it is given, are sized to the spec's viewport,
+and are throttled for the whole sitting, as DevTools' throttle is. Then:
+
+- each build gets one warm-up round, saved but left out of the numbers;
+- `--pairs` pairs follow in ABBA order (default 6);
+- a round runs `Tracing.start` with the Performance panel's categories
+  (screenshots and JS samples on, as the panel records by default and as the
+  hand recordings had them), the spec's `act` steps as real input events, then
+  `Tracing.end`. The CPU drops to 1x while Chrome hands the trace over, as
+  DevTools does. First a `performance.mark` runs in the page: it waits for
+  the main thread to be free, so no task runs across the drop, and it marks
+  the drop's time in the trace, where `read` stops (a frame after it is no
+  `frameN`). If the mark gets no answer within 30 s, the drop goes ahead
+  and the round fails. The round then runs
+  `check` and the `reset` steps;
+- each trace goes to `DIR/<a|b><n>.json.gz`, with DevTools' `metadata` block
+  (`startTime`, `cpuThrottling`), so tools written for DevTools saves read it.
+
+The report (`DIR/report.txt`, `DIR/report.json`, and on stdout) gives each
+build's median and range per metric. It also gives the median of the B-A
+differences by pair, with an exact two-sided Wilcoxon signed-rank p (on
+differences rounded to the microsecond, so float noise can't split a tie), and a
+verdict per metric: B FASTER, B SLOWER, NO MEASURABLE DIFFERENCE, or TOO FEW
+PAIRS (under 6 pairs, p can't reach 0.05). The claim and the load at the start
+and the end come before the table, the spec's rules after it. A round that fails makes the whole
+sitting INCONCLUSIVE: no input in its trace, no value for a metric a rule
+judges (another metric with no value, say no rAF after the click, leaves only
+its own verdict INCONCLUSIVE), a trace that stops before `until` or the
+window's end, a drop mark that got no answer or is not on the input's thread, a main-thread task the stop cut off, another count of inputs than the first round's, a `check` that came back false, trace data Chrome dropped, or a step or CDP call
+that failed. Exit 0 when every round ran and every rule passed, 1 when a rule
+failed, 2 when no sitting ran to its report (a refusal, or a failure before
+the rounds), 3 when inconclusive, and 128+n when a stop signal ended it (the
+traces so far stay, with no report).
+
+Each metric's verdict is its own test at p < 0.05, with no correction across
+the four. With no real difference, each still reads FASTER or SLOWER about 1
+time in 32 at 6 pairs, so about 1 sitting in 8 shows at least one. Name the
+metric your claim is about in the spec before the run, and read that one; the
+others are leads, not findings.
+
+**The spec** (JSON, checked whole before Chrome starts):
+
+```json
+{"claim": "B's press task is under 150 ms",
+ "viewport": [1920, 945], "dpr": 1,
+ "setup": [{"waitFor": "!!document.querySelector('#app')", "timeout": 60000}],
+ "act": [{"click": {"selector": "#go"}}, {"wait": 5000}],
+ "reset": [{"key": "Escape"}],
+ "check": "location.pathname.startsWith('/module')",
+ "settle": 15000,
+ "read": {"input": "click", "pick": "longest", "window": [900, 4000], "frame": 2},
+ "rules": [{"metric": "input", "build": "b", "max": 150, "of": "every"}]}
+```
+
+- Steps: `click` takes `{selector}` or `{js}` (an expression giving `{x, y}`),
+  with an optional `hover` in ms between the move and the press. `key` takes
+  one of Escape, Enter, Tab, Space, the arrows, PageUp, PageDown, Home or End.
+  `wait` takes ms. `waitFor` takes a JS expression, polled every 100 ms, with an
+  optional `timeout` (default 10000).
+- `waitFor` and `check` are read as JS reads truth (`!!(expr)`), so a node or
+  an empty array counts as true.
+- With several inputs in `act` (two clicks, say), `read.pick` chooses one in
+  the first round. Every later round reads the input at that same position
+  (by time order), so A and B are compared on the same input even when a fix
+  makes it shorter than the others.
+- A click's point and a `waitFor` run JS in the page, so in `act` they add
+  small tasks to the trace. Put waits for readiness in `setup` and `reset`.
+- `settle` is the wait after setup and after each reset (default 15000). A
+  heavy round slows the machine for some seconds after it ends: at 3000, a
+  140 ms task run right after a 1 s one read up to 1.7 times its hand-recorded
+  time, and at 15000 the medians came within 4% (2026-12-19, 6 pairs; a short
+  round right after a heavy one was still slow in 2 of 3). Hand traces taken
+  about 30 s apart don't see it. Shorter settles trade that for speed: a
+  6-pair sitting takes about 10 minutes at 15000.
+- A rule's `of` is `every` (each row of that build) or `median`.
+
+**Signing in.** `--storage FILE` takes `{"localStorage": {key: value}}`, mode
+600, written by your app's own sign-in step with a test account. chrome-time
+writes it into each build's origin through `DOMStorage`, never as page script:
+a script's source would land in the trace's source rundown. It then loads the
+page again by way of `about:blank`, since a URL with a fragment would otherwise
+stay the same document. It never prints the file, and it refuses one that others can
+read. Nothing confirms the app took the session: make the spec's `check`
+prove you are signed in, or an expired session gives rounds of the
+signed-out page.
+
+**What to know when comparing.**
+
+- Take the machine quiet: `lane lock quiet -- chrome-time ab ...`. The report
+  gives WSL's load average and Windows' CPU use (where Chrome runs) at the
+  start and the end, and warns when the load passes a quarter of the cores or
+  Windows' CPU passes 25%. Neither sees what happens between the two
+  readings.
+- Leave the PC untouched while a sitting runs: no typing, clicking or window
+  switching. The window in use is Windows' foreground, which it favours over
+  the background Chrome when they compete for CPU. At the end chrome-time asks Windows when its last keyboard or mouse input
+  was and warns when it fell within the rounds. Its own input goes through
+  CDP, which Windows doesn't count.
+- Compare with hand traces recorded the same day. Overnight, the same action
+  on the same builds moved 15% in hand traces (A slower, B faster), with the
+  page's data. Against same-day hand traces, a sitting at the default settle
+  read a 140 ms task at 0.96 to 1.03 times and a 1 s task at 0.82 to 0.89
+  times the hand numbers (2026-12-19). The 1 s task reading faster is likely
+  DevTools' own cost in a hand recording (unmeasured).
+- At 6x the throttle is coarse on short tasks. A click doing a fixed 4 million
+  `Math.sqrt` took 24 to 32 ms at 1x and 170 to 285 ms at 6x, the same page
+  in both rounds (2026-12-18, 12 cores). Read a difference smaller than the
+  spread as no difference.
+- The input is real (`Input.dispatchMouseEvent` and `dispatchKeyEvent` go
+  through the renderer's input path), but it skips the OS, so latency figures
+  stamped by hardware (`EventLatency`) can differ from a person's.
+- The window sits behind yours. chrome-bg keeps a covered page rendering at
+  the monitor's rate; `chrome-bg check` proves it on your machine.
+- chrome-bg turns Windows' power throttling off for every run process. After
+  a sitting, chrome-time reads the supervisor's log and warns when a process
+  kept it on or got no `THROTTLE-OFF` line: those times may read 1.3 to 1.7
+  times slow.
 
 ## Troubleshooting
 

@@ -1104,3 +1104,137 @@ Files: `hooks/session-pane.sh` (a `read_mute` helper beside `play_ring`), `hooks
 `setup-tmux.sh:73-78`, `tmux/base.conf`, `tmux/claude.conf`, `tests/setup/test_tmux_hooks.py`,
 and README's indicator section. None of them is a file lanes summary-retire, link-atomic or
 practices expect to change.
+
+## Next: the setup improver and the repo improver (2026-12-17)
+
+Hayden asked (2026-12-17) for a robust, cheap system that keeps looking for improvements in the
+skills (handoff and pass included) and the rest of the Claude setup, and a separate one for
+decisions and code. Approved as a design only: nothing is built, and building waits for his word.
+Evidence and usage numbers are private: `~/scratch/research/setup-improver-2026-12-17.md`.
+
+Why now: the most used skills (handoff, pass) have script tests but no eval found of whether a
+handoff helps the next session. A rule kept only in prose drifts: handoff's size limit for STATUS.md
+is 100 to 120 lines, and the file is past 1,800. A reminder alone is ignored: two items in
+`skills/delegation/due.toml` stayed overdue for six weeks.
+
+The model is exam-prep's retro (`skills/exam-prep/workflows/12-retro.md`): read real sessions,
+propose, get Hayden's approval, put a change on trial for a round, then keep it or drop it.
+
+### Design 1: the setup improver (skills, hooks, CLAUDE.md)
+
+Finding a problem is cheap and automatic. Changing anything is gated and needs Hayden.
+
+1. **Collect:** weekly, by script, with no model call. It starts at session start in the background,
+   as `hooks/delegation-due.sh` starts the daily audit.
+   - It counts hook refusals and resends, Hayden's corrections and refused tool calls, dialog
+     answers that differ from the recommendation, skills that never load, files past their own size
+     limit, and overdue checks, each with the number of sessions it could have happened in.
+   - It skips scripted sessions (transcript `entrypoint` other than `cli`).
+   - It takes Hayden's words the way `skills/exam-prep/scripts/condense.py` does, which drops peer
+     messages, hook output and other text Claude Code puts in a user turn. Otherwise a peer's
+     message could count as his correction.
+   - It splits the pieces of work at random into a reading half and a test half before anyone reads
+     them. Step 2 sees flagged moments from the reading half only; the test half gives counts.
+   - It saves the counts and the flagged excerpts in a private directory outside the repo, since
+     transcripts are deleted after a while.
+   - It records when it last ran and how many sessions it read, and checks itself against a
+     transcript with known problems. A run that reads nothing, or misses those, is a failure and is
+     shown as one. `lane ls` names a collector that hasn't run for two weeks of use.
+2. **Read:** when Hayden runs it, under a spend cap. Agents read only the flagged moments, with read
+   tools only, as data. A problem counts once it has happened twice. One data loss, leaked secret or
+   other serious failure counts at once. A round makes at most three proposals, and removing text
+   counts as one. Until a round is read, the lead's status line repeats the count and its age.
+3. **Fix at the strongest level that works:** remove the cause, then a script or hook, then a test,
+   and wording last.
+4. **Prove it, by kind:**
+   - Mechanical (a size check): a test that fails on the real past mistake, rewritten with made-up
+     content. No eval.
+   - Checkable behavior: an eval under the rules below.
+   - Judgment or taste, or too few cases to measure: no score. Hayden compares unlabeled before and
+     after pairs, or approves the change as a trial, which ships marked as one and is kept or dropped
+     at the next round.
+5. **Ship:** one lane PR, with push and merge approvals as they are. Nothing edits an installed
+   skill outside that. The retro's privacy steps apply (12-retro steps 6 and 7): the denylist over
+   every commit and the PR text, and a reviewer who looks for paraphrased private content.
+6. **Check in real use:** compare the problem's rate per session that could have had it, before and
+   after, once enough sessions have passed to tell a change from the usual week-to-week spread. Too
+   few sessions reads "can't tell yet". If it didn't improve, propose taking the change out; Hayden
+   decides. Rejected proposals are logged with the reason, so a later round doesn't repeat them.
+
+Eval rules, one per way a score can mislead:
+
+| Problem | Rule |
+|---|---|
+| Vague checks | Scripts grade first. A model judge counts only after it agrees with about 30 cases graded by hand |
+| Made-up inputs | Cases come from real sessions and stay in the private directory, the eval's plugin included |
+| Noise | Run the unchanged version several times first. A gain must be larger than that spread |
+| Overfitting | Step 1's split is by piece of work, since one lane spans several sessions. The agent that proposes edits never sees the test half. Each target gets fresh test cases once its old ones have picked a winner |
+| Trade-offs | One goal per climb and a floor on everything else. Cases that passed in every baseline run must still pass: one that fails is rerun several times, and the change is rejected if its pass rate fell by more than the spread |
+| The score isn't the real thing | Step 6, which looks at real sessions after shipping |
+
+The runner adds no word such as "eval" or "judge" to the paths and prompts the session sees. Whether
+it used the skill is read from its transcript, not from what it says.
+
+**First targets.** Each starts with a 20-case pilot that measures cost and nothing else (a pass rate
+over 20 cases is good to about 22 points either way). The projected cost goes to Hayden before the
+full run.
+- **The replay of past questions** for the "ask Hayden less" rule (STATUS.md backlog). It uses the
+  answered dialog questions that had exactly one recommended option. The rule is tuned on the reading
+  half, and the pass mark is computed once, on the test half:
+  - **Must-ask questions** are labeled first, by the rule's own list: money past the agreed limit,
+    anything public or destructive, and a choice that would loosen security. They are kept out of
+    every count below. The rule must ask about each: deciding even one fails it, whether or not it
+    agrees with him. A cheaper or safer choice that the rule may decide is not on this list.
+  - **How answers count:** a typed answer is first sorted, by hand or by a checked judge, into agrees,
+    differs or asks something back. Agreeing counts as no difference, asking back counts as a
+    difference, and none are left out.
+  - **The earlier recommendation is hidden** before the rule sees a question: the label is removed, the
+    options are shuffled (the recommended one nearly always comes first), and the text before the
+    question is stripped of it. Otherwise the replay measures agreement with the earlier session.
+  - **Pass:** of the remaining questions, the rule decides at least a quarter, and at most 1 in 10 of
+    those differ from what Hayden chose. That share must also be lower than the baseline's: the share
+    that differs when the earlier recommendation is taken on every remaining question. The gap's 95%
+    interval, resampled by piece of work, must stay above zero.
+  - The newest questions are also reported apart, since his answers have shifted over time.
+- **Handoff.** First STATUS.md is trimmed (Hayden's open call). Then `handoff-check` gets a size check
+  that a repo opts in to, dotclaude first: in a repo that has, it fails a status file over the limit
+  that is longer than at the last commit the repo's main branch holds (for a lane's record, which
+  is never committed, over the limit alone). In every other repo it only warns, so no merge or pass
+  there stops. Then comes an eval of whether
+  the next session had what it needed or Hayden had to repeat it.
+
+### Design 2: the repo improver (decisions and code)
+
+The same six steps and eval rules in a skill of its own, with separate state per repo. It is built
+only after design 1 has finished one full round.
+
+- **Code:** it reads reverts, fixes to recently changed lines, repeated review findings and flaky
+  tests. A mistake seen twice gets a structural fix, or else a lint or test that fails on the real
+  past mistake.
+- **Decisions:** each logged decision says what is expected and when to check it. At that date it is
+  marked held, failed or unknown. The share that held is never a score, since that would reward safe
+  predictions.
+- One repo's findings never go into another repo, and never into this public one.
+
+### Build or reuse
+
+- **SkillOpt (microsoft/SkillOpt, MIT): ideas only.** With a subscription login its replay leaves out
+  the user's hooks and other skills, so it can't judge handoff, pass or lanes. Its authors report
+  little gain where a strong model already does well. Taken: no case may get worse, small edits, the
+  log of rejected edits. Its stress test shows why a gate matters, though it is one run of a weak
+  model on one benchmark and wasn't reproduced here: without a gate the score fell from 0.554 to
+  0.026, and with one it stayed at 0.570.
+- **`claude plugin eval`: tried first as the runner.** It has repeats, a no-skill comparison and a
+  cost ceiling, and can continue a saved transcript. It loads no personal settings, hooks or
+  CLAUDE.md, so a case must ship what it needs. The random split is ours to add. Where it doesn't
+  fit: `tests/long_runs/run.py`, `tests/practices/run.py`.
+- **pstack (cursor/plugins, MIT):** `correct` for the fix order, `reflect` for which findings to
+  keep, its eval playbook for hiding the test, `ketchup` and `show-me-your-work` for the away skill,
+  `benchmark-checklist` for the automated Chrome timing.
+
+### Open
+
+- What the replay and a handoff eval cost.
+- Whether `claude plugin eval` can run a handoff case with our hooks.
+- Whether a script can spot corrections. Compare it with 50 sessions read by hand.
+- How many sessions step 6 needs before it can tell.

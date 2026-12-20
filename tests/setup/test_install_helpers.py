@@ -535,6 +535,69 @@ class CcstatuslineSettings(unittest.TestCase):
                              exe + r' "/[^"]+/ccstatusline/my-widget\.py" --x$')
             old, mine = lines[0][1], lines[1][0]
 
+    # The 5h label, percent and timer of every layout shipped with the compact timers, until the
+    # limit-5h.py widget took their place.
+    OLD_5H = [{"id": "14", "type": "custom-text", "color": "brightBlue", "customText": " 5h: "},
+              {"id": "9", "type": "session-usage", "color": "brightBlue", "rawValue": True},
+              {"id": "18", "type": "custom-text", "color": "brightBlack", "customText": " "},
+              {"id": "16", "type": "block-timer", "color": "brightBlack", "rawValue": True,
+               "metadata": {"compact": "true"}}]
+
+    def test_the_shipped_5h_widgets_become_the_one_that_can_hide(self):
+        dst = self.fresh()
+        sep = [{"id": "12", "type": "separator"}, {"id": "10", "type": "separator"}]
+        own = [{"id": "50", "type": "session-usage", "color": "red"},
+               {"id": "51", "type": "custom-text", "customText": " 5h: "}]
+        with open(dst, "w") as f:
+            json.dump({"version": 4, "lines": [
+                [*self.LINE_1, sep[0], *self.OLD_5H, sep[1]], own]}, f)
+        p = self.install(dst)
+        self.assertIn("became limit-5h.py", p.stdout)
+        with open(dst) as f:
+            text = f.read()
+        lines = json.loads(text)["lines"]
+        self.assertEqual([w["id"] for w in lines[0]], ["1", "3", "30", "12", "14", "10"])
+        self.assertEqual(lines[1], own)
+        new = lines[0][4]
+        self.assertEqual((new["type"], new["preserveColors"]), ("custom-command", True))
+        self.assertRegex(new["commandPath"], "^" + re.escape(f'"{sys.executable}"')
+                         + r' -I "/[^"]+/ccstatusline/limit-5h\.py"$')
+        p = self.install(dst)   # a rerun has nothing left to swap
+        self.assertNotIn("became limit-5h.py", p.stdout)
+        with open(dst) as f:
+            self.assertEqual(f.read(), text)
+        self.assertEqual(self.backups(dst), [])
+
+    def test_a_5h_group_the_user_changed_stays(self):
+        label, used, gap, timer = self.OLD_5H
+        for name, group in {
+                "recolored": [label, dict(used, color="red"), gap, timer],
+                "relabeled": [dict(label, customText="block "), used, gap, timer],
+                "reordered": [label, timer, gap, used],
+                "split": [label, used, {"id": "60", "type": "separator"}, gap, timer],
+                "no timer": [label, used],
+                "an extra field": [label, used, gap, dict(timer, bold=True)],
+                "removed": []}.items():
+            with self.subTest(group=name):
+                dst = self.fresh()
+                with open(dst, "w") as f:
+                    json.dump({"version": 4, "lines": [[*self.LINE_1, *group]]}, f)
+                p = self.install(dst)
+                with open(dst) as f:
+                    self.assertEqual(json.load(f)["lines"][0][3:], group)
+                self.assertNotIn("limit-5h", p.stdout)   # setup never says it wired what it didn't
+
+    def test_a_new_install_has_the_5h_widget_that_can_hide(self):
+        dst = self.fresh()
+        self.assertIn("(ctx-breakdown and limit-5h widgets wired)", self.install(dst).stdout)
+        with open(dst) as f:
+            widgets = [w for line in json.load(f)["lines"] for w in line]
+        self.assertEqual([w["type"] for w in widgets
+                          if w["type"] in ("session-usage", "block-timer")], [])
+        paths = [w["commandPath"] for w in widgets if "limit-5h" in (w.get("commandPath") or "")]
+        self.assertEqual(len(paths), 1, paths)
+        self.assertRegex(paths[0], r' -I "/[^"]+/ccstatusline/limit-5h\.py"$')
+
     def test_a_file_that_does_not_parse_is_backed_up(self):
         # "[" * 100000: RecursionError in json, not ValueError.
         for junk in ("{", "[" * 100000):

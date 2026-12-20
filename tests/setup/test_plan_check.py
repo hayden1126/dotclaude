@@ -156,7 +156,8 @@ class Missing(Base):
 
     def test_near_miss_skips_with_no_why(self):
         for line in ("**none needed:**", "> none needed", "1. __none needed__:",
-                     "none needed - 42", "None needed ()", "none needed —"):
+                     "none needed - 42", "None needed ()", "none needed —",
+                     "***none needed***:", "**_none needed:_**"):
             with self.subTest(line=line):
                 self.assert_missing(self.decide(f"## Research\n{line}\n"), "empty why")
 
@@ -184,7 +185,10 @@ class Skip(Base):
     def test_near_miss_skip_forms_count(self):
         for line in ("**none needed:** a typo", "__none needed__: a typo", "*none needed: a typo*",
                      "_none needed: a typo_", "> none needed: a typo", "1. none needed: a typo",
-                     "2) none needed: a typo", "> - `none needed: a typo`"):
+                     "2) none needed: a typo", "> - `none needed: a typo`",
+                     "***none needed***: a typo", "**_none needed_**: a typo",
+                     "_**none needed:**_ a typo", "_**none needed: a typo**_",
+                     "***`none needed`***: a typo"):
             with self.subTest(line=line):
                 self.assertIsNone(self.decide(f"## Research\n{line}\n\n## Steps\n1. Fix.\n"))
                 self.assertIsNotNone(self.decide(f"## Research\n{line}\n\n## Steps\n"
