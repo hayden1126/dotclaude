@@ -11,12 +11,15 @@ Lead branch: `chore/after-pr4` (the lead's STATUS commits; the lane next in merg
 them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
-- **Next (lead, main checkout): a bare `lane ls`, then two waits.** Merge order (Hayden's swap,
-  2026-12-19): chrome-timing (#242), then mac-tests PR 2. Each push and merge is Hayden's, in the
-  lane's window.
-  - **chrome-timing #242** was marked ready at a9877ac before its trial, the install and smoke from
-    its branch, and a review of b2de30c; unparked 2026-12-19 to do those at its turn. On its trial
-    log: the lead rules below, then the install go.
+- **Next (lead, main checkout): a bare `lane ls`, then mac-tests #243 to its merge.** Each push and
+  merge is Hayden's, in the lane's window. Then mac-tests PR 3 (tests/pass, the Mac lane).
+  - **2026-12-19: #242 (chrome-timing: `bin/chrome-time` times one action in two builds from Chrome
+    traces; the supervisor turns off Windows power throttling for its run processes) merged as
+    e657803.** Trial at f84dad8: setup 3509 OK; smoked from the lane's install. Chain: `lane
+    sync-main 242` (49669fa), setup.sh and setup-tmux.sh rerun from main (settings lost only the
+    lane's paths, tmux unchanged), lane closed. Its leftover (chrome-bg's log split) is in the backlog.
+  - **PC lane mac-tests** opened 2026-12-19 (tab main:11) on `fix/mac-tests` from 4c3a1993, to merge
+    main, carry, review, trial, ready, merge. On its trial log: the lead rules below.
   - **mac-tests PR 2** (`fix/mac-tests` at 4c3a1993, 9 commits on 2b218d8, tests only): checked by
     the lead 2026-12-19. sha256 matched; one bundle head; every identity hayden1126 with main's
     address; private-scan 0 hits over the range and body; body read. On the Mac: reviews clean,
@@ -126,6 +129,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - MCP reads run only on general-purpose: give a read-only role the listed MCP read tools.
 - Secret-name follow-ups from lane env-names; the Codex exemption probe (no subscription).
 - From the changelog: `onFailure: "block"` on hooks with no fail-closed wrapper.
+
+- bin/chrome-bg:1950 reads the supervisor log with splitlines(), so a U+2028 in a line can
+  forge a line its judge reads (chrome-timing's review, 2026-12-19); fix: split on \n only.
 
 **Tests and flakes**
 - tests/mocks storage flake under load; `test_chrome_bg` record race; `tests/pass` timing under load.
