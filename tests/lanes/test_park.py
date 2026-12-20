@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import time
+import unittest
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from unittest import mock
@@ -592,6 +593,7 @@ class Round1(ParkBase):
                          "json.dump(d, open(p, 'w'))\n")
         return fake
 
+    @unittest.skipUnless(_fixture.PROCMAC_READS, _fixture.NO_PROCMAC)
     def test_a_session_that_goes_busy_or_waiting_during_the_gates_refuses(self):
         self.ready()
         lane_mod = test_cli.load_lane_script()

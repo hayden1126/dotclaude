@@ -16,7 +16,7 @@ import unittest
 from unittest import mock
 
 import _fixture
-from _fixture import HOOKS, LANE, LanesRepo, tagged_sleep
+from _fixture import HOOKS, LANE, NO_TCP_BIND, TCP_BIND, LanesRepo, tagged_sleep
 
 import lanelib  # on sys.path through _fixture
 
@@ -128,7 +128,10 @@ SERVER = textwrap.dedent("""\
 
 def free_run(n):
     """The first port of n in a row that nothing listens on, from an ephemeral port the kernel
-    picked: the suite may run sandbox-off, beside real dev servers."""
+    picked: the suite may run sandbox-off, beside real dev servers. Skips the case where the
+    sandbox refuses a bind on 127.0.0.1 (macOS)."""
+    if not TCP_BIND:
+        raise unittest.SkipTest(NO_TCP_BIND)
     for _ in range(50):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -507,6 +510,8 @@ class Serve(ServeSetup):
 
     def start_serve(self, *args):
         """A serve running in the background, once its record is written."""
+        if not _fixture.PROCMAC_READS:  # its own Popen: run_lane's skip never sees the refusal
+            self.skipTest(_fixture.NO_PROCMAC)
         proc = subprocess.Popen([sys.executable, LANE, "serve", *args], cwd=self.path,
                                 env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True)
@@ -652,6 +657,8 @@ class Serve(ServeSetup):
         self.assertIn("is closing", err)
         self.assertFalse(os.path.exists(marker))
 
+    # Without the boot read, serve stops before it can call fail(), so this would pass untested.
+    @unittest.skipUnless(_fixture.PROCMAC_READS, _fixture.NO_PROCMAC)
     def test_fail_runs_once_even_when_it_raises(self):
         # A fail() that raises after its wait reaped the leader must not run again: a second
         # run would match by a session id that wait may have freed.
@@ -1302,6 +1309,8 @@ class ServedRecords(Reaped):
         self.assertTrue(all(self.gone(pid, start) for pid, start in starts.items()))
         self.assertFalse(os.path.exists(self.repo.served_dir("web")))
 
+    # Its serves run inside subTests, which take run_lane's skip as a skipped subTest and go on.
+    @unittest.skipUnless(_fixture.PROCMAC_READS, _fixture.NO_PROCMAC)
     def test_done_names_a_token_carrier_outside_the_lane_and_signals_nothing(self):
         # It may be a shared daemon (Gradle's, watchman) working for other lanes too: done
         # refuses by name before any signal and keeps the record, whether the carrier runs

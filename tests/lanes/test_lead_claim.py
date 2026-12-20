@@ -8,6 +8,7 @@ import datetime
 import fcntl
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -17,7 +18,7 @@ import time
 from unittest import mock
 
 import test_cli
-from _fixture import LANE, LanesRepo
+from _fixture import LANE, NO_UNIX_BIND, UNIX_BIND, LanesRepo
 from test_cli import load_lane_script
 import test_coord  # by module: a class imported by name would have its tests collected here
 import lanelib  # noqa: E402  (on sys.path once _fixture is imported)
@@ -227,6 +228,8 @@ class InterruptedPublish(ClaimBase):
     def stopped_in_push(self, sig):
         """`lane lead` sent sig while its push hangs in the coordination repo's hook, which has
         ended once this returns."""
+        if not UNIX_BIND:  # lead_driven's session socket; the finally's assert would hide it
+            self.skipTest(NO_UNIX_BIND)
         with tempfile.TemporaryDirectory(dir=self.tmp) as d:
             started, go_on, ended, lane_pid = (os.path.join(d, n)
                                                for n in ("started", "go-on", "ended", "pid"))
@@ -448,9 +451,12 @@ class Remote(test_coord.CoordBase):
                                          "tmux": None, "at": at})
 
     def mac_claims(self, secs_ago=60):
-        self.claim(ago(secs_ago), self.mac)
+        """The mac's claim, secs_ago old, synced to both devices; returns its stamp."""
+        at = ago(secs_ago)
+        self.claim(at, self.mac)
         self.mac.lane("sync")
         self.lane("sync")
+        return at
 
     def addr(self, lane_id):
         return self.run_lane("addr", lane_id)
@@ -473,9 +479,15 @@ class Remote(test_coord.CoordBase):
 
 class Board(Remote):
     def test_a_newer_claim_on_another_device_shows(self):
-        self.mac_claims()
+        at = self.mac_claims()
         board = self.lane("ls")
-        self.assertRegex(board, r"remote: lead claimed on mac \(Hayden\) 1m ago")
+        # The claim is 60 s old, but the two syncs before ls can take minutes on a loaded machine:
+        # allow the stamp's age once ls is done, and no more
+        m = re.search(r"remote: lead claimed on mac \(Hayden\) (\d+)m ago", board)
+        self.assertIsNotNone(m, board)
+        self.assertLessEqual(1, int(m[1]), board)
+        age = time.time() - lanelib.parse_iso(at)  # wall clock
+        self.assertLessEqual(int(m[1]), int(age) // 60, board)
         self.assertNotIn("lead is on", board)  # no lead recorded here
 
     def test_a_lead_recorded_here_is_told_the_lead_is_elsewhere(self):

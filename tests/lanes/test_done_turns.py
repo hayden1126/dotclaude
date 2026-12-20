@@ -450,6 +450,7 @@ class DoneTurns(test_cli.Fakes):
         self.write(fake, "import json\n" + body)
         return fake
 
+    @unittest.skipUnless(test_cli._fixture.PROCMAC_READS, test_cli._fixture.NO_PROCMAC)
     def test_a_session_that_goes_busy_or_waiting_during_the_gates_refuses(self):
         lane_mod = test_cli.load_lane_script()
         (claude,) = self.claude()

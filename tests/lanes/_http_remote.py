@@ -10,7 +10,9 @@ import base64
 import http.server
 import os
 import subprocess
+import sys
 import threading
+import unittest
 
 USER, PASSWORD = "lane-test", "s3cret"
 
@@ -80,7 +82,13 @@ class Remote:
                 self.end_headers()
                 self.wfile.write(out)
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        try:
+            self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        except PermissionError as e:  # Claude Code's macOS sandbox: local binding is off
+            if sys.platform != "darwin":
+                raise
+            raise unittest.SkipTest("this sandbox refuses binding 127.0.0.1 (macOS); runs "
+                                    "outside it") from e
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -88,3 +96,22 @@ class Remote:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
+
+
+def system_credential_pairs():
+    """The credential.* (key, value) pairs of the host git's system config in order, read
+    apart from credential_config but as it reads them (every GIT_* dropped, bytes decoded the
+    same way). Homebrew's git sets credential.helper=osxkeychain there, which in a test with a
+    temp HOME pops macOS's "Keychain Not Found" dialog and stalls the fetch."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    out = subprocess.run(["git", "config", "--system", "--no-includes", "-z", "--get-regexp",
+                          r"^credential\."], capture_output=True, env=env,
+                         cwd="/").stdout.decode(errors="surrogateescape")
+    return [tuple(e.split("\n", 1)) if "\n" in e else (e, "true") for e in out.split("\0") if e]
+
+
+def without_system_helpers(real):
+    """credential_config minus the host's system-scope pairs. The product reads that scope on
+    purpose (Hayden's pick, 2026-11-03); a test's store fetch must ask only its own helper."""
+    system = set(system_credential_pairs())
+    return lambda: [pair for pair in real() if pair not in system]

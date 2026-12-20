@@ -3134,6 +3134,7 @@ class Close(Fakes):
             with lane_mod.install_lock():
                 pass
 
+    @unittest.skipUnless(_fixture.PROCMAC_READS, _fixture.NO_PROCMAC)
     def test_done_waits_for_an_install_without_holding_the_lanes_lock(self):
         # Every lane's hooks take the lanes lock with a 2 s timeout, so done waits for setup.sh's
         # install.lock first and takes the lanes lock only once it holds that.
@@ -3803,6 +3804,7 @@ class LeadAct(LeadChain):
         self.assertLead(pid)
         self.assertEqual(len(self.config_files()), 1)  # the record is no config
 
+    @unittest.skipUnless(_fixture.PROCMAC_READS, _fixture.NO_PROCMAC)
     def test_each_lead_act_takes_it(self):
         self.git("worktree", "add", "-q", "-b", "side", os.path.join(self.root, "side"))
         # A real `open` (chart-fix has no live session): the fake's TMUX is set, and a tmux on
