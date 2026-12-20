@@ -1294,7 +1294,9 @@ and status single-writer:
 - `lane-identity.sh` and `lane-guard.sh` (Hooks, above) tell each session which lane it is and
   keep it out of other lanes' records.
 - The handoff skill's lane mode updates the lane record, not STATUS.md, and ends with
-  `handoff-check`, which fails on any gap.
+  `handoff-check`, which fails on any gap. A repo opted in on a device with `lane init
+  --status-limit N` also fails a lane record past N lines, and a STATUS.md past N that grew past
+  its copy on main; elsewhere that is a warning.
 
 A repo with no lanes is unchanged. `skills/lanes/SKILL.md` is the operating guide and
 `docs/lanes.md` the design. Run `lane init` once in the main checkout to start.

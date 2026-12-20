@@ -37,12 +37,20 @@ in a plain repo (the root STATUS.md). Checks:
   git        in a lanes repo, the common dir every lane shares has none of the tripwire's
              findings (lanelib.repo_tamper, DA15/DA16); each one fails, and the other checks
              are skipped then (a fifo over an object their git reads would hold it)
+  size       in a repo opted in on this device (`lane init --status-limit N`, the lanes config,
+             never a file in the repo): a lane record past N lines fails, and a root STATUS.md
+             past N fails when it runs longer than its copy at the base (`base`, origin/main by
+             default; one the base lacks counts as empty), so a repo opts in with a long file and
+             passes while it doesn't grow. A base that won't resolve, or a status-limit that
+             isn't a whole number of at least 1, fails. Every other repo gets the same check
+             against 120 lines (the handoff skill's soft ceiling) as a warning only
 The handoff skill runs it last; a handoff is not done until it passes.
 
 --closing is the check `lane done` runs before it ends a lane's sessions. It keeps clean,
 comments, next, absolute, claims, pushed, the .lane-next check and git, but fresh compares the status file against HEAD's commit only, not
 against the session's start (after /pass, the idle new session started after the handoff), and
-approval is skipped (no session resumes from that Next block). It adds:
+approval and size are skipped (no session resumes from that Next block, and the record is
+about to be archived). It adds:
   kept       a `Keep open: <why>` item in the Next block fails, even one inside a comment:
              the lane has more PRs to come (lanelib.kept_flag; `lane done` checks it too, live
              session or not). Skipped with
@@ -88,6 +96,7 @@ import lanelib  # noqa: E402
 from lanelib import git  # noqa: E402
 
 STATUS_MAX = 1 << 22  # more than any status file holds
+STATUS_LIMIT = 120  # the handoff skill's soft ceiling: the warning outside an opted-in repo
 
 
 PREDATES = ("the status file predates every session of the lane (lane.json sessions[]): write "
@@ -267,6 +276,60 @@ def unpushed(repo: lanelib.Repo, lane: dict) -> tuple[str, int]:
     return label, int(p.stdout.strip()) if p.returncode == 0 else 0
 
 
+def line_count(text: str) -> int:
+    """Lines as an editor counts them: a last line without its newline counts too."""
+    return text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+
+
+def size_gap(repo: lanelib.Repo, lane: dict | None, text: str) -> tuple[bool, str] | None:
+    """(fails, why) when the status file is too long, or None. Fails only in a repo whose lanes
+    config sets `status-limit`, which only a bare `lane init` writes (out of the repo and the
+    sandbox's reach, so no session opts itself out); elsewhere a warning against STATUS_LIMIT."""
+    cfg = {}
+    if repo.has_lanes:
+        try:
+            cfg = repo.config()
+        except (OSError, ValueError) as e:  # tomllib.TOMLDecodeError is a ValueError
+            return True, f"size: the lanes config at {repo.config_path} won't read ({e})"
+    limit = cfg.get("status-limit")
+    opted = limit is not None
+    # bool is an int to Python: `status-limit = true` is no number of lines.
+    if opted and (type(limit) is not int or limit < 1):
+        return True, (f"size: the lanes config sets status-limit = {limit!r}, not a whole number "
+                      "of lines of at least 1: fix it with a bare `lane init --status-limit N` "
+                      "(0 opts out)")
+    limit = limit if opted else STATUS_LIMIT
+    n = line_count(text)
+    if n <= limit:
+        return None
+    fix = "collapse finished tracks to pointers (the handoff skill's soft ceiling)"
+    if lane:  # the record is never committed: no copy to compare with
+        return opted, f"size: the lane record runs {n} lines, past the limit of {limit}: {fix}"
+    base = cfg.get("base", "origin/main")
+    ref = base if base.startswith("refs/") else f"refs/remotes/{base}"
+    rel = os.path.relpath(lanelib.status_path(repo, None), repo.toplevel)
+    try:
+        # cat-file, not show: no textconv, no filter (this runs sandbox-off under park and /pass).
+        known = git(["rev-parse", "--verify", "-q", "--end-of-options", f"{ref}^{{commit}}"],
+                    repo.toplevel)
+        blob = git(["cat-file", "blob", f"{ref}:{rel}"], repo.toplevel) if (
+            known.returncode == 0) else None
+    except ValueError:  # not UTF-8
+        blob = None
+        known = None
+    if known is None or known.returncode != 0:
+        return opted, (f"size: the status file runs {n} lines, past the limit of {limit}, and "
+                       f"its copy at the base ({base}) can't be read to compare: fetch it, or "
+                       f"{fix}")
+    m = line_count(blob.stdout.replace("\r\n", "\n").replace("\r", "\n")) if (
+        blob.returncode == 0) else 0
+    if n <= m:
+        return None
+    return opted, (f"size: the status file runs {n} lines, past the limit of {limit}, and grew "
+                   f"past its copy at the base ({base}, {m} lines): bring it to {max(m, limit)} "
+                   f"or fewer; {fix}")
+
+
 def check(cwd: str, closing: bool = False, abandon: bool = False,
           gate: bool = False) -> tuple[str, list[str], list[str]]:
     """(header, failures, warnings) for the checkout holding cwd; closing: --closing's checks;
@@ -363,6 +426,9 @@ def check(cwd: str, closing: bool = False, abandon: bool = False,
         elif state == lanelib.STALE:
             who = "the session that wrote the record" if gate else "this session"
             fails.append(f"approval marker predates {who}: remove it or get a fresh approval")
+
+    if not closing and (size := size_gap(repo, lane, text)):
+        (fails if size[0] else warns).append(size[1])
 
     if found := lanelib.relative_phrases(lanelib.prose_only(text)):
         gap = f"relative identity: {', '.join(sorted(set(found)))}. {lanelib.RELATIVE_HINT}"

@@ -945,5 +945,140 @@ class Lane(Check):
         self.assertGap(self.check(self.path, "--closing"), "claims not named in the record: #42")
 
 
+
+def sized(n):
+    """A complete status file of exactly n lines (n >= 7): GOOD with filler in Direction."""
+    filler = "".join(f"- Note {i}.\n" for i in range(n - 7))
+    text = GOOD.replace("\n## Notes", filler + "\n## Notes")
+    assert text.count("\n") == n, n
+    return text
+
+
+class StatusSize(Check):
+    """The size check: in a repo opted in with `lane init --status-limit N` a root STATUS.md over
+    N lines may not grow past the base's copy, and a lane record may not run past N at all. Every
+    other repo only warns, against the default."""
+
+    LIMIT = "10"
+
+    def setUp(self):
+        super().setUp()
+        self.started = time.time() - 60  # wall clock
+        self.session(self.main, self.started)
+        self.lane("init", "--status-limit", self.LIMIT)
+
+    def publish(self, n):
+        """STATUS.md at n lines on origin/main, the base."""
+        self.commit("STATUS.md", sized(n), msg="Handoff on main")
+        self.git("push", "-q", "origin", "main")
+
+    def hand_off(self, n):
+        """The main checkout's own handoff: STATUS.md at n lines, committed, not pushed."""
+        self.commit("STATUS.md", sized(n), msg="Handoff")
+
+    def config(self, line):
+        (cfg,) = self.config_files()
+        self.write(cfg, self.read(cfg).replace(f"status-limit = {self.LIMIT}\n", "") + line)
+
+    def test_over_the_limit_and_longer_than_main_fails(self):
+        self.publish(12)
+        self.hand_off(13)
+        code, out = self.check()
+        self.assertGap((code, out), "13 lines, past the limit of 10")
+        self.assertIn("origin/main", out)
+        self.assertIn("12", out)
+        self.assertGap(self.check(None, "--gate"), "past the limit of 10")
+
+    def test_over_the_limit_but_not_longer_than_main_passes(self):
+        # The ratchet: a repo opts in with its STATUS.md already long, and passes while the file
+        # doesn't grow past main's copy.
+        self.publish(14)
+        for n in (13, 14):
+            with self.subTest(n=n):
+                self.hand_off(n)
+                self.assertPasses(self.check())
+
+    def test_under_the_limit_passes_even_when_longer_than_main(self):
+        self.publish(7)
+        self.hand_off(10)
+        self.assertPasses(self.check())
+
+    def test_a_status_file_main_lacks_counts_main_as_empty(self):
+        self.hand_off(11)
+        self.assertGap(self.check(), "11 lines, past the limit of 10")
+
+    def test_an_unreadable_base_fails_in_an_opted_in_repo(self):
+        self.publish(12)
+        self.hand_off(13)
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        self.assertGap(self.check(), "origin/main")
+
+    def test_a_bad_limit_fails_in_place_of_opting_out(self):
+        self.publish(7)
+        self.hand_off(8)
+        self.assertPasses(self.check())
+        for bad in ('"ten"', "0", "-3", "true", "1.5"):
+            with self.subTest(bad=bad):
+                self.config(f"status-limit = {bad}\n")
+                self.assertGap(self.check(), "status-limit")
+                (cfg,) = self.config_files()
+                self.write(cfg, self.read(cfg).replace(f"status-limit = {bad}\n",
+                                                       f"status-limit = {self.LIMIT}\n"))
+
+    def test_not_opted_in_only_warns(self):
+        # Against the default 120. A file in the repo opts nothing in: the opt-in lives in the
+        # device's lanes config only (Hayden, 2026-12-19).
+        self.lane("init", "--status-limit", "0")
+        (cfg,) = self.config_files()
+        self.assertNotIn("status-limit", self.read(cfg))
+        self.commit(".handoff.toml", "status-limit = 10\nstatus_limit = 10\n")
+        self.publish(121)
+        self.hand_off(125)
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("warn  ", out)
+        self.assertIn("125 lines, past the limit of 120", out)
+        self.hand_off(119)
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("past the limit", out)
+
+    def test_a_lane_record_fails_on_the_limit_alone(self):
+        self.lane("new", "chart-fix", "--claim", "42")
+        path = self.lane_path("chart-fix")
+        self.hook("lane-identity.sh", {"session_id": "sess-0001", "cwd": path,
+                                       "source": "startup", "hook_event_name": "SessionStart"})
+        body = self.read(self.record("chart-fix")).replace(
+            "## Next\n", "## Next\n- Write the axis test for #42, then run it.\n")
+        time.sleep(1.05)  # past the session start's one-second resolution
+        self.write(self.record("chart-fix"), body)
+        n = body.count("\n")
+        self.assertGreater(n, 10)
+        self.assertGap(self.check(path), f"{n} lines, past the limit of 10")
+        self.assertGap(self.check(path, "--gate"), "past the limit of 10")
+        # --closing: the record is about to be archived, so its size stops nothing.
+        self.assertPasses(self.check(path, "--closing"))
+        self.lane("init", "--status-limit", str(n))
+        self.assertPasses(self.check(path))
+        self.lane("init", "--status-limit", "0")  # not opted in: at most a warning
+        code, out = self.check(path)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("past the limit", out)  # the template is far under 120
+
+
+class StatusSizePlain(Check):
+    init_lanes = False
+
+    def test_a_plain_repo_only_warns(self):
+        self.session(self.main, time.time() - 60)  # wall clock
+        self.commit("STATUS.md", sized(121))
+        self.git("push", "-q", "origin", "main")
+        self.commit("STATUS.md", sized(130))
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("warn  ", out)
+        self.assertIn("130 lines, past the limit of 120", out)
+
+
 if __name__ == "__main__":
     unittest.main()

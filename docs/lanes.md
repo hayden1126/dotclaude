@@ -2328,7 +2328,7 @@ $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.toml
                                 the config: root, setup cmd, port range, block, live-lane cap, base
                                 (<remote>/<branch>, default origin/main), locks, autopass,
                                 model, effort, trial-link, trial-locks, lock-tickets,
-                                heavy-<lock>, short-run; written only
+                                heavy-<lock>, short-run, status-limit; written only
                                 by a bare `lane init`
 $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.lead.json
                                 the lead record: the main-checkout session that last acted as
@@ -2718,7 +2718,16 @@ copied as the link), and skips
   commits that neither the base nor any of origin's refs hold, never against one pushed copy:
   a lane that switched off a merged PR's old head once warned of 431 unpushed commits, measured
   against that PR's unpruned copy, and a lane made with `--reuse-branch` would meet the same
-  copy under its own name.
+  copy under its own name. Its size check makes the handoff skill's soft ceiling mechanical: a
+  rule kept only in prose let STATUS.md pass 1,900 lines. A repo opts in per device with
+  `lane init --status-limit N`, a key in the lanes config, never a file in the repo (Hayden,
+  2026-12-19), so no session can opt itself out and nothing lands in a shared repo. There a lane
+  record past N fails, since it is never committed and has no copy to compare with, and a root
+  STATUS.md past N fails only when it runs longer than its copy on the base, read with `git
+  cat-file` (no textconv or filter). So a repo opts in with a long file and passes while the file
+  holds or shrinks. A base that won't resolve, or a limit that isn't a whole number of at least
+  1, fails rather than opting out. Every other repo gets the same check against 120 lines as a
+  warning. `--closing` skips it: the record is about to be archived.
 - **`lane done`** validates the id and asserts its deletes stay inside `<common-dir>/lanes/`. It
   needs commits past the lane's base, then either a merged PR whose head commit is the branch tip
   (a squash merge) or the tip in the base. An adopted lane's base is a merge-base: with nothing

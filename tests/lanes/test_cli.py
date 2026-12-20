@@ -1483,6 +1483,25 @@ class ConfigTrust(LanesRepo):
         self.lane("init", "--no-push-ok")
         self.assertIn("push-ok = false\n", self.read(cfg))
 
+    def test_init_sets_and_removes_the_status_limit(self):
+        # The opt-in handoff-check's size check reads: per device, out of the repo, so no
+        # session can opt itself out (Hayden, 2026-12-19: never a file in a shared repo).
+        (cfg,) = self.config_files()
+        self.assertNotIn("status-limit", self.read(cfg))
+        self.assertIn("status-limit = 120", self.lane("init", "--status-limit", "120"))
+        self.assertIn("status-limit = 120\n", self.read(cfg))
+        self.lane("init", "--cap", "3")  # a re-init without the flag keeps it
+        self.assertIn("status-limit = 120\n", self.read(cfg))
+        before = self.read(cfg)
+        for bad in ("-1", "ten"):
+            with self.subTest(bad=bad):
+                p = self.run_lane("init", f"--status-limit={bad}")
+                self.assertNotEqual(p.returncode, 0, p.stdout)
+                self.assertIn("--status-limit", p.stderr)
+                self.assertEqual(self.read(cfg), before)
+        self.lane("init", "--status-limit", "0")  # 0: not opted in
+        self.assertNotIn("status-limit", self.read(cfg))
+
     def test_new_private_fix_writes_the_flag_from_the_main_checkout_only(self):
         flags = os.path.join(self.env["XDG_STATE_HOME"], "dotclaude", "lanes", "*.private-fix",
                              "*.json")
