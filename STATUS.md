@@ -11,23 +11,22 @@ Lead branch: `chore/after-pr4` (the lead's STATUS commits; the lane next in merg
 them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
-- **Next (lead, main checkout): a bare `lane ls`.** Four lanes opened 2026-12-19 on Hayden's picks;
-  merge order mocks-fix (PC, tab main:10), status-size (Mac), lane-bg (Mac), replay (PC, tab
-  main:11). Replay's pilot: $23.21 notional for 20 cases (report ~/scratch/question-replay/data/
-  report.md); Hayden picked the smaller window run (one pass, noise on 300 cases x3, one tuning
-  round; ~$565 notional, ~7.5 h, cap $650, unlocked serial calls, a weekly-use check at 10%).
-  Lead OK'd the lane's reorder (draft and tuning on the reading half, then the tuned rule once on the
-  test half, noise on 300 test cases): est. ~$605. Its 30 hand-graded labels and sorts wait on
-  Hayden's check (~/scratch/question-replay/handgrade.md): he agreed with all 60 (2026-12-19). Weekly use before the run: 19%. Scoring (Hayden, 2026-12-19): a reply that hands the
-  choice back with criteria is a miss if the rule asks, and decided-but-ungraded if it decides.
-  Result: the kill-test failed even in-sample (tuned: decides 18%, differs 11% vs the 8% baseline;
-  4 must-asks decided). Total $57 notional, weekly 19 to 23%. Hayden stopped it (2026-12-19); the
-  rule stays out of CLAUDE.md (memory decide-by-pillars-ask-less). Lane closed (--abandon, no commits). The Mac's lead opened the two
-  Mac lanes (status-size on the Mac's tab 4, lane-bg tab 5; Mac cap now 2); a Mac lane's push still gets the lead's range scan first.
-  Mocks-fix's merge commit goes to Vulcan lane appplan and Sapphire's lead, with: their
-  wrap-dev-screens.md line "The layout check sees errors only in the wrapper's own page" goes stale
-  once they copy the new layout_check.py. Mocks-fix trial at 075b440 read (mocks 166, preamble 6 OK;
-  scan 0 hits); install go given 2026-12-19; its PR body still needs the lead's scan.
+- **Next (lead, main checkout): a bare `lane ls`.** Live lanes, merge order: status-size (Mac tab 4),
+  mocks-pan (PC tab 12: #244's pan Known edge wrongly says "another origin"; any nested frame blocks
+  pan; a test pins the old text; grown 2026-12-20 by Sapphire lane mockfix's report: the check
+  reads nested-frame errors at load, missing later throws), lane-bg (Mac tab 5). Mac lanes were opened by the Mac's lead from
+  the PC lead's briefs (Mac cap 2) and don't carry the lead's notes (the lead branch is unpushed). Each sends the PC lead its trial log and head before ready; the PC lead runs the
+  Linux trial at merge time. Mac lanes are reached by their ListAgents rows, not `lane addr`.
+  - **2026-12-20: #244 (mocks-fix: the layout check clicks every shell button with a copy/paste
+    round trip, sees errors in other-origin nested frames, pan over them is a Known edge, US
+    spellings) merged as 6ead452.** Trial at 075b440: mocks 166, preamble 6 OK; smoked from the
+    lane's install. Chain: `lane sync-main 244` (12784aa), setup.sh and setup-tmux.sh rerun from main
+    (settings lost only the lane's paths, tmux unchanged), lane closed. Sapphire's lead and Vulcan
+    lane appplan told to copy template/mock.html and scripts/layout_check.py at 6ead452.
+  - **2026-12-19: replay closed without a PR** (--abandon): the decide-by-priorities rule failed its
+    replay even in-sample (tuned: decides 18%, differs 11% vs the 8% baseline; 4 must-asks decided).
+    $57 notional, weekly 19 to 23%; report ~/scratch/question-replay/probe-report.md. The rule stays
+    out of CLAUDE.md (memory decide-by-pillars-ask-less).
   - **2026-12-19: #243 (mac-tests PR 2: tests/lanes passes on macOS inside Claude Code's sandbox,
     probe skips, the Keychain dialog, the lead-claim age assert) merged as 954b46f.** Trial at
     597f16d: lanes 1615, setup 3509, pass 300 OK. Its trial log reached the lead only after the
@@ -158,10 +157,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   PC; Mac lane mac-tests, 2026-12-19): check the Mac's `claude --help` against command_inventory.py.
 
 **Skills and UI**
-- Mocks template and check fixes (Greptile, 2026-12-18): `check_controls` clicks only `.m-seg`
-  buttons, nested-frame errors, pan in nested apps, UK spellings; when the source changes, tell
-  Vulcan lane appplan and Sapphire's lead (`lane addr --repo ~/code/sapphire lead`; teamkit is
-  closing, 2026-12-19), which copies template/mock.html and scripts/layout_check.py over.
 - Hover gate on a degraded browser: frontend-motion still gates on `(hover: hover)`.
 - A tab stays green while an approved command runs.
 - Practices: leftovers (closed record's `leftovers.md`), dependency lifecycle,
