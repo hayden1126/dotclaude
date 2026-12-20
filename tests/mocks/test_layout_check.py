@@ -384,6 +384,11 @@ class StaticFiles(TemporaryPages):
         covered |= {kind for m in MUTANTS.values() for kind in m.get("must", ())}
         self.assertEqual(kinds - covered, set())
 
+    def test_an_error_line_counts_the_errors_it_leaves_out(self):
+        self.assertEqual(layout_check.error_list([]), "none")
+        self.assertEqual(layout_check.error_list(["a", "b"]), "a; b")
+        self.assertEqual(layout_check.error_list(["a", "b", "c", "d"]), "a; b; and 2 more")
+
     def test_no_em_dash_in_shipped_files(self):
         for path in (TEMPLATE, CHECK, pathlib.Path(__file__)):
             self.assertNotIn(chr(0x2014), path.read_text(encoding="utf-8"), path.name)
@@ -554,7 +559,7 @@ class CleanPages(TemporaryPages):
         warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
         self.assertEqual(len(warnings), 1, result.stdout)
         self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
-        self.assertIn("only a change made within the click counts", warnings[0])
+        self.assertIn("a change put off to a timer or the next frame doesn't count", warnings[0])
 
     def test_a_mock_s_own_zoom_group_changes_nothing(self):
         own = CONTROLS_OPEN + '  { label: "Zoom", options: ["Near", "Far"] },\n'
@@ -564,6 +569,13 @@ class CleanPages(TemporaryPages):
 
     def test_a_render_updated_in_place_does_not_warn(self):
         result = run_check(self.page([(RENDER_OPEN, IN_PLACE_RENDER)]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("WARN", result.stdout)
+
+    def test_a_render_updated_in_place_a_microtask_later_does_not_warn_while_it_redraws_itself(self):
+        # The click's microtasks run before any timer of the render's can, so the change they make
+        # counts as the click's own, ticker or not.
+        result = run_check(self.page([(RENDER_OPEN, IN_PLACE_DEFERRED_RENDER), (RENDER_END, TICKING_RENDER_END)]))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("WARN", result.stdout)
 
@@ -604,6 +616,7 @@ class Mutants(TemporaryPages):
         self.assertLessEqual(mutant.get("must", set()), {l["kind"] for l in failed}, out)
         self.assertLessEqual({l["kind"] for l in failed}, {mutant["kind"]} | mutant["also"], out)
         self.assertRegex(result.stdout.splitlines()[-1], r"^\d+ of \d+ assertions FAILED$")
+        return result
 
     def test_page_collapses(self):
         self.assert_mutant_fails("page_collapses")
@@ -633,7 +646,11 @@ class Mutants(TemporaryPages):
         self.assert_mutant_fails("render_too_small")
 
     def test_render_throws(self):
-        self.assert_mutant_fails("render_throws")
+        # render() throws on every call, so each fresh open in the controls' loop adds errors: the
+        # line names two and counts the rest.
+        result = self.assert_mutant_fails("render_throws")
+        line = [l for l in parsed(result.stdout) if l["scope"].startswith("controls") and l["kind"] == "no script errors"]
+        self.assertRegex(line[0]["got"], r"; and \d+ more$", result.stdout)
 
     def test_one_option_throws(self):
         self.assert_mutant_fails("one_option_throws")

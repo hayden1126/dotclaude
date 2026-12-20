@@ -15,13 +15,15 @@ fail. Script errors count from every frame, a frame from another origin inside t
 render included (a wrapped dev app). Every button the shell shows is clicked, each from
 a fresh open. Once the page opens, and after each click that changes the render, the
 check waits LATE_ERRORS_MS more for an error that lands after the render loads or
-changes; one thrown later goes unseen, and so can one in a state only the round trip
-reaches. For both that wait and the WARN line, a click counts a change the render
-makes by the next frame, or, on a render that changed its own page during the wait as
-the page opened (one that redraws itself on a timer, say), only one made within the
-click; a WARN on such a render says so. Choices copied with every question
-on its first option, then its second and so on, must paste back each to its own
-question. A script error during that round trip makes it print a SKIP line, since the
+changes. One thrown later can go unseen (the size checks may still catch it, since
+they read errors again at each device frame), and so can one in a state only the
+round trip reaches. For both that wait and the WARN line, a click counts a change the
+render makes by the next frame, or, on a render that changed its own page during the
+wait as the page opened (one that redraws itself on a timer, say), only one made
+within the click or its microtasks; a WARN on such a render says so. An error line
+names the first two errors and how many more there were. Choices copied with every
+question on its first option, then its second and so on, must paste back each to its
+own question. A script error during that round trip makes it print a SKIP line, since the
 controls' error line fails the page already. Every page opens on empty storage, so a
 pick saved by one click never reaches the next open. Fit is judged at the page's
 default Zoom. Zoom
@@ -232,6 +234,9 @@ OPEN_WAIT_JS = """(async (late) => {
   return live() !== before;
 })"""
 
+# How many rounds of microtasks a click's change may take and still count as made within it.
+MICROTASK_ROUNDS = 20
+
 CLICK_JS = """(async (index, wait, late, redraws) => {
   const app = document.getElementById("app");
   const button = """ + CONTROLS_JS + """[index];
@@ -245,9 +250,13 @@ CLICK_JS = """(async (index, wait, late, redraws) => {
   const errorsBefore = (window.__mockErrors || []).length;
   const loaded = new Promise((done) => { app.addEventListener("load", done, { once: true }); setTimeout(done, wait); });
   button.click();
-  // The shell's update() runs render() within the click, so a change shows at once. A render that
-  // doesn't redraw itself may also put its change off past the click; for one that does, a later
-  // read would see every click as a change. One answer serves the late-error wait and the WARN.
+  // The shell's update() runs render() within the click. The awaits let the microtasks the click
+  // queued (a promise callback, say) run, and those they queue in turn, while no timer of the
+  // render's can: this evaluation is one task, and a timer needs a task of its own.
+  for (let round = 0; round < """ + str(MICROTASK_ROUNDS) + """; round++) await null;
+  // A render that doesn't redraw itself may also put its change off to a timer or the next frame;
+  // for one that does, a later read would see every click as a change. One answer serves the
+  // late-error wait and the WARN.
   const reloads = app.srcdoc !== before, changedNow = reloads || live() !== liveBefore;
   await (reloads ? loaded : new Promise(requestAnimationFrame));
   const changed = changedNow || (!redraws && (app.srcdoc !== before || live() !== liveBefore));
@@ -620,9 +629,15 @@ def check_fit(report: Report, scope: str, m: dict, wide: bool):
                  f"{got:.1f} px wide, room for {want:.1f}, {max(clipped, 0):.1f} px clipped")
 
 
+def error_list(errors: list[str]) -> str:
+    """The first two errors, and how many more there were."""
+    more = f"; and {len(errors) - 2} more" if len(errors) > 2 else ""
+    return "; ".join(errors[:2]) + more or "none"
+
+
 def check_errors(report: Report, tab: Page, scope: str):
     errors = tab.evaluate(READ_ERRORS_JS)
-    report.check(scope, "no script errors", not errors, "; ".join(errors[:2]) or "none")
+    report.check(scope, "no script errors", not errors, error_list(errors))
 
 
 def check_page_scrolls(report: Report, tab: Page, scope: str, m: dict):
@@ -825,15 +840,15 @@ def check_controls(report: Report, browser: Browser, url: str):
     errors += tab.evaluate(READ_ERRORS_JS)
     tab.close()
     scope = "controls {}x{}, {} buttons".format(*CONTROLS_SIZE, count)
-    report.check(scope, "no script errors", not errors, "; ".join(errors[:2]) or "none")
+    report.check(scope, "no script errors", not errors, error_list(errors))
     scope = "round trip {}x{}".format(*CONTROLS_SIZE)
     if trip and "stopped" in trip:
         print(f"SKIP {scope}: {trip['stopped']}; the controls' error line above fails the page for it", flush=True)
     elif trip is not None:
         report.check(scope, "choices round trip", not trip["problem"],
                      trip["problem"] or f"{trip['trips']} round trips, {trip['lines']} lines pasted back, every one matched")
-    own_page = ("; this render changed its own page as it opened, so only a change made within the "
-                "click counts") if redraws else ""
+    own_page = ("; this render changed its own page as it opened, so a change put off to a timer or "
+                "the next frame doesn't count") if redraws else ""
     for label in filter(None, unchanged):
         print(f"WARN controls: {label} changed nothing in the render; fine if it only shows beside another "
               f"option or on another screen{own_page}")
