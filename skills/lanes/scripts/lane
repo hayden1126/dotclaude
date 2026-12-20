@@ -5,6 +5,7 @@
             [--autopass | --no-autopass] [--next-rebase | --no-next-rebase] [--model M]
             [--effort E] [--trial-link P,Q] [--trial-locks A,B] [--heavy LOCK:PATTERNS ...]
             [--short-run SECS] [--lock-tickets A,B] [--shared-locks A[=N],B]
+            [--status-limit N]
   lane new <id> [--branch B] [--reuse-branch] [--claim N ...] [--goal T] [--files T]
                [--overlaps T] [--done-when T] [--constraints T]
   lane adopt <path> [--id SLUG]
@@ -1737,6 +1738,14 @@ def cmd_init(args) -> None:
                 cfg[heavyguard.SHORT_RUN] = args.short_run
             else:
                 cfg.pop(heavyguard.SHORT_RUN, None)
+        if args.status_limit is not None:  # handoff-check's size check; unset means warn only
+            if args.status_limit < 0:
+                raise LaneError(f"--status-limit wants a whole number of lines, at least 0, got "
+                                f"{args.status_limit}")
+            if args.status_limit:
+                cfg["status-limit"] = args.status_limit
+            else:
+                cfg.pop("status-limit", None)
         heavy_rules(cfg)  # after --locks too: one that drops a heavy run's lock is refused
         if args.lock_tickets == "":
             cfg.pop("lock-tickets", None)
@@ -12399,6 +12408,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--short-run", dest="short_run", type=int, metavar="SECS",
                    help="let a heavy run of named files pass under `timeout SECS` or less "
                         "(0 for never)")
+    p.add_argument("--status-limit", dest="status_limit", type=int, metavar="N",
+                   help="opt this repo in, on this device, to handoff-check's size check: a "
+                        "status file past N lines fails when it grew past the base's copy, a "
+                        "lane record past N fails outright (0 to opt out; unset, it only warns)")
     p = sub.add_parser("new", help="make a lane: worktree, branch, record, port, setup")
     p.add_argument("id")
     p.add_argument("--branch", help="branch name (default: the id)")
