@@ -219,10 +219,11 @@ CLICK_JS = """(async (index, wait) => {
 # each option number k, every question is set to its k-th option and copied, the viewer's own
 # picks move one option on, and the text is pasted back as a set and shown. Each question with
 # two options or more must then outline exactly its k-th option as the set's pick: a line that
-# maps to no question, or to another one, leaves one without. Returns null on a page with
-# nothing to copy, or from a template before pasted sets. Each step that changes the render
-# waits for its load.
-ROUND_TRIP_JS = """(async (wait) => {
+# maps to no question, or to another one, leaves one without. This installs one function per
+# step in the page, and round_trip() calls each on its own, so no call waits for more than one
+# render load. Returns each question's option count, or null on a page with nothing to copy,
+# or from a template before pasted sets.
+TRIP_JS = """((wait) => {
   const $ = (id) => document.getElementById(id), app = $("app");
   if (["paste", "paste-name", "paste-add", "paste-note", "compare", "sets", "c-view", "copy"].some((id) => !$(id))
       || !$("copy").getClientRects().length) return null;
@@ -232,54 +233,49 @@ ROUND_TRIP_JS = """(async (wait) => {
     act();
     await (app.srcdoc === before ? new Promise(requestAnimationFrame) : loaded);
   };
+  // Read afresh at each step: a click may redraw the panel.
   const questions = () => [...document.querySelectorAll("#questions .m-box")]
     .map((box) => ({ title: box.querySelector("h2")?.textContent.trim(), options: [...box.querySelectorAll(".m-seg button")] }))
     .filter((q) => q.options.length);
-  // Read the panel afresh for each question: a click may redraw it.
-  const pick = async (k) => {
-    for (let i = 0; i < questions().length; i += 1) {
-      const options = questions()[i].options, button = options[k % options.length];
-      if (button.getAttribute("aria-pressed") !== "true") await step(() => button.click());
-    }
-  };
-  let text = null;
+  let text = null, row = null;
   Object.defineProperty(navigator, "clipboard", { configurable: true,
     value: { writeText: (t) => { text = t; return Promise.resolve(); } } });
-  const most = Math.max(0, ...questions().map((q) => q.options.length));
-  let lines = 0;
-  for (let k = 0; k < most; k += 1) {
-    await pick(k);
-    text = null;
-    $("copy").click();
-    if (typeof text !== "string") return { problem: "Copy choices wrote nothing" };
-    lines += text.split("\\n").length - 1;
-    await pick(k + 1);
-    $("compare").open = true;
-    $("paste").value = text;
-    $("paste-name").value = "Round trip";
-    await step(() => $("paste-add").click());
-    // The last removable row: a shipped set named "Round trip" makes the paste "Round trip 2".
-    const row = [...$("sets").querySelectorAll(".m-set")]
-      .filter((r) => r.querySelector(".m-drop") && r.querySelector("b")?.textContent.startsWith("Round trip")).pop();
-    if (!row) return { problem: `no set appeared: ${$("paste-note").textContent || "no note"}`, lines };
-    const name = row.querySelector("b").textContent;
-    const after = row.nextElementSibling;
-    const unmatched = after?.matches(".m-unmatched") ? [...after.querySelectorAll("li")].map((li) => li.textContent) : [];
-    const show = [...document.querySelectorAll("#c-view button")].find((b) => b.textContent === name);
-    if (!show) return { problem: "its Render shows button is missing", lines };
-    await step(() => show.click());
-    const wrong = questions().filter((q) => q.options.length > 1).filter((q) => {
+  window.__mockTrip = {
+    pick: async (i, k) => {
+      const options = questions()[i]?.options, button = options?.[k % options.length];
+      if (button && button.getAttribute("aria-pressed") !== "true") await step(() => button.click());
+    },
+    copy: () => { text = null; $("copy").click(); return text; },
+    add: async (copied) => {
+      $("compare").open = true;
+      $("paste").value = copied;
+      $("paste-name").value = "Round trip";
+      await step(() => $("paste-add").click());
+      // The last removable row: a shipped set named "Round trip" makes the paste "Round trip 2".
+      row = [...$("sets").querySelectorAll(".m-set")]
+        .filter((r) => r.querySelector(".m-drop") && r.querySelector("b")?.textContent.startsWith("Round trip")).pop();
+      if (!row) return `no set appeared: ${$("paste-note").textContent || "no note"}`;
+      const after = row.nextElementSibling;
+      return after?.matches(".m-unmatched") ? [...after.querySelectorAll("li")].map((li) => li.textContent).slice(0, 2).join("; ") : "";
+    },
+    show: async () => {
+      const name = row.querySelector("b").textContent;
+      const show = [...document.querySelectorAll("#c-view button")].find((b) => b.textContent === name);
+      if (!show) return "its Render shows button is missing";
+      await step(() => show.click());
+      return "";
+    },
+    wrong: (k) => questions().filter((q) => q.options.length > 1).filter((q) => {
       const outlined = q.options.filter((b) => b.classList.contains("m-theirs"));
       return outlined.length !== 1 || outlined[0] !== q.options[k % q.options.length];
-    }).map((q) => q.title);
-    await step(() => row.querySelector(".m-drop").click());
-    if ([...$("sets").querySelectorAll(".m-set b")].some((b) => b.textContent === name))
-      return { problem: "a pasted set could not be removed", lines };
-    if (unmatched.length || wrong.length)
-      return { problem: `option ${k + 1} of each question, pasted back: `
-        + [...unmatched, ...wrong.map((title) => `"${title}" doesn't show the pasted pick`)].slice(0, 2).join("; "), lines };
-  }
-  return { problem: "", lines, trips: most };
+    }).map((q) => q.title),
+    remove: async () => {
+      const name = row.querySelector("b").textContent;
+      await step(() => row.querySelector(".m-drop").click());
+      return ![...$("sets").querySelectorAll(".m-set b")].some((b) => b.textContent === name);
+    },
+  };
+  return questions().map((q) => q.options.length);
 })"""
 
 
@@ -714,11 +710,39 @@ def check_zoom(report: Report, browser: Browser, url: str):
     tab.close()
 
 
+def round_trip(tab: Page, counts: list[int]) -> dict:
+    """Drives the steps TRIP_JS installed, one browser call each, for every option number."""
+    def at(k: int, lines: int, problem: str) -> dict:
+        return {"problem": f"option {k + 1} of each question, pasted back: {problem}", "lines": lines}
+
+    lines = 0
+    for k in range(max(counts, default=0)):
+        for i in range(len(counts)):
+            tab.evaluate(f"__mockTrip.pick({i}, {k})")
+        text = tab.evaluate("__mockTrip.copy()")
+        if not isinstance(text, str):
+            return {"problem": "Copy choices wrote nothing", "lines": lines}
+        lines += text.count("\n")
+        for i in range(len(counts)):
+            tab.evaluate(f"__mockTrip.pick({i}, {k + 1})")
+        problem = tab.evaluate(f"__mockTrip.add({json.dumps(text)})")
+        if problem.startswith("no set appeared"):
+            return {"problem": problem, "lines": lines}
+        problem = problem or tab.evaluate("__mockTrip.show()")
+        wrong = tab.evaluate(f"__mockTrip.wrong({k})")
+        removed = tab.evaluate("__mockTrip.remove()")
+        if problem or wrong:
+            return at(k, lines, problem or "; ".join(f'"{title}" doesn\'t show the pasted pick' for title in wrong[:2]))
+        if not removed:
+            return {"problem": "a pasted set could not be removed", "lines": lines}
+    return {"problem": "", "lines": lines, "trips": max(counts, default=0)}
+
+
 def check_controls(report: Report, browser: Browser, url: str):
     """Click each button the shell shows on a fresh page, so each option runs from the
     defaults a viewer opens on, not after every earlier click. render() runs per click,
     so a throw on one option shows only here. Then the round trips through Copy and the
-    paste (ROUND_TRIP_JS)."""
+    paste (TRIP_JS)."""
     tab = Page(browser)
     tab.open(url, *CONTROLS_SIZE)
     count = tab.evaluate(f"{CONTROLS_JS}.length")
@@ -728,7 +752,8 @@ def check_controls(report: Report, browser: Browser, url: str):
         unchanged.append(tab.evaluate(f"{CLICK_JS}({index}, {LOAD_WAIT_MS})"))
         errors += tab.evaluate(READ_ERRORS_JS)
     tab.open(url, *CONTROLS_SIZE)
-    trip = tab.evaluate(f"{ROUND_TRIP_JS}({LOAD_WAIT_MS})")
+    counts = tab.evaluate(f"{TRIP_JS}({LOAD_WAIT_MS})")
+    trip = None if counts is None else round_trip(tab, counts)
     errors += tab.evaluate(READ_ERRORS_JS)
     tab.close()
     scope = "controls {}x{}, {} buttons".format(*CONTROLS_SIZE, count)

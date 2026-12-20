@@ -608,12 +608,15 @@ class Mutants(TemporaryPages):
 class NestedApp(http.server.BaseHTTPRequestHandler):
     """Pages a render nests from another origin, as a wrapped dev app is: /ok is clean, /boom throws
     as it loads, /app throws only for ?opt=Plain%20text, /slow does the same after a 1.5 s wait, as a
-    big dev bundle can, and /outer nests /boom from a third origin."""
+    big dev bundle can, and /outer nests /boom from a third origin. /ok?n=3 or more also waits
+    1.5 s: n counts the questions on their second option, which only the round trip reaches."""
 
     def do_GET(self):
         path, _, query = self.path.partition("?")
         port = self.server.server_address[1]
         if path == "/slow" and "Plain%20text" in query:
+            time.sleep(1.5)
+        if path == "/ok" and int(dict(p.split("=") for p in query.split("&") if "=" in p).get("n", 0)) >= 3:
             time.sleep(1.5)
         body = {
             "/ok": "<p>app</p>",
@@ -682,6 +685,17 @@ class NestedFrames(TemporaryPages):
         failed = self.failed(run_check(self.nesting(frame)))
         self.assertEqual([(l["scope"].split()[0], l["kind"]) for l in failed], [("controls", "no script errors")])
         self.assertIn("nested option boom", failed[0]["got"])
+
+    def test_a_slow_wrapped_app_passes_the_round_trip(self):
+        # Fifteen two-option questions: the round trip's states with three or more on their second
+        # option load slowly, about 26 loads of 1.5 s, more than one 30 s browser call allows.
+        extra = "".join(f'  {{ title: "Extra {n}", options: ["A", "B"] }},\n' for n in range(12))
+        second = "${QUESTIONS.filter((q, i) => q.options && state.answers[i] === q.options[1]).length}"
+        page = self.page([(QUESTIONS_OPEN, QUESTIONS_OPEN + extra),
+                          (RENDER_END, f'</main><iframe src="{self.base}/ok?n={second}" title="app"></iframe></body></html>`;')])
+        result = run_check(page)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"choices round trip: 2 round trips")
 
     def test_a_sandboxed_frame_that_throws_fails(self):
         frame = """<iframe sandbox="allow-scripts" srcdoc="<script>throw new Error('sandboxed boom')<\\/script>"></iframe>"""

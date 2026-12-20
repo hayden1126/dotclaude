@@ -313,6 +313,10 @@ function configProblems() {
   const titles = QUESTIONS.map((q) => (q.options && typeof q.title === "string" && q.title ? q.title : null));
   QUESTIONS.forEach((q, i) => {
     if (!q.options) return;
+    if (!Array.isArray(q.options) || !q.options.length) {
+      problems.push(`QUESTIONS[${i}]` + (typeof q.title === "string" ? ` ("${q.title}")` : "")
+        + " needs options, a list of names or numbers; leave options out for an open question");
+    }
     if (titles[i] === null) problems.push(`QUESTIONS[${i}] needs a title`);
     else if (titles.indexOf(q.title) !== i) problems.push(`QUESTIONS[${i}] ("${q.title}") has the title of QUESTIONS[${titles.indexOf(q.title)}]; their saved picks would mix`);
   });
