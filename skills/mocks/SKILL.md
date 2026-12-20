@@ -75,7 +75,7 @@ Saved picks stay in each viewer's own browser. To share picks across viewers, ad
 - The check runs Chromium only, expects the page to open at Fit, and can't see published safe-area insets.
 - It clicks each button from the page's defaults, not every combination.
 - After each click it waits up to 10 s for the render to load, nested frames included. A wrapped app slower than that is judged before it finishes loading.
-- `WARN` is a hint: it can't see a canvas redrawn in place, or, on a render that changes its own page, a change put off to a timer or the next frame.
+- `WARN` is a hint: it can't see a canvas redrawn in place, or, on a render that changes its own page, a change put off to a timer, a message or the next frame.
 - Saved picks never reach another viewer, another device or Claude: Copy choices is how they get to chat.
 - A reworded question, or a renamed option, opens on its first option again. A pasted line for it is listed as no longer matching, and the render shows your pick for that question.
 - Pasted sets stay in one browser, like picks. Put a set that should reach every viewer in `SETS`.

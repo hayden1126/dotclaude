@@ -13,17 +13,19 @@ failed before the hooks appeared. A WARN line names a control that changed nothi
 in the render, or a copy of the template that kept the template's MOCK_ID; it doesn't
 fail. Script errors count from every frame, a frame from another origin inside the
 render included (a wrapped dev app). Every button the shell shows is clicked, each from
-a fresh open. Once the page opens, and after each click that changes the render, the
-check waits LATE_ERRORS_MS more for an error that lands after the render loads or
-changes. One thrown later can go unseen (the size checks may still catch it, since
-they read errors again at each device frame), and so can one in a state only the
-round trip reaches. For both that wait and the WARN line, a click counts a change the
-render makes by the next frame, or, on a render that changed its own page during the
-wait as the page opened (one that redraws itself on a timer, say), only one made
-within the click or its microtasks; a WARN on such a render says so. An error line
-names the first two errors and how many more there were. Choices copied with every
-question on its first option, then its second and so on, must paste back each to its
-own question. A script error during that round trip makes it print a SKIP line, since the
+a fresh open, and an option after its group's current one is picked again, which
+changes no state but lets a render that updates its page in place draw it. Once the
+page opens, and after each click that changes the render, the check waits
+LATE_ERRORS_MS more for an error that lands after the render loads or changes. One
+thrown later can go unseen (the size checks may still catch it, since they read
+errors again at each device frame), and so can one in a state only the round trip
+reaches. For both that wait and the WARN line, a click counts a change the render
+makes by the next frame, or, on a render that changed its own page during the wait as
+the page opened (one that redraws itself on a timer, say), only one made within the
+click or its microtasks; a WARN on such a render says so. An error line names the
+first two errors and how many more there were. Choices copied with every question on
+its first option, then its second and so on, must paste back each to its own
+question. A script error during that round trip makes it print a SKIP line, since the
 controls' error line fails the page already. Every page opens on empty storage, so a
 pick saved by one click never reaches the next open. Fit is judged at the page's
 default Zoom. Zoom
@@ -71,7 +73,7 @@ WHEEL_DELTA = 100000
 LOAD_WAIT_MS = 10000
 # How long the check waits for an error that lands after a render loads or changes, once the page
 # opens and after each click that changes the render: a timer's, or one a frame from another
-# origin posts across processes. The first one ends the wait; a later throw goes unseen.
+# origin posts across processes. The first one ends the wait, so the wait never sees a later throw.
 LATE_ERRORS_MS = 400
 
 CACHE_GLOBS = (
@@ -237,6 +239,23 @@ OPEN_WAIT_JS = """(async (late) => {
 # How many rounds of microtasks a click's change may take and still count as made within it.
 MICROTASK_ROUNDS = 20
 
+# Picks the button's group's pressed option again and waits for what that redraws. The shell's first
+# render() runs before the render's page loads, so a render that writes its state into that page only
+# when render() runs has written nothing there yet, and any first click would look like a change.
+# Every click starts from a fresh open, where that pick changes no state: no group's pick toggles,
+# and a question's pick also clears a shown set, which a fresh open never has. Errors it raises stay
+# in the list.
+PRIME_JS = """(async (button, wait) => {
+  const app = document.getElementById("app");
+  const pressed = button.closest(".m-seg")?.querySelector('[aria-pressed="true"]');
+  if (!pressed || pressed === button) return;
+  const before = app.srcdoc;
+  const loaded = new Promise((done) => { app.addEventListener("load", done, { once: true }); setTimeout(done, wait); });
+  pressed.click();
+  for (let round = 0; round < """ + str(MICROTASK_ROUNDS) + """; round++) await null;
+  await (app.srcdoc !== before ? loaded : new Promise(requestAnimationFrame));
+})"""
+
 CLICK_JS = """(async (index, wait, late, redraws) => {
   const app = document.getElementById("app");
   const button = """ + CONTROLS_JS + """[index];
@@ -244,6 +263,7 @@ CLICK_JS = """(async (index, wait, late, redraws) => {
   // Only a choice of the render's own is expected to change it: Copy or an info mark never does.
   const expected = !!button.closest(".m-seg") && !button.closest("#c-frame, #c-zoom")
     && button.getAttribute("aria-pressed") !== "true";
+  if (expected) await """ + PRIME_JS + """(button, wait);
   const live = () => app.contentDocument?.documentElement.outerHTML;
   const where = group || button.closest(".m-box")?.querySelector("h2")?.textContent;
   const label = `${button.textContent.trim()} (${where})`, before = app.srcdoc, liveBefore = live();
@@ -631,8 +651,10 @@ def check_fit(report: Report, scope: str, m: dict, wide: bool):
 
 def error_list(errors: list[str]) -> str:
     """The first two errors, and how many more there were."""
+    if not errors:
+        return "none"
     more = f"; and {len(errors) - 2} more" if len(errors) > 2 else ""
-    return "; ".join(errors[:2]) + more or "none"
+    return "; ".join(error or "an error with no message" for error in errors[:2]) + more
 
 
 def check_errors(report: Report, tab: Page, scope: str):
@@ -847,8 +869,8 @@ def check_controls(report: Report, browser: Browser, url: str):
     elif trip is not None:
         report.check(scope, "choices round trip", not trip["problem"],
                      trip["problem"] or f"{trip['trips']} round trips, {trip['lines']} lines pasted back, every one matched")
-    own_page = ("; this render changed its own page as it opened, so a change put off to a timer or "
-                "the next frame doesn't count") if redraws else ""
+    own_page = ("; this render changed its own page as it opened, so a change put off to a timer, a "
+                "message or the next frame doesn't count") if redraws else ""
     for label in filter(None, unchanged):
         print(f"WARN controls: {label} changed nothing in the render; fine if it only shows beside another "
               f"option or on another screen{own_page}")
