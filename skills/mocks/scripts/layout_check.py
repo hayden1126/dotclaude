@@ -13,11 +13,17 @@ failed before the hooks appeared. A WARN line names a control that changed nothi
 in the render, or a copy of the template that kept the template's MOCK_ID; it doesn't
 fail. Script errors count from every frame, a frame from another origin inside the
 render included (a wrapped dev app). Every button the shell shows is clicked, each from
-a fresh open, and choices copied with every question on its first option, then its
-second and so on, must paste back each to its own question. A script error during
-that round trip makes it print a SKIP line, since the controls' error line fails the
-page already. Every page opens on empty storage, so a pick saved by one click never reaches
-the next open. Fit is judged at the page's default Zoom. Zoom
+a fresh open. Once the page opens, and after each click that changes the render, the
+check waits LATE_ERRORS_MS more for an error that lands after the render loads or
+changes; one thrown later goes unseen, and so can one in a state only the round trip
+reaches. A click counts a change the render makes by the next frame, or, on a render
+that changed its own page during the wait as the page opened (one that redraws itself
+on a timer, say), only one made within the click. Choices copied with every question
+on its first option, then its second and so on, must paste back each to its own
+question. A script error during that round trip makes it print a SKIP line, since the
+controls' error line fails the page already. Every page opens on empty storage, so a
+pick saved by one click never reaches the next open. Fit is judged at the page's
+default Zoom. Zoom
 200% must scroll to and paint twice the render's size; a page with no 200% button,
 built from the template before the corner zoom, skips that assertion. Python
 standard library only.
@@ -60,6 +66,10 @@ WHEEL_DELTA = 100000
 # How long a click waits for the render's load, nested frames included: a wrapped dev app's
 # bundle can take seconds. The load ends the wait as soon as it comes.
 LOAD_WAIT_MS = 10000
+# How long the check waits for an error that lands after a render loads or changes, once the page
+# opens and after each click that changes the render: a timer's, or one a frame from another
+# origin posts across processes. The first one ends the wait; a later throw goes unseen.
+LATE_ERRORS_MS = 400
 
 CACHE_GLOBS = (
     "~/.cache/puppeteer/chrome-headless-shell/*/chrome-headless-shell-*/chrome-headless-shell",
@@ -201,7 +211,27 @@ SCROLL_RESET_JS = """(() => {
 # Every button and toggle the shell shows, by selector, so a control added later is clicked too.
 CONTROLS_JS = """[...document.querySelectorAll("button, summary")].filter((b) => b.getClientRects().length)"""
 
-CLICK_JS = """(async (index, wait) => {
+# Resolves once the list holds more than `seen` errors, or after `late` ms. Polled with timers, so
+# the messages that frames from another origin post get delivered.
+LATE_ERRORS_JS = """((seen, late) => new Promise((done) => {
+  const until = performance.now() + late;
+  (function poll() {
+    if ((window.__mockErrors || []).length > seen || performance.now() >= until) return done();
+    setTimeout(poll, 25);
+  })();
+}))"""
+
+# The wait on the page as it opens, which no click returns to. Resolves true when the render changed
+# its own page meanwhile: one that redraws itself on a timer looks changed at any later read.
+OPEN_WAIT_JS = """(async (late) => {
+  const live = () => document.getElementById("app").contentDocument?.documentElement.outerHTML;
+  const before = live();
+  // Only a new error ends it: one from the load would cut short the watch on the render.
+  await """ + LATE_ERRORS_JS + """((window.__mockErrors || []).length, late);
+  return live() !== before;
+})"""
+
+CLICK_JS = """(async (index, wait, late, redraws) => {
   const app = document.getElementById("app");
   const button = """ + CONTROLS_JS + """[index];
   const group = button.closest(".m-ctl")?.querySelector("span")?.textContent;
@@ -211,9 +241,16 @@ CLICK_JS = """(async (index, wait) => {
   const live = () => app.contentDocument?.documentElement.outerHTML;
   const where = group || button.closest(".m-box")?.querySelector("h2")?.textContent;
   const label = `${button.textContent.trim()} (${where})`, before = app.srcdoc, liveBefore = live();
+  const errorsBefore = (window.__mockErrors || []).length;
   const loaded = new Promise((done) => { app.addEventListener("load", done, { once: true }); setTimeout(done, wait); });
   button.click();
-  await (app.srcdoc === before ? new Promise(requestAnimationFrame) : loaded);
+  // The shell's update() runs render() within the click, so a change shows at once. A render that
+  // doesn't redraw itself may also put its change off past the click; for one that does, a later
+  // read would see every click as a change.
+  const reloads = app.srcdoc !== before, changedNow = reloads || live() !== liveBefore;
+  await (reloads ? loaded : new Promise(requestAnimationFrame));
+  // A render the click changed, reloaded or updated in place, can still throw after this.
+  if (changedNow || (!redraws && live() !== liveBefore)) await """ + LATE_ERRORS_JS + """(errorsBefore, late);
   return expected && app.srcdoc === before && live() === liveBefore ? label : null;
 })"""
 
@@ -767,14 +804,18 @@ def check_controls(report: Report, browser: Browser, url: str):
     """Click each button the shell shows on a fresh page, so each option runs from the
     defaults a viewer opens on, not after every earlier click. render() runs per click,
     so a throw on one option shows only here. Then the round trips through Copy and the
-    paste (TRIP_JS)."""
+    paste (TRIP_JS). The page as it opens gets the late-error wait first: no click returns
+    to its defaults, and the sizes' own checks can reload its render before a late throw.
+    That wait also shows whether the render redraws itself, which decides what a click
+    counts as a change (CLICK_JS)."""
     tab = Page(browser)
     tab.open(url, *CONTROLS_SIZE)
     count = tab.evaluate(f"{CONTROLS_JS}.length")
-    errors, unchanged = [], []
+    redraws = tab.evaluate(f"{OPEN_WAIT_JS}({LATE_ERRORS_MS})")
+    errors, unchanged = tab.evaluate(READ_ERRORS_JS), []
     for index in range(count):
         tab.open(url, *CONTROLS_SIZE)
-        unchanged.append(tab.evaluate(f"{CLICK_JS}({index}, {LOAD_WAIT_MS})"))
+        unchanged.append(tab.evaluate(f"{CLICK_JS}({index}, {LOAD_WAIT_MS}, {LATE_ERRORS_MS}, {json.dumps(redraws)})"))
         errors += tab.evaluate(READ_ERRORS_JS)
     tab.open(url, *CONTROLS_SIZE)
     counts = tab.evaluate(f"{TRIP_JS}({LOAD_WAIT_MS})")
