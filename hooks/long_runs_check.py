@@ -11,7 +11,8 @@ PR command (.lane/artifacts/replay.py in the guards lane). It fires only on:
     but install would have fired in 296 of 443 real sessions, and the lock name doesn't say
     whether the run is long;
   - a second DIFFERENT whole suite in a session, from the generic table below. A rerun never
-    counts, nor does a narrowed run (one test file, `::`, a name filter).
+    counts, nor does a narrowed run (one test file, `::`, a name filter). `run_suites.py` with
+    `all` or several suites is that many suites in one command, so it fires at first use.
 
 The repo's list is `[long_runs] gates = [...]` in .claude/practices/config.toml: each entry is an
 argv prefix, never a pattern, since a repo writes it. It can only add gates.
@@ -66,6 +67,7 @@ FROM_PRACTICES = ("ADD_VERBS", "AT", "PIP_HEAD", "Budget", "CMD_MAX", "CONFIG_MA
 
 SKILL = "long-runs"
 LOCKS = ("suite", "gate")
+RUN_SUITES = "run_suites.py"  # dotclaude's tests/run_suites.py, which takes suite names
 RULE_ID = "LONG-RUNS"
 GATES_MAX = 50
 GATE_LEN_MAX = 200
@@ -106,6 +108,8 @@ def unwrap(name, args):
             return None
         return unwrap(os.path.basename(rest[0]), args[args.index(rest[0], 1) + 1:])
     if re.fullmatch(r"python[\d.]*", name):
+        if args and os.path.basename(args[0]) == RUN_SUITES:
+            return RUN_SUITES, args[1:]
         return (args[1], args[2:]) if len(args) > 1 and args[0] == "-m" else None
     if name in ("npx", "bunx"):
         rest = [a for a in args if not a.startswith("-")]
@@ -126,6 +130,9 @@ def suite_args(name, args):
         return None
     if name == "pytest" or name in ("tox", "nox", "rspec"):
         return None if narrowed(args) else args
+    if name == RUN_SUITES:
+        return [a for i, a in enumerate(args) if not a.startswith("-")
+                and (i == 0 or args[i - 1] not in ("--jobs", "--logs", "--root"))]
     if name == "unittest":
         if not args or args[0] == "discover" or all(a.startswith("-") for a in args):
             return None if narrowed(args) else args
@@ -192,6 +199,9 @@ def is_heavy(name, args, gates):
                 i += 1
             if lock in LOCKS:
                 return True
+    if (unwrap(name, args) or ("",))[0] == RUN_SUITES:
+        named = suite_args(name, args) or []
+        return named == ["all"] or len(set(named)) > 1
     return any(name == os.path.basename(g[0]) and args[:len(g) - 1] == g[1:] for g in gates)
 
 

@@ -316,6 +316,19 @@ class GenericSuites(Base):
         self.assertIsNone(self.pre("python3 -m unittest discover -s tests/setup"))
         self.assertIn("long-runs", self.pre("python3 -m unittest discover -s tests/lanes"))
 
+    def test_run_suites_counts_each_suite_it_names(self):
+        run = "python3 tests/run_suites.py"
+        for n, command in enumerate((f"{run} setup lanes", f"{run} all", f"{run} --jobs 2 all",
+                                     "tests/run_suites.py --plain setup lanes")):
+            with self.subTest(command=command):
+                self.assertIn("long-runs", self.pre(command, session=f"many{n}"))
+        for command in (f"{run} --help", f"{run} setup", f"{run} --plain --logs /tmp/x setup",
+                        "./tests/run_suites.py --jobs=2 --root /tmp/y setup",
+                        "cat tests/run_suites.py", "python3 tests/other.py setup lanes"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.pre(command))
+        self.assertIn("long-runs", self.pre(f"{run} lanes"))
+
     def test_narrowed_runs_never_count(self):
         for command in ("pytest tests/test_x.py", "pytest tests/test_x.py::test_a",
                         "pytest -k fast", "pytest -kfast", "python3 -m unittest tests.foo.Bar",
@@ -457,7 +470,8 @@ class Wiring(unittest.TestCase):
     def test_the_filter_passes_gates_and_skips_the_rest(self):
         for command in ("lane trial --run x", "lane lock suite -- y", "pytest", "npm test",
                         "python3 -m unittest discover", "npx vitest run", "cargo test",
-                        "go test ./...", "make check", "tox"):
+                        "go test ./...", "make check", "tox",
+                        "python3 tests/run_suites.py setup"):
             with self.subTest(command=command):
                 self.assertTrue(self.run_entry(command))
         for command in ("ls -la", "git status", "cat README.md"):
