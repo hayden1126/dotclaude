@@ -101,7 +101,8 @@ self-halt at 01:24. If the halt wins, the run exits before its evaluation.
   at least 1 KB. Incident 1 went from 6284 bytes to 11. The deny message names the snapshot path and
   says: use Edit, or Read the file and Write it in full.
 - **Fail open.** Any hook error allows the tool and logs the error. This is the opposite of the
-  subagent policy hook, which fails closed. Only the explicit shrink rule denies.
+  subagent policy hook, which fails closed. Only the explicit shrink rule denies. (Reversed 2026-12-21: when the guard
+  can't run, a call that may overwrite a file is denied, and every other call passes.)
 - **Limits:**
   - Bash writes (`sed -i`, redirects, `cp`, `mv`, Python `write_text`) are invisible to it.
   - `rm` followed by a Write gets past the shrink rule. The guard targets accidents, not an adversary.
