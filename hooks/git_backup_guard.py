@@ -8,13 +8,14 @@ rule this is one part of.
 
 Refs. `branch -D`, `branch -d --force`, `branch -f`, `-M` or `-C` over an existing branch, `switch
 -C`, `checkout -B` and `worktree add -B` over one, `tag -d` and `-f`, `stash drop` and `clear`,
-`update-ref -d`: each
-commit a dropped or moved ref named must still be reachable from another ref (a branch, a tag, a
-remote-tracking branch, a backup) or from where the ref moves to. Every ref the whole line drops is
-taken away first, so two branches deleted together don't vouch for each other, and a stash entry
-vouches for nothing. A backup over BACKUP_DAYS old may go: its date is in its name. Remote-tracking
-refs are the remote's copy, so deleting one passes. A line that changes the stash list and then
-drops an entry is refused, to be sent one call at a time: each change renumbers the entries.
+`update-ref -d`: each commit a dropped or moved ref named must still be reachable from another ref
+(a branch, a tag, a remote-tracking branch, a backup) or from where the ref moves to. Every ref the
+whole line drops is taken away first, so two branches deleted together don't vouch for each other,
+and a stash entry vouches for nothing. Nor does HEAD, where an earlier command on the line may have
+moved it. An annotated tag's own object (its message, its signature) counts like a commit. A backup
+over BACKUP_DAYS old may go: its date is in its name. Remote-tracking refs are the remote's copy,
+so deleting one passes. A line that changes the stash list and then drops an entry is refused, to
+be sent one call at a time: each change renumbers the entries.
 
 Files. `checkout [<tree>] [--] <paths>`, `restore` when it writes the worktree, `switch` and
 `checkout` with -f or --discard-changes: each tracked file it would write must hold content that is
@@ -23,17 +24,18 @@ at that path in a backup. A form that writes the index counts the staged content
 deleted file loses nothing. An untracked file the tree would overwrite asks, since the backup
 command (`git stash create`) doesn't cover it; so does lost content where that command fails or
 skips the file (an unresolved conflict, no commit yet, assume-unchanged, skip-worktree or
-intent-to-add), a file and a folder that changed places, and a file git converts on the way in (a
-filter, line endings), whose content can't be compared. A
-file is read only when its size or mtime isn't the index's, or when its mtime is no older than the
-index (git's own racy case), so a big repo costs a few stats. git never reads the worktree here,
-so no filter, driver or hook runs (git_protected_guard.Repo has how).
+intent-to-add), a file and a folder that changed places, a forced checkout that goes into
+submodules, and a file git converts on the way in (a filter, line endings), whose content can't be
+compared. A file is read only when its size or mtime isn't the index's, or when its mtime is no
+older than the index (git's own racy case), so a big repo costs a few stats. git never reads the
+worktree here, so no filter, driver or hook runs (git_protected_guard.Repo has how).
 
-`worktree remove --force`: a dirty tree or an untracked file asks, and a detached HEAD's own
-commits are treated as a dropped ref's.
+`worktree remove --force`: a dirty tree, an untracked file or a submodule checked out in it (its
+repo goes too) asks, and a detached HEAD's own commits are treated as a dropped ref's.
 
 Left alone: `branch -d`, `stash pop`, a plain switch and `restore --staged`, where git itself
-refuses to lose work or keeps it; `checkout --ours` and `--theirs` on a conflicted path. A repo
+refuses to lose work or keeps it; `checkout --ours` and `--theirs` on a conflicted path (but `-m`,
+which makes the conflict again over a resolution, counts as writing the index). A repo
 whose working tree is under temp skips the file check, and a worktree under temp or in
 .claude/worktrees/ may be force-removed (CLAUDE.md: those are deleted freely). The ref check has no
 such skip, since a temp worktree shares its repo's refs. A subagent's call is skipped: the
@@ -42,11 +44,12 @@ delegation policy refuses these forms there already.
 Accepted limits (accidents, not an adversary, are the target): any session can write a backup ref,
 so this stops a slip, not a hostile session; a command in a script file, an alias, xargs, eval or a
 `bash -c` with an expansion isn't seen; the repo is read as it is before the line runs, so a backup
-or a commit made earlier on the same line doesn't count, and a repo the line itself makes is
-skipped; a word the shell may expand asks even when quoted; `git checkout "$x"` with nothing else is
-taken for a switch; a remote-tracking ref may name a branch the remote has since deleted; a mode
-change alone isn't content; `update-ref <ref> <new>`, filter-branch, rebase and reset aren't judged
-here (settings.json denies `reset --hard` and `clean -f`); ignored files are never seen.
+or a commit made earlier on the same line doesn't count, a branch the line itself makes or renames
+isn't followed, and a repo it makes is skipped; a word the shell may expand asks even when quoted;
+`git checkout "$x"` with nothing else is taken for a switch; a remote-tracking ref may name a
+branch the remote has since deleted; a mode change alone isn't content; `update-ref <ref> <new>`,
+filter-branch, rebase and reset aren't judged here (settings.json denies `reset --hard` and `clean
+-f`); ignored files are never seen.
 
 judge(event) returns (decision, reason) or None. Denies and asks are logged to
 $XDG_STATE_HOME/dotclaude/git-backup-guard.log. tests/setup/test_git_backup_guard.py holds the
@@ -152,10 +155,29 @@ def in_temp(path):
 class Drop:
     """A ref a call deletes or moves: `ref` (a full name, or None for a stash entry or a detached
     HEAD), the commit it held, the commit it moves to or None, and the name to back it up under.
-    free: an old backup, which may go but vouches for nothing."""
+    free: an old backup, which may go but vouches for nothing. tag: the annotated tag object it
+    named, or None."""
 
-    def __init__(self, ref, sha, to, name, free=False):
+    def __init__(self, ref, sha, to, name, free=False, tag=None):
         self.ref, self.sha, self.to, self.name, self.free = ref, sha, to, name, free
+        self.tag = tag
+
+
+# A name read through HEAD: HEAD itself, @, or the branch before or upstream of it.
+BY_HEAD = re.compile(r"-|(HEAD|@)(?![\w/.-]).*", re.S)
+
+
+def moves_head(sub, args):
+    """Whether the call may leave HEAD on another commit than one that holds the old one."""
+    if sub in ("switch", "reset", "rebase", "bisect"):
+        return True
+    if sub != "checkout":
+        return False
+    try:
+        _, pos, paths = parse(sub, args)
+    except Refuse:
+        return True
+    return not paths and not (pos and PATHLIKE.fullmatch(pos[0]))
 
 
 def drops(repo, sub, opts, pos):
@@ -188,6 +210,8 @@ def drops(repo, sub, opts, pos):
             raise Refuse("`git update-ref --stdin` hides which refs it writes")
         if not has(opts, "-d") or not pos or pos[0].startswith("refs/remotes/"):
             return []
+        if repo.adrift and BY_HEAD.fullmatch(pos[0]):
+            return refs(repo, "", pos[:1])
         name = pos[0] if has(opts, "no-deref") else full_name(repo, pos[0]) or pos[0]
         if name != "refs/stash":
             return refs(repo, "", [name])  # HEAD deletes the branch it names
@@ -211,8 +235,12 @@ def drops(repo, sub, opts, pos):
 def refs(repo, space, names, start=None):
     """A Drop for each of names (under space) that exists, moving to start's commit if given."""
     out = []
+    if repo.adrift and start and BY_HEAD.fullmatch(start):
+        start = None  # where HEAD will be isn't known, so it vouches for nothing
     for name in names:
         ref = space + name
+        if repo.adrift and BY_HEAD.fullmatch(name):
+            raise Refuse(f"the line moves HEAD before it, so `{name}` can't be followed to a ref")
         if name == "-" or "@{" in name:  # the branch checked out before, or an upstream
             ref = full_name(repo, G.previous(name))
             if not ref or not ref.startswith(space):
@@ -221,7 +249,10 @@ def refs(repo, space, names, start=None):
         if ref.startswith(BACKUPS) and old_backup(ref):
             out.append(Drop(ref, sha, None, name, free=True))
         elif sha:
-            out.append(Drop(ref, sha, repo.need(G.previous(start)) if start else None, name))
+            obj = repo.run("rev-parse", "--verify", "--end-of-options", ref) \
+                if ref.startswith(("refs/tags/", BACKUPS)) else sha
+            out.append(Drop(ref, sha, repo.need(G.previous(start)) if start else None, name,
+                            tag=obj if obj != sha else None))
         elif repo.run("rev-parse", "--verify", "--quiet", "--end-of-options", ref, ok=(0, 1)):
             raise Refuse(f"`{name}` doesn't name a commit")
     return out
@@ -241,10 +272,18 @@ def old_backup(ref):
 
 
 def lost_refs(repo, dropped):
-    """Those of dropped whose commit no ref would hold afterwards."""
+    """Those of dropped whose commit or tag object no ref would hold afterwards."""
     gone = {d.ref for d in dropped}
-    moved = [d.to for d in dropped if d.to]
+    # where the line's last word on each ref leaves it: a ref moved and then deleted holds nothing
+    moved = [to for to in {d.ref: d.to for d in dropped}.values() if to]
     out = {}
+    for d in dropped:  # first, since a tag's backup holds its commit too
+        if d.tag and not d.free:
+            twins = [line.split(" ", 1) for line in repo.run(
+                "for-each-ref", "--format=%(objectname) %(refname)",
+                f"--points-at={d.tag}").split("\n") if line]
+            if not any(obj == d.tag and ref not in gone for obj, ref in twins):
+                out[d.sha] = d
     for d in dropped:
         if d.free or d.sha in out or any(repo.ancestor(d.sha, to) for to in moved):
             continue
@@ -259,26 +298,37 @@ def lost_refs(repo, dropped):
 
 class Write:
     """Tracked files a call writes: those matching pathspecs, from tree (None: the index), and the
-    index too when index is set. sides: conflicted paths are picked by --ours or --theirs."""
+    index too when index is set. sides: conflicted paths are picked by --ours or --theirs.
+    overlay: a file the tree lacks is left alone. deep: submodules are written or removed too."""
 
-    def __init__(self, pathspecs, tree=None, index=False, sides=False):
+    def __init__(self, pathspecs, tree=None, index=False, sides=False, overlay=False, deep=False):
         self.pathspecs, self.tree, self.index, self.sides = pathspecs, tree, index, sides
+        self.overlay, self.deep = overlay, deep
 
 
 def writes(repo, sub, opts, pos, paths):
     """The Write a call makes over local changes, or None."""
+    w = written(repo, sub, opts, pos, paths)
+    if w:
+        w.deep = G.has(opts, "recurse-submodules")
+    return w
+
+
+def written(repo, sub, opts, pos, paths):
+    """writes, but for submodules."""
     has, value = G.has, G.value
     if sub not in ("checkout", "switch", "restore"):
         return None
     if has(opts, "pathspec-from-file"):
         raise Refuse("--pathspec-from-file hides which files it writes")
+    again = has(opts, "merge", "conflict")  # makes the conflict again, in the index as well
     if sub == "restore":
         staged = has(opts, "staged")
         if staged and not has(opts, "worktree"):
             return None
         source = value(opts, "source") or ("HEAD" if staged else None)
-        return Write(pos + (paths or []), source and repo.need(source, "tree"), staged,
-                     has(opts, "ours", "theirs", "merge"))
+        return Write(pos + (paths or []), source and repo.need(source, "tree"), staged or again,
+                     has(opts, "ours", "theirs"), has(opts, "overlay"))
     force = has(opts, "force", "discard-changes")
     whole = [":/"]
     if sub == "switch" or has(opts, "-b", "-B", "orphan", "detach"):
@@ -287,18 +337,19 @@ def writes(repo, sub, opts, pos, paths):
         if sub == "switch" and not pos and not has(opts, "orphan"):
             return None  # -c, -C or --detach with no start point never touches the tree
         return Write(whole, target(repo, pos[0]) if pos else G.head(repo), True)
+    overlay = not has(opts, "no-overlay")
     if paths:
-        return Write(paths, repo.need(pos[0], "tree") if pos else None, bool(pos),
-                     has(opts, "ours", "theirs", "merge"))
+        return Write(paths, repo.need(pos[0], "tree") if pos else None, bool(pos) or again,
+                     has(opts, "ours", "theirs"), overlay)
     if not pos:
         return Write(whole, G.head(repo), True) if force else None
     if repo.rev(G.previous(pos[0]), "tree"):
         if len(pos) > 1:
-            return Write(pos[1:], repo.need(pos[0], "tree"), True)
+            return Write(pos[1:], repo.need(pos[0], "tree"), True, overlay=overlay)
         return Write(whole, target(repo, pos[0]), True) if force else None
     if len(pos) == 1 and repo.guess(pos[0]):
         return Write(whole, target(repo, pos[0]), True) if force else None
-    return Write(pos, sides=has(opts, "ours", "theirs", "merge"))
+    return Write(pos, index=again, sides=has(opts, "ours", "theirs"))
 
 
 def target(repo, name):
@@ -334,15 +385,20 @@ def unsaved(repo, w):
     try:
         index_time = os.stat(os.path.join(repo.git_dir, "index")).st_mtime_ns
     except FileNotFoundError:
-        return []
-    algo = None
-    content, listed, unstashed = {}, set(), set()  # path: the blobs it would lose, before what holds them is known
+        index_time = 0  # nothing added yet: every file here is untracked
+    algo, kept = None, repo.tree(w.tree) if w.tree and w.overlay else None
+    # content is {path: the blobs it would lose, before what holds them is known}
+    content, listed, unstashed = {}, set(), set()
     for mode, sha, stage, path, mtime, size, flags in entries(repo, w.pathspecs):
         if time.monotonic() > repo.deadline:
             raise G.Budget("reading the index")
         listed.add(path)
-        if mode == "160000":
-            continue  # a submodule is its own repo
+        if mode == "160000":  # a submodule is its own repo
+            if w.deep and os.path.lexists(os.path.join(repo.top, path, ".git")):
+                raise Refuse(f"{path} is a submodule, whose own work isn't checked")
+            continue
+        if kept is not None and path not in kept:
+            continue
         if stage != "0":
             if w.sides:
                 continue
@@ -371,20 +427,39 @@ def unsaved(repo, w):
             content[path] = blobs
     if w.tree:
         for path in sorted(repo.index_vs(w.tree, w.pathspecs) - listed):
-            if os.path.lexists(os.path.join(repo.top, path)):
-                raise Refuse(f"{path} is an untracked file it would overwrite, and the backup "
+            if found := in_the_way(repo.top, path, listed):
+                raise Refuse(f"{found} is an untracked file it would overwrite, and the backup "
                              "command doesn't cover one")
-    if not content:
-        return []
-    held = holding(repo, sorted(content), w.tree)
-    lost = [p for p in sorted(content) if content[p] - held[p]]
-    for path in lost:
-        if converted(repo, path):
-            raise Refuse(f"git converts {path} on the way in (a filter or line endings), so its "
-                         "content can't be compared")
+    def left(paths, revs):
+        held = holding(repo, paths, revs)
+        return [p for p in paths if content[p] - held[p]]
+    lost = left(sorted(content), [r for r in (repo.rev("HEAD"), w.tree) if r])
+    # A blob the repo doesn't have is in no backup, and most edits are one: only the rest are
+    # looked up in each backup.
+    have = stored(repo, {b for p in lost for b in content[p]})
+    maybe = [p for p in lost if content[p] <= have]
+    if maybe:
+        kept_there = set(maybe) - set(left(maybe, [r for r in (repo.rev("HEAD"), w.tree) if r]
+                                           + backup_revs(repo)))
+        lost = [p for p in lost if p not in kept_there]
+    if path := converted(repo, lost):
+        raise Refuse(f"git converts {path} on the way in (a filter or line endings), so its "
+                     "content can't be compared")
     if lost:
         backupable(repo, [p for p in lost if p in unstashed])
     return lost
+
+
+def in_the_way(top, path, listed):
+    """The untracked file git would replace to write path: one there, or one (a symlink too) where
+    path needs a folder. None for none."""
+    parts = path.split("/")
+    for i in range(1, len(parts)):
+        parent = "/".join(parts[:i])
+        full = os.path.join(top, parent)
+        if os.path.islink(full) or os.path.lexists(full) and not os.path.isdir(full):
+            return None if parent in listed else parent
+    return path if os.path.lexists(os.path.join(top, path)) else None
 
 
 def backupable(repo, unstashed):
@@ -398,17 +473,27 @@ def backupable(repo, unstashed):
         raise Refuse("a conflict is unresolved, and the backup command fails until it is")
 
 
-def holding(repo, paths, tree):
-    """{path: the blobs HEAD, tree and the newest backups hold there}."""
+def stored(repo, blobs):
+    """Those of blobs the repo has."""
+    out = repo.run("cat-file", "--batch-check=%(objectname)",
+                   stdin="".join(b + "\n" for b in blobs).encode()) if blobs else ""
+    return {line for line in out.split("\n") if line in blobs}
+
+
+def backup_revs(repo):
+    """The newest backups' commits, and the index each holds (a stash commit's second parent)."""
+    return [r for sha in repo.run("for-each-ref", "--sort=-creatordate", f"--count={BACKUPS_READ}",
+                                  "--format=%(objectname)", BACKUPS).split()
+            for r in (sha, f"{sha}^2")]
+
+
+def holding(repo, paths, revs):
+    """{path: the blobs revs hold there}."""
     if any("\n" in p for p in paths):
         raise Refuse("a file name holds a newline")
-    revs = [r for r in (repo.rev("HEAD"), tree) if r]
-    for sha in repo.run("for-each-ref", "--sort=-creatordate", f"--count={BACKUPS_READ}",
-                        "--format=%(objectname)", BACKUPS).split():
-        revs += [sha, f"{sha}^2"]  # a stash commit's second parent holds the index
     asked = [(p, f"{r}:{p}") for r in revs for p in paths]
     if not asked:
-        return {p: set() for p in paths}  # no commit yet
+        return {p: set() for p in paths}  # no commit, or no backup
     out = repo.run("cat-file", "--batch-check=%(objectname)",
                    stdin="".join(q + "\n" for _, q in asked).encode("utf-8", "surrogateescape"))
     held = {p: set() for p in paths}
@@ -422,18 +507,28 @@ def holding(repo, paths, tree):
     return held
 
 
-def converted(repo, path):
-    """Whether git changes the file's bytes when it stores them."""
-    out = repo.run("check-attr", "-z", "filter", "ident", "working-tree-encoding", "--",
-                   os.path.join(repo.top, path)).split("\0")
-    if any(v not in ("unspecified", "unset") for v in out[2::3]):
-        return True
-    try:  # as Repo.blob opens it: never through a symlink, never blocking on a FIFO
-        fd = os.open(os.path.join(repo.top, path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
-        return False
-    with open(fd, "rb") as f:
-        return stat.S_ISREG(os.fstat(fd).st_mode) and b"\r\n" in f.read(16 << 20)
+def converted(repo, paths):
+    """The first of paths whose bytes git changes when it stores them, or None."""
+    if not paths:
+        return None
+    full = {os.path.join(repo.top, p): p for p in paths}
+    out = repo.run("check-attr", "-z", "--stdin", "filter", "ident", "working-tree-encoding",
+                   stdin="".join(p + "\0" for p in full).encode("utf-8", "surrogateescape")) \
+        .split("\0")
+    for name, value in zip(out[::3], out[2::3]):
+        if value not in ("unspecified", "unset"):
+            return full.get(name, name)
+    for name, path in full.items():
+        if time.monotonic() > repo.deadline:
+            raise G.Budget("reading the edited files")
+        try:  # as Repo.blob opens it: never through a symlink, never blocking on a FIFO
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            continue
+        with open(fd, "rb") as f:
+            if stat.S_ISREG(os.fstat(fd).st_mode) and b"\r\n" in f.read(16 << 20):
+                return path
+    return None
 
 
 # --- worktree remove -----------------------------------------------------------------------------
@@ -447,15 +542,20 @@ def throwaway(word):
 
 
 def removed_tree(repo, word, cwd):
-    """The path of the worktree `git worktree remove <word>` removes, or None for none."""
+    """(path, its commit when its HEAD is detached, else None) of the worktree `git worktree remove
+    <word>` removes, or None for none."""
     path = os.path.realpath(os.path.join(cwd, os.path.expanduser(word)))
-    listed = [line[len("worktree "):] for line in
-              repo.run("worktree", "list", "--porcelain", "-z").split("\0")
-              if line.startswith("worktree ")]
-    if path in map(os.path.realpath, listed):
-        return path
+    listed = {}
+    for record in repo.run("worktree", "list", "--porcelain", "-z").split("\0\0"):
+        lines = [line.partition(" ") for line in record.strip("\0").split("\0")]
+        has = {key: value for key, _, value in lines}
+        if "worktree" in has:
+            listed[has["worktree"]] = has.get("HEAD") if "detached" in has else None
+    for p, head in listed.items():
+        if os.path.realpath(p) == path:
+            return path, head
     ends = [p for p in listed if p.endswith("/" + word.strip("/"))]
-    return ends[0] if len(ends) == 1 else None
+    return (ends[0], listed[ends[0]]) if len(ends) == 1 else None
 
 
 # --- judging -------------------------------------------------------------------------------------
@@ -529,7 +629,7 @@ def judge(event):
     except (ValueError, RecursionError) as e:
         return ask(f"The command can't be parsed ({type(e).__name__})")
     deadline = time.monotonic() + BUDGET
-    repos, dropped, files, stashed = {}, {}, [], False
+    repos, dropped, files, stashed, moved = {}, {}, [], False, False
     try:
         for _, args, prefix, here in calls:
             try:
@@ -539,9 +639,12 @@ def judge(event):
                         v in args and lossy(v, args[args.index(v) + 1:]) for v in VERBS):
                     raise Refuse(f"The git call's place can't be read ({e})") from None
                 continue
-            if g is None or g[0] not in VERBS:
+            if g is None:
                 continue
             sub, sargs, where = g
+            adrift, moved = moved, moved or moves_head(sub, sargs)
+            if sub not in VERBS:
+                continue
             what = G.label(sub, sargs)
             loses = lossy(sub, sargs)
             if changes_stash(sub, sargs):
@@ -567,19 +670,20 @@ def judge(event):
                 if "not a git repository" in str(e):
                     continue  # the same
                 raise
-            repo.given = where
+            repo.given, repo.adrift = where, adrift
             common = os.path.realpath(repo.run("rev-parse", "--path-format=absolute",
                                                "--git-common-dir"))
             repos.setdefault(common, repo)
             mine = dropped.setdefault(common, [])
             if sub == "worktree" and pos[:1] == ["remove"]:
                 for word in pos[1:]:
-                    path = removed_tree(repo, word, where["cwd"])
+                    path, head = removed_tree(repo, word, where["cwd"]) or (None, None)
                     if path is None or throwaway(path):
                         continue
-                    tree = G.Repo(None, deadline, path)
-                    tree.given = {"git_dir": None, "work_tree": None}
-                    mine += forced_removal(tree, what)
+                    if os.path.isdir(path):  # else its files are gone already
+                        no_files_lost(G.Repo(None, deadline, path), what)
+                    if head:
+                        mine.append(Drop(None, head, None, os.path.basename(path)))
                 continue
             mine += drops(repo, sub, opts, pos)
             w = None if in_temp(os.path.realpath(repo.top)) else \
@@ -599,16 +703,13 @@ def judge(event):
     return refusal([(r, d) for r, d in gone if d], files)
 
 
-def forced_removal(tree, what):
-    """The detached HEAD a forced removal of the worktree drops, as a list; Refuse when files
-    would go with it."""
-    lost = unsaved(tree, Write([":/"], None, True))
+def no_files_lost(tree, what):
+    """Refuse when files saved nowhere else would go with the worktree."""
+    lost = unsaved(tree, Write([":/"], None, True, deep=True))
     lost += tree.run("ls-files", "-o", "-z", "--exclude-standard").split("\0")
     lost = [p for p in lost if p]
     if lost:
         raise Refuse(f"`{what}` would delete files saved nowhere else ({shown(lost)})")
-    detached = tree.run("rev-parse", "--symbolic-full-name", "HEAD") == "HEAD"
-    return [Drop(None, G.head(tree), None, os.path.basename(tree.top))] if detached else []
 
 
 def shown(names):
@@ -622,11 +723,13 @@ def refusal(gone, files):
     day = time.strftime("%Y-%m-%d", time.gmtime())
     lines, saves = [], []
     for repo, lost in gone:
-        lines.append(f"{len(lost)} commit{'s' if len(lost) > 1 else ''} no other branch, tag or "
-                     f"backup holds ({shown([d.name for d in lost])})")
+        lines.append(f"{len(lost)} commit{'s' if len(lost) > 1 else ''} or tag message"
+                     f"{'s' if len(lost) > 1 else ''} no other branch, tag or backup holds "
+                     f"({shown([d.name for d in lost])})")
         for d in lost:
             name = re.sub(r"[^A-Za-z0-9_-]+", "-", d.name).strip("-") or "ref"
-            saves.append(git_in(repo) + f" update-ref {BACKUPS}{day}-{name}-{d.sha[:12]} {d.sha}")
+            held = d.tag or d.sha
+            saves.append(git_in(repo) + f" update-ref {BACKUPS}{day}-{name}-{held[:12]} {held}")
     for what, repo, lost in files:
         lines.append(f"unsaved content in {shown(lost)} (`{what}`)")
         git = git_in(repo)

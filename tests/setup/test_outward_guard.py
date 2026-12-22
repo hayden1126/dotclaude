@@ -102,7 +102,34 @@ PGHOST=db.example.com psql
 cd app && npm run build && npx wrangler deploy
 bash -c "wrangler deploy"
 timeout 60 wrangler deploy
-echo $(wrangler deploy)""".split("\n")
+echo $(wrangler deploy)
+wrangler r2 bucket delete b
+eas deploy --prod
+eas update --branch production
+eas update:republish --group x
+heroku pipelines:promote -a app
+heroku run rake db:migrate -a app
+fly secrets import
+fly machine destroy x
+gh release delete v1
+npx @railway/cli up
+npx @railway/cli@4 up
+prisma migrate reset --force
+npx prisma migrate resolve --applied x
+npx prisma db execute --url postgresql://u@db.example.com/x --file f.sql
+npm run deploy --dry-run
+npm run --dry-run deploy
+npm run deploy --dry-run -- --env production
+npm exec wrangler deploy --dry-run
+yarn workspaces foreach -A run deploy
+bun wrangler deploy
+dotenv -e .env.production -- npx prisma migrate deploy
+dotenv -e .env wrangler deploy
+npx dotenv-cli -e .env -- wrangler deploy
+npx cross-env A=1 wrangler deploy
+cross-env A=1 B=2 npm run deploy
+doppler run -- wrangler deploy
+vercel --debug redeploy my-app""".split("\n")
 
 DENIES = """npm publish
 npm publish --access public
@@ -117,7 +144,19 @@ uv publish
 poetry publish
 twine upload dist/*
 gem push x.gem
-cd pkg && npm publish""".split("\n")
+cd pkg && npm publish
+python3 -m twine upload dist/*
+python -W ignore -m twine upload dist/*
+uvx twine upload dist/*
+uvx --from twine twine upload dist/*
+uv run twine upload dist/*
+uv tool run twine upload dist/*
+pipx run twine upload dist/*
+poetry run twine upload dist/*
+cargo +nightly publish
+yarn workspaces foreach -A npm publish
+yarn workspaces foreach --include x npm publish
+dotenv -- npm publish""".split("\n")
 
 PASSES = """npx wrangler deploy --dry-run --outdir out
 npx wrangler deploy --help
@@ -181,7 +220,25 @@ cargo build
 grep -rn "wrangler deploy" .
 echo "npm publish"
 git commit -m "npm publish"
-git log --grep=supabase""".split("\n")
+git log --grep=supabase
+npm run deploy -- --dry-run
+npm run deploy --help
+npm exec wrangler deploy --help
+npm exec -- wrangler deploy --dry-run
+pnpm run deploy --dry-run
+vercel --debug logs my-app
+vercel --debug inspect my-app
+python3 -m unittest twine upload
+python3 run.py -m twine upload
+uv run pytest -k twine
+uvx ruff check
+bun run build
+bun install wrangler
+dotenv -- npm test
+cross-env A=1 wrangler dev
+prisma migrate status
+eas update:list
+heroku logs -a app""".split("\n")
 
 
 class Judge(unittest.TestCase):
@@ -251,8 +308,12 @@ class Settings(unittest.TestCase):
             for seps in ((", ", ": "), (",", ":")):
                 with self.subTest(command=command, seps=seps):
                     self.assertEqual(self.run_line(command, seps), "ask")
+                    self.assertEqual(self.run_line("ls\n" + command, seps), "ask")
         for command in ("ls", "git status", "npm run build", "npm test", "gh pr view 5",
-                        "git push origin feat/x", "python3 -m unittest"):
+                        "git push origin feat/x", "python3 -m unittest",
+                        'git commit -m "release notes"', "kubectl get svc",
+                        'echo "please, briefly"',
+                        "ls prisma-notes", "git log --grep increase"):
             with self.subTest(command=command):
                 self.assertIsNone(self.run_line(command))
 

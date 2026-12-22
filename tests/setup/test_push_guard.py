@@ -1768,6 +1768,44 @@ class PublicPush(Base):
                 "command": command, "dangerouslyDisableSandbox": True}})
             self.assertEqual(got[0], kind, got[1])
 
+    def test_a_lone_push_in_any_spelling_asks_inside_the_sandbox_too(self):
+        # an excluded entry matches these, so they run outside the sandbox, with the login
+        for command in ('git push origin "feat/x"', "git push origin feat/x # now",
+                        "git push origin feat/x 2>&1", "git push  origin feat/x"):
+            for private, kind in ((False, "ask"), (True, "none")):
+                with self.subTest(command=command, private=private):
+                    self.private = private
+                    self.assertKind(kind, command, cwd=self.lane)
+        self.private = False
+        for command in ("git stash push", "echo git push origin feat/x"):
+            self.assertKind("none", command, cwd=self.lane)
+
+    def test_a_sandbox_off_push_the_reader_can_t_open_asks(self):
+        def off(command):
+            return P.classify({"tool_name": "Bash", "cwd": self.lane, "tool_input": {
+                "command": command, "dangerouslyDisableSandbox": True}})[0]
+        here = ('bash -c "git push origin $b"', "bash <<'EOF'\ngit push origin feat/x\nEOF",
+                "echo origin | xargs git push", "echo 'git push origin feat/x' | bash",
+                "eval 'git push origin feat/x'", "bash <<< 'git push origin feat/x'")
+        away = ('bash -c "cd $HOME/x && git push origin feat/x"',)
+        for command in here + away:
+            with self.subTest(command=command):
+                self.private = False
+                self.assertEqual(off(command), "ask")
+                self.private = True
+                self.assertEqual(off(command), "ask" if command in away else "none")
+        self.private = False
+        for command in ("python3 t.py 'git push'", "cat > f <<'EOF'\ngit push\nEOF",
+                        "gh pr create --body 'then git push'", "git commit -m 'git push'"):
+            with self.subTest(command=command):
+                self.assertEqual(off(command), "none")
+
+    def test_a_refspec_isn_t_read_as_a_url(self):
+        self.private = True
+        for command in ("git push origin fix:refs/heads/fix 2>&1 | tail -3",
+                        "git push origin feat/x:refs/heads/feat/x | cat"):
+            self.assertEqual(P.classify({"tool_name": "Bash", "cwd": self.lane, "tool_input": {
+                "command": command, "dangerouslyDisableSandbox": True}})[0], "none")
 
     def test_a_sandbox_off_push_is_followed_to_where_it_runs(self):
         def off(command, cwd):

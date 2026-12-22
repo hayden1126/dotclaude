@@ -100,6 +100,13 @@ class Base(unittest.TestCase):
         self.passes(command, cwd=cwd)
 
 
+    def submodule(self):
+        lib = os.path.join(self.tmp, "lib")
+        self.git("clone", "-q", self.proj, lib)
+        self.git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, "sub")
+        self.git("commit", "-qm", "sub")
+
+
 class Refs(Base):
     def test_every_form_that_drops_an_unmerged_commit_is_refused_until_backed_up(self):
         self.git("tag", "t1", "feat")
@@ -238,6 +245,49 @@ class Refs(Base):
         os.makedirs(away)
         self.refused_until_backed_up(f"git --git-dir={self.proj}/.git branch -D feat", cwd=away)
 
+    def test_a_head_the_line_moves_first_vouches_for_nothing(self):
+        self.git("switch", "-q", "feat")
+        for command in ("git switch main && git checkout -B feat",
+                        "git switch main; git switch -C feat",
+                        "git checkout main && git branch -f feat",
+                        "git switch - && git branch -f feat HEAD",
+                        "git reset main && git branch -f feat @"):
+            with self.subTest(command=command):
+                self.refused(command)
+        self.asks("git switch merged && git branch -D -", "moves HEAD")
+        self.asks("git switch merged && git branch -D @{-1}", "moves HEAD")
+        self.refused_until_backed_up("git switch main && git checkout -B feat")
+        self.passes("git checkout -- f && git checkout -B feat")
+        self.git("switch", "-q", "main")
+        self.passes("git fetch && git switch -C merged")
+
+    def test_a_ref_the_line_moves_and_then_drops_vouches_for_nothing(self):
+        self.refused("git branch -f merged feat && git branch -D merged feat")
+        self.refused("git branch -f merged feat && git branch -f merged main && git branch -D feat")
+        self.passes("git branch -f merged feat && git branch -D feat")
+
+    def test_an_annotated_tag_s_own_message_is_kept(self):
+        self.git("tag", "-am", "release notes", "v1", "main")
+        obj = self.git("rev-parse", "v1")
+        for command in ("git tag -d v1", "git tag -f v1", "git update-ref -d refs/tags/v1"):
+            self.refused(command)
+        self.git("tag", "twin", "v1")
+        self.passes("git tag -d v1")
+        self.refused("git tag -d v1 twin")
+        self.git("tag", "-d", "twin")
+        self.refused_until_backed_up("git tag -d v1")
+        self.git("tag", "-d", "v1")
+        self.assertIn(obj, self.git("for-each-ref", "--format=%(objectname)", "refs/backup"))
+        self.git("tag", "light", "main")
+        self.passes("git tag -d light")
+
+    def test_an_unmerged_annotated_tag_and_its_branch_go_together_after_one_backup(self):
+        self.git("tag", "-am", "note", "v2", "feat")
+        saves = self.refused("git tag -d v2 && git branch -D feat")
+        self.assertEqual(saves.count("update-ref"), 1)
+        self.sh(saves)
+        self.passes("git tag -d v2 && git branch -D feat")
+
     def test_an_odd_name_is_quoted(self):
         self.git("branch", "a;b'c", "feat")
         self.git("update-ref", "-d", "refs/heads/feat")
@@ -298,6 +348,34 @@ class Files(Base):
         self.write("f", "1\n")  # HEAD's content over a staged edit
         self.refused_until_backed_up("git restore -SW f")
 
+    def test_many_edits_and_many_backups_are_checked_in_few_lookups(self):
+        for i in range(40):
+            self.write(f"m/{i}", "1\n")
+        self.commit("many")
+        for n in range(20):
+            self.write("m/0", f"backup {n}\n")
+            self.git("update-ref", f"refs/backup/2999-01-01-{n}", self.git("stash", "create"))
+        for i in range(40):
+            self.write(f"m/{i}", f"edit {i}\n")
+        asked, run = [], B.G.Repo.run
+
+        def count(repo, sub, *args, stdin=None, **kw):
+            asked.append(len((stdin or b"").splitlines()))
+            return run(repo, sub, *args, stdin=stdin, **kw)
+        with mock.patch.object(B.G.Repo, "run", count):
+            self.refused("git checkout -f")
+        self.assertLess(sum(asked), 1000)  # every path in every backup would be over 1,600
+        self.assertLess(len(asked), 25)
+        self.refused_until_backed_up("git checkout -f")
+
+    def test_content_split_over_head_and_a_backup_passes(self):
+        self.write("f", "worktree\n")
+        self.refused_until_backed_up("git checkout -f")
+        self.write("f", "1\n")
+        self.git("add", "f")
+        self.write("f", "worktree\n")  # the index holds HEAD's, the file a backup's
+        self.passes("git checkout -f")
+
     def test_a_later_edit_needs_a_new_backup(self):
         self.write("f", "one\n")
         self.refused_until_backed_up("git checkout -- f")
@@ -311,6 +389,58 @@ class Files(Base):
         self.write("new", "mine\n")
         self.asks("git checkout feat -- new", "new")
         self.asks("git switch -f feat", "new")
+
+    def test_an_untracked_file_where_a_tree_needs_a_folder_asks(self):
+        self.git("switch", "-q", "feat")
+        self.commit("feat2", new__deep__x="tracked\n")
+        self.git("switch", "-q", "main")
+        self.passes("git checkout -f feat")
+        self.write("new", "mine\n")
+        self.asks("git checkout -f feat", "new")
+        self.asks("git checkout feat -- new/deep/x", "new")
+        os.unlink(os.path.join(self.proj, "new"))
+        self.write("new/other", "mine\n")
+        self.passes("git checkout -f feat")
+        os.symlink("../d", os.path.join(self.proj, "new", "deep"))  # to a folder that exists
+        self.asks("git checkout -f feat", "new/deep")
+
+    def test_a_repo_with_no_index_yet_still_guards_untracked_files(self):
+        repo = os.path.join(self.tmp, "adopted")
+        os.makedirs(repo)
+        self.git("init", "-q", cwd=repo)
+        self.git("fetch", "-q", self.proj, "feat:refs/remotes/origin/feat", cwd=repo)
+        self.passes("git checkout -f -b feat origin/feat", cwd=repo)
+        self.write("f", "mine\n", cwd=repo)
+        self.asks("git checkout -f -b feat origin/feat", "f", cwd=repo)
+        self.asks("git checkout origin/feat -- .", "f", cwd=repo)
+
+    def test_a_checkout_from_a_tree_leaves_what_the_tree_lacks(self):
+        self.write("new", "x\n")
+        self.git("add", "new")
+        self.passes("git checkout HEAD -- .")
+        self.refused("git checkout -f")
+        self.refused("git restore --source=HEAD -SW .")
+        self.refused("git checkout --no-overlay HEAD -- .")
+        self.write("f", "edited\n")
+        self.refused_until_backed_up("git checkout HEAD -- .")
+
+    def test_a_forced_checkout_into_submodules_asks(self):
+        self.submodule()
+        self.passes("git checkout -f")
+        self.asks("git checkout -f --recurse-submodules", "submodule")
+
+    def test_recreating_a_conflict_over_a_resolution_is_refused_until_backed_up(self):
+        self.commit("main2", f="3\n")
+        subprocess.run(["git", "merge", "feat"], cwd=self.proj, env=self.genv,
+                       capture_output=True)
+        self.asks("git checkout -m -- f", "conflict")
+        self.write("f", "resolved by hand\n")
+        self.git("add", "f")
+        self.passes("git checkout -- f")
+        for command in ("git checkout -m -- f", "git checkout --conflict=diff3 f",
+                        "git restore --merge f"):
+            self.refused(command)
+        self.refused_until_backed_up("git checkout -m -- f")
 
     def test_safe_forms_pass_over_a_dirty_tree(self):
         self.write("f", "edited\n")
@@ -338,6 +468,9 @@ class Files(Base):
         self.git("update-index", "--assume-unchanged", "g")
         self.asks("git checkout -f", "assume-unchanged")
         self.git("update-index", "--no-assume-unchanged", "g")
+        self.git("update-index", "--skip-worktree", "g")
+        self.asks("git checkout -f", "skip-worktree")
+        self.git("update-index", "--no-skip-worktree", "g")
         self.write("n", "new\n")
         self.git("add", "-N", "n")
         self.asks("git checkout -- n", "intent-to-add")
@@ -422,6 +555,24 @@ class Worktrees(Base):
         self.write("f", "x\n", cwd=wt)
         self.git("commit", "-qam", "loose", cwd=wt)
         self.refused_until_backed_up(f"git worktree remove --force {wt}")
+
+    def test_one_with_an_open_submodule_asks(self):
+        self.submodule()
+        wt = self.add("wt", "-b", "w")
+        self.passes(f"git worktree remove --force {wt}")
+        self.git("-c", "protocol.file.allow=always", "submodule", "--quiet", "update", "--init",
+                 cwd=wt)
+        self.asks(f"git worktree remove --force {wt}", "sub", "submodule")
+
+    def test_one_whose_folder_is_gone_loses_no_files(self):
+        wt = self.add("wt", "-b", "w")
+        shutil.rmtree(wt)
+        self.passes("git worktree remove --force ../wt")
+        loose = self.add("loose", "--detach")
+        self.write("f", "x\n", cwd=loose)
+        self.git("commit", "-qam", "loose", cwd=loose)
+        shutil.rmtree(loose)
+        self.refused_until_backed_up("git worktree remove --force ../loose")
 
     def test_throwaway_ones_pass(self):
         agent = self.add("proj/.claude/worktrees/agent-1", "-b", "a1")
