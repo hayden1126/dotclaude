@@ -82,7 +82,9 @@ class LikePlain(Base):
         self.assertEqual(plain_code, code)
         for mode in ((), ("--plain",)):
             with self.subTest(mode=mode):
-                self.assertEqual(self.ids(self.check(code, row, *mode, "s")), plain_ids)
+                out = self.check(code, row, *mode, "s")
+                self.assertEqual(self.ids(out), plain_ids)
+                self.assertNotIn("INCOMPLETE", out)
 
     def test_green(self):
         self.both(0, (0, 3, 3, 0, 0, 0, 0), test_g=HEAD + PASSING)
@@ -96,16 +98,9 @@ class LikePlain(Base):
         self.both(1, (1, 3, 3, 0, 1, 0, 0), test_g=HEAD +
                   "    def test_a(self):\n        'What it checks.'\n        raise OSError\n")
 
-    def test_import_error(self):
-        self.both(1, (1, 3, 3, 0, 1, 0, 0), test_g="import nope_missing\n")
-
     def test_class_teardown_error(self):
         self.both(1, (1, 3, 3, 0, 1, 0, 0), test_g=HEAD +
                   "    @classmethod\n    def tearDownClass(cls): raise OSError\n" + PASSING)
-
-    def test_class_setup_error_leaves_its_tests_unrun(self):
-        self.both(1, (1, 2, 3, 0, 1, 0, 1), test_g=HEAD +
-                  "    @classmethod\n    def setUpClass(cls): raise OSError\n" + PASSING)
 
     def test_a_whole_class_skipped(self):
         self.both(0, (0, 2, 3, 0, 0, 1, 0), test_g=HEAD + CLASS_SKIP)
@@ -147,14 +142,30 @@ class Stricter(Base):
         self.assertIn("  FAIL: test_a (test_g.T.test_a)",
                       self.incomplete((1, 3, 3, 0, 1, 0, 0), "s", "t"))
 
-    def test_a_record_cut_short(self):
-        self.suite(test_g="import glob\n" + HEAD + "    def test_a(self):\n"
-                   "        for fd in glob.glob('/proc/self/fd/*'):\n"
-                   "            if os.path.realpath(fd).endswith('.jsonl'):\n"
-                   "                os.write(int(os.path.basename(fd)), b'[\"sta')\n"
-                   "        os._exit(1)\n")
-        self.assertIn("tests/s/test_g.py ended with exit 1",
+    def test_a_file_that_fails_to_import(self):
+        self.suite(test_g="import nope_missing\n")
+        self.assertIn("  ERROR: test_g (unittest.loader._FailedTest.test_g)",
                       self.incomplete((1, 3, 3, 0, 1, 0, 0)))
+
+    def test_a_class_whose_setup_fails(self):
+        self.suite(test_g=HEAD + "    @classmethod\n    def setUpClass(cls): raise OSError\n"
+                          + PASSING)
+        self.assertIn("  ERROR: setUpClass (test_g.T)", self.incomplete((1, 2, 3, 0, 1, 0, 1)))
+
+    def test_a_failure_stdout_cannot_encode(self):
+        self.suite(test_g=HEAD + "    def test_a(self):\n"
+                                 "        with self.subTest('\\udcff'): self.fail()\n"
+                                 "    def test_b(self): self.fail()\n")
+        self.assertIn("FAIL: test_b", self.check(1, (1, 4, 4, 2, 0, 0, 0)))
+
+    def test_a_record_cut_short(self):
+        logs = tempfile.mkdtemp(dir=self.root)
+        self.suite(test_g=("import glob\n" + HEAD + "    def test_a(self):\n"
+                   "        with open(glob.glob('LOGS/*test_g.py.jsonl')[0], 'a') as f:\n"
+                   "            f.write('[\"sta')\n"
+                   "        os._exit(1)\n").replace("LOGS", logs))
+        self.assertIn("tests/s/test_g.py ended with exit 1",
+                      self.incomplete((1, 3, 3, 0, 1, 0, 0), "--logs", logs, "s"))
 
     def test_a_process_that_exits_0_early(self):
         self.suite(test_g=HEAD + "    def test_a(self): os._exit(0)\n"
@@ -247,11 +258,13 @@ class Stopped(Base):
         pid = self.root / "pid"
         self.suite(test_g=HEAD + "    def test_a(self):\n"
                                  f"        open({str(pid)!r}, 'w').write(str(os.getpid()))\n"
-                                 "        time.sleep(50)\n")
+                                 "        try: time.sleep(50)\n"
+                                 "        except KeyboardInterrupt: time.sleep(50)\n")
         for sig in (signal.SIGTERM, signal.SIGINT):
             with self.subTest(sig=sig):
                 pid.unlink(missing_ok=True)
                 run = subprocess.Popen(self.argv("s"), stdout=subprocess.DEVNULL)
+                self.addCleanup(run.kill)
                 deadline = time.monotonic() + 30
                 while not (pid.exists() and pid.read_text()):
                     self.assertLess(time.monotonic(), deadline)

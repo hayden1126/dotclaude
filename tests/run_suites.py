@@ -8,9 +8,10 @@ Per suite it prints a row of counts, then a `FAIL: <test>` or `ERROR: <test>` li
 failure (unittest's own wording, which `lane trial` compares) and that file's log. The last line is
 `SUITES exit N`: 0 only when every test discovery finds has run or was skipped, and none failed.
 
-When a run didn't finish (a child died, a test never ran), it says INCOMPLETE and indents those
-lines. `lane trial` passes a red suite whose ids all fail on the baseline too, and reads ids only at
-the start of a line, so it then fails the suite instead of matching a list with holes.
+When a run didn't finish (a child died, a file failed to import, a class's setup failed, a test
+never ran), it says INCOMPLETE and indents its failure lines. `lane trial` passes a red suite whose
+ids all fail on the baseline too, and reads ids only at the start of a line, so it then fails the
+suite instead of matching a list with holes.
 
 Counts and names come from unittest's result object, never from printed text. Each child appends
 to a record file as it goes, so one that dies names the test it died in. Each test of a class or
@@ -35,6 +36,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 JOBS = 6
+GRACE = 3  # seconds a signalled child gets to unwind before it is killed
 PATTERN = "test*.py"
 
 
@@ -145,8 +147,13 @@ class Children:
         # limit: only the test processes, so a server one of them started may outlive the run
         for proc in running:
             proc.send_signal(sig)
+        deadline = time.monotonic() + GRACE
         for proc in running:
-            proc.wait()
+            try:
+                proc.wait(max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:  # code under test can swallow a KeyboardInterrupt
+                proc.kill()
+                proc.wait()
         signal.signal(sig, signal.SIG_DFL)
         os.kill(os.getpid(), sig)
 
@@ -221,7 +228,8 @@ def judge(name, found, runs, took):
     row = (f"{name}: exit {int(bool(failures or errors))}, ran {ran.total()} of {len(found)}, "
            f"{len(failures)} failed, {len(errors)} errors, {skipped.total()} skipped, "
            f"{left.total()} not run ({took:.0f} s)")
-    finished = bool(found) and not (lost or missing or any(r.incomplete for r in runs))
+    unimported = any(t.startswith("unittest.loader._FailedTest.") for t in found)
+    finished = bool(found) and not (lost or left or unimported or any(r.incomplete for r in runs))
     failed_logs = [f"  log: {r.log}" for r in runs if r.failures or r.errors]
     return row, failures + errors, failed_logs, finished
 
@@ -243,6 +251,7 @@ def main():
     parser.add_argument("--logs", type=Path, help="an empty or new dir for the logs")
     parser.add_argument("--root", type=Path, default=REPO, help="the checkout to test")
     args = parser.parse_args()
+    sys.stdout.reconfigure(errors="backslashreplace")  # a test's id can hold any text
     root = args.root.resolve()
     names = suites_of(root, args.suites, parser.error)
     logs = (args.logs or Path(tempfile.mkdtemp(prefix="run-suites-"))).resolve()
