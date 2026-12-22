@@ -294,7 +294,8 @@ def main():
     for row, failures, failed_logs, _ in suites:
         print(row)
         for line in failures:
-            print(line if finished else f"  {line}")
+            # a subtest's name can hold a newline, so a later line of it could start `ERROR: `
+            print(line if finished else f"  {line.splitlines()[0]}")
         for line in failed_logs:
             print(line)
     if not finished:

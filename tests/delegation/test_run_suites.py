@@ -142,6 +142,14 @@ class Stricter(Base):
         self.assertIn("  FAIL: test_a (test_g.T.test_a)",
                       self.incomplete((1, 3, 3, 0, 1, 0, 0), "s", "t"))
 
+    def test_an_incomplete_run_prints_one_line_of_a_failure_named_over_several(self):
+        self.suite(test_g=HEAD + "    def test_a(self):\n"
+                                 "        for end in ('\\n', '\\r', '\\r\\n'):\n"
+                                 "            with self.subTest('x' + end + 'ERROR: y'): self.fail()\n"
+                                 "    def test_b(self): os._exit(1)\n")
+        self.assertIn("  FAIL: test_a (test_g.T.test_a) [x\n",
+                      self.incomplete((1, 4, 4, 3, 1, 0, 0)))
+
     def test_a_file_that_fails_to_import(self):
         self.suite(test_g="import nope_missing\n")
         self.assertIn("  ERROR: test_g (unittest.loader._FailedTest.test_g)",
