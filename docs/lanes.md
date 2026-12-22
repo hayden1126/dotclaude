@@ -1994,7 +1994,8 @@ is display only: no claim, push OK or lock comes from another device's ledger.
 **Setup, once per device:** a bare `lane init --coord-repo <url> --device <name> --person <who>`.
 The three keys go in the machine config (`lanes-machine.toml` in the state dir), so every repo on
 the device shares them. `--coord-repo` asks (it names where the device's ledger is pushed);
-`--device` and `--person` don't. The coordination repo is one private GitHub repo of Hayden's for
+`--device` and `--person` don't. An empty value clears a key for every repo on the device, so it is
+refused without `--machine-wide`. The coordination repo is one private GitHub repo of Hayden's for
 every project: public repos keep only `lane/<id>` branches and PRs, and device names and people
 stay out of them.
 
