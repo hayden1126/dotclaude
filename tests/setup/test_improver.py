@@ -54,10 +54,11 @@ class SelfCheck(unittest.TestCase):
 
     def test_a_broken_detector_fails_it(self):
         never = re.compile(r"(?!)")
-        broken = {name: never for name in (
-            "HOOK_ERROR", "HOOK_PREFIX", "SHELL_PREFIX", "BRACKET_TAG", "WORD_TAG", "GUARD_DOWN",
-            "MAYBE_CORRECTION", "EM_DASH", "ATTRIBUTION", "COMMIT", "PR_TEXT", "TEXT_FILE",
-            "TEXT_ARG", "COMMAND_NAME", "HOOK_SCRIPT", "HEREDOC", "QUOTED")}
+        # Every pattern the module holds, so a new one can't go unplanted. LANE_DIR only names a
+        # piece of work (test_a_lane_is_one_piece_of_work).
+        broken = {name: never for name, value in vars(ic).items()
+                  if isinstance(value, re.Pattern) and name != "LANE_DIR"}
+        self.assertGreater(len(broken), 20)
         broken |= {"REFUSED_AS": {}, "DIALOGS": ()}
         for name, value in broken.items():
             with self.subTest(name), mock.patch.object(ic, name, value):
@@ -109,7 +110,10 @@ class Commands(unittest.TestCase):
             "git restore --staged --worktree a.py": ["discard"],
             "git stash drop 'stash@{0}'": ["discard"], "git stash push -m x": [],
             "git reset --hard HEAD": ["discard"], "git reset -- a.py": [],
-            "git clean -fdx": ["discard"], "git clean -n": [],
+            "git clean -fdx": ["discard"], "git clean -n": [], "git clean -n my-file": [],
+            "git clean -ndf": [], "git clean --force": ["discard"],
+            "git restore --source=HEAD --staged a.py": [], "git restore -SW a.py": ["discard"],
+            "# don't keep it\ngit restore a.py\necho 'done'": ["discard"],
             "git branch -D x": ["delete-ref"], "git branch --delete x": ["delete-ref"],
             "git branch -a": [], "git branch --list": [], "git tag -d v1": ["delete-ref"],
             "x=1 git push origin b": ["push"], "git push --dry-run": [],
@@ -126,6 +130,9 @@ class Commands(unittest.TestCase):
 
     def test_an_sql_tool_writes(self):
         for name, query, want in (("mcp__db__execute_sql", "select 1", []),
+                                  ("mcp__db__execute_sql", "select r.create at, x.update set", []),
+                                  ("mcp__db__execute_sql", "-- why\nwith a as (select 1)\n"
+                                   "insert into t select * from a", ["db-write"]),
                                   ("mcp__db__execute_sql", "UPDATE t SET a=1", ["db-write"]),
                                   ("mcp__db__apply_migration", "", ["db-write"])):
             self.assertEqual(ic.risks(name, {"query": query}), want)
@@ -141,16 +148,53 @@ class Commands(unittest.TestCase):
             (f"git commit -m ok; echo {dash}", 1, 0), (f"grep -c '{dash}' a && git commit -m ok", 1, 0),
             (f"git commit -F - <<'EOF'\na {dash} b\nEOF", 1, 1),
             (f"cat > /m <<'EOF'\na {dash} b\nEOF\ngit commit -F /m", 1, 1),
+            ('git commit -m "$(cat /m)"', 0, 0), ('git commit -m "$MSG"', 0, 0),
+            ("git commit -m 'costs $5'", 1, 0), ('git commit -m "costs \\$five"', 1, 0),
+            ('git commit -m ok -- "$FILE"', 1, 0),
+            (f"cat > /m <<'E'\na {dash} b\nE\ngit commit -m \"$(cat /m)\"", 1, 1),
+            (f"cat > /m <<'E'\na {dash} b\nE\ncat >> /m <<'E'\nc\nE\ngit commit -F /m", 1, 1),
+            (f"cat <<'E' > /m\na {dash} b\nE\ngit commit -F /m", 1, 1),
+            (f"tee -a /m <<'E'\na {dash} b\nE\ngit commit -F /m", 1, 1),
+            (f"git commit -m ok && git commit -m 'a {dash} b'", 2, 1),
             ("git commit -F /unknown", 0, 0), ("git commit --amend --no-edit", 0, 0),
         ):
             with self.subTest(command):
                 n = counts(bash(command))
                 self.assertEqual((n.get("commit:seen", 0), n.get("emdash:commit", 0)), (seen, hit))
 
+    def test_no_command_stalls_a_worker(self):
+        for command in ("git " + "--aa " * 5000 + "x", "cat " + "a> b" * 2500 + "<<",
+                        "git restore " + "--aa " * 5000, "x '" * 5001):
+            start = time.monotonic()
+            ic.risks("Bash", {"command": command})
+            ic.note_writes("Bash", {"command": command}, {})
+            self.assertLess(time.monotonic() - start, 5, command[:20])
+
+    def test_parallel_calls_are_no_reaction_to_a_refusal(self):
+        at = {"timestamp": "2026-01-05T10:00:00Z", "entrypoint": "cli"}
+
+        def use(i, command):
+            return {"type": "assistant", **at, "message": {"content": [
+                {"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": {"command": command}}]}}
+
+        def result(i, **fields):
+            return {"type": "user", **at, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"t{i}", "content": "no"}]}, **fields}
+
+        n = counts([*(use(i, f"make a{i}") for i in range(4)),
+                    result(0, toolDenialKind="permission-rule"), *(result(i) for i in (1, 2, 3)),
+                    use(4, "make a0"), result(4)])
+        self.assertEqual(n.get("next:same:permission-rule"), 1, n)
+
     def test_a_failed_commit_says_nothing(self):
         recs = bash("git commit -m x")
         recs[1]["message"]["content"][0]["is_error"] = True
         self.assertNotIn("commit:seen", counts(recs))
+
+    def test_a_refusal_with_no_recorded_decision_was_a_prompt(self):
+        n = counts(bash("npm publish", permissionDecision=None, toolDenialKind="user-rejected"))
+        self.assertEqual([n.get(k) for k in ("prompt:unknown", "prompt-refused:unknown",
+                                             "risky:publish:prompted", "you:refused")], [1] * 4)
 
     def test_a_call_with_no_recorded_decision_is_unknown(self):
         self.assertEqual(counts(bash("npm publish", permissionDecision=None))["risky:publish:unknown"], 1)
@@ -257,6 +301,21 @@ class Collect(RunTest):
             self.assertEqual(rc, 1 if what else 0, err)
             self.assertIn(what or "", err)
 
+    def test_a_format_that_moved_midweek_fails(self):
+        for i in range(ic.FORMAT_MIN):
+            self.session(f"old{i}")
+            self.session(f"new{i}", [{k: v for k, v in r.items() if k != "permissionDecision"}
+                                     for r in ic.sample()], timestamp="2026-01-08T10:00:00Z")
+        self.assertIn("the newest 20 sessions hold no permission decisions", self.cli("collect")[2])
+
+    def test_a_short_look_back_loses_no_days(self):
+        self.session("old")
+        self.session("new", timestamp=ic.iso(time.time()))  # wall clock
+        self.assertEqual(self.cli("collect", "--days", "1")[0], 0)
+        self.assertEqual(len(ic.read_jsonl(self.out, "rows.jsonl")), 1)
+        self.assertEqual(self.cli("collect")[0], 0)
+        self.assertEqual(len(ic.read_jsonl(self.out, "rows.jsonl")), 2)
+
     def test_broken_lines_fail(self):
         self.session("one")
         with open(os.path.join(self.projects, "p", "one.jsonl"), "ab") as f:
@@ -360,6 +419,13 @@ class Reports(RunTest):
             with self.subTest(case):
                 self.assertTrue(self.verdict([*before, after]).endswith("can't tell yet"))
 
+    def test_a_share_never_passes_its_base(self):
+        ic.private_dir(self.out)
+        ic.write_file(self.out, "rows.jsonl", ic.dump(
+            [{"session": "a", "day": "2026-03-02", "start": "2026-03-02T", "models": [],
+              "n": {"skill:x": 1}}]))
+        self.assertIn("1 in 0 of 0 sessions", self.cli("report")[1])
+
     def test_a_base_has_no_rate(self):
         self.rows([("2026-03-02", "2026-03-02", 1, 1)])
         self.assertEqual(self.cli("compare", "--at", "2026-03-20", "--metric", "calls")[0], 2)
@@ -390,6 +456,9 @@ class Due(RunTest):
             ("failed yesterday", {"launched": NOW - 2 * d, "finished": NOW - 2 * d + 5,
                                   "error": "boom"}, "the last run failed: boom", True),
             ("killed", {"launched": NOW - 2 * h, "started": NOW - 2 * h}, "never finished", False),
+            ("the clock was ahead", {"launched": NOW + 90 * d, "finished": NOW + 90 * d,
+                                     "passed": NOW + 90 * d, "first_seen": NOW - 15 * d},
+             "no run has passed", True),
             ("silent", {"first_seen": NOW - 15 * d, "launched": NOW - 60}, "no run has passed", False),
         ):
             with self.subTest(case):

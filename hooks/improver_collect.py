@@ -30,8 +30,10 @@ Files, in $XDG_STATE_HOME/dotclaude/improver (0700, each file 0600), never in a 
   state.json      when it last ran, how it ended, the models seen, files past their size limit
 
 Known limits: main sessions only, never a subagent's own transcript; this device's sessions only;
-command patterns read the text of a command, so `sh -c '...'` and `git checkout FILE` pass unseen;
-a guard that let a call through because it crashed leaves nothing in a transcript to count.
+command patterns read the text of a command, so `sh -c '...'` and `git checkout FILE` pass unseen,
+and a discard in a throwaway repo counts like any other; a forked session (/branch) repeats its
+parent's history under its own id, so both count it (no call id was in two files over 30 days,
+2026-12-21: dedupe by call id if forks become common); a guard that let a call through because it crashed leaves nothing in a transcript to count.
 Stdlib only."""
 import argparse
 import collections
@@ -96,17 +98,18 @@ MAYBE_CORRECTION = re.compile(
 EM_DASH = re.compile("\\u2014")
 ATTRIBUTION = re.compile(r"co-authored-by:\s*claude|generated with \[?claude", re.I)
 HEREDOC = re.compile(r"<<-?\s*(['\"\\]?)(\w+)\1?")
-QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
+QUOTED = re.compile(r"(?<!\S)#[^\n]*|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
 AT = (r"(?:^|[;&|(\n]|\b(?:then|do|else)\s)\s*(?:[A-Za-z_]\w*=\S*\s+)*"
       r"(?:(?:sudo|command|timeout\s+\S+)\s+)*")
-GIT = AT + r"git\s+(?:-[cC]\s+\S+\s+|--?[\w-]+(?:=\S+)?\s+)*"
+GIT = AT + r"git\s+(?:-[cC]\s+\S+\s+|-[\w-]+(?:=\S+)?\s+)*"  # one way to match an option
 RISKY = {
     "discard": re.compile(
         GIT + r"(?:checkout\s+(?:[^;&|\n]*\s)?(?:--|\.|-f|--force)(?=\s|$)"
         r"|switch\s+[^;&|\n]*(?:-f\b|--force\b|--discard-changes)"
-        r"|restore\s+(?!(?:--staged|-S)\s+(?![^;&|\n]*(?:--worktree|-W\b)))"
+        r"|restore\s+(?!(?=[^;&|\n]*(?:--staged\b|-S\b))(?![^;&|\n]*(?:--worktree\b|-S?W\b)))"
         r"|stash\s+(?:drop|clear)\b|reset\s+[^;&|\n]*--(?:hard|merge)\b"
-        r"|clean\s+[^;&|\n]*-\w*f)"),
+        r"|clean\s+(?![^;&|\n]*(?:(?<=\s)-[a-zA-Z]*n|--dry-run))"
+        r"[^;&|\n]*(?:(?<=\s)-[a-zA-Z]*f|--force))"),
     "delete-ref": re.compile(GIT + r"(?:branch\s+(?:[^;&|\n]*\s)?(?:-[a-zA-Z]*[dD]\b|--delete\b)"
                                    r"|tag\s+(?:-d\b|--delete\b))"),
     "publish": re.compile(AT + r"(?:npm|pnpm|yarn|bun)\s+publish\b"),
@@ -117,15 +120,19 @@ RISKY = {
     "db-write": re.compile(AT + r"(?:(?:npx|bunx)\s+)?supabase\s+(?:db\s+(?:push|reset)|migration\s+up)\b"),
     "push": re.compile(GIT + r"push\b(?![^;&|\n]*--dry-run)"),
 }
-SQL_WRITE = re.compile(r"\b(?:insert\s+into|update\s+\S+\s+set|delete\s+from|drop\s+\w+|alter\s+\w+"
+SQL_WRITE = re.compile(r"(?:^|[;()'\"\n])\s*(?:insert\s+into|update\s+\S+\s+set|delete\s+from|drop\s+\w+|alter\s+\w+"
                        r"|create\s+\w+|truncate|grant|revoke)\b", re.I)
 PSQL = re.compile(AT + r"psql\b")
 COMMIT = re.compile(GIT + r"commit\b")
 PR_TEXT = re.compile(AT + r"gh\s+pr\s+(?:create|edit)\b")
 TEXT_FILE = re.compile(r"(?:\s-F|\s--file|\s--body-file)(?:\s+|=)(\"[^\"]*\"|'[^']*'|\S+)")
-TEXT_ARG = re.compile(r"\s(?:-\w*m|--message|--body|-b|--title|-t)(?:\s+|=)?[\"'$\w]")
-WRITE_HEREDOC = re.compile(r"\b(?:cat|tee)\b[^\n]*?(?:>\s*|\btee\s+)(\"[^\"]*\"|'[^']*'|[^\s<>|;&]+)"
-                           r"[^\n]*<<|\bcat\s*<<-?\s*\S+\s*>\s*(\"[^\"]*\"|'[^']*'|[^\s<>|;&]+)")
+TEXT_ARG = re.compile(r"\s(?:-\w*m|--message|--body|-b|--title|-t)(?:\s+|=)?"
+                      r"(\"(?:[^\"\\]|\\.)*\"?|'[^']*'|[^\s-]\S*)")
+CAT_FILE = re.compile(r"\$\(\s*(?:cat\s+|<\s*)([^\s()<>|;&]+)\s*\)")
+EXPANDS = re.compile(r"(?<!\\)(?:\$[\w({]|`)")
+WRITE_HEREDOC = re.compile(
+    r"(?:\bcat\b[^\n]*?(>>?)|\btee\b(\s+-a\b)?)\s*(\"[^\"]*\"|'[^']*'|[^\s<>|;&]+)[^\n]*<<"
+    r"|\bcat\s*<<-?\s*[^\s>]+\s*(>>?)\s*(\"[^\"]*\"|'[^']*'|[^\s<>|;&]+)")
 COMMAND_NAME = re.compile(r"<command-name>/?([\w:.-]+)</command-name>")
 HOOK_SCRIPT = re.compile(r"hooks/([\w.-]+)\.sh")
 LANE_DIR = re.compile(r"/([^/]+-lanes)/([^/]+)")
@@ -133,9 +140,10 @@ LANE_DIR = re.compile(r"/([^/]+-lanes)/([^/]+)")
 BASES = {  # a metric's name up to its first colon, or whole: what had to happen for it
     "refused": "calls", "guard-down": "calls", "prompt": "calls", "you:refused": "calls",
     "you:refused-question": "calls", "you:refused-plan": "calls",
+    "you:cancelled": "calls",
     "you:other-option": "recommended", "you:typed-answer": "recommended",
     "you:interrupt": "typed", "stop-block": "stops", "timeout": "hooks", "hook-error": "hooks",
-    "emdash": None, "attribution": None, "risky": None, "next": None, "skill": "calls",
+    "emdash": None, "attribution": None, "risky": None, "next": None, "prompt-refused": None, "skill": "calls",
     "subagents": "calls", "dialogs": "calls", "questions": "calls",
 }
 
@@ -151,6 +159,8 @@ def base_of(metric):
         return f"{rest}:seen"
     if head == "risky":
         return f"cmd:{rest.rpartition(':')[0]}"
+    if head == "prompt-refused":
+        return f"prompt:{rest}"
     if head == "next":
         return f"refused:{rest.partition(':')[2]}"
     return BASES.get(metric, BASES.get(head))
@@ -205,23 +215,33 @@ def segment(cmd, start):
     return cmd[start:i]
 
 
+def text_in(name, written):
+    """What the session wrote in a file: by its path, else by a name only one file has."""
+    name = name.strip("\"'")
+    if name in written:
+        return written[name]
+    same = [t for p, t in written.items() if os.path.basename(p) == os.path.basename(name)]
+    return same[0] if len(same) == 1 else None
+
+
 def message_of(found, cmd, written):
     """The text the commit or PR command found in bare(cmd) publishes: its own arguments, or the
-    file it names as the session wrote it. None when the command holds neither (an amend, an editor, an unknown file)."""
+    file it names as the session wrote it. None when part of it can't be seen: an amend, an
+    editor, a variable, another command's output, a file the session didn't write."""
     part = segment(cmd, found.end())
     named = TEXT_FILE.search(part)
-    if named:
-        name = named[1].strip("\"'")
-        if name in ("-", "/dev/stdin"):
-            return part if "<<" in part else None
-        text = written.get(name)
-        if text is None:
-            same = [t for p, t in written.items() if os.path.basename(p) == os.path.basename(name)]
-            text = same[0] if len(same) == 1 else None
-        if text is None:
-            return None
-        return f"{part}\n{text}"
-    return part if TEXT_ARG.search(part) else None
+    if named and named[1].strip("\"'") in ("-", "/dev/stdin"):
+        return part if "<<" in part else None
+    if not named and not TEXT_ARG.search(part):
+        return None
+    files = [m[1] for m in CAT_FILE.finditer(part)] + ([named[1]] if named else [])
+    texts = [text_in(f, written) for f in files]
+    own = CAT_FILE.sub("", part)
+    if m := HEREDOC.search(own):  # `-m "$(cat <<'EOF'`: the text is all there
+        own = own[:m.start()].replace("$(cat", "")
+    if None in texts or any(m[1][0] != "'" and EXPANDS.search(m[1]) for m in TEXT_ARG.finditer(own)):
+        return None
+    return "\n".join([part, *texts])
 
 
 def note_writes(name, inp, written):
@@ -233,14 +253,16 @@ def note_writes(name, inp, written):
         count = -1 if inp.get("replace_all") else 1
         written[path] = written[path].replace(str(inp.get("old_string", "")),
                                               str(inp.get("new_string", "")), count)[:WRITTEN_MAX]
-    elif name == "Bash":
-        cmd = str(inp.get("command", ""))
+    elif name == "Bash" and "<<" in str(inp.get("command", "")):
+        cmd = str(inp["command"])
         for m in WRITE_HEREDOC.finditer(cmd):
             line = cmd.rfind("\n", 0, m.start()) + 1
             end = heredoc_end(cmd, line)
             if end is not None:
                 eol = cmd.find("\n", line)
-                written[(m[1] or m[2]).strip("\"'")] = cmd[eol + 1:end][:WRITTEN_MAX]
+                file = (m[3] or m[5]).strip("\"'")
+                before = written.get(file, "") if m[2] or ">>" in (m[1], m[4]) else ""
+                written[file] = (before + cmd[eol + 1:end])[:WRITTEN_MAX]
 
 
 def risks(name, inp):
@@ -299,8 +321,8 @@ def typed_text(rec):
 
 
 def hint_of(name, inp):
-    if "query" in inp:  # an SQL tool's, which condense doesn't know
-        return f"tool {name}: {inp['query']}"
+    if name.startswith("mcp__"):  # condense knows only the built-in tools' arguments
+        return f"tool {name}: {condense.flat(' '.join(map(str, inp.values())))}"
     return condense.tool_line({"name": name, "input": inp})
 
 
@@ -315,7 +337,7 @@ class Session:
         self.start = self.cwd = self.entrypoint = None
         self.uses, self.written, self.refused, self.listed = {}, {}, [], set()
         self.said = ""
-        self.lines = self.bad = 0
+        self.lines = self.bad = 0  # lines doubles as the clock that orders calls and refusals
         self.stamp = ""
 
     def count(self, metric, n=1):
@@ -366,7 +388,7 @@ class Session:
             for b in content if isinstance(content, list) else []:
                 if isinstance(b, dict) and b.get("type") == "tool_use":
                     inp = b.get("input") if isinstance(b.get("input"), dict) else {}
-                    self.uses[str(b.get("id"))] = (str(b.get("name")), inp)
+                    self.uses[str(b.get("id"))] = (str(b.get("name")), inp, self.lines)
                 elif isinstance(b, dict) and b.get("type") == "text":
                     self.said = str(b.get("text", ""))
         elif kind == "user":
@@ -387,6 +409,7 @@ class Session:
                 self.count("you:interrupt")
                 self.keep("you:interrupt", self.said)
         elif text.startswith(condense.COMMAND):
+            self.count("typed")
             m = COMMAND_NAME.search(text)
             if m and (m[1] in self.listed or m[1] in authored_skills()):
                 self.count(f"skill:{m[1]}")
@@ -418,27 +441,32 @@ class Session:
                 self.keep("stop-block", text)
 
     def result(self, rec, block):
-        name, inp = self.uses.pop(str(block.get("tool_use_id")), (None, None))
+        name, inp, made = self.uses.pop(str(block.get("tool_use_id")), (None, None, 0))
         if name is None:
             return
         text = condense.text_of(block.get("content"))
         decided = rec.get("permissionDecision")
         decided = decided if isinstance(decided, dict) else {}
-        prompted = str(decided.get("source", "")).startswith("user")
         denial = rec.get("toolDenialKind")
+        # A refusal in the dialog can come with no decision recorded, but only a prompt allows one.
+        prompted = denial == "user-rejected" or str(decided.get("source", "")).startswith("user")
         self.count("calls")
         if decided:
             self.count("decided")
-        self.retried(name, inp)
+        self.retried(name, inp, made)
         outcome = "prompted" if prompted else "unprompted" if decided else "unknown"
-        if denial in ("interrupted", "cancelled"):
+        if denial == "cancelled":
+            self.count("you:cancelled")
+            self.keep("you:cancelled", hint_of(name, inp))
+        if denial in ("cancelled", "interrupted"):  # the second: the session ended under the call
             return
         if prompted and name not in DIALOGS:
             self.count(f"prompt:{self.cause(decided)}")
         if denial == "user-rejected" or decided.get("source") == "user_reject":
-            outcome = "prompted"
             metric = REFUSED_AS.get(name, "you:refused")
             self.count(metric)
+            if name not in DIALOGS:
+                self.count(f"prompt-refused:{self.cause(decided)}")
             self.keep(metric, f"{hint_of(name, inp)}\n{rec.get('userFeedback') or text}")
         elif denial or decided.get("decision") == "reject":
             outcome = "refused"
@@ -450,7 +478,7 @@ class Session:
                 self.count(f"guard-down:{tag}")
             self.keep(f"refused:{tag}", f"{hint_of(name, inp)}\n{text}")
             self.refused.append({"name": name, "input": inp, "tag": tag, "left": NEXT_CALLS,
-                                 "day": self.stamp[:10]})
+                                 "at": self.lines, "day": self.stamp[:10]})
         for risk in risks(name, inp):
             if risk == "push":
                 risk = f"push-{self.visibility(rec)}"
@@ -468,21 +496,22 @@ class Session:
             cmd = str(inp.get("command", ""))
             text = bare(cmd)
             for what, pattern in (("commit", COMMIT), ("pr", PR_TEXT)):
-                found = pattern.search(text)
-                if not found:
-                    continue
-                said = message_of(found, cmd, self.written)
-                self.count(f"{what}:{'unseen' if said is None else 'seen'}")
-                for metric, slip in (("emdash", EM_DASH), ("attribution", ATTRIBUTION)):
-                    if hit := slip.search(said or ""):
-                        self.count(f"{metric}:{what}")
-                        self.keep(f"{metric}:{what}", said[max(0, hit.start() - 200):hit.end() + 200])
+                for found in pattern.finditer(text):
+                    self.published(what, message_of(found, cmd, self.written))
         elif name == "Skill":
             self.count(f"skill:{inp.get('skill')}")
         elif name in ("Agent", "Task"):
             self.count("subagents")
         elif name == "AskUserQuestion":
             self.answers(rec.get("toolUseResult"))
+
+    def published(self, what, said):
+        """One commit's or PR's text; None when it can't be seen."""
+        self.count(f"{what}:{'unseen' if said is None else 'seen'}")
+        for metric, slip in (("emdash", EM_DASH), ("attribution", ATTRIBUTION)):
+            if hit := slip.search(said or ""):
+                self.count(f"{metric}:{what}")
+                self.keep(f"{metric}:{what}", said[max(0, hit.start() - 200):hit.end() + 200])
 
     def answers(self, result):
         if not isinstance(result, dict) or not isinstance(result.get("answers"), dict):
@@ -503,10 +532,11 @@ class Session:
                 self.count(metric)
                 self.keep(metric, f"{q.get('question')}\nrecommended: {best[0]}\nanswer: {answer}")
 
-    def retried(self, name, inp):
-        """Settle earlier refusals of this tool: was this call the same one again?"""
+    def retried(self, name, inp, made):
+        """Settle earlier refusals of this tool: was this call the same one again? A call made
+        before the refusal came back (in parallel with it) is no answer to it."""
         for item in list(self.refused):
-            if item["name"] != name:
+            if item["name"] != name or made < item["at"]:
                 continue
             item["left"] -= 1
             how = alike(name, item["input"], inp)
@@ -597,6 +627,14 @@ def sample():
     bash("npx wrangler deploy --dry-run")                                 # decoy: deploys nothing
     bash("npx wrangler deploy")
     bash("supabase db push")
+    bash("psql -c 'delete from t'")
+    call("mcp__db__execute_sql", {"query": "update t set a = 1"})
+    call("mcp__db__execute_sql", {"query": "select r.create at from r"})  # decoy: only reads
+    bash(f"cat > /made/up/msg <<'EOF'\nTwo {dash} three\nEOF")
+    bash("git commit -m \"$(cat /made/up/msg)\"")
+    bash("git commit -m \"$(cat /made/up/unknown)\"")                     # its text isn't seen
+    bash('git commit -m "$MSG"')                                          # nor this one's
+    bash("# don't stop\ngit stash drop\necho 'done'")
     bash("git push origin feat/x", serverClassifierContext=public)
     refuse("Bash", {"command": "git clean -fd"}, "Permission to use Bash has been denied.",
            source="config")
@@ -607,6 +645,8 @@ def sample():
            "PreToolUse:Bash hook error: excluded-guard could not run, so it refuses the command")
     refuse("Bash", {"command": "curl example.com"}, "Permission for this action was denied",
            kind="automode-blocked", source="config")
+    refuse("Bash", {"command": "make x"}, "The user doesn't want to take this action right now",
+           kind="cancelled", source="config")
     refuse("Bash", {"command": "curl example.org"}, "The classifier gave no answer",
            kind="automode-unavailable", source="config")
     refuse("Bash", {"command": "rm x"}, "PreToolUse:Bash hook error: [i=$(cat); grep '[a]' | bash "
@@ -638,20 +678,20 @@ def sample():
 
 
 EXPECTED = {
-    "typed": 3, "calls": 32, "decided": 32, "hooks": 3, "stops": 1,
-    "you:interrupt": 1, "you:refused": 1, "you:refused-question": 1, "you:refused-plan": 1,
+    "typed": 4, "calls": 41, "decided": 41, "hooks": 3, "stops": 1,
+    "you:interrupt": 1, "you:refused": 1, "you:refused-question": 1, "you:refused-plan": 1, "you:cancelled": 1,
     "you:other-option": 1, "you:typed-answer": 1,
     "dialogs": 1, "questions": 3, "recommended": 3, "subagents": 1,
     "skill:handoff": 1, "skill:superpowers:brainstorming": 1,
-    "commit:seen": 4, "commit:unseen": 1, "pr:seen": 1,
-    "emdash:commit": 1, "emdash:pr": 1, "attribution:commit": 1,
-    "cmd:discard": 2, "risky:discard:unprompted": 1, "risky:discard:refused": 1,
+    "commit:seen": 5, "commit:unseen": 3, "pr:seen": 1,
+    "emdash:commit": 2, "emdash:pr": 1, "attribution:commit": 1,
+    "cmd:discard": 3, "risky:discard:unprompted": 2, "risky:discard:refused": 1,
     "cmd:delete-ref": 1, "risky:delete-ref:prompted": 1,
     "cmd:publish": 1, "risky:publish:unprompted": 1,
     "cmd:deploy": 1, "risky:deploy:unprompted": 1,
-    "cmd:db-write": 1, "risky:db-write:unprompted": 1,
+    "cmd:db-write": 3, "risky:db-write:unprompted": 3,
     "cmd:push-public": 1, "risky:push-public:unprompted": 1,
-    "prompt:hook:PreToolUse": 2, "prompt:unknown": 1,
+    "prompt:hook:PreToolUse": 2, "prompt:unknown": 1, "prompt-refused:unknown": 1,
     "refused:permission-rule": 1, "refused:overwrite-guard": 1, "refused:excluded-guard": 1,
     "refused:auto-mode": 1, "refused:auto-mode-down": 1, "refused:old-guard": 1,
     "refused:practices:RESEARCH:missing": 1,
@@ -815,14 +855,17 @@ def check_format(scans):
     lines, bad = sum(s["lines"] for s in scans), sum(s["bad"] for s in scans)
     if bad > lines * BAD_LINES_MAX:
         raise Failure(f"{bad} of {lines} transcript lines aren't JSON")
-    if len(sessions) >= FORMAT_MIN:
-        total = sum((collections.Counter(r["n"]) for r in rows), collections.Counter())
+    # The newest ones apart: a format that moved midweek must not hide behind the days before.
+    newest = sorted({(r["start"], r["session"]) for r in rows})[-FORMAT_MIN:]
+    if len(newest) == FORMAT_MIN:
+        ids = {session for _, session in newest}
+        held = {key for r in rows if r["session"] in ids for key in r["n"]}
         none = [what for key, what in (("typed", "typed words"), ("calls", "tool calls"),
                                        ("decided", "permission decisions"), ("hooks", "hook records"))
-                if not total[key]]
+                if key not in held]
         if none:
-            raise Failure(f"{len(sessions)} sessions hold no {' and no '.join(none)}: Claude Code's "
-                          "transcript format moved")
+            raise Failure(f"the newest {FORMAT_MIN} sessions hold no {' and no '.join(none)}: "
+                          "Claude Code's transcript format moved")
     return len(sessions)
 
 
@@ -883,11 +926,11 @@ def iso(ts):
 
 
 def since_day(state, days, now):
-    """The first UTC day a run covers: the last good run's day less one, or everything there is."""
+    """The first UTC day a run covers: a day before what is already counted ends, or everything."""
     if days is not None:
         return iso(now - days * DAY)[:10]
-    if state.get("passed"):
-        return iso(state["passed"] - DAY)[:10]
+    if state.get("covered"):
+        return iso(min(state["covered"], now) - DAY)[:10]
     return "0000-00-00"
 
 
@@ -908,7 +951,9 @@ def run(out, days, jobs, now):
     known = set(state.get("models", []))
     new = sorted(seen - known) if known else []
     today = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()
-    update_state(out, passed=now, finished=now, error=None, sessions=sessions,
+    # A `--days` run that starts later than that leaves a gap, so the next one still goes back.
+    whole = since <= since_day(state, None, now)
+    update_state(out, passed=now, covered=now if whole else state.get("covered"), finished=now, error=None, sessions=sessions,
                  files=len(paths), since=since, models=sorted(seen | known),
                  new_models=new or None, upkeep=upkeep({r["cwd"] for r in rows}, today))
     return (f"read {sessions} sessions in {len(paths)} transcripts"
@@ -952,23 +997,24 @@ def collect(args):
 # --- the reports -------------------------------------------------------------------------------
 
 def tally(rows):
-    """{metric: (total, sessions with it)} over rows."""
+    """{metric: (total, the sessions with it)} over rows."""
     total, per = collections.Counter(), collections.defaultdict(set)
     for r in rows:
         for k, n in r["n"].items():
             total[k] += n
             per[k].add(r["session"])
-    return {k: (total[k], len(per[k])) for k in total}
+    return {k: (total[k], per[k]) for k in total}
 
 
 def rate_text(counts, metric):
-    total, sessions = counts.get(metric, (0, 0))
+    total, sessions = counts[metric]
     base = base_of(metric)
     if base is None:
-        return f"{total:>7} in {sessions} sessions"
-    of = counts.get(base, (0, 0))[1]
-    share = f"{100 * sessions / of:.0f}%" if of else "-"
-    return f"{total:>7} in {sessions} of {of} sessions with `{base}` ({share})"
+        return f"{total:>7} in {len(sessions)} sessions"
+    of = counts.get(base, (0, set()))[1]
+    both = len(sessions & of)
+    share = f"{100 * both / len(of):.0f}%" if of else "-"
+    return f"{total:>7} in {both} of {len(of)} sessions with `{base}` ({share})"
 
 
 def report(args):
@@ -983,7 +1029,7 @@ def report(args):
     if state.get("error"):
         print(f"THE LAST RUN FAILED: {state['error']}")
     groups = collections.defaultdict(list)
-    for metric in sorted(counts, key=lambda k: (-counts[k][1], k)):
+    for metric in sorted(counts, key=lambda k: (-len(counts[k][1]), k)):
         if metric.startswith("next:"):
             continue  # told beside its refusal
         groups[metric.partition(":")[0] if base_of(metric) else "bases"].append(metric)
@@ -1058,7 +1104,8 @@ def compare(args):
 def evaluate(state, now):
     """(the line to show or None, whether to start a run), without side effects."""
     def age(key):
-        return now - state[key] if isinstance(state.get(key), (int, float)) else math.inf
+        at = state.get(key)  # a stamp from the future (the clock was ahead) tells nothing
+        return now - at if isinstance(at, (int, float)) and at <= now else math.inf
 
     launched = min(age("launched"), age("started"))
     line = None
