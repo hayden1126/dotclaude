@@ -12,10 +12,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next: the lanes, all running again** (Hayden, 2026-12-22, after the restart). Merged: #249, #251, #253. Order: instr-fixes (#252, its merge turn;
-  its install turns superpowers off everywhere), gate-runner (plan approved: the suite script, then a Haiku trial), improver (#250, parked); exam-prep-retro-5
-  when ready. tray-spike (no PR) plans from
-  `~/scratch/session-panel/SPIKE-NOTES-2026-12-22.md`. The auto-mode trust fix is live (2026-12-22). The
+- **Next: the lanes.** Merged: #249, #251, #252 (superpowers off, a trial until 2027-01-25), #253. Order: improver
+  (#250, moved ahead: it was finished), gate-runner (building: the suite script, then a Haiku trial), exam-prep-retro-5
+  when ready. tray-spike (no PR) plans from `~/scratch/session-panel/SPIKE-NOTES-2026-12-22.md`. The
   lead's own: 76 old agent worktrees. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
   Both devices are opted in to `lane init --status-limit 120`: STATUS may not grow past main's.
@@ -123,6 +122,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 **Tests and flakes**
 - test_practices_check.GitHelper's safe-directory test fails under umask 002: chmod its .gitconfig (instr-fixes, 2026-12-22).
+- tests/deck_production fails 26 tests in the sandbox, on main too: full Chrome can't open its socket; chrome-headless-shell can.
 - tests/mocks storage flake under load; `test_chrome_bg` record race; `tests/pass` timing under load.
 - setup.sh prints `SessionEnd ... Hook cancelled` after each `claude plugin install` (harmless).
 - bwrap can't start in the Bash sandbox: about 6 tests/practices tests skip (known).
