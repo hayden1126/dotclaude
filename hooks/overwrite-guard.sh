@@ -94,8 +94,8 @@ if [ "$tool" = Bash ]; then
 fi
 
 src=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null) || fallback "readlink failed"
-t=$(command -v timeout || command -v gtimeout) || fallback "no timeout command on PATH"
-out=$(printf '%s' "$event" | "$t" 4 python3 -I "${src%/*}/overwrite_guard.py" 2>/dev/null)
+timeout_bin=$(command -v timeout || command -v gtimeout) || fallback "no timeout command on PATH"
+out=$(printf '%s' "$event" | "$timeout_bin" 4 python3 -I "${src%/*}/overwrite_guard.py" 2>/dev/null)
 rc=$?
 (( rc == 124 )) && fallback "it ran past 4 s"
 (( rc == 0 )) || fallback "its module failed or is missing, exit $rc"

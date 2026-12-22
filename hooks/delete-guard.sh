@@ -39,8 +39,8 @@ fallback() {  # fallback WHY: the module gave no verdict
 }
 
 src=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null) || fallback "readlink failed"
-t=$(command -v timeout || command -v gtimeout) || fallback "no timeout command on PATH"
-out=$(printf '%s' "$input" | "$t" 4 python3 -I "${src%/*}/delete_guard.py" 2>/dev/null)
+timeout_bin=$(command -v timeout || command -v gtimeout) || fallback "no timeout command on PATH"
+out=$(printf '%s' "$input" | "$timeout_bin" 4 python3 -I "${src%/*}/delete_guard.py" 2>/dev/null)
 rc=$?
 (( rc == 124 )) && fallback "it ran past 4 s"
 (( rc == 0 )) || fallback "its module failed or is missing, exit $rc"
