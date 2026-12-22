@@ -14,21 +14,29 @@ whole line drops is taken away first, so two branches deleted together don't vou
 and a stash entry vouches for nothing. Nor does HEAD, where an earlier command on the line may have
 moved it. An annotated tag's own object (its message, its signature) counts like a commit. A backup
 over BACKUP_DAYS old may go: its date is in its name. Remote-tracking refs are the remote's copy,
-so deleting one passes. A line that changes the stash list and then drops an entry is refused, to
-be sent one call at a time: each change renumbers the entries.
+so deleting one passes. A bare repo's refs are checked the same way.
+
+One line, several calls. The repo is read as it is before the line runs, so an earlier call that
+may drop what vouches for the work is refused beside a lossy one, to be sent one call at a time:
+`reset`, `rebase`, `commit --amend`, `pull`, `stash pop`, a rename, and for refs `fetch` and `push`
+too (`git push origin --delete x && git branch -D x`). keeps() lists what may come first; a
+subcommand it doesn't know may not. So is a line that changes the stash list and then drops an
+entry, since each change renumbers the entries.
 
 Files. `checkout [<tree>] [--] <paths>`, `restore` when it writes the worktree, `switch` and
 `checkout` with -f or --discard-changes: each tracked file it would write must hold content that is
 in the index (when the command leaves the index alone), in HEAD, in the tree it restores from, or
 at that path in a backup. A form that writes the index counts the staged content the same way. A
-deleted file loses nothing. An untracked file the tree would overwrite asks, since the backup
+file the tree lacks counts too, though git leaves most alone: one where the tree has a folder goes.
+A deleted file loses nothing. An untracked file the tree would overwrite asks, since the backup
 command (`git stash create`) doesn't cover it; so does lost content where that command fails or
 skips the file (an unresolved conflict, no commit yet, assume-unchanged, skip-worktree or
 intent-to-add), a file and a folder that changed places, a forced checkout that goes into
-submodules, and a file git converts on the way in (a filter, line endings), whose content can't be
-compared. A file is read only when its size or mtime isn't the index's, or when its mtime is no
-older than the index (git's own racy case), so a big repo costs a few stats. git never reads the
-worktree here, so no filter, driver or hook runs (git_protected_guard.Repo has how).
+submodules (by the option or submodule.recurse), and a file git converts on the way in (a filter,
+line endings where its attributes or core.autocrlf say so), whose content can't be compared. A file
+is read only when its size or mtime isn't the index's, or when its mtime is no older than the index
+(git's own racy case), so a big repo costs a few stats. git never reads the worktree here, so no
+filter, driver or hook runs (git_protected_guard.Repo has how).
 
 `worktree remove --force`: a dirty tree, an untracked file or a submodule checked out in it (its
 repo goes too) asks, and a detached HEAD's own commits are treated as a dropped ref's.
@@ -43,13 +51,13 @@ delegation policy refuses these forms there already.
 
 Accepted limits (accidents, not an adversary, are the target): any session can write a backup ref,
 so this stops a slip, not a hostile session; a command in a script file, an alias, xargs, eval or a
-`bash -c` with an expansion isn't seen; the repo is read as it is before the line runs, so a backup
-or a commit made earlier on the same line doesn't count, a branch the line itself makes or renames
-isn't followed, and a repo it makes is skipped; a word the shell may expand asks even when quoted;
-`git checkout "$x"` with nothing else is taken for a switch; a remote-tracking ref may name a
-branch the remote has since deleted; a mode change alone isn't content; `update-ref <ref> <new>`,
-filter-branch, rebase and reset aren't judged here (settings.json denies `reset --hard` and `clean
--f`); ignored files are never seen.
+`bash -c` with an expansion or a heredoc into a shell isn't seen; a backup or a commit made earlier
+on the same line doesn't count, a branch the line itself makes isn't followed, a repo it makes is
+skipped, and an earlier call in a repo named by an expansion is taken for another repo; a word the
+shell may expand asks even when quoted; `git checkout "$x"` with nothing else is taken for a
+switch; a remote-tracking ref may name a branch the remote has since deleted; a mode change alone
+isn't content; `update-ref <ref> <new>`, filter-branch, rebase and reset aren't judged here
+(settings.json denies `reset --hard` and `clean -f`); ignored files are never seen.
 
 judge(event) returns (decision, reason) or None. Denies and asks are logged to
 $XDG_STATE_HOME/dotclaude/git-backup-guard.log. tests/setup/test_git_backup_guard.py holds the
@@ -118,8 +126,8 @@ Refuse = G.Refuse  # raised where the guard can't tell: here, it asks
 
 
 class Split(Exception):
-    """A line whose stash calls change what the later ones name: it is refused, to be sent one
-    call at a time."""
+    """A line whose earlier calls change what a later one would lose: it is refused, to be sent
+    one call at a time. The message says why."""
 
 
 def parse(sub, args):
@@ -167,9 +175,69 @@ class Drop:
 BY_HEAD = re.compile(r"-|(HEAD|@)(?![\w/.-]).*", re.S)
 
 
+# Subcommands that leave every commit a ref holds held, and every edit in place: they may run
+# before a lossy call on its line, which is judged by the repo as it is before the line. For the
+# rest of these, keeps() reads the arguments.
+KEEP = set("""add apply archive blame cat-file check-attr check-ignore checkout cherry cherry-pick clone
+    commit commit-tree config count-objects describe diff diff-files diff-index diff-tree
+    for-each-ref format-patch fsck grep hash-object help init log ls-files ls-remote ls-tree merge
+    merge-base merge-tree mktree mv name-rev range-diff restore rev-list rev-parse revert rm
+    shortlog show show-ref status switch var verify-commit version whatchanged worktree
+    write-tree""".split())
+# Those that change refs alone, so the content of a file is held where it was.
+REFS_ONLY = {"branch", "fetch", "push", "remote", "tag", "update-ref"}
+
+
+def keeps(sub, args):
+    """Whether no commit or edit held before the call can be held nowhere after it, but for what
+    drops() and unsaved() follow (`branch -D`, `checkout -B`, ...). A subcommand not known to be
+    so isn't."""
+    first = args[0] if args else ""
+    if sub == "commit":
+        return not any(a.startswith("--am") for a in args)
+    if sub in ("merge", "cherry-pick", "revert"):
+        return not {"--abort", "--skip"} & set(args)
+    if sub == "stash":
+        return first.startswith("-") or first in ("", "list", "show", "push", "save", "create",
+                                                  "store", "apply", "drop", "clear")
+    if sub == "remote":
+        return first in ("", "-v", "--verbose", "show", "get-url", "add")
+    if sub == "reflog":
+        return first.startswith("-") or first in ("", "show", "exists", "list")
+    if sub == "tag":
+        return True  # it adds one, or drops() follows it
+    if sub == "branch":  # a rename takes the old name's hold away
+        return not G.has(parse(sub, args)[0], "move", "-M", "copy", "-C")
+    if sub == "update-ref":
+        return G.has(parse(sub, args)[0], "-d")
+    return sub in KEEP
+
+
+def apart(repo, before, what, files):
+    """Raise Split when a call of before, [(sub, its words, its place)], may have changed what
+    `what` loses in repo. files: `what` loses files' content, not refs."""
+    for sub, label, where in before:
+        if files and sub in REFS_ONLY:
+            continue
+        if where["cwd"] is not None:
+            try:
+                other = common_dir(G.Repo(None, repo.deadline, where["cwd"], where["git_dir"],
+                                          where["work_tree"], bare_ok=True))
+            except Refuse:
+                continue  # no repo there: git fails itself
+            if other != common_dir(repo):
+                continue
+        raise Split(f"`{label}` may drop what still holds the work `{what}` would lose")
+
+
+def common_dir(repo):
+    return os.path.realpath(repo.run("rev-parse", "--path-format=absolute", "--git-common-dir"))
+
+
 def moves_head(sub, args):
-    """Whether the call may leave HEAD on another commit than one that holds the old one."""
-    if sub in ("switch", "reset", "rebase", "bisect"):
+    """Whether the call may leave HEAD on another commit than one that holds the old one (keeps()
+    has the calls that also move a ref)."""
+    if sub == "switch":
         return True
     if sub != "checkout":
         return False
@@ -283,9 +351,10 @@ def lost_refs(repo, dropped):
                 "for-each-ref", "--format=%(objectname) %(refname)",
                 f"--points-at={d.tag}").split("\n") if line]
             if not any(obj == d.tag and ref not in gone for obj, ref in twins):
-                out[d.sha] = d
+                out[d.tag] = d
+    tagged = {d.sha for d in out.values()}
     for d in dropped:
-        if d.free or d.sha in out or any(repo.ancestor(d.sha, to) for to in moved):
+        if d.free or d.sha in tagged or any(repo.ancestor(d.sha, to) for to in moved):
             continue
         holders = set(repo.run("for-each-ref", "--format=%(refname)", f"--contains={d.sha}")
                       .split("\n")) - gone - {"", "refs/stash"}
@@ -299,18 +368,20 @@ def lost_refs(repo, dropped):
 class Write:
     """Tracked files a call writes: those matching pathspecs, from tree (None: the index), and the
     index too when index is set. sides: conflicted paths are picked by --ours or --theirs.
-    overlay: a file the tree lacks is left alone. deep: submodules are written or removed too."""
+    deep: submodules are written or removed too. A file the tree lacks counts as well: git leaves
+    most alone, but not one where the tree has a folder."""
 
-    def __init__(self, pathspecs, tree=None, index=False, sides=False, overlay=False, deep=False):
+    def __init__(self, pathspecs, tree=None, index=False, sides=False, deep=False):
         self.pathspecs, self.tree, self.index, self.sides = pathspecs, tree, index, sides
-        self.overlay, self.deep = overlay, deep
+        self.deep = deep
 
 
 def writes(repo, sub, opts, pos, paths):
     """The Write a call makes over local changes, or None."""
     w = written(repo, sub, opts, pos, paths)
     if w:
-        w.deep = G.has(opts, "recurse-submodules")
+        w.deep = G.has(opts, "recurse-submodules") or not G.has(opts, "no-recurse-submodules") \
+            and user_config(repo, "submodule.recurse", "--bool") == "true"
     return w
 
 
@@ -328,7 +399,7 @@ def written(repo, sub, opts, pos, paths):
             return None
         source = value(opts, "source") or ("HEAD" if staged else None)
         return Write(pos + (paths or []), source and repo.need(source, "tree"), staged or again,
-                     has(opts, "ours", "theirs"), has(opts, "overlay"))
+                     has(opts, "ours", "theirs"))
     force = has(opts, "force", "discard-changes")
     whole = [":/"]
     if sub == "switch" or has(opts, "-b", "-B", "orphan", "detach"):
@@ -337,19 +408,36 @@ def written(repo, sub, opts, pos, paths):
         if sub == "switch" and not pos and not has(opts, "orphan"):
             return None  # -c, -C or --detach with no start point never touches the tree
         return Write(whole, target(repo, pos[0]) if pos else G.head(repo), True)
-    overlay = not has(opts, "no-overlay")
     if paths:
         return Write(paths, repo.need(pos[0], "tree") if pos else None, bool(pos) or again,
-                     has(opts, "ours", "theirs"), overlay)
+                     has(opts, "ours", "theirs"))
     if not pos:
         return Write(whole, G.head(repo), True) if force else None
     if repo.rev(G.previous(pos[0]), "tree"):
         if len(pos) > 1:
-            return Write(pos[1:], repo.need(pos[0], "tree"), True, overlay=overlay)
+            return Write(pos[1:], repo.need(pos[0], "tree"), True)
         return Write(whole, target(repo, pos[0]), True) if force else None
     if len(pos) == 1 and repo.guess(pos[0]):
         return Write(whole, target(repo, pos[0]), True) if force else None
     return Write(pos, index=again, sides=has(opts, "ours", "theirs"))
+
+
+def as_user(repo, sub, *args, **kw):
+    """repo.run with the user's own config and attributes files, which the hardened env hides.
+    Only for a sub that reads settings and runs nothing."""
+    hard = repo.env
+    repo.env = {k: v for k, v in hard.items() if not k.startswith(("GIT_CONFIG_", "GIT_ATTR_"))}
+    repo.env.update({k: os.environ[k] for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")
+                     if k in os.environ})
+    try:
+        return repo.run(sub, *args, **kw)
+    finally:
+        repo.env = hard
+
+
+def user_config(repo, key, *kind):
+    """key's value as the user's git reads it, or ""."""
+    return as_user(repo, "config", *kind, "--get", key, ok=(0, 1))
 
 
 def target(repo, name):
@@ -386,7 +474,7 @@ def unsaved(repo, w):
         index_time = os.stat(os.path.join(repo.git_dir, "index")).st_mtime_ns
     except FileNotFoundError:
         index_time = 0  # nothing added yet: every file here is untracked
-    algo, kept = None, repo.tree(w.tree) if w.tree and w.overlay else None
+    algo = None
     # content is {path: the blobs it would lose, before what holds them is known}
     content, listed, unstashed = {}, set(), set()
     for mode, sha, stage, path, mtime, size, flags in entries(repo, w.pathspecs):
@@ -396,8 +484,6 @@ def unsaved(repo, w):
         if mode == "160000":  # a submodule is its own repo
             if w.deep and os.path.lexists(os.path.join(repo.top, path, ".git")):
                 raise Refuse(f"{path} is a submodule, whose own work isn't checked")
-            continue
-        if kept is not None and path not in kept:
             continue
         if stage != "0":
             if w.sides:
@@ -507,27 +593,40 @@ def holding(repo, paths, revs):
     return held
 
 
+CONVERTS = ("filter", "ident", "working-tree-encoding")
+
+
 def converted(repo, paths):
     """The first of paths whose bytes git changes when it stores them, or None."""
     if not paths:
         return None
     full = {os.path.join(repo.top, p): p for p in paths}
-    out = repo.run("check-attr", "-z", "--stdin", "filter", "ident", "working-tree-encoding",
-                   stdin="".join(p + "\0" for p in full).encode("utf-8", "surrogateescape")) \
+    out = as_user(repo, "check-attr", "-z", "--stdin", *CONVERTS, "text", "crlf", "eol",
+                  stdin="".join(p + "\0" for p in full).encode("utf-8", "surrogateescape")) \
         .split("\0")
-    for name, value in zip(out[::3], out[2::3]):
-        if value not in ("unspecified", "unset"):
-            return full.get(name, name)
+    attrs = {}
+    for name, key, value in zip(out[::3], out[1::3], out[2::3]):
+        attrs.setdefault(name, {})[key] = value
+    autocrlf = user_config(repo, "core.autocrlf").lower() not in ("", "false", "no", "off", "0")
     for name, path in full.items():
         if time.monotonic() > repo.deadline:
             raise G.Budget("reading the edited files")
+        given = attrs.get(name, {})
+        if any(given.get(key) not in ("unspecified", "unset") for key in CONVERTS):
+            return path
+        # crlf is text's old name. Unset, git leaves line endings alone.
+        text = given["text"] if given["text"] != "unspecified" else given["crlf"]
+        auto = text == "auto" or text == "unspecified" and given["eol"] == "unspecified"
+        if text == "unset" or auto and text != "auto" and not autocrlf:
+            continue
         try:  # as Repo.blob opens it: never through a symlink, never blocking on a FIFO
             fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError:
             continue
         with open(fd, "rb") as f:
-            if stat.S_ISREG(os.fstat(fd).st_mode) and b"\r\n" in f.read(16 << 20):
-                return path
+            data = f.read(16 << 20) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
+        if b"\r\n" in data and not (auto and b"\0" in data):  # a NUL makes it binary to auto
+            return path
     return None
 
 
@@ -593,13 +692,14 @@ def lossy(sub, args):
     if sub == "update-ref":
         return has(opts, "-d", "stdin")
     if sub == "worktree":
-        return pos[:1] == ["add"] and has(opts, "-B") or pos[:1] == ["remove"] and has(opts, "force") and \
-            not all(throwaway(p) for p in pos[1:])
+        return pos[:1] == ["add"] and has(opts, "-B") or \
+            pos[:1] == ["remove"] and has(opts, "force") and not all(throwaway(p) for p in pos[1:])
     if sub == "restore":
         return not has(opts, "staged") or has(opts, "worktree")
     if sub == "switch":
         return has(opts, "force", "discard-changes", "force-create")
-    return bool(paths) or bool(pos and PATHLIKE.fullmatch(pos[0])) or len(pos) > 1 and not has(opts, "-b", "orphan") or \
+    return bool(paths) or bool(pos and PATHLIKE.fullmatch(pos[0])) or \
+        len(pos) > 1 and not has(opts, "-b", "orphan") or \
         has(opts, "force", "-B", "pathspec-from-file")
 
 
@@ -629,7 +729,7 @@ def judge(event):
     except (ValueError, RecursionError) as e:
         return ask(f"The command can't be parsed ({type(e).__name__})")
     deadline = time.monotonic() + BUDGET
-    repos, dropped, files, stashed, moved = {}, {}, [], False, False
+    repos, dropped, files, before, stashed, moved = {}, {}, [], [], False, False
     try:
         for _, args, prefix, here in calls:
             try:
@@ -643,13 +743,17 @@ def judge(event):
                 continue
             sub, sargs, where = g
             adrift, moved = moved, moved or moves_head(sub, sargs)
+            earlier = list(before)
+            if not keeps(sub, sargs):
+                before.append((sub, G.label(sub, sargs), where))
             if sub not in VERBS:
                 continue
             what = G.label(sub, sargs)
             loses = lossy(sub, sargs)
             if changes_stash(sub, sargs):
                 if loses and (stashed or LOOP.search(command)):
-                    raise Split(what)
+                    raise Split(f"`{what}` drops a stash entry on a line that changes the stash "
+                                "list more than once, so which entry goes can't be told ahead")
                 stashed = True
             if not loses and not (sub == "checkout" and sargs):
                 continue
@@ -665,14 +769,14 @@ def judge(event):
                 continue  # made by this line, if at all: it holds nothing from before
             opts, pos, paths = parse(sub, sargs)
             try:
-                repo = G.Repo(None, deadline, where["cwd"], where["git_dir"], where["work_tree"])
+                repo = G.Repo(None, deadline, where["cwd"], where["git_dir"], where["work_tree"],
+                              bare_ok=True)
             except Refuse as e:
                 if "not a git repository" in str(e):
                     continue  # the same
                 raise
             repo.given, repo.adrift = where, adrift
-            common = os.path.realpath(repo.run("rev-parse", "--path-format=absolute",
-                                               "--git-common-dir"))
+            common = common_dir(repo)
             repos.setdefault(common, repo)
             mine = dropped.setdefault(common, [])
             if sub == "worktree" and pos[:1] == ["remove"]:
@@ -683,11 +787,16 @@ def judge(event):
                     if os.path.isdir(path):  # else its files are gone already
                         no_files_lost(G.Repo(None, deadline, path), what)
                     if head:
+                        apart(repo, earlier, what, files=False)
                         mine.append(Drop(None, head, None, os.path.basename(path)))
                 continue
-            mine += drops(repo, sub, opts, pos)
-            w = None if in_temp(os.path.realpath(repo.top)) else \
+            if found := drops(repo, sub, opts, pos):
+                apart(repo, earlier, what, files=False)
+                mine += found
+            w = None if repo.bare or in_temp(os.path.realpath(repo.top)) else \
                 writes(repo, sub, opts, pos, paths)
+            if w:
+                apart(repo, earlier, what, files=True)
             lost = unsaved(repo, w) if w else []
             if lost:
                 files.append((what, repo, lost))
@@ -695,9 +804,8 @@ def judge(event):
     except Refuse as e:
         return ask(str(e).rstrip("."))
     except Split as e:
-        return "deny", (f"{TAG} `{e}` drops a stash entry on a line that changes the stash list "
-                        "more than once, so which entry goes can't be told ahead. Send each git "
-                        "stash command in a Bash call of its own. No need to ask Hayden.")
+        return "deny", (f"{TAG} {e}. Send each of these git commands in a Bash call of its own. "
+                        "No need to ask Hayden.")
     except G.Budget as e:
         return ask(f"The check ran out of time ({e})")
     return refusal([(r, d) for r, d in gone if d], files)
