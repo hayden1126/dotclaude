@@ -54,7 +54,7 @@ Phases are resumable. A phase boundary is the clean boundary for `handoff`. Insi
 
 **G2, the storyboard gate.** No fragment is written before a human approves the storyboard. On disk that means `status: approved` in `storyboard.md` frontmatter, with `approved_by` and `approved_on`. `deckkit build` exits non-zero without it and `deckkit lint` reports it as an error. `--allow-draft` exists for Phase B infrastructure checks and prints a banner; it is not an approval.
 
-**G3, the parallelism gate.** Parallel slide builders relax a standing rule against parallel edits. It is safe only under one condition: **each builder writes exactly one new file that no other agent touches.** Everything else, including asset copies, storyboard amendments, fixes to reviewed slides, lint, screenshots, and geometry, stays orchestrator-single-threaded. Get explicit consent once per user before the first parallel batch.
+**G3, the parallelism gate.** Parallel slide builders are an exception to single-threaded editing. They are safe only under one condition: **each builder writes exactly one new file that no other agent touches.** Everything else, including asset copies, storyboard amendments, fixes to reviewed slides, lint, screenshots, and geometry, stays orchestrator-single-threaded. Get explicit consent once per user before the first parallel batch.
 
 ## Scaling
 

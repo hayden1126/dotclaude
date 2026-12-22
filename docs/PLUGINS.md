@@ -1,17 +1,26 @@
 # Plugins
 
-The eight plugins this setup installs. Seven are from the official marketplace
-(`anthropics/claude-plugins-official`); the eighth, `codex`, is from the separate
+The seven plugins this setup installs, and `superpowers`, which it keeps off. All but `codex` are
+from the official marketplace (`anthropics/claude-plugins-official`); `codex` is from the separate
 `openai-codex` marketplace (`openai/codex-plugin-cc`). Authoritative source: each plugin's
 own repo. `setup.sh` reads `plugins/marketplaces.json` and `plugins/enabled.json` to register
 and install them.
 
 ## `superpowers`
 
-The execution backbone. A skills framework of rigid process skills (TDD, systematic
+**Off, on trial since December 2026; recheck 2027-01-25** (`skills/delegation/due.toml` prints
+the reminder). Its session-start text puts a fixed process, partly in all-caps, ahead of every task in
+every session, while 42 of 1,568 session transcripts in the 30 days before loaded one of its skills, most
+often systematic debugging. `coding-practices` covers reproducing a bug first and root-cause fixes.
+
+To turn it back on, on one machine: set `"superpowers@claude-plugins-official": true` under
+`enabledPlugins` in `~/.claude/settings.machine.json`, run `./setup.sh`, and, if it was never
+installed there, `claude plugin install superpowers@claude-plugins-official`. For every machine,
+set it to `true` in both `settings.json` and `plugins/enabled.json`.
+
+What it is: a skills framework of rigid process skills (TDD, systematic
 debugging, brainstorming, plan writing and execution, subagent dispatch, verification
-before completion) plus meta-skills for authoring new skills. This is the spine the lean
-setup is built around.
+before completion) plus meta-skills for authoring new skills.
 
 ## `code-review`
 

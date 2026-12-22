@@ -16,7 +16,7 @@ Describe what you need, not the library or version you assume. Stay open to solu
 If you catch yourself adding a specific library name or version to a query, rewrite it to describe the problem instead.
 
 ## Self-correction triggers
-- If you are about to implement something non-trivial without searching, stop and write "let me search for best practices first," then search.
+- If you are about to implement something non-trivial without searching, stop and search first.
 - If a page will not load but you genuinely need it, do not guess or hallucinate. Pause and ask Hayden to open a browser and paste the data.
 
 ## Use the right source

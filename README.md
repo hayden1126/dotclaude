@@ -126,7 +126,7 @@ in `~/.claude/settings.machine.json` instead. It isn't in this repo; `setup.sh` 
 with it merged in. Objects merge key by key, lists append (skipping items already there), and any
 other value replaces the baseline's (`merge-settings.py`). Top-level keys only the live copy sets
 (what `/config`, `/model` and auto mode write, such as `autoMode` and `model`) are kept. `setup.sh`
-names every live value the baseline overrides (such as `effortLevel`) and every live hook command
+names every live value the baseline overrides (such as `theme`) and every live hook command
 it drops; put a value in the overlay to keep it. The baseline now owns a `permissions` object, so
 `setup.sh` replaces the live one (`merge-settings.py` names it on stderr): personal allow rules go
 in `settings.machine.json`, whose lists append. Installed from a checkout other than `~/dotclaude`
@@ -137,12 +137,12 @@ A typical overlay sets a preference and the machine's own tools:
 
 ```json
 {
-  "effortLevel": "high",
+  "theme": "light",
   "sandbox": {"excludedCommands": ["mytool *", "mytool"]}
 }
 ```
 
-`effortLevel` replaces the baseline's `medium`. `excludedCommands` appends to the baseline's list:
+`theme` replaces the baseline's `dark`. `excludedCommands` appends to the baseline's list:
 name your own CLIs that must run outside the sandbox (say, ones that write outside the project),
 one pattern per command shape (`mytool *` for calls with arguments, `mytool` for the bare call).
 A pattern must match the whole command, so a call through a pipe, `&&` or `cd` still runs
@@ -383,7 +383,7 @@ sees it.
 | `codex/` | Codex CLI config (config.toml baseline + AGENTS.md + merge-config.py); see docs/codex.md | symlink `AGENTS.md` into `~/.codex/`; merge `config.toml`'s keys into the local `~/.codex/config.toml` (Codex writes to it, so it is never linked; `auth.json` stays local) |
 | `notify-toast.ps1` | Windows toast script that `notify.sh` renders for the Notification hook (and `pass-respawn` for a refused `/pass`); `-Silent` turns off Windows' own toast chime, which both pass while the device-wide mute holds the sound | symlink `~/.claude/notify-toast.ps1` |
 | `plugins/marketplaces.json` | Marketplaces to register | consumed by `setup.sh` |
-| `plugins/enabled.json` | Plugins to install and enable (must equal the baseline `settings.json`'s `enabledPlugins`; a test pins it) | consumed by `setup.sh` |
+| `plugins/enabled.json` | Plugins to install and enable; one set to `false` is neither (must equal the baseline `settings.json`'s `enabledPlugins`; a test pins it) | consumed by `setup.sh` |
 | `statusline/ctx-breakdown.py` | ccstatusline widget: colored per-category context chips (system prompt, tools, agents, memory, skills, MCP, messages); the total chip colors by the auto-pass tiers, ends in `A` when auto-pass is on, and the widget writes the model's window for the watcher (imports `hooks/autopass_state.py` through its real path) | symlink `~/.config/ccstatusline/ctx-breakdown.py` |
 | `statusline/limit-5h.py` | ccstatusline widget: the 5-hour limit's percent and elapsed time, only when Claude Code reports one (reads stdin only) | symlink `~/.config/ccstatusline/limit-5h.py` |
 | `statusline/ccstatusline-settings.json` | ccstatusline layout baseline that wires the ctx-breakdown and limit-5h widgets in | installed by `setup.sh` to `~/.config/ccstatusline/settings.json` (paths patched per machine, and each widget runs as `"<python3>" -I "<script>"`); an existing file that isn't a readable JSON object, has a malformed `lines` list, nests too deep to write back or lacks the ctx widget is backed up to `settings.json.pre-dotclaude-<ts>` first, and one an earlier install gave the retired session-summary rows loses them; the four 5h widgets earlier baselines shipped become the limit-5h widget; the write goes through a copy renamed into place, and a destination that isn't a regular file (a directory, a dangling link) or can't be backed up or written is left alone with a warning |
@@ -430,12 +430,15 @@ The hackathon mode's skills (`hackathon`, `interview`, `demo-first-scope`, `demo
 
 ## Plugins
 
-`setup.sh` installs eight plugins. Seven are from
+`setup.sh` installs seven plugins. Six are from
 [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official):
-`superpowers`, `code-review`, `commit-commands`, `claude-md-management`, `hookify`, `context7`,
-`chrome-devtools-mcp`. The eighth, `codex`, comes from the separate `openai-codex` marketplace
+`code-review`, `commit-commands`, `claude-md-management`, `hookify`, `context7`,
+`chrome-devtools-mcp`. The seventh, `codex`, comes from the separate `openai-codex` marketplace
 ([openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc)). See `docs/PLUGINS.md` for
 what each does.
+
+`superpowers` is listed but off, on trial since December 2026 (`docs/PLUGINS.md` says why, and how to
+turn it back on).
 
 `chrome-devtools-mcp` works out of the box on Linux and macOS. On WSL2 it cannot launch Chrome;
 run `./setup-chrome-wsl.sh` once to fix it (see `docs/chrome-devtools-wsl.md`). Non-WSL users
