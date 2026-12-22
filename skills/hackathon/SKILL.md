@@ -82,7 +82,7 @@ If the user says one isn't installed, do that job plainly and say so: for `/demo
 | **Add** | The clock. A taste check at each checkpoint. The demo script written first. |
 
 One gate stays when dotclaude's hooks are installed: its handoff gate refuses `gh pr ready`, and a `gh pr create` without `--draft`, unless the worktree that has the PR's branch checked out holds a `STATUS.md` newer than its last commit. The gate has no exemption for this mode. So, right before each of those calls and after the last commit, in that worktree:
-- **No `STATUS.md` there:** copy `~/.claude/templates/STATUS.md` to `STATUS.md` and make its next step one line that points at `DEMO.md`. Before writing it, add `STATUS.md` to the file `git rev-parse --git-path info/exclude` prints, so it never ships, and log that line in `ACCESS.md`, so it gets undone.
+- **No `STATUS.md` there:** write one with the heading `## Notes for next session` and one bullet under it that points at `DEMO.md`. Before writing it, add `STATUS.md` to the file `git rev-parse --git-path info/exclude` prints, so it never ships, and log that line in `ACCESS.md`, so it gets undone.
 - **One this mode made:** rewrite that line.
 - **The repo's own:** never replace it. Update its next step, and commit it if git tracks it.
 
