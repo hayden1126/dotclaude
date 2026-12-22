@@ -14,8 +14,9 @@ Two rules keep lane status single-writer and absolute (docs/lanes.md, invariants
             still passes. HTML comments and code are skipped on both sides (lanelib.prose_only),
             the lint handoff-check runs too: a quoted example claims nothing.
 
-A repo with no lanes is untouched. Any failure allows the call (fail open) and is logged to
-$XDG_STATE_HOME/dotclaude/lane-guard.log, as is every deny.
+A repo with no lanes is untouched. Any failure, git missing or failing under a .git included, is
+logged to $XDG_STATE_HOME/dotclaude/lane-guard.log, as is every deny, and exits 3: the shim then
+denies a write to one of the files above and passes any other (fail closed).
 """
 import json
 import os
@@ -103,6 +104,16 @@ def linked_record(path: str) -> str | None:
     return None
 
 
+def git_above(target: str) -> bool:
+    """Whether a dir above target holds a .git, so git should have found a repo."""
+    d = os.path.dirname(target)
+    while not os.path.lexists(os.path.join(d, ".git")):
+        if (up := os.path.dirname(d)) == d:
+            return False
+        d = up
+    return True
+
+
 def main():
     event = json.load(sys.stdin)
     tool = event.get("tool_name")
@@ -130,6 +141,8 @@ def main():
     repo = lanelib.resolve_path(target)
     common = repo.common_dir if repo else lanelib.common_dir_of(target)
     if common is None:
+        if git_above(target):  # git is missing or failed: no answer, not "no repo"
+            raise RuntimeError(f"git can't resolve the repo of {target}")
         return
     lanes_dir = os.path.join(common, lanelib.LANES)
     if not os.path.isdir(lanes_dir):
@@ -168,5 +181,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception as e:  # fail open: a broken guard must never block an edit
+    except Exception as e:  # no verdict: the shim denies a write to a lane file
         log(f"error {type(e).__name__}: {e}")
+        sys.exit(3)
