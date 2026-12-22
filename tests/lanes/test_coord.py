@@ -17,7 +17,7 @@ from unittest import mock
 
 import test_cross_lane  # by module: a class imported by name would have its tests collected here
 import test_park
-from _fixture import LANE, STORE_RULES, fifo_readers
+from _fixture import LANE, STORE_RULES, fifo_readers, lanelib
 from test_cli import load_lane_script
 
 
@@ -100,6 +100,38 @@ class NoCoordRepo(CoordBase):
                      ["--coord-repo", "ext::sh -c x"], ["--person", "a\nb"]):
             p = self.run_lane("init", *args)
             self.assertEqual(p.returncode, 1, f"{args}: {p.stdout}{p.stderr}")
+
+    def test_an_empty_key_needs_machine_wide(self):
+        # `--device ''` in a throwaway repo cleared the keys every repo on the device shares
+        # (2026-12-20).
+        self.join()
+        path = os.path.join(self.env["XDG_STATE_HOME"], "dotclaude", lanelib.MACHINE_CONFIG)
+        other = os.path.join(self.tmp, "proj-b")
+        self.git("clone", "-q", self.origin, other, cwd=self.tmp)
+        before = self.read(path)
+        for key in ("device", "person", "coord-repo"):
+            self.assertIn(f"{key} = ", before)
+        empties = (["--device", ""], ["--person="], ["--coord-repo", ""],
+                   ["--device", "", "--person", "", "--coord-repo", ""],
+                   ["--device", "mac", "--person", ""])
+        for args in empties:
+            with self.subTest(args=args):
+                p = self.run_lane("init", *args, cwd=other)
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("--machine-wide", p.stderr)
+                self.assertIn(path, p.stderr)
+                self.assertEqual(self.read(path), before)
+        self.assertEqual(len(self.config_files()), 1)  # no config for the other repo either
+        for args in ([], ["--device", "mac"]):  # it does nothing but let an empty value clear
+            p = self.run_lane("init", "--machine-wide", *args)
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertEqual(self.read(path), before)
+        self.lane("init", "--machine-wide", "--person", "", cwd=other)
+        self.assertNotIn("person = ", self.read(path))
+        self.assertIn("device = ", self.read(path))
+        self.lane("init", "--machine-wide", "--device", "", "--coord-repo", "", cwd=other)
+        for key in ("device", "coord-repo"):
+            self.assertNotIn(f"{key} = ", self.read(path))
 
 
 class Sync(CoordBase):

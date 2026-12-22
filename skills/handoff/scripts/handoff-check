@@ -30,7 +30,8 @@ in a plain repo (the root STATUS.md). Checks:
              HTML comments and code. A failure in a lanes repo; in a plain repo, where no peer
              misreads it, only a warning
   claims     in a lane, every lane.json claim is named in the record
-  pushed     in a lane, unpushed commits are noted in the record (a warning: pushes need Hayden)
+  pushed     in a lane, unpushed commits are noted in the record (a warning: pushes need Hayden).
+             A lanes config that won't read, or whose `base` no ref can be, fails
   lane-next  in a lane with a `lane next` checkout (.lane-next), the record names it and its
              branch, so the next session adopts it (no git runs in it: its git dir is the lane's
              to write, and this runs sandbox-off under park and pass)
@@ -262,14 +263,30 @@ def checked_out(repo: lanelib.Repo, lane: dict) -> tuple[str, str]:
     return f"branch {name}", name
 
 
+class BadBase(Exception):
+    """The lanes config gives no base to count commits against; its text says why."""
+
+
+def config_base(repo: lanelib.Repo) -> str:
+    """The lanes config's base as a full ref. A hand edit can leave a config that won't read, or
+    a base git can't be asked for (a number, a NUL): BadBase, never a traceback."""
+    try:
+        base = repo.config().get("base", "origin/main")
+    except (OSError, ValueError) as e:  # tomllib.TOMLDecodeError is a ValueError
+        raise BadBase(f"the lanes config at {repo.config_path} won't read ({e})")
+    if not isinstance(base, str) or "\0" in base:
+        raise BadBase(f"the lanes config at {repo.config_path} sets base = {base!r}, which names "
+                      "no ref: set it to <remote>/<branch>, like origin/main")
+    return base if base.startswith("refs/") else f"refs/remotes/{base}"
+
+
 def unpushed(repo: lanelib.Repo, lane: dict) -> tuple[str, int]:
     """(label, count): commits on what the lane has checked out (checked_out) that neither the
     base nor any of origin's refs hold. Not against one chosen ref: a pushed copy of the same
     name can be an old PR's head that fetch never pruned, and measured against it a branch
     reused with `lane new --reuse-branch` counts every base commit since that PR."""
     label, branch = checked_out(repo, lane)
-    base = repo.config().get("base", "origin/main")
-    base = base if base.startswith("refs/") else f"refs/remotes/{base}"
+    base = config_base(repo)
     tip = f"refs/heads/{branch}" if branch else "HEAD"
     p = git(["rev-list", "--count", "--not", "--remotes=origin", "--not", "--end-of-options",
              tip, f"^{base}"], repo.toplevel)
@@ -461,7 +478,11 @@ def check(cwd: str, closing: bool = False, abandon: bool = False,
         if missing:
             fails.append(f"claims not named in the record: {', '.join(missing)}")
         fails += next_gaps(repo, text)
-        label, n = unpushed(repo, lane)
+        try:
+            label, n = unpushed(repo, lane)
+        except BadBase as e:
+            label, n = "", 0
+            fails.append(f"pushed: {e}")
         if n and not re.search(r"unpushed|not pushed", text, re.I):
             warns.append(f"{label} has {n} unpushed commit(s): note it in the record (pushing "
                          "needs Hayden)")
