@@ -14,19 +14,19 @@ version suffix dropped (`npx wrangler@4 deploy`). A permission rule can't do thi
 from the start, and would stop `wrangler deploy --dry-run` too, the common use.
 
 TOOLS lists what passes for each tool, and every other command of it asks, one the tool gains later
-included: reads pass whatever their options (reading production data changes nothing for its
-users), and local forms pass unless an option sends them to a remote (`supabase db query
---linked`). An entry passes that command alone, so a longer one asks (`railway variables set`)
-unless the entry says that names follow it. Options before the command are read by the tool's own
-list, and one not on it asks. gh is the exception: most of its commands are everyday ones with
-rules of their own, so GH and api_effect() list what asks, and `gh run rerun` asks GitHub what set
-the run off: a pull request's checks pass, and any other event asks, as does one GitHub doesn't
-tell. --help, a lone --version and --dry-run pass (but settings.json denies every plain `npm
-publish`, a dry run too: `npm pack --dry-run` lists the same files). A package manager's script
-with `deploy` in its name asks, but for one that says `dry`. npm keeps an option before `--` for
-itself, so only one after it reaches a script: `npm run deploy --dry-run` deploys, and asks. psql
-passes when its host is this machine (no host at all is a local socket), and asks for any other
-host and for one it can't read.
+included: reads pass whatever their options, but for the few that write (reading production data
+changes nothing for its users), and local forms pass unless an option sends them to a remote
+(`supabase db query --linked`). An entry passes that command alone, so a longer one asks (`railway
+variables set`) unless the entry says that names follow it. Options before the command are read by
+the tool's own list, and one not on it asks. gh is the exception: most of its commands are everyday
+ones with rules of their own, so GH and api_effect() list what asks, and `gh run rerun` asks GitHub
+what set the run off: a pull request's checks pass, and any other event asks, as does one GitHub
+doesn't tell. --help, a lone --version and --dry-run pass (but settings.json denies every plain
+`npm publish`, a dry run too: `npm pack --dry-run` lists the same files). A package manager's
+script with `deploy` in its name asks, but for one that says `dry`. npm keeps an option before `--`
+for itself, so only one after it reaches a script: `npm run deploy --dry-run` deploys, and asks.
+psql passes when its host is this machine (no host at all is a local socket), and asks for any
+other host and for one it can't read.
 
 Accepted limits (accidents, not an adversary, are the target): a deploy inside a script file, a
 Makefile, an alias, xargs, ssh, docker, `npx -c`, a `bash -c` with an expansion or a heredoc into a
@@ -68,13 +68,13 @@ def verbs(text):
 
 
 # What passes, per tool: "reads", which only show something, log in or link a folder to a project,
-# whatever their options, and "local", which act on this machine unless one of "remote" is given.
-# Anything else asks, an unknown or new command included. An entry passes that command alone: a word
-# more may be a subcommand that writes (`railway variables set`), so it asks. A ` *` says that the
-# command has no subcommands and takes names or paths. `x:*` is any word so begun, names after it
-# too. "value" and "bare" are options with and without a value: before the command another one asks,
-# and after it another one is taken to have the next word for its value. From each tool's own docs,
-# read 2026-12-22.
+# whatever their options but one of "writes", and "local", which act on this machine unless one of
+# "remote" is given. Anything else asks, an unknown or new command included. An entry passes that
+# command alone: a word more may be a subcommand that writes (`railway variables set`), so it asks.
+# A ` *` says that the command has no subcommands and takes names or paths. `x:*` is any word so
+# begun, names after it too. "value" and "bare" are options with and without a value: before the
+# command another one asks, and after it another one is taken to have the next word for its value.
+# From each tool's own docs, read 2026-12-22.
 TOOLS = {
     "wrangler": {
         "reads": """whoami, login, logout, docs *, auth list, deployments list, deployments status
@@ -85,10 +85,12 @@ TOOLS = {
             pages deployment tail *, pages secret list, queues list, queues info *
             hyperdrive list, hyperdrive get *, vectorize list, vectorize get *, vectorize info *
             telemetry status""",
-        "local": """dev *, pages dev *, types *, d1 execute *, d1 export *, d1 migrations apply *
-            d1 migrations create *, kv key put *, kv key delete *, kv bulk put *, kv bulk delete *
+        "local": """dev *, pages dev *, build *, types *, d1 execute *, d1 export *
+            d1 migrations apply *, d1 migrations create *, kv key put *
+            kv key delete *, kv bulk put *, kv bulk delete *
             r2 object put *, r2 object delete *, pages functions build *""",
-        "remote": "--remote -r", "value": "--config -c --cwd --env -e --env-file --profile"},
+        "remote": "--remote -r --no-local --local=false --tunnel",
+        "value": "--config -c --cwd --env -e --env-file --profile"},
     "vercel": {
         "reads": """list *, ls *, inspect *, logs *, whoami, login *, logout, help *, alias list
             alias ls, env list *, env ls *, domains list, domains ls, domains inspect *
@@ -136,7 +138,7 @@ TOOLS = {
             pg:outliers *, pg:ps *, pg:settings *, pg:table-size *, pipelines, pipelines:info *
             plugins, ps, regions, releases, releases:info *, releases:output *, redis:info *
             spaces, spaces:info *, help *""",
-        "value": "-a --app -r --remote -n --num -t"},
+        "value": "-a --app -r --remote -n --num"},
     "eas": {
         "reads": """login, logout, whoami, account:login, account:logout, account:view, branch:list
             branch:view *, build:list, build:view *, build:version:get, channel:list
@@ -161,8 +163,8 @@ TOOLS = {
             functions new *, functions serve *, gen signing-key, db push: --local
             migration repair *: --local""",
         "remote": "--linked --remote --db-url --project-ref",
-        "value": """--agent --dns-resolver --network-id -o --output --output-format --profile
-            --workdir""",
+        "value": """--agent --dns-resolver --log-level --network-id -o --output --output-format
+            --profile --workdir""",
         "bare": "--debug --experimental --yes --create-ticket"},
     # These two take their database from a file or the environment, which isn't read.
     "prisma": {
@@ -201,14 +203,15 @@ GCLOUD_READS = {"list", "describe", "get-iam-policy", "get-value", "read", "ls",
 # gh's other commands are everyday ones with rules of their own, so what asks is listed.
 GH = verbs("""workflow run, release create, release new, release edit, release upload
     release delete, release delete-asset, repo delete, repo rename, repo archive
-    repo edit: --visibility, repo create: --public, gist create: --public -p
+    repo edit: --visibility, repo create: --public, repo new: --public, gist create: --public -p
     gist new: --public -p""")
 GH_API_VALUE = {"-X", "--method", "-f", "--raw-field", "-F", "--field", "-H", "--header", "--input",
                 "-q", "--jq", "-t", "--template", "-p", "--preview", "--cache", "--hostname"}
 ALIASES = {"fly": "flyctl", "ntl": "netlify", "eas-cli": "eas", "firebase-tools": "firebase",
            "netlify-cli": "netlify", "vc": "vercel", "@railway/cli": "railway"}
-PUBLISH = {"npm": verbs("publish, unpublish, deprecate, dist-tag add, dist-tag rm"),
-           "pnpm": verbs("publish"), "bun": verbs("publish"),
+PUBLISH = {"npm": verbs("publish, unpublish, deprecate, dist-tag add, dist-tag rm, dist-tags add"),
+           "pnpm": verbs("publish, unpublish, deprecate, dist-tag add, dist-tag rm"),
+           "bun": verbs("publish"),
            "yarn": verbs("publish, npm publish"), "cargo": verbs("publish, yank"),
            "uv": verbs("publish"), "poetry": verbs("publish"), "twine": verbs("upload"),
            "gem": verbs("push, yank")}
@@ -346,7 +349,8 @@ def gcloud_reads(words):
 
 def harmless(name, words, args):
     """Whether a tool's command only reads, or acts on this machine alone."""
-    tool, flags = TOOLS[name], {a.split("=", 1)[0] for a in args if a.startswith("-")}
+    tool = TOOLS[name]
+    flags = {f for a in args if a.startswith("-") for f in (a, a.split("=", 1)[0])}
     if not words:
         return words is not None and name != "vercel"  # vercel deploys; the rest print their help
     if flags & tool.get("writes", set()):

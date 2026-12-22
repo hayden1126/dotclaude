@@ -224,7 +224,11 @@ gh api -X POST repos/o/r/pages -f build_type=workflow
 gh api -X PUT repos/o/r/pages -f cname=x.com
 gh api -X POST repos/o/r/actions/runs/5/pending_deployments -f state=approved
 gh api -X DELETE repos/o/r/releases/assets/5
-gh release delete-asset v1 app.zip""".split("\n")
+gh release delete-asset v1 app.zip
+npx wrangler kv key put K V --binding B --local=false
+npx wrangler r2 object delete b/k --no-local
+npx wrangler dev --tunnel
+gh repo new me/x --public""".split("\n")
 
 DENIES = """npm publish
 npm publish --access public
@@ -257,7 +261,11 @@ cargo yank --version 1.0.0
 gem yank x -v 1
 npm deprecate p@1 x
 npm dist-tag add p@1 latest
-npm dist-tag rm p beta""".split("\n")
+npm dist-tag rm p beta
+npm dist-tags add p@1 latest
+pnpm unpublish p@1.0.0
+pnpm deprecate p@1 x
+pnpm dist-tag add p@1 latest""".split("\n")
 
 PASSES = """npx wrangler deploy --dry-run --outdir out
 npx wrangler deploy --help
@@ -416,6 +424,12 @@ npx wrangler@3 kv key get K --namespace-id x
 npx wrangler@3 kv key put K V --local
 npm dist-tag ls p
 railway variables --kv
+heroku logs -t -a app
+heroku apps -t team
+npx wrangler build
+npx wrangler kv key put K V --binding B --local
+npx supabase --log-level debug status
+gh repo new me/x --private
 railway variables list --json
 railway variables --service s
 fly logs -a app
@@ -495,7 +509,7 @@ class Judge(unittest.TestCase):
             spec = O.TOOLS[tool]
             for option in spec.get("writes", set()) | (spec.get("remote", set())
                                                        if kind == "local" else set()):
-                for tail in ([option], [option + "=v"]):
+                for tail in ([option], *([] if "=" in option else [[option + "=v"]])):
                     with self.subTest(command=[tool, *words, *tail]):
                         self.assertEqual(self.verdict(" ".join([tool, *words, *needs, *tail])),
                                          "ask")
