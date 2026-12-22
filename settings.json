@@ -577,7 +577,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$HOME/.claude/hooks/overwrite-guard.sh\"",
+            "command": "i=$(cat); printf '%s' \"$i\" | bash \"$HOME/.claude/hooks/overwrite-guard.sh\" || { case \"$i\" in *'\"tool_name\":\"Bash\"'*|*'\"tool_name\": \"Bash\"'*) printf '%s' \"$i\" | LC_ALL=C sed -E 's/>>|[<>]&[0-9-]+|>[[:space:]]*\\/dev\\/null//g' | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*(>|([^[:alnum:]_.\"\\\\-]|\\\\.)tee[^[:alnum:]_-])'; [ $? -ne 1 ] ;; *) f=$(printf '%s' \"$i\" | sed -n 's/.*\"file_path\": *\"\\([^\"]*\\)\".*/\\1/p'); case \"$f\" in *\\\\*) ;; *) [ -s \"$f\" ] ;; esac ;; esac && { echo \"overwrite-guard missing or failed: this overwrite is blocked\" >&2; exit 2; }; exit 0; }",
             "timeout": 5
           }
         ]
@@ -637,7 +637,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$HOME/.claude/hooks/lane-guard.sh\"",
+            "command": "i=$(cat); printf '%s' \"$i\" | bash \"$HOME/.claude/hooks/lane-guard.sh\" || { printf '%s' \"$i\" | LC_ALL=C grep -qE '\"file_path\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*/)?([.]lane/|[.]git/lanes/|STATUS[.]md\")'; [ $? -eq 1 ] || { echo \"lane-guard missing or failed: this write to a lane file is blocked\" >&2; exit 2; }; }",
             "timeout": 5
           }
         ]
@@ -647,7 +647,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "i=$(cat); case \"$i\" in *'\"dangerouslyDisableSandbox\":true'*|*'\"dangerouslyDisableSandbox\": true'*) printf '%s' \"$i\" | bash \"$HOME/.claude/hooks/delete-guard.sh\" ;; esac",
+            "command": "i=$(cat); case \"$i\" in *'\"dangerouslyDisableSandbox\":true'*|*'\"dangerouslyDisableSandbox\": true'*) printf '%s' \"$i\" | bash \"$HOME/.claude/hooks/delete-guard.sh\" || { printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*([^[:alnum:]_.\"\\\\-]|\\\\.))?(rm|rmdir|shred|unlink|-delete)([^[:alnum:]_-]|$)'; [ $? -eq 1 ] || { echo \"delete-guard missing or failed: this sandbox-off delete is blocked\" >&2; exit 2; }; } ;; esac",
             "timeout": 5
           }
         ]
