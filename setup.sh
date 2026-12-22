@@ -944,10 +944,9 @@ cat <<'EOF'
      (tomllib), git and timeout (gtimeout on macOS), and FAILS CLOSED for
      sandboxed git switch, checkout, reset, merge, rebase, cherry-pick,
      revert, am, stash, restore and bisect, and refuses a sandboxed git pull.
-     The git backup guard (hooks/git-backup-guard.sh) and the outward guard
-     (hooks/outward-guard.sh) need python3, git and timeout (gtimeout on
-     macOS). Without them, a git command that may lose local work, and one
-     naming a tool that deploys or publishes, asks.
+     The outward guard (hooks/outward-guard.sh) needs python3 and timeout
+     (gtimeout on macOS). Without them, a command naming a tool that deploys
+     or publishes asks.
      The lane hooks (hooks/lane-identity.sh, hooks/lane-guard.sh) need
      python3 >= 3.11 (tomllib). The identity hook fails open. The guard also
      needs git and timeout (gtimeout on macOS), and FAILS CLOSED for lane

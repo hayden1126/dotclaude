@@ -778,38 +778,6 @@ class Baseline(unittest.TestCase):
                     if rc:
                         self.assertIn("blocked", p.stderr)
 
-    def test_the_git_backup_guard_runs_on_its_verbs_and_asks_when_missing(self):
-        # It asks, never blocks, on a missing or failed shim: its verbs are everyday ones.
-        (entry,) = [e for e in S["hooks"]["PreToolUse"]
-                    if any("git-backup-guard" in h["command"] for h in e["hooks"])]
-        self.assertEqual(entry["matcher"], "Bash")
-        (h,) = entry["hooks"]
-        self.assertIn('"$t" 4 bash "$HOME/.claude/hooks/git-backup-guard.sh"', h["command"])
-        self.assertNotIn("exit 2", h["command"])
-        self.assertLessEqual(h["timeout"], 5)
-        self.assertTrue(os.access(os.path.join(REPO, "hooks", "git-backup-guard.sh"), os.X_OK))
-        home = tempfile.mkdtemp(prefix="gbg-home-")
-        self.addCleanup(shutil.rmtree, home, True)
-        for command, asks in (("git branch -D x", True), ("cd x && git -C .. tag -d v1", True),
-                              ("git stash drop", True), ("git\tstash clear", True),
-                              ("git update-ref -d refs/heads/x", True),
-                              ("git checkout -- f", True), ("git restore .", True),
-                              ("git worktree remove --force x", True), ("git status", False),
-                              ("git commit -m x", False), ("ls -la", False),
-                              ("git push origin feat/x", False)):
-            for sep in ((",", ":"), (", ", ": ")):
-                payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}},
-                                     separators=sep)
-                with self.subTest(command=command, sep=sep):
-                    p = subprocess.run(["sh", "-c", h["command"]], input=payload, text=True,
-                                       capture_output=True, env=dict(os.environ, HOME=home),
-                                       timeout=10)
-                    self.assertEqual(p.returncode, 0, p.stderr)
-                    self.assertEqual(bool(p.stdout), asks, p.stdout)
-                    if asks:
-                        self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]
-                                         ["permissionDecision"], "ask")
-
     def test_the_handoff_gate_runs_on_gh_calls_and_fails_closed(self):
         # The gate refuses ready, merge and non-draft create while the handoff is stale. Its
         # prefilter passes any command naming the word gh (an alias such as `gh ship 5` names no

@@ -365,9 +365,9 @@ def git_env():
 
 class Repo:
     """The repository one git call runs in, read through objects and the index only (and the
-    protected worktree files, hashed here). bare_ok: take a bare repo too, its git dir for top."""
+    protected worktree files, hashed here)."""
 
-    def __init__(self, protected, deadline, cwd, git_dir=None, work_tree=None, bare_ok=False):
+    def __init__(self, protected, deadline, cwd, git_dir=None, work_tree=None):
         self.git = next((g for g in SYSTEM_GITS if os.path.isfile(g)), None)
         if not self.git:
             raise Refuse("no system git to read the repository with")
@@ -378,14 +378,7 @@ class Repo:
             self.base.append(f"--git-dir={git_dir}")
         if work_tree:
             self.base.append(f"--work-tree={work_tree}")
-        self.bare = False
-        try:
-            out = self.run("rev-parse", "--absolute-git-dir", "--show-toplevel").split("\n")
-        except Refuse:
-            if not bare_ok or self.run("rev-parse", "--is-bare-repository") != "true":
-                raise
-            self.bare = True
-            out = [self.run("rev-parse", "--absolute-git-dir")] * 2
+        out = self.run("rev-parse", "--absolute-git-dir", "--show-toplevel").split("\n")
         if len(out) < 2 or not out[1]:
             raise Refuse(f"{cwd} is not in a repository with a working tree")
         self.git_dir, self.top = out[0], out[1]
