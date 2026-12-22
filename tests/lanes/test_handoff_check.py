@@ -772,6 +772,23 @@ class Lane(Check):
         self.git("fetch", "-q", "origin")
         self.assertNotIn("unpushed commit", self.check(cwd=self.path)[1])
 
+    def test_a_base_no_ref_can_be_fails_without_a_traceback(self):
+        # A hand-edited config: the count against its base raised, so no check was reported.
+        self.finish()
+        (cfg,) = self.config_files()
+        text = self.read(cfg)
+        good = 'base = "origin/main"\n'
+        self.assertIn(good, text)
+        for bad in ("base = 5\n", 'base = "origin/ma\\u0000in"\n', "base = [unclosed\n"):
+            self.write(cfg, text.replace(good, bad))
+            for mode in ((), ("--gate",), ("--closing",)):
+                with self.subTest(bad=bad, mode=mode):
+                    code, out = self.check(self.path, *mode)
+                    self.assertEqual(code, 1, out)
+                    self.assertNotIn("Traceback", out)
+                    self.assertIn("FAIL  pushed: ", out)
+                    self.assertIn(cfg, out)
+
     def test_a_planted_head_name_falls_back_to_lane_json_s_branch(self):
         # The admin dir is sandbox-writable: a name valid_branch refuses is never used or shown.
         self.commit("chart.txt", "axis\n", cwd=self.path)
