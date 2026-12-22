@@ -300,7 +300,7 @@ def main():
         for line in failed_logs:
             print(line)
     if not finished:
-        print("INCOMPLETE: some tests never ran, so compare this run with no other")
+        print("INCOMPLETE: this run did not finish, so compare it with no other")
     slowest = sorted(((f.result()[1], job) for job, f in runs.items()), reverse=True)[:5]
     print("slowest:", ", ".join(f"{n}/{p} {took:.0f} s" for took, (n, p) in slowest))
     print(f"SUITES exit {int(not passed)}")

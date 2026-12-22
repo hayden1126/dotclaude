@@ -46,8 +46,8 @@ For CI, ask the same questions: what runs concurrently, what skips by path, what
 Run them with `python3 tests/run_suites.py <suite> ...` from the repo root, under `lane lock suite`, with `run_in_background`. Read the result from the script's own lines, never from an agent's retelling.
 
 - The last line is `SUITES exit N`. Without it, the run didn't finish, whatever else it printed.
-- `INCOMPLETE` means some tests never ran, so don't compare that run with another.
-- Files run apart, so a failure that one file causes in another stays hidden. `--plain` shows it: use it for `lane trial` before ready.
+- `INCOMPLETE` means a test never ran or a process ended wrongly, so don't compare that run with another.
+- Files run apart, so a failure that one file causes in another stays hidden. `--plain` shows it, so the trial before ready uses it: `lane trial --run "python3 tests/run_suites.py --plain <suite>"`, one `--run` per suite, with no `lane lock suite` around or inside it (the trial holds that lock).
 
 ## Quoting a time
 
