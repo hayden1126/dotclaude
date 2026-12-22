@@ -31,7 +31,8 @@ Files, in $XDG_STATE_HOME/dotclaude/improver (0700, each file 0600), never in a 
 
 Known limits: main sessions only, never a subagent's own transcript; this device's sessions only;
 command patterns read the text of a command, so `sh -c '...'` and `git checkout FILE` pass unseen,
-and a discard in a throwaway repo counts like any other; a forked session (/branch) repeats its
+and a discard in a throwaway repo counts like any other; most PR texts are `unseen`, since sessions
+edit them by script before publishing; a forked session (/branch) repeats its
 parent's history under its own id, so both count it (no call id was in two files over 30 days,
 2026-12-21: dedupe by call id if forks become common); a guard that let a call through because it crashed leaves nothing in a transcript to count.
 Stdlib only."""
@@ -133,9 +134,10 @@ EXPANDS = re.compile(r"(?<!\\)(?:\$[\w({]|`)")
 WRITE_HEREDOC = re.compile(
     r"(?:\bcat\b[^\n]*?(>>?)|\btee\b(\s+-a\b)?)\s*(\"[^\"]*\"|'[^']*'|[^\s<>|;&]+)[^\n]*<<"
     r"|\bcat\s*<<-?\s*[^\s>]+\s*(>>?)\s*(\"[^\"]*\"|'[^']*'|[^\s<>|;&]+)")
-REWRITES = re.compile(r"\b(?:sed\s[^\n;|&]*-i|perl\s+-\w*i|(cp|mv)\s|rm\s|truncate\s|tee\s)[^\n;|&]*")
+REWRITES = re.compile(r"\b(sed|perl|cp|mv|rm|truncate|tee)\s")
+IN_PLACE = re.compile(r"\s-\w*i")
 SCRIPT_WRITES = re.compile(r"\bwrite_text\(|\bwriteFile|\bopen\([^)\n]*['\"][wa]")
-REDIRECT = re.compile(r">>?\s*[\"']?([^\s\"'<>|;&()]+)")
+REDIRECT = re.compile(r"(?:(?<=\s)\d)?>>?\s*[\"']?([^\s\"'<>|;&()]+)")
 PATH = re.compile(r"[\w./$~{}-]+")
 COMMAND_NAME = re.compile(r"<command-name>/?([\w:.-]+)</command-name>")
 HOOK_SCRIPT = re.compile(r"hooks/([\w.-]+)\.sh")
@@ -298,16 +300,21 @@ def note_command(cmd, written):
         fresh[file] = (before + cmd[cmd.find("\n", line) + 1:end])[:WRITTEN_MAX]
     for file in fresh:
         forget(file, written)
-    changed = [m[1] for m in REDIRECT.finditer(text) if m[1] not in fresh]
     written.update(fresh)
+    changed = []
+    for m in REDIRECT.finditer(text):
+        line = text[text.rfind("\n", 0, m.start()) + 1:].partition("\n")[0]
+        if m[1] not in fresh or not HEREDOC.search(line):  # not the heredoc's own
+            changed.append(m[1])
     for m in REWRITES.finditer(text):
-        names = PATH.findall(m[0])
-        if m[0].startswith("tee"):
-            names = [n for n in names if n not in fresh]
+        part = REDIRECT.sub("", segment(cmd, m.start()))
+        if m[1] in ("sed", "perl") and not IN_PLACE.search(part):
+            continue
+        names = [n for n in PATH.findall(part) if m[1] != "tee" or n not in fresh]
         changed += names[-1:] if m[1] == "cp" else names
     if SCRIPT_WRITES.search(cmd):
         changed += PATH.findall(cmd)
-    for file in {f for f in changed if "." in f or "/" in f or f in written}:
+    for file in set(changed):
         forget(file, written)
 
 
@@ -545,7 +552,10 @@ class Session:
             text, at = bare(cmd), 0
             for start, what, found in sorted((m.start(), what, m) for what, pattern in (
                     ("commit", COMMIT), ("pr", PR_TEXT)) for m in pattern.finditer(text)):
-                note_command(cmd[at:start], self.written)  # only what ran before it
+                before = cmd[at:start]  # only what ran before it can be what it publishes
+                if m := HEREDOC.search(cmd, max(at, cmd.rfind("\n", 0, start) + 1), start):
+                    before += cmd[cmd.find("\n", start):heredoc_end(cmd, m.start())]
+                note_command(before, self.written)
                 self.published(what, message_of(found, cmd, text, self.written))
                 at = start
             note_command(cmd[at:], self.written)

@@ -167,6 +167,7 @@ class Commands(unittest.TestCase):
             (f"cat > /m <<'E'\nno rm -rf /m {dash} b\nE\ngit commit -F ./m && cp /m /n", 1, 1),
             (f"cat > /m <<'E'\na {dash} b\nE\ncp /m /n; git commit -F /m", 1, 1),
             (f"cat > /m <<'E'\na {dash} b\nE\ngit commit -F /m; rm /m; git commit -F /m", 1, 1),
+            (f"cat > /m <<'E' && git commit -F /m\na {dash} b\nE", 1, 1),
             (f"cat > /a/m <<'E'\na {dash} b\nE\ngit commit -F /b/m", 0, 0),
             (f"cat > /a/m <<'E'\na {dash} b\nE\ngit commit -F a/m", 1, 1),
             (f"git commit -m ok && git commit -m 'a {dash} b'", 2, 1),
@@ -202,12 +203,16 @@ class Commands(unittest.TestCase):
 
     def test_a_file_rewritten_unseen_is_forgotten(self):
         first = bash("cat > /m <<'E'\na \u2014 b\nE")
-        for command in ("printf ok > /m", "sed -i s/a/b/ /m", "cp /n /m",
+        for command in ("printf ok > /m", "sed -i s/a/b/ /m", "cp /n /m", "cp /n /m 2>/dev/null",
+                        "sed -i 's/\u2014/,/g;s/x/y/g' /m", "sed -i 's|\u2014|,|g' /m",
+                        "sed -i \\\n  -e 's/\u2014/,/' \\\n  /m", "perl -pi -e 's/a/b/;' /m",
                         "python3 -c 'open(\"/m\", \"w\").write(x)'"):
             with self.subTest(command):
                 n = counts(first + bash(f"{command} && git commit -F /m"))
                 self.assertEqual((n.get("commit:unseen"), n.get("emdash:commit")), (1, None))
-        n = counts(first + bash("cat /m") + bash("git commit -F /m"))
+        n = counts(bash("cat > /m <<'E'\nok\nE\necho more >> /m\ngit commit -F /m"))
+        self.assertEqual(n.get("commit:unseen"), 1)
+        n = counts(first + bash("sed -n 1p /m; cp /m /n; ls >/dev/null") + bash("git commit -F /m"))
         self.assertEqual(n.get("emdash:commit"), 1)
 
     def test_one_file_under_two_names(self):
@@ -224,6 +229,8 @@ class Commands(unittest.TestCase):
         publish = bash("gh pr create --title x --body-file ./body.md")
         for before, want in ((call(write), (1, None, 1)), (heredoc + call(edit), (1, None, None)),
                              (call(write) + bash("sed -i s/a/b/ body.md"), (None, 1, None)),
+                             (call(write) + bash("sed -i s/a/b/ /r/x/../body.md; rm -f BODY"),
+                              (1, None, 1)),
                              (heredoc + call({**write, "input": {**write["input"], "content": "ok"}}),
                               (1, None, None))):
             n = counts(before + publish)
