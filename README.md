@@ -968,7 +968,8 @@ need nothing extra.
 - **PreToolUse(`Bash`): `long-runs-check.sh`** (in this repo). Sessions skip the `long-runs` skill
   before heavy runs, so this denies once per session and compaction window until it is loaded, on
   `lane trial`, `lane lock suite` or `gate`, a repo's own `[long_runs] gates` (argv prefixes, never
-  patterns) in `.claude/practices/config.toml`, or a second different whole test suite. A rerun
+  patterns) in `.claude/practices/config.toml`, or a second different whole test suite
+  (`tests/run_suites.py` counts as each suite it names, and `all` as a heavy gate). A rerun
   never counts, nor does a narrowed run (one file, `::`, `-k`, a name filter) or a look at the
   runner (`--version`, `--collect-only`). `lane lock install` and subagents never fire it. A
   replay over 45 days of real sessions put it at 36% of sessions that ran a gate or PR command.

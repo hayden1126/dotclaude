@@ -254,6 +254,11 @@ class Several(Base):
             self.assertEqual((done.returncode, done.stdout), (2, ""), name)
             self.assertIn("no suite", done.stderr)
 
+    def test_a_shortened_option_is_refused(self):  # the long-runs check reads the whole names
+        self.suite()
+        done = self.run_suites("--log", str(self.root / "new"), "s")
+        self.assertEqual((done.returncode, done.stdout), (2, ""))
+
     def test_a_reused_log_dir_is_refused(self):
         self.suite()
         done = self.run_suites("--logs", str(self.root), "s")

@@ -318,16 +318,24 @@ class GenericSuites(Base):
 
     def test_run_suites_counts_each_suite_it_names(self):
         run = "python3 tests/run_suites.py"
-        for n, command in enumerate((f"{run} setup lanes", f"{run} all", f"{run} --jobs 2 all",
+        for n, command in enumerate((f"{run} setup lanes", f"{run} all", f"{run} --jobs 2 all", "python3 -u -X dev tests/run_suites.py all",
                                      "tests/run_suites.py --plain setup lanes")):
             with self.subTest(command=command):
                 self.assertIn("long-runs", self.pre(command, session=f"many{n}"))
-        for command in (f"{run} --help", f"{run} setup", f"{run} --plain --logs /tmp/x setup",
+        for command in (f"{run} all --help", f"{run} setup", f"{run} --jobs 2 setup", f"{run} --plain --logs /tmp/x setup",
                         "./tests/run_suites.py --jobs=2 --root /tmp/y setup",
                         "cat tests/run_suites.py", "python3 tests/other.py setup lanes"):
             with self.subTest(command=command):
                 self.assertIsNone(self.pre(command))
         self.assertIn("long-runs", self.pre(f"{run} lanes"))
+
+    def test_run_suites_and_unittest_name_the_same_suites(self):
+        both = "python3 tests/run_suites.py setup lanes && git commit -m y"
+        self.assertIsNone(self.pre(both))  # left to the practices hook, but counted
+        for command in ("python3 tests/run_suites.py setup",
+                        "python3 -m unittest discover -s tests/lanes -t tests/lanes"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.pre(command))
 
     def test_narrowed_runs_never_count(self):
         for command in ("pytest tests/test_x.py", "pytest tests/test_x.py::test_a",
@@ -365,6 +373,10 @@ class RepoList(Base):
         self.assertIn("long-runs", self.pre("./gate.sh --all", session="a"))
         self.assertIn("long-runs", self.pre("uv run nightly", session="b"))
         self.assertIsNone(self.pre("uv run other", session="c"))
+
+    def test_a_repo_can_list_run_suites(self):
+        self.config_toml('[long_runs]\ngates = ["python3 tests/run_suites.py"]\n')
+        self.assertIn("long-runs", self.pre("python3 tests/run_suites.py setup"))
 
     def test_a_repo_can_list_one_of_its_locks(self):
         self.config_toml('[long_runs]\ngates = ["lane lock quiet"]\n')

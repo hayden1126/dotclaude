@@ -11,8 +11,8 @@ PR command (.lane/artifacts/replay.py in the guards lane). It fires only on:
     but install would have fired in 296 of 443 real sessions, and the lock name doesn't say
     whether the run is long;
   - a second DIFFERENT whole suite in a session, from the generic table below. A rerun never
-    counts, nor does a narrowed run (one test file, `::`, a name filter). `run_suites.py` with
-    `all` or several suites is that many suites in one command, so it fires at first use.
+    counts, nor does a narrowed run (one test file, `::`, a name filter). `run_suites.py`
+    counts as each suite it names, so several fire it at once, and `all` is a heavy gate.
 
 The repo's list is `[long_runs] gates = [...]` in .claude/practices/config.toml: each entry is an
 argv prefix, never a pattern, since a repo writes it. It can only add gates.
@@ -68,6 +68,7 @@ FROM_PRACTICES = ("ADD_VERBS", "AT", "PIP_HEAD", "Budget", "CMD_MAX", "CONFIG_MA
 SKILL = "long-runs"
 LOCKS = ("suite", "gate")
 RUN_SUITES = "run_suites.py"  # dotclaude's tests/run_suites.py, which takes suite names
+RUN_SUITES_VALUES = ("--jobs", "--logs", "--root")
 RULE_ID = "LONG-RUNS"
 GATES_MAX = 50
 GATE_LEN_MAX = 200
@@ -108,8 +109,6 @@ def unwrap(name, args):
             return None
         return unwrap(os.path.basename(rest[0]), args[args.index(rest[0], 1) + 1:])
     if re.fullmatch(r"python[\d.]*", name):
-        if args and os.path.basename(args[0]) == RUN_SUITES:
-            return RUN_SUITES, args[1:]
         return (args[1], args[2:]) if len(args) > 1 and args[0] == "-m" else None
     if name in ("npx", "bunx"):
         rest = [a for a in args if not a.startswith("-")]
@@ -117,6 +116,29 @@ def unwrap(name, args):
     if name in ("pnpm", "yarn", "bundle") and args[:1] == ["exec"] and len(args) > 1:
         return args[1], args[2:]
     return name, args
+
+
+def suites_named(name, args):
+    """The suites a run_suites.py command names; None for any other command, or a look at it."""
+    if re.fullmatch(r"python[\d.]*", name):
+        i = 0
+        while i < len(args) and args[i].startswith("-") and args[i] not in ("-m", "-c", "-"):
+            i += 2 if args[i] in ("-X", "-W") else 1
+        name, args = os.path.basename(args[i]) if i < len(args) else "", args[i + 1:]
+    if name != RUN_SUITES or NOT_A_RUN & set(args):
+        return None
+    return [a for i, a in enumerate(args) if not a.startswith("-")
+            and (i == 0 or args[i - 1] not in RUN_SUITES_VALUES)]
+
+
+def one_suite_each(name, args):
+    """The command, or for run_suites.py the plain unittest run of each suite it names, so that
+    either way of running a suite gives it one key."""
+    named = suites_named(name, args)
+    if named is None:
+        return [(name, args)]
+    return [("python3", ["-m", "unittest", "discover", "-s", f"tests/{n}", "-t", f"tests/{n}"])
+            for n in named]
 
 
 def suite_args(name, args):
@@ -130,9 +152,6 @@ def suite_args(name, args):
         return None
     if name == "pytest" or name in ("tox", "nox", "rspec"):
         return None if narrowed(args) else args
-    if name == RUN_SUITES:
-        return [a for i, a in enumerate(args) if not a.startswith("-")
-                and (i == 0 or args[i - 1] not in ("--jobs", "--logs", "--root"))]
     if name == "unittest":
         if not args or args[0] == "discover" or all(a.startswith("-") for a in args):
             return None if narrowed(args) else args
@@ -199,9 +218,8 @@ def is_heavy(name, args, gates):
                 i += 1
             if lock in LOCKS:
                 return True
-    if (unwrap(name, args) or ("",))[0] == RUN_SUITES:
-        named = suite_args(name, args) or []
-        return named == ["all"] or len(set(named)) > 1
+    if suites_named(name, args) == ["all"]:
+        return True
     return any(name == os.path.basename(g[0]) and args[:len(g) - 1] == g[1:] for g in gates)
 
 
@@ -319,8 +337,9 @@ def check(event):
         return None
     project = PC.bash_project(event)
     gates = repo_gates(project)
-    suites = {suite_key(n, a, rest) for n, a in commands if n
-              and (rest := suite_args(n, a)) is not None}
+    suites = {suite_key(n, a, rest) for name, args in commands if name
+              for n, a in one_suite_each(name, args)
+              if (rest := suite_args(n, a)) is not None}
     heavy = any(n and is_heavy(n, a, gates) for n, a in commands)
     if not (heavy or suites):
         return None

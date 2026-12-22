@@ -244,7 +244,8 @@ def suites_of(root, names, refuse):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
+                                     allow_abbrev=False)
     parser.add_argument("suites", nargs="+", help="dirs of tests/, or all")
     parser.add_argument("--plain", action="store_true", help="one process per suite")
     parser.add_argument("--jobs", type=int, default=JOBS, help=f"processes at once ({JOBS})")
