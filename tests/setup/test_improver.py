@@ -120,7 +120,10 @@ class Commands(unittest.TestCase):
             "lane trial --run 'git push origin b'": [],
             "npx vercel --prod": ["deploy"], "npm run deploy": ["deploy"],
             "psql -c 'select 1'": [], "psql -c 'delete from t'": ["db-write"],
-            "supabase migration list": [],
+            "supabase migration list": [], "npm publish --dry-run": [],
+            "git checkout .; git status": ["discard"], "(cd a && git checkout .)": ["discard"],
+            r"git commit -m 'Don'\''t drop it' && git push origin b && echo 'all done'": ["push"],
+            r"git commit -m 'Don'\''t wait; git push is separate'": [],
             "cat > n.md <<'EOF'\ngit checkout -- a\nEOF": [],
             "cat > n.md <<'EOF'\nx\nEOF\ngit checkout -- a": ["discard"],
             'grep -n "git stash drop" a': [],
@@ -155,6 +158,12 @@ class Commands(unittest.TestCase):
             (f"cat > /m <<'E'\na {dash} b\nE\ncat >> /m <<'E'\nc\nE\ngit commit -F /m", 1, 1),
             (f"cat <<'E' > /m\na {dash} b\nE\ngit commit -F /m", 1, 1),
             (f"tee -a /m <<'E'\na {dash} b\nE\ngit commit -F /m", 1, 1),
+            (f"git commit -m 'Explain the -F flag {dash} now'", 1, 1),
+            (f"git commit -m \"$(cat <<'E'\nuse $(cat x) or $Y {dash} z\nE\n)\"", 1, 1),
+            ('git commit -F - <<< "$MSG"', 0, 0),
+            (f"cat > /m <<'E'\na {dash} b\nE\nsed -i s/a/b/ /m\ngit commit -F /m", 0, 0),
+            (f"cat > /a/m <<'E'\na {dash} b\nE\ngit commit -F /b/m", 0, 0),
+            (f"cat > /a/m <<'E'\na {dash} b\nE\ngit commit -F a/m", 1, 1),
             (f"git commit -m ok && git commit -m 'a {dash} b'", 2, 1),
             ("git commit -F /unknown", 0, 0), ("git commit --amend --no-edit", 0, 0),
         ):
@@ -185,6 +194,31 @@ class Commands(unittest.TestCase):
                     result(0, toolDenialKind="permission-rule"), *(result(i) for i in (1, 2, 3)),
                     use(4, "make a0"), result(4)])
         self.assertEqual(n.get("next:same:permission-rule"), 1, n)
+
+    def test_a_file_rewritten_unseen_is_forgotten(self):
+        first = bash("cat > /m <<'E'\na \u2014 b\nE")
+        for command in ("printf ok > /m", "sed -i s/a/b/ /m", "cp /n /m",
+                        "python3 -c 'open(\"/m\", \"w\").write(x)'"):
+            with self.subTest(command):
+                n = counts(first + bash(f"{command} && git commit -F /m"))
+                self.assertEqual((n.get("commit:unseen"), n.get("emdash:commit")), (1, None))
+        n = counts(first + bash("cat /m") + bash("git commit -F /m"))
+        self.assertEqual(n.get("emdash:commit"), 1)
+
+    def test_who_refused(self):
+        old = 'PreToolUse:Agent hook error: [bash "$HOME/.claude/hooks/a-guard.sh" || exit 2]: '
+        gone = "b-guard missing, failed or timed out: this command is blocked"
+        for text, want in {
+            f"PreToolUse:Bash hook error: [command hook 4]: {gone}": ("b-guard", True),
+            f"PreToolUse:Bash hook error: {gone}": ("b-guard", True),
+            f"{old}no": ("a-guard", False), f"{old}a-guard could not run": ("a-guard", True),
+            f"PreToolUse:Bash hook error: [t || {{ echo \"hooks/b-guard.sh missing, failed or timed "
+            "out\"; }]: denied": ("b-guard", False),
+            "PreToolUse:Edit hook error: [practices:L2:x:S-1:a/b.ts] no": ("practices:L2:x", False),
+            "Permission denied": (None, False),
+        }.items():
+            with self.subTest(text):
+                self.assertEqual(ic.tag_of(text), want)
 
     def test_a_failed_commit_says_nothing(self):
         recs = bash("git commit -m x")
@@ -307,6 +341,14 @@ class Collect(RunTest):
             self.session(f"new{i}", [{k: v for k, v in r.items() if k != "permissionDecision"}
                                      for r in ic.sample()], timestamp="2026-01-08T10:00:00Z")
         self.assertIn("the newest 20 sessions hold no permission decisions", self.cli("collect")[2])
+
+    def test_a_lost_entrypoint_fails(self):
+        for change in ({}, {"entrypoint": "renamed"}):
+            for i in range(ic.FORMAT_MIN):
+                self.session(f"old{i}")
+                self.session(f"new{i}", [{**{k: v for k, v in r.items() if k != "entrypoint"}, **change}
+                                         for r in ic.sample()], timestamp="2026-01-08T10:00:00Z")
+            self.assertIn("don't say whether a person ran them", self.cli("collect")[2])
 
     def test_a_short_look_back_loses_no_days(self):
         self.session("old")

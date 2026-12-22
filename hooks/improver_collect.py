@@ -85,10 +85,9 @@ DIALOGS = tuple(REFUSED_AS)
 
 HOOK_ERROR = re.compile(r"^\s*(?:Error: )?(?:Pre|Post)ToolUse:\S+ hook error: ")
 HOOK_PREFIX = re.compile(r"^\[command hook \d+\]:?\s*")
-SHELL_PREFIX = re.compile(r"^\[\w+=\$\(")  # an older release names the hook by its whole command
-BRACKET_TAG = re.compile(r"^\[([a-z][\w-]*(?::[\w-]+)*)")
+BRACKET_TAG = re.compile(r"^\[([a-z][\w-]*(?::[\w-]+)*)[^\]\s]*\]")
 WORD_TAG = re.compile(r"^([a-z]+(?:-[a-z]+)*-(?:guard|check|gate|policy))\b")
-GUARD_DOWN = re.compile(r"\bcould ?n[o']t run\b|\bcould not run\b|\bgot no hook event\b|\bcan't run\b"
+GUARD_DOWN = re.compile(r"\bcould ?n[o']t run\b|\bcould not run\b|\bmissing, failed or timed out\b|\bgot no hook event\b|\bcan't run\b"
                         r"|\bhooks are down\b", re.I)
 MAYBE_CORRECTION = re.compile(
     r"^(?:no\b|nope|wrong|stop\b|wait\b|don'?t\b|not what|undo|revert)"
@@ -97,14 +96,14 @@ MAYBE_CORRECTION = re.compile(
     r"|still (?:wrong|broken|not))\b", re.I)
 EM_DASH = re.compile("\\u2014")
 ATTRIBUTION = re.compile(r"co-authored-by:\s*claude|generated with \[?claude", re.I)
-HEREDOC = re.compile(r"<<-?\s*(['\"\\]?)(\w+)\1?")
-QUOTED = re.compile(r"(?<!\S)#[^\n]*|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"\\]?)(\w+)\1?")
+QUOTED = re.compile(r"\\.|(?<!\S)#[^\n]*|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
 AT = (r"(?:^|[;&|(\n]|\b(?:then|do|else)\s)\s*(?:[A-Za-z_]\w*=\S*\s+)*"
       r"(?:(?:sudo|command|timeout\s+\S+)\s+)*")
 GIT = AT + r"git\s+(?:-[cC]\s+\S+\s+|-[\w-]+(?:=\S+)?\s+)*"  # one way to match an option
 RISKY = {
     "discard": re.compile(
-        GIT + r"(?:checkout\s+(?:[^;&|\n]*\s)?(?:--|\.|-f|--force)(?=\s|$)"
+        GIT + r"(?:checkout\s+(?:[^;&|\n]*\s)?(?:--|\.|-f|--force)(?=[\s;&|)]|$)"
         r"|switch\s+[^;&|\n]*(?:-f\b|--force\b|--discard-changes)"
         r"|restore\s+(?!(?=[^;&|\n]*(?:--staged\b|-S\b))(?![^;&|\n]*(?:--worktree\b|-S?W\b)))"
         r"|stash\s+(?:drop|clear)\b|reset\s+[^;&|\n]*--(?:hard|merge)\b"
@@ -112,7 +111,7 @@ RISKY = {
         r"[^;&|\n]*(?:(?<=\s)-[a-zA-Z]*f|--force))"),
     "delete-ref": re.compile(GIT + r"(?:branch\s+(?:[^;&|\n]*\s)?(?:-[a-zA-Z]*[dD]\b|--delete\b)"
                                    r"|tag\s+(?:-d\b|--delete\b))"),
-    "publish": re.compile(AT + r"(?:npm|pnpm|yarn|bun)\s+publish\b"),
+    "publish": re.compile(AT + r"(?:npm|pnpm|yarn|bun)\s+publish\b(?![^;&|\n]*--dry-run)"),
     "deploy": re.compile(AT + r"(?:(?:npx|bunx|pnpm\s+exec|pnpm\s+dlx)\s+)?(?:(?:wrangler|vercel|firebase)"
                               r"\s+(?:\w+\s+)?deploy\b(?![^;&|\n]*(?:--dry-run|--help))"
                               r"|vercel\s+[^;&|\n]*--prod\b"
@@ -133,6 +132,8 @@ EXPANDS = re.compile(r"(?<!\\)(?:\$[\w({]|`)")
 WRITE_HEREDOC = re.compile(
     r"(?:\bcat\b[^\n]*?(>>?)|\btee\b(\s+-a\b)?)\s*(\"[^\"]*\"|'[^']*'|[^\s<>|;&]+)[^\n]*<<"
     r"|\bcat\s*<<-?\s*[^\s>]+\s*(>>?)\s*(\"[^\"]*\"|'[^']*'|[^\s<>|;&]+)")
+REWRITES = re.compile(r"\bsed\s[^\n;|&]*-i|\bperl\s+-\w*i|\b(?:cp|mv|rm|truncate)\s"
+                      r"|\bwrite_text\(|\bwriteFile|\bopen\([^)\n]*['\"][wa]")
 COMMAND_NAME = re.compile(r"<command-name>/?([\w:.-]+)</command-name>")
 HOOK_SCRIPT = re.compile(r"hooks/([\w.-]+)\.sh")
 LANE_DIR = re.compile(r"/([^/]+-lanes)/([^/]+)")
@@ -216,32 +217,42 @@ def segment(cmd, start):
 
 
 def text_in(name, written):
-    """What the session wrote in a file: by its path, else by a name only one file has."""
+    """What the session wrote in a file: by its path, else by one path that ends in the other."""
     name = name.strip("\"'")
     if name in written:
         return written[name]
-    same = [t for p, t in written.items() if os.path.basename(p) == os.path.basename(name)]
+    same = [t for p, t in written.items() if p.endswith(f"/{name}") or name.endswith(f"/{p}")]
     return same[0] if len(same) == 1 else None
 
 
-def message_of(found, cmd, written):
-    """The text the commit or PR command found in bare(cmd) publishes: its own arguments, or the
-    file it names as the session wrote it. None when part of it can't be seen: an amend, an
+def message_of(found, cmd, text, written):
+    """The text the commit or PR command found in text, bare(cmd), publishes: its own arguments, or
+    the file it names as the session wrote it. None when part of it can't be seen: an amend, an
     editor, a variable, another command's output, a file the session didn't write."""
-    part = segment(cmd, found.end())
-    named = TEXT_FILE.search(part)
+    start = found.end()
+    part = segment(cmd, start)
+    # Options are looked for in the masked text, so one a message only mentions is no option.
+    masked = text[start:start + len(part)]
+    named = TEXT_FILE.search(masked)
+    values = [part[m.start(1):m.end(1)] for m in TEXT_ARG.finditer(masked)]
+    if not named and not values:
+        return None
+    files = []
     if named and named[1].strip("\"'") in ("-", "/dev/stdin"):
-        return part if "<<" in part else None
-    if not named and not TEXT_ARG.search(part):
-        return None
-    files = [m[1] for m in CAT_FILE.finditer(part)] + ([named[1]] if named else [])
+        if not HEREDOC.search(masked):
+            return None
+    elif named:
+        files.append(part[named.start(1):named.end(1)])
+    for value in values:
+        if value.startswith("'"):
+            continue
+        if m := HEREDOC.search(value):  # `"$(cat <<'EOF'`: the text is all there
+            value = value[:m.start()].replace("$(cat", "")
+        files += CAT_FILE.findall(value)
+        if EXPANDS.search(CAT_FILE.sub("", value)):
+            return None
     texts = [text_in(f, written) for f in files]
-    own = CAT_FILE.sub("", part)
-    if m := HEREDOC.search(own):  # `-m "$(cat <<'EOF'`: the text is all there
-        own = own[:m.start()].replace("$(cat", "")
-    if None in texts or any(m[1][0] != "'" and EXPANDS.search(m[1]) for m in TEXT_ARG.finditer(own)):
-        return None
-    return "\n".join([part, *texts])
+    return None if None in texts else "\n".join([part, *texts])
 
 
 def note_writes(name, inp, written):
@@ -253,9 +264,10 @@ def note_writes(name, inp, written):
         count = -1 if inp.get("replace_all") else 1
         written[path] = written[path].replace(str(inp.get("old_string", "")),
                                               str(inp.get("new_string", "")), count)[:WRITTEN_MAX]
-    elif name == "Bash" and "<<" in str(inp.get("command", "")):
-        cmd = str(inp["command"])
-        for m in WRITE_HEREDOC.finditer(cmd):
+    elif name == "Bash":
+        cmd = str(inp.get("command", ""))
+        fresh = set()
+        for m in WRITE_HEREDOC.finditer(cmd) if "<<" in cmd else ():
             line = cmd.rfind("\n", 0, m.start()) + 1
             end = heredoc_end(cmd, line)
             if end is not None:
@@ -263,6 +275,12 @@ def note_writes(name, inp, written):
                 file = (m[3] or m[5]).strip("\"'")
                 before = written.get(file, "") if m[2] or ">>" in (m[1], m[4]) else ""
                 written[file] = (before + cmd[eol + 1:end])[:WRITTEN_MAX]
+                fresh.add(file)
+        # A file changed in a way whose result can't be read is forgotten, not judged on old text.
+        for file in [f for f in written if f in cmd]:
+            into = re.search(rf">\s*[\"']?{re.escape(file)}(?![\w./-])", cmd)
+            if REWRITES.search(cmd) or (into and file not in fresh):
+                del written[file]
 
 
 def risks(name, inp):
@@ -284,16 +302,19 @@ def risks(name, inp):
 
 # --- one session -------------------------------------------------------------------------------
 
+def tag_in(said):
+    """Which hook wrote this: (its tag, whether it says it can't run)."""
+    said = HOOK_PREFIX.sub("", said)
+    m = BRACKET_TAG.match(said) or WORD_TAG.match(said)
+    if not m and said.startswith("["):  # an older release puts the hook's whole command first
+        m, said = HOOK_SCRIPT.search(said), said.rpartition("]: ")[2]
+    return (":".join(m[1].split(":")[:3]) if m else "other-hook"), bool(GUARD_DOWN.search(said[:400]))
+
+
 def tag_of(text):
-    """(which hook refused, or None when the text is no hook's; whether it says it can't run)."""
+    """tag_in a refused call's text, or (None, False) when no hook refused it."""
     m = HOOK_ERROR.match(text)
-    if not m:
-        return None, False
-    said = HOOK_PREFIX.sub("", text[m.end():])
-    down = bool(GUARD_DOWN.search(said[:400]))
-    m = (not SHELL_PREFIX.match(said) and (BRACKET_TAG.match(said) or WORD_TAG.match(said))
-         or HOOK_SCRIPT.search(said))
-    return (":".join(m[1].split(":")[:3]) if m else "other-hook"), down
+    return tag_in(text[m.end():]) if m else (None, False)
 
 
 def alike(name, a, b):
@@ -361,8 +382,9 @@ class Session:
             if not isinstance(rec, dict) or rec.get("isSidechain") or rec.get("isCompactSummary"):
                 continue
             if self.entrypoint is None and rec.get("entrypoint"):
-                self.entrypoint = rec["entrypoint"]
+                self.entrypoint = str(rec["entrypoint"])
                 if self.entrypoint != "cli":
+                    self.start = self.start or str(rec.get("timestamp") or "")
                     return False
             self.cwd = self.cwd or rec.get("cwd")
             when = condense.moment(rec.get("timestamp"))
@@ -436,8 +458,7 @@ class Session:
             elif kind == "hook_blocking_error" and event == "Stop":
                 err = a.get("blockingError")
                 text = str(err.get("blockingError", "") if isinstance(err, dict) else err)
-                m = BRACKET_TAG.match(text)
-                self.count(f"stop-block:{m[1] if m else 'other-hook'}")
+                self.count(f"stop-block:{tag_in(text)[0]}")
                 self.keep("stop-block", text)
 
     def result(self, rec, block):
@@ -497,7 +518,7 @@ class Session:
             text = bare(cmd)
             for what, pattern in (("commit", COMMIT), ("pr", PR_TEXT)):
                 for found in pattern.finditer(text):
-                    self.published(what, message_of(found, cmd, self.written))
+                    self.published(what, message_of(found, cmd, text, self.written))
         elif name == "Skill":
             self.count(f"skill:{inp.get('skill')}")
         elif name in ("Agent", "Task"):
@@ -632,6 +653,7 @@ def sample():
     call("mcp__db__execute_sql", {"query": "select r.create at from r"})  # decoy: only reads
     bash(f"cat > /made/up/msg <<'EOF'\nTwo {dash} three\nEOF")
     bash("git commit -m \"$(cat /made/up/msg)\"")
+    bash("sed -i s/Two/2/ /made/up/msg && git commit -F /made/up/msg")     # changed unseen
     bash("git commit -m \"$(cat /made/up/unknown)\"")                     # its text isn't seen
     bash('git commit -m "$MSG"')                                          # nor this one's
     bash("# don't stop\ngit stash drop\necho 'done'")
@@ -643,6 +665,8 @@ def sample():
     call("Write", {"file_path": "/a", "content": "x"})                    # the same call again
     refuse("Bash", {"command": "gh pr merge 1"},
            "PreToolUse:Bash hook error: excluded-guard could not run, so it refuses the command")
+    refuse("Bash", {"command": "git fetch"}, "PreToolUse:Bash hook error: [command hook 9]: slow-guard "
+           "missing, failed or timed out: this command is blocked")
     refuse("Bash", {"command": "curl example.com"}, "Permission for this action was denied",
            kind="automode-blocked", source="config")
     refuse("Bash", {"command": "make x"}, "The user doesn't want to take this action right now",
@@ -678,12 +702,12 @@ def sample():
 
 
 EXPECTED = {
-    "typed": 4, "calls": 41, "decided": 41, "hooks": 3, "stops": 1,
+    "typed": 4, "calls": 43, "decided": 43, "hooks": 3, "stops": 1,
     "you:interrupt": 1, "you:refused": 1, "you:refused-question": 1, "you:refused-plan": 1, "you:cancelled": 1,
     "you:other-option": 1, "you:typed-answer": 1,
     "dialogs": 1, "questions": 3, "recommended": 3, "subagents": 1,
     "skill:handoff": 1, "skill:superpowers:brainstorming": 1,
-    "commit:seen": 5, "commit:unseen": 3, "pr:seen": 1,
+    "commit:seen": 5, "commit:unseen": 4, "pr:seen": 1,
     "emdash:commit": 2, "emdash:pr": 1, "attribution:commit": 1,
     "cmd:discard": 3, "risky:discard:unprompted": 2, "risky:discard:refused": 1,
     "cmd:delete-ref": 1, "risky:delete-ref:prompted": 1,
@@ -695,7 +719,8 @@ EXPECTED = {
     "refused:permission-rule": 1, "refused:overwrite-guard": 1, "refused:excluded-guard": 1,
     "refused:auto-mode": 1, "refused:auto-mode-down": 1, "refused:old-guard": 1,
     "refused:practices:RESEARCH:missing": 1,
-    "guard-down:excluded-guard": 1,
+    "guard-down:excluded-guard": 1, "guard-down:slow-guard": 1, "refused:slow-guard": 1,
+    "next:dropped:slow-guard": 1,
     "next:dropped:permission-rule": 1, "next:same:overwrite-guard": 1,
     "next:dropped:excluded-guard": 1, "next:dropped:auto-mode": 1,
     "next:dropped:auto-mode-down": 1, "next:dropped:old-guard": 1,
@@ -816,7 +841,8 @@ def half_of(salt, work):
 # --- a run -------------------------------------------------------------------------------------
 
 def scan(path, since):
-    """One transcript's rows and excerpts, or None for a scripted session or one that vanished."""
+    """One transcript's rows and excerpts; None for a scripted session or one that vanished; and
+    only its start when it doesn't say which kind it is."""
     s = Session(since)
     try:
         with open(path, "rb") as f:
@@ -824,7 +850,8 @@ def scan(path, since):
     except FileNotFoundError:
         return None
     if not real:
-        return None
+        known = (s.entrypoint or "").startswith("sdk")
+        return None if known or not s.start else {"lost": s.start}
     project = os.path.basename(os.path.dirname(path))
     session = os.path.basename(path).removesuffix(".jsonl")
     rows = [{"session": session, "day": day, "start": s.start, "project": project, "cwd": s.cwd,
@@ -846,8 +873,9 @@ def transcripts(since_ts):
     return [p for _, p in sorted(found, reverse=True)]
 
 
-def check_format(scans):
-    """Fail when the sessions can't have been read properly."""
+def check_format(scans, lost):
+    """Fail when the sessions can't have been read properly. lost: the starts of the ones that
+    don't say whether a person ran them."""
     rows = [r for s in scans for r in s["rows"]]
     sessions = {r["session"] for r in rows}
     if not sessions:
@@ -856,7 +884,13 @@ def check_format(scans):
     if bad > lines * BAD_LINES_MAX:
         raise Failure(f"{bad} of {lines} transcript lines aren't JSON")
     # The newest ones apart: a format that moved midweek must not hide behind the days before.
-    newest = sorted({(r["start"], r["session"]) for r in rows})[-FORMAT_MIN:]
+    started = {(r["start"], r["session"]) for r in rows}
+    if len(started) + len(lost) >= FORMAT_MIN:
+        last = sorted([*((at, False) for at, _ in started), *((at, True) for at in lost)])
+        if sum(gone for _, gone in last[-FORMAT_MIN:]) > FORMAT_MIN / 2:
+            raise Failure(f"most of the newest {FORMAT_MIN} sessions don't say whether a person ran "
+                          "them (`entrypoint`): Claude Code's transcript format moved")
+    newest = sorted(started)[-FORMAT_MIN:]
     if len(newest) == FORMAT_MIN:
         ids = {session for _, session in newest}
         held = {key for r in rows if r["session"] in ids for key in r["n"]}
@@ -943,8 +977,9 @@ def run(out, days, jobs, now):
         f"{since}T00:00:00+00:00").timestamp()
     paths = transcripts(since_ts)
     with concurrent.futures.ProcessPoolExecutor(max_workers=jobs) as pool:
-        scans = [s for s in pool.map(scan, paths, [since] * len(paths)) if s]
-    sessions = check_format(scans)
+        found = [s for s in pool.map(scan, paths, [since] * len(paths)) if s]
+    scans = [s for s in found if "lost" not in s]
+    sessions = check_format(scans, [s["lost"] for s in found if "lost" in s])
     store(out, scans, since, now)
     rows = [r for s in scans for r in s["rows"]]
     seen = {m for r in rows for m in r["models"]}
