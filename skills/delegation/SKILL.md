@@ -81,7 +81,7 @@ be stopped; `delegation-ledger audit` flags it.
 **When a denial arrives,** it names a rule and an intent. The agent reports it in
 `blocked_actions` with that intent. If the work really needs it, you run it yourself in the
 main thread. Your `git push` from another directory (`git -C x push`) doesn't match the
-exclusion, so it fails on the missing credential; retry it outside the sandbox.
+exclusion, and inside the sandbox it has no credential: run it with the sandbox off the first time.
 
 **Subagent or teammate?** A subagent, almost always. Don't pass `name`: a named spawn
 silently becomes an agent-team teammate, so the spawn guard denies it. To talk to a subagent

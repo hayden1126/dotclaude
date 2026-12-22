@@ -81,10 +81,9 @@ If the user says one isn't installed, do that job plainly and say so: for `/demo
 | **Keep** | The click on anything reaching `main`. Browser check at both widths (390 and at least 1024 wide). No secrets in the repo. Spend-capped keys. |
 | **Add** | The clock. A taste check at each checkpoint. The demo script written first. |
 
-One gate stays when dotclaude's hooks are installed: its handoff gate refuses `gh pr ready`, and a `gh pr create` without `--draft`, unless the worktree that has the PR's branch checked out holds a `STATUS.md` newer than its last commit. The gate has no exemption for this mode. So, right before each of those calls and after the last commit, in that worktree:
-- **No `STATUS.md` there:** write one with the heading `## Notes for next session` and one bullet under it that points at `DEMO.md`. Before writing it, add `STATUS.md` to the file `git rev-parse --git-path info/exclude` prints, so it never ships, and log that line in `ACCESS.md`, so it gets undone.
-- **One this mode made:** rewrite that line.
-- **The repo's own:** never replace it. Update its next step, and commit it if git tracks it.
+One gate stays when dotclaude's hooks are installed, with no exemption for this mode: its handoff gate refuses `gh pr ready`, and `gh pr create` without `--draft`, until the worktree that has the PR's branch is committed and pushed and holds a current `STATUS.md`. The refusal says what is missing, so follow it, with these limits:
+- **Never replace a `STATUS.md` the repo already has.** Update its next step, commit it if git tracks it, and push. If git neither tracks nor ignores it, ask the user which it should be. In a lane, the record is `.lane/STATUS.md` instead.
+- **With none, make a stub that never ships.** First add `STATUS.md` to the file `git rev-parse --git-path info/exclude` prints and log that in `ACCESS.md`, so it gets undone. Commit and push everything else. Then write the stub: the heading `## Notes for next session` and one bullet that points at `DEMO.md`. Write it again after any later commit, before the next of those calls.
 
 `DEMO.md` is the one durable state file; `EVENT.md` holds only facts about the event, and `PITCH.md` only the pitch plan. Code that later moves into a shipping repo goes through the full cycle first.
 
