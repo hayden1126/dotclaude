@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 
+import _down
 import _host
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -298,8 +299,43 @@ class Guard(Fixture):
         self.assertDenied(self.fire("y" * 6000), "read-proof")
         self.assertNotIn("error", self.log())
 
-    def test_fails_open(self):
-        # Bad input, and a state dir that can't be written: the Write goes through.
+    def test_a_guard_that_cannot_run_denies_overwrites_only(self):
+        empty, new = os.path.join(self.tmp, "empty"), os.path.join(self.tmp, "new")
+        self.write(empty, "")
+        spaced = os.path.join(self.tmp, "a b \u00e9.md")
+        self.write(spaced, "x")
+        odd = os.path.join(self.tmp, 'new"q')
+
+        def write(path, content="x"):
+            return {"tool_name": "Write", "cwd": self.tmp,
+                    "tool_input": {"content": content, "file_path": path}}
+
+        def bash(command):
+            return {"tool_name": "Bash", "cwd": self.tmp, "tool_input": {
+                "command": command, "description": "a -> b"}}
+        fake = f'"file_path": "{new}", "tool_name": "Bash" > tee'  # text inside the content
+        cases = {
+            "existing": (write(self.file), True), "quoted text": (write(self.file, fake), True),
+            "spaced": (write(spaced), True), "undecoded": (write(odd), True),
+            "new": (write(new), False), "new, quoted text": (write(new, fake), False),
+            "empty": (write(empty), False), "device": (write("/dev/null"), False),
+            "edit": ({"tool_name": "Edit", "tool_input": {"file_path": self.file}}, False),
+            "no path": ({"tool_name": "Write", "tool_input": {}}, False)}
+        for c in ("echo x > f", "echo x >f", "a >| f", "a &> f", "a >&1.log", "ls | tee f",
+                  "ls\ntee f", "a >> b; c > d", "a 2>&1 > f", ">&2 >&2 " * 9000 + "> f"):
+            cases["bash " + c[-20:]] = (bash(c), True)
+        for c in ("ls", "a >> f", "a 2>&1", "a >&2; b", "a > /dev/null 2>&1", "echo committee",
+                  "a >&2\nb", "wc <> f", ">&2 " * 20000):
+            cases["bash pass " + c[:20]] = (bash(c), False)
+        env = dict(os.environ, XDG_STATE_HOME=self.state)
+        results = _down.run(self.tmp, "overwrite-guard.sh",
+                            {n: e for n, (e, _) in cases.items()}, env)
+        _down.check(self, results, {n: d for n, (_, d) in cases.items()})
+        self.assertIn("deny cannot-run Write it ran past 4 s", self.log())
+        for key, (_, _, secs) in results.items():
+            self.assertLess(secs, 5, key)  # the hook's own timeout, which allows
+
+    def test_garbage_names_no_call_so_it_passes(self):
         p = subprocess.run(["bash", HOOK], input="not json", capture_output=True, text=True,
                            env=dict(os.environ, XDG_STATE_HOME=self.state), timeout=10)
         self.assertEqual((p.returncode, p.stdout), (0, ""))
@@ -921,11 +957,11 @@ class BashGuard(Fixture):
 
     def test_python_skips_the_lexer_without_a_write(self):
         # The lexer module is broken: a command left with no > once the harmless forms are cut
-        # never loads it; one with > does, fails open and logs the error.
+        # never loads it; one with > does, is denied (fail closed) and logs the error.
         run = self.hooks_copy(lexer="raise RuntimeError('broken')\n")
         self.assertEqual(run("wc -l <> notes.md"), "")   # the shim lets <> by; python cuts it
         self.assertEqual(self.log(), "")
-        self.assertEqual(run(f"echo x > {self.NAME}"), "")
+        self.assertIn("could not judge", run(f"echo x > {self.NAME}"))
         self.assertIn("error", self.log())
 
 def load_guard():

@@ -307,5 +307,16 @@ class RelayRecipe(unittest.TestCase):
         self.assertIn("with every character but a letter or digit turned into `-`", flat(text(*SKILL)))
 
 
+class ReadmeAsks(unittest.TestCase):
+    def test_the_readme_names_every_lane_init_flag_that_asks(self):
+        asks = json.loads(text("settings.json"))["permissions"]["ask"]
+        flags = {m.group(1) for a in asks
+                 if (m := re.fullmatch(r"Bash\(lane init \*(--[\w-]+)\*\)", a))}
+        self.assertIn("--setup", flags)
+        (line,) = re.findall(r"^- `lane init (--.*?), `lane done --abandon`", text("README.md"),
+                             re.M | re.S)
+        self.assertEqual(set(re.findall(r"--[\w-]+", line)), flags)
+
+
 if __name__ == "__main__":
     unittest.main()

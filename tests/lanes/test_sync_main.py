@@ -1467,6 +1467,76 @@ class SyncMain(LanesRepo):
         self.assertIn("fsck", p.stderr)
         self.assertEqual(self.read(os.path.join(self.main, "hooks", "x.sh")), REAL)
 
+    def test_a_corrupt_object_no_ref_reaches_still_refuses(self):
+        # fsck gets the merge as its head: it must still hash every object, not only those the
+        # merge reaches.
+        self.land({"hooks/x.sh": REAL})
+        blob = self.evil_blob()
+        path = os.path.join(self.common, "objects", blob[:2], blob[2:])
+        os.chmod(path, 0o644)
+        with open(path, "wb") as f:
+            f.write(zlib.compress(b"blob %d\0" % len(REAL) + REAL.encode()))
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("git fsck finds damage", p.stderr)
+        self.assertIn(f"{blob[:2]}/{blob[2:]}", p.stderr)
+        self.assertNotIn("hint:", p.stderr)  # eight of them came before the finding, ten are shown
+
+    def around_fsck(self, first=None, during=contextlib.nullcontext):
+        """(patches, runs) for sync_in: each fsck runs inside during(), and the first one gives
+        first in place of its answer, when set. runs lists the args of each."""
+        runs = []
+
+        def patches(mod):
+            real = mod.sgit
+
+            def sgit(args, *a, **k):
+                if args[0] != "fsck":
+                    return real(args, *a, **k)
+                runs.append(args)
+                with during():
+                    p = real(args, *a, **k)
+                return first if first and len(runs) == 1 else p
+            return [mock.patch.object(mod, "sgit", sgit)]
+        return patches, runs
+
+    def test_a_reflog_entry_fsck_has_no_object_for_is_no_damage(self):
+        # A lane's rebase wrote objects and reflog lines after fsck listed the objects: "invalid
+        # reflog entry" stopped the lead's chain (2026-12-20).
+        self.land({"hooks/x.sh": REAL})
+        with open(os.path.join(self.common, "logs", "refs", "heads", "pr7"), "a") as f:
+            f.write(f"{self.git('rev-parse', 'pr7').strip()} {'ab' * 20} T <t@t> 1700000000 "
+                    "+0000\trebase\n")
+        p = self.sync("7")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_a_ref_moved_while_fsck_runs_is_no_damage(self):
+        # The same race through a ref: a commit made after fsck listed the objects reads as
+        # missing. On every run here, so a retry alone wouldn't pass.
+        self.land({"hooks/x.sh": REAL})
+        ref = os.path.join(self.common, "refs", "heads", "racing")
+
+        @contextlib.contextmanager
+        def racing():
+            self.write(ref, "ab" * 20 + "\n")
+            try:
+                yield
+            finally:
+                os.unlink(ref)
+        patches, runs = self.around_fsck(during=racing)
+        rc, out, err = self.sync_in("7", patches=patches)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(runs), 1)
+
+    def test_an_fsck_that_fails_once_runs_again(self):
+        # A repack can move a pack from under it: only a finding that stays is damage.
+        self.land({"hooks/x.sh": REAL})
+        moved = subprocess.CompletedProcess([], 2, "", "error: packfile moved\n")
+        patches, runs = self.around_fsck(first=moved)
+        rc, out, err = self.sync_in("7", patches=patches)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(runs), 2)
+
     def test_a_moved_main_ref_is_ignored(self):
         proven = self.land({"hooks/x.sh": REAL})
         # A lane points refs/heads/main at a commit of its own (no PR merged it).

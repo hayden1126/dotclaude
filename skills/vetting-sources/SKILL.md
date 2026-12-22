@@ -65,7 +65,7 @@ For an executive PDF: strip every internal reference (file paths, fact ids, meth
 
 ## Delegate, do not reimplement
 
-`ebook-extract` / `browser-reader-extract` for raw text with page markers · `dispatching-parallel-agents` for the fan-out · `research-discipline` for how to search · `research-sourcing` for source provenance (inline its contract, never fork it) · `technical-writing` for report prose · `staged-reader-review` for report QA · `deck-production` if the brief becomes a deck.
+`ebook-extract` / `browser-reader-extract` for raw text with page markers · `delegation` for the fan-out · `research-discipline` for how to search · `research-sourcing` for source provenance (inline its contract, never fork it) · `technical-writing` for report prose · `staged-reader-review` for report QA · `deck-production` if the brief becomes a deck.
 
 ## Common Mistakes
 
