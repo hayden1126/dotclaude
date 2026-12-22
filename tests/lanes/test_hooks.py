@@ -176,6 +176,15 @@ class Guard(LanesRepo):
         alias, records = os.path.join(self.tmp, "notes.md"), os.path.join(self.tmp, "records")
         os.symlink(os.path.join(lane, "STATUS.md"), alias)
         os.symlink(os.path.join(lane, ".lane"), records)
+        # A repo whose .lane links out of it, and one whose git dir isn't named .git.
+        out, linked = os.path.join(self.tmp, "out"), os.path.join(self.tmp, "linked")
+        os.makedirs(out)
+        self.git("init", "-q", linked, cwd=self.tmp)
+        os.makedirs(os.path.join(linked, ".git", "lanes"))
+        os.symlink(out, os.path.join(linked, ".lane"))
+        apart, gitdir = os.path.join(self.tmp, "apart"), os.path.join(self.tmp, "gitdir")
+        self.git("init", "-q", "--separate-git-dir", gitdir, apart, cwd=self.tmp)
+        os.makedirs(os.path.join(gitdir, "lanes", "a"))
         bad = os.path.join(self.tmp, "bad")
         os.makedirs(bad)
         self.write(os.path.join(bad, ".git"), "junk\n")
@@ -191,6 +200,10 @@ class Guard(LanesRepo):
             "through a link": (edit(os.path.join(link, "STATUS.md")), True),
             "linked file": (edit(alias), True),
             "below a linked record": (edit(os.path.join(records, "a", "b.md")), True),
+            "record linked out": (edit(os.path.join(linked, ".lane", "a.md"), linked), True),
+            "separate git dir": (edit(os.path.join(gitdir, "lanes", "a", "lane.json")), True),
+            "separate git dir, status": (edit(os.path.join(apart, "STATUS.md")), True),
+            "in a git dir": (edit(os.path.join(gitdir, "description")), False),
             "cli data": (edit(self.cli_data), True), "main status": (edit(self.status), True),
             "lane status": (edit(os.path.join(lane, "STATUS.md")), True),
             "unreadable .git": (edit(os.path.join(bad, "STATUS.md")), True),

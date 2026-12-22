@@ -8,7 +8,7 @@
 # This shim passes the event on stdin to the module beside this script's real path, run by
 # python3 -I for at most 4 s (the hook's own timeout is 5 s). It FAILS CLOSED for lane files:
 # when the module can't run, fails (git missing or failing included), runs out of time or prints
-# something that isn't JSON, it denies a write to one of those three places in a repo with lanes,
+# no verdict's JSON, it denies a write to one of those three places in a repo with lanes,
 # found without git or python, and passes every other edit. An empty event names no call, so it
 # passes. Denies and errors go to $XDG_STATE_HOME/dotclaude/lane-guard.log.
 set -uo pipefail
@@ -37,11 +37,15 @@ named() {
 }
 
 # guarded PATH: whether an absolute path is a lane file of a repo with lanes. The repo is the
-# nearest dir above holding .git; a worktree's .git file names <common-dir>/worktrees/<id>.
+# nearest dir above holding .git; a worktree's .git file names <common-dir>/worktrees/<id>. A git
+# dir itself (HEAD and objects) counts too: a submodule's or a separate one isn't named .git.
 guarded() {
     local p=$1 d=${1%/*} common="" real line=""
     while :; do
-        if [ -d "$d/.git" ]; then
+        if [ -f "$d/HEAD" ] && [ -d "$d/objects" ]; then
+            common=$d
+            break
+        elif [ -d "$d/.git" ]; then
             common=$d/.git
             break
         elif [ -f "$d/.git" ]; then
@@ -116,7 +120,8 @@ rc=$?
 (( rc == 124 )) && fallback "it ran past 4 s"
 (( rc == 0 )) || fallback "its module failed or is missing, exit $rc"
 [[ -z $out ]] && exit 0
-printf '%s' "$out" | python3 -I -c 'import json, sys; json.loads(sys.stdin.read())' \
-    >/dev/null 2>&1 || fallback "its output is not JSON"
+# The module prints one json.dumps line. Its shape is checked here, not by a second python3 as
+# excluded-guard.sh does: that one would run past the 4 s limit.
+[[ $out == '{"hookSpecificOutput": {'*'}}' ]] || fallback "its output is not a verdict"
 printf '%s\n' "$out"
 exit 0

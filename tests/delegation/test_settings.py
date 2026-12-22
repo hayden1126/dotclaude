@@ -1568,10 +1568,29 @@ class GuardLinesWithNoShim(unittest.TestCase):
     def test_overwrite_guard(self):
         self.check("overwrite-guard", [
             ("Bash", {"command": c}, rc) for c, rc in (
-                ("echo x > f", 2), ("ls | tee f", 2), ("ls", 0), ("a >> f 2>&1", 0),
+                ("echo x > f", 2), ("ls | tee f", 2), ("tee f < g", 2), ("teeth", 0), ("ls", 0), ("a >> f 2>&1", 0),
                 ("a > /dev/null", 0), ("echo committee", 0))] + [
             ("Write", {"file_path": p, "content": 'x "file_path": "/etc/passwd" >'}, rc)
             for p, rc in ((self.full, 2), (self.full + ".new", 0), (self.home + '/a"b', 2))])
+
+    def test_the_lines_read_the_event_with_no_cat_on_path(self):
+        # `i=$(cat)` came back empty there, and an empty event passes.
+        tools = os.path.join(self.home, "tools")
+        os.makedirs(tools)
+        for name in ("bash", "sh", "grep", "sed"):
+            os.symlink(shutil.which(name), os.path.join(tools, name))
+        env = dict(os.environ, HOME=self.home, PATH=tools)
+        for guard, event in (
+                ("delete-guard", {"tool_name": "Bash", "tool_input": {
+                    "command": "rm x", "dangerouslyDisableSandbox": True}}),
+                ("overwrite-guard", {"tool_name": "Bash", "tool_input": {"command": "a > b"}}),
+                ("lane-guard", {"tool_name": "Edit", "tool_input": {
+                    "file_path": "/x/.lane/a.md"}})):
+            with self.subTest(guard=guard):
+                (cmd,) = [c for c in commands("PreToolUse") if guard in c]
+                p = subprocess.run([shutil.which("sh"), "-c", cmd], input=json.dumps(event),
+                                   capture_output=True, text=True, env=env, timeout=10)
+                self.assertEqual(p.returncode, 2, p.stderr)
 
     def test_lane_guard(self):
         self.check("lane-guard", [

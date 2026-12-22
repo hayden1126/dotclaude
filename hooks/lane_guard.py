@@ -105,9 +105,11 @@ def linked_record(path: str) -> str | None:
 
 
 def git_above(target: str) -> bool:
-    """Whether a dir above target holds a .git, so git should have found a repo."""
+    """Whether a dir above target holds a .git or is a git dir (its HEAD and objects), so git
+    should have found a repo."""
     d = os.path.dirname(target)
-    while not os.path.lexists(os.path.join(d, ".git")):
+    while not (os.path.lexists(os.path.join(d, ".git"))
+               or all(os.path.exists(os.path.join(d, name)) for name in ("HEAD", "objects"))):
         if (up := os.path.dirname(d)) == d:
             return False
         d = up
@@ -131,6 +133,8 @@ def main():
     # part left and may land outside any repo, so neither rule below would see it.
     if (link := linked_record(os.path.normpath(os.path.join(cwd, raw)))) is not None:
         linked_repo = lanelib.resolve(os.path.dirname(link))
+        if linked_repo is None and git_above(link):  # the target may lie outside any repo
+            raise RuntimeError(f"git can't resolve the repo of {link}")
         if linked_repo is not None and os.path.isdir(linked_repo.lanes_dir):
             deny(f"lane-guard: {link} is a symlink, and a lane's record must be a real dir: a "
                  "write through it lands outside the record. Replace the link with a real "

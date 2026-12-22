@@ -7,7 +7,7 @@
 #
 # This shim passes the event on stdin to the module beside this script's real path, run by
 # python3 -I for at most 4 s (the hook's own timeout is 5 s). It FAILS CLOSED for overwrites:
-# when the module can't run, fails, runs out of time or prints something that isn't JSON, it
+# when the module can't run, fails, runs out of time or prints no verdict's JSON, it
 # denies a Write whose target is an existing, non-empty file (or whose path it can't decode) and
 # a Bash command holding a > or a tee outside the harmless forms, and passes anything else. An
 # empty event names no call, so it passes. Denies and errors go to
@@ -100,7 +100,8 @@ rc=$?
 (( rc == 124 )) && fallback "it ran past 4 s"
 (( rc == 0 )) || fallback "its module failed or is missing, exit $rc"
 [[ -z $out ]] && exit 0
-printf '%s' "$out" | python3 -I -c 'import json, sys; json.loads(sys.stdin.read())' \
-    >/dev/null 2>&1 || fallback "its output is not JSON"
+# The module prints one json.dumps line. Its shape is checked here, not by a second python3 as
+# excluded-guard.sh does: that one would run past the 4 s limit.
+[[ $out == '{"hookSpecificOutput": {'*'}}' ]] || fallback "its output is not a verdict"
 printf '%s\n' "$out"
 exit 0
