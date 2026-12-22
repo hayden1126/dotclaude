@@ -80,6 +80,7 @@ Each layer covers what the others can't.
 | Sandbox | `settings.json` `sandbox` | Enforces (OS): the write roots, `denyRead` (the credential barrier, plus tool tokens and shell history), `denyWrite` (the enforcement sources, and the repo files that run outside the sandbox: `statusline/`, `notify-toast.ps1`, `chrome-debug.ps1`, `chrome-bg.ps1` (`bin/chrome-bg` runs it on every start), `codex/`, `tmux/`, `bin/`, `setup-tmux.sh`, `tests/` (the canary runs it), and `setup.sh` with the scripts and lists it installs from; installed from a lane, that checkout's copies too), and the network allowlist. The home PATH and install dirs an excluded command resolves through are Edit deny rules in `permissions.deny` instead, which Claude Code also merges into the sandbox and which bind the Edit and Write tools too (see "The excluded-command guard"). A sandboxed `git switch` or `merge` that touches a `denyWrite` file fails; `git pull` already runs outside. `failIfUnavailable`, and `autoAllowBashIfSandboxed: false`, so Hayden's prompts stay as they were |
 | Excluded-command guard | `hooks/excluded-guard.sh`, `hooks/excluded_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: an excluded command runs only when its cwd resolves to the project's own repository, the other git config it reads and every PATH dir and file its head resolves through are write-protected, and `claude` or `codex` runs from the project root, and a git push forces only in the one pinned lease form ("Force pushes" below). See "The excluded-command guard" below. Fails closed for excluded heads |
 | Protected-path git guard | `hooks/git-protected-guard.sh`, `hooks/git_protected_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: a sandboxed switch, checkout, reset, merge, rebase, cherry-pick, revert, am, stash, restore or bisect that would rewrite a path the sandbox keeps read-only is refused before it half-applies, and a sandboxed pull is refused for a bare `git pull`. See "The protected-path git guard" below. Fails closed for those subcommands |
+| Outward guard | `hooks/outward-guard.sh`, `hooks/outward_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: a deploy or a write to a remote database asks, publishing a package is refused. Fails closed to an ask |
 | Excluded-command check | `hooks/excluded-check.sh` (`excluded_guard.py --session`), a SessionStart entry in `settings.json` (timeout 5) | Observes: what the guard would refuse from the session's project and PATH, shown once per change in its findings. Fails open |
 | Subagent policy | `hooks/subagent-policy.sh`, `skills/delegation/scripts/subagent-policy`, `skills/delegation/policy.toml` | Enforces: see "Subagent policy" below. Fails closed for the tools it polices |
 | Report check | `hooks/report-check.sh`, `skills/delegation/scripts/report-check` | Enforces acceptance: a schema-invalid report from one of our roles, or any subagent's report while one of its own background commands runs, is sent back twice at most between them; a handback (auto mode) let through while a command runs carries a note naming it. Fails open |
@@ -602,6 +603,47 @@ Not covered:
 
 Allow rules on excluded commands sit behind it: an allow rule skips the classifier, and
 `test_settings.py` fails if one covers an excluded command while the guard isn't wired.
+
+### Guard by effect
+
+What a guard does depends on what the action does to the world, not on whether the code can be put
+back (Hayden, 2026-12-22). A deploy can be rolled back, but not what it did to the people using it,
+and a leak can't be recalled. The first line that fits decides:
+
+| The action | Response | Where |
+|---|---|---|
+| is never right in a session: a force push, publishing a package, reading a secret | refused | `settings.json` denies, the outward guard |
+| reaches users, production data or the public: a public push, a deploy, a database write, a merge | asks Hayden each time, even when it can be reverted | `push_guard.py`, the outward guard, `settings.json` asks (the MCP `apply_migration` and `deploy_edge_function` tools included) |
+| is local, but loses something held nowhere else | to be kept, with no prompt | not built yet: beyond the `settings.json` denies (`git reset --hard`, `git clean -f`), a git command that discards local work has no guard |
+| is local and loses nothing | runs | |
+| can't be told | asks | each guard |
+
+Why not leave these to auto mode's classifier: it is a model's judgment. Anthropic's own test of it
+missed 17% of real overstepping actions (52 cases, an earlier model), and calls it no replacement
+for careful review of high-stakes work. What the user says can clear its blocks, and a "don't" said
+in chat can be lost to compaction. It stays the net under everything these rules don't name.
+
+Why not prompt for everything: a prompt answered yes nearly every time guards little. Over 89 days
+to 2026-12-22 Hayden accepted about 97% of Bash prompts. Prompting for each local git discard would
+have added about 83 prompts in 30 days. Replaying the same history, the outward guard would have
+asked 18 times in the last 30: 8 workflow dispatches (6 of them one day's test), 5 reruns of a
+push's run, and 5 others.
+
+The outward guard lists what is safe, and asks on what it doesn't know: a list of the dangerous
+forms missed one in each of three reviews. It names each tool's reads and local forms, and asks on
+the rest, a command the tool gains later included. gh is the exception: most of its commands are
+everyday ones with their own rules, so the guard lists those that ask. For `gh run rerun` it asks
+GitHub what set the run off, and passes a pull request's checks alone: the rerun of a push to main
+can be a deploy.
+
+These stop accidents, not a hostile session: any session can put a deploy in
+a script file, a `bash -c` with an expansion or a heredoc into a shell. The sandbox and the
+credential barrier are the boundary. Each module's docstring lists its limits.
+
+`ed-pull` runs outside the sandbox with no prompt, and keeps that (reviewed 2026-12-22): its one
+request helper only sends GETs to one fixed host, with proxies ignored and redirects refused; it
+writes only under `./sources/ed`, through directory fds that follow no symlink; it takes no output
+path; and no error or output holds the token.
 
 ### The protected-path git guard
 
