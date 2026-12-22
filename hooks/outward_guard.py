@@ -1,0 +1,299 @@
+"""PreToolUse(Bash) guard for commands whose effect leaves this machine: a deploy, a write to a
+remote database, a published package. hooks/outward-guard.sh runs it.
+
+The test is the effect, not the code. A deploy can be rolled back and a migration reverted, but not
+what they did to the people using the app meanwhile, so these ask Hayden each time, whatever the
+auto-mode classifier thinks (Hayden, 2026-12-22). Publishing a package is refused: a session has no
+reason to, and a published version can't be recalled. docs/delegation.md, "Guard by effect", has
+the rule this is one part of; push_guard.py asks for public pushes, and settings.json for the MCP
+tools that apply a migration or deploy a function.
+
+Each simple command of the line is read (bash_words.calls), through npx, bunx, `pnpm dlx` and the
+like, with a version suffix dropped (`npx wrangler@4 deploy`). A permission rule can't do this: it
+matches text from the start, and would stop `wrangler deploy --dry-run` too, the common use.
+PROGRAMS lists what asks. A verb is looked for at the start of the words that aren't options, read
+twice: with the word after an option taken as its value (`wrangler --config f deploy`), and not
+(`wrangler --verbose deploy`). --help, --version and --dry-run pass, and so does --local where a
+tool has it. psql passes when its host is this machine (no host at all is a local socket), and asks
+for any other host and for one it can't read. A verb the shell expands asks.
+
+Accepted limits (accidents, not an adversary, are the target): a deploy inside a script file, a
+Makefile, an alias, xargs, ssh, docker or `npx -c`, or a package script by a name without `deploy`,
+isn't seen, and neither is one that a merge or a push sets off (those have their own prompts); a
+tool not in PROGRAMS passes; prisma, drizzle-kit and a bare psql take their database from the
+environment or a file, which isn't read: the first two always ask, and psql with no host passes.
+
+judge(event) returns (decision, reason) or None. tests/setup/test_outward_guard.py holds the cases.
+"""
+import importlib.util
+import json
+import os
+import re
+import sys
+from urllib.parse import parse_qs, urlsplit
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+TAG = "[outward]"
+CMD_MAX = 64 << 10
+
+
+def verbs(text):
+    """{verb words: the options of which one must be given, or None} from items `a b c` or
+    `a b c: --x --y`, one a line or comma-separated."""
+    out = {}
+    for item in text.replace("\n", ",").split(","):
+        verb, colon, needs = item.partition(": ")
+        if verb.strip():
+            out[tuple(verb.split())] = tuple(needs.split()) if colon else None
+    return out
+
+
+PROGRAMS = {
+    "wrangler": verbs("""deploy, publish, rollback, delete, versions deploy, triggers deploy
+        pages deploy, pages publish, secret put, secret delete, secret bulk
+        versions secret put, versions secret delete, versions secret bulk
+        pages secret put, pages secret delete, pages secret bulk
+        d1 execute: --remote, d1 migrations apply: --remote, d1 delete, d1 time-travel restore
+        kv key put: --remote, kv key delete: --remote, kv bulk put: --remote
+        kv bulk delete: --remote, r2 object put: --remote, r2 object delete: --remote"""),
+    "netlify": verbs("deploy, env:set, env:unset, env:import"),
+    "firebase": verbs("""deploy, hosting:channel:deploy, hosting:clone, hosting:disable
+        functions:delete, firestore:delete, database:set, database:update, database:push
+        database:remove"""),
+    "flyctl": verbs("deploy, launch, secrets set, secrets unset, secrets deploy, apps destroy"),
+    "railway": verbs("up, deploy, redeploy, down"),
+    "heroku": verbs("""container:release, rollback, releases:rollback, config:set, config:unset
+        pg:push, pg:reset, apps:destroy"""),
+    "gcloud": verbs("""run deploy, run services update, run services update-traffic
+        run services delete, app deploy, functions deploy"""),
+    "eas": verbs("submit, update, build: --auto-submit --auto-submit-with-profile"),
+    "gh": verbs("workflow run, release create, repo edit: --visibility, repo create: --public"),
+    "supabase": verbs("""db push, db reset: --linked --db-url, migration up: --linked --db-url
+        migration down: --linked --db-url, migration repair, functions deploy, functions delete
+        secrets set, secrets unset, config push, projects delete"""),
+    "prisma": verbs("migrate deploy, db push"),
+    "drizzle-kit": verbs("push, migrate"),
+}
+ALIASES = {"fly": "flyctl", "ntl": "netlify", "eas-cli": "eas", "firebase-tools": "firebase",
+           "netlify-cli": "netlify", "vc": "vercel"}
+# vercel deploys on any first word that isn't one of its commands, and on none, so what passes is
+# listed.
+VERCEL_READS = {"alias ls", "bisect", "build", "certs", "dev", "domains", "env ls", "env pull",
+                "env list", "git", "help", "init", "inspect", "link", "list", "login", "logout",
+                "logs", "ls", "project", "projects", "pull", "switch", "teams", "whoami"}
+PUBLISH = {"npm": verbs("publish"), "pnpm": verbs("publish"), "bun": verbs("publish"),
+           "yarn": verbs("publish, npm publish"), "cargo": verbs("publish"),
+           "uv": verbs("publish"), "poetry": verbs("publish"), "twine": verbs("upload"),
+           "gem": verbs("push")}
+RUNNERS = {"npx", "bunx", "pnpx"}
+MANAGERS = {"npm", "pnpm", "yarn", "bun"}
+RUN_VERBS = {"npm": {"exec", "x"}, "pnpm": {"dlx", "exec"}, "yarn": {"dlx", "exec"},
+             "bun": {"x"}}
+DEPLOY_SCRIPT = re.compile(r"(^|:)deploy(?![a-z])")
+HEADS = set(PROGRAMS) | set(ALIASES) | set(PUBLISH) | RUNNERS | {"vercel", "psql"}
+NAMES = re.compile(r"(?<![\w-])(" + "|".join(sorted(map(re.escape, HEADS), key=len, reverse=True))
+                   + r")(?![\w-])")
+QUIET = {"--help", "--version", "--dry-run", "--dry-run=true", "--dryRun"}
+HERE_HOSTS = re.compile(r"localhost|127(\.\d+){3}|::1|0\.0\.0\.0|/.*|")
+EXPANSION = re.compile(r"[$`]|%(?:SUBST|ANSI|ARITH)%")
+
+
+def bash_words():
+    """hooks/bash_words.py, compiled from its source: python3 -I keeps the hooks dir off
+    sys.path, and no .pyc is read."""
+    path = os.path.join(HERE, "bash_words.py")
+    with open(path, encoding="utf-8") as f:
+        source = f.read()
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_file_location("bash_words",
+                                                                                 path))
+    exec(compile(source, path, "exec"), mod.__dict__)  # noqa: S102 (our own module)
+    return mod
+
+
+def readings(args):
+    """The words of args that aren't options, twice: all of them, and without the one after each
+    option, which may be its value. Every word after a `--` counts in both."""
+    whole, bare, after = [], [], False
+    for i, a in enumerate(args):
+        if a == "--":
+            rest = args[i + 1:]
+            return whole + rest, bare + rest
+        if a.startswith("-") and len(a) > 1:
+            after = "=" not in a
+            continue
+        whole.append(a)
+        if not after:
+            bare.append(a)
+        after = False
+    return whole, bare
+
+
+def matched(table, args):
+    """The verb of table that args start with, or None."""
+    flags = {a.split("=", 1)[0] for a in args if a.startswith("-")}
+    for words in readings(args):
+        for verb, needs in table.items():
+            if tuple(words[:len(verb)]) == verb and (needs is None or flags & set(needs)):
+                return " ".join(verb)
+    return None
+
+
+def unwrap(name, args):
+    """(program, its args) for what a package runner runs, else (name, args)."""
+    if name in RUN_VERBS:
+        i = next((i for i, a in enumerate(args) if not a.startswith("-")), None)
+        if i is None:
+            return name, args
+        if args[i] in RUN_VERBS[name]:
+            args = args[i + 1:]
+        elif name in ("pnpm", "yarn") and program(args[i]) in set(PROGRAMS) | {"vercel"}:
+            args = args[i:]  # both run a package's program by its bare name
+        else:
+            return name, args
+    elif name not in RUNNERS:
+        return name, args
+    # The program is the first word that isn't an option; `-p x` and `--package x` name a package
+    # to fetch, so the word after them isn't it.
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in ("-p", "--package", "--prefix", "-w", "--workspace", "--filter",
+                              "-F", "-C", "--dir", "--cwd") else 1
+    return (program(args[i]), args[i + 1:]) if i < len(args) else (name, [])
+
+
+def program(word):
+    """A package or path word's program name: no version, no scope dir, no path."""
+    word = re.sub(r"(?<=.)@[^/]*$", "", word)
+    base = os.path.basename(word)
+    return ALIASES.get(base, base)
+
+
+def judge_call(name, args, prefix):
+    """("deny" | "ask", what it does) for one simple command, or None."""
+    name, args = unwrap(name, args)
+    name = ALIASES.get(name, name)
+    said = " ".join([name, *args])
+    said = said if len(said) <= 80 else said[:77] + "..."
+    if name == "psql":  # its -h is the host
+        where = psql_host(args, dict(prefix))
+        return ("ask", f"psql opens a database on {where}") if where else None
+    if QUIET & set(args) or "-h" in args:
+        return None
+    if name in PUBLISH and matched(PUBLISH[name], args):
+        return "deny", f"`{said}` publishes a package, which can't be recalled"
+    if name in MANAGERS:
+        script = next((w for w in readings(args)[1] if w not in ("run", "run-script")), "")
+        # `pnpm deploy` copies a package to a local folder; npm has no such command
+        builtin = name in ("npm", "pnpm") and not {"run", "run-script"} & set(args)
+        if DEPLOY_SCRIPT.search(script) and not builtin:
+            return "ask", f"`{said}` runs a deploy script"
+        return None
+    if name == "vercel":
+        reads = any(words and (words[0] in VERCEL_READS or " ".join(words[:2]) in VERCEL_READS)
+                    for words in readings(args))
+        return None if reads or "-v" in args else ("ask", f"`{said}` deploys or changes a live app")
+    if name not in PROGRAMS or "--local" in args:
+        return None
+    if name == "gcloud":
+        args = [a for a in args if a not in ("alpha", "beta")]
+    verb = matched(PROGRAMS[name], args)
+    if verb:
+        return "ask", f"`{name} {verb}` changes something live, or publishes it"
+    first = next(iter(readings(args)[0]), "")
+    if EXPANSION.search(first):
+        return "ask", f"`{said}` takes its command from a word the shell expands"
+    return None
+
+
+# psql's options that take a value, short and long (psql 16's --help).
+PSQL_SHORT = re.compile(r"-[^hdpUcfvoLFRPT]*([hdpUcfvoLFRPT])(.*)", re.S)
+PSQL_LONG = {"--host", "--dbname", "--port", "--username", "--command", "--file", "--set",
+             "--variable", "--output", "--log-file", "--field-separator", "--record-separator",
+             "--pset", "--table-attr"}
+
+
+def psql_host(args, env):
+    """Where psql connects, when that isn't this machine; else "". Never the whole URL, which may
+    hold a password."""
+    unread = "a host that can't be read"
+    if {"--help", "--version", "-V", "-?"} & set(args):
+        return ""
+    given, pos, i = {}, [], 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        short = None if a.startswith("--") else PSQL_SHORT.fullmatch(a)
+        name, eq, value = a.partition("=")
+        if a.startswith("--"):
+            taken = name in PSQL_LONG and not eq
+        elif short:
+            name, value = {"h": "--host", "d": "--dbname"}.get(short[1], short[1]), short[2]
+            taken = not value
+        else:
+            if not a.startswith("-"):
+                pos.append(a)
+            continue
+        if taken:
+            value, i = (args[i] if i < len(args) else ""), i + 1
+        given[name] = value
+    host = given.get("--host", env.get("PGHOST", ""))
+    target = given.get("--dbname") or (pos[0] if pos else "")
+    if EXPANSION.search(target) or EXPANSION.search(host) or \
+            re.search(r"\bservice\s*=", target) or "PGSERVICE" in env:
+        return unread
+    hosts = []
+    if re.match(r"postgres(ql)?://", target):
+        try:
+            url = urlsplit(target)
+            hosts = [url.hostname or "", *parse_qs(url.query).get("host", []),
+                     *parse_qs(url.query).get("hostaddr", [])]
+        except ValueError:
+            return unread
+    elif "=" in target:
+        hosts = [h.strip("'") for h in re.findall(r"\bhost(?:addr)?\s*=\s*(\S+)", target)]
+    hosts = [h for h in hosts if h] or [host]
+    # psql tries a list of hosts in order, so each must be this machine.
+    return next((h for hs in hosts for h in hs.split(",") if not HERE_HOSTS.fullmatch(h)), "")
+
+
+def judge(event):
+    """("deny" | "ask", reason) for a Bash event, or None to let it run."""
+    if event.get("tool_name") not in (None, "Bash"):
+        return None
+    inp = event.get("tool_input")
+    command = inp.get("command") if isinstance(inp, dict) else None
+    if not isinstance(command, str) or not NAMES.search(command):
+        return None
+    why, found = "", []
+    if len(command) > CMD_MAX:
+        why = "the command is too long to read"
+    else:
+        try:
+            found = [v for name, args, prefix, _ in bash_words().calls(command, HEADS, None)
+                     if (v := judge_call(name, args, prefix))]
+        except (ValueError, RecursionError) as e:
+            why = f"the command can't be parsed ({type(e).__name__})"
+    if why:
+        return "ask", (f"{TAG} It names a tool that can deploy, publish or write to a live "
+                       f"service, and {why}, so it needs Hayden's ok.")
+    denied = [text for kind, text in found if kind == "deny"]
+    if denied:
+        return "deny", (f"{TAG} {denied[0]}. No session publishes packages: tell Hayden, who can "
+                        "run it in his own terminal.")
+    if found:
+        return "ask", (f"{TAG} " + "; ".join(text for _, text in found) + ". What it does to the "
+                       "people using it can't be undone, so it needs Hayden's ok.")
+    return None
+
+
+def main():
+    event = json.load(sys.stdin)  # unreadable: raise, and the shim's fallback decides
+    verdict = judge(event) if isinstance(event, dict) else None
+    if verdict:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                                 "permissionDecision": verdict[0],
+                                                 "permissionDecisionReason": verdict[1]}}))
+
+
+if __name__ == "__main__":
+    main()

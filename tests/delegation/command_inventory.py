@@ -435,7 +435,10 @@ PRACTICES_DENY = [
           "python3 -I practices-gate off . --until 2999-01-01"]),
 ]
 
-DENIES = CLAUDE_DENY + PRACTICES_DENY
+# hooks/outward_guard.py refuses the other package managers' publish, and every wrapped form.
+PUBLISH_DENY = [Rule("Bash(npm publish*)", "a published version can't be recalled",
+                     ["npm publish", "npm publish --access public"])]
+DENIES = CLAUDE_DENY + PRACTICES_DENY + PUBLISH_DENY
 
 # The hot path (rule D): calls skills and real use make, which must match an excluded entry and
 # no ask or deny.

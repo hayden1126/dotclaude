@@ -117,6 +117,21 @@ class Baseline(unittest.TestCase):
                   "tests", "setup-thermal-log.sh", "thermal-log-win"):
             self.assertIn("~/dotclaude/" + p, deny)
 
+    def test_the_main_session_s_file_tools_read_no_secret_a_subagent_can_t(self):
+        # The sandbox covers Bash and the policy covers agents, which left the main session's
+        # Read, Grep and Glob. The rules are the policy's list, so the two can't drift, plus the
+        # stores the sandbox hides by itself. A Read rule binds the sandbox too, where /proc must
+        # stay readable.
+        rules = {m[1] for r in S["permissions"]["deny"] if (m := re.fullmatch(r"Read\((.+)\)", r))}
+        builtin = {"~/.gnupg", "~/.okta", "~/.vault-token", "~/.terraform.d/credentials.tfrc.json"}
+        self.assertEqual({r.removesuffix("/**") for r in rules},
+                         set(POLICY["protect"]["read_denied"]) - {"/proc"} | builtin)
+        # A dir's rule needs the /**, and a file's must not have it.
+        self.assertEqual({r.removesuffix("/**") for r in rules if r.endswith("/**")},
+                         {"~/.config/gh", "~/.ssh", "~/.aws", "~/.google_workspace_mcp",
+                          "~/.config/gcloud", "~/.config/.wrangler", "~/.supabase", "~/.azure",
+                          "~/.gnupg", "~/.okta"})
+
     def test_tool_credentials_and_shell_history_are_read_protected(self):
         # Sandbox audit, 2026-10-04. `claude` and `codex` run outside the sandbox, so they
         # still reach their own files.
@@ -764,6 +779,38 @@ class Baseline(unittest.TestCase):
                     if rc:
                         self.assertIn("blocked", p.stderr)
 
+    def test_the_git_backup_guard_runs_on_its_verbs_and_asks_when_missing(self):
+        # It asks, never blocks, on a missing or failed shim: its verbs are everyday ones.
+        (entry,) = [e for e in S["hooks"]["PreToolUse"]
+                    if any("git-backup-guard" in h["command"] for h in e["hooks"])]
+        self.assertEqual(entry["matcher"], "Bash")
+        (h,) = entry["hooks"]
+        self.assertIn('"$t" 4 bash "$HOME/.claude/hooks/git-backup-guard.sh"', h["command"])
+        self.assertNotIn("exit 2", h["command"])
+        self.assertLessEqual(h["timeout"], 5)
+        self.assertTrue(os.access(os.path.join(REPO, "hooks", "git-backup-guard.sh"), os.X_OK))
+        home = tempfile.mkdtemp(prefix="gbg-home-")
+        self.addCleanup(shutil.rmtree, home, True)
+        for command, asks in (("git branch -D x", True), ("cd x && git -C .. tag -d v1", True),
+                              ("git stash drop", True), ("git\tstash clear", True),
+                              ("git update-ref -d refs/heads/x", True),
+                              ("git checkout -- f", True), ("git restore .", True),
+                              ("git worktree remove --force x", True), ("git status", False),
+                              ("git commit -m x", False), ("ls -la", False),
+                              ("git push origin feat/x", False)):
+            for sep in ((",", ":"), (", ", ": ")):
+                payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}},
+                                     separators=sep)
+                with self.subTest(command=command, sep=sep):
+                    p = subprocess.run(["sh", "-c", h["command"]], input=payload, text=True,
+                                       capture_output=True, env=dict(os.environ, HOME=home),
+                                       timeout=10)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    self.assertEqual(bool(p.stdout), asks, p.stdout)
+                    if asks:
+                        self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]
+                                         ["permissionDecision"], "ask")
+
     def test_the_handoff_gate_runs_on_gh_calls_and_fails_closed(self):
         # The gate refuses ready, merge and non-draft create while the handoff is stale. Its
         # prefilter passes any command naming the word gh (an alias such as `gh ship 5` names no
@@ -1336,9 +1383,11 @@ class Inventory(unittest.TestCase):
         self.assertLessEqual({r.rule for r in inv.DENIES}, set(S["permissions"]["deny"]))
         # Every other ask is the git and gh baseline that
         # test_destructive_git_is_denied_and_anything_that_can_reach_main_asks covers, and the
-        # machine overlay's ask, which test_the_machine_overlay_prompts... covers.
-        overlay = "Edit(~/.claude/settings.machine.json)"
-        for rule in set(S["permissions"]["ask"]) - {r.rule for r in inv.ASKS} - {overlay}:
+        # machine overlay's ask, which test_the_machine_overlay_prompts... covers, and the MCP
+        # tools that change a live database or function (tests/setup/test_outward_guard.py).
+        others = {"Edit(~/.claude/settings.machine.json)", "mcp__*__apply_migration",
+                  "mcp__*__deploy_edge_function"}
+        for rule in set(S["permissions"]["ask"]) - {r.rule for r in inv.ASKS} - others:
             self.assertRegex(rule, r"^Bash\((git|gh) ", rule)
 
     def test_raw_samples_ask_and_the_hot_path_does_not(self):

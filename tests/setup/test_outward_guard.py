@@ -1,0 +1,256 @@
+"""hooks/outward-guard.sh: a deploy or a write to a remote database asks, publishing a package is
+refused, and dry runs, local forms and reads pass. No command here runs."""
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HOOK = os.path.join(REPO, "hooks", "outward-guard.sh")
+MODULE = os.path.join(REPO, "hooks", "outward_guard.py")
+
+spec = importlib.util.spec_from_file_location("outward_guard", MODULE)
+O = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(O)
+
+ASKS = """wrangler deploy
+npx wrangler deploy
+npx --yes wrangler@4.154.0 deploy --config server/wrangler.jsonc
+npx -p wrangler wrangler deploy
+pnpm dlx wrangler@latest deploy
+pnpm exec wrangler deploy
+pnpm wrangler deploy
+yarn wrangler deploy
+npm exec -- wrangler deploy
+bunx wrangler rollback
+bun x wrangler rollback
+./node_modules/.bin/wrangler deploy
+wrangler --config f.toml deploy
+wrangler --verbose deploy
+wrangler versions deploy
+wrangler pages deploy dist
+wrangler secret put KEY
+wrangler d1 execute db --remote --command "select 1"
+wrangler d1 migrations apply db --remote
+npx wrangler "$verb"
+vercel
+vercel --prod
+vercel ./site
+npx vercel deploy
+vercel env rm KEY
+netlify deploy --prod
+npx netlify-cli deploy
+firebase deploy --only hosting
+npx firebase-tools deploy
+fly deploy
+flyctl secrets set A=b
+railway up
+heroku config:set A=b
+gcloud run deploy web --image x
+gcloud beta run deploy web
+gcloud --project p app deploy
+eas submit -p ios
+eas build --auto-submit
+gh workflow run deploy.yml
+gh release create v1
+gh repo edit --visibility public
+npm run deploy
+npm run deploy:prod
+pnpm run site:deploy
+yarn deploy
+bun run deploy
+supabase db push
+npx --yes supabase db push
+supabase db reset --linked
+supabase migration up --db-url "$URL"
+supabase functions deploy f
+supabase secrets set A=b
+prisma migrate deploy
+npx prisma db push
+drizzle-kit push
+psql -h db.example.com -c "select 1"
+psql -hdb.example.com
+psql -Ath db.example.com
+psql -U me --host=db.example.com mydb
+psql postgresql://u:p@db.example.com:5432/x
+psql "host=db.example.com dbname=x"
+psql "postgresql://u@localhost/x?host=db.example.com"
+psql -h localhost,db.example.com
+psql "$DATABASE_URL" -Atc "select 1"
+psql service=prod
+PGHOST=db.example.com psql
+cd app && npm run build && npx wrangler deploy
+bash -c "wrangler deploy"
+timeout 60 wrangler deploy
+echo $(wrangler deploy)""".split("\n")
+
+DENIES = """npm publish
+npm publish --access public
+npm --workspace a publish
+pnpm publish
+pnpm -r publish
+yarn publish
+yarn npm publish
+bun publish
+cargo publish
+uv publish
+poetry publish
+twine upload dist/*
+gem push x.gem
+cd pkg && npm publish""".split("\n")
+
+PASSES = """npx wrangler deploy --dry-run --outdir out
+npx wrangler deploy --help
+npx --yes wrangler@4.154.0 deploy --config a/b.jsonc --dry-run --outdir out
+npx wrangler --version
+npx wrangler whoami
+npx wrangler deployments list --name x
+npx wrangler dev w.js
+npx wrangler pages dev dist --port 5404
+npx wrangler d1 execute db --local --command "select 1"
+npx wrangler d1 execute db --command "select 1"
+npx wrangler tail
+vercel --version
+vercel ls
+vercel dev
+vercel env pull
+netlify dev
+firebase emulators:start
+fly logs
+gcloud run services describe web
+gcloud storage ls gs://x
+eas build
+gh workflow list
+gh run list
+gh pr create --draft --title "wrangler deploy"
+gh repo view
+npx supabase status -o json
+npx supabase start
+npx supabase stop
+npx supabase migration up --local
+npx supabase migration up
+npx supabase migration list --local
+supabase db reset
+supabase db push --local
+prisma generate
+prisma migrate dev
+drizzle-kit generate
+psql
+psql --version
+psql mydb
+psql -h 127.0.0.1 -p 5455 -U u -d x -At
+psql -h localhost
+psql -h /var/run/postgresql
+psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -Atc "select 1"
+psql "postgresql:///x"
+psql -c "select 'host=db.example.com'"
+npm run build
+npm run deployment-docs
+npm install wrangler
+npm view wrangler version
+npm pack --dry-run
+pnpm publish --dry-run
+pnpm deploy --filter a out
+npm test
+uv run x.py
+cargo build
+grep -rn "wrangler deploy" .
+echo "npm publish"
+git commit -m "npm publish"
+git log --grep=supabase""".split("\n")
+
+
+class Judge(unittest.TestCase):
+    def verdict(self, command):
+        out = O.judge({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/x"})
+        if out:
+            self.assertTrue(out[1].startswith("[outward]"), out[1])
+        return out and out[0]
+
+    def test_each_command(self):
+        for want, commands in (("ask", ASKS), ("deny", DENIES), (None, PASSES)):
+            for command in commands:
+                with self.subTest(command=command):
+                    self.assertEqual(self.verdict(command), want)
+
+    def test_a_publish_wins_over_a_deploy_on_the_same_line(self):
+        self.assertEqual(self.verdict("wrangler deploy; npm publish"), "deny")
+
+    def test_the_prompt_never_shows_a_password(self):
+        out = O.judge({"tool_name": "Bash", "tool_input": {
+            "command": "psql postgresql://u:hunter2@db.example.com/x"}})
+        self.assertIn("db.example.com", out[1])
+        self.assertNotIn("hunter2", out[1])
+
+    def test_what_can_t_be_read_asks_only_when_it_names_a_tool(self):
+        self.assertEqual(self.verdict("wrangler 'deploy"), "ask")
+        self.assertEqual(self.verdict("wrangler " + "x" * O.CMD_MAX), "ask")
+        self.assertIsNone(self.verdict("ls 'x"))
+
+    def test_a_subagent_and_a_sandbox_off_call_are_judged_too(self):
+        for extra, tool_input in (({"agent_id": "a"}, {}),
+                                  ({}, {"dangerouslyDisableSandbox": True})):
+            out = O.judge({"tool_name": "Bash", **extra,
+                           "tool_input": {"command": "wrangler deploy", **tool_input}})
+            self.assertEqual(out[0], "ask")
+
+
+class Settings(unittest.TestCase):
+    """The settings line: its prefilter passes every command the module stops, and a missing,
+    failed or slow shim asks for what the prefilter passes alone."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="og-")
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.hooks = os.path.join(self.home, ".claude", "hooks")
+        os.makedirs(self.hooks)
+        with open(os.path.join(REPO, "settings.json"), encoding="utf-8") as f:
+            self.settings = json.load(f)
+        (self.hook,) = [h for e in self.settings["hooks"]["PreToolUse"] if e.get("matcher") == "Bash"
+                        for h in e["hooks"] if "outward-guard.sh" in h["command"]]
+
+    def run_line(self, command, seps=(", ", ": ")):
+        event = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/x"},
+                           separators=seps)
+        p = subprocess.run(["sh", "-c", self.hook["command"]], input=event, text=True,
+                           capture_output=True, env=dict(os.environ, HOME=self.home), timeout=20)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"] if p.stdout \
+            else None
+
+    def test_a_missing_shim_asks_for_each_command_the_guard_would_stop(self):
+        for command in ASKS + DENIES:
+            for seps in ((", ", ": "), (",", ":")):
+                with self.subTest(command=command, seps=seps):
+                    self.assertEqual(self.run_line(command, seps), "ask")
+        for command in ("ls", "git status", "npm run build", "npm test", "gh pr view 5",
+                        "git push origin feat/x", "python3 -m unittest"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_line(command))
+
+    def test_the_installed_shim_answers(self):
+        os.symlink(HOOK, os.path.join(self.hooks, "outward-guard.sh"))
+        self.assertEqual(self.run_line("wrangler deploy"), "ask")
+        self.assertEqual(self.run_line("pnpm publish"), "deny")
+        self.assertIsNone(self.run_line("wrangler deploy --dry-run"))
+
+    def test_a_shim_without_its_module_and_a_slow_one_ask(self):
+        path = os.path.join(self.hooks, "outward-guard.sh")
+        shutil.copy(HOOK, path)
+        self.assertEqual(self.run_line("wrangler deploy --dry-run"), "ask")
+        with open(path, "w") as f:
+            f.write("sleep 30\n")
+        self.assertEqual(self.run_line("wrangler deploy --dry-run"), "ask")
+
+    def test_npm_publish_and_the_mcp_routes_have_rules_of_their_own(self):
+        rules = self.settings["permissions"]
+        self.assertIn("Bash(npm publish*)", rules["deny"])
+        self.assertLessEqual({"mcp__*__apply_migration", "mcp__*__deploy_edge_function"},
+                             set(rules["ask"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
