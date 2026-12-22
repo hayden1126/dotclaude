@@ -151,6 +151,13 @@ class Base(unittest.TestCase):
         with open(self.index, "w", encoding="utf-8") as f:
             f.write(lst + "\n")
 
+    def scan_only(self):
+        """Leaves out the prompt every push to a repo that isn't private gets, so "none" says
+        that the scan found nothing."""
+        patch = mock.patch.object(P, "goes_public", lambda *a: "")
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def verdict(self, command, cwd=None):
         return P.classify({"tool_name": "Bash", "tool_input": {"command": command},
                            "cwd": cwd or self.lanes["feat"]})
@@ -837,6 +844,7 @@ class DeviceAddress(Base):
 
     def setUp(self):
         super().setUp()
+        self.scan_only()
         self.lane = self.lanes["feat-x"]
         patch = mock.patch.object(P.socket, "gethostname", lambda: "Zorb-Book.example.net")
         patch.start()
@@ -1314,6 +1322,7 @@ class StaleRecord(Base):
 
     def setUp(self):
         super().setUp()
+        self.scan_only()
         self.lists(WORD)
         self.lane = self.lanes["feat-x"]
 
@@ -1686,6 +1695,72 @@ class StaleRecord(Base):
             self.assertIn("main:defaultBranchRef{name target{oid}}", asked)
             self.assertIn(f'/b{P.LIVE_MAX - 1}"', asked)
             self.assertNotIn(f'/b{P.LIVE_MAX}"', asked)
+
+
+class PublicPush(Base):
+    """A push with no standing OK asks when it goes to a repo GitHub doesn't call private."""
+
+    URL = "https://github.com/o/r.git"
+
+    def setUp(self):
+        super().setUp()
+        self.lane = self.lanes["feat-x"]
+        self.write("x", "1\n", cwd=self.lane)
+        self.commit("work", cwd=self.lane)
+        git("remote", "set-url", "origin", self.URL, cwd=self.main)
+
+    def test_it_names_the_repo_the_branch_and_the_commits(self):
+        for on in (True, False, None):  # opted in or not
+            self.opt_in(on)
+            reason = self.assertKind("ask", "git push origin feat/x", cwd=self.lane)
+            for part in ("feat/x", "1 new commit,", "o/r", "is public"):
+                self.assertIn(part, reason)
+
+    def test_other_spellings_and_places_ask(self):
+        for command, cwd in ((f"git -C {self.lane} push origin feat/x", self.tmp),
+                             ("git push -u origin feat/x", self.lane), ("git push", self.lane),
+                             ("git push origin --tags feat/x", self.lane)):
+            with self.subTest(command=command):
+                self.assertKind("ask", command, cwd=cwd)
+
+    def test_a_private_repo_gets_no_output(self):
+        self.private = True
+        self.assertKind("none", "git push origin feat/x", cwd=self.lane)
+
+    def test_no_answer_from_github_and_another_host_ask(self):
+        self.private = None
+        self.assertIn("isn't known to be private",
+                      self.assertKind("ask", "git push origin feat/x", cwd=self.lane))
+        git("remote", "set-url", "origin", "git@example.org:o/r.git", cwd=self.main)
+        self.assertIn("the remote origin",
+                      self.assertKind("ask", "git push origin feat/x", cwd=self.lane))
+
+    def test_a_folder_on_this_machine_gets_no_output(self):
+        for url in (os.path.join(self.tmp, "origin.git"), "../../origin.git",
+                    f"file://{self.tmp}/origin.git"):
+            git("remote", "set-url", "origin", url, cwd=self.main)
+            self.assertKind("none", "git push origin feat/x", cwd=self.lane)
+
+    def test_one_public_push_url_among_several_asks(self):
+        git("remote", "set-url", "--push", "origin", os.path.join(self.tmp, "o.git"),
+            cwd=self.main)
+        self.assertKind("none", "git push origin feat/x", cwd=self.lane)
+        git("remote", "set-url", "--push", "--add", "origin", self.URL, cwd=self.main)
+        self.assertKind("ask", "git push origin feat/x", cwd=self.lane)
+
+    def test_the_standing_oks_and_a_delete_are_unchanged(self):
+        self.assertKind("pass", "git push origin lane/feat")
+        self.assertKind("pass", "git push origin chore/lead", cwd=self.main)
+        self.assertKind("none", "git push origin --delete feat/x", cwd=self.lane)
+
+    def test_an_unreadable_push_asks_only_with_the_sandbox_off(self):
+        command = "git add x && git push origin feat/x"
+        self.assertKind("none", command, cwd=self.lane)  # no GitHub login in there
+        for private, kind in ((False, "ask"), (True, "none")):
+            self.private = private
+            got = P.classify({"tool_name": "Bash", "cwd": self.lane, "tool_input": {
+                "command": command, "dangerouslyDisableSandbox": True}})
+            self.assertEqual(got[0], kind, got[1])
 
 
 class Warned(Base):

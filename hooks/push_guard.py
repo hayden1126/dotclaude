@@ -80,8 +80,11 @@ that fails or can't run (git failing to say where the push runs, or a lanes conf
 that exists but can't be read, included), gets "ask": the standing OK becomes a permission prompt,
 never a silent run. A passing push gets no output, so settings' `Bash(git push origin *)` allow
 runs it and its asks (`*main*`, `*HEAD*`, `*+*`, a leading flag) still win. A repo not opted in, a
-lane whose record names a branch other than lane/<its id>, or a cwd outside a repo gets none from
-these rules: CLAUDE.md's prose rule stands there, except while a lane is flagged (above). A shared
+lane whose record names a branch other than lane/<its id>, or a cwd outside a repo has no standing
+OK, and there a push asks when it goes to a repo GitHub doesn't call private (goes_public: the
+prompt names the repo, the branches and the number of commits). A push to a private repo or to a
+folder on this machine gets no output, and CLAUDE.md's prose rule stands there, except while a lane
+is flagged (above). A shared
 lane that has switched off lane/<its id> asks. When the flags can't be listed (no passwd home, so
 no state dir, or a flag dir that won't list), every push from every repo asks: the lane CLI finds
 its state dir by $XDG_STATE_HOME or ~ and may have written a flag there.
@@ -1192,6 +1195,44 @@ def holds_now(top, remote, roots):
         + [c for _, tips in said_of for oid in tips for c in commit_at(top, oid)]
 
 
+def local_folder(url):
+    """Whether a push URL is a folder on this machine, which publishes nothing."""
+    return url.startswith(("/", "./", "../", "~", "file://")) or ":" not in url
+
+
+def goes_public(read, cwd, off):
+    """What a push with no standing OK would publish, for its prompt, or "" when every place it
+    goes to is private on GitHub or a folder here (Hayden's pick, 2026-12-20: an approval in chat
+    alone let these run). read is one_push's answer. With None the command can't be read, and
+    only one with the sandbox off (off) reaches GitHub, so each remote set in cwd counts."""
+    if read:
+        s = sent(*read)
+        if not s.revs:
+            return ""  # a delete, which settings.json asks for, or a name git will refuse
+        pushes = [(s.remote, s)]
+    elif off:
+        pushes = [(r, None) for r in dict.fromkeys(
+            [*git(cwd, "remote").decode("utf-8", "replace").split(), unnamed_remote(cwd)])]
+    else:
+        return ""
+    for remote, s in pushes:
+        for url in urls(s.top if s else cwd, remote, "--push"):
+            if local_folder(url) or repo_private(url):
+                continue
+            place = "/".join(github_repo(url) or ()) or f"the remote {remote}"
+            state = "is public" if said(url) is False else "isn't known to be private"
+            if s is None:
+                return f"the command can't be read, and {place} {state}"
+            try:
+                n = int(git(s.top, "rev-list", "--count", *s.revs, "--not", *s.bound, "--"))
+                count = f"{n} new commit{'' if n == 1 else 's'}"
+            except GitFail:  # out of time: the prompt still says where it goes
+                count = "commits not counted"
+            names = ", ".join(cut(list(dict.fromkeys(s.names)))) or "what it names"
+            return f"{names}, {count}, to {place}, which {state}"
+    return ""
+
+
 def has_lists():
     """Whether there are private denylists to scan for, unreadable ones included."""
     try:
@@ -1233,6 +1274,13 @@ def classify(event):
         if no_repo(e):
             return kind, reason
         warnings = [f"not scanned: the pushed commits can't be read ({e})"]
+    if kind == "none":  # after the scan, which needs the time more
+        try:
+            public = goes_public(read, cwd, inp.get("dangerouslyDisableSandbox") is True)
+        except GitFail as e:
+            public = f"where this push goes can't be read ({e})"
+        if public:
+            kind, reason = "ask", f"{TAG} A push can't be taken back once it is public: {public}."
     if not warnings:
         return kind, reason
     note = "" if read else " (the command can't be read for sure, so this is HEAD's range here)"
