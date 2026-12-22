@@ -34,7 +34,8 @@ command patterns read the text of a command, so `sh -c '...'` and `git checkout 
 and a discard in a throwaway repo counts like any other; most PR texts are `unseen`, since sessions
 edit them by script before publishing; a forked session (/branch) repeats its
 parent's history under its own id, so both count it (no call id was in two files over 30 days,
-2026-12-21: dedupe by call id if forks become common); a guard that let a call through because it crashed leaves nothing in a transcript to count.
+2026-12-21: dedupe by call id if forks become common); a guard that let a call through
+because it crashed leaves nothing in a transcript to count.
 Stdlib only."""
 import argparse
 import collections
@@ -88,7 +89,8 @@ HOOK_ERROR = re.compile(r"^\s*(?:Error: )?(?:Pre|Post)ToolUse:\S+ hook error: ")
 HOOK_PREFIX = re.compile(r"^\[command hook \d+\]:?\s*")
 BRACKET_TAG = re.compile(r"^\[([a-z][\w-]*(?::[\w-]+)*)[^\]\s]*\]")
 WORD_TAG = re.compile(r"^([a-z]+(?:-[a-z]+)*-(?:guard|check|gate|policy))\b")
-GUARD_DOWN = re.compile(r"\bcould ?n[o']t run\b|\bcould not run\b|\bmissing, failed or timed out\b|\bgot no hook event\b|\bcan't run\b"
+GUARD_DOWN = re.compile(r"\bcould ?n[o']t run\b|\bcould not run\b|\bmissing, failed or timed out\b"
+                        r"|\bgot no hook event\b|\bcan't run\b"
                         r"|\bhooks are down\b", re.I)
 MAYBE_CORRECTION = re.compile(
     r"^(?:no\b|nope|wrong|stop\b|wait\b|don'?t\b|not what|undo|revert)"
@@ -120,7 +122,8 @@ RISKY = {
     "db-write": re.compile(AT + r"(?:(?:npx|bunx)\s+)?supabase\s+(?:db\s+(?:push|reset)|migration\s+up)\b"),
     "push": re.compile(GIT + r"push\b(?![^;&|\n]*--dry-run)"),
 }
-SQL_WRITE = re.compile(r"(?:^|[;()'\"\n])\s*(?:insert\s+into|update\s+\S+\s+set|delete\s+from|drop\s+\w+|alter\s+\w+"
+SQL_WRITE = re.compile(r"(?:^|[;()'\"\n])\s*(?:insert\s+into|update\s+\S+\s+set|delete\s+from|drop\s+\w+"
+                       r"|alter\s+\w+"
                        r"|create\s+\w+|truncate|grant|revoke)\b", re.I)
 PSQL = re.compile(AT + r"psql\b")
 COMMIT = re.compile(GIT + r"commit\b")
@@ -135,9 +138,9 @@ WRITE_HEREDOC = re.compile(
     r"(?:\bcat\b[^\n]*?(>>?)|\btee\b(\s+-a\b)?)\s*(\"[^\"]*\"|'[^']*'|[^\s<>|;&]+)[^\n]*<<"
     r"|\bcat\s*<<-?\s*[^\s>]+\s*(>>?)\s*(\"[^\"]*\"|'[^']*'|[^\s<>|;&]+)")
 REWRITES = re.compile(r"\b(sed|perl|cp|mv|rm|truncate|tee)\s")
-IN_PLACE = re.compile(r"\s-\w*i")
+IN_PLACE = re.compile(r"\s--?\w*i")
 SCRIPT_WRITES = re.compile(r"\bwrite_text\(|\bwriteFile|\bopen\([^)\n]*['\"][wa]")
-REDIRECT = re.compile(r"(?:(?<=\s)\d)?>>?\s*[\"']?([^\s\"'<>|;&()]+)")
+REDIRECT = re.compile(r"(?:(?<=\s)\d)?>>?\s*[\"']?([^\s\"'<>|;&()]*)")
 PATH = re.compile(r"[\w./$~{}-]+")
 COMMAND_NAME = re.compile(r"<command-name>/?([\w:.-]+)</command-name>")
 HOOK_SCRIPT = re.compile(r"hooks/([\w.-]+)\.sh")
@@ -149,7 +152,8 @@ BASES = {  # a metric's name up to its first colon, or whole: what had to happen
     "you:cancelled": "calls",
     "you:other-option": "recommended", "you:typed-answer": "recommended",
     "you:interrupt": "typed", "stop-block": "stops", "timeout": "hooks", "hook-error": "hooks",
-    "emdash": None, "attribution": None, "risky": None, "next": None, "prompt-refused": None, "skill": "calls",
+    "emdash": None, "attribution": None, "risky": None, "next": None, "prompt-refused": None,
+    "skill": "calls",
     "subagents": "calls", "dialogs": "calls", "questions": "calls",
 }
 
@@ -304,10 +308,13 @@ def note_command(cmd, written):
     changed = []
     for m in REDIRECT.finditer(text):
         line = text[text.rfind("\n", 0, m.start()) + 1:].partition("\n")[0]
-        if m[1] not in fresh or not HEREDOC.search(line):  # not the heredoc's own
+        if m[1] and (m[1] not in fresh or not HEREDOC.search(line)):  # not the heredoc's own
             changed.append(m[1])
     for m in REWRITES.finditer(text):
-        part = REDIRECT.sub("", segment(cmd, m.start()))
+        part = segment(cmd, m.start())
+        if h := HEREDOC.search(part):  # its body only mentions files
+            part = part[:h.start()]
+        part = REDIRECT.sub("", part)
         if m[1] in ("sed", "perl") and not IN_PLACE.search(part):
             continue
         names = [n for n in PATH.findall(part) if m[1] != "tee" or n not in fresh]
@@ -749,7 +756,8 @@ def sample():
 
 EXPECTED = {
     "typed": 4, "calls": 47, "decided": 47, "hooks": 3, "stops": 1,
-    "you:interrupt": 1, "you:refused": 1, "you:refused-question": 1, "you:refused-plan": 1, "you:cancelled": 1,
+    "you:interrupt": 1, "you:refused": 1, "you:refused-question": 1, "you:refused-plan": 1,
+    "you:cancelled": 1,
     "you:other-option": 1, "you:typed-answer": 1,
     "dialogs": 1, "questions": 3, "recommended": 3, "subagents": 1,
     "skill:handoff": 1, "skill:superpowers:brainstorming": 1,
@@ -1034,7 +1042,8 @@ def run(out, days, jobs, now):
     today = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()
     # A `--days` run that starts later than that leaves a gap, so the next one still goes back.
     whole = since <= since_day(state, None, now)
-    update_state(out, passed=now, covered=now if whole else state.get("covered"), finished=now, error=None, sessions=sessions,
+    update_state(out, passed=now, covered=now if whole else state.get("covered"), finished=now,
+                 error=None, sessions=sessions,
                  files=len(paths), since=since, models=sorted(seen | known),
                  new_models=new or None, upkeep=upkeep({r["cwd"] for r in rows}, today))
     return (f"read {sessions} sessions in {len(paths)} transcripts"

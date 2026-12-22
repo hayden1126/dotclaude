@@ -16,6 +16,6 @@ src=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null)
 if out=$(python3 -I "${src%/*}/improver_collect.py" due --hook 2>/dev/null); then
     [ -z "$out" ] || printf '%s\n' "$out"
 else
-    printf '{"systemMessage":"Setup improver: its session-start check cannot run, so nothing is being counted. `python3 -I ~/.claude/hooks/improver_collect.py due --hook`, outside the sandbox, shows why."}\n'
+    printf '{"systemMessage":"Setup improver: its session-start check cannot run, so nothing is being counted. Ask Claude to run its due check outside the sandbox to see why."}\n'
 fi
 exit 0
