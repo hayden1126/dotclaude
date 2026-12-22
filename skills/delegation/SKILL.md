@@ -37,7 +37,8 @@ cause of every drift case in the 2026-09-29 evaluation (`docs/delegation.md` in 
   agent teams on, a named spawn would otherwise start as a teammate in the main checkout,
   and the writer's frontmatter isolation is ignored.
 - **One writer at a time.** Readers, researchers and reviewers can run in parallel. Run
-  two writers only when their files are disjoint and you are the named merge owner.
+  parallel writers only as CLAUDE.md's delegation rule allows: no two touch the same file or
+  shared state, and you alone merge. A `writer` has its own worktree, so disjoint files are enough.
 
 ## 1b. What no delegated agent can do
 

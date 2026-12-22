@@ -4,7 +4,6 @@
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
     "ANTHROPIC_MODEL": "opus"
   },
-  "effortLevel": "medium",
   "autoCompactWindow": 600000,
   "idleCompaction": false,
   "skipAutoPermissionPrompt": true,
@@ -1083,7 +1082,7 @@
     ]
   },
   "enabledPlugins": {
-    "superpowers@claude-plugins-official": true,
+    "superpowers@claude-plugins-official": false,
     "code-review@claude-plugins-official": true,
     "commit-commands@claude-plugins-official": true,
     "claude-md-management@claude-plugins-official": true,

@@ -1,6 +1,6 @@
 ---
 name: writer
-description: Makes changes - code, docs, config - in an isolated git worktree on its own branch, runs the verification the brief names, and commits there. Never pushes. Spawn it with isolation "worktree" on the Agent call itself (a spawn guard denies it otherwise). One writer per task; parallel writers only on disjoint files with a named merge owner.
+description: Makes changes - code, docs, config - in an isolated git worktree on its own branch, runs the verification the brief names, and commits there. Never pushes. Spawn it with isolation "worktree" on the Agent call itself (a spawn guard denies it otherwise). One writer per task; parallel writers only when no two touch the same file or shared state and the parent alone merges.
 disallowedTools: Agent
 isolation: worktree
 model: inherit
