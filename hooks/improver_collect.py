@@ -37,7 +37,7 @@ parent's history under its own id, so both count it (no call id was in two files
 2026-12-21: dedupe by call id if forks become common); a guard that let a call through
 because it crashed leaves nothing in a transcript to count, and one that asks when it can't run
 (push-guard, outward-guard) counts as a prompt, since a prompt's record names no hook; of what
-outward-guard asks about, only the tools in RISKY count, so `gh workflow run`, `gh release`, netlify
+outward-guard asks about, only the commands in RISKY count, so `gh workflow run`, `gh release`, netlify
 or fly don't (under 40 calls over 30 days, 2026-12-22: too few to compare).
 Stdlib only."""
 import argparse
@@ -95,7 +95,9 @@ WORD_TAG = re.compile(r"^([a-z]+(?:-[a-z]+)*-(?:guard|check|gate|policy))\b")
 GUARD_DOWN = re.compile(r"\bcould ?n[o']t run\b|\bcould not (?:run|judge)\b"
                         r"|\bmissing(?:, failed or timed out| or failed)\b"
                         r"|\bgot no hook event\b|\bevent holds a NUL byte\b|\bcan't run\b"
-                        r"|\bhooks are down\b", re.I)
+                        r"|\bhooks are down\b|\b(?:gate|check) failed \(|\bguard error \("
+                        r"|\bcheck ran out of time \(|\bcould not verify `", re.I)
+SHIM_GONE = re.compile(r"^(?:\S*/)?(?:ba)?sh: (?:line \d+: )?\S*hooks/([\w.-]+)\.sh: ")  # bash's words
 MAYBE_CORRECTION = re.compile(
     r"^(?:no\b|nope|wrong|stop\b|wait\b|don'?t\b|not what|undo|revert)"
     r"|\b(?:i (?:already )?(?:said|told you|asked)|that'?s (?:wrong|not)|not what i"
@@ -359,10 +361,11 @@ def risks(name, inp):
 def tag_in(said):
     """Which hook wrote this: (its tag, whether it says it can't run)."""
     said = HOOK_PREFIX.sub("", said)
-    m = BRACKET_TAG.match(said) or WORD_TAG.match(said)
+    m = BRACKET_TAG.match(said) or WORD_TAG.match(said) or SHIM_GONE.match(said)
     if not m and said.startswith("["):  # an older release puts the hook's whole command first
         m, said = HOOK_SCRIPT.search(said), said.rpartition("]: ")[2]
-    return (":".join(m[1].split(":")[:3]) if m else "other-hook"), bool(GUARD_DOWN.search(said[:400]))
+    down = GUARD_DOWN.search(said[:400]) or SHIM_GONE.match(said)
+    return (":".join(m[1].split(":")[:3]) if m else "other-hook"), bool(down)
 
 
 def tag_of(text):
@@ -734,6 +737,8 @@ def sample():
            "PreToolUse:Bash hook error: excluded-guard could not run, so it refuses the command")
     refuse("Bash", {"command": "git fetch"}, "PreToolUse:Bash hook error: [command hook 9]: slow-guard "
            "missing, failed or timed out: this command is blocked")
+    refuse("Bash", {"command": "touch z"}, "PreToolUse:Bash hook error: bash: /h/.claude/hooks/"
+           "gone-guard.sh: No such file or directory")
     refuse("Bash", {"command": "curl example.com"}, "Permission for this action was denied",
            kind="automode-blocked", source="config")
     refuse("Bash", {"command": "make x"}, "The user doesn't want to take this action right now",
@@ -769,7 +774,7 @@ def sample():
 
 
 EXPECTED = {
-    "typed": 4, "calls": 47, "decided": 47, "hooks": 3, "stops": 1,
+    "typed": 4, "calls": 48, "decided": 48, "hooks": 3, "stops": 1,
     "you:interrupt": 1, "you:refused": 1, "you:refused-question": 1, "you:refused-plan": 1,
     "you:cancelled": 1,
     "you:other-option": 1, "you:typed-answer": 1,
@@ -788,6 +793,7 @@ EXPECTED = {
     "refused:auto-mode": 1, "refused:auto-mode-down": 1, "refused:old-guard": 1,
     "refused:practices:RESEARCH:missing": 1,
     "guard-down:excluded-guard": 1, "guard-down:slow-guard": 1, "refused:slow-guard": 1,
+    "guard-down:gone-guard": 1, "refused:gone-guard": 1, "next:dropped:gone-guard": 1,
     "next:dropped:slow-guard": 1,
     "next:dropped:permission-rule": 1, "next:same:overwrite-guard": 1,
     "next:dropped:excluded-guard": 1, "next:dropped:auto-mode": 1,

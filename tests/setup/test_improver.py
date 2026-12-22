@@ -269,6 +269,11 @@ class Commands(unittest.TestCase):
             f"{old}a-guard missing or failed: this write is blocked": ("a-guard", True),
             "PreToolUse:Write hook error: a-guard: this file is missing from what you read":
                 ("a-guard", False),
+            "PreToolUse:Bash hook error: excluded-guard (rule1): /x has a loop; could not verify it.":
+                ("excluded-guard", False),
+            "PreToolUse:Write hook error: [command hook 4]: bash: /h/.claude/hooks/b-guard.sh: No such "
+            "file or directory\nb-guard missing or failed: this overwrite is blocked": ("b-guard", True),
+            f"{old}bash: line 1: /h/.claude/hooks/a-guard.sh: Permission denied": ("a-guard", True),
             f"PreToolUse:Bash hook error: [t || {{ echo \"hooks/b-guard.sh missing, failed or timed "
             "out\"; }]: denied": ("b-guard", False),
             "PreToolUse:Edit hook error: [practices:L2:x:S-1:a/b.ts] no": ("practices:L2:x", False),
@@ -288,10 +293,20 @@ class Commands(unittest.TestCase):
                 h["command"] for e in json.load(f)["hooks"]["PreToolUse"] for h in e["hooks"])
         said = [(name, m[1]) for name, text in sources.items() for m in re.finditer(
             r'(?:permissionDecisionReason": "|\becho ")([^"]+)', text)]
-        found = {name for name, _ in said}
-        for name in ("settings.json", "delete-guard.sh", "lane-guard.sh", "overwrite-guard.sh",
-                     "outward-guard.sh", "push-guard.sh", "excluded-guard.sh"):
-            self.assertIn(name, found)
+        self.assertEqual({name for name, _ in said}, {"settings.json", "subagent-policy.sh"} | {
+            f"{n}.sh" for n in ("agent-spawn-guard", "delete-guard", "excluded-guard",
+                                "gh-publish-check", "git-protected-guard", "handoff-gate",
+                                "lane-guard", "outward-guard", "overwrite-guard", "push-guard")})
+        # A module that catches its own crash words it itself. The f-string's start is looked up in
+        # its source, so a reworded one fails here too.
+        for path, start in (
+                ("hooks/handoff_gate.py", "The handoff gate failed ({"),
+                ("hooks/excluded_guard.py", "excluded-guard: could not verify `{"),
+                ("hooks/git_protected_guard.py", "The check ran out of time ({"),
+                ("skills/delegation/scripts/agent-spawn-guard", "guard error ({"),
+                ("skills/delegation/scripts/subagent-policy", "the policy check failed ({")):
+            self.assertIn(start, slurp(os.path.join(REPO, path)).decode(), path)
+            said.append((path, start))
         for name, text in said:
             with self.subTest(name, text=text):
                 self.assertTrue(ic.tag_in(text)[1])
