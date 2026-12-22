@@ -100,6 +100,7 @@ MAYBE_CORRECTION = re.compile(
 EM_DASH = re.compile("\\u2014")
 ATTRIBUTION = re.compile(r"co-authored-by:\s*claude|generated with \[?claude", re.I)
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"\\]?)(\w+)\1?")
+LINE_END = re.compile(r"(?<!\\)\n")
 QUOTED = re.compile(r"\\.|(?<!\S)#[^\n]*|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
 AT = (r"(?:^|[;&|(\n]|\b(?:then|do|else)\s)\s*(?:[A-Za-z_]\w*=\S*\s+)*"
       r"(?:(?:sudo|command|timeout\s+\S+)\s+)*")
@@ -178,9 +179,15 @@ def base_of(metric):
 
 # --- reading a command -------------------------------------------------------------------------
 
+def line_end(text, start):
+    """Where the shell's line at start ends, past any backslash continuations, or -1."""
+    m = LINE_END.search(text, start)
+    return m.start() if m else -1
+
+
 def heredoc_end(text, start):
     """Where the first heredoc opened on the line at start ends (after its tag line), or None."""
-    eol = text.find("\n", start)
+    eol = line_end(text, start)
     m = HEREDOC.search(text, start, eol if eol >= 0 else len(text))
     if not m or eol < 0:
         return None
@@ -197,7 +204,7 @@ def bare(cmd):
         end = heredoc_end(cmd, m.start())
         if end is None:
             break
-        eol = cmd.find("\n", m.start()) + 1
+        eol = line_end(cmd, m.start()) + 1
         out += [cmd[at:eol], re.sub(r"[^\n]", "x", cmd[eol:end])]
         at = end
     out.append(cmd[at:])
@@ -301,7 +308,7 @@ def note_command(cmd, written):
         file = (m[3] or m[5]).strip("\"'")
         adds = m[2] or ">>" in (m[1], m[4])
         before = fresh.get(file, text_in(file, written) or "") if adds else ""
-        fresh[file] = (before + cmd[cmd.find("\n", line) + 1:end])[:WRITTEN_MAX]
+        fresh[file] = (before + cmd[line_end(cmd, line) + 1:end])[:WRITTEN_MAX]
     for file in fresh:
         forget(file, written)
     written.update(fresh)
@@ -312,9 +319,9 @@ def note_command(cmd, written):
             changed.append(m[1])
     for m in REWRITES.finditer(text):
         part = segment(cmd, m.start())
-        # A heredoc's body only mentions files; a `<<` that opens none is part of an argument.
+        # A heredoc's tag and body name no file; a `<<` that opens none is part of an argument.
         if (h := HEREDOC.search(part)) and (end := heredoc_end(part, h.start())):
-            part = part[:part.find("\n", h.start())] + part[end:]
+            part = part[:h.start()] + part[h.end():line_end(part, h.start())] + part[end:]
         part = REDIRECT.sub("", part)
         if m[1] in ("sed", "perl") and not IN_PLACE.search(part):
             continue
@@ -562,7 +569,7 @@ class Session:
                     ("commit", COMMIT), ("pr", PR_TEXT)) for m in pattern.finditer(text)):
                 before = cmd[at:start]  # only what ran before it can be what it publishes
                 if m := HEREDOC.search(cmd, max(at, cmd.rfind("\n", 0, start) + 1), start):
-                    before += cmd[cmd.find("\n", start):heredoc_end(cmd, m.start())]
+                    before += cmd[line_end(cmd, start):heredoc_end(cmd, m.start())]
                 note_command(before, self.written)
                 self.published(what, message_of(found, cmd, text, self.written))
                 at = start

@@ -206,13 +206,21 @@ class Commands(unittest.TestCase):
         for command in ("printf ok > /m", "sed -i s/a/b/ /m", "cp /n /m", "cp /n /m 2>/dev/null",
                         "cp /n /m 2>&1", "sed --in-place s/a/b/ /m",
                         "sed -i 's/x<<y z/w/' /m", "sed -i \"s/x<<y/w/\" /m",
-                        "tee <<'E' /m\nnew\nE", "sed -i -f - <<'E' /m\ns/a/b/\nE",
                         "sed -i 's/\u2014/,/g;s/x/y/g' /m", "sed -i 's|\u2014|,|g' /m",
                         "sed -i \\\n  -e 's/\u2014/,/' \\\n  /m", "perl -pi -e 's/a/b/;' /m",
                         "python3 -c 'open(\"/m\", \"w\").write(x)'"):
             with self.subTest(command):
                 n = counts(first + bash(f"{command} && git commit -F /m"))
                 self.assertEqual((n.get("commit:unseen"), n.get("emdash:commit")), (1, None))
+        # Calls of their own: a heredoc closes only with its tag alone on a line.
+        for command in ("tee <<'E' /m\nnew\nE", "sed -i -f - <<'E' /m\ns/a/b/\nE",
+                        "tee <<'E' \\\n  /m\nnew\nE", "sed -i -f - <<'E' \\\n  /m\ns/a/b/\nE",
+                        "cat <<'E' \\\n  > /m\nnew\nE", "cp -i /n /m <<'E'\ny\nE"):
+            with self.subTest(command):
+                n = counts(first + bash(command) + bash("git commit -F /m"))
+                self.assertEqual((n.get("commit:unseen"), n.get("emdash:commit")), (1, None))
+        n = counts(bash("cat > /m <<'E' && git commit \\\n  -F /m\na \u2014 b\nE"))
+        self.assertEqual(n.get("emdash:commit"), 1)
         n = counts(bash("cat > /m <<'E'\nok\nE\necho more >> /m\ngit commit -F /m"))
         self.assertEqual(n.get("commit:unseen"), 1)
         n = counts(first + bash("sed -n 1p /m; cp /m /n; ls >/dev/null")
