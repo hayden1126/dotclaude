@@ -11,8 +11,8 @@ Lead branch: `chore/after-pr4` (the lead's STATUS commits; the lane next in merg
 them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
-- **Next (lead, main checkout): run the 7 open lanes** (Hayden, 2026-12-21). lanes-fixes merged as
-  #249 (b922525), its sync-main fsck fix live. Merge order: guards-closed, ask-deny, instr-fixes, gate-runner, improver (#250, parked);
+- **Next (lead, main checkout): run the 6 open lanes** (Hayden, 2026-12-21). Merged: lanes-fixes #249
+  (b922525), guards-closed #251 (ff3423b, the data-loss guards fail closed). Merge order: ask-deny, instr-fixes, gate-runner, improver (#250, parked);
   exam-prep-retro-5 when ready;
   away-research has no PR. The lead's own: the auto-mode draft for Hayden to paste, the old agent
   worktrees. Report: `~/scratch/research/setup-rethink-2026-12-20.md` (private).
@@ -90,6 +90,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - Several Claude accounts on one machine: his fork; first fix the custom `CLAUDE_CONFIG_DIR`
   breaking the hook layer.
 - A per-lane data dir or database name in `lane new` (his pick).
+- A check for em dashes and typed Claude credits in commits and PR text, only for models below Opus
+  (Hayden, 2026-12-22, dropped from instr-fixes): build it only if the tier trial shows slips.
 - Try T3 Code as a session UI; Tray (a mod pane of what waits on Hayden); model and effort
   routing (interview paused); a pointer skill for the product-research library.
 - Parked: demo-av PR 3 (last); `deck-production` S2 onward; the delegation post to Medium (his read).
@@ -130,7 +132,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - CJ1 (a read deny names one exact path); AWS gap check A1 to A10 (A1, A8, A9 as one lane).
 - MCP reads run only on general-purpose: give a read-only role the listed MCP read tools.
 - Secret-name follow-ups from lane env-names; the Codex exemption probe (no subscription).
-- From the changelog: `onFailure: "block"` on hooks with no fail-closed wrapper.
+- overwrite_guard.py reads `>&2026-12-21` (digits and dashes) as an fd copy, so that overwrite passes; the
+  three guards' fail-closed paths have not run on a Mac (guards-closed, 2026-12-22).
 - bin/chrome-bg:1950 reads the supervisor log with splitlines(), so a U+2028 in a line can
   forge a line its judge reads (chrome-timing's review, 2026-12-19); fix: split on \n only.
 
