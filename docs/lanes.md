@@ -1617,7 +1617,8 @@ find out who made it before anything else runs git in that repo.
   `git init` wrote and runs the tripwire on the store, so a filter or attributes planted there
   refuse.
 - A corrupt object in the shared repo is reported by `git fsck`, not repaired. The checkout is
-  still built from the store. A lane's ref or reflog that names a missing object isn't reported.
+  still built from the store. An object missing from a lane's own history, or
+  one its ref or reflog names, may go unreported: only the merge's history is followed.
 - A shallow clone fails the tripwire, so sync-main, handoff-check and setup.sh refuse in one.
 - A reflog or ref link planted between a command's last tripwire check and git's own write still
   takes that write (LR4, LR6), and any other entry the tripwire flags goes unseen the same way

@@ -11206,9 +11206,9 @@ def fsck_damage(repo: Repo, merge: str) -> list[str]:
 
     merge, which publish fetched there, is its one head. fsck hashes every object either way, but
     with no head it also follows every ref and reflog, read after it listed the objects: a commit
-    a lane made in between (the listing took 9 to 20 s here, 2026-12-21) reads as missing. So a
-    lane's ref to an object that isn't there goes unreported. A failure runs once more, since a
-    repack can move a pack from under it: damage stays."""
+    a lane made in between (the listing took 9 to 20 s here, 2026-12-21) reads as missing. So an
+    object missing from a lane's own history, or one its ref names, may go unreported. A failure
+    runs once more, since a repack can move a pack from under it: damage stays."""
     for _ in range(2):
         p = sgit(["fsck", "--no-dangling", "--no-progress", merge], repo.common_dir,
                  sync_env(repo.common_dir), "git fsck", wait=SYNC_FETCH_WAIT, ok=None)
