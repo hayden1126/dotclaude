@@ -1568,7 +1568,8 @@ class GuardLinesWithNoShim(unittest.TestCase):
     def test_overwrite_guard(self):
         self.check("overwrite-guard", [
             ("Bash", {"command": c}, rc) for c, rc in (
-                ("echo x > f", 2), ("ls | tee f", 2), ("tee f < g", 2), ("teeth", 0), ("ls", 0), ("a >> f 2>&1", 0),
+                ("echo x > f", 2), ("ls | tee f", 2), ("tee f < g", 2), ("teeth", 0), ("ls", 0),
+                ("make >&1.log", 2), ("a 2>&1 | b", 0), ("a >&2\nb", 0), ("a >&2; b 2>&1", 0), ("a >> f 2>&1", 0),
                 ("a > /dev/null", 0), ("echo committee", 0))] + [
             ("Write", {"file_path": p, "content": 'x "file_path": "/etc/passwd" >'}, rc)
             for p, rc in ((self.full, 2), (self.full + ".new", 0), (self.home + '/a"b', 2))])

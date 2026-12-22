@@ -577,7 +577,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "i=$(/bin/cat); printf '%s' \"$i\" | bash \"$HOME/.claude/hooks/overwrite-guard.sh\" || { case \"$i\" in *'\"tool_name\":\"Bash\"'*|*'\"tool_name\": \"Bash\"'*) printf '%s' \"$i\" | LC_ALL=C sed -E 's/>>|[<>]&[0-9-]+|>[[:space:]]*\\/dev\\/null//g' | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*>|(([^\"\\\\]|\\\\.)*([^[:alnum:]_.\"\\\\-]|\\\\.))?tee[^[:alnum:]_-])'; [ $? -ne 1 ] ;; *) f=$(printf '%s' \"$i\" | sed -n 's/.*\"file_path\": *\"\\([^\"]*\\)\".*/\\1/p'); case \"$f\" in *\\\\*) ;; *) [ -s \"$f\" ] ;; esac ;; esac && { echo \"overwrite-guard missing or failed: this overwrite is blocked\" >&2; exit 2; }; exit 0; }",
+            "command": "i=$(/bin/cat); printf '%s' \"$i\" | bash \"$HOME/.claude/hooks/overwrite-guard.sh\" || { case \"$i\" in *'\"tool_name\":\"Bash\"'*|*'\"tool_name\": \"Bash\"'*) printf '%s' \"$i\" | LC_ALL=C sed -E -e 's/>>|>[[:space:]]*\\/dev\\/null//g' -e 's/[<>]&[0-9-]+([ ;|&)\"]|\\\\[nt])/\\1/g' | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*>|(([^\"\\\\]|\\\\.)*([^[:alnum:]_.\"\\\\-]|\\\\.))?tee[^[:alnum:]_-])'; [ $? -ne 1 ] ;; *) f=$(printf '%s' \"$i\" | sed -n 's/.*\"file_path\": *\"\\([^\"]*\\)\".*/\\1/p'); case \"$f\" in *\\\\*) ;; *) [ -s \"$f\" ] ;; esac ;; esac && { echo \"overwrite-guard missing or failed: this overwrite is blocked\" >&2; exit 2; }; exit 0; }",
             "timeout": 5
           }
         ]
