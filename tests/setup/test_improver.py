@@ -219,8 +219,10 @@ class Commands(unittest.TestCase):
             with self.subTest(command):
                 n = counts(first + bash(command) + bash("git commit -F /m"))
                 self.assertEqual((n.get("commit:unseen"), n.get("emdash:commit")), (1, None))
-        n = counts(bash("cat > /m <<'E' && git commit \\\n  -F /m\na \u2014 b\nE"))
-        self.assertEqual(n.get("emdash:commit"), 1)
+        for command in ("cat > /m <<'E' && git commit \\\n  -F /m\na \u2014 b\nE",
+                        "cat > /m <<'E' && \\\ngit commit -F /m\na \u2014 b\nE"):
+            with self.subTest(command):
+                self.assertEqual(counts(bash(command)).get("emdash:commit"), 1)
         n = counts(bash("cat > /m <<'E'\nok\nE\necho more >> /m\ngit commit -F /m"))
         self.assertEqual(n.get("commit:unseen"), 1)
         n = counts(first + bash("sed -n 1p /m; cp /m /n; ls >/dev/null")

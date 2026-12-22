@@ -569,7 +569,9 @@ class Session:
                     ("commit", COMMIT), ("pr", PR_TEXT)) for m in pattern.finditer(text)):
                 before = cmd[at:start]  # only what ran before it can be what it publishes
                 if m := HEREDOC.search(cmd, max(at, cmd.rfind("\n", 0, start) + 1), start):
-                    before += cmd[line_end(cmd, start):heredoc_end(cmd, m.start())]
+                    # A `&& \` before the commit would otherwise continue into the body.
+                    before = (before.removesuffix("\\")
+                              + cmd[line_end(cmd, start):heredoc_end(cmd, m.start())])
                 note_command(before, self.written)
                 self.published(what, message_of(found, cmd, text, self.written))
                 at = start
