@@ -319,6 +319,7 @@ class GenericSuites(Base):
     def test_run_suites_counts_each_suite_it_names(self):
         run = "python3 tests/run_suites.py"
         for n, command in enumerate((f"{run} setup lanes", f"{run} all", f"{run} --jobs 2 all", "python3 -u -X dev tests/run_suites.py all",
+                                     "uv run python3 tests/run_suites.py all",
                                      "tests/run_suites.py --plain setup lanes")):
             with self.subTest(command=command):
                 self.assertIn("long-runs", self.pre(command, session=f"many{n}"))
@@ -333,9 +334,14 @@ class GenericSuites(Base):
         both = "python3 tests/run_suites.py setup lanes && git commit -m y"
         self.assertIsNone(self.pre(both))  # left to the practices hook, but counted
         for command in ("python3 tests/run_suites.py setup",
-                        "python3 -m unittest discover -s tests/lanes -t tests/lanes"):
+                        "python3 -m unittest discover -s tests/lanes -t tests/lanes",
+                        "python3 -m unittest discover -s tests/lanes"):
             with self.subTest(command=command):
                 self.assertIsNone(self.pre(command))
+
+    def test_one_suite_after_all_is_no_second_suite(self):
+        self.assertIsNone(self.pre("python3 tests/run_suites.py all && git commit -m y"))
+        self.assertIsNone(self.pre("python3 tests/run_suites.py setup"))
 
     def test_narrowed_runs_never_count(self):
         for command in ("pytest tests/test_x.py", "pytest tests/test_x.py::test_a",

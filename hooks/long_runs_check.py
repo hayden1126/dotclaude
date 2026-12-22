@@ -75,7 +75,9 @@ GATE_LEN_MAX = 200
 SOURCE_FILE = re.compile(r"\.(py|ts|tsx|js|jsx|mjs|cjs|rb|rs|go|java|kt)(:\d+)?$")
 VALUE_FLAGS = {"-n", "--numprocesses", "--tb", "--maxfail", "-p", "--pattern", "--color", "--reporter",
                "--durations", "--workers", "-j", "--jobs", "-count", "-parallel", "-timeout",
-               "--timeout", "--cov", "--cov-report", "--log-level", "-w"}
+               "--timeout", "--cov", "--cov-report", "--log-level", "-w",
+               "-t", "--top-level-directory"}  # unittest's; a runner whose -t filters is narrowed
+RUN_WRAPPERS = ("uv", "poetry", "hatch", "pdm")
 NOT_A_RUN = {"--version", "--help", "-h", "--collect-only", "--co", "--lf", "--last-failed",
              "--list", "--listTests", "--list-tests", "--no-run"}
 NOT_A_RUN_FOR = {"make": {"-n", "--dry-run", "--just-print"}, "tox": {"-l", "-a", "--listenvs"},
@@ -103,7 +105,7 @@ def narrowed(args, flags=()):
 
 def unwrap(name, args):
     """(the runner, its arguments), through python -m, npx and exec; None when it isn't one."""
-    if name in ("uv", "poetry", "hatch", "pdm") and args[:1] == ["run"]:
+    if name in RUN_WRAPPERS and args[:1] == ["run"]:
         rest = [a for a in args[1:] if not a.startswith("-")]
         if not rest:
             return None
@@ -120,6 +122,9 @@ def unwrap(name, args):
 
 def suites_named(name, args):
     """The suites a run_suites.py command names; None for any other command, or a look at it."""
+    if name in RUN_WRAPPERS and args[:1] == ["run"]:
+        i = next((i for i, a in enumerate(args) if i and not a.startswith("-")), len(args))
+        name, args = os.path.basename(args[i]) if i < len(args) else "", args[i + 1:]
     if re.fullmatch(r"python[\d.]*", name):
         i = 0
         while i < len(args) and args[i].startswith("-") and args[i] not in ("-m", "-c", "-"):
@@ -133,12 +138,13 @@ def suites_named(name, args):
 
 def one_suite_each(name, args):
     """The command, or for run_suites.py the plain unittest run of each suite it names, so that
-    either way of running a suite gives it one key."""
+    either way of running a suite gives it one key. `all` gives none: it is a heavy gate, and a
+    suite run after it isn't a second one."""
     named = suites_named(name, args)
     if named is None:
         return [(name, args)]
     return [("python3", ["-m", "unittest", "discover", "-s", f"tests/{n}", "-t", f"tests/{n}"])
-            for n in named]
+            for n in named if named != ["all"]]
 
 
 def suite_args(name, args):
