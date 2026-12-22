@@ -11,13 +11,12 @@ Lead branch: `chore/after-pr4` (the lead's STATUS commits; the lane next in merg
 them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
-- **Next (lead, main checkout): run the open lanes** (Hayden, 2026-12-21). Merged: lanes-fixes #249,
-  guards-closed #251 (the data-loss guards fail closed). Merge order: ask-deny, instr-fixes,
-  gate-runner, improver (#250, parked); exam-prep-retro-5 when ready. tray-spike (no PR, on hold) tests
-  the Tray: `lane open` it 2026-12-23, pointed at `~/scratch/session-panel/SPIKE-NOTES-2026-12-22.md`.
-  After the 2026-12-22 WSL shutdown, check every lane's tab came back.
-  The lead's own: Hayden runs `~/scratch/research/automode-2026-12-21/apply.py`; 76 old agent
-  worktrees. Report: `~/scratch/research/setup-rethink-2026-12-20.md` (private).
+- Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
+- **Next: the lanes, all running again** (Hayden, 2026-12-22, after the restart). Merged: #249, #251, #253. Order: instr-fixes (#252, its merge turn;
+  its install turns superpowers off everywhere), gate-runner (plan approved: the suite script, then a Haiku trial), improver (#250, parked); exam-prep-retro-5
+  when ready. tray-spike (no PR) plans from
+  `~/scratch/session-panel/SPIKE-NOTES-2026-12-22.md`. The auto-mode trust fix is live (2026-12-22). The
+  lead's own: 76 old agent worktrees. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
   Both devices are opted in to `lane init --status-limit 120`: STATUS may not grow past main's.
 - The Mac's install is at 9652d90; its lead is a `Chat on <the Mac's host>` row.
@@ -28,13 +27,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   between a PC lane's trial and its merge (it carries them). On `merged #<n>`: the post-merge chain (lanes skill, The
   lead step 7). `lane ls` shows window ids (`@10`): give Hayden tab number and name from `tmux
   list-windows`, rechecked before each mention. Send a lane a check's result at once. A push that
-  prompts isn't denylist-scanned, so scan a lane's whole range first. Check RAM and swap before
-  opening a lane (2026-12-19: 12 GiB available, swap 3 of 6 GiB).
-- **After the current lanes** (the lead's suggested order): the plan-accept change; the tier trial's
-  reviewer half; Tray v1; the repo improver. "Ask less" needs a new idea first
-  (the decide-by-priorities rule failed, 2026-12-19).
-- Verify: `tests/setup`, `tests/pass`, `tests/lanes`, `tests/delegation`; the overwrite guard,
-  deck-production and delegation have their own checks (`git show 580e5e8:STATUS.md`, "Verify").
+  prompts isn't denylist-scanned, so scan a lane's whole range first. Check RAM first.
+- **After the current lanes** (suggested): the plan-accept change; the tier trial's reviewer half; Tray v1; the
+  repo improver. "Ask less" needs a new idea first (the decide-by-priorities rule failed, 2026-12-19).
+- Verify: `tests/setup`, `tests/pass`, `tests/lanes`, `tests/delegation` (more: `git show 580e5e8:STATUS.md`).
 
 ## Direction
 - dotclaude runs in lanes (since 2026-10-12; `docs/lanes.md`, `skills/lanes/SKILL.md`). The lead is
@@ -44,9 +40,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   problems in real sessions (PLAN.md "Next: the setup improver and the repo improver").
 
 ## Asks (open with Hayden, none urgent)
-- **Before the month away (from 2026-12-23; the PC stays on, he works over mosh or ssh):** section 2 of
-  `~/scratch/research/away-skill-2026-12-21.md` (private), C: first (54 GiB free, about 10 GB
-  less each day). It stops WSL: every lane hands off first, on the lead's message, once he picks a time.
 - The stale-install-hold fix; a compaction with `sudo fstrim -v /` first and the OneDrive archive
   (`~/scratch/research/wsl-onedrive-archive-2026-12-13.md`); the laptop GPU (11 Brave crashes);
   two named limits of the push guard (private FINDINGS HN1).
@@ -72,15 +65,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 ## Backlog (one line each; full text at 580e5e8)
 **Hayden's ideas and features**
 - The setup improver, then the repo improver: design approved, nothing built (PLAN.md).
-- The setup re-audit's report (path in Next): items 2 to 6 are in lanes. Hayden: a plain push to a
-  public repo prompts; superpowers goes off, as a trial; the data-loss guards fail closed.
-  Left: REVIEW.md and a CI probe, the friends' kit, strict sandbox.
+- Left of the setup re-audit (report in Next): REVIEW.md and a CI probe, the friends' kit, strict sandbox.
 - Lane plans that start without Hayden's accept: his yes to the idea; first a prompt on every
   direct deploy and database write, then the ExitPlanMode hook test.
 - The Tray (the shared board; away work folded in): `~/scratch/session-panel/BOARD-2026-12-22.md`, private.
 - Reposition the project: no spec.
 - Click a file path in a tmux pane to show it in Explorer or Finder: not researched.
-- exam-prep round 5 retro: lane `exam-prep-retro-5`, K04 and K05 on trial.
 - exam-prep hubs on Hayden's own domain: future; subdomain, access and migration are his calls.
 - Several Claude accounts on one machine: his fork; first fix the custom `CLAUDE_CONFIG_DIR`
   breaking the hook layer.
@@ -125,13 +115,14 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - Connector sends (email, chat, tickets) have only auto mode's classifier; `npm dist-tags rm` and wrangler kv or r2
   writes with `--local false` still pass the outward guard (ask-deny, #253).
 - The git backup guard, split from ask-deny (2026-12-22) after four reviews with majors: rethink it as a
-  snapshot of all uncommitted work before any lossy git command; then CLAUDE.md's reset rule can cite it.
+  snapshot of all uncommitted work before any lossy git command (branch feat/git-backup-guard, findings in ask-deny's `_closed` record); then CLAUDE.md's reset rule can cite it.
 - overwrite_guard.py reads `>&2026-12-21` (digits and dashes) as an fd copy, so that overwrite passes; the
   three guards' fail-closed paths have not run on a Mac (guards-closed, 2026-12-22).
 - bin/chrome-bg:1950 reads the supervisor log with splitlines(), so a U+2028 in a line can
   forge a line its judge reads (chrome-timing's review, 2026-12-19); fix: split on \n only.
 
 **Tests and flakes**
+- test_practices_check.GitHelper's safe-directory test fails under umask 002: chmod its .gitconfig (instr-fixes, 2026-12-22).
 - tests/mocks storage flake under load; `test_chrome_bg` record race; `tests/pass` timing under load.
 - setup.sh prints `SessionEnd ... Hook cancelled` after each `claude plugin install` (harmless).
 - bwrap can't start in the Bash sandbox: about 6 tests/practices tests skip (known).
