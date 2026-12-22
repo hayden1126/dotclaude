@@ -631,7 +631,7 @@ class AddrRemote(Remote):
             with mock.patch.object(lanelib, "project_name", lambda repo: None):
                 self.assertIsNone(mod.remote_addr(self.repo(), "lead"))
         self.assertRemote(self.addr("lead"), "origin/lead/mac")
-        self.lane("init", "--device", "", "--coord-repo", "")
+        self.lane("init", "--machine-wide", "--device", "", "--coord-repo", "")
         self.assertLocal(self.addr("lead"), "no live session in the main checkout")
 
     def test_repo_flag_answers_for_that_repo(self):
