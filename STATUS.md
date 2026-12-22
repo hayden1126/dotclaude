@@ -13,12 +13,13 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 ## Notes for next session
 - **Next (lead, main checkout): run the open lanes** (Hayden, 2026-12-21). Merged: lanes-fixes #249,
   guards-closed #251 (the data-loss guards fail closed). Merge order: ask-deny, instr-fixes,
-  gate-runner, improver (#250, parked); exam-prep-retro-5 when ready; away-research has no PR.
+  gate-runner, improver (#250, parked); exam-prep-retro-5 when ready. tray-spike (no PR, on hold) tests
+  the Tray: `lane open` it 2026-12-23, pointed at `~/scratch/session-panel/SPIKE-NOTES-2026-12-22.md`.
+  After the 2026-12-22 WSL shutdown, check every lane's tab came back.
   The lead's own: Hayden runs `~/scratch/research/automode-2026-12-21/apply.py`; 76 old agent
   worktrees. Report: `~/scratch/research/setup-rethink-2026-12-20.md` (private).
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
   Both devices are opted in to `lane init --status-limit 120`: STATUS may not grow past main's.
-- **Working from abroad: done 2026-12-20** (mosh, exit node): hq's `docs/local/remote-access.md`.
 - The Mac's install is at 9652d90; its lead is a `Chat on <the Mac's host>` row.
 - **Lead rules:** install go only to the lane whose turn it is, one hold at a time, never across a
   wait on Hayden; read every trial log (each suite `OK`, exit 0, or a failure proven another
@@ -30,7 +31,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   prompts isn't denylist-scanned, so scan a lane's whole range first. Check RAM and swap before
   opening a lane (2026-12-19: 12 GiB available, swap 3 of 6 GiB).
 - **After the current lanes** (the lead's suggested order): the plan-accept change; the tier trial's
-  reviewer half; the away trial; the repo improver; the board. "Ask less" needs a new idea first
+  reviewer half; Tray v1; the repo improver. "Ask less" needs a new idea first
   (the decide-by-priorities rule failed, 2026-12-19).
 - Verify: `tests/setup`, `tests/pass`, `tests/lanes`, `tests/delegation`; the overwrite guard,
   deck-production and delegation have their own checks (`git show 580e5e8:STATUS.md`, "Verify").
@@ -76,8 +77,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   Left: REVIEW.md and a CI probe, the friends' kit, strict sandbox.
 - Lane plans that start without Hayden's accept: his yes to the idea; first a prompt on every
   direct deploy and database write, then the ExitPlanMode hook test.
-- The away trial (one lane: questions go on a held list, never decided): waits on his answers in away-research.
-- Reposition the project, and a shared checklist/board: no spec; ask what the board does.
+- The Tray (the shared board; away work folded in): `~/scratch/session-panel/BOARD-2026-12-22.md`, private.
+- Reposition the project: no spec.
 - Click a file path in a tmux pane to show it in Explorer or Finder: not researched.
 - exam-prep round 5 retro: lane `exam-prep-retro-5`, K04 and K05 on trial.
 - exam-prep hubs on Hayden's own domain: future; subdomain, access and migration are his calls.
@@ -86,7 +87,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - A per-lane data dir or database name in `lane new` (his pick).
 - A check for em dashes and typed Claude credits in commits and PR text, only for models below Opus
   (Hayden, 2026-12-22, dropped from instr-fixes): build it only if the tier trial shows slips.
-- Try T3 Code as a session UI; Tray (a mod pane of what waits on Hayden); model and effort
+- Try T3 Code as a session UI; model and effort
   routing (interview paused); a pointer skill for the product-research library.
 - Parked: demo-av PR 3 (last); `deck-production` S2 onward; the delegation post to Medium (his read).
 
@@ -121,6 +122,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - CJ1 (a read deny names one exact path); AWS gap check A1 to A10 (A1, A8, A9 as one lane).
 - MCP reads run only on general-purpose: give a read-only role the listed MCP read tools.
 - Secret-name follow-ups from lane env-names; the Codex exemption probe (no subscription).
+- Connector sends (email, chat, tickets) have only auto mode's classifier; `npm dist-tags rm` and wrangler kv or r2
+  writes with `--local false` still pass the outward guard (ask-deny, #253).
+- The git backup guard, split from ask-deny (2026-12-22) after four reviews with majors: rethink it as a
+  snapshot of all uncommitted work before any lossy git command; then CLAUDE.md's reset rule can cite it.
 - overwrite_guard.py reads `>&2026-12-21` (digits and dashes) as an fd copy, so that overwrite passes; the
   three guards' fail-closed paths have not run on a Mac (guards-closed, 2026-12-22).
 - bin/chrome-bg:1950 reads the supervisor log with splitlines(), so a U+2028 in a line can
