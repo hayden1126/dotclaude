@@ -1800,6 +1800,56 @@ class PublicPush(Base):
             with self.subTest(command=command):
                 self.assertEqual(off(command), "none")
 
+    def off(self, command, cwd=None):
+        return P.classify({"tool_name": "Bash", "cwd": cwd or self.lane, "tool_input": {
+            "command": command, "dangerouslyDisableSandbox": True}})
+
+    def test_a_push_by_another_way_is_seen_with_the_sandbox_off(self):
+        for command in ("git subtree push --prefix=x origin feat/x",
+                        "git subtree push -P x origin feat/x", "git subtree --prefix x push origin b",
+                        f"git -C {self.lane} subtree push --prefix=x origin feat/x",
+                        "setsid git push origin feat/x", "f() { git push origin b; }; f",
+                        "case x in x) git push origin b;; esac", "coproc git push origin b", "flock /tmp/l git push origin feat/x",
+                        "flock /tmp/l git subtree push --prefix=x origin b",
+                        f"cd /; setsid -w git -C {self.lane} push"):
+            for private, kind in ((False, "ask"), (True, "none")):
+                with self.subTest(command=command, private=private):
+                    self.private = private
+                    got = self.off(command)
+                    self.assertEqual(got[0], kind, got[1])
+        self.private = False
+        for command in ("git subtree pull --prefix=x origin push", "echo git push origin",
+                        "grep -rn git push docs", "git subtree split --prefix=push"):
+            self.assertEqual(self.off(command)[0], "none", command)
+
+    def test_only_the_remote_a_push_names_is_judged(self):
+        git("remote", "set-url", "origin", os.path.join(self.tmp, "origin.git"), cwd=self.main)
+        git("remote", "add", "pub", self.URL, cwd=self.main)
+        self.assertKind("none", "git push origin feat/x 2>&1", cwd=self.lane)
+        self.assertKind("ask", "git push pub feat/x 2>&1", cwd=self.lane)
+        self.assertEqual(self.off("git push origin feat/x | tail -3")[0], "none")
+        self.assertEqual(self.off("git push pub feat/x | tail -3")[0], "ask")
+        self.assertEqual(self.off("git push origin a && git push pub b")[0], "ask")
+        self.assertKind("none", "git push 2>&1", cwd=self.lane)  # goes to origin
+        self.assertEqual(self.off('bash -c "git push $b"')[0], "ask")  # to any of them
+        git("remote", "remove", "pub", cwd=self.main)
+        self.assertEqual(self.off(f"git push --newoption {self.URL} b")[0], "ask")
+        self.assertEqual(self.off("git push --newoption origin b")[0], "none")
+        git("remote", "add", "pub", self.URL, cwd=self.main)
+        git("config", "remote.pushDefault", "pub", cwd=self.main)
+        self.assertKind("ask", "git push 2>&1", cwd=self.lane)
+        self.assertEqual(self.off('bash -c "git push origin $b"')[0], "ask")  # words not read
+
+    def test_a_repository_the_shell_expands_asks(self):
+        self.private = True
+        for command in ('git push "$URL" main', "git push $(cat url) main", "git push `cat u`",
+                        "git push --repo=$R"):
+            got = self.off(command)
+            self.assertEqual(got[0], "ask", command)
+            self.assertIn("isn't known", got[1])
+        self.assertKind("ask", 'git push "$URL" main', cwd=self.lane)  # one push alone
+        self.assertKind("none", 'git push origin "$b"', cwd=self.lane)
+
     def test_a_refspec_isn_t_read_as_a_url(self):
         self.private = True
         for command in ("git push origin fix:refs/heads/fix 2>&1 | tail -3",

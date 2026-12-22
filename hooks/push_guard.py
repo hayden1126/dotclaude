@@ -83,10 +83,11 @@ runs it and its asks (`*main*`, `*HEAD*`, `*+*`, a leading flag) still win. A re
 lane whose record names a branch other than lane/<its id>, or a cwd outside a repo has no standing
 OK, and there a push asks when it goes to a repo GitHub doesn't call private (goes_public: the
 prompt names the repo, the branches and the number of commits). One it can't read (a quote, a chain,
-text a shell runs) asks when a remote where it runs isn't private: with the sandbox off, or when it
-is one push alone, which runs outside the sandbox in any spelling. A push to a private repo or to a
-folder on this machine gets no output, and CLAUDE.md's prose rule stands there, except while a lane
-is flagged (above). A shared
+text a shell runs, a launcher, `git subtree push`) asks when the repository it names isn't private,
+when that isn't read and any remote where it runs isn't, or when the shell expands its name: with
+the sandbox off, or when it is one push alone, which runs outside the sandbox in any spelling. A
+push to a private repo or to a folder on this machine gets no output, and CLAUDE.md's prose rule
+stands there, except while a lane is flagged (above). A shared
 lane that has switched off lane/<its id> asks. When the flags can't be listed (no passwd home, so
 no state dir, or a flag dir that won't list), every push from every repo asks: the lane CLI finds
 its state dir by $XDG_STATE_HOME or ~ and may have written a flag there.
@@ -1213,6 +1214,12 @@ class EveryHead(frozenset):
 
 # Commands that run a command given in their words or their input, which bash_words doesn't open.
 RUNS_TEXT = {"bash", "sh", "zsh", "xargs", "eval", "find", "parallel", "watch", "script"}
+# Commands beside bash_words.TEXT_COMMANDS that only read or print a `git push` among their words.
+# Any other is taken to run it (`setsid git push`, `flock f git push`).
+PRINTS = {"echo", "printf", "ag", "ugrep"}
+# git subtree's options that take a value (git-subtree 2.43).
+SUBTREE_VALUE = {"-P", "--prefix", "-m", "--message", "-b", "--branch", "--onto", "--annotate"}
+EXPANDED = re.compile(r"[$`]|%(?:SUBST|ANSI|ARITH)%")
 MOVES = re.compile(r"(?<![\w-])(cd|pushd|popd|GIT_DIR|GIT_WORK_TREE)(?![\w-])"
                    r"|\s(-C|--git-dir|--work-tree)")
 
@@ -1228,57 +1235,78 @@ def lone_push(command):
 
 
 def unread_pushes(command, cwd):
-    """[(dir or None, words)] for each git push in a command one_push can't read: where it runs, as
-    far as its cds and -C can be followed, and the words after `push`. Text a shell or a launcher
-    runs counts where it sits, and nowhere known once it names another place; text that only names
-    a push (a message, a script's own code) gives none."""
+    """[(dir or None, words or None)] for each git push in a command one_push can't read, `git
+    subtree push` included: where it runs, as far as its cds and -C can be followed, and the words
+    after `push`, None when they aren't read. Text a shell runs counts where it sits, and nowhere
+    known once it names another place; text that only names a push (a message, a script's own
+    code) gives none."""
     bw = _load("bash_words")
     out, rest = [], []
 
     def text(words, here):
         if push_words(words):
-            out.append((None if MOVES.search(words) else here, []))
+            out.append((None if MOVES.search(words) else here, None))
     try:
         calls = bw.calls(command, EveryHead({"git"} | RUNS_TEXT), cwd, rest)
         fed = any(n in bw.SHELLS and bw.reads_stdin(a) for n, a, _, _ in calls)
         for name, args, prefix, here in calls:
             if name in RUNS_TEXT or fed and name in ("echo", "printf"):
                 text(" ".join(args), here)
-            if name != "git":
                 continue
+            if name != "git":
+                at = next((i for i, a in enumerate(args) if os.path.basename(a) == "git"), None)
+                if at is None or name in bw.TEXT_COMMANDS or name in PRINTS:
+                    continue
+                args = args[at + 1:]
             try:
                 call = bw.git_call(args, prefix, here)
             except bw.Unreadable:
                 if "push" in args:
-                    out.append((None, []))
+                    out.append((None, None))
                 continue
-            if call and call[0] == "push":
+            words = pushed_words(*call[:2]) if call else None
+            if words is not None:
                 where = call[2]
                 top = where["cwd"] if where["git_dir"] is None else None
-                out.append((top if top and os.path.isdir(top) else None, call[1]))
+                out.append((top if top and os.path.isdir(top) else None, words))
         for words in rest:
             text(words, cwd)
     except (ValueError, RecursionError):
-        out.append((None, []))
+        out.append((None, None))
     return out
 
 
-def named_urls(words):
-    """The repository a push's words name, as a list; what looks like a URL when git's options
-    can't be read."""
+def pushed_words(sub, args):
+    """The words a git call pushes by, or None when it isn't a push."""
+    if sub == "push":
+        return args
+    if sub != "subtree":
+        return None
+    words = [a for i, a in enumerate(args)
+             if not a.startswith("-") and (not i or args[i - 1] not in SUBTREE_VALUE)]
+    return words[1:] if words[:1] == ["push"] else None
+
+
+def places(top, words):
+    """The remotes and URLs a push with these words may go to: the one they name, or git's own
+    choice when they name none. Every remote when they aren't read."""
     try:
-        return excluded_guard().git_argv("push", words)[1]
+        if words is not None:
+            return excluded_guard().git_argv("push", words)[1] or [unnamed_remote(top)]
+        urls_named = []
     except excluded_guard().Refusal:
-        return [w for w in words if re.search(r"://|^[^:/]+@[^:/]+:", w)]
+        urls_named = [w for w in words if re.search(r"://|^[^:/]+@[^:/]+:", w)]
+    remotes = git(top, "remote").decode("utf-8", "replace").split()
+    return list(dict.fromkeys([*remotes, unnamed_remote(top), *urls_named]))
 
 
 def goes_public(read, command, cwd, off):
     """What a push with no standing OK would publish, for its prompt, or "" when every place it
     goes to is private on GitHub or a folder here (Hayden's pick, 2026-12-20: an approval in chat
     alone let these run). read is one_push's answer. With None the command can't be read, and
-    only one with the sandbox off (off) or one push alone (lone_push) reaches GitHub: each remote
-    set where it runs counts, and the repository it names, and a place that can't be followed
-    asks."""
+    only one with the sandbox off (off) or one push alone (lone_push) reaches GitHub: the
+    repository each push in it names counts, or every remote set where it runs when its words
+    aren't read, and a place that can't be followed or a repository the shell expands asks."""
     if read:
         s = sent(*read)
         gone = [w[1:] for w in read[3] if re.match(r":[^/]", w)] or \
@@ -1292,14 +1320,14 @@ def goes_public(read, command, cwd, off):
             if top is None:
                 return "the command can't be read, so where it pushes isn't known"
             try:
-                remotes = git(top, "remote").decode("utf-8", "replace").split()
-                remotes.append(unnamed_remote(top))
+                found = places(top, words)
             except GitFail as e:
                 if no_repo(e):
                     continue  # git fails itself
                 raise
-            pushes += [(top, r, None) for r in dict.fromkeys(
-                remotes + named_urls(words))]
+            if any(EXPANDED.search(r) for r in found):
+                return "the shell expands the repository's name, so where it pushes isn't known"
+            pushes += [(top, r, None) for r in found]
     else:
         return ""
     for top, remote, s in pushes:
