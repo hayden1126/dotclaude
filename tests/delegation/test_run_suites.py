@@ -1,6 +1,7 @@
 """tests/run_suites.py on small made-up suites: its verdict, counts and failing ids have to be the
-ones plain `unittest discover` gives, but where it is stricter (a process that dies early) or
-says it can't see (a failure one file causes in another, without --plain)."""
+ones plain `unittest discover` gives, but where it is stricter (a process that dies early), counts
+finer (each test of a class skipped in its setup) or says it can't see (a failure one file causes
+in another, without --plain)."""
 import os
 import re
 import signal
@@ -11,8 +12,9 @@ import time
 import unittest
 from pathlib import Path
 
-from _paths import REPO
+from _paths import REPO, load_script
 
+LANE = load_script("lane", os.path.join(REPO, "skills", "lanes", "scripts"))
 RUNNER = os.path.join(REPO, "tests", "run_suites.py")
 HEAD = "import os, signal, sys, time, unittest\nclass T(unittest.TestCase):\n"
 PASSING = "    def test_a(self): pass\n"
@@ -132,24 +134,46 @@ class PrintedText(Base):
 class Stricter(Base):
     """Red where plain discovery is green, or where the counts alone would mislead."""
 
+    def incomplete(self, row, *args):
+        """A run that didn't finish: red, with no id `lane trial` could match on its baseline."""
+        out = self.check(1, row, *args)
+        self.assertEqual(LANE.failing_ids(out.splitlines()), [])
+        self.assertIn("INCOMPLETE", out)
+        return out
+
+    def test_an_incomplete_run_hides_its_other_failures_ids_from_lane_trial(self):
+        self.suite("s", test_g=HEAD + "    def test_a(self): os._exit(1)\n")
+        self.suite("t", test_g=HEAD + "    def test_a(self): self.fail()\n")
+        self.assertIn("  FAIL: test_a (test_g.T.test_a)",
+                      self.incomplete((1, 3, 3, 0, 1, 0, 0), "s", "t"))
+
+    def test_a_record_cut_short(self):
+        self.suite(test_g="import glob\n" + HEAD + "    def test_a(self):\n"
+                   "        for fd in glob.glob('/proc/self/fd/*'):\n"
+                   "            if os.path.realpath(fd).endswith('.jsonl'):\n"
+                   "                os.write(int(os.path.basename(fd)), b'[\"sta')\n"
+                   "        os._exit(1)\n")
+        self.assertIn("tests/s/test_g.py ended with exit 1",
+                      self.incomplete((1, 3, 3, 0, 1, 0, 0)))
+
     def test_a_process_that_exits_0_early(self):
         self.suite(test_g=HEAD + "    def test_a(self): os._exit(0)\n"
                                  "    def test_b(self): self.fail()\n")
         self.assertEqual(self.plain()[0], 0)
-        out = self.check(1, (1, 3, 4, 0, 1, 0, 1))
+        out = self.incomplete((1, 3, 4, 0, 1, 0, 1))
         self.assertIn("ERROR: tests/s/test_g.py ended with exit 0 during test_a (test_g.T.test_a)",
                       out)
 
     def test_a_process_killed_by_a_signal(self):
         self.suite(test_g=HEAD + "    def test_a(self): os.kill(os.getpid(), signal.SIGKILL)\n")
-        out = self.check(1, (1, 3, 3, 0, 1, 0, 0))
+        out = self.incomplete((1, 3, 3, 0, 1, 0, 0))
         self.assertIn("ERROR: tests/s/test_g.py ended with exit -9 during test_a", out)
 
     def test_a_process_that_fails_after_its_tests_passed(self):
         self.suite(test_g="import atexit, os\n" + HEAD +
                           "    def test_a(self): atexit.register(os._exit, 3)\n")
         self.assertIn("ERROR: tests/s/test_g.py ended with exit 3 after its tests",
-                      self.check(1, (1, 3, 3, 0, 1, 0, 0)))
+                      self.incomplete((1, 3, 3, 0, 1, 0, 0)))
 
     def test_an_unexpected_success(self):
         self.suite(test_g=HEAD + "    @unittest.expectedFailure\n" + PASSING)
@@ -162,7 +186,7 @@ class Stricter(Base):
         (folder / "sub").mkdir()
         (folder / "sub" / "__init__.py").touch()
         (folder / "sub" / "test_deep.py").write_text(HEAD + PASSING)
-        out = self.check(1, (1, 3, 4, 0, 1, 0, 1))
+        out = self.incomplete((1, 3, 4, 0, 1, 0, 1))
         self.assertIn("ERROR: sub.test_deep.T.test_a did not run", out)
         self.check(0, (0, 4, 4, 0, 0, 0, 0), "--plain", "s")
 
@@ -170,13 +194,13 @@ class Stricter(Base):
         folder = self.root / "tests" / "s"
         folder.mkdir(parents=True)
         (folder / "test_g.py").write_text("")
-        self.assertIn("ERROR: tests/s holds no tests", self.check(1, (1, 0, 0, 0, 1, 0, 0)))
+        self.assertIn("ERROR: tests/s holds no tests", self.incomplete((1, 0, 0, 0, 1, 0, 0)))
 
 
     def test_a_discovery_that_dies(self):
         self.suite(test_g="import os, sys\nif 'list' in sys.argv: os._exit(0)\n" + HEAD + PASSING)
         self.assertIn("ERROR: tests/s: finding all its tests died",
-                      self.check(1, (1, 3, 3, 0, 1, 0, 0)))
+                      self.incomplete((1, 3, 3, 0, 1, 0, 0)))
 
 
 class AcrossFiles(Base):
@@ -220,18 +244,22 @@ class Several(Base):
 
 class Stopped(Base):
     def test_a_signal_ends_the_children_and_is_the_exit(self):
-        self.suite(test_g=HEAD + f"    def test_a(self):\n"
-                                 f"        open({str(self.root / 'pid')!r}, 'w').write(str(os.getpid()))\n"
-                                 f"        time.sleep(50)\n")
-        run = subprocess.Popen(self.argv("s"), stdout=subprocess.DEVNULL)
-        pid, deadline = self.root / "pid", time.monotonic() + 30
-        while not (pid.exists() and pid.read_text()):
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.02)
-        run.send_signal(signal.SIGTERM)
-        self.assertEqual(run.wait(30), -signal.SIGTERM)
-        with self.assertRaises(ProcessLookupError):
-            os.kill(int(pid.read_text()), 0)
+        pid = self.root / "pid"
+        self.suite(test_g=HEAD + "    def test_a(self):\n"
+                                 f"        open({str(pid)!r}, 'w').write(str(os.getpid()))\n"
+                                 "        time.sleep(50)\n")
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(sig=sig):
+                pid.unlink(missing_ok=True)
+                run = subprocess.Popen(self.argv("s"), stdout=subprocess.DEVNULL)
+                deadline = time.monotonic() + 30
+                while not (pid.exists() and pid.read_text()):
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.02)
+                run.send_signal(sig)
+                self.assertEqual(run.wait(30), -sig)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(pid.read_text()), 0)
 
 
 if __name__ == "__main__":

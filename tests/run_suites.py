@@ -8,8 +8,13 @@ Per suite it prints a row of counts, then a `FAIL: <test>` or `ERROR: <test>` li
 failure (unittest's own wording, which `lane trial` compares) and that file's log. The last line is
 `SUITES exit N`: 0 only when every test discovery finds has run or was skipped, and none failed.
 
+When a run didn't finish (a child died, a test never ran), it says INCOMPLETE and indents those
+lines. `lane trial` passes a red suite whose ids all fail on the baseline too, and reads ids only at
+the start of a line, so it then fails the suite instead of matching a list with holes.
+
 Counts and names come from unittest's result object, never from printed text. Each child appends
-to a record file as it goes, so one that dies names the test it died in.
+to a record file as it goes, so one that dies names the test it died in. Each test of a class or
+module skipped in its setup counts as skipped, where unittest counts the class or module once.
 
 limit: a failure that one test file causes in another can't show when files run apart. --plain
 runs each suite in one process, as `python3 -m unittest discover` does, and shows it.
@@ -103,7 +108,8 @@ def child(mode, record, folder, pattern):
             return 0
         argv = ["python3 -m unittest", "discover", "-s", folder, "-t", folder, "-p", pattern]
         sys.argv = argv
-        program = unittest.main(module=None, argv=argv, testRunner=recording_runner(out), exit=False)
+        program = unittest.main(module=None, argv=argv, testRunner=recording_runner(out),
+                                exit=False)
         return 0 if program.result.wasSuccessful() else 1
 
 
@@ -117,11 +123,15 @@ class Children:
         self.stopping = False
 
     def run(self, argv, **kw):
-        """The child's exit code; None when a signal is already ending the run."""
+        """The child's exit code; None when it can't start or a signal is ending the run."""
         with self.lock:
             if self.stopping:
                 return None
-            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, **kw)
+            try:
+                proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, **kw)
+            except OSError as e:  # no memory or no process left: a red file, not a lost run
+                print(f"run_suites: {e}", file=sys.stderr)
+                return None
             self.running.add(proc)
         code = proc.wait()
         with self.lock:
@@ -132,8 +142,9 @@ class Children:
         with self.lock:
             self.stopping = True
             running = list(self.running)
+        # limit: only the test processes, so a server one of them started may outlive the run
         for proc in running:
-            proc.terminate()
+            proc.send_signal(sig)
         for proc in running:
             proc.wait()
         signal.signal(sig, signal.SIG_DFL)
@@ -149,8 +160,12 @@ class Run:
         self.failures, self.errors = [], []
         self.unreached = set()  # tests a class's or module's failed setup kept from running
         during, done = None, False
-        for line in record.read_text(encoding="utf-8").splitlines():
-            kind, *rest = json.loads(line)
+        for line in record.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                kind, *rest = json.loads(line)
+            except ValueError:  # cut short as the child died
+                done = False
+                break
             if kind == "found":
                 self.found = rest[0]
             elif kind == "start":
@@ -168,8 +183,10 @@ class Run:
             elif kind == "done":
                 done = True
         self.died = not done
-        if not done or code != bool(self.failures or self.errors):
-            where = f"during {during}" if during else "after its tests" if done else "outside a test"
+        self.incomplete = not done or code != bool(self.failures or self.errors)
+        if self.incomplete:
+            where = (f"during {during}" if during else
+                     "after its tests" if done else "outside a test")
             self.errors.append(f"ERROR: {folder}/{pattern} ended with exit {code} {where}")
 
     def behind(self, stand_in):
@@ -183,8 +200,8 @@ class Run:
         return []
 
 
-def report(name, found, runs, took):
-    """Print a suite's row and its failures; whether it passed."""
+def judge(name, found, runs, took):
+    """(a suite's row, its failure lines, its failed files' log lines, whether it finished)."""
     lost = found is None
     if lost:
         found = [t[0] for r in runs for t in r.found]
@@ -201,15 +218,12 @@ def report(name, found, runs, took):
         errors.append(f"ERROR: tests/{name}: finding all its tests died, so some may be missing")
     elif not found:
         errors.append(f"ERROR: tests/{name} holds no tests")
-    bad = bool(failures or errors)
-    print(f"{name}: exit {int(bad)}, ran {ran.total()} of {len(found)}, {len(failures)} failed, "
-          f"{len(errors)} errors, {skipped.total()} skipped, {left.total()} not run ({took:.0f} s)")
-    for line in failures + errors:
-        print(line)
-    for r in runs:
-        if r.failures or r.errors:
-            print(f"  log: {r.log}")
-    return not bad
+    row = (f"{name}: exit {int(bool(failures or errors))}, ran {ran.total()} of {len(found)}, "
+           f"{len(failures)} failed, {len(errors)} errors, {skipped.total()} skipped, "
+           f"{left.total()} not run ({took:.0f} s)")
+    finished = bool(found) and not (lost or missing or any(r.incomplete for r in runs))
+    failed_logs = [f"  log: {r.log}" for r in runs if r.failures or r.errors]
+    return row, failures + errors, failed_logs, finished
 
 
 def suites_of(root, names, refuse):
@@ -261,11 +275,21 @@ def main():
         found = {n: pool.submit(start, "list", n, PATTERN) for n in names}
         runs = {job: pool.submit(start, "run", *job) for job in sorted(sizes, key=sizes.get,
                                                                       reverse=True)}
-        passed = True
+        suites = []
         for name in names:
             mine = [f.result() for (n, _), f in runs.items() if n == name]
-            passed &= report(name, found[name].result(), [r for r, _ in mine],
-                             max(took for _, took in mine))
+            suites.append(judge(name, found[name].result(), [r for r, _ in mine],
+                                max(took for _, took in mine)))
+    finished = all(s[3] for s in suites)
+    passed = not any(s[1] for s in suites)
+    for row, failures, failed_logs, _ in suites:
+        print(row)
+        for line in failures:
+            print(line if finished else f"  {line}")
+        for line in failed_logs:
+            print(line)
+    if not finished:
+        print("INCOMPLETE: some tests never ran, so compare this run with no other")
     slowest = sorted(((f.result()[1], job) for job, f in runs.items()), reverse=True)[:5]
     print("slowest:", ", ".join(f"{n}/{p} {took:.0f} s" for took, (n, p) in slowest))
     print(f"SUITES exit {int(not passed)}")
