@@ -1,0 +1,435 @@
+"""hooks/improver_collect.py and hooks/improver-due.sh: the setup improver's weekly collector. Its
+own made-up transcript (sample) is the fixture: nothing here reads a real session."""
+import collections
+import contextlib
+import datetime
+import io
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HOOKS = os.path.join(REPO, "hooks")
+sys.path.insert(0, HOOKS)
+import improver_collect as ic  # noqa: E402
+
+SCRIPT = os.path.join(HOOKS, "improver_collect.py")
+DAY = ic.DAY
+NOW = 1_770_000_000.0  # 2026-02-02, a fixed clock for evaluate()
+
+
+def counts(recs):
+    s = ic.Session()
+    s.read(ic.lines_of(recs))
+    return dict(sum(s.days.values(), collections.Counter()))
+
+
+def slurp(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def bash(command, **fields):
+    """A session of one Bash call that ran."""
+    at = {"timestamp": "2026-01-05T10:00:00Z", "entrypoint": "cli"}
+    return [
+        {"type": "assistant", **at, "message": {"content": [
+            {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": command}}]}},
+        {"type": "user", **at, "permissionDecision": {"decision": "accept", "source": "config"},
+         "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": ""}]},
+         **fields}]
+
+
+class SelfCheck(unittest.TestCase):
+    def test_it_finds_every_known_problem_and_no_decoy(self):
+        ic.self_check()
+
+    def test_a_broken_detector_fails_it(self):
+        never = re.compile(r"(?!)")
+        broken = {name: never for name in (
+            "HOOK_ERROR", "HOOK_PREFIX", "SHELL_PREFIX", "BRACKET_TAG", "WORD_TAG", "GUARD_DOWN",
+            "MAYBE_CORRECTION", "EM_DASH", "ATTRIBUTION", "COMMIT", "PR_TEXT", "TEXT_FILE",
+            "TEXT_ARG", "COMMAND_NAME", "HOOK_SCRIPT", "HEREDOC", "QUOTED")}
+        broken |= {"REFUSED_AS": {}, "DIALOGS": ()}
+        for name, value in broken.items():
+            with self.subTest(name), mock.patch.object(ic, name, value):
+                self.assertRaises(ic.Failure, ic.self_check)
+        for risk in ic.RISKY:
+            with self.subTest(risk), mock.patch.dict(ic.RISKY, {risk: never}):
+                self.assertRaises(ic.Failure, ic.self_check)
+
+    def test_every_rate_has_a_base_the_sample_holds(self):
+        for metric in ic.EXPECTED:
+            base = ic.base_of(metric)
+            with self.subTest(metric):
+                self.assertTrue(base is None or base in ic.EXPECTED, base)
+
+    def test_a_missing_condense_fails_it(self):
+        with mock.patch.object(ic, "condense", None), \
+                mock.patch.object(ic, "CONDENSE_ERROR", "gone", create=True):
+            self.assertRaisesRegex(ic.Failure, "condense.py: gone", ic.self_check)
+
+    def test_the_person_is_read_as_condense_reads_them(self):
+        """typed_text restates a rule condense() holds inline: the same turns must come out."""
+        recs = [r for r in ic.sample() if r["type"] == "user"
+                and isinstance(r["message"]["content"], str)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "s.jsonl")
+            with open(path, "wb") as f:
+                f.write(b"\n".join(ic.lines_of(recs)))
+            shard, _ = ic.condense.condense(path)
+        mine = [t for r in recs if (t := ic.typed_text(r))]
+        self.assertGreater(len(mine), 3)
+        for r in recs:
+            text = r["message"]["content"]
+            with self.subTest(text):
+                shown = text in shard or (text.startswith("[Request") and "INTERRUPTED" in shard)
+                self.assertEqual(bool(ic.typed_text(r)), shown)
+
+
+class Commands(unittest.TestCase):
+    def risks(self, command):
+        return ic.risks("Bash", {"command": command})
+
+    def test_risky_commands(self):
+        for command, want in {
+            "git checkout -- a.py": ["discard"], "git checkout HEAD~1 -- a.py": ["discard"],
+            "git checkout .": ["discard"], "git checkout -f": ["discard"],
+            "git -C /x --no-pager checkout -- a": ["discard"],
+            "git switch --discard-changes main": ["discard"], "git switch main": [],
+            "git restore a.py": ["discard"], "git restore --staged a.py": [],
+            "git restore --staged --worktree a.py": ["discard"],
+            "git stash drop 'stash@{0}'": ["discard"], "git stash push -m x": [],
+            "git reset --hard HEAD": ["discard"], "git reset -- a.py": [],
+            "git clean -fdx": ["discard"], "git clean -n": [],
+            "git branch -D x": ["delete-ref"], "git branch --delete x": ["delete-ref"],
+            "git branch -a": [], "git branch --list": [], "git tag -d v1": ["delete-ref"],
+            "x=1 git push origin b": ["push"], "git push --dry-run": [],
+            "lane trial --run 'git push origin b'": [],
+            "npx vercel --prod": ["deploy"], "npm run deploy": ["deploy"],
+            "psql -c 'select 1'": [], "psql -c 'delete from t'": ["db-write"],
+            "supabase migration list": [],
+            "cat > n.md <<'EOF'\ngit checkout -- a\nEOF": [],
+            "cat > n.md <<'EOF'\nx\nEOF\ngit checkout -- a": ["discard"],
+            'grep -n "git stash drop" a': [],
+        }.items():
+            with self.subTest(command):
+                self.assertEqual(self.risks(command), want)
+
+    def test_an_sql_tool_writes(self):
+        for name, query, want in (("mcp__db__execute_sql", "select 1", []),
+                                  ("mcp__db__execute_sql", "UPDATE t SET a=1", ["db-write"]),
+                                  ("mcp__db__apply_migration", "", ["db-write"])):
+            self.assertEqual(ic.risks(name, {"query": query}), want)
+
+    def test_masking_keeps_every_position(self):
+        for command in ("a 'b c' <<E\nx y\nE\nd", "a \"b\\\" c\" 'x'", "a << b", "a <<'E'\nnever ends"):
+            self.assertEqual(len(ic.bare(command)), len(command), command)
+
+    def test_what_a_commit_says(self):
+        dash = "\u2014"
+        for command, seen, hit in (
+            (f'git commit -m "a {dash} b"', 1, 1), (f'git commit -m "a\n\nb {dash} c"', 1, 1),
+            (f"git commit -m ok; echo {dash}", 1, 0), (f"grep -c '{dash}' a && git commit -m ok", 1, 0),
+            (f"git commit -F - <<'EOF'\na {dash} b\nEOF", 1, 1),
+            (f"cat > /m <<'EOF'\na {dash} b\nEOF\ngit commit -F /m", 1, 1),
+            ("git commit -F /unknown", 0, 0), ("git commit --amend --no-edit", 0, 0),
+        ):
+            with self.subTest(command):
+                n = counts(bash(command))
+                self.assertEqual((n.get("commit:seen", 0), n.get("emdash:commit", 0)), (seen, hit))
+
+    def test_a_failed_commit_says_nothing(self):
+        recs = bash("git commit -m x")
+        recs[1]["message"]["content"][0]["is_error"] = True
+        self.assertNotIn("commit:seen", counts(recs))
+
+    def test_a_call_with_no_recorded_decision_is_unknown(self):
+        self.assertEqual(counts(bash("npm publish", permissionDecision=None))["risky:publish:unknown"], 1)
+
+
+class RunTest(unittest.TestCase):
+    """A throwaway Claude config dir and state home."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.projects = os.path.join(self.tmp, "claude", "projects")
+        self.state_home = os.path.join(self.tmp, "state")
+        self.out = os.path.join(self.state_home, "dotclaude", "improver")
+        self.env = {k: v for k, v in os.environ.items()
+                    if not k.startswith("CLAUDE") and k != "SANDBOX_RUNTIME"}
+        self.env.update(CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "claude"),
+                        XDG_STATE_HOME=self.state_home)
+        patch = mock.patch.dict(os.environ, self.env, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def session(self, name, recs=None, project="p", **over):
+        os.makedirs(os.path.join(self.projects, project), exist_ok=True)
+        recs = [{**r, **over} for r in (ic.sample() if recs is None else recs)]
+        with open(os.path.join(self.projects, project, f"{name}.jsonl"), "wb") as f:
+            f.write(b"\n".join(ic.lines_of(recs)))
+
+    def cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = ic.main([*args])
+        return rc, out.getvalue(), err.getvalue()
+
+    def again(self):
+        """A rerun that reaches back to the sample's fixed dates, which a weekly one wouldn't."""
+        return self.cli("collect", "--days", "20000")
+
+    def state(self):
+        return ic.read_state(self.out)
+
+
+class Collect(RunTest):
+    def test_a_run_saves_counts_privately(self):
+        self.session("one")
+        self.session("scripted", entrypoint="sdk-cli")
+        rc, out, err = self.cli("collect")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertIn("read 1 sessions in 2 transcripts", out)
+        (row,) = ic.read_jsonl(self.out, "rows.jsonl")
+        self.assertEqual(row["n"], ic.EXPECTED)
+        self.assertEqual((row["session"], row["day"], row["models"]),
+                         ("one", "2026-01-05", ["claude-made-up"]))
+        self.assertEqual(stat.S_IMODE(os.stat(self.out).st_mode), 0o700)
+        for name in os.listdir(self.out):
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.out, name)).st_mode), 0o600, name)
+
+    def test_a_second_run_counts_nothing_twice(self):
+        self.session("one")
+        self.cli("collect")
+        files = ("rows.jsonl", "reading.jsonl", "test.jsonl", "salt")
+        before = [slurp(os.path.join(self.out, f)) for f in files]
+        self.assertEqual(self.again()[0], 0)
+        self.assertEqual(before, [slurp(os.path.join(self.out, f)) for f in files])
+
+    def test_rows_outlive_their_transcript(self):
+        self.session("old")
+        self.cli("collect")
+        os.unlink(os.path.join(self.projects, "p", "old.jsonl"))
+        self.session("new")
+        self.assertEqual(self.again()[0], 0)
+        self.assertEqual({r["session"] for r in ic.read_jsonl(self.out, "rows.jsonl")}, {"old", "new"})
+
+    def test_the_test_half_never_reaches_the_reading_file(self):
+        for i in range(24):
+            self.session(f"s{i}", cwd=f"/made/up-lanes/l{i}")
+        self.cli("collect")
+        half = {r["session"]: ic.half_of(ic.salt_of(self.out), r["work"])
+                for r in ic.read_jsonl(self.out, "rows.jsonl")}
+        self.assertEqual(set(half.values()), {"reading", "test"})
+        for name in ("reading", "test"):
+            seen = {x["session"] for x in ic.read_jsonl(self.out, f"{name}.jsonl")}
+            self.assertEqual(seen, {s for s, h in half.items() if h == name})
+
+    def test_a_lane_is_one_piece_of_work(self):
+        self.assertEqual(ic.work_of("/r-lanes/x/sub", "a", "2026-01-05T"), "lane:r-lanes/x")
+        self.assertEqual(ic.work_of("/r", "a", "2026-01-05T"), "a:2026-W02")
+
+    def test_a_run_that_reads_nothing_fails(self):
+        for case in ("no folder", "only scripted"):
+            with self.subTest(case):
+                rc, _, err = self.cli("collect")
+                self.assertEqual(rc, 1)
+                self.assertIn("it read no sessions", err)
+                self.assertIn("it read no sessions", self.state()["error"])
+                self.assertFalse(os.path.exists(os.path.join(self.out, "rows.jsonl")))
+            self.session("scripted", entrypoint="sdk-cli")
+
+    def test_a_moved_format_fails(self):
+        for lost, what in (("permissionDecision", "permission decisions"), ("origin", None)):
+            for i in range(ic.FORMAT_MIN):
+                self.session(f"s{i}", [{k: v for k, v in r.items() if k != lost} for r in ic.sample()])
+            rc, _, err = self.cli("collect")
+            self.assertEqual(rc, 1 if what else 0, err)
+            self.assertIn(what or "", err)
+
+    def test_broken_lines_fail(self):
+        self.session("one")
+        with open(os.path.join(self.projects, "p", "one.jsonl"), "ab") as f:
+            f.write(b"\n{broken" * 50)
+        self.assertIn("aren't JSON", self.cli("collect")[2])
+
+    def test_a_failed_self_check_saves_nothing(self):
+        self.session("one")
+        with mock.patch.object(ic, "EXPECTED", {}):
+            self.assertEqual(self.cli("collect")[0], 1)
+        self.assertIn("self-check", self.state()["error"])
+        self.assertFalse(os.path.exists(os.path.join(self.out, "rows.jsonl")))
+
+    def test_a_crash_is_a_failed_run_until_one_passes(self):
+        self.session("one")
+        with mock.patch.object(ic, "store", side_effect=KeyError("x")):
+            self.assertEqual(self.cli("collect")[0], 1)
+        self.assertIn("KeyError", self.state()["error"])
+        self.assertEqual(self.cli("collect")[0], 0)
+        self.assertNotIn("error", self.state())
+
+    def test_a_broken_rows_file_is_never_overwritten(self):
+        self.session("one")
+        self.cli("collect")
+        path = os.path.join(self.out, "rows.jsonl")
+        with open(path, "a") as f:
+            f.write("{broken")
+        before = slurp(path)
+        self.assertEqual(self.again()[0], 1)
+        self.assertIn("doesn't parse", self.state()["error"])
+        self.assertEqual(slurp(path), before)
+
+    def test_a_weekly_run_leaves_older_days_alone(self):
+        self.session("one")
+        self.cli("collect")
+        today = ic.iso(time.time())  # wall clock
+        self.session("two", timestamp=today)
+        rc, out, _ = self.cli("collect")
+        self.assertEqual(rc, 0)
+        self.assertIn(f"from {ic.iso(time.time() - DAY)[:10]}", out)  # wall clock
+        self.assertEqual([r["day"] for r in ic.read_jsonl(self.out, "rows.jsonl")],
+                         ["2026-01-05", today[:10]])
+
+    def test_a_git_work_tree_is_refused(self):
+        rc, _, err = self.cli("collect", "--out", os.path.join(REPO, "nope"))
+        self.assertEqual(rc, 2)
+        self.assertIn("inside a git work tree", err)
+        self.assertFalse(os.path.exists(os.path.join(REPO, "nope")))
+
+    def test_a_second_run_at_once_steps_aside(self):
+        ic.private_dir(self.out)
+        with open(os.path.join(self.out, "run.lock"), "w") as f:
+            ic.fcntl.flock(f, ic.fcntl.LOCK_EX)
+            self.assertEqual(self.cli("collect")[0], 3)
+        self.assertEqual(self.state(), {})
+
+    def test_a_new_model_is_named(self):
+        self.session("one")
+        self.assertNotIn("new model", self.cli("collect")[1])
+        recs = ic.sample()
+        for r in recs:
+            if r["type"] == "assistant":
+                r["message"]["model"] = "claude-newer"
+        self.session("two", recs)
+        self.assertIn("new model: claude-newer, so rerun prompt-audit", self.again()[1])
+        self.assertIn("rerun prompt-audit", self.cli("report")[1])
+
+    def test_upkeep_names_long_files(self):
+        repo = os.path.join(self.tmp, "repo")
+        os.mkdir(repo)
+        with open(os.path.join(repo, "STATUS.md"), "w") as f:
+            f.write("x\n" * (ic.STATUS_LINES + 1))
+        self.assertIn(f"{repo}/STATUS.md: 121 lines, limit 120",
+                      ic.upkeep({repo, None}, datetime.date(2020, 1, 1)))
+
+
+class Reports(RunTest):
+    def rows(self, spec):
+        """spec: (day, sessions, how many of them hold the metric)."""
+        ic.private_dir(self.out)
+        ic.write_file(self.out, "rows.jsonl", ic.dump(
+            {"session": f"{day}-{i}", "day": day, "start": f"{start}T00:00:00Z", "models": [],
+             "n": {"calls": 5, **({"refused:x-guard": 1} if i < hits else {})}}
+            for day, start, n, hits in spec for i in range(n)))
+
+    def verdict(self, spec):
+        self.rows(spec)
+        rc, out, _ = self.cli("compare", "--at", "2026-03-20", "--metric", "refused:x-guard")
+        self.assertEqual(rc, 0)
+        return out.splitlines()[-1]
+
+    def test_compare(self):
+        before = [(d, d, 30, 15) for d in ("2026-03-02", "2026-03-10", "2026-03-17")]
+        line = self.verdict(before + [("2026-03-25", "2026-03-25", 60, 3)])
+        self.assertIn("45/90 50%  3/60 5%", line)
+        self.assertTrue(line.endswith("lower"), line)
+        for case, after in {"no change": ("2026-03-25", "2026-03-25", 60, 30),
+                            "too few": ("2026-03-25", "2026-03-25", 10, 0),
+                            "the day itself": ("2026-03-20", "2026-03-20", 60, 0),
+                            "started before": ("2026-03-25", "2026-03-19", 60, 0)}.items():
+            with self.subTest(case):
+                self.assertTrue(self.verdict([*before, after]).endswith("can't tell yet"))
+
+    def test_a_base_has_no_rate(self):
+        self.rows([("2026-03-02", "2026-03-02", 1, 1)])
+        self.assertEqual(self.cli("compare", "--at", "2026-03-20", "--metric", "calls")[0], 2)
+
+    def test_a_report_shows_counts_and_never_an_excerpt(self):
+        self.session("one")
+        self.cli("collect")
+        rc, out, _ = self.cli("report")
+        self.assertEqual(rc, 0)
+        self.assertIn("refused:overwrite-guard", out)
+        self.assertIn("next try: same 1", out)
+        self.assertNotIn("undo it", out)
+        self.assertEqual(self.cli("report", "--since", "2027-01-01")[0], 1)
+
+
+class Due(RunTest):
+    def test_when_it_starts_and_what_it_says(self):
+        d, h = DAY, 3600
+        for case, state, says, starts in (
+            ("first ever", {}, None, True),
+            ("running", {"launched": NOW - 60}, None, False),
+            ("passed lately", {"launched": NOW - d, "finished": NOW - d + 60, "passed": NOW - d},
+             None, False),
+            ("a week on", {"launched": NOW - 8 * d, "finished": NOW - 8 * d + 60,
+                           "passed": NOW - 8 * d}, None, True),
+            ("failed today", {"launched": NOW - 2 * h, "finished": NOW - 2 * h + 5, "error": "boom"},
+             "the last run failed: boom", False),
+            ("failed yesterday", {"launched": NOW - 2 * d, "finished": NOW - 2 * d + 5,
+                                  "error": "boom"}, "the last run failed: boom", True),
+            ("killed", {"launched": NOW - 2 * h, "started": NOW - 2 * h}, "never finished", False),
+            ("silent", {"first_seen": NOW - 15 * d, "launched": NOW - 60}, "no run has passed", False),
+        ):
+            with self.subTest(case):
+                line, start = ic.evaluate(state, NOW)
+                self.assertEqual(start, starts)
+                self.assertIn(says, line) if says else self.assertIsNone(line)
+
+    def hook(self, **env):
+        p = subprocess.run(["bash", os.path.join(HOOKS, "improver-due.sh")], input="{}", text=True,
+                           capture_output=True, env={**self.env, **env}, timeout=20)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        return json.loads(p.stdout)["systemMessage"] if p.stdout else None
+
+    def finished(self):
+        until = time.monotonic() + 60
+        while "finished" not in self.state():
+            self.assertLess(time.monotonic(), until, "the background run never finished")
+            time.sleep(0.05)
+        return self.state()
+
+    def test_the_hook_starts_a_run_that_passes(self):
+        self.session("one")
+        self.assertIsNone(self.hook())
+        self.assertIn("passed", self.finished())
+        self.assertIsNone(self.hook())
+
+    def test_the_hook_tells_a_failure_at_the_next_start(self):
+        self.assertIsNone(self.hook())
+        self.finished()
+        self.assertIn("the last run failed: it read no sessions", self.hook())
+
+    def test_a_scripted_session_starts_nothing(self):
+        self.assertIsNone(self.hook(CLAUDE_CODE_SESSION_ATTENDED="0"))
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_a_hook_that_cannot_run_says_so(self):
+        with open(os.path.join(self.tmp, "file"), "w"):
+            pass
+        self.assertIn("cannot run", self.hook(XDG_STATE_HOME=os.path.join(self.tmp, "file")))
+
+
+if __name__ == "__main__":
+    unittest.main()

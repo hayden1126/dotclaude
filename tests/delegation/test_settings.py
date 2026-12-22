@@ -482,6 +482,7 @@ class Baseline(unittest.TestCase):
             "context-watch.sh": set(SOURCES) - {"compact"},  # only a compact has a stale count
             "delegation-due.sh": {"clear", "compact"},  # one nudge per session
             "disk-free.sh": {"clear", "compact"},  # one C: warning per session
+            "improver-due.sh": {"clear", "compact"},  # one check per session
             "excluded-check.sh": {"compact"},  # nothing it reads changes there
             "tmux-state.sh": {"compact"},  # an auto-compact fires mid-turn
         }
