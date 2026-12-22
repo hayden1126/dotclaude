@@ -626,13 +626,22 @@ in chat can be lost to compaction. It stays the net under everything these rules
 
 Why not prompt for everything: a prompt answered yes nearly every time guards little. Over 89 days
 to 2026-12-22 Hayden accepted about 97% of Bash prompts. Prompting for each local git discard would
-have added about 83 prompts in 30 days. Replaying the same history, the backup guard would ask about
-18 times (a name in a variable, a `cd` it can't follow) and the outward guard 3 times; how often the
-backup guard refuses can't be replayed, since the repos' past state is gone.
+have added about 83 prompts in 30 days. Replaying the same history, the backup guard would ask
+about 18 times (a name in a variable, a `cd` it can't follow) and the outward guard 3 times. The
+backup guard would send at most 4 lines apart; how often it refuses for want of a backup can't be
+replayed, since the repos' past state is gone.
+
+Where a guard needs a list, it lists what is safe, and what it doesn't know asks or is refused: a
+list of the dangerous forms missed one in each of three reviews. So the outward guard names each
+tool's reads and local forms, and asks on the rest, a command the tool gains later included. And
+beside a git call that could lose work, the backup guard lets only calls run first that keep every
+ref and edit; the others (`reset`, `rebase`, `fetch`, `push`, ...) are refused, to be sent in a
+call of their own, since the repo is judged as it is before the line runs. gh is the exception:
+most of its commands are everyday ones with their own rules, so the guard lists the few that ask.
 
 These stop accidents, not a hostile session: any session can write a backup ref or put a deploy in
-a script file. The sandbox and the credential barrier are the boundary. Each module's docstring
-lists its limits.
+a script file, a `bash -c` with an expansion or a heredoc into a shell. The sandbox and the
+credential barrier are the boundary. Each module's docstring lists its limits.
 
 `ed-pull` runs outside the sandbox with no prompt, and keeps that (reviewed 2026-12-22): its one
 request helper only sends GETs to one fixed host, with proxies ignored and redirects refused; it

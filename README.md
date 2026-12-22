@@ -1031,16 +1031,19 @@ need nothing extra.
   commit, an annotated tag's message or the content is held nowhere else, it refuses and prints the command that backs it up
   under `refs/backup/`; Claude runs that and sends the command again, and nobody is asked. It asks
   when it can't tell (a branch named by a variable, an untracked file in the way, a dirty worktree or one with a submodule).
+  An earlier git command on the line that may drop what still holds the work (`rebase`, `fetch`,
+  `push`, ...) is refused beside a lossy one, to be sent in a call of its own.
   `git for-each-ref refs/backup` lists the backups, `git branch <name> <backup>` or `git stash
   apply <backup>` brings one back, and `git update-ref -d <backup>` deletes one, which the guard
   allows once it is over 30 days old. A normal push never sends them. Its log is
   `$XDG_STATE_HOME/dotclaude/git-backup-guard.log`.
 - **PreToolUse(`Bash`): `outward-guard.sh`** (in this repo), for a command that deploys, writes to a
   remote database or publishes a package. The first two ask each time, since rolling back doesn't
-  undo what users saw; publishing is refused. `--dry-run`, `--local` and reads pass (but
-  `npm publish --dry-run` meets the plain deny rule: use `npm pack --dry-run`, and npm keeps
-  `npm run deploy --dry-run` for itself and deploys, so that asks: put `--` before the option).
-  docs/delegation.md, "Guard by effect", has the rule both guards follow.
+  undo what users saw; publishing is refused. Each tool's reads and local forms are listed and pass,
+  as does `--dry-run`, and any other command of it asks (but `npm publish --dry-run` meets the
+  plain deny rule: use `npm pack --dry-run`, and npm keeps `npm run deploy --dry-run` for itself
+  and deploys, so that asks: put `--` before the option). docs/delegation.md, "Guard by effect",
+  has the rule both guards follow.
 - **PreToolUse(`Bash`): `gh-publish-check.sh`** (in this repo), for a `gh pr` or `gh issue`
   call that publishes text (create, edit, comment, review, merge, close, reopen) and any `gh api` call.
   A file such a call reads (`--body-file`, `--recover`, `--attach`, `pr create -T`, api
@@ -1074,8 +1077,9 @@ need nothing extra.
 - **PreToolUse(`Bash`): `push-guard.sh`** (in this repo), for a call whose text holds the word
   git and later the word push. A push with no standing OK asks when its repo isn't private on
   GitHub, naming the repo, the branches and the number of commits (a private repo or a local folder
-  passes); one it can't read asks when a remote where it runs isn't private, if it is one push alone
-  or runs with the sandbox off. It checks what every push would publish (below), and in a repo
+  passes); one it can't read asks when the repository it names isn't private, or any remote where it
+  runs when that isn't read, if it is one push alone or runs with the sandbox off. It checks what
+  every push would publish (below), and in a repo
   opted in with `lane init --push-ok` (a key
   in the repo's lanes config, in the state dir no sandboxed command writes; `--push-ok` asks for
   Hayden's click) it also holds the standing push OKs. There CLAUDE.md lets two pushes run with no ask (Hayden, 2026-12-02 and
