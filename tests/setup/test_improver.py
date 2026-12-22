@@ -162,6 +162,11 @@ class Commands(unittest.TestCase):
             (f"git commit -m \"$(cat <<'E'\nuse $(cat x) or $Y {dash} z\nE\n)\"", 1, 1),
             ('git commit -F - <<< "$MSG"', 0, 0),
             (f"cat > /m <<'E'\na {dash} b\nE\nsed -i s/a/b/ /m\ngit commit -F /m", 0, 0),
+            (f"cat > /m <<'E'\na {dash} b\nE\ngit commit -F /m && rm /m", 1, 1),
+            (f"cat > /m <<'E'\na {dash} b\nE\ngit rm x.py && git commit -F /m", 1, 1),
+            (f"cat > /m <<'E'\nno rm -rf /m {dash} b\nE\ngit commit -F ./m && cp /m /n", 1, 1),
+            (f"cat > /m <<'E'\na {dash} b\nE\ncp /m /n; git commit -F /m", 1, 1),
+            (f"cat > /m <<'E'\na {dash} b\nE\ngit commit -F /m; rm /m; git commit -F /m", 1, 1),
             (f"cat > /a/m <<'E'\na {dash} b\nE\ngit commit -F /b/m", 0, 0),
             (f"cat > /a/m <<'E'\na {dash} b\nE\ngit commit -F a/m", 1, 1),
             (f"git commit -m ok && git commit -m 'a {dash} b'", 2, 1),
@@ -176,7 +181,7 @@ class Commands(unittest.TestCase):
                         "git restore " + "--aa " * 5000, "x '" * 5001):
             start = time.monotonic()
             ic.risks("Bash", {"command": command})
-            ic.note_writes("Bash", {"command": command}, {})
+            ic.note_command(command, {"/m": "x"})
             self.assertLess(time.monotonic() - start, 5, command[:20])
 
     def test_parallel_calls_are_no_reaction_to_a_refusal(self):
@@ -204,6 +209,29 @@ class Commands(unittest.TestCase):
                 self.assertEqual((n.get("commit:unseen"), n.get("emdash:commit")), (1, None))
         n = counts(first + bash("cat /m") + bash("git commit -F /m"))
         self.assertEqual(n.get("emdash:commit"), 1)
+
+    def test_one_file_under_two_names(self):
+        write = {"name": "Write", "input": {"file_path": "/r/body.md", "content": "a \u2014 b"}}
+        edit = {"name": "Edit", "input": {"file_path": "/r/body.md", "old_string": " \u2014",
+                                          "new_string": ","}}
+        heredoc = bash("cat > body.md <<'E'\na \u2014 b\nE")
+
+        def call(of):
+            recs = bash("")
+            recs[0]["message"]["content"][0].update(of)
+            return recs
+
+        publish = bash("gh pr create --title x --body-file ./body.md")
+        for before, want in ((call(write), (1, None, 1)), (heredoc + call(edit), (1, None, None)),
+                             (call(write) + bash("sed -i s/a/b/ body.md"), (None, 1, None)),
+                             (heredoc + call({**write, "input": {**write["input"], "content": "ok"}}),
+                              (1, None, None))):
+            n = counts(before + publish)
+            self.assertEqual(tuple(n.get(k) for k in ("pr:seen", "pr:unseen", "emdash:pr")), want)
+
+    def test_a_pr_edit_with_no_text_is_no_text(self):
+        n = counts(bash("gh pr edit 7 --add-label x") + bash("gh pr edit 7 \\\n  --title 'x y'"))
+        self.assertEqual((n.get("pr:seen"), n.get("pr:unseen")), (1, None))
 
     def test_who_refused(self):
         old = 'PreToolUse:Agent hook error: [bash "$HOME/.claude/hooks/a-guard.sh" || exit 2]: '

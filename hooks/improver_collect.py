@@ -123,7 +123,8 @@ SQL_WRITE = re.compile(r"(?:^|[;()'\"\n])\s*(?:insert\s+into|update\s+\S+\s+set|
                        r"|create\s+\w+|truncate|grant|revoke)\b", re.I)
 PSQL = re.compile(AT + r"psql\b")
 COMMIT = re.compile(GIT + r"commit\b")
-PR_TEXT = re.compile(AT + r"gh\s+pr\s+(?:create|edit)\b")
+PR_TEXT = re.compile(AT + r"gh\s+pr\s+(?:create\b"
+                          r"|edit\b(?=[^;&|]*\s(?:--body|--title|-[btF]\b)))")
 TEXT_FILE = re.compile(r"(?:\s-F|\s--file|\s--body-file)(?:\s+|=)(\"[^\"]*\"|'[^']*'|\S+)")
 TEXT_ARG = re.compile(r"\s(?:-\w*m|--message|--body|-b|--title|-t)(?:\s+|=)?"
                       r"(\"(?:[^\"\\]|\\.)*\"?|'[^']*'|[^\s-]\S*)")
@@ -132,8 +133,10 @@ EXPANDS = re.compile(r"(?<!\\)(?:\$[\w({]|`)")
 WRITE_HEREDOC = re.compile(
     r"(?:\bcat\b[^\n]*?(>>?)|\btee\b(\s+-a\b)?)\s*(\"[^\"]*\"|'[^']*'|[^\s<>|;&]+)[^\n]*<<"
     r"|\bcat\s*<<-?\s*[^\s>]+\s*(>>?)\s*(\"[^\"]*\"|'[^']*'|[^\s<>|;&]+)")
-REWRITES = re.compile(r"\bsed\s[^\n;|&]*-i|\bperl\s+-\w*i|\b(?:cp|mv|rm|truncate)\s"
-                      r"|\bwrite_text\(|\bwriteFile|\bopen\([^)\n]*['\"][wa]")
+REWRITES = re.compile(r"\b(?:sed\s[^\n;|&]*-i|perl\s+-\w*i|(cp|mv)\s|rm\s|truncate\s|tee\s)[^\n;|&]*")
+SCRIPT_WRITES = re.compile(r"\bwrite_text\(|\bwriteFile|\bopen\([^)\n]*['\"][wa]")
+REDIRECT = re.compile(r">>?\s*[\"']?([^\s\"'<>|;&()]+)")
+PATH = re.compile(r"[\w./$~{}-]+")
 COMMAND_NAME = re.compile(r"<command-name>/?([\w:.-]+)</command-name>")
 HOOK_SCRIPT = re.compile(r"hooks/([\w.-]+)\.sh")
 LANE_DIR = re.compile(r"/([^/]+-lanes)/([^/]+)")
@@ -216,13 +219,16 @@ def segment(cmd, start):
     return cmd[start:i]
 
 
+def same_file(a, b):
+    """Whether two paths can name one file: Write takes absolute ones, a command often not."""
+    a, b = (p.strip("\"'").removeprefix("./") for p in (a, b))
+    return a == b or a.endswith(f"/{b}") or b.endswith(f"/{a}")
+
+
 def text_in(name, written):
-    """What the session wrote in a file: by its path, else by one path that ends in the other."""
-    name = name.strip("\"'")
-    if name in written:
-        return written[name]
-    same = [t for p, t in written.items() if p.endswith(f"/{name}") or name.endswith(f"/{p}")]
-    return same[0] if len(same) == 1 else None
+    """What the session wrote in a file, or None when that isn't known."""
+    texts = [t for p, t in written.items() if same_file(p, name)]
+    return texts[0] if len(texts) == 1 else None
 
 
 def message_of(found, cmd, text, written):
@@ -255,32 +261,54 @@ def message_of(found, cmd, text, written):
     return None if None in texts else "\n".join([part, *texts])
 
 
+def forget(name, written):
+    for p in [p for p in written if same_file(p, name)]:
+        del written[p]
+
+
 def note_writes(name, inp, written):
-    """Keep what a Write, an Edit or a `cat > FILE <<` heredoc left in a file."""
+    """Keep what a Write or an Edit left in a file."""
     path = str(inp.get("file_path", ""))
     if name == "Write":
+        forget(path, written)
         written[path] = str(inp.get("content", ""))[:WRITTEN_MAX]
-    elif name == "Edit" and path in written:
-        count = -1 if inp.get("replace_all") else 1
-        written[path] = written[path].replace(str(inp.get("old_string", "")),
-                                              str(inp.get("new_string", "")), count)[:WRITTEN_MAX]
-    elif name == "Bash":
-        cmd = str(inp.get("command", ""))
-        fresh = set()
-        for m in WRITE_HEREDOC.finditer(cmd) if "<<" in cmd else ():
-            line = cmd.rfind("\n", 0, m.start()) + 1
-            end = heredoc_end(cmd, line)
-            if end is not None:
-                eol = cmd.find("\n", line)
-                file = (m[3] or m[5]).strip("\"'")
-                before = written.get(file, "") if m[2] or ">>" in (m[1], m[4]) else ""
-                written[file] = (before + cmd[eol + 1:end])[:WRITTEN_MAX]
-                fresh.add(file)
-        # A file changed in a way whose result can't be read is forgotten, not judged on old text.
-        for file in [f for f in written if f in cmd]:
-            into = re.search(rf">\s*[\"']?{re.escape(file)}(?![\w./-])", cmd)
-            if REWRITES.search(cmd) or (into and file not in fresh):
-                del written[file]
+    elif name == "Edit":
+        before = text_in(path, written)
+        forget(path, written)
+        if before is not None:
+            count = -1 if inp.get("replace_all") else 1
+            written[path] = before.replace(str(inp.get("old_string", "")),
+                                           str(inp.get("new_string", "")), count)[:WRITTEN_MAX]
+
+
+def note_command(cmd, written):
+    """Keep what a command's `cat > FILE <<` heredocs left in their files, and forget a file it
+    changed in a way whose result can't be read, so no text is judged on an old version."""
+    if not written and "<<" not in cmd:
+        return
+    text, fresh = bare(cmd), {}
+    for m in WRITE_HEREDOC.finditer(cmd) if "<<" in cmd else ():
+        line = cmd.rfind("\n", 0, m.start()) + 1
+        end = heredoc_end(cmd, line)
+        if end is None:
+            continue
+        file = (m[3] or m[5]).strip("\"'")
+        adds = m[2] or ">>" in (m[1], m[4])
+        before = fresh.get(file, text_in(file, written) or "") if adds else ""
+        fresh[file] = (before + cmd[cmd.find("\n", line) + 1:end])[:WRITTEN_MAX]
+    for file in fresh:
+        forget(file, written)
+    changed = [m[1] for m in REDIRECT.finditer(text) if m[1] not in fresh]
+    written.update(fresh)
+    for m in REWRITES.finditer(text):
+        names = PATH.findall(m[0])
+        if m[0].startswith("tee"):
+            names = [n for n in names if n not in fresh]
+        changed += names[-1:] if m[1] == "cp" else names
+    if SCRIPT_WRITES.search(cmd):
+        changed += PATH.findall(cmd)
+    for file in {f for f in changed if "." in f or "/" in f or f in written}:
+        forget(file, written)
 
 
 def risks(name, inp):
@@ -512,14 +540,18 @@ class Session:
 
     def ran(self, rec, name, inp):
         """A call that went through."""
-        note_writes(name, inp, self.written)
         if name == "Bash":
             cmd = str(inp.get("command", ""))
-            text = bare(cmd)
-            for what, pattern in (("commit", COMMIT), ("pr", PR_TEXT)):
-                for found in pattern.finditer(text):
-                    self.published(what, message_of(found, cmd, text, self.written))
-        elif name == "Skill":
+            text, at = bare(cmd), 0
+            for start, what, found in sorted((m.start(), what, m) for what, pattern in (
+                    ("commit", COMMIT), ("pr", PR_TEXT)) for m in pattern.finditer(text)):
+                note_command(cmd[at:start], self.written)  # only what ran before it
+                self.published(what, message_of(found, cmd, text, self.written))
+                at = start
+            note_command(cmd[at:], self.written)
+        else:
+            note_writes(name, inp, self.written)
+        if name == "Skill":
             self.count(f"skill:{inp.get('skill')}")
         elif name in ("Agent", "Task"):
             self.count("subagents")
@@ -654,6 +686,10 @@ def sample():
     bash(f"cat > /made/up/msg <<'EOF'\nTwo {dash} three\nEOF")
     bash("git commit -m \"$(cat /made/up/msg)\"")
     bash("sed -i s/Two/2/ /made/up/msg && git commit -F /made/up/msg")     # changed unseen
+    for file, change in (("two", "printf ok > /made/up/two"),
+                         ("three", "python3 -c 'open(\"/made/up/three\", \"w\").write(x)'")):
+        bash(f"cat > /made/up/{file} <<'EOF'\nA {dash} b\nEOF")
+        bash(f"{change} && git commit -F /made/up/{file}")                # changed unseen too
     bash("git commit -m \"$(cat /made/up/unknown)\"")                     # its text isn't seen
     bash('git commit -m "$MSG"')                                          # nor this one's
     bash("# don't stop\ngit stash drop\necho 'done'")
@@ -702,12 +738,12 @@ def sample():
 
 
 EXPECTED = {
-    "typed": 4, "calls": 43, "decided": 43, "hooks": 3, "stops": 1,
+    "typed": 4, "calls": 47, "decided": 47, "hooks": 3, "stops": 1,
     "you:interrupt": 1, "you:refused": 1, "you:refused-question": 1, "you:refused-plan": 1, "you:cancelled": 1,
     "you:other-option": 1, "you:typed-answer": 1,
     "dialogs": 1, "questions": 3, "recommended": 3, "subagents": 1,
     "skill:handoff": 1, "skill:superpowers:brainstorming": 1,
-    "commit:seen": 5, "commit:unseen": 4, "pr:seen": 1,
+    "commit:seen": 5, "commit:unseen": 6, "pr:seen": 1,
     "emdash:commit": 2, "emdash:pr": 1, "attribution:commit": 1,
     "cmd:discard": 3, "risky:discard:unprompted": 2, "risky:discard:refused": 1,
     "cmd:delete-ref": 1, "risky:delete-ref:prompted": 1,
