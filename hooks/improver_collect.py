@@ -138,7 +138,7 @@ WRITE_HEREDOC = re.compile(
     r"(?:\bcat\b[^\n]*?(>>?)|\btee\b(\s+-a\b)?)\s*(\"[^\"]*\"|'[^']*'|[^\s<>|;&]+)[^\n]*<<"
     r"|\bcat\s*<<-?\s*[^\s>]+\s*(>>?)\s*(\"[^\"]*\"|'[^']*'|[^\s<>|;&]+)")
 REWRITES = re.compile(r"\b(sed|perl|cp|mv|rm|truncate|tee)\s")
-IN_PLACE = re.compile(r"\s--?\w*i")
+IN_PLACE = re.compile(r"\s(?:-\w*i|--in-place\b)")
 SCRIPT_WRITES = re.compile(r"\bwrite_text\(|\bwriteFile|\bopen\([^)\n]*['\"][wa]")
 REDIRECT = re.compile(r"(?:(?<=\s)\d)?>>?\s*[\"']?([^\s\"'<>|;&()]*)")
 PATH = re.compile(r"[\w./$~{}-]+")
@@ -312,8 +312,9 @@ def note_command(cmd, written):
             changed.append(m[1])
     for m in REWRITES.finditer(text):
         part = segment(cmd, m.start())
-        if h := HEREDOC.search(part):  # its body only mentions files
-            part = part[:h.start()]
+        # A heredoc's body only mentions files; a `<<` that opens none is part of an argument.
+        if (h := HEREDOC.search(part)) and (end := heredoc_end(part, h.start())):
+            part = part[:part.find("\n", h.start())] + part[end:]
         part = REDIRECT.sub("", part)
         if m[1] in ("sed", "perl") and not IN_PLACE.search(part):
             continue

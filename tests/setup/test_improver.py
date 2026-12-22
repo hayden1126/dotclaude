@@ -205,6 +205,8 @@ class Commands(unittest.TestCase):
         first = bash("cat > /m <<'E'\na \u2014 b\nE")
         for command in ("printf ok > /m", "sed -i s/a/b/ /m", "cp /n /m", "cp /n /m 2>/dev/null",
                         "cp /n /m 2>&1", "sed --in-place s/a/b/ /m",
+                        "sed -i 's/x<<y z/w/' /m", "sed -i \"s/x<<y/w/\" /m",
+                        "tee <<'E' /m\nnew\nE", "sed -i -f - <<'E' /m\ns/a/b/\nE",
                         "sed -i 's/\u2014/,/g;s/x/y/g' /m", "sed -i 's|\u2014|,|g' /m",
                         "sed -i \\\n  -e 's/\u2014/,/' \\\n  /m", "perl -pi -e 's/a/b/;' /m",
                         "python3 -c 'open(\"/m\", \"w\").write(x)'"):
@@ -215,6 +217,8 @@ class Commands(unittest.TestCase):
         self.assertEqual(n.get("commit:unseen"), 1)
         n = counts(first + bash("sed -n 1p /m; cp /m /n; ls >/dev/null")
                    + bash("tee /new.md <<'E'\nsee /m here\nE") + bash("git commit -F /m"))
+        self.assertEqual(n.get("emdash:commit"), 1)
+        n = counts(first + bash("sed --quiet 1p /m; sed --expression=1p /m") + bash("git commit -F /m"))
         self.assertEqual(n.get("emdash:commit"), 1)
 
     def test_one_file_under_two_names(self):
