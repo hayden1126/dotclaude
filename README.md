@@ -126,7 +126,7 @@ in `~/.claude/settings.machine.json` instead. It isn't in this repo; `setup.sh` 
 with it merged in. Objects merge key by key, lists append (skipping items already there), and any
 other value replaces the baseline's (`merge-settings.py`). Top-level keys only the live copy sets
 (what `/config`, `/model` and auto mode write, such as `autoMode` and `model`) are kept. `setup.sh`
-names every live value the baseline overrides (such as `effortLevel`) and every live hook command
+names every live value the baseline overrides (such as `theme`) and every live hook command
 it drops; put a value in the overlay to keep it. The baseline now owns a `permissions` object, so
 `setup.sh` replaces the live one (`merge-settings.py` names it on stderr): personal allow rules go
 in `settings.machine.json`, whose lists append. Installed from a checkout other than `~/dotclaude`
@@ -137,12 +137,12 @@ A typical overlay sets a preference and the machine's own tools:
 
 ```json
 {
-  "effortLevel": "high",
+  "theme": "light",
   "sandbox": {"excludedCommands": ["mytool *", "mytool"]}
 }
 ```
 
-`effortLevel` replaces the baseline's `medium`. `excludedCommands` appends to the baseline's list:
+`theme` replaces the baseline's `dark`. `excludedCommands` appends to the baseline's list:
 name your own CLIs that must run outside the sandbox (say, ones that write outside the project),
 one pattern per command shape (`mytool *` for calls with arguments, `mytool` for the bare call).
 A pattern must match the whole command, so a call through a pipe, `&&` or `cd` still runs
@@ -282,7 +282,7 @@ Asks cover what an excluded command could still be made to run or read:
   the project checkout or the sandbox's temp dir and off every denyRead path, so a draft's
   `--body-file` asks nothing (Hayden, 2026-12-01). That check holds only while
   hooks run: a project setting that turns hooks off removes it;
-- `lane init --setup`, `--root`, `--push-ok` or `--status-limit`, `lane done --abandon`, `codex-delegate --network` and
+- `lane init --setup`, `--root`, `--push-ok`, `--coord-repo` or `--status-limit`, `lane done --abandon`, `codex-delegate --network` and
   `--no-scope` (these wrappers take no abbreviated flag), and the Windows shells.
 
 The wrappers check their own path arguments the same way: `codex-delegate` refuses a `--dir` or
@@ -351,18 +351,19 @@ sees it.
 | `hooks/md_render.py` | Not a hook: the stdlib markdown-to-terminal renderer (bold, italic, code, links, headings, lists, code blocks, tables, wrapped by terminal cells) that the banner and `tmux/pass-last` load by path | symlink `~/.claude/hooks/md_render.py` |
 | `hooks/session-registry.sh` | SessionStart/SessionEnd hook: records which session is open in which tmux tab (`$XDG_STATE_HOME/dotclaude/open-sessions/`), with the window's tab bar placement (`@tab_place`, as `place`) and the `--model` and `--effort` its claude launched with (as `model` and `effort`), for `claude-restore`; deletes the entry on `/exit` or `/clear`, marks it when the window or claude is killed; then hands each payload to `claude-saved` (Star and Shelve; the star follows `/clear`); does nothing outside tmux | symlink `~/.claude/hooks/session-registry.sh` |
 | `hooks/session-summary.sh` | Stop hook: regenerates the session's short (`<=32`-char) tab label via a direct Haiku Messages-API call (`hooks/haiku.py`: Claude subscription OAuth token, stdlib urllib, no API key/jq), detached so it never blocks; caches it to `<config-dir>/session-summaries/<session_id>.title.txt` for `session-title.sh` | symlink `~/.claude/hooks/session-summary.sh` |
-| `hooks/overwrite-guard.sh` | PreToolUse(Write\|Bash) hook: denies a Write over a file this session hasn't read, or one that cuts a file of 1 KB or more to under a fifth, and denies once a Bash `>` or `tee` that would empty such an unread file; a shim over `hooks/overwrite_guard.py` (which loads `hooks/excluded_guard.py`'s lexer); fails open | symlink `~/.claude/hooks/overwrite-guard.sh` and `overwrite_guard.py` |
+| `hooks/overwrite-guard.sh` | PreToolUse(Write\|Bash) hook: denies a Write over a file this session hasn't read, or one that cuts a file of 1 KB or more to under a fifth, and denies once a Bash `>` or `tee` that would empty such an unread file; a shim over `hooks/overwrite_guard.py` (which loads `hooks/excluded_guard.py`'s lexer); fails closed for a call that may overwrite a file | symlink `~/.claude/hooks/overwrite-guard.sh` and `overwrite_guard.py` |
 | `hooks/ask-check.sh` | PreToolUse(AskUserQuestion) hook: denies a risky ask once, before the dialog, with a 6-point checklist as the reason, and lets the resend through; a shim over `hooks/ask_check.py`; fails open | symlink `~/.claude/hooks/ask-check.sh` and `ask_check.py` |
 | `hooks/plan-check.sh` | PreToolUse(ExitPlanMode) hook, the research gate: refuses a plan with no `## Research` section (a saved research file, or `none needed: <why>`) every time, and refuses once a `none needed` plan that names a scope trigger; a shim over `hooks/plan_check.py`, which reuses `practices_check.py`'s off switch and error log; fails open but loud | symlink `~/.claude/hooks/plan-check.sh` and `plan_check.py` |
 | `hooks/practices-check.sh` | PreToolUse(Edit, Write, MultiEdit, Bash), PostToolUse(Bash) and SessionStart hook: the engine for the practices skills' `events.toml` files. It denies an edit once until its skill is loaded, denies once on a bad pattern, and re-injects the skills' must-hold lines after compaction. At a commit it reports what the new commits add that a rule flags, it denies a `git push` once while unpushed commits hold findings, and it denies `gh pr ready` once until a reviewer ran with the touched skills' lines. It refuses `gh pr ready` and a non-draft `gh pr create` every time until the PR body has a `Skipped:` line (`Skipped: nothing` passes), read with `gh pr view`. It denies a package install once per new package until its install scripts are read or turned off (SEC-64), and it denies once a Bash command whose text a rule flags (L2b). A shim over `hooks/practices_check.py`; the Bash entries sit behind a shell prefilter; fails open but reports errors at session start | symlink `~/.claude/hooks/practices-check.sh`, `practices_check.py` and `bash_words.py` |
 | `hooks/long-runs-check.sh` | PreToolUse(Bash) hook: denies a heavy gate once per session and compaction window until the `long-runs` skill is loaded. Heavy gates are `lane trial`, `lane lock suite` or `gate`, a repo's `[long_runs] gates` in `.claude/practices/config.toml`, and a second different whole test suite. A shim over `hooks/long_runs_check.py`, behind a shell prefilter; fails open | symlink `~/.claude/hooks/long-runs-check.sh` and `long_runs_check.py` |
 | `hooks/lane-identity.sh` | SessionStart/Stop/SessionEnd hook: tells a lane session its identity and registers it, puts the heavy-run guard on PATH in a lane of a repo that opts in, prints one board line in a lanes repo's main checkout and relinks the lead record on a proven resume, /clear or /pass of the lead, mirrors a lane's record; a shim over `hooks/lane_identity.py`; fails open | symlink `~/.claude/hooks/lane-identity.sh` and `lane_identity.py` |
-| `hooks/lane-guard.sh` | PreToolUse(Edit/Write/MultiEdit) hook: denies writes to another lane's record or the lanes CLI's data, and relative identity in status files; a shim over `hooks/lane_guard.py`; fails open | symlink `~/.claude/hooks/lane-guard.sh` and `lane_guard.py` |
-| `hooks/delete-guard.sh` | PreToolUse(Bash) hook, sandbox-off commands only: denies a delete whose path uses a variable the command didn't set, a command substitution that would widen it if empty, or a top-level or home tree; a shim over `hooks/delete_guard.py`, which reads commands with `hooks/bash_words.py`; fails open | symlink `~/.claude/hooks/delete-guard.sh`, `delete_guard.py` and `bash_words.py` |
+| `hooks/lane-guard.sh` | PreToolUse(Edit/Write/MultiEdit) hook: denies writes to another lane's record or the lanes CLI's data, and relative identity in status files; a shim over `hooks/lane_guard.py`; fails closed for those files | symlink `~/.claude/hooks/lane-guard.sh` and `lane_guard.py` |
+| `hooks/delete-guard.sh` | PreToolUse(Bash) hook, sandbox-off commands only: denies a delete whose path uses a variable the command didn't set, a command substitution that would widen it if empty, or a top-level or home tree; a shim over `hooks/delete_guard.py`, which reads commands with `hooks/bash_words.py`; fails closed for a command that names a delete | symlink `~/.claude/hooks/delete-guard.sh`, `delete_guard.py` and `bash_words.py` |
 | `hooks/excluded-guard.sh` | PreToolUse(Bash) hook, excluded commands only: refuses one whose cwd resolves to another repo or to a broken git dir git would look past, or sits below its repo top, whose git config, legacy remote files, local remote URLs, local repository words (a remote group's members too) or PATH a sandboxed session could write, a default remote (or `lane`'s own `origin`) the config doesn't define, a `url.<base>` rewrite base that isn't a network URL with a host, a fetch, pull or push with submodule recursion on, a `gh` flag before a `pr` or `issue` subcommand, git's dir location variables set, a force push other than the one pinned lease form, or a `claude` or `codex` call outside the project root; a shim over `hooks/excluded_guard.py`; fails closed for excluded heads | symlink `~/.claude/hooks/excluded-guard.sh` and `excluded_guard.py` |
 | `hooks/git-protected-guard.sh` | PreToolUse(Bash) hook on sandboxed git that rewrites the tree (switch, checkout, reset, merge, rebase, cherry-pick, revert, am, stash, restore, bisect, pull): refuses one that would write a path the sandbox keeps read-only, since git would half-apply it; a shim over `hooks/git_protected_guard.py`; fails closed for those subcommands | symlink `~/.claude/hooks/git-protected-guard.sh` and `git_protected_guard.py` |
+| `hooks/outward-guard.sh` | PreToolUse(Bash) hook on commands whose effect leaves the machine: asks before a deploy or a write to a remote database, refuses publishing a package, and passes dry runs and local forms; a shim over `hooks/outward_guard.py`; fails closed to an ask | symlink `~/.claude/hooks/outward-guard.sh` and `outward_guard.py` |
 | `hooks/gh-publish-check.sh` | PreToolUse(Bash) hook on publishing `gh pr`/`gh issue` calls and `gh api`: denies a file gh would read that isn't a regular file in the project or the sandbox's temp dir, off denyRead, and text matching the private denylists the fixed index `~/.config/dotclaude/gh-denylists` names; asks on a GraphQL mutation and on a REST call that merges (`pulls/N/merge`, `merges`, `merge-upstream` with a method other than GET); a shim over `hooks/gh_publish_check.py`; fails closed | symlink `~/.claude/hooks/gh-publish-check.sh` and `gh_publish_check.py` |
-| `hooks/push-guard.sh` | PreToolUse(Bash) hook: in a repo opted in with `lane init --push-ok`, lets CLAUDE.md's two standing push OKs run (the lead branch from the main checkout, a shared lane's own `lane/<id>` branch from that lane) only as a plain `git push origin <branch>` whose checks pass; from those two places asks on any other push and on any other sandbox-off call whose text names git and then push; in any repo, opted in or not, asks on every push from any checkout while a lane carries a private-fix flag; when GitHub doesn't call the repo private, refuses a standing push that carries a private-denylist hit, turns a hit on any other push it can read into a prompt (or a warning in the one it gets anyway), and refuses a push, written as one plain command, of a commit whose author or committer address git made up from a hostname; a shim over `hooks/push_guard.py` (which loads `excluded_guard.py` and `gh_publish_check.py` by path); fails closed (asks) | symlink `~/.claude/hooks/push-guard.sh` and `push_guard.py` |
+| `hooks/push-guard.sh` | PreToolUse(Bash) hook: in a repo opted in with `lane init --push-ok`, lets CLAUDE.md's two standing push OKs run (the lead branch from the main checkout, a shared lane's own `lane/<id>` branch from that lane) only as a plain `git push origin <branch>` whose checks pass; from those two places asks on any other push and on any other sandbox-off call whose text names git and then push; in any repo, opted in or not, asks on every push from any checkout while a lane carries a private-fix flag, and on each push with no standing OK to a repo GitHub doesn't call private; when GitHub doesn't call the repo private, refuses a standing push that carries a private-denylist hit, turns a hit on any other push it can read into a prompt (or a warning in the one it gets anyway), and refuses a push, written as one plain command, of a commit whose author or committer address git made up from a hostname; a shim over `hooks/push_guard.py` (which loads `excluded_guard.py` and `gh_publish_check.py` by path); fails closed (asks) | symlink `~/.claude/hooks/push-guard.sh` and `push_guard.py` |
 | `hooks/handoff-gate.sh` | PreToolUse(Bash) hook on every command naming gh: refuses `gh pr ready`, a non-draft `gh pr create` and their `gh api` forms while `handoff-check` fails where the PR's head branch is checked out. On a lane's PR it refuses ready, create and `gh pr merge` while `handoff-check` fails on the lane's record or `lane ls` shows `handoff?` for the lane, from any checkout of the PR's repo. It runs `handoff-check --gate`, which accepts a record any session of the lane wrote after HEAD's commit (outside a lane, HEAD's commit alone dates it), so the new session a `/pass` starts doesn't make the handoff it carries stale. The status file is the root STATUS.md (an untracked one passes). On a PR to a repo the gh login can't push to, it also refuses a diff that changes STATUS.md. Wherever gh could run with the login (any sandbox-off command, or a sandboxed line whose first word is gh), it refuses a command that names gh and that it can't read under a strict alphabet (a `$` or other expansion, except a bare `$NAME` starting a redirect target, a glob, an unquoted brace, a `<`, a backslash, `eval`, a shell `-c`), and judges in full each gh call it reads, in a pipe or chain too. A sandboxed line whose first word isn't gh is left alone: gh there has no login. There is no off switch; a `!` line runs no hook. The rules and limits are in the module docstring. A shim over `hooks/handoff_gate.py`; fails closed | symlink `~/.claude/hooks/handoff-gate.sh` and `handoff_gate.py` |
 | `hooks/excluded-check.sh` | SessionStart hook: shows what the excluded-command guard would refuse from the session's project and PATH, with the Edit deny rule for each dir, once per change in those findings; runs `excluded_guard.py --session`; fails open | symlink `~/.claude/hooks/excluded-check.sh` |
 | `hooks/macos-check.sh` | SessionStart hook, macOS only: puts one line in context (hand a package install that hits the `.vscode` sandbox deny to the user's terminal, never retry it unsandboxed) and warns when the session's PATH lacks python3 3.12 or newer, bash 5 or newer, or `timeout`/`gtimeout`; prints nothing elsewhere; fails open | symlink `~/.claude/hooks/macos-check.sh` |
@@ -383,7 +384,7 @@ sees it.
 | `codex/` | Codex CLI config (config.toml baseline + AGENTS.md + merge-config.py); see docs/codex.md | symlink `AGENTS.md` into `~/.codex/`; merge `config.toml`'s keys into the local `~/.codex/config.toml` (Codex writes to it, so it is never linked; `auth.json` stays local) |
 | `notify-toast.ps1` | Windows toast script that `notify.sh` renders for the Notification hook (and `pass-respawn` for a refused `/pass`); `-Silent` turns off Windows' own toast chime, which both pass while the device-wide mute holds the sound | symlink `~/.claude/notify-toast.ps1` |
 | `plugins/marketplaces.json` | Marketplaces to register | consumed by `setup.sh` |
-| `plugins/enabled.json` | Plugins to install and enable (must equal the baseline `settings.json`'s `enabledPlugins`; a test pins it) | consumed by `setup.sh` |
+| `plugins/enabled.json` | Plugins to install and enable; one set to `false` is neither (must equal the baseline `settings.json`'s `enabledPlugins`; a test pins it) | consumed by `setup.sh` |
 | `statusline/ctx-breakdown.py` | ccstatusline widget: colored per-category context chips (system prompt, tools, agents, memory, skills, MCP, messages); the total chip colors by the auto-pass tiers, ends in `A` when auto-pass is on, and the widget writes the model's window for the watcher (imports `hooks/autopass_state.py` through its real path) | symlink `~/.config/ccstatusline/ctx-breakdown.py` |
 | `statusline/limit-5h.py` | ccstatusline widget: the 5-hour limit's percent and elapsed time, only when Claude Code reports one (reads stdin only) | symlink `~/.config/ccstatusline/limit-5h.py` |
 | `statusline/ccstatusline-settings.json` | ccstatusline layout baseline that wires the ctx-breakdown and limit-5h widgets in | installed by `setup.sh` to `~/.config/ccstatusline/settings.json` (paths patched per machine, and each widget runs as `"<python3>" -I "<script>"`); an existing file that isn't a readable JSON object, has a malformed `lines` list, nests too deep to write back or lacks the ctx widget is backed up to `settings.json.pre-dotclaude-<ts>` first, and one an earlier install gave the retired session-summary rows loses them; the four 5h widgets earlier baselines shipped become the limit-5h widget; the write goes through a copy renamed into place, and a destination that isn't a regular file (a directory, a dangling link) or can't be backed up or written is left alone with a warning |
@@ -430,12 +431,15 @@ The hackathon mode's skills (`hackathon`, `interview`, `demo-first-scope`, `demo
 
 ## Plugins
 
-`setup.sh` installs eight plugins. Seven are from
+`setup.sh` installs seven plugins. Six are from
 [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official):
-`superpowers`, `code-review`, `commit-commands`, `claude-md-management`, `hookify`, `context7`,
-`chrome-devtools-mcp`. The eighth, `codex`, comes from the separate `openai-codex` marketplace
+`code-review`, `commit-commands`, `claude-md-management`, `hookify`, `context7`,
+`chrome-devtools-mcp`. The seventh, `codex`, comes from the separate `openai-codex` marketplace
 ([openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc)). See `docs/PLUGINS.md` for
 what each does.
+
+`superpowers` is listed but off, on trial since December 2026 (`docs/PLUGINS.md` says why, and how to
+turn it back on).
 
 `chrome-devtools-mcp` works out of the box on Linux and macOS. On WSL2 it cannot launch Chrome;
 run `./setup-chrome-wsl.sh` once to fix it (see `docs/chrome-devtools-wsl.md`). Non-WSL users
@@ -801,9 +805,12 @@ need nothing extra.
   A Bash command counts when it names the file's path (absolute, `~/`, or relative to the cwd it ran
   in), so `cat README.md` in one repo proves nothing about another repo's README.md. A subagent is
   judged by its own transcript. Replayed over 292 real overwrites, the guard would have denied 17
-  (16 read-proof, 1 shrink), the incident among them. Each deny costs one Read. Fails open: an
-  error allows the Write, and a transcript it can't find skips read-proof (shrink still applies).
-  A transcript line that doesn't parse, or nests too deep for json, is skipped and proves nothing.
+  (16 read-proof, 1 shrink), the incident among them. Each deny costs one Read. A transcript it
+  can't find skips read-proof (shrink still applies). A transcript line that doesn't parse, or nests
+  too deep for json, is skipped and proves nothing. Fails closed: when the guard is missing, crashes
+  or runs past 4 s, a Write over an existing, non-empty file is denied, and so is a Bash command
+  with a `>` or `tee` outside the harmless forms, even one that writes a new file. Edit, a Write of
+  a new file and every other call pass.
   Errors and denies are logged to `$XDG_STATE_HOME/dotclaude/overwrite-guard.log`.
 
   On Bash it denies once. On 2026-11-11 a session replaced a tracked file other modules import
@@ -989,7 +996,9 @@ need nothing extra.
   Replayed over a month of transcripts (4367 sandbox-off calls), it would have denied 6, every one
   a path built from `$TMPDIR` where it was `/tmp`. Normal `rm` never asks. Not covered:
   `xargs rm`, a delete inside `bash -c`, `eval`, a function or a script, and a glob two levels
-  down (`~/*/*`). Fails open; denies go to
+  down (`~/*/*`). Fails closed: when the guard is missing, crashes, runs past 4 s or can't parse the
+  command, a sandbox-off command naming `rm`, `rmdir`, `shred`, `unlink` or `-delete` (a `git rm`
+  too) is denied, and any other passes. Errors and denies go to
   `$XDG_STATE_HOME/dotclaude/delete-guard.log`.
 - **PreToolUse(`Bash`): `excluded-guard.sh`** (in this repo), for commands that match
   `sandbox.excludedCommands` and so run outside the sandbox. Rule: such a command must not act on
@@ -1019,6 +1028,15 @@ need nothing extra.
   slow shim, an unresolvable target or an unreadable `policy.toml` refuses the call; denies go to
   `$XDG_STATE_HOME/dotclaude/git-protected-guard.log`. docs/delegation.md "The protected-path git
   guard" has the forms and limits.
+- **PreToolUse(`Bash`): `outward-guard.sh`** (in this repo), for a command that deploys, writes to a
+  remote database or publishes a package. The first two ask each time, since rolling back doesn't
+  undo what users saw; publishing is refused. Each tool's reads and local forms are listed and
+  pass, as does `--dry-run`, and any other command of it asks. Of gh's commands it asks on those
+  that deploy, publish or show a repo to others, `gh api` calls that do the same included, and on
+  `gh run rerun` unless GitHub says a pull request set the run off. `npm publish --dry-run` meets
+  the plain deny rule: use `npm pack --dry-run`, and npm keeps `npm run deploy --dry-run` for
+  itself and deploys, so that asks: put `--` before the option. docs/delegation.md, "Guard by
+  effect", has the rule it follows.
 - **PreToolUse(`Bash`): `gh-publish-check.sh`** (in this repo), for a `gh pr` or `gh issue`
   call that publishes text (create, edit, comment, review, merge, close, reopen) and any `gh api` call.
   A file such a call reads (`--body-file`, `--recover`, `--attach`, `pr create -T`, api
@@ -1050,7 +1068,11 @@ need nothing extra.
   both would deny, so its once-only review message isn't lost. Fails closed: a missing, failing
   or slow shim blocks every call the prefilter passes.
 - **PreToolUse(`Bash`): `push-guard.sh`** (in this repo), for a call whose text holds the word
-  git and later the word push. It checks what every push would publish (below), and in a repo
+  git and later the word push. A push with no standing OK asks when its repo isn't private on
+  GitHub, naming the repo, the branches and the number of commits (a private repo or a local folder
+  passes); one it can't read asks when the repository it names isn't private, or any remote where it
+  runs when that isn't read, if it is one push alone or runs with the sandbox off. It checks what
+  every push would publish (below), and in a repo
   opted in with `lane init --push-ok` (a key
   in the repo's lanes config, in the state dir no sandboxed command writes; `--push-ok` asks for
   Hayden's click) it also holds the standing push OKs. There CLAUDE.md lets two pushes run with no ask (Hayden, 2026-12-02 and
@@ -1138,8 +1160,10 @@ need nothing extra.
 - **PreToolUse(`Edit|Write|MultiEdit`): `lane-guard.sh`** (in this repo). In a lanes repo it
   denies a write to another lane's record or to the CLI's data under `<common-dir>/lanes/`, and
   relative identity ("another session", "this session") in a lane record or the root STATUS.md.
-  A repo with no lanes is untouched. Fails open; denies go to
-  `$XDG_STATE_HOME/dotclaude/lane-guard.log`.
+  A repo with no lanes is untouched. Fails closed: when the guard is missing, crashes, runs past
+  4 s or git fails, a write to one of those files is denied, whatever its text, and any other
+  passes (with the shim itself missing, a STATUS.md in any repo is denied too). Errors and denies
+  go to `$XDG_STATE_HOME/dotclaude/lane-guard.log`.
 - **SessionStart (every source): `blank-display.sh`** (in this repo). In a repo
   that opts in with `git config dotclaude.blankDisplay true`, read with `--local` so every
   worktree of the repo is covered, it sets `DISPLAY` and `WAYLAND_DISPLAY` empty for Bash through

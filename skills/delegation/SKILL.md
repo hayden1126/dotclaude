@@ -37,7 +37,8 @@ cause of every drift case in the 2026-09-29 evaluation (`docs/delegation.md` in 
   agent teams on, a named spawn would otherwise start as a teammate in the main checkout,
   and the writer's frontmatter isolation is ignored.
 - **One writer at a time.** Readers, researchers and reviewers can run in parallel. Run
-  two writers only when their files are disjoint and you are the named merge owner.
+  parallel writers only as CLAUDE.md's delegation rule allows: no two touch the same file or
+  shared state, and you alone merge. A `writer` has its own worktree, so disjoint files are enough.
 
 ## 1b. What no delegated agent can do
 
@@ -80,7 +81,7 @@ be stopped; `delegation-ledger audit` flags it.
 **When a denial arrives,** it names a rule and an intent. The agent reports it in
 `blocked_actions` with that intent. If the work really needs it, you run it yourself in the
 main thread. Your `git push` from another directory (`git -C x push`) doesn't match the
-exclusion, so it fails on the missing credential; retry it outside the sandbox.
+exclusion, and inside the sandbox it has no credential: run it with the sandbox off the first time.
 
 **Subagent or teammate?** A subagent, almost always. Don't pass `name`: a named spawn
 silently becomes an agent-team teammate, so the spawn guard denies it. To talk to a subagent

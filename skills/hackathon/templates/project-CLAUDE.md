@@ -9,6 +9,8 @@ On starting: read `EVENT.md` (facts about the event), `DEMO.md` (the one durable
 ## Dropped here
 Review rounds. Tests-first. Handoffs and long planning and status documents. Draft PR flow and pre-merge trial runs. The ban on "for now" and hardcoding.
 
+One gate stays where dotclaude's hooks are installed: `gh pr ready`, and `gh pr create` without `--draft`, are refused until the PR's worktree is committed and pushed and holds a `STATUS.md` newer than its last commit. Follow the refusal, but never replace a `STATUS.md` the repo already has. With none, list it in `info/exclude`, log that in `ACCESS.md`, commit and push the rest, then write the heading `## Notes for next session` with one bullet that points at `DEMO.md`.
+
 ## Kept
 The click on anything reaching `main`. Browser check at both widths (390 and at least 1024 wide). No secrets in the repo. Spend-capped keys.
 

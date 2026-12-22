@@ -117,6 +117,21 @@ class Baseline(unittest.TestCase):
                   "tests", "setup-thermal-log.sh", "thermal-log-win"):
             self.assertIn("~/dotclaude/" + p, deny)
 
+    def test_the_main_session_s_file_tools_read_no_secret_a_subagent_can_t(self):
+        # The sandbox covers Bash and the policy covers agents, which left the main session's
+        # Read, Grep and Glob. The rules are the policy's list, so the two can't drift, plus the
+        # stores the sandbox hides by itself. A Read rule binds the sandbox too, where /proc must
+        # stay readable.
+        rules = {m[1] for r in S["permissions"]["deny"] if (m := re.fullmatch(r"Read\((.+)\)", r))}
+        builtin = {"~/.gnupg", "~/.okta", "~/.vault-token", "~/.terraform.d/credentials.tfrc.json"}
+        self.assertEqual({r.removesuffix("/**") for r in rules},
+                         set(POLICY["protect"]["read_denied"]) - {"/proc"} | builtin)
+        # A dir's rule needs the /**, and a file's must not have it.
+        self.assertEqual({r.removesuffix("/**") for r in rules if r.endswith("/**")},
+                         {"~/.config/gh", "~/.ssh", "~/.aws", "~/.google_workspace_mcp",
+                          "~/.config/gcloud", "~/.config/.wrangler", "~/.supabase", "~/.azure",
+                          "~/.gnupg", "~/.okta"})
+
     def test_tool_credentials_and_shell_history_are_read_protected(self):
         # Sandbox audit, 2026-10-04. `claude` and `codex` run outside the sandbox, so they
         # still reach their own files.
@@ -315,12 +330,11 @@ class Baseline(unittest.TestCase):
         self.assertLessEqual(h["timeout"], 10)  # every stop waits for it
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "stop-check.sh"), os.X_OK))
 
-    def test_the_overwrite_guard_is_wired_on_write_and_bash_and_fails_open(self):
+    def test_the_overwrite_guard_is_wired_on_write_and_bash(self):
         # The Write tool's own read-before-write check last fired in 2.1.285. The guard runs
-        # on every Write and Bash call, the main thread's included, and denies by JSON, never
-        # by exit code.
+        # on every Write and Bash call, the main thread's included.
         (cmd,) = commands("PreToolUse", "Write|Bash")
-        self.assertEqual(cmd, 'bash "$HOME/.claude/hooks/overwrite-guard.sh"')
+        self.assertIn('bash "$HOME/.claude/hooks/overwrite-guard.sh" ||', cmd)
         (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "Write|Bash"]
         self.assertLessEqual(entry["hooks"][0]["timeout"], 5)
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "overwrite-guard.sh"), os.X_OK))
@@ -586,13 +600,14 @@ class Baseline(unittest.TestCase):
         self.assertIn('"$HOME/.claude/hooks/autopass_toggle.py"', src)
         self.assertTrue(os.path.exists(os.path.join(REPO, "hooks", "autopass_toggle.py")))
 
-    def test_the_lane_hooks_are_wired_and_fail_open(self):
+    def test_the_lane_hooks_are_wired_and_only_the_guard_may_block(self):
         # docs/lanes.md: the guard on every file-tool write; identity on every session start (a
         # compact is the net for an unplanned auto-compact, a fork is a new session in the lane),
-        # and the mirror on Stop and SessionEnd. Both deny or speak by JSON, never by exit code.
-        guard = 'bash "$HOME/.claude/hooks/lane-guard.sh"'
+        # and the mirror on Stop and SessionEnd. Both deny or speak by JSON; the guard's line
+        # exits 2 only when its shim is missing or won't start (GuardLinesWithNoShim).
         ident = 'bash "$HOME/.claude/hooks/lane-identity.sh"'
-        self.assertEqual(commands("PreToolUse", "Edit|Write|MultiEdit").count(guard), 1)
+        (guard,) = [c for c in commands("PreToolUse", "Edit|Write|MultiEdit") if "lane-guard" in c]
+        self.assertIn('bash "$HOME/.claude/hooks/lane-guard.sh" ||', guard)
         self.assertEqual(commands("SessionStart").count(ident), 1)
         (entry,) = [e for e in S["hooks"]["SessionStart"]
                     if any(h["command"] == ident for h in e["hooks"])]
@@ -603,7 +618,7 @@ class Baseline(unittest.TestCase):
                       if "lane-" in h["command"]]
         self.assertEqual(len(lane_hooks), 4)
         for h in lane_hooks:
-            self.assertNotIn("exit 2", h["command"])
+            self.assertEqual("exit 2" in h["command"], h["command"] == guard)
             self.assertLessEqual(h["timeout"], 5)
         for script in ("lane-guard.sh", "lane-identity.sh"):
             self.assertTrue(os.access(os.path.join(REPO, "hooks", script), os.X_OK), script)
@@ -658,14 +673,13 @@ class Baseline(unittest.TestCase):
         with open(os.path.join(REPO, "setup.sh")) as f:
             self.assertIn('"$REPO_DIR"/skills/pass/scripts/pass-respawn', f.read())
 
-    def test_the_delete_guard_runs_on_sandbox_off_bash_only_and_fails_open(self):
+    def test_the_delete_guard_runs_on_sandbox_off_bash_only(self):
         # Every Bash call passes the matcher; the prefilter keeps Python off the sandboxed ones,
-        # which can only reach the cwd and $TMPDIR. The guard denies by JSON, never by exit code.
+        # which can only reach the cwd and $TMPDIR.
         (cmd,) = [c for c in commands("PreToolUse", "Bash") if "delete-guard" in c]
         self.assertIn("""*'"dangerouslyDisableSandbox":true'*""", cmd)
         self.assertIn("""*'"dangerouslyDisableSandbox": true'*""", cmd)
-        self.assertIn('bash "$HOME/.claude/hooks/delete-guard.sh"', cmd)
-        self.assertNotIn("exit 2", cmd)
+        self.assertIn('bash "$HOME/.claude/hooks/delete-guard.sh" ||', cmd)
         self.assertTrue(os.access(os.path.join(REPO, "hooks", "delete-guard.sh"), os.X_OK))
 
     def test_the_excluded_guard_runs_on_bash_and_fails_closed_for_excluded_heads(self):
@@ -1337,9 +1351,11 @@ class Inventory(unittest.TestCase):
         self.assertLessEqual({r.rule for r in inv.DENIES}, set(S["permissions"]["deny"]))
         # Every other ask is the git and gh baseline that
         # test_destructive_git_is_denied_and_anything_that_can_reach_main_asks covers, and the
-        # machine overlay's ask, which test_the_machine_overlay_prompts... covers.
-        overlay = "Edit(~/.claude/settings.machine.json)"
-        for rule in set(S["permissions"]["ask"]) - {r.rule for r in inv.ASKS} - {overlay}:
+        # machine overlay's ask, which test_the_machine_overlay_prompts... covers, and the MCP
+        # tools that change a live database or function (tests/setup/test_outward_guard.py).
+        others = {"Edit(~/.claude/settings.machine.json)", "mcp__*__apply_migration",
+                  "mcp__*__deploy_edge_function"}
+        for rule in set(S["permissions"]["ask"]) - {r.rule for r in inv.ASKS} - others:
             self.assertRegex(rule, r"^Bash\((git|gh) ", rule)
 
     def test_raw_samples_ask_and_the_hot_path_does_not(self):
@@ -1535,6 +1551,72 @@ class Inventory(unittest.TestCase):
                           or p.split()[0] == words[0] and p.split()[1:] == ["*"]]
                 if family and len(words) > 2 or words[0] == "gh":  # gh is an allowlist
                     self.assertTrue(excluded_by(cmd))
+
+
+
+class GuardLinesWithNoShim(unittest.TestCase):
+    """The delete, overwrite and lane guards' real settings.json lines where the shim is missing:
+    a call the guard covers is blocked (exit 2), every other passes."""
+
+    def setUp(self):
+        self.home = os.path.realpath(tempfile.mkdtemp(prefix="no-shim-"))
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.full = os.path.join(self.home, "full.md")
+        with open(self.full, "w") as f:
+            f.write("x")
+
+    def check(self, guard, cases):
+        (cmd,) = [c for c in commands("PreToolUse") if guard in c]
+        env = dict(os.environ, HOME=self.home)
+        for tool, inp, rc in cases:
+            for sep in ((",", ":"), (", ", ": ")):
+                with self.subTest(tool=tool, inp=inp, sep=sep):
+                    payload = json.dumps({"tool_name": tool, "tool_input": inp}, separators=sep)
+                    p = subprocess.run(["sh", "-c", cmd], input=payload, capture_output=True,
+                                       text=True, env=env, timeout=10)
+                    self.assertEqual(p.returncode, rc, p.stderr)
+                    self.assertEqual("blocked" in p.stderr, rc == 2)
+
+    def test_delete_guard(self):
+        self.check("delete-guard", [
+            ("Bash", {"command": c, "dangerouslyDisableSandbox": off}, rc) for c, off, rc in (
+                ("rm -rf x", True, 2), ("ls\nrm x", True, 2), ("find . -delete", True, 2),
+                ("rm -rf x", False, 0), ("ls", True, 0), ("docker run --rm i", True, 0))])
+
+    def test_overwrite_guard(self):
+        self.check("overwrite-guard", [
+            ("Bash", {"command": c}, rc) for c, rc in (
+                ("echo x > f", 2), ("ls | tee f", 2), ("tee f < g", 2), ("teeth", 0), ("ls", 0),
+                ("make >&1.log", 2), ("a 2>&1 | b", 0), ("a >&2\nb", 0), ("a >&2; b 2>&1", 0), ("a >> f 2>&1", 0),
+                ("a > /dev/null", 0), ("echo committee", 0))] + [
+            ("Write", {"file_path": p, "content": 'x "file_path": "/etc/passwd" >'}, rc)
+            for p, rc in ((self.full, 2), (self.full + ".new", 0), (self.home + '/a"b', 2))])
+
+    def test_the_lines_read_the_event_with_no_cat_on_path(self):
+        # `i=$(cat)` came back empty there, and an empty event passes.
+        tools = os.path.join(self.home, "tools")
+        os.makedirs(tools)
+        for name in ("bash", "sh", "grep", "sed"):
+            os.symlink(shutil.which(name), os.path.join(tools, name))
+        env = dict(os.environ, HOME=self.home, PATH=tools)
+        for guard, event in (
+                ("delete-guard", {"tool_name": "Bash", "tool_input": {
+                    "command": "rm x", "dangerouslyDisableSandbox": True}}),
+                ("overwrite-guard", {"tool_name": "Bash", "tool_input": {"command": "a > b"}}),
+                ("lane-guard", {"tool_name": "Edit", "tool_input": {
+                    "file_path": "/x/.lane/a.md"}})):
+            with self.subTest(guard=guard):
+                (cmd,) = [c for c in commands("PreToolUse") if guard in c]
+                p = subprocess.run([shutil.which("sh"), "-c", cmd], input=json.dumps(event),
+                                   capture_output=True, text=True, env=env, timeout=10)
+                self.assertEqual(p.returncode, 2, p.stderr)
+
+    def test_lane_guard(self):
+        self.check("lane-guard", [
+            (tool, {"file_path": p, "content": "see /x/.lane/STATUS.md"}, rc)
+            for tool in ("Edit", "Write") for p, rc in (
+                ("/x/.lane/STATUS.md", 2), (".lane/a.md", 2), ("/x/.git/lanes/a/lane.json", 2),
+                ("/x/STATUS.md", 2), ("/x/README.md", 0), ("/x/lanes/a.md", 0))])
 
 
 if __name__ == "__main__":

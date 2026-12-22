@@ -5,6 +5,6 @@
   "commit-commands@claude-plugins-official": true,
   "context7@claude-plugins-official": true,
   "hookify@claude-plugins-official": true,
-  "superpowers@claude-plugins-official": true,
+  "superpowers@claude-plugins-official": false,
   "codex@openai-codex": true
 }

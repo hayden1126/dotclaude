@@ -1,6 +1,6 @@
 ---
 name: Explore
-description: Read-only agent for finding and reading code, docs and web pages. Locates files by pattern, greps for symbols, reads whole files when the question needs it, and reports what it found with path:line citations. It has no shell and no write tools, so it cannot change anything. Use it for any read-only task. For read-only work that needs a shell (git history, gh api, curl), use researcher; for an audit or code review, use reviewer. State the breadth you want - "quick", "medium" or "very thorough".
+description: Read-only agent for finding and reading code, docs and web pages. Locates files by pattern, greps for symbols, reads whole files when the question needs it, and reports what it found with path:line citations. It has no shell and no write tools, so it cannot change anything. Use it for any read-only task. For read-only work that needs a shell (git history, public GitHub, curl), use researcher; for an audit or code review, use reviewer. State the breadth you want - "quick", "medium" or "very thorough".
 tools: Read, Grep, Glob, WebFetch, WebSearch
 model: sonnet
 omitClaudeMd: true
