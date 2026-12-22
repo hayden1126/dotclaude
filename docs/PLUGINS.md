@@ -10,7 +10,7 @@ and install them.
 
 **Off, on trial since December 2026; recheck 2027-01-25** (`skills/delegation/due.toml` prints
 the reminder). Its session-start text puts a fixed process, partly in all-caps, ahead of every task in
-every session, while 42 of 1,568 sessions in the 30 days before used one of its skills, most
+every session, while 42 of 1,568 session transcripts in the 30 days before loaded one of its skills, most
 often systematic debugging. `coding-practices` covers reproducing a bug first and root-cause fixes.
 
 To turn it back on, on one machine: set `"superpowers@claude-plugins-official": true` under
