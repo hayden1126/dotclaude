@@ -622,8 +622,9 @@ def machine_map(cfg: dict, mcfg: dict) -> dict[str, list[tuple[str, bool]]]:
 
 
 def machine_flags(args) -> bool:
-    return any(getattr(args, k) is not None for k in ("machine_locks", "machine_shared_locks",
-                                                       *COORD_KEYS.values()))
+    return args.machine_wide or any(
+        getattr(args, k) is not None
+        for k in ("machine_locks", "machine_shared_locks", *COORD_KEYS.values()))
 
 
 @contextlib.contextmanager
@@ -644,7 +645,17 @@ def machine_config_lock():
 def init_machine(args) -> dict:
     """The machine config as init's --machine-locks and --machine-shared-locks leave it (an
     empty value removes the key), checked as a take reads it. One that won't parse is replaced
-    only when a machine flag is given; otherwise it is refused, as a take refuses it."""
+    only when a machine flag is given; otherwise it is refused, as a take refuses it. An empty
+    coordination key needs --machine-wide: in a throwaway repo it reads as that repo's own."""
+    empty = [f"--{key}" for key, attr in COORD_KEYS.items() if getattr(args, attr) == ""]
+    if empty and not args.machine_wide:
+        raise LaneError(f"an empty {', '.join(empty)} clears it for every repo on this device, not "
+                        f"this one alone (they share {machine_config_path()}). Nothing was "
+                        "written: add --machine-wide if you mean that")
+    if args.machine_wide and not empty:
+        raise LaneError("--machine-wide only lets an empty --device, --person or --coord-repo "
+                        "clear that key for every repo on this device: give one, or drop it. "
+                        "Nothing was written")
     try:
         mcfg = machine_config()
     except LaneError as e:
@@ -11189,14 +11200,23 @@ def tamper_refusal(repo: Repo, found: list[str], then: str) -> LaneError:
                      + "".join(f"\n  {shown(f)}" for f in found) + f"\n{then}")
 
 
-def fsck_damage(repo: Repo) -> list[str]:
+def fsck_damage(repo: Repo, merge: str) -> list[str]:
     """What `git fsck` finds wrong in the shared repo's objects: an object whose bytes don't
-    hash to its name, or a corrupt one, among them. [] when it passes."""
-    p = sgit(["fsck", "--no-dangling", "--no-progress"], repo.common_dir,
-             sync_env(repo.common_dir), "git fsck", wait=SYNC_FETCH_WAIT, ok=None)
-    if p.returncode == 0:
-        return []
-    lines = [x for x in (p.stderr + p.stdout).splitlines() if x.strip()]
+    hash to its name, or a corrupt one, among them. [] when it passes.
+
+    merge, which publish fetched there, is its one head. fsck hashes every object either way, but
+    with no head it also follows every ref and reflog, read after it listed the objects: a commit
+    a lane made in between (the listing took 9 to 20 s here, 2026-12-21) reads as missing. So an
+    object missing from a lane's own history, or one its ref names, may go unreported. A failure
+    runs once more, since a repack can move a pack from under it: damage stays."""
+    for _ in range(2):
+        p = sgit(["fsck", "--no-dangling", "--no-progress", merge], repo.common_dir,
+                 sync_env(repo.common_dir), "git fsck", wait=SYNC_FETCH_WAIT, ok=None)
+        if p.returncode == 0:
+            return []
+    # Its hints (GIT_GRAFT_FILE draws some) would push the findings past the lines shown.
+    lines = [x for x in (p.stderr + p.stdout).splitlines()
+             if x.strip() and not x.startswith("hint:")]
     return lines or [f"git fsck exited {p.returncode}"]
 
 
@@ -11297,7 +11317,7 @@ def cmd_sync_main(args) -> None:
             problems += untracked_lines(untracked)
         else:
             untracked_warning(repo, untracked, why, before)
-        damage = fsck_damage(repo)
+        damage = fsck_damage(repo, merge)
         diff = sgit(["diff", f"{merge}^1", f"{merge}^2", "--", "STATUS.md"], store, env,
                     "the STATUS.md diff").stdout
         if diff.strip():
@@ -12509,13 +12529,17 @@ def parser() -> argparse.ArgumentParser:
                    "lead branch, and a shared lane's own lane/<id> branch (off when never set)")
     p.add_argument("--device", metavar="NAME",
                    help="this device's name in the coordination repo, its branch device/NAME; "
-                        "every repo's lanes share it ('' for none)")
+                        "every repo's lanes share it ('' with --machine-wide for none)")
     p.add_argument("--person", metavar="NAME",
                    help="who works on this device, shown beside its lanes on other boards "
-                        "('' for none)")
+                        "('' with --machine-wide for none)")
     p.add_argument("--coord-repo", dest="coord_repo", metavar="URL",
                    help="the private repo every device's lane ledger lives in; `lane sync` "
-                        "fetches it and pushes this device's branch ('' for none)")
+                        "fetches it and pushes this device's branch ('' with --machine-wide "
+                        "for none)")
+    p.add_argument("--machine-wide", dest="machine_wide", action="store_true",
+                   help="let an empty --device, --person or --coord-repo clear that key, which "
+                        "every repo on this device shares")
     p.add_argument("--next-rebase", action=argparse.BooleanOptionalAction, default=None,
                    help="`lane next adopt` rebases the next branch onto the base in place of "
                         "merging the base in (off when never set)")
