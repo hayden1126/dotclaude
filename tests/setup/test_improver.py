@@ -3,6 +3,7 @@ own made-up transcript (sample) is the fixture: nothing here reads a real sessio
 import collections
 import contextlib
 import datetime
+import glob
 import io
 import json
 import os
@@ -263,6 +264,11 @@ class Commands(unittest.TestCase):
             f"PreToolUse:Bash hook error: [command hook 4]: {gone}": ("b-guard", True),
             f"PreToolUse:Bash hook error: {gone}": ("b-guard", True),
             f"{old}no": ("a-guard", False), f"{old}a-guard could not run": ("a-guard", True),
+            "PreToolUse:Edit hook error: a-guard could not judge this write (it ran past 4 s), so "
+            "it refuses": ("a-guard", True),
+            f"{old}a-guard missing or failed: this write is blocked": ("a-guard", True),
+            "PreToolUse:Write hook error: a-guard: this file is missing from what you read":
+                ("a-guard", False),
             f"PreToolUse:Bash hook error: [t || {{ echo \"hooks/b-guard.sh missing, failed or timed "
             "out\"; }]: denied": ("b-guard", False),
             "PreToolUse:Edit hook error: [practices:L2:x:S-1:a/b.ts] no": ("practices:L2:x", False),
@@ -270,6 +276,25 @@ class Commands(unittest.TestCase):
         }.items():
             with self.subTest(text):
                 self.assertEqual(ic.tag_of(text), want)
+
+    def test_every_message_of_a_guard_that_cannot_run_is_known(self):
+        """The messages come from the shims and the settings lines, so a reworded one fails here."""
+        sources = {os.path.basename(p): slurp(p).decode()
+                   for kind in ("guard", "check", "gate", "policy")
+                   for p in glob.glob(os.path.join(HOOKS, f"*-{kind}.sh"))}
+        del sources["macos-check.sh"]  # a notice at session start, which refuses no call
+        with open(os.path.join(REPO, "settings.json"), encoding="utf-8") as f:
+            sources["settings.json"] = "\n".join(
+                h["command"] for e in json.load(f)["hooks"]["PreToolUse"] for h in e["hooks"])
+        said = [(name, m[1]) for name, text in sources.items() for m in re.finditer(
+            r'(?:permissionDecisionReason": "|\becho ")([^"]+)', text)]
+        found = {name for name, _ in said}
+        for name in ("settings.json", "delete-guard.sh", "lane-guard.sh", "overwrite-guard.sh",
+                     "outward-guard.sh", "push-guard.sh", "excluded-guard.sh"):
+            self.assertIn(name, found)
+        for name, text in said:
+            with self.subTest(name, text=text):
+                self.assertTrue(ic.tag_in(text)[1])
 
     def test_a_failed_commit_says_nothing(self):
         recs = bash("git commit -m x")

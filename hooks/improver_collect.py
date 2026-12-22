@@ -35,7 +35,10 @@ and a discard in a throwaway repo counts like any other; most PR texts are `unse
 edit them by script before publishing; a forked session (/branch) repeats its
 parent's history under its own id, so both count it (no call id was in two files over 30 days,
 2026-12-21: dedupe by call id if forks become common); a guard that let a call through
-because it crashed leaves nothing in a transcript to count.
+because it crashed leaves nothing in a transcript to count, and one that asks when it can't run
+(push-guard, outward-guard) counts as a prompt, since a prompt's record names no hook; of what
+outward-guard asks about, only the tools in RISKY count, so `gh workflow run`, `gh release`, netlify
+or fly don't (under 40 calls over 30 days, 2026-12-22: too few to compare).
 Stdlib only."""
 import argparse
 import collections
@@ -89,8 +92,9 @@ HOOK_ERROR = re.compile(r"^\s*(?:Error: )?(?:Pre|Post)ToolUse:\S+ hook error: ")
 HOOK_PREFIX = re.compile(r"^\[command hook \d+\]:?\s*")
 BRACKET_TAG = re.compile(r"^\[([a-z][\w-]*(?::[\w-]+)*)[^\]\s]*\]")
 WORD_TAG = re.compile(r"^([a-z]+(?:-[a-z]+)*-(?:guard|check|gate|policy))\b")
-GUARD_DOWN = re.compile(r"\bcould ?n[o']t run\b|\bcould not run\b|\bmissing, failed or timed out\b"
-                        r"|\bgot no hook event\b|\bcan't run\b"
+GUARD_DOWN = re.compile(r"\bcould ?n[o']t run\b|\bcould not (?:run|judge)\b"
+                        r"|\bmissing(?:, failed or timed out| or failed)\b"
+                        r"|\bgot no hook event\b|\bevent holds a NUL byte\b|\bcan't run\b"
                         r"|\bhooks are down\b", re.I)
 MAYBE_CORRECTION = re.compile(
     r"^(?:no\b|nope|wrong|stop\b|wait\b|don'?t\b|not what|undo|revert)"
