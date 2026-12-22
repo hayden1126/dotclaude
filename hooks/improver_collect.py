@@ -90,7 +90,7 @@ DIALOGS = tuple(REFUSED_AS)
 
 HOOK_ERROR = re.compile(r"^\s*(?:Error: )?(?:Pre|Post)ToolUse:\S+ hook error: ")
 HOOK_PREFIX = re.compile(r"^\[command hook \d+\]:?\s*")
-BRACKET_TAG = re.compile(r"^\[([a-z][\w-]*(?::[\w-]+)*)[^\]\s]*\]")
+BRACKET_TAG = re.compile(r"^\[([a-z][\w-]*(?::[\w-]+){0,2})(?::[^\]\n]*)?\]")
 WORD_TAG = re.compile(r"^([a-z]+(?:-[a-z]+)*-(?:guard|check|gate|policy))\b")
 GUARD_DOWN = re.compile(r"\bcould ?n[o']t run\b|\bcould not (?:run|judge)\b"
                         r"|\bmissing(?:, failed or timed out| or failed)\b"

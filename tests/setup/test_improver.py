@@ -289,10 +289,19 @@ class Commands(unittest.TestCase):
             f"PreToolUse:Bash hook error: [t || {{ echo \"hooks/b-guard.sh missing, failed or timed "
             "out\"; }]: denied": ("b-guard", False),
             "PreToolUse:Edit hook error: [practices:L2:x:S-1:a/b.ts] no": ("practices:L2:x", False),
+            "PreToolUse:Edit hook error: [practices:L2:x:S-1:My App/hooks/b.sh] no": ("practices:L2:x", False),
+            "PreToolUse:Edit hook error: [practices:L2:x:S-1:app/[id]/b.ts] no": ("practices:L2:x", False),
+            "PreToolUse:Bash hook error: [practices:SEC-64:@a/b] no": ("practices:SEC-64", False),
             "Permission denied": (None, False),
         }.items():
             with self.subTest(text):
                 self.assertEqual(ic.tag_of(text), want)
+
+    def test_a_long_word_in_a_bracket_stalls_nothing(self):
+        for text in ("[" + "a" * 200_000, "[" + "a:" * 100_000, "[" + "a-" * 100_000 + " x"):
+            start = time.monotonic()
+            ic.tag_of(f"PreToolUse:Bash hook error: {text}")
+            self.assertLess(time.monotonic() - start, 2)
 
     def test_every_message_of_a_guard_that_cannot_run_is_known(self):
         """The messages come from the shims and the settings lines, so a reworded one fails here."""
