@@ -1214,6 +1214,7 @@ class EveryHead(frozenset):
 
 # Commands that run a command given in their words or their input, which bash_words doesn't open.
 RUNS_TEXT = {"bash", "sh", "zsh", "xargs", "eval", "find", "parallel", "watch", "script"}
+LAUNCHES = {"setsid", "flock"}  # they may take the command as one quoted word
 # Commands beside bash_words.TEXT_COMMANDS that only read or print a `git push` among their words.
 # Any other is taken to run it (`setsid git push`, `flock f git push`).
 PRINTS = {"echo", "printf", "ag", "ugrep"}
@@ -1236,8 +1237,8 @@ def lone_push(command):
 
 def unread_pushes(command, cwd):
     """[(dir or None, words or None)] for each git push in a command one_push can't read, `git
-    subtree push` included: where it runs, as far as its cds and -C can be followed, and the words
-    after `push`, None when they aren't read. Text a shell runs counts where it sits, and nowhere
+    subtree push` and `git lfs push` included: where it runs, as far as its cds and -C can be
+    followed, and the words after `push`, None when they aren't read. Text a shell runs counts where it sits, and nowhere
     known once it names another place; text that only names a push (a message, a script's own
     code) gives none."""
     bw = _load("bash_words")
@@ -1248,14 +1249,21 @@ def unread_pushes(command, cwd):
             out.append((None if MOVES.search(words) else here, None))
     try:
         calls = bw.calls(command, EveryHead({"git"} | RUNS_TEXT), cwd, rest)
-        fed = any(n in bw.SHELLS and bw.reads_stdin(a) for n, a, _, _ in calls)
+        fed = [h for n, a, _, h in calls if n in bw.SHELLS and bw.reads_stdin(a)]
         for name, args, prefix, here in calls:
             if name in RUNS_TEXT or fed and name in ("echo", "printf"):
                 text(" ".join(args), here)
                 continue
+            if name == "ssh":  # it runs on another machine
+                text(" ".join(args), None)
+                continue
             if name != "git":
                 at = next((i for i, a in enumerate(args) if os.path.basename(a) == "git"), None)
-                if at is None or name in bw.TEXT_COMMANDS or name in PRINTS:
+                if name in bw.TEXT_COMMANDS or name in PRINTS:
+                    continue
+                if at is None:
+                    if name in LAUNCHES or any(os.path.basename(a) in bw.SHELLS for a in args):
+                        text(" ".join(args), here)
                     continue
                 args = args[at + 1:]
             try:
@@ -1264,13 +1272,17 @@ def unread_pushes(command, cwd):
                 if "push" in args:
                     out.append((None, None))
                 continue
+            if call and call[0] == "submodule" and "foreach" in call[1]:
+                text(" ".join(call[1]), None)  # it runs in each submodule's repo
+                continue
             words = pushed_words(*call[:2]) if call else None
             if words is not None:
                 where = call[2]
                 top = where["cwd"] if where["git_dir"] is None else None
                 out.append((top if top and os.path.isdir(top) else None, words))
-        for words in rest:
-            text(words, cwd)
+        for words in rest:  # what a shell is fed, or a part that can't be parsed
+            for here in fed or [cwd]:
+                text(words, here)
     except (ValueError, RecursionError):
         out.append((None, None))
     return out
@@ -1280,7 +1292,7 @@ def pushed_words(sub, args):
     """The words a git call pushes by, or None when it isn't a push."""
     if sub == "push":
         return args
-    if sub != "subtree":
+    if sub not in ("subtree", "lfs"):
         return None
     words = [a for i, a in enumerate(args)
              if not a.startswith("-") and (not i or args[i - 1] not in SUBTREE_VALUE)]

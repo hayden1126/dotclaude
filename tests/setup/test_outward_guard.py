@@ -6,7 +6,9 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HOOK = os.path.join(REPO, "hooks", "outward-guard.sh")
@@ -176,7 +178,38 @@ prisma studio
 prisma db seed
 drizzle-kit studio
 fly ssh console
-npx supabase@2 db push""".split("\n")
+npx supabase@2 db push
+eas build -p ios -s
+wrangler dev -r
+npx wrangler@3 kv key put K V --namespace-id x
+npx wrangler@^3.90 r2 object delete b/k
+npx --cache /tmp/c wrangler deploy
+npx --loglevel error wrangler deploy
+gh release new v1
+gh gist create --public f
+gh gist create -p f
+gh run rerun
+gh run rerun "$id" --failed
+gh run rerun --job 99
+gh api -X POST repos/o/r/actions/workflows/deploy.yml/dispatches -f ref=main
+gh api repos/{owner}/{repo}/actions/workflows/5/dispatches -f ref=main
+gh api --method=POST /repos/o/r/dispatches --input b.json
+gh api -XPOST repos/o/r/deployments -f ref=main
+gh api -XDELETE repos/o/r
+gh api repos/o/r/releases -f tag_name=v1
+gh api -X DELETE repos/o/r/releases/5
+gh api -X PATCH repos/o/r -f visibility=public
+gh api -X PATCH repos/o/r -F private=false
+gh api -X PATCH repos/o/r --input b.json
+gh api -X DELETE repos/o/r
+gh api user/repos -f name=x
+gh api orgs/o/repos -f name=x -F private=false
+gh api gists -F public=true
+gh api -X POST repos/o/r/actions/jobs/9/rerun
+railway variables --set A=b
+pnpm deploy:preview
+command -v vercel && vercel --prod
+uv run --with x wrangler deploy""".split("\n")
 
 DENIES = """npm publish
 npm publish --access public
@@ -203,7 +236,10 @@ poetry run twine upload dist/*
 cargo +nightly publish
 yarn workspaces foreach -A npm publish
 yarn workspaces foreach --include x npm publish
-dotenv -- npm publish""".split("\n")
+dotenv -- npm publish
+npm unpublish pkg@1.0.0
+cargo yank --version 1.0.0
+gem yank x -v 1""".split("\n")
 
 PASSES = """npx wrangler deploy --dry-run --outdir out
 npx wrangler deploy --help
@@ -336,7 +372,36 @@ prisma db pull
 drizzle-kit check
 dotenv -f .env run -- npm test
 dotenv -- psql "host=localhost dbname=x"
-cross-env PGHOST=localhost psql""".split("\n")
+cross-env PGHOST=localhost psql
+command -v vercel
+command -v vercel >/dev/null && vercel --version
+command -v wrangler vercel
+command -V vercel || true
+bash -c "command -v vercel"
+pnpm deploy:dry
+pnpm run deploy:dry
+npm run deploy-dry-run
+uv run --with supabase seed.py
+uvx --with supabase ruff check
+fly releases
+railway variables
+gcloud builds log ID
+gcloud compute firewall-rules list
+supabase functions download f --project-ref p
+npx wrangler@4 kv key put K V --namespace-id x
+npx --cache /tmp/c wrangler whoami
+npx -p wrangler cowsay hi
+gh gist create f
+gh run view 5
+gh api repos/o/r
+gh api repos/o/r/actions/workflows/deploy.yml/runs
+gh api repos/o/r/releases/latest
+gh api -X GET repos/o/r/deployments -f per_page=5
+gh api -X PATCH repos/o/r -f description=x
+gh api -X PATCH repos/o/r -f visibility=private
+gh api user/repos -f name=x -F private=true
+gh api repos/o/r/issues/5/comments -f body=visibility=public
+gh api graphql -f query=x""".split("\n")
 
 
 class Judge(unittest.TestCase):
@@ -358,12 +423,60 @@ class Judge(unittest.TestCase):
     def test_the_prompt_never_shows_a_password(self):
         out = O.judge({"tool_name": "Bash", "tool_input": {
             "command": "psql postgresql://u:hunter2@db.example.com/x"}})
+        for command in ("psql -h postgresql://u:hunter2@db.example.com/x",
+                        "PGHOST=postgresql://u:hunter2@db.example.com/x psql"):
+            shown = O.judge({"tool_input": {"command": command}})
+            self.assertEqual(shown[0], "ask")
+            self.assertNotIn("hunter2", shown[1])
         self.assertIn("db.example.com", out[1])
         self.assertNotIn("hunter2", out[1])
         for command in ("vercel --token hunter2 --prod", "npm run deploy -- --token hunter2",
                         "pnpm publish --otp hunter2", "flyctl secrets set A=hunter2"):
             out = O.judge({"tool_name": "Bash", "tool_input": {"command": command}})
             self.assertNotIn("hunter2", out[1])
+
+    def test_a_rerun_asks_by_what_set_the_run_off(self):
+        asked = []
+
+        def lookup(*args):
+            asked.append(args[0])
+            self.assertGreater(push._END[0], time.monotonic())  # a time limit is set
+            return self.event
+        push = O.load("push_guard")
+        repo = tempfile.mkdtemp(prefix="og-repo-")
+        self.addCleanup(shutil.rmtree, repo, True)
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        subprocess.run(["git", "-C", repo, "remote", "add", "origin",
+                        "https://github.com/me/here.git"], check=True)
+        with mock.patch.object(push, "gh_api", lookup), \
+                mock.patch.object(O, "load", lambda name, load=O.load:
+                                  push if name == "push_guard" else load(name)):
+            for command, place in (
+                    ("gh run rerun 5 --repo o/r --failed", "o/r"),
+                    ("gh run rerun --failed -R o/r 5", "o/r"),
+                    ("gh run rerun 5 --repo=o/r", "o/r"),
+                    ("gh run rerun -R https://github.com/o/r 5", "o/r"),
+                    ("GH_REPO=o/r gh run rerun 5", "o/r"),
+                    ("gh run rerun 5 --debug", "me/here"),
+                    (f"cd {repo} && gh run rerun 5", "me/here"),
+                    ("gh api -X POST repos/o/r/actions/runs/5/rerun", "o/r"),
+                    ("gh api -X POST repos/o/r/actions/runs/5/rerun-failed-jobs", "o/r"),
+                    ("gh api -X POST repos/{owner}/{repo}/actions/runs/5/rerun", "me/here")):
+                for self.event, want in ((b"pull_request\n", None), (b"push\n", "ask"),
+                                         (b"workflow_dispatch\n", "ask"), (b"", "ask"),
+                                         (b"pull_request_target\n", "ask"), (None, "ask")):
+                    with self.subTest(command=command, event=self.event):
+                        asked.clear()
+                        out = O.judge({"tool_input": {"command": command}, "cwd": repo})
+                        self.assertEqual(out and out[0], want)
+                        self.assertEqual(asked, [f"repos/{place}/actions/runs/5"])
+            asked.clear()
+            self.event = b"pull_request"
+            for command in ("gh run rerun 5 6 -R o/r", "gh run rerun 5 -j 9 -R o/r",
+                            "gh run rerun x5", "gh run rerun 5 -R ../x",
+                            'gh run rerun 5 -R "$r"', 'cd "$d" && gh run rerun 5'):
+                self.assertEqual(self.verdict(command), "ask", command)
+            self.assertEqual(asked, [])
 
     def test_the_prompt_never_shows_a_later_word(self):
         for command in ("fly secrets set A=hunter2", "heroku config:set A=hunter2",
@@ -379,6 +492,15 @@ class Judge(unittest.TestCase):
         self.assertEqual(self.verdict("wrangler 'deploy"), "ask")
         self.assertEqual(self.verdict("wrangler " + "x" * O.CMD_MAX), "ask")
         self.assertIsNone(self.verdict("ls 'x"))
+
+    def test_a_document_in_a_command_that_can_t_be_parsed_isn_t_a_call(self):
+        self.assertIsNone(self.verdict("cat > n.md <<'EOF'\nit's on vercel\nEOF\ngrep 'x"))
+        self.assertIsNone(self.verdict('python3 - <<"PY"\nwrangler\nPY\ngrep \'x'))
+        for command in ("bash <<'EOF'\nvercel --prod\nEOF\ngrep 'x",
+                        "cat <<'EOF' | sh\nvercel --prod\nEOF\ngrep 'x",
+                        "cat > n <<'EOF'\nx\nEOF\nvercel --prod 'x",
+                        "cat > n <<EOF\n$(vercel --prod)\nEOF\ngrep 'x"):
+            self.assertEqual(self.verdict(command), "ask", command)
 
     def test_a_subagent_and_a_sandbox_off_call_are_judged_too(self):
         for extra, tool_input in (({"agent_id": "a"}, {}),

@@ -625,7 +625,9 @@ in chat can be lost to compaction. It stays the net under everything these rules
 
 Why not prompt for everything: a prompt answered yes nearly every time guards little. Over 89 days
 to 2026-12-22 Hayden accepted about 97% of Bash prompts. Prompting for each local git discard would
-have added about 83 prompts in 30 days.
+have added about 83 prompts in 30 days. Replaying the same history, the outward guard would have
+asked 18 times in the last 30: 8 workflow dispatches (6 of them one day's test), 5 reruns of a
+push's run, and 5 others.
 
 The outward guard lists what is safe, and asks on what it doesn't know: a list of the dangerous
 forms missed one in each of three reviews. It names each tool's reads and local forms, and asks on

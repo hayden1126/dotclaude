@@ -1026,11 +1026,13 @@ need nothing extra.
   guard" has the forms and limits.
 - **PreToolUse(`Bash`): `outward-guard.sh`** (in this repo), for a command that deploys, writes to a
   remote database or publishes a package. The first two ask each time, since rolling back doesn't
-  undo what users saw; publishing is refused. Each tool's reads and local forms are listed and pass,
-  as does `--dry-run`, and any other command of it asks (but `npm publish --dry-run` meets the
-  plain deny rule: use `npm pack --dry-run`, and npm keeps `npm run deploy --dry-run` for itself
-  and deploys, so that asks: put `--` before the option). docs/delegation.md, "Guard by effect",
-  has the rule it follows.
+  undo what users saw; publishing is refused. Each tool's reads and local forms are listed and
+  pass, as does `--dry-run`, and any other command of it asks. Of gh's commands it asks on those
+  that deploy, publish or show a repo to others, `gh api` calls that do the same included, and on
+  `gh run rerun` unless GitHub says a pull request set the run off. `npm publish --dry-run` meets
+  the plain deny rule: use `npm pack --dry-run`, and npm keeps `npm run deploy --dry-run` for
+  itself and deploys, so that asks: put `--` before the option. docs/delegation.md, "Guard by
+  effect", has the rule it follows.
 - **PreToolUse(`Bash`): `gh-publish-check.sh`** (in this repo), for a `gh pr` or `gh issue`
   call that publishes text (create, edit, comment, review, merge, close, reopen) and any `gh api` call.
   A file such a call reads (`--body-file`, `--recover`, `--attach`, `pr create -T`, api

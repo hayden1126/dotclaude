@@ -14,23 +14,28 @@ version suffix dropped (`npx wrangler@4 deploy`). A permission rule can't do thi
 from the start, and would stop `wrangler deploy --dry-run` too, the common use.
 
 TOOLS lists what passes for each tool, and every other command of it asks, one the tool gains later
-included: reads pass whatever their options (reading production data changes nothing for its users),
-and local forms pass unless an option sends them to a remote (`supabase db query --linked`). Options
-before the command are read by the tool's own list, and one not on it asks. gh is the exception:
-most of its commands are everyday ones with rules of their own, so GH lists what asks. --help, a
-lone --version and --dry-run pass (but settings.json denies every plain `npm publish`, a dry run
-too: `npm pack --dry-run` lists the same files). A package manager's script with `deploy` in its
-name asks. npm keeps an option before `--` for itself, so only one after it reaches a script: `npm
-run deploy --dry-run` deploys, and asks. psql passes when its host is this machine (no host at all
-is a local socket), and asks for any other host and for one it can't read.
+included: reads pass whatever their options (reading production data changes nothing for its
+users), and local forms pass unless an option sends them to a remote (`supabase db query
+--linked`). Options before the command are read by the tool's own list, and one not on it asks. gh
+is the exception: most of its commands are everyday ones with rules of their own, so GH and
+api_effect() list what asks, and `gh run rerun` asks GitHub what set the run off: a pull request's
+checks pass, and any other event asks, as does one GitHub doesn't tell. --help, a lone --version
+and --dry-run pass (but settings.json denies every plain `npm publish`, a dry run too: `npm pack
+--dry-run` lists the same files). A package manager's script with `deploy` in its name asks, but
+for one that says `dry`. npm keeps an option before `--` for itself, so only one after it reaches a
+script: `npm run deploy --dry-run` deploys, and asks. psql passes when its host is this machine (no
+host at all is a local socket), and asks for any other host and for one it can't read.
 
 Accepted limits (accidents, not an adversary, are the target): a deploy inside a script file, a
 Makefile, an alias, xargs, ssh, docker, `npx -c`, a `bash -c` with an expansion or a heredoc into a
-shell, a launcher not in LAUNCHERS, or a package script by a name without `deploy`, isn't seen, and
-neither is one that a merge or a push sets off (those have their own prompts); a tool not in TOOLS
-passes; `wrangler dev` may use live bindings its config names; prisma, drizzle-kit and a bare psql
-take their database from the environment or a file, which isn't read, so `prisma migrate dev` and a
-psql with no host pass wherever that points.
+shell, a launcher not in LAUNCHERS, a program named by a variable (`$W deploy`), a command given
+whole to an option (`doppler run --command`), a commit made through `gh api`, or a package script
+by a name without `deploy`, isn't seen, and neither is one that a merge or a push sets off (those
+have their own prompts); a tool not in TOOLS passes; `wrangler dev` may use live bindings its
+config names, and a project's own wrangler 3 writes to the live kv and r2 stores by default; a pull
+request's workflow that deploys passes; prisma, drizzle-kit and a bare psql take their database
+from the environment or a file, which isn't read, so `prisma migrate dev` and a psql with no host
+pass wherever that points.
 
 judge(event) returns (decision, reason) or None. tests/setup/test_outward_guard.py holds the cases.
 """
@@ -39,11 +44,13 @@ import json
 import os
 import re
 import sys
+import time
 from urllib.parse import parse_qs, urlsplit
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 TAG = "[outward]"
 CMD_MAX = 64 << 10
+LOOKUP_WAIT = 2.5  # seconds for GitHub to say what a run is; settings.json ends the shim at 4
 
 
 def verbs(text):
@@ -76,7 +83,7 @@ TOOLS = {
         "local": """dev, pages dev, types, d1 execute, d1 export, d1 migrations apply
             d1 migrations create, kv key put, kv key delete, kv bulk put, kv bulk delete
             r2 object put, r2 object delete, pages functions build""",
-        "remote": "--remote", "value": "--config -c --cwd --env -e --env-file --profile"},
+        "remote": "--remote -r", "value": "--config -c --cwd --env -e --env-file --profile"},
     "vercel": {
         "reads": """list, ls, inspect, logs, whoami, login, logout, help, alias list, alias ls
             env list, env ls, domains list, domains ls, domains inspect, domains price
@@ -108,13 +115,14 @@ TOOLS = {
         "reads": """status, logs, version, docs, doctor, dashboard, ping, dig, auth whoami
             auth login, auth logout, apps list, machine list, machine status, machines list
             machines status
-            secrets list, volumes list, ips list, certs list, certs show, scale show, config show
-            config validate, image show, services list""",
+            secrets list, volumes list, releases, ips list, certs list, certs show, scale show
+            config show, config validate, image show, services list""",
         "value": "-t --access-token", "bare": "--debug --verbose"},
     "railway": {
         "reads": """login, logout, whoami, list, status, logs, metrics, open, docs, deployment list
             variable list, domain list, domain status, volume list, bucket list, functions list""",
-        "local": "link, unlink", "value": "-s --service -e --environment",
+        "local": "link, unlink, variables", "remote": "--set --set-from-stdin",
+        "value": "-s --service -e --environment",
         "bare": "--json -y --yes"},
     "heroku": {
         "reads": """auth:whoami, auth:login, login, access, addons, addons:info, addons:plans, apps
@@ -133,17 +141,17 @@ TOOLS = {
         # a build reaches no one until it is submitted
         "local": """build, build:download, build:run, build:inspect, env:pull, metadata:lint
             metadata:pull""",
-        "remote": "--auto-submit --auto-submit-with-profile"},
+        "remote": "--auto-submit --auto-submit-with-profile -s"},
     "supabase": {
         "reads": """login, logout, link, whoami, status, services, help, completion, projects list
             projects api-keys, orgs list, branches list, branches get, backups list, functions list
             secrets list, storage ls, sso list, sso show, sso info, domains get, network-bans get
             network-restrictions get, ssl-enforcement get, postgres-config get, snippets list
             inspect, migration list, migration fetch, db dump, db diff, db lint, db advisors
-            gen types""",
+            functions download, gen types""",
         "local": """init, start, stop, unlink, migration new, migration up, migration down
             migration squash, db start, db reset, db query, test db, test new, functions new
-            functions serve, functions download, gen signing-key, db push: --local
+            functions serve, gen signing-key, db push: --local
             migration repair: --local""",
         "remote": "--linked --remote --db-url --project-ref",
         "value": """--agent --dns-resolver --network-id -o --output --output-format --profile
@@ -168,18 +176,24 @@ GCLOUD_GROUPS = set("""alpha app beta artifacts builds buckets backups compute d
     docker folders functions iam images instances jobs keys logging networks objects operations
     organizations packages projects pubsub repositories revisions roles run schedulers secrets
     service-accounts services sql storage subscriptions tasks topics triggers users versions
-    zones regions executions logs container clusters scheduler""".split())
+    zones regions executions logs container clusters scheduler addresses backend-services
+    firewall-rules forwarding-rules instance-groups instance-templates managed snapshots
+    ssl-certificates subnets routers url-maps node-pools dns managed-zones record-sets monitoring
+    kms keyrings redis workflows eventarc""".split())
 GCLOUD_READS = {"list", "describe", "get-iam-policy", "get-value", "read", "ls", "du", "cat",
-                "tail"}
+                "tail", "log"}
 # gh's other commands are everyday ones with rules of their own, so what asks is listed.
-GH = verbs("""workflow run, release create, release edit, release upload, release delete
-    repo delete, repo rename, repo archive, repo edit: --visibility, repo create: --public""")
+GH = verbs("""workflow run, release create, release new, release edit, release upload
+    release delete, repo delete, repo rename, repo archive, repo edit: --visibility
+    repo create: --public, gist create: --public -p, gist new: --public -p""")
+GH_API_VALUE = {"-X", "--method", "-f", "--raw-field", "-F", "--field", "-H", "--header", "--input",
+                "-q", "--jq", "-t", "--template", "-p", "--preview", "--cache", "--hostname"}
 ALIASES = {"fly": "flyctl", "ntl": "netlify", "eas-cli": "eas", "firebase-tools": "firebase",
            "netlify-cli": "netlify", "vc": "vercel", "@railway/cli": "railway"}
-PUBLISH = {"npm": verbs("publish"), "pnpm": verbs("publish"), "bun": verbs("publish"),
-           "yarn": verbs("publish, npm publish"), "cargo": verbs("publish"),
+PUBLISH = {"npm": verbs("publish, unpublish"), "pnpm": verbs("publish"), "bun": verbs("publish"),
+           "yarn": verbs("publish, npm publish"), "cargo": verbs("publish, yank"),
            "uv": verbs("publish"), "poetry": verbs("publish"), "twine": verbs("upload"),
-           "gem": verbs("push")}
+           "gem": verbs("push, yank")}
 RUNNERS = {"npx", "bunx", "pnpx"}
 MANAGERS = {"npm", "pnpm", "yarn", "bun"}
 RUN_VERBS = {"npm": {"exec", "x"}, "pnpm": {"dlx", "exec"}, "yarn": {"dlx", "exec"},
@@ -188,6 +202,17 @@ RUN_VERBS = {"npm": {"exec", "x"}, "pnpm": {"dlx", "exec"}, "yarn": {"dlx", "exe
 LAUNCHERS = {"uvx": None, "uv": ("run", "tool"), "pipx": ("run",), "poetry": ("run",),
              "dotenv": None, "dotenv-cli": None, "cross-env": None, "cross-env-shell": None,
              "env-cmd": None, "doppler": ("run",), "infisical": ("run",), "op": ("run",)}
+# The options of a launcher or a runner whose value is no command.
+LAUNCHER_VALUE = {"-w", "--with", "--with-requirements", "--with-editable", "--python", "--extra",
+                  "--group", "--env-file", "--project", "--directory", "--package", "--from"}
+RUNNER_VALUE = {"-p", "--package", "--prefix", "-w", "--workspace", "--filter", "-F", "-C", "--dir",
+                "--cwd"}
+OLD_WRANGLER = re.compile(r"wrangler@\D?[0-3](\.|$)")
+# `command -v x` looks x up. bash_words reads it as a call of x, and too much else relies on that
+# reader to change it for this.
+LOOKUP = re.compile(r"""(?<![\w-])command\s+-[pvV]*[vV]\s+[^;&|()<>\n`"']*""")
+# A quoted heredoc on a line that names no shell: text, so a tool it names isn't run.
+DOCUMENT = re.compile(r"^(?!.*\b(?:ba|z|da)?sh\b).*<<-?\s*(['\"])(\w+)\1.*\n(?s:.*?)^\s*\2$", re.M)
 PYTHON = re.compile(r"python[\d.]*")
 # A package manager's options whose value is no command, and its commands that only fetch packages.
 MANAGER_VALUE = {"--filter", "-F", "-C", "--dir", "--prefix", "--cwd", "--workspace"}
@@ -195,6 +220,7 @@ INSTALLS = {"add", "install", "i", "ci", "remove", "rm", "uninstall", "un", "upd
             "upgrade", "why", "view", "info", "outdated", "audit", "link", "unlink", "list", "ls"}
 HELP = {"--help", "-h"}
 DEPLOY_SCRIPT = re.compile(r"(?<![A-Za-z])deploy(?![a-z])")
+DRY_SCRIPT = re.compile(r"(?<![A-Za-z])dry(?![a-z])")
 RUNNABLE = set(TOOLS) | {"gh"}
 NAMED = set(TOOLS) | set(ALIASES) | set(PUBLISH) | RUNNERS | {"gh", "psql"}
 HEADS = NAMED | set(LAUNCHERS) | {"python"} | {f"python3{v}" for v in
@@ -207,14 +233,13 @@ HERE_HOSTS = re.compile(r"localhost|127(\.\d+){3}|::1|0\.0\.0\.0|/.*|")
 EXPANSION = re.compile(r"[$`]|%(?:SUBST|ANSI|ARITH)%")
 
 
-def bash_words():
-    """hooks/bash_words.py, compiled from its source: python3 -I keeps the hooks dir off
-    sys.path, and no .pyc is read."""
-    path = os.path.join(HERE, "bash_words.py")
+def load(name):
+    """hooks/<name>.py, compiled from its source: python3 -I keeps the hooks dir off sys.path, and
+    no .pyc is read."""
+    path = os.path.join(HERE, name + ".py")
     with open(path, encoding="utf-8") as f:
         source = f.read()
-    mod = importlib.util.module_from_spec(importlib.util.spec_from_file_location("bash_words",
-                                                                                 path))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_file_location(name, path))
     exec(compile(source, path, "exec"), mod.__dict__)  # noqa: S102 (our own module)
     return mod
 
@@ -337,7 +362,7 @@ def launched(name, args, env):
         start = next((i for i in leads(args) if args[i] == "run"), None)
         args = args if start is None else args[start + 1:]
     plain = [i for i, a in enumerate(args) if not ASSIGN.match(a)]
-    at = [plain[k] for k in leads([args[i] for i in plain])]
+    at = [plain[k] for k in leads([args[i] for i in plain], LAUNCHER_VALUE)]
     found = next((i for i in reversed(at) if program(args[i]) in HEADS), None)
     if found is None:
         return None
@@ -371,15 +396,14 @@ def run_by(name, args):
             return name, args
     elif name not in RUNNERS:
         return name, args
-    # The program is the first word that isn't an option; `-p x` and `--package x` name a package
-    # to fetch, so the word after them isn't it.
-    i = 0
-    while i < len(args) and args[i].startswith("-"):
-        i += 2 if args[i] in ("-p", "--package", "--prefix", "-w", "--workspace", "--filter",
-                              "-F", "-C", "--dir", "--cwd") else 1
-    if i >= len(args):
+    # The program is the first word that may be one and names a tool, or else the first.
+    at = leads(args, RUNNER_VALUE)
+    if not at:
         return name, []
+    i = next((i for i in at if program(args[i]) in HEADS), at[0])
     rest = args[i + 1:]
+    if OLD_WRANGLER.match(args[i]):  # before 4, kv and r2 went to the remote unless --local
+        rest = rest if "--local" in rest else [*rest, "--remote"]
     if name == "npm" and "--" not in args:  # npm exec keeps every option for itself
         rest = [a for a in rest if not a.startswith("-") or a in HELP]
     return program(args[i]), rest
@@ -397,7 +421,7 @@ def script(name, args):
         else:
             names = [args[i]]
         for found in names:
-            if DEPLOY_SCRIPT.search(found):
+            if DEPLOY_SCRIPT.search(found) and not DRY_SCRIPT.search(found):
                 return found
     return ""
 
@@ -419,7 +443,81 @@ def quiet(name, args):
     return bool(QUIET & set(args)) or name == "cargo" and "-n" in args
 
 
-def judge_call(name, args, prefix):
+def gh_effect(args, env, cwd):
+    """What a gh call changes for others, for its prompt, or None."""
+    api = args[:1] == ["api"]
+    valued = GH_API_VALUE if api else {"-R", "--repo", "-j", "--job"}
+    words, given, fields, i = [], {}, [], 0
+    while i < len(args):
+        a, i = args[i], i + 1
+        if not a.startswith("-"):
+            words.append(a)
+            continue
+        name, eq, value = a.partition("=")
+        if a[:2] in valued and len(a) > 2:  # `-XPOST`
+            name, value = a[:2], a[2:].removeprefix("=")
+        elif name in valued and not eq:
+            value, i = (args[i] if i < len(args) else ""), i + 1
+        given[name] = value
+        if api and name in ("-f", "--raw-field", "-F", "--field"):
+            fields.append(value)
+    if api:
+        return api_effect(words[1] if words[1:] else "", given, fields, cwd)
+    if words[:2] == ["run", "rerun"]:
+        repo = given.get("-R", given.get("--repo", env.get("GH_REPO")))
+        run = words[2] if len(words) == 3 and not {"-j", "--job"} & set(given) else ""
+        return rerun_effect(run, repo, cwd)
+    verb = matched(GH, args)
+    return verb and f"`gh {verb}` changes something live, or publishes it"
+
+
+def api_effect(endpoint, given, fields, cwd):
+    """gh_effect for `gh api`: the endpoints that do what GH's commands do."""
+    body = fields or "--input" in given
+    method = given.get("-X", given.get("--method", "POST" if body else "GET")).upper()
+    if method == "GET":
+        return None
+    path = endpoint.removeprefix("https://api.github.com").split("?")[0].strip("/")
+    if m := re.fullmatch(r"repos/([^/]+/[^/]+)/actions/runs/(\d+)/rerun(-failed-jobs)?", path):
+        return rerun_effect(m[2], None if "{" in m[1] else m[1], cwd)
+    private = {"visibility=private", "visibility=internal", "private=true"} & set(fields)
+    shows = any(re.match(r"visibility=|private=false", f) for f in fields) or "--input" in given
+    if re.fullmatch(r"repos/[^/]+/[^/]+", path):
+        hit = method == "DELETE" or shows and not private
+    elif re.fullmatch(r"user/repos|orgs/[^/]+/repos", path):
+        hit = not private  # a repo is public unless told otherwise
+    elif path == "gists":
+        hit = "public=true" in fields or "--input" in given
+    else:
+        hit = re.fullmatch(r"repos/[^/]+/[^/]+/(actions/workflows/[^/]+/dispatches|dispatches"
+                           r"|deployments|releases(/\d+)?|actions/jobs/[^/]+/rerun)", path)
+    return "this `gh api` call deploys, publishes or shows a repo to others" if hit else None
+
+
+def rerun_effect(run, repo, cwd):
+    """gh_effect for a rerun: None when a pull request set the run off, whose checks reach no user.
+    Any other event may be a deploy (a push to main, a dispatch), and so may one GitHub doesn't
+    tell."""
+    push = load("push_guard")
+    push._END[0] = time.monotonic() + LOOKUP_WAIT
+    if repo is None and cwd and os.path.isdir(cwd):  # a run of another repo is a 404, which asks
+        try:
+            repo = "/".join(push.github_repo(push.urls(cwd, push.REMOTE)[0]) or ())
+        except (push.GitFail, IndexError):
+            repo = ""
+    elif repo and "://" in repo:
+        repo = "/".join(push.github_repo(repo) or ())
+    event = None
+    if re.fullmatch(r"\d+", run) and re.fullmatch(r"\w[\w.-]*/\w[\w.-]*", repo or ""):
+        event = push.gh_api(f"repos/{repo}/actions/runs/{run}", "--jq", ".event")
+    told = event.decode("utf-8", "replace").strip() if event else ""
+    if told == "pull_request":
+        return None
+    why = f"a `{told}` set off" if re.fullmatch(r"\w+", told) else "GitHub didn't describe"
+    return f"it reruns a workflow run that {why}, which may deploy"
+
+
+def judge_call(name, args, prefix, cwd):
     """("deny" | "ask", what it does) for one simple command, or None."""
     name, args, env = unwrap(name, args)
     name = ALIASES.get(name, name)
@@ -432,13 +530,13 @@ def judge_call(name, args, prefix):
         return None
     # The texts below name the verb alone: an option or a later word may hold a token.
     if name in PUBLISH and (verb := matched(PUBLISH[name], args)):
-        return "deny", f"`{name} {verb}` publishes a package, which can't be recalled"
+        return "deny", f"`{name} {verb}` changes a public package, which can't be undone"
     if name in MANAGERS:
         found = script(name, args)
         return ("ask", f"`{name} {found}` runs a deploy script") if found else None
     if name == "gh":
-        verb = matched(GH, args)
-        return ("ask", f"`gh {verb}` changes something live, or publishes it") if verb else None
+        effect = gh_effect(args, {**dict(prefix), **env}, cwd)
+        return ("ask", effect) if effect else None
     if name not in TOOLS:
         return None
     words = words_of(TOOLS[name], args)
@@ -500,7 +598,8 @@ def psql_host(args, env):
         hosts = [h.strip("'") for h in re.findall(r"\bhost(?:addr)?\s*=\s*(\S+)", target)]
     hosts = [h for h in hosts if h] or [host]
     # psql tries a list of hosts in order, so each must be this machine.
-    return next((h for hs in hosts for h in hs.split(",") if not HERE_HOSTS.fullmatch(h)), "")
+    away = next((h for hs in hosts for h in hs.split(",") if not HERE_HOSTS.fullmatch(h)), "")
+    return away if re.fullmatch(r"[\w.:-]*", away) else unread
 
 
 def judge(event):
@@ -516,9 +615,13 @@ def judge(event):
         why = "the command is too long to read"
     else:
         try:
-            found = [v for name, args, prefix, _ in bash_words().calls(command, HEADS, None)
-                     if (v := judge_call(name, args, prefix))]
+            cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else None
+            found = [v for call in load("bash_words").calls(LOOKUP.sub("true ", command), HEADS,
+                                                            cwd)
+                     if (v := judge_call(*call))]
         except (ValueError, RecursionError) as e:
+            if not NAMES.search(DOCUMENT.sub("", command)):
+                return None
             why = f"the command can't be parsed ({type(e).__name__})"
     if why:
         return "ask", (f"{TAG} It names a tool that can deploy, publish or write to a live "

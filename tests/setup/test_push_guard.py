@@ -1818,7 +1818,24 @@ class PublicPush(Base):
                     got = self.off(command)
                     self.assertEqual(got[0], kind, got[1])
         self.private = False
-        for command in ("git subtree pull --prefix=x origin push", "echo git push origin",
+        for command in ("setsid bash -c 'git push origin feat/x'",
+                        "flock /tmp/l -c 'git push origin feat/x'",
+                        "flock /tmp/l bash -c 'git push origin feat/x'",
+                        "docker run x sh -c 'git push origin b'",
+                        "bash -c \"git push origin 'b\"",  # a script that can't be parsed
+                        "git submodule foreach git push origin main",
+                        "git submodule foreach 'git push origin main'",
+                        "git lfs push --all origin", "git lfs push origin b"):
+            self.assertEqual(self.off(command)[0], "ask", command)
+        self.private = True
+        for command in ("ssh mac 'cd repo && git push'", "ssh mac git push origin b"):
+            self.assertEqual(self.off(command)[0], "ask", command)  # another machine's repo
+        self.assertEqual(self.off("setsid bash -c 'git push origin b'")[0], "none")
+        self.assertEqual(self.off("git lfs push origin b")[0], "none")
+        self.private = False
+        for command in ("git submodule update && echo push", "git lfs pull origin push",
+                        "ssh mac 'git log'; echo git push",
+                        "git subtree pull --prefix=x origin push", "echo git push origin",
                         "grep -rn git push docs", "git subtree split --prefix=push"):
             self.assertEqual(self.off(command)[0], "none", command)
 
@@ -1871,6 +1888,10 @@ class PublicPush(Base):
                             'cd "$d" && git push origin feat/x'):
                 with self.subTest(command=command, cwd=cwd):
                     self.assertEqual(off(command, cwd)[0], "ask")
+        for feed in ("bash <<'EOF'\ngit push origin feat/x\nEOF", "bash <<< 'git push'",
+                     "cat <<'EOF' | sh\ngit push\nEOF"):
+            self.assertEqual(off(f"cd {self.lane} && {feed}", quiet)[0], "ask", feed)
+            self.assertEqual(off(f"cd {quiet} && {feed}", self.lane)[0], "none", feed)
         self.assertEqual(off(f"git push {self.URL} x | cat", quiet)[0], "ask")
         self.assertEqual(off("git push origin x | cat", quiet)[0], "none")
         self.assertEqual(off("python3 t.py 'git push'", quiet)[0], "none")
