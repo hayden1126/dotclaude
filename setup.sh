@@ -937,12 +937,16 @@ cat <<'EOF'
      The push guard (hooks/push-guard.sh) needs python3, git, gh (to ask
      GitHub whether the push's remote is private) and timeout (gtimeout on
      macOS), and FAILS CLOSED: without it, any command naming git and then
-     push asks. It checks pushes from every repo; its standing push OKs hold
+     push asks. It checks pushes from every repo, and one to a repo that
+     isn't private asks; its standing push OKs hold
      only in a repo opted in with lane init --push-ok.
      The git guard (hooks/git-protected-guard.sh) needs python3 >= 3.11
      (tomllib), git and timeout (gtimeout on macOS), and FAILS CLOSED for
      sandboxed git switch, checkout, reset, merge, rebase, cherry-pick,
      revert, am, stash, restore and bisect, and refuses a sandboxed git pull.
+     The outward guard (hooks/outward-guard.sh) needs python3 and timeout
+     (gtimeout on macOS). Without them, a command naming a tool that deploys
+     or publishes asks.
      The lane hooks (hooks/lane-identity.sh, hooks/lane-guard.sh) need
      python3 >= 3.11 (tomllib). The identity hook fails open. The guard also
      needs git and timeout (gtimeout on macOS), and FAILS CLOSED for lane

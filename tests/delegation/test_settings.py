@@ -117,6 +117,21 @@ class Baseline(unittest.TestCase):
                   "tests", "setup-thermal-log.sh", "thermal-log-win"):
             self.assertIn("~/dotclaude/" + p, deny)
 
+    def test_the_main_session_s_file_tools_read_no_secret_a_subagent_can_t(self):
+        # The sandbox covers Bash and the policy covers agents, which left the main session's
+        # Read, Grep and Glob. The rules are the policy's list, so the two can't drift, plus the
+        # stores the sandbox hides by itself. A Read rule binds the sandbox too, where /proc must
+        # stay readable.
+        rules = {m[1] for r in S["permissions"]["deny"] if (m := re.fullmatch(r"Read\((.+)\)", r))}
+        builtin = {"~/.gnupg", "~/.okta", "~/.vault-token", "~/.terraform.d/credentials.tfrc.json"}
+        self.assertEqual({r.removesuffix("/**") for r in rules},
+                         set(POLICY["protect"]["read_denied"]) - {"/proc"} | builtin)
+        # A dir's rule needs the /**, and a file's must not have it.
+        self.assertEqual({r.removesuffix("/**") for r in rules if r.endswith("/**")},
+                         {"~/.config/gh", "~/.ssh", "~/.aws", "~/.google_workspace_mcp",
+                          "~/.config/gcloud", "~/.config/.wrangler", "~/.supabase", "~/.azure",
+                          "~/.gnupg", "~/.okta"})
+
     def test_tool_credentials_and_shell_history_are_read_protected(self):
         # Sandbox audit, 2026-10-04. `claude` and `codex` run outside the sandbox, so they
         # still reach their own files.
@@ -1335,9 +1350,11 @@ class Inventory(unittest.TestCase):
         self.assertLessEqual({r.rule for r in inv.DENIES}, set(S["permissions"]["deny"]))
         # Every other ask is the git and gh baseline that
         # test_destructive_git_is_denied_and_anything_that_can_reach_main_asks covers, and the
-        # machine overlay's ask, which test_the_machine_overlay_prompts... covers.
-        overlay = "Edit(~/.claude/settings.machine.json)"
-        for rule in set(S["permissions"]["ask"]) - {r.rule for r in inv.ASKS} - {overlay}:
+        # machine overlay's ask, which test_the_machine_overlay_prompts... covers, and the MCP
+        # tools that change a live database or function (tests/setup/test_outward_guard.py).
+        others = {"Edit(~/.claude/settings.machine.json)", "mcp__*__apply_migration",
+                  "mcp__*__deploy_edge_function"}
+        for rule in set(S["permissions"]["ask"]) - {r.rule for r in inv.ASKS} - others:
             self.assertRegex(rule, r"^Bash\((git|gh) ", rule)
 
     def test_raw_samples_ask_and_the_hot_path_does_not(self):

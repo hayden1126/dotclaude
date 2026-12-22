@@ -234,7 +234,9 @@
       "Bash(powershell.exe *)",
       "Bash(cmd.exe)",
       "Bash(cmd.exe *)",
-      "Edit(~/.claude/settings.machine.json)"
+      "Edit(~/.claude/settings.machine.json)",
+      "mcp__*__apply_migration",
+      "mcp__*__deploy_edge_function"
     ],
     "deny": [
       "Bash(git push --force)",
@@ -273,6 +275,31 @@
       "Bash(claude *accept-program*)",
       "Bash(practices-gate*)",
       "Bash(*practices-gate off*)",
+      "Bash(npm publish*)",
+      "Read(~/.config/gh/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.netrc)",
+      "Read(~/.aws/**)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.codex/auth.json)",
+      "Read(~/.google_workspace_mcp/**)",
+      "Read(~/.git-credentials)",
+      "Read(~/.docker/config.json)",
+      "Read(~/.npmrc)",
+      "Read(~/.pypirc)",
+      "Read(~/.config/gcloud/**)",
+      "Read(~/.secrets.env)",
+      "Read(~/.config/.wrangler/**)",
+      "Read(~/.supabase/**)",
+      "Read(~/.azure/**)",
+      "Read(~/.claude.json)",
+      "Read(~/.codex/config.toml)",
+      "Read(~/.zsh_history)",
+      "Read(~/.bash_history)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.okta/**)",
+      "Read(~/.vault-token)",
+      "Read(~/.terraform.d/credentials.tfrc.json)",
       "Edit(~/.local/bin/**)",
       "Edit(~/.bun/bin/**)",
       "Edit(~/.cargo/bin/**)",
@@ -688,6 +715,16 @@
           {
             "type": "command",
             "command": "i=$(cat); printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*git([^\"\\\\]|\\\\.)*(switch|checkout|reset|merge|rebase|cherry-pick|revert|am|stash|restore|pull|bisect)[^[:alnum:]_-]' || exit 0; t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 4 bash \"$HOME/.claude/hooks/git-protected-guard.sh\" || { echo \"git-protected-guard missing, failed or timed out: this git command is blocked\" >&2; exit 2; }",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "i=$(cat); printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*([^\"\\\\[:alnum:]_-]|\\\\.))?((wrangler|vercel|vc|netlify|netlify-cli|ntl|firebase|firebase-tools|fly|flyctl|railway|heroku|gcloud|eas|eas-cli|supabase|prisma|drizzle-kit|psql|twine)([^[:alnum:]_-]|$)|gh[^[:alnum:]_-]([^\"\\\\]|\\\\.)*(workflow|release|repo|rerun|gist)|(npm|pnpm|yarn|bun|cargo|uv|poetry|gem)[^[:alnum:]_-]([^\"\\\\]|\\\\.)*(publish|push|deploy|yank|deprecate|dist-tag))' || exit 0; t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 4 bash \"$HOME/.claude/hooks/outward-guard.sh\" || printf '%s\\n' '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"[outward] outward-guard missing, failed or timed out: a command naming a tool that deploys, publishes or writes to a live database asks\"}}'",
             "timeout": 5
           }
         ]
