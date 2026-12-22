@@ -334,11 +334,12 @@ class Refs(Base):
         self.refused_until_backed_up("git tag -d v1 v2")
 
     def test_refs_are_checked_in_a_bare_repo(self):
+        self.commit("config", config="x\n")  # a name the bare repo's own folder holds
         bare = os.path.join(self.tmp, "b.git")
         self.git("clone", "-q", "--bare", self.proj, bare)
         self.passes("git branch -D merged", cwd=bare)
         self.refused_until_backed_up("git branch -D feat", cwd=bare)
-        for command in ("git checkout -f", "git checkout feat -- f"):
+        for command in ("git checkout -f", "git checkout merged -- f", "git checkout main -- config"):
             self.passes(command, cwd=bare)  # git fails itself
 
     def test_an_unmerged_annotated_tag_and_its_branch_go_together_after_one_backup(self):

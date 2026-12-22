@@ -11,22 +11,26 @@ tools that apply a migration or deploy a function.
 Each simple command of the line is read (bash_words.calls), through npx, bunx, `pnpm dlx` and the
 like, and the launchers in LAUNCHERS (`uv run`, `python -m`, `dotenv --`, `cross-env A=1`), with a
 version suffix dropped (`npx wrangler@4 deploy`). A permission rule can't do this: it matches text
-from the start, and would stop `wrangler deploy --dry-run` too, the common use. PROGRAMS lists what
-asks. A verb is looked for at the start of the words that aren't options, with each word after an
-option read both as its value (`wrangler --config f deploy`) and as the verb (`wrangler --verbose
-deploy`). --help, a lone --version and --dry-run pass (but settings.json denies every plain `npm
-publish`, a dry run too: `npm pack --dry-run` lists the same files), and so does --local where a
-tool has it. npm keeps an option before `--` for itself, so only one after it reaches a script:
-`npm run deploy --dry-run` deploys, and asks. psql passes when its host is this machine (no host at
-all is a local socket), and asks for any other host and for one it can't read. A verb the shell
-expands asks.
+from the start, and would stop `wrangler deploy --dry-run` too, the common use.
+
+TOOLS lists what passes for each tool, and every other command of it asks, one the tool gains later
+included: reads pass whatever their options (reading production data changes nothing for its users),
+and local forms pass unless an option sends them to a remote (`supabase db query --linked`). Options
+before the command are read by the tool's own list, and one not on it asks. gh is the exception:
+most of its commands are everyday ones with rules of their own, so GH lists what asks. --help, a
+lone --version and --dry-run pass (but settings.json denies every plain `npm publish`, a dry run
+too: `npm pack --dry-run` lists the same files). A package manager's script with `deploy` in its
+name asks. npm keeps an option before `--` for itself, so only one after it reaches a script: `npm
+run deploy --dry-run` deploys, and asks. psql passes when its host is this machine (no host at all
+is a local socket), and asks for any other host and for one it can't read.
 
 Accepted limits (accidents, not an adversary, are the target): a deploy inside a script file, a
-Makefile, an alias, xargs, ssh, docker or `npx -c`, a launcher not in LAUNCHERS, or a package
-script by a name without `deploy`, isn't seen, and neither is one that a merge or a push sets off
-(those have their own prompts); a tool not in PROGRAMS passes; prisma, drizzle-kit and a bare psql
-take their database from the environment or a file, which isn't read: the first two always ask, and
-psql with no host passes.
+Makefile, an alias, xargs, ssh, docker, `npx -c`, a `bash -c` with an expansion or a heredoc into a
+shell, a launcher not in LAUNCHERS, or a package script by a name without `deploy`, isn't seen, and
+neither is one that a merge or a push sets off (those have their own prompts); a tool not in TOOLS
+passes; `wrangler dev` may use live bindings its config names; prisma, drizzle-kit and a bare psql
+take their database from the environment or a file, which isn't read, so `prisma migrate dev` and a
+psql with no host pass wherever that points.
 
 judge(event) returns (decision, reason) or None. tests/setup/test_outward_guard.py holds the cases.
 """
@@ -53,54 +57,125 @@ def verbs(text):
     return out
 
 
-PROGRAMS = {
-    "wrangler": verbs("""deploy, publish, rollback, delete, versions deploy, triggers deploy
-        pages deploy, pages publish, secret put, secret delete, secret bulk
-        versions secret put, versions secret delete, versions secret bulk
-        pages secret put, pages secret delete, pages secret bulk
-        pages project delete, pages deployment delete, r2 bucket delete, kv namespace delete
-        queues delete, vectorize delete, hyperdrive update, hyperdrive delete
-        d1 execute: --remote, d1 migrations apply: --remote, d1 delete, d1 time-travel restore
-        kv key put: --remote, kv key delete: --remote, kv bulk put: --remote
-        kv bulk delete: --remote, r2 object put: --remote, r2 object delete: --remote"""),
-    "netlify": verbs("""deploy, env:set, env:unset, env:import, sites:delete, blobs:set
-        blobs:delete"""),
-    "firebase": verbs("""deploy, hosting:channel:deploy, hosting:clone, hosting:disable
-        functions:delete, functions:config:set, functions:config:unset, functions:secrets:set
-        functions:secrets:destroy, remoteconfig:rollback, auth:import, database:import
-        firestore:delete, database:set, database:update, database:push
-        database:remove"""),
-    "flyctl": verbs("""deploy, launch, secrets set, secrets unset, secrets deploy, secrets import
-        apps destroy, machine run, machine update, machine destroy, machines run, machines update
-        machines destroy, scale count, scale vm, scale memory, volumes destroy"""),
-    "railway": verbs("up, deploy, redeploy, down, variables: --set"),
-    "heroku": verbs("""container:release, rollback, releases:rollback, config:set, config:unset
-        pg:push, pg:reset, pg:copy, pg:promote, pg:psql, apps:destroy, pipelines:promote
-        ps:scale, maintenance:on, run, run:detached, addons:destroy"""),
-    "gcloud": verbs("""run deploy, run services update, run services update-traffic
-        run services delete, run services replace, run jobs deploy, run jobs execute, app deploy
-        app services set-traffic, app versions delete, functions deploy, functions delete
-        builds submit, sql import, sql instances delete"""),
-    "eas": verbs("""submit, deploy, update, update:republish, update:rollback
-        update:roll-back-to-embedded, update:delete, channel:edit, workflow:run, metadata:push
-        env:create, env:update, env:delete, build: --auto-submit --auto-submit-with-profile"""),
-    "gh": verbs("""workflow run, release create, release edit, release upload, release delete
-        repo delete, repo rename, repo archive, repo edit: --visibility
-        repo create: --public"""),
-    "supabase": verbs("""db push, db reset: --linked --db-url, migration up: --linked --db-url
-        migration down: --linked --db-url, migration repair, functions deploy, functions delete
-        secrets set, secrets unset, config push, projects delete, branches delete"""),
-    "prisma": verbs("migrate deploy, migrate reset, migrate resolve, db push, db execute"),
-    "drizzle-kit": verbs("push, migrate"),
+# What passes, per tool: "reads", which only show something, log in or link a folder to a project,
+# whatever their options, and
+# "local", which act on this machine unless one of "remote" is given. Anything else asks, an unknown
+# or new command included. "value" and "bare" are the options that may come before the command, with
+# and without a value: another one there asks, since the word after it could be either. From each
+# tool's own docs, read 2026-12-22. An entry matches the words it starts; `x:*` any word so begun.
+TOOLS = {
+    "wrangler": {
+        "reads": """whoami, login, logout, docs, auth list, deployments list, deployments status
+            versions list, versions view, tail, secret list, versions secret list, d1 list, d1 info
+            d1 insights, d1 time-travel info, d1 migrations list, kv namespace list, kv key list
+            kv key get, kv bulk get, r2 bucket list, r2 bucket info, r2 object get
+            pages project list, pages deployment list, pages deployment tail, pages secret list
+            queues list, queues info
+            hyperdrive list, hyperdrive get, vectorize list, vectorize get, vectorize info
+            telemetry status""",
+        "local": """dev, pages dev, types, d1 execute, d1 export, d1 migrations apply
+            d1 migrations create, kv key put, kv key delete, kv bulk put, kv bulk delete
+            r2 object put, r2 object delete, pages functions build""",
+        "remote": "--remote", "value": "--config -c --cwd --env -e --env-file --profile"},
+    "vercel": {
+        "reads": """list, ls, inspect, logs, whoami, login, logout, help, alias list, alias ls
+            env list, env ls, domains list, domains ls, domains inspect, domains price
+            domains check
+            dns list, dns ls, certs list, certs ls, project list, project ls, project inspect
+            projects ls, projects list, teams list, teams ls, promote status, rollback status
+            blob list, crons list, bisect""",
+        "local": "build, dev, init, pull, link, env pull, switch",
+        "value": """--cwd --global-config -Q --local-config -A --scope -S --team -T --token -t
+            --project""",
+        "bare": "--debug -d --no-color --no-retry --non-interactive --yes -y"},
+    "netlify": {
+        "reads": """status, status:hooks, logs, sites:list, sites:search, env:list, env:get
+            blobs:list, blobs:get, functions:list, teams:list, recipes:list, open, open:admin
+            open:site, login, logout, help""",
+        "local": "link, unlink, serve, functions:serve, functions:build, build, dev",
+        "remote": "--live", "value": "--auth --filter", "bare": "--debug"},
+    "firebase": {
+        "reads": """login, logout, login:list, help, open, projects:list, apps:list, apps:sdkconfig
+            apphosting:backends:list, apphosting:backends:get, firestore:locations
+            firestore:indexes, firestore:databases:list, firestore:databases:get, functions:list
+            functions:log, functions:config:get, ext:list, ext:info, hosting:sites:list
+            hosting:sites:get, hosting:channel:list, hosting:channel:open, database:get
+            database:profile, database:instances:list, remoteconfig:get, remoteconfig:versions:list
+            dataconnect:services:list, dataconnect:sql:diff""",
+        "local": "use, serve, emulators:*",
+        "value": "--project -P --token --config --account", "bare": "--debug --non-interactive"},
+    "flyctl": {
+        "reads": """status, logs, version, docs, doctor, dashboard, ping, dig, auth whoami
+            auth login, auth logout, apps list, machine list, machine status, machines list
+            machines status
+            secrets list, volumes list, ips list, certs list, certs show, scale show, config show
+            config validate, image show, services list""",
+        "value": "-t --access-token", "bare": "--debug --verbose"},
+    "railway": {
+        "reads": """login, logout, whoami, list, status, logs, metrics, open, docs, deployment list
+            variable list, domain list, domain status, volume list, bucket list, functions list""",
+        "local": "link, unlink", "value": "-s --service -e --environment",
+        "bare": "--json -y --yes"},
+    "heroku": {
+        "reads": """auth:whoami, auth:login, login, access, addons, addons:info, addons:plans, apps
+            apps:info, buildpacks, certs, certs:info, ci, ci:info, config, config:get, domains
+            domains:info, drains, features, features:info, keys, labs, logs, maintenance, members
+            pg:info, pg:backups, pg:bloat, pg:blocking, pg:locks, pg:outliers, pg:ps, pg:settings
+            pg:table-size, pipelines, pipelines:info, plugins, ps, regions, releases, releases:info
+            releases:output, redis:info, spaces, spaces:info, help"""},
+    "eas": {
+        "reads": """login, logout, whoami, account:login, account:logout, account:view, branch:list
+            branch:view, build:list, build:view, build:version:get, channel:list, channel:view
+            config, diagnostics, device:list, device:view, env:list, env:get, update:list
+            update:view, submit:list, submit:view, project:info, webhook:list, webhook:view
+            workflow:runs, workflow:view, workflow:status, workflow:logs, workflow:validate
+            help""",
+        # a build reaches no one until it is submitted
+        "local": """build, build:download, build:run, build:inspect, env:pull, metadata:lint
+            metadata:pull""",
+        "remote": "--auto-submit --auto-submit-with-profile"},
+    "supabase": {
+        "reads": """login, logout, link, whoami, status, services, help, completion, projects list
+            projects api-keys, orgs list, branches list, branches get, backups list, functions list
+            secrets list, storage ls, sso list, sso show, sso info, domains get, network-bans get
+            network-restrictions get, ssl-enforcement get, postgres-config get, snippets list
+            inspect, migration list, migration fetch, db dump, db diff, db lint, db advisors
+            gen types""",
+        "local": """init, start, stop, unlink, migration new, migration up, migration down
+            migration squash, db start, db reset, db query, test db, test new, functions new
+            functions serve, functions download, gen signing-key, db push: --local
+            migration repair: --local""",
+        "remote": "--linked --remote --db-url --project-ref",
+        "value": """--agent --dns-resolver --network-id -o --output --output-format --profile
+            --workdir""",
+        "bare": "--debug --experimental --yes --create-ticket"},
+    # These two take their database from a file or the environment, which isn't read.
+    "prisma": {
+        "reads": "version, validate, debug, migrate status, migrate diff, help",
+        "local": "init, generate, format, db pull, dev, migrate dev", "remote": "--db --prompt"},
+    "drizzle-kit": {"reads": "check, export, help", "local": "generate, up, pull, introspect"},
+    "gcloud": {  # its reads are told by gcloud_reads
+        "reads": "", "local": "config, auth, components, info, version, help, topic",
+        "value": """--account --billing-project --configuration --flatten --format --project
+            --verbosity --access-token-file --impersonate-service-account --trace-token""",
+        "bare": """--quiet -q --log-http --user-output-enabled --no-user-output-enabled"""},
 }
+TOOLS = {name: {key: verbs(text) if key in ("reads", "local") else set(text.split())
+                for key, text in tool.items()} for name, tool in TOOLS.items()}
+# gcloud's groups are many, so a read is a read's verb after nothing but words of these: a name
+# that looks like one (`run deploy list`) comes after a verb.
+GCLOUD_GROUPS = set("""alpha app beta artifacts builds buckets backups compute databases disks
+    docker folders functions iam images instances jobs keys logging networks objects operations
+    organizations packages projects pubsub repositories revisions roles run schedulers secrets
+    service-accounts services sql storage subscriptions tasks topics triggers users versions
+    zones regions executions logs container clusters scheduler""".split())
+GCLOUD_READS = {"list", "describe", "get-iam-policy", "get-value", "read", "ls", "du", "cat",
+                "tail"}
+# gh's other commands are everyday ones with rules of their own, so what asks is listed.
+GH = verbs("""workflow run, release create, release edit, release upload, release delete
+    repo delete, repo rename, repo archive, repo edit: --visibility, repo create: --public""")
 ALIASES = {"fly": "flyctl", "ntl": "netlify", "eas-cli": "eas", "firebase-tools": "firebase",
            "netlify-cli": "netlify", "vc": "vercel", "@railway/cli": "railway"}
-# vercel deploys on any first word that isn't one of its commands, and on none, so what passes is
-# listed.
-VERCEL_READS = {"alias ls", "bisect", "build", "certs ls", "dev", "dns ls", "domains inspect",
-                "domains ls", "env list", "env ls", "env pull", "help", "init", "inspect", "link",
-                "list", "login", "logout", "logs", "ls", "project inspect", "project ls",
-                "projects ls", "pull", "switch", "teams ls", "whoami"}
 PUBLISH = {"npm": verbs("publish"), "pnpm": verbs("publish"), "bun": verbs("publish"),
            "yarn": verbs("publish, npm publish"), "cargo": verbs("publish"),
            "uv": verbs("publish"), "poetry": verbs("publish"), "twine": verbs("upload"),
@@ -114,12 +189,14 @@ LAUNCHERS = {"uvx": None, "uv": ("run", "tool"), "pipx": ("run",), "poetry": ("r
              "dotenv": None, "dotenv-cli": None, "cross-env": None, "cross-env-shell": None,
              "env-cmd": None, "doppler": ("run",), "infisical": ("run",), "op": ("run",)}
 PYTHON = re.compile(r"python[\d.]*")
-# vercel's global options that take no value: any other may, so the word after it may be that.
-VERCEL_BARE = {"--debug", "-d", "--no-color", "--yes", "-y", "--non-interactive", "--prod"}
+# A package manager's options whose value is no command, and its commands that only fetch packages.
+MANAGER_VALUE = {"--filter", "-F", "-C", "--dir", "--prefix", "--cwd", "--workspace"}
+INSTALLS = {"add", "install", "i", "ci", "remove", "rm", "uninstall", "un", "update", "up",
+            "upgrade", "why", "view", "info", "outdated", "audit", "link", "unlink", "list", "ls"}
 HELP = {"--help", "-h"}
 DEPLOY_SCRIPT = re.compile(r"(?<![A-Za-z])deploy(?![a-z])")
-TOOLS = set(PROGRAMS) | {"vercel"}
-NAMED = set(PROGRAMS) | set(ALIASES) | set(PUBLISH) | RUNNERS | {"vercel", "psql"}
+RUNNABLE = set(TOOLS) | {"gh"}
+NAMED = set(TOOLS) | set(ALIASES) | set(PUBLISH) | RUNNERS | {"gh", "psql"}
 HEADS = NAMED | set(LAUNCHERS) | {"python"} | {f"python3{v}" for v in
                                                 ("", *(f".{n}" for n in range(8, 20)))}
 NAMES = re.compile(r"(?<![\w-])(" + "|".join(sorted(map(re.escape, NAMED), key=len, reverse=True))
@@ -160,12 +237,15 @@ def readings(args):
     return whole, bare
 
 
-def leads(args):
+def leads(args, valued=frozenset()):
     """Where args' first word may be: each word after an option (its value, or the first word
-    itself), up to the first word that follows no option. The last is the likeliest."""
+    itself), up to the first word that follows no option. The last is the likeliest. valued: the
+    options known to take a value, which is no first word."""
     out = []
     for i, a in enumerate(args):
         if a.startswith("-") and len(a) > 1:
+            continue
+        if i and args[i - 1] in valued:
             continue
         out.append(i)
         if not i or not args[i - 1].startswith("-") or "=" in args[i - 1] or args[i - 1] == "--":
@@ -184,17 +264,61 @@ def matched(table, args):
     return None
 
 
+def words_of(tool, args):
+    """The words of a tool's command, up to the first option after it, or None when an option not
+    known to come before the command does."""
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        name, eq, _ = args[i].partition("=")
+        if name in tool.get("value", ()):
+            i += 1 if eq else 2
+        elif name in tool.get("bare", ()):
+            i += 1
+        else:
+            return None
+    out = []
+    for a in args[i:]:
+        if a.startswith("-"):
+            break
+        out.append(a)
+    return out
+
+
+def listed(table, words, flags):
+    """Whether table has the command that words start with."""
+    return any((tuple(words[:len(verb)]) == verb
+                or verb[0].endswith(":*") and words[0].startswith(verb[0][:-1]))
+               and (needs is None or flags & set(needs)) for verb, needs in table.items())
+
+
+def gcloud_reads(words):
+    """Whether gcloud's words are groups and then a verb that only reads."""
+    verb = next((w for w in words if w not in GCLOUD_GROUPS), None)
+    return verb in GCLOUD_READS
+
+
+def harmless(name, words, args):
+    """Whether a tool's command only reads, or acts on this machine alone."""
+    tool, flags = TOOLS[name], {a.split("=", 1)[0] for a in args if a.startswith("-")}
+    if not words:
+        return words is not None and name != "vercel"  # vercel deploys; the rest print their help
+    return listed(tool["reads"], words, flags) or name == "gcloud" and gcloud_reads(words) or \
+        listed(tool.get("local", {}), words, flags) and not flags & tool.get("remote", set())
+
+
 def unwrap(name, args):
-    """(program, its args) for what a chain of runners and launchers ends in."""
+    """(program, its args, the variables set for it) for what a chain of runners and launchers
+    ends in."""
+    env = {}
     while True:
-        inner = launched(name, args) or run_by(name, args)
+        inner = launched(name, args, env) or run_by(name, args)
         if inner == (name, args):
-            return inner
+            return name, args, env
         name, args = inner  # each step drops a word, so this ends
 
 
-def launched(name, args):
-    """(program, its args) for what a launcher runs, or None."""
+def launched(name, args, env):
+    """(program, its args) for what a launcher runs, or None. env gains the variables it sets."""
     if PYTHON.fullmatch(name):
         for i, a in enumerate(args):
             if a == "-m":
@@ -209,16 +333,25 @@ def launched(name, args):
         if start is None:
             return None
         args = args[start + 1 + (args[start:start + 2] == ["tool", "run"]):]
-    args = [a for i, a in enumerate(args) if not ASSIGN.match(a) or "--" in args[:i]]
-    found = next((i for i in reversed(leads(args)) if program(args[i]) in HEADS), None)
-    return None if found is None else (program(args[found]), args[found + 1:])
+    if name.startswith("dotenv"):  # python's has a `run` before the command, npm's has not
+        start = next((i for i in leads(args) if args[i] == "run"), None)
+        args = args if start is None else args[start + 1:]
+    plain = [i for i, a in enumerate(args) if not ASSIGN.match(a)]
+    at = [plain[k] for k in leads([args[i] for i in plain])]
+    found = next((i for i in reversed(at) if program(args[i]) in HEADS), None)
+    if found is None:
+        return None
+    env.update(a.split("=", 1) for i, a in enumerate(args[:found]) if i not in plain)
+    return program(args[found]), args[found + 1:]
 
 
 def run_by(name, args):
     """(program, its args) for what a package manager or runner runs, else (name, args)."""
     if name in RUN_VERBS:
-        for i in leads(args):
+        for i in leads(args, MANAGER_VALUE):
             word, rest = args[i], args[i + 1:]
+            if word in INSTALLS:
+                return name, args
             if name == "yarn" and word == "workspace" and rest:
                 return name, rest[1:]
             if name == "yarn" and word == "workspaces" and rest[:1] in (["foreach"], ["run"]):
@@ -228,10 +361,11 @@ def run_by(name, args):
                 break
             # pnpm, yarn and bun run a package's program by its bare name, `run` or not
             if name != "npm" and word == "run":
-                found = next((k for k in leads(rest) if program(rest[k]) in TOOLS), None)
+                found = next((k for k in leads(rest, MANAGER_VALUE)
+                              if program(rest[k]) in RUNNABLE), None)
                 if found is not None:
                     return program(rest[found]), rest[found + 1:]
-            if name != "npm" and program(word) in TOOLS:
+            if name != "npm" and program(word) in RUNNABLE:
                 return program(word), rest
         else:
             return name, args
@@ -253,11 +387,15 @@ def run_by(name, args):
 
 def script(name, args):
     """The deploy script a package manager's call runs, or ""."""
-    for i in leads(args):
+    for i in leads(args, MANAGER_VALUE):
+        if args[i] in INSTALLS:
+            break
         if args[i] in ("run", "run-script"):
-            names = [args[i + 1:][k] for k in leads(args[i + 1:])]
-        else:  # `pnpm deploy` copies a package to a local folder; npm has no such command
-            names = [args[i]] if name in ("yarn", "bun") else []
+            names = [args[i + 1:][k] for k in leads(args[i + 1:], MANAGER_VALUE)]
+        elif name == "npm" or (name, args[i]) == ("pnpm", "deploy"):
+            names = []  # npm runs none by its bare name, and `pnpm deploy` copies to a folder
+        else:
+            names = [args[i]]
         for found in names:
             if DEPLOY_SCRIPT.search(found):
                 return found
@@ -278,17 +416,17 @@ def quiet(name, args):
         return True
     if name == "npm" and script(name, args):
         args = args[args.index("--"):] if "--" in args else []
-    return bool(QUIET & set(args))
+    return bool(QUIET & set(args)) or name == "cargo" and "-n" in args
 
 
 def judge_call(name, args, prefix):
     """("deny" | "ask", what it does) for one simple command, or None."""
-    name, args = unwrap(name, args)
+    name, args, env = unwrap(name, args)
     name = ALIASES.get(name, name)
     if name == "cargo" and args and args[0].startswith("+"):
         args = args[1:]  # the toolchain
     if name == "psql":  # its -h is the host
-        where = psql_host(args, dict(prefix))
+        where = psql_host(args, {**dict(prefix), **env})
         return ("ask", f"psql opens a database on {where}") if where else None
     if quiet(name, args):
         return None
@@ -298,24 +436,20 @@ def judge_call(name, args, prefix):
     if name in MANAGERS:
         found = script(name, args)
         return ("ask", f"`{name} {found}` runs a deploy script") if found else None
-    if name not in TOOLS or "--local" in args:
+    if name == "gh":
+        verb = matched(GH, args)
+        return ("ask", f"`gh {verb}` changes something live, or publishes it") if verb else None
+    if name not in TOOLS:
         return None
-    if name == "vercel":
-        args = [a for a in args if a not in VERCEL_BARE]
-    at = leads(args)
-    words = readings(args[at[-1]:])[0] if at else []
-    if name == "vercel":
-        if words and (words[0] in VERCEL_READS or " ".join(words[:2]) in VERCEL_READS):
-            return None
-        return "ask", "`vercel` deploys or changes a live app"
-    if name == "gcloud":
-        args = [a for a in args if a not in ("alpha", "beta")]
-    verb = matched(PROGRAMS[name], args)
-    if verb:
-        return "ask", f"`{name} {verb}` changes something live, or publishes it"
-    if words and EXPANSION.search(words[0]):
-        return "ask", f"`{name}` takes its command from a word the shell expands"
-    return None
+    words = words_of(TOOLS[name], args)
+    if harmless(name, words, args):
+        return None
+    shown = [name]
+    for w in (words or [])[:2]:
+        if not re.fullmatch(r"[a-z][a-z0-9:-]*", w):
+            break
+        shown.append(w)
+    return "ask", f"`{' '.join(shown)}` isn't known to only read or to stay on this machine"
 
 
 # psql's options that take a value, short and long (psql 16's --help).

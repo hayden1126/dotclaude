@@ -129,7 +129,54 @@ npx dotenv-cli -e .env -- wrangler deploy
 npx cross-env A=1 wrangler deploy
 cross-env A=1 B=2 npm run deploy
 doppler run -- wrangler deploy
-vercel --debug redeploy my-app""".split("\n")
+vercel --debug redeploy my-app
+pnpm deploy:prod
+pnpm --filter web deploy:prod
+npm run --workspace web deploy
+supabase db query --linked "delete from t"
+supabase db query --remote "delete from t"
+supabase db query --remote=prod "delete from t"
+supabase --debug db query --linked "delete from t"
+supabase db reset --remote
+supabase db pull
+supabase $args
+supabase newcommand
+supabase --newoption status
+supabase db --debug push
+cross-env PGHOST=db.example.com psql
+dotenv -- psql "host=db.example.com dbname=x"
+cross-env A=1 psql "host=db.example.com dbname=x"
+dotenv -f .env run -- wrangler deploy
+dotenv -f .env run wrangler deploy
+dotenv -f .env run -- npx prisma migrate deploy
+vercel --cwd build --prod
+vercel --cwd=build
+vercel --scope ls --prod
+vercel env run -- node x.js
+vercel api /v1/x
+heroku pg:backups:restore b
+heroku --app a run bash
+firebase dataconnect:sql:migrate
+firebase apphosting:rollouts:create b
+firebase --project p deploy
+gcloud sql databases delete d
+gcloud compute instances delete list
+gcloud run deploy list
+gcloud beta run deploy web
+railway variable set A=b
+railway run node seed.js
+eas env:push
+netlify dev --live
+netlify init
+wrangler dev --remote
+wrangler --config f deploy
+wrangler --verbose deploy dist
+wrangler versions upload
+prisma studio
+prisma db seed
+drizzle-kit studio
+fly ssh console
+npx supabase@2 db push""".split("\n")
 
 DENIES = """npm publish
 npm publish --access public
@@ -238,7 +285,58 @@ dotenv -- npm test
 cross-env A=1 wrangler dev
 prisma migrate status
 eas update:list
-heroku logs -a app""".split("\n")
+heroku logs -a app
+pnpm deploy
+pnpm -w add -D vercel
+pnpm -w add -D deploy-tool
+yarn add wrangler
+pnpm --filter deploy-app build
+npm run --workspace deploy-app build
+cargo publish -n
+supabase
+supabase status -o env
+supabase --workdir x status
+supabase migration list --linked
+supabase db dump --linked -f x.sql
+supabase gen types --project-ref p
+supabase functions list --project-ref p
+supabase db query "select 1"
+supabase stop --no-backup
+supabase link --project-ref p
+supabase test db
+wrangler versions list
+wrangler --config f deployments list
+wrangler -c f dev
+wrangler r2 object get b/k --remote
+wrangler types
+wrangler pages dev dist
+vercel --cwd web ls
+vercel --cwd=deploy build
+vercel --token abc logs x
+gcloud config list
+gcloud --project p run services list
+gcloud beta run services describe web
+gcloud storage buckets list
+gcloud storage du gs://x
+gcloud config set project p
+gcloud auth list
+gcloud sql instances describe i
+firebase --project p projects:list
+firebase emulators:exec "npm test"
+railway status
+railway --service s logs
+heroku config -a app
+heroku pg:info -a app
+netlify status
+netlify env:list
+eas build:list
+flyctl status
+fly machine list
+prisma db pull
+drizzle-kit check
+dotenv -f .env run -- npm test
+dotenv -- psql "host=localhost dbname=x"
+cross-env PGHOST=localhost psql""".split("\n")
 
 
 class Judge(unittest.TestCase):
@@ -266,6 +364,16 @@ class Judge(unittest.TestCase):
                         "pnpm publish --otp hunter2", "flyctl secrets set A=hunter2"):
             out = O.judge({"tool_name": "Bash", "tool_input": {"command": command}})
             self.assertNotIn("hunter2", out[1])
+
+    def test_the_prompt_never_shows_a_later_word(self):
+        for command in ("fly secrets set A=hunter2", "heroku config:set A=hunter2",
+                        "netlify env:set KEY hunter2", "supabase $hunter2", "fly secrets set hunter2",
+                        "railway api 'hunter2 {}'", "wrangler --token hunter2 deploy"):
+            out = O.judge({"tool_name": "Bash", "tool_input": {"command": command}})
+            self.assertEqual(out[0], "ask", command)
+            self.assertNotIn("hunter2", out[1])
+        self.assertIn("`supabase db push`", O.judge(
+            {"tool_input": {"command": "supabase db push"}})[1])
 
     def test_what_can_t_be_read_asks_only_when_it_names_a_tool(self):
         self.assertEqual(self.verdict("wrangler 'deploy"), "ask")
