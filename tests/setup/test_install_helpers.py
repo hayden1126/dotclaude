@@ -761,9 +761,31 @@ PYTHON_NON_CALLS = {
     "hooks/macos-check.sh": (  # its warning text
         'missing="$missing, python3 ${found:-none} (needs 3.12 or newer)"',
         'echo "macOS: this session\'s PATH lacks Homebrew\'s tools (${missing#, }), so the '
-        'subagent policy and the Agent spawn guard block and other hooks skip silently. Tell '
-        'the user to run brew install bash python coreutils if needed and restart claude from '
-        'a shell whose PATH lists Homebrew\'s bin first."'),
+        'subagent policy, the Agent spawn guard and the guards on git, gh, deletes, overwrites '
+        'and lane files block what they cover, and other hooks skip silently. Tell the user to run '
+        'brew install bash python coreutils if needed and restart claude from a shell whose '
+        'PATH lists Homebrew\'s bin first."'),
+    "hooks/delete-guard.sh": (  # its deny when the guard can't run
+        'printf \'{"hookSpecificOutput": {"hookEventName": "PreToolUse", '
+        '"permissionDecision": "deny", "permissionDecisionReason": "delete-guard '
+        'could not judge this command (%s), so it refuses a sandbox-off command that '
+        'names a delete. Run the delete sandboxed, or fix the guard: '
+        'hooks/delete-guard.sh and delete_guard.py in dotclaude, log delete-guard.log'
+        ' in the dotclaude state dir."}}\\n\' "$1"',),
+    "hooks/overwrite-guard.sh": (  # its deny when the guard can't run
+        'printf \'{"hookSpecificOutput": {"hookEventName": "PreToolUse", '
+        '"permissionDecision": "deny", "permissionDecisionReason": "overwrite-guard '
+        'could not judge this call (%s), so it refuses one that may overwrite a file.'
+        ' Change an existing file with Edit, create a new one with Write, or append '
+        'with >>. To fix the guard: hooks/overwrite-guard.sh and overwrite_guard.py '
+        'in dotclaude, log overwrite-guard.log in the dotclaude state dir."}}\\n\' "$1"',),
+    "hooks/lane-guard.sh": (  # its deny when the guard can't run
+        'printf \'{"hookSpecificOutput": {"hookEventName": "PreToolUse", '
+        '"permissionDecision": "deny", "permissionDecisionReason": "lane-guard could '
+        'not judge this write (%s), so it refuses edits to lane records, lanes data '
+        'and the root STATUS.md. `lane note` still writes your own record. To fix the'
+        ' guard: hooks/lane-guard.sh and lane_guard.py in dotclaude (Edit works on '
+        'them), log lane-guard.log in the dotclaude state dir."}}\\n\' "$1"',),
     "tmux/pass-last": (  # the reader's paths, run later by a strict call
         'render="${self:+${self%/*}/../hooks/md_render.py}"$\'\\n\'"$HOME/.claude/hooks/md_render.py"',),
 }

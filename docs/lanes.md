@@ -2701,7 +2701,11 @@ copied as the link), and skips
   `my (lane|session)`. HTML comments and code are skipped, the same lint `handoff-check` runs:
   a quoted example claims nothing. An Edit is judged on the whole file before and after (a
   fragment that starts at a closing fence would read it as an opener), with the fragments as the
-  fallback when the file can't be read or replayed.
+  fallback when the file can't be read or replayed. It fails closed for those files only: when
+  the module is missing, crashes, runs past 4 s or can't get an answer from git, the shim finds the
+  repo itself (up to `.git`, through a worktree's `gitdir:` line, then a `lanes/` dir) and denies a
+  write to a `.lane/` file, lanes data or the root STATUS.md. Every other edit passes, and so does
+  every edit in a repo with no lanes. `lane note` still writes the lane's own record meanwhile.
 - **`skills/handoff/scripts/handoff-check`**: makes "handoff done" checkable, in a lane, in main
   and in a plain repo. A status file counts as fresh against HEAD when it is newer than HEAD's
   commit, or when HEAD's commit carries it (a plain repo commits STATUS.md in the handoff

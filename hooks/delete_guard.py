@@ -42,8 +42,10 @@ an adversary, are the target): `xargs rm` (its paths come from stdin), a delete 
 over-deny), a glob two levels down (`~/*/*`), an array assigned from an unset variable
 (`a=($X)`), more than 64 brace or loop values, and a `)` inside `$(case ...)`.
 
-Fails open: an error or an unparsable command allows the call and is logged, as is every deny,
-to $XDG_STATE_HOME/dotclaude/delete-guard.log.
+Fails closed: on an error or an unparsable command this module exits 3, and the shim then denies a
+command that names a delete and passes any other. Errors, unparsable commands and denies are logged
+to $XDG_STATE_HOME/dotclaude/delete-guard.log. Of 1,672 sandbox-off commands naming a delete in this
+machine's transcripts (2026-12-21), none failed to parse.
 """
 import importlib.util
 import itertools
@@ -421,7 +423,7 @@ def main():
         verdict = judge(command)
     except ValueError as e:  # shlex: an unbalanced quote
         log(f"unparsed {type(e).__name__}: {e}: {command[:200]!r}")
-        return
+        sys.exit(3)  # the shim denies it if it names a delete
     if verdict:
         reason, note = verdict
         log(f"{note} session={str(event.get('session_id'))[:8]}")
@@ -433,5 +435,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception as e:  # fail open: a broken guard must never block a command
+    except Exception as e:  # no verdict: the shim denies a command that names a delete
         log(f"error {type(e).__name__}: {e}")
+        sys.exit(3)

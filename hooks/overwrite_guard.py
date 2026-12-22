@@ -21,8 +21,9 @@ also prove `my notes.md`. Both need an unusual sequence, and the shrink rule sti
 A subagent (agent_id) is judged by its own transcript, <session dir>/subagents/agent-<id>.jsonl,
 since the parent's reads are not in its context. A transcript that can't be found or read skips
 read-proof; the shrink rule still applies. A transcript line that doesn't parse (or nests too
-deep for json) is skipped and proves nothing. Any other failure allows the call (fail open) and is
-logged to $XDG_STATE_HOME/dotclaude/overwrite-guard.log, as is every deny.
+deep for json) is skipped and proves nothing. Any other failure is logged to
+$XDG_STATE_HOME/dotclaude/overwrite-guard.log, as is every deny, and exits 3: the shim then denies a
+call that may overwrite a file and passes any other (fail closed).
 
 The search maps the transcript and jumps between occurrences of the file's basename and of the
 matching tool_use ids, so a 100 MB transcript costs milliseconds. Recovery after the fact is
@@ -887,7 +888,7 @@ class Writes:
         when the part before the first unknown lies in a temp dir; NEW when no existing,
         non-empty regular file matches it (each unknown part a `*`, the rest literal), so the
         write can't empty one; UNKNOWN when one does, or past GLOB_MAX dir entries scanned (a
-        glob from / can take seconds, past the hook's timeout, which allows)."""
+        glob from / can take seconds, past the shim's 4 s limit)."""
         if WILD not in path and os.path.lexists(path):
             return TEMP if temp_path(path, self.env) else path
         fixed = re.split(r"[\0*?\[]", path, maxsplit=1)[0]
@@ -1120,5 +1121,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception as e:  # fail open: a broken guard must never block a Write
+    except Exception as e:  # no verdict: the shim denies a call that may overwrite a file
         log(f"error {type(e).__name__}: {e}")
+        sys.exit(3)

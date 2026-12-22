@@ -5,14 +5,15 @@
 > in its record (`lane ls`). Full text of every backlog line below, as of the trim:
 > `git show 580e5e8:STATUS.md` (search the item's title). Soft ceiling: about 120 lines.
 
-Last updated: 2026-12-21
+Last updated: 2026-12-22
 Base: `main`. Branch and PR state: `gh pr list`, `git log main..HEAD`.
 Lead branch: `chore/after-pr4` (the lead's STATUS commits; the lane next in merge order carries
 them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
-- **Next (lead, main checkout): run the 8 open lanes** (Hayden, 2026-12-21). Merge order: lanes-fixes,
-  guards-closed, ask-deny, instr-fixes, gate-runner, improver; exam-prep-retro-5 when ready;
+- **Next (lead, main checkout): run the 7 open lanes** (Hayden, 2026-12-21). lanes-fixes merged as
+  #249 (b922525), its sync-main fsck fix live. Merge order: guards-closed, ask-deny, instr-fixes, gate-runner, improver (#250, parked);
+  exam-prep-retro-5 when ready;
   away-research has no PR. The lead's own: the auto-mode draft for Hayden to paste, the old agent
   worktrees. Report: `~/scratch/research/setup-rethink-2026-12-20.md` (private).
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
