@@ -1518,7 +1518,9 @@ and an entry planted there could convert what checkout writes). That index then 
 checkout's, and the branch moves by compare-and-swap. A move that fails while writing (a full
 disk) says some of the merge's files may be on disk; the branch and index stay at the old commit.
 Afterwards it compares the checkout with the merge again, the same way, and runs `git fsck` on
-the shared repo.
+the shared repo, with the merge as its one head: every object is hashed, but no ref or reflog is
+followed, since one a lane moves while fsck runs reads as damage. An fsck that fails runs once more
+before it counts.
 A difference or a fsck finding is reported: don't install from that checkout until it is
 explained.
 
@@ -1615,7 +1617,7 @@ find out who made it before anything else runs git in that repo.
   `git init` wrote and runs the tripwire on the store, so a filter or attributes planted there
   refuse.
 - A corrupt object in the shared repo is reported by `git fsck`, not repaired. The checkout is
-  still built from the store.
+  still built from the store. A lane's ref or reflog that names a missing object isn't reported.
 - A shallow clone fails the tripwire, so sync-main, handoff-check and setup.sh refuse in one.
 - A reflog or ref link planted between a command's last tripwire check and git's own write still
   takes that write (LR4, LR6), and any other entry the tripwire flags goes unseen the same way

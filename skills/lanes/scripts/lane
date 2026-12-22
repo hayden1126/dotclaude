@@ -11189,14 +11189,23 @@ def tamper_refusal(repo: Repo, found: list[str], then: str) -> LaneError:
                      + "".join(f"\n  {shown(f)}" for f in found) + f"\n{then}")
 
 
-def fsck_damage(repo: Repo) -> list[str]:
+def fsck_damage(repo: Repo, merge: str) -> list[str]:
     """What `git fsck` finds wrong in the shared repo's objects: an object whose bytes don't
-    hash to its name, or a corrupt one, among them. [] when it passes."""
-    p = sgit(["fsck", "--no-dangling", "--no-progress"], repo.common_dir,
-             sync_env(repo.common_dir), "git fsck", wait=SYNC_FETCH_WAIT, ok=None)
-    if p.returncode == 0:
-        return []
-    lines = [x for x in (p.stderr + p.stdout).splitlines() if x.strip()]
+    hash to its name, or a corrupt one, among them. [] when it passes.
+
+    merge, which publish fetched there, is its one head. fsck hashes every object either way, but
+    with no head it also follows every ref and reflog, read after it listed the objects: a commit
+    a lane made in between (the listing took 9 to 20 s here, 2026-12-21) reads as missing. So a
+    lane's ref to an object that isn't there goes unreported. A failure runs once more, since a
+    repack can move a pack from under it: damage stays."""
+    for _ in range(2):
+        p = sgit(["fsck", "--no-dangling", "--no-progress", merge], repo.common_dir,
+                 sync_env(repo.common_dir), "git fsck", wait=SYNC_FETCH_WAIT, ok=None)
+        if p.returncode == 0:
+            return []
+    # Its hints (GIT_GRAFT_FILE draws some) would push the findings past the lines shown.
+    lines = [x for x in (p.stderr + p.stdout).splitlines()
+             if x.strip() and not x.startswith("hint:")]
     return lines or [f"git fsck exited {p.returncode}"]
 
 
@@ -11297,7 +11306,7 @@ def cmd_sync_main(args) -> None:
             problems += untracked_lines(untracked)
         else:
             untracked_warning(repo, untracked, why, before)
-        damage = fsck_damage(repo)
+        damage = fsck_damage(repo, merge)
         diff = sgit(["diff", f"{merge}^1", f"{merge}^2", "--", "STATUS.md"], store, env,
                     "the STATUS.md diff").stdout
         if diff.strip():
