@@ -339,6 +339,12 @@ class GenericSuites(Base):
             with self.subTest(command=command):
                 self.assertIsNone(self.pre(command))
 
+    def test_dash_t_takes_a_value_only_for_unittest(self):
+        self.assertIsNone(self.pre("gradle test"))
+        self.assertIsNone(self.pre("gradle -t test"))  # --continuous
+        self.assertIsNone(self.pre("nox -t unit", session="n"))
+        self.assertIn("long-runs", self.pre("nox -t e2e", session="n"))  # another tag's sessions
+
     def test_one_suite_after_all_is_no_second_suite(self):
         self.assertIsNone(self.pre("python3 tests/run_suites.py all && git commit -m y"))
         self.assertIsNone(self.pre("python3 tests/run_suites.py setup"))

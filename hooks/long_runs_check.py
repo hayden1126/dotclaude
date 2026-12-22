@@ -75,8 +75,8 @@ GATE_LEN_MAX = 200
 SOURCE_FILE = re.compile(r"\.(py|ts|tsx|js|jsx|mjs|cjs|rb|rs|go|java|kt)(:\d+)?$")
 VALUE_FLAGS = {"-n", "--numprocesses", "--tb", "--maxfail", "-p", "--pattern", "--color", "--reporter",
                "--durations", "--workers", "-j", "--jobs", "-count", "-parallel", "-timeout",
-               "--timeout", "--cov", "--cov-report", "--log-level", "-w",
-               "-t", "--top-level-directory"}  # unittest's; a runner whose -t filters is narrowed
+               "--timeout", "--cov", "--cov-report", "--log-level", "-w"}
+UNITTEST_VALUES = {"-t", "--top-level-directory"}  # -t is something else to gradle and nox
 RUN_WRAPPERS = ("uv", "poetry", "hatch", "pdm")
 NOT_A_RUN = {"--version", "--help", "-h", "--collect-only", "--co", "--lf", "--last-failed",
              "--list", "--listTests", "--list-tests", "--no-run"}
@@ -194,6 +194,8 @@ def suite_key(name, args, rest):
     verbosity, fail-fast or parallel flags stays the same suite. Known limit: the same words in
     two dirs read as one suite, so that second suite gets no deny. A wrong deny on a rerun costs
     more than a miss here, and neither a session's cwd nor a cd tells the two apart reliably."""
+    runner = unwrap(name, args)[0]
+    values = VALUE_FLAGS | UNITTEST_VALUES if runner == "unittest" else VALUE_FLAGS
     kept, skip = [], False
     for a in rest:
         if skip:
@@ -201,10 +203,10 @@ def suite_key(name, args, rest):
         elif a.split("=", 1)[0] in SUITE_FLAGS:
             kept.append(a)
         elif a.startswith("-"):
-            skip = a in VALUE_FLAGS
+            skip = a in values
         else:
             kept.append(a.rstrip("/") or a)
-    return hashlib.sha256(json.dumps([unwrap(name, args)[0], kept]).encode()).hexdigest()[:32]
+    return hashlib.sha256(json.dumps([runner, kept]).encode()).hexdigest()[:32]
 
 
 def is_heavy(name, args, gates):
