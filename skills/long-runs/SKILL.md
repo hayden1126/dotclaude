@@ -41,6 +41,14 @@ While a lock or build is busy, prepare the next step without touching the tree u
 
 For CI, ask the same questions: what runs concurrently, what skips by path, what's cached, and what the deploy repeats from the checks.
 
+## dotclaude's own suites
+
+Run them with `python3 tests/run_suites.py <suite> ...` from the repo root, under `lane lock suite`, with `run_in_background`. Read the result from the script's own lines, never from an agent's retelling.
+
+- The last line is `SUITES exit N`. Without it, the run didn't finish, whatever else it printed.
+- `INCOMPLETE` means some tests never ran, so don't compare that run with another.
+- Files run apart, so a failure that one file causes in another stays hidden. `--plain` shows it: use it for `lane trial` before ready.
+
 ## Quoting a time
 
 Cite a measured run, or write "unmeasured". A parallel time stays unmeasured until it has run.

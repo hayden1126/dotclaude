@@ -125,6 +125,12 @@ class SkillFile(unittest.TestCase):
         ):
             self.assertNotIn(unmeasured, example)
 
+    def test_dotclaudes_suites_run_through_the_script(self):
+        section = skill_text().split("## dotclaude's own suites", 1)[1].split("\n## ", 1)[0]
+        for words in ("python3 tests/run_suites.py", "run_in_background", "`SUITES exit N`",
+                      "didn't finish", "`INCOMPLETE`", "`--plain`", "lane lock suite"):
+            self.assertIn(words, section)
+
     def test_it_points_to_delegation_and_coding_practices_rather_than_repeating_them(self):
         self.assertIn("`delegation`", skill_text())
         self.assertIn("`coding-practices` rules 11 and 12", skill_text())
