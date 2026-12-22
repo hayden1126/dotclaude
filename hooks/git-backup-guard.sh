@@ -27,8 +27,9 @@ fallback() {
         -e '(^|[^[:alnum:]_.-])git .*tag .*-[[:alpha:]]*d' \
         -e '(^|[^[:alnum:]_.-])git .*stash .*(drop|clear)' \
         -e '(^|[^[:alnum:]_.-])git .*update-ref .*(-d|--stdin)' \
-        -e '(^|[^[:alnum:]_.-])git .*worktree .*remove .*-(f|-force)' \
+        -e '(^|[^[:alnum:]_.-])git .*worktree .*(remove .*-(f|-force)|add .*-B)' \
         -e '(^|[^[:alnum:]_.-])git .*(checkout|switch) .*(-[[:alpha:]]*[fBC]|--force|--discard|-- )' \
+        -e '(^|[^[:alnum:]_.-])git .*checkout +(\.|:|[^ -][^ ]*/( |$)|[^ -][^ ]* +[^ -&|;])' \
         -e '(^|[^[:alnum:]_.-])git .*restore ' || rc=$?
     if (( rc != 1 )); then
         printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "[git-backup] The git backup guard could not run, so a git command that may lose local work asks until it can."}}\n'

@@ -1748,10 +1748,16 @@ class PublicPush(Base):
         git("remote", "set-url", "--push", "--add", "origin", self.URL, cwd=self.main)
         self.assertKind("ask", "git push origin feat/x", cwd=self.lane)
 
-    def test_the_standing_oks_and_a_delete_are_unchanged(self):
+    def test_the_standing_oks_are_unchanged(self):
         self.assertKind("pass", "git push origin lane/feat")
         self.assertKind("pass", "git push origin chore/lead", cwd=self.main)
-        self.assertKind("none", "git push origin --delete feat/x", cwd=self.lane)
+
+    def test_a_delete_asks_in_each_spelling(self):
+        for command in ("git push origin :feat/x", "git push origin --delete feat/x"):
+            self.assertIn("deletes feat/x from o/r",
+                          self.assertKind("ask", command, cwd=self.lane))
+        self.private = True
+        self.assertKind("none", "git push origin :feat/x", cwd=self.lane)
 
     def test_an_unreadable_push_asks_only_with_the_sandbox_off(self):
         command = "git add x && git push origin feat/x"
@@ -1761,6 +1767,27 @@ class PublicPush(Base):
             got = P.classify({"tool_name": "Bash", "cwd": self.lane, "tool_input": {
                 "command": command, "dangerouslyDisableSandbox": True}})
             self.assertEqual(got[0], kind, got[1])
+
+
+    def test_a_sandbox_off_push_is_followed_to_where_it_runs(self):
+        def off(command, cwd):
+            return P.classify({"tool_name": "Bash", "cwd": cwd, "tool_input": {
+                "command": command, "dangerouslyDisableSandbox": True}})
+        quiet = os.path.join(self.tmp, "quiet")  # a repo whose one remote is a local folder
+        git("init", "-q", quiet, cwd=self.tmp)
+        git("remote", "add", "origin", os.path.join(self.tmp, "origin.git"), cwd=quiet)
+        for cwd in (self.tmp, quiet):  # outside a repo, and inside another one
+            for command in (f"cd {self.lane} && git push origin feat/x",
+                            f"git -C {self.lane} push origin feat/x 2>&1 | tail -3",
+                            f"bash -c 'cd {self.lane} && git push'",
+                            'cd "$d" && git push origin feat/x'):
+                with self.subTest(command=command, cwd=cwd):
+                    self.assertEqual(off(command, cwd)[0], "ask")
+        self.assertEqual(off(f"git push {self.URL} x | cat", quiet)[0], "ask")
+        self.assertEqual(off("git push origin x | cat", quiet)[0], "none")
+        self.assertEqual(off("python3 t.py 'git push'", quiet)[0], "none")
+        self.private = True
+        self.assertEqual(off(f"cd {self.lane} && git push origin feat/x", self.tmp)[0], "none")
 
 
 class Warned(Base):

@@ -11,9 +11,10 @@ tools that apply a migration or deploy a function.
 Each simple command of the line is read (bash_words.calls), through npx, bunx, `pnpm dlx` and the
 like, with a version suffix dropped (`npx wrangler@4 deploy`). A permission rule can't do this: it
 matches text from the start, and would stop `wrangler deploy --dry-run` too, the common use.
-PROGRAMS lists what asks. A verb is looked for at the start of the words that aren't options, read
-twice: with the word after an option taken as its value (`wrangler --config f deploy`), and not
-(`wrangler --verbose deploy`). --help, --version and --dry-run pass, and so does --local where a
+PROGRAMS lists what asks. A verb is looked for at the start of the words that aren't options, with
+each word after an option read both as its value (`wrangler --config f deploy`) and as the verb
+(`wrangler --verbose deploy`). --help, a lone --version and --dry-run pass (but settings.json denies
+every plain `npm publish`, a dry run too: `npm pack --dry-run` lists the same files), and so does --local where a
 tool has it. psql passes when its host is this machine (no host at all is a local socket), and asks
 for any other host and for one it can't read. A verb the shell expands asks.
 
@@ -78,9 +79,10 @@ ALIASES = {"fly": "flyctl", "ntl": "netlify", "eas-cli": "eas", "firebase-tools"
            "netlify-cli": "netlify", "vc": "vercel"}
 # vercel deploys on any first word that isn't one of its commands, and on none, so what passes is
 # listed.
-VERCEL_READS = {"alias ls", "bisect", "build", "certs", "dev", "domains", "env ls", "env pull",
-                "env list", "git", "help", "init", "inspect", "link", "list", "login", "logout",
-                "logs", "ls", "project", "projects", "pull", "switch", "teams", "whoami"}
+VERCEL_READS = {"alias ls", "bisect", "build", "certs ls", "dev", "dns ls", "domains inspect",
+                "domains ls", "env list", "env ls", "env pull", "help", "init", "inspect", "link",
+                "list", "login", "logout", "logs", "ls", "project inspect", "project ls",
+                "projects ls", "pull", "switch", "teams ls", "whoami"}
 PUBLISH = {"npm": verbs("publish"), "pnpm": verbs("publish"), "bun": verbs("publish"),
            "yarn": verbs("publish, npm publish"), "cargo": verbs("publish"),
            "uv": verbs("publish"), "poetry": verbs("publish"), "twine": verbs("upload"),
@@ -89,11 +91,12 @@ RUNNERS = {"npx", "bunx", "pnpx"}
 MANAGERS = {"npm", "pnpm", "yarn", "bun"}
 RUN_VERBS = {"npm": {"exec", "x"}, "pnpm": {"dlx", "exec"}, "yarn": {"dlx", "exec"},
              "bun": {"x"}}
-DEPLOY_SCRIPT = re.compile(r"(^|:)deploy(?![a-z])")
+DEPLOY_SCRIPT = re.compile(r"(?<![A-Za-z])deploy(?![a-z])")
+TOOLS = set(PROGRAMS) | {"vercel"}
 HEADS = set(PROGRAMS) | set(ALIASES) | set(PUBLISH) | RUNNERS | {"vercel", "psql"}
 NAMES = re.compile(r"(?<![\w-])(" + "|".join(sorted(map(re.escape, HEADS), key=len, reverse=True))
                    + r")(?![\w-])")
-QUIET = {"--help", "--version", "--dry-run", "--dry-run=true", "--dryRun"}
+QUIET = {"--help", "--dry-run", "--dry-run=true", "--dryRun"}
 HERE_HOSTS = re.compile(r"localhost|127(\.\d+){3}|::1|0\.0\.0\.0|/.*|")
 EXPANSION = re.compile(r"[$`]|%(?:SUBST|ANSI|ARITH)%")
 
@@ -128,26 +131,47 @@ def readings(args):
     return whole, bare
 
 
+def leads(args):
+    """Where args' first word may be: each word after an option (its value, or the first word
+    itself), up to the first word that follows no option. The last is the likeliest."""
+    out = []
+    for i, a in enumerate(args):
+        if a.startswith("-") and len(a) > 1:
+            continue
+        out.append(i)
+        if not i or not args[i - 1].startswith("-") or "=" in args[i - 1] or args[i - 1] == "--":
+            break
+    return out
+
+
 def matched(table, args):
-    """The verb of table that args start with, or None."""
+    """The verb of table that args' words start with, or None."""
     flags = {a.split("=", 1)[0] for a in args if a.startswith("-")}
-    for words in readings(args):
-        for verb, needs in table.items():
-            if tuple(words[:len(verb)]) == verb and (needs is None or flags & set(needs)):
-                return " ".join(verb)
+    for i in leads(args):
+        for words in readings(args[i:]):
+            for verb, needs in table.items():
+                if tuple(words[:len(verb)]) == verb and (needs is None or flags & set(needs)):
+                    return " ".join(verb)
     return None
 
 
 def unwrap(name, args):
     """(program, its args) for what a package runner runs, else (name, args)."""
     if name in RUN_VERBS:
-        i = next((i for i, a in enumerate(args) if not a.startswith("-")), None)
-        if i is None:
-            return name, args
-        if args[i] in RUN_VERBS[name]:
-            args = args[i + 1:]
-        elif name in ("pnpm", "yarn") and program(args[i]) in set(PROGRAMS) | {"vercel"}:
-            args = args[i:]  # both run a package's program by its bare name
+        for i in leads(args):
+            word, rest = args[i], args[i + 1:]
+            if name == "yarn" and word == "workspace" and rest:
+                return unwrap(name, rest[1:])
+            if word in RUN_VERBS[name]:
+                args = rest
+                break
+            # pnpm, yarn and bun run a package's program by its bare name, `run` or not
+            if name != "npm" and word == "run":
+                found = next((k for k in leads(rest) if program(rest[k]) in TOOLS), None)
+                if found is not None:
+                    return program(rest[found]), rest[found + 1:]
+            if name in ("pnpm", "yarn") and program(word) in TOOLS:
+                return program(word), rest
         else:
             return name, args
     elif name not in RUNNERS:
@@ -161,6 +185,19 @@ def unwrap(name, args):
     return (program(args[i]), args[i + 1:]) if i < len(args) else (name, [])
 
 
+def script(name, args):
+    """The deploy script a package manager's call runs, or ""."""
+    for i in leads(args):
+        if args[i] in ("run", "run-script"):
+            names = [args[i + 1:][k] for k in leads(args[i + 1:])]
+        else:  # `pnpm deploy` copies a package to a local folder; npm has no such command
+            names = [args[i]] if name in ("yarn", "bun") else []
+        for found in names:
+            if DEPLOY_SCRIPT.search(found):
+                return found
+    return ""
+
+
 def program(word):
     """A package or path word's program name: no version, no scope dir, no path."""
     word = re.sub(r"(?<=.)@[^/]*$", "", word)
@@ -172,36 +209,33 @@ def judge_call(name, args, prefix):
     """("deny" | "ask", what it does) for one simple command, or None."""
     name, args = unwrap(name, args)
     name = ALIASES.get(name, name)
-    said = " ".join([name, *args])
-    said = said if len(said) <= 80 else said[:77] + "..."
     if name == "psql":  # its -h is the host
         where = psql_host(args, dict(prefix))
         return ("ask", f"psql opens a database on {where}") if where else None
-    if QUIET & set(args) or "-h" in args:
+    # gcloud's --version names the version it deploys, so it asks for one only when alone.
+    if QUIET & set(args) or "-h" in args or args in (["--version"], ["-v"]):
         return None
-    if name in PUBLISH and matched(PUBLISH[name], args):
-        return "deny", f"`{said}` publishes a package, which can't be recalled"
+    # The texts below name the verb alone: an option or a later word may hold a token.
+    if name in PUBLISH and (verb := matched(PUBLISH[name], args)):
+        return "deny", f"`{name} {verb}` publishes a package, which can't be recalled"
     if name in MANAGERS:
-        script = next((w for w in readings(args)[1] if w not in ("run", "run-script")), "")
-        # `pnpm deploy` copies a package to a local folder; npm has no such command
-        builtin = name in ("npm", "pnpm") and not {"run", "run-script"} & set(args)
-        if DEPLOY_SCRIPT.search(script) and not builtin:
-            return "ask", f"`{said}` runs a deploy script"
+        found = script(name, args)
+        return ("ask", f"`{name} {found}` runs a deploy script") if found else None
+    if name not in TOOLS or "--local" in args:
         return None
+    at = leads(args)
+    words = readings(args[at[-1]:])[0] if at else []
     if name == "vercel":
-        reads = any(words and (words[0] in VERCEL_READS or " ".join(words[:2]) in VERCEL_READS)
-                    for words in readings(args))
-        return None if reads or "-v" in args else ("ask", f"`{said}` deploys or changes a live app")
-    if name not in PROGRAMS or "--local" in args:
-        return None
+        if words and (words[0] in VERCEL_READS or " ".join(words[:2]) in VERCEL_READS):
+            return None
+        return "ask", "`vercel` deploys or changes a live app"
     if name == "gcloud":
         args = [a for a in args if a not in ("alpha", "beta")]
     verb = matched(PROGRAMS[name], args)
     if verb:
         return "ask", f"`{name} {verb}` changes something live, or publishes it"
-    first = next(iter(readings(args)[0]), "")
-    if EXPANSION.search(first):
-        return "ask", f"`{said}` takes its command from a word the shell expands"
+    if words and EXPANSION.search(words[0]):
+        return "ask", f"`{name}` takes its command from a word the shell expands"
     return None
 
 

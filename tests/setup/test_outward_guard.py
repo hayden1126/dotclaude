@@ -51,6 +51,23 @@ railway up
 heroku config:set A=b
 gcloud run deploy web --image x
 gcloud beta run deploy web
+gcloud app deploy --version v2
+gcloud --project p --quiet run deploy web
+npm run --silent deploy
+npm run -s deploy
+npm --prefix server run deploy
+npm run cf-deploy
+bun run --bun deploy
+pnpm --filter web exec wrangler deploy
+npm --prefix server exec wrangler deploy
+yarn run wrangler deploy
+bun run wrangler deploy
+yarn workspace web deploy
+yarn workspace web wrangler deploy
+vercel project rm app
+vercel domains rm example.com
+vercel --cwd dev deploy
+vercel --token abc --prod
 gcloud --project p app deploy
 eas submit -p ios
 eas build --auto-submit
@@ -116,6 +133,8 @@ npx wrangler tail
 vercel --version
 vercel ls
 vercel dev
+vercel --debug ls
+vercel project ls
 vercel env pull
 netlify dev
 firebase emulators:start
@@ -149,6 +168,8 @@ psql "postgresql:///x"
 psql -c "select 'host=db.example.com'"
 npm run build
 npm run deployment-docs
+npm run build --env deploy
+npm --prefix server run build
 npm install wrangler
 npm view wrangler version
 npm pack --dry-run
@@ -184,6 +205,10 @@ class Judge(unittest.TestCase):
             "command": "psql postgresql://u:hunter2@db.example.com/x"}})
         self.assertIn("db.example.com", out[1])
         self.assertNotIn("hunter2", out[1])
+        for command in ("vercel --token hunter2 --prod", "npm run deploy -- --token hunter2",
+                        "pnpm publish --otp hunter2", "flyctl secrets set A=hunter2"):
+            out = O.judge({"tool_name": "Bash", "tool_input": {"command": command}})
+            self.assertNotIn("hunter2", out[1])
 
     def test_what_can_t_be_read_asks_only_when_it_names_a_tool(self):
         self.assertEqual(self.verdict("wrangler 'deploy"), "ask")

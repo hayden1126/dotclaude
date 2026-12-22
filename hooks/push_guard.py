@@ -1200,29 +1200,68 @@ def local_folder(url):
     return url.startswith(("/", "./", "../", "~", "file://")) or ":" not in url
 
 
-def goes_public(read, cwd, off):
+def unread_pushes(command, cwd):
+    """[(dir or None, words)] for each git push in a command one_push can't read: where it runs, as
+    far as its cds and -C can be followed, and the words after `push`. Text that only names one
+    (a message, a script's own code) gives none."""
+    bw = _load("bash_words")
+    out = []
+    try:
+        for _, args, prefix, here in bw.calls(command, {"git"}, cwd):
+            try:
+                call = bw.git_call(args, prefix, here)
+            except bw.Unreadable:
+                if "push" in args:
+                    out.append((None, []))
+                continue
+            if call and call[0] == "push":
+                where = call[2]
+                top = where["cwd"] if where["git_dir"] is None else None
+                out.append((top if top and os.path.isdir(top) else None, call[1]))
+    except (ValueError, RecursionError):
+        out.append((None, []))
+    return out
+
+
+def goes_public(read, command, cwd, off):
     """What a push with no standing OK would publish, for its prompt, or "" when every place it
     goes to is private on GitHub or a folder here (Hayden's pick, 2026-12-20: an approval in chat
     alone let these run). read is one_push's answer. With None the command can't be read, and
-    only one with the sandbox off (off) reaches GitHub, so each remote set in cwd counts."""
+    only one with the sandbox off (off) reaches GitHub: each remote set where it runs counts, and
+    each URL it names, and a place that can't be followed asks."""
     if read:
         s = sent(*read)
-        if not s.revs:
-            return ""  # a delete, which settings.json asks for, or a name git will refuse
-        pushes = [(s.remote, s)]
+        gone = [w[1:] for w in read[3] if re.match(r":[^/]", w)] or \
+            (read[3] if "delete" in {n for n, _ in read[1]} else [])
+        if not s.revs and not gone:
+            return ""  # a name git will refuse
+        pushes = [(s.top, s.remote, s)]
     elif off:
-        pushes = [(r, None) for r in dict.fromkeys(
-            [*git(cwd, "remote").decode("utf-8", "replace").split(), unnamed_remote(cwd)])]
+        pushes = []
+        for top, words in unread_pushes(command, cwd):
+            if top is None:
+                return "the command can't be read, so where it pushes isn't known"
+            try:
+                remotes = git(top, "remote").decode("utf-8", "replace").split()
+                remotes.append(unnamed_remote(top))
+            except GitFail as e:
+                if no_repo(e):
+                    continue  # git fails itself
+                raise
+            pushes += [(top, r, None) for r in dict.fromkeys(
+                remotes + [w for w in words if re.search(r"://|^[^:/]+@?[^:/]*:.*/", w)])]
     else:
         return ""
-    for remote, s in pushes:
-        for url in urls(s.top if s else cwd, remote, "--push"):
+    for top, remote, s in pushes:
+        for url in urls(top, remote, "--push"):
             if local_folder(url) or repo_private(url):
                 continue
             place = "/".join(github_repo(url) or ()) or f"the remote {remote}"
             state = "is public" if said(url) is False else "isn't known to be private"
             if s is None:
                 return f"the command can't be read, and {place} {state}"
+            if not s.revs:
+                return f"it deletes {', '.join(cut(gone))} from {place}, which {state}"
             try:
                 n = int(git(s.top, "rev-list", "--count", *s.revs, "--not", *s.bound, "--"))
                 count = f"{n} new commit{'' if n == 1 else 's'}"
@@ -1271,12 +1310,13 @@ def classify(event):
     except Deny as e:
         return "deny", f"{TAG} {e}"
     except GitFail as e:
-        if no_repo(e):
-            return kind, reason
-        warnings = [f"not scanned: the pushed commits can't be read ({e})"]
+        if no_repo(e) and read:
+            return kind, reason  # git fails itself
+        warnings = [] if no_repo(e) else [f"not scanned: the pushed commits can't be read ({e})"]
     if kind == "none":  # after the scan, which needs the time more
         try:
-            public = goes_public(read, cwd, inp.get("dangerouslyDisableSandbox") is True)
+            public = goes_public(read, command, cwd,
+                                 inp.get("dangerouslyDisableSandbox") is True)
         except GitFail as e:
             public = f"where this push goes can't be read ({e})"
         if public:

@@ -6,6 +6,7 @@ so the tests patch its temp roots away, except where that skip is the point. The
 so a command under test runs only where a test says so.
 """
 import importlib.util
+import io
 import json
 import os
 import re
@@ -176,7 +177,7 @@ class Refs(Base):
         self.passes("git stash pop")
 
     def test_an_old_backup_may_go_and_a_new_one_may_not(self):
-        old = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 31 * 86400))
+        old = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 31 * 86400))  # wall clock
         self.git("update-ref", f"refs/backup/{old}-x", "feat")
         self.git("update-ref", "-d", "refs/heads/feat")
         self.passes(f"git update-ref -d refs/backup/{old}-x")
@@ -184,6 +185,63 @@ class Refs(Base):
         self.git("update-ref", f"refs/backup/{new}-x", f"refs/backup/{old}-x")
         self.git("update-ref", "-d", f"refs/backup/{old}-x")
         self.refused(f"git update-ref -d refs/backup/{new}-x")
+
+
+    def test_words_after_a_double_dash_count(self):
+        self.git("tag", "t9", "feat")
+        for command in ("git branch -D -- feat", "git branch -f -- feat main"):
+            self.git("update-ref", "-d", "refs/tags/t9")
+            self.refused(command)
+        self.git("tag", "t9", "feat")
+        self.git("update-ref", "-d", "refs/heads/feat")
+        self.refused("git tag -d -- t9")
+
+    def test_head_and_the_branch_before_are_followed(self):
+        self.git("switch", "-q", "feat")
+        self.refused("git update-ref -d HEAD")
+        self.git("switch", "-q", "main")
+        self.refused("git branch -D @{-1}")
+        self.refused("git branch -D -")
+        self.asks("git branch -D @{-9}")
+
+    def test_a_worktree_added_over_a_branch_counts(self):
+        self.refused_until_backed_up("git worktree add -B feat ../x main")
+        self.passes("git worktree add -B new ../x main")
+        self.passes("git worktree add -b new ../x")
+
+    def test_several_stash_changes_on_one_line_are_sent_apart(self):
+        for command in ("git stash && git stash drop", "git stash -u; git stash clear",
+                        "git stash drop && git stash drop",
+                        "git stash push -m x && git update-ref -d refs/stash",
+                        "for i in 1 2; do git stash drop; done"):
+            with self.subTest(command=command):
+                out = self.judge(command)
+                self.assertEqual(out[0], "deny")
+                self.assertIn("call of its own", out[1])
+        self.passes("git stash && git stash pop")
+        self.passes("git stash list && git stash drop")  # no entry to drop
+
+    def test_deleting_the_stash_ref_drops_every_entry(self):
+        for text in ("a\n", "b\n"):
+            self.write("f", text)
+            self.git("stash", "-q")
+        self.assertEqual(self.refused("git update-ref -d refs/stash").count("update-ref"), 2)
+
+    def test_an_old_backup_dropped_on_the_line_vouches_for_nothing(self):
+        old = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 31 * 86400))  # wall clock
+        self.git("update-ref", f"refs/backup/{old}-x", "feat")
+        self.passes("git branch -D feat")
+        self.refused(f"git branch -D feat && git update-ref -d refs/backup/{old}-x")
+
+    def test_the_backup_reaches_a_repo_named_by_git_dir(self):
+        away = os.path.join(self.tmp, "away")
+        os.makedirs(away)
+        self.refused_until_backed_up(f"git --git-dir={self.proj}/.git branch -D feat", cwd=away)
+
+    def test_an_odd_name_is_quoted(self):
+        self.git("branch", "a;b'c", "feat")
+        self.git("update-ref", "-d", "refs/heads/feat")
+        self.refused_until_backed_up("git branch -D \"a;b'c\"")
 
 
 class Files(Base):
@@ -260,6 +318,8 @@ class Files(Base):
                         "git switch -c n", "git checkout -b n", "git restore --staged f",
                         "git restore -S .", "git branch -d merged", "git stash", "git stash pop",
                         "git stash push -m x", "git branch", "git tag -l", "git tag v1",
+                        "git branch --merged", "git branch -r --no-merged", "git tag --contains",
+                        "git branch --merged main", "git branch --points-at",
                         "git branch --show-current", "git status", "echo git branch -D feat",
                         "git commit -m 'git branch -D feat'", "git worktree list", "git checkout"):
             with self.subTest(command=command):
@@ -272,6 +332,55 @@ class Files(Base):
         self.passes("git checkout --ours f")
         self.passes("git checkout --theirs -- f")
         self.asks("git checkout -f", "conflict")
+
+    def test_where_the_backup_command_would_fail_it_asks(self):
+        self.write("g", "edited\n")
+        self.git("update-index", "--assume-unchanged", "g")
+        self.asks("git checkout -f", "assume-unchanged")
+        self.git("update-index", "--no-assume-unchanged", "g")
+        self.write("n", "new\n")
+        self.git("add", "-N", "n")
+        self.asks("git checkout -- n", "intent-to-add")
+        self.git("rm", "-q", "--cached", "n")
+        self.write("g", "1\n")
+        self.commit("main2", f="3\n")
+        subprocess.run(["git", "merge", "feat"], cwd=self.proj, env=self.genv,
+                       capture_output=True)
+        self.write("g", "edited\n")
+        self.asks("git restore g", "conflict")
+
+    def test_a_repo_with_no_commit_asks_over_an_edit(self):
+        repo = os.path.join(self.tmp, "fresh")
+        os.makedirs(repo)
+        self.git("init", "-q", cwd=repo)
+        self.write("f", "1\n", cwd=repo)
+        self.git("add", "f", cwd=repo)
+        self.passes("git checkout f", cwd=repo)
+        self.write("f", "22\n", cwd=repo)
+        self.asks("git checkout f", "no commit", cwd=repo)
+        self.asks("git checkout .", "no commit", cwd=repo)
+
+    def test_a_file_and_a_folder_that_changed_places_ask(self):
+        os.unlink(os.path.join(self.proj, "f"))
+        self.write("f/mine", "x\n")
+        self.asks("git checkout -- f", "changed places")
+        shutil.rmtree(os.path.join(self.proj, "d"))
+        self.write("d", "mine\n")
+        self.asks("git checkout -- d/h", "changed places")
+
+    def test_a_home_path_is_expanded(self):
+        self.write("f", "edited\n")
+        with mock.patch.dict(os.environ, {"HOME": self.tmp}):
+            self.refused("git restore ~/proj/f")
+
+    def test_a_symlink_to_a_fifo_never_blocks(self):
+        os.symlink("nowhere", os.path.join(self.proj, "l"))
+        self.git("add", "l")
+        self.git("commit", "-qm", "link")
+        os.mkfifo(os.path.join(self.tmp, "fifo"))
+        os.unlink(os.path.join(self.proj, "l"))
+        os.symlink(os.path.join(self.tmp, "fifo"), os.path.join(self.proj, "l"))
+        self.refused_until_backed_up("git checkout -- l")
 
     def test_no_filter_runs_and_a_filtered_file_asks(self):
         ran = os.path.join(self.tmp, "ran")
@@ -301,6 +410,7 @@ class Worktrees(Base):
         self.passes("git worktree remove -f ../wt")
         self.write("new", "x\n", cwd=wt)
         self.asks(f"git worktree remove --force {wt}", "new")
+        self.asks("git worktree remove --force -- ../wt", "new")
         self.asks("git worktree remove -f wt", "new")  # git takes a unique last component
         os.unlink(os.path.join(wt, "new"))
         self.write("f", "x\n", cwd=wt)
@@ -327,7 +437,10 @@ class CantTell(Base):
         for command in ('git branch -D "$b"', "git branch -D $(git branch --list 'x*')",
                         'git checkout -- "$f"', "git stash drop $n", 'cd "$d" && git restore .',
                         'git worktree remove --force "$w"', "git update-ref --stdin",
-                        "git checkout --pathspec-from-file=l"):
+                        "git checkout --pathspec-from-file=l", "git branch -D feat{,2}",
+                        "git branch -D fea*", "git checkout -- {f,g}", "git restore d/**/h",
+                        "git worktree remove --force ../lane-*", "git restore ~other/f",
+                        'cd "$d" && git checkout .', 'git -C "$d" checkout ./f'):
             with self.subTest(command=command):
                 self.asks(command)
 
@@ -335,8 +448,12 @@ class CantTell(Base):
         self.passes('git switch "$b"')
         self.passes('git checkout "$b"')
 
-    def test_no_repo_and_a_spent_budget_ask(self):
-        self.asks("git branch -D x", cwd=self.tmp)
+    def test_a_repo_the_line_makes_holds_nothing_from_before(self):
+        self.passes("git branch -D x", cwd=self.tmp)
+        self.passes("git init -q && git add . && git branch -M main", cwd=self.tmp)
+        self.passes("git clone u d9 && cd d9 && git checkout v1.2", cwd=self.tmp)
+
+    def test_a_spent_budget_asks(self):
         with mock.patch.object(B, "BUDGET", 0):
             self.asks("git branch -D feat")
 
@@ -375,13 +492,22 @@ class Shim(Base):
         for command in ("git branch -D x", "git branch -d --force x", "git tag -d x",
                         "git stash drop", "git stash clear", "git update-ref -d refs/heads/x",
                         "git worktree remove --force x", "git checkout -- f", "git checkout -f",
-                        "git switch -C x", "git restore f", "cd x && git branch -D y"):
+                        "git switch -C x", "git restore f", "git checkout .",
+                        "git checkout HEAD f", "git worktree add -B x ../y", "cd x && git branch -D y"):
             with self.subTest(command=command):
                 self.assertEqual(self.run_hook(hook, command), "ask")
         for command in ("git switch main", "git branch", "git tag -l", "git stash pop", "ls",
                         "git worktree list", "git checkout main"):
             with self.subTest(command=command):
                 self.assertIsNone(self.run_hook(hook, command))
+
+    def test_a_crash_asks(self):
+        with mock.patch.object(B, "judge", side_effect=KeyError("x")), \
+                mock.patch("sys.stdin", io.StringIO("{}")), \
+                mock.patch("sys.stdout", io.StringIO()) as out, \
+                mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.tmp}):
+            B.main()
+        self.assertIn('"ask"', out.getvalue())
 
     def test_an_empty_event_is_refused(self):
         self.assertEqual(self.run_hook(HOOK, "", raw=" \n"), "deny")

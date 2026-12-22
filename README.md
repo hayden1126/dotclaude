@@ -1032,7 +1032,8 @@ need nothing extra.
   `$XDG_STATE_HOME/dotclaude/git-backup-guard.log`.
 - **PreToolUse(`Bash`): `outward-guard.sh`** (in this repo), for a command that deploys, writes to a
   remote database or publishes a package. The first two ask each time, since rolling back doesn't
-  undo what users saw; publishing is refused. `--dry-run`, `--local` and reads pass.
+  undo what users saw; publishing is refused. `--dry-run`, `--local` and reads pass (but
+  `npm publish --dry-run` meets the plain deny rule: use `npm pack --dry-run`).
   docs/delegation.md, "Guard by effect", has the rule both guards follow.
 - **PreToolUse(`Bash`): `gh-publish-check.sh`** (in this repo), for a `gh pr` or `gh issue`
   call that publishes text (create, edit, comment, review, merge, close, reopen) and any `gh api` call.
