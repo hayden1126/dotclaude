@@ -96,8 +96,10 @@ GUARD_DOWN = re.compile(r"\bcould ?n[o']t run\b|\bcould not (?:run|judge)\b"
                         r"|\bmissing(?:, failed or timed out| or failed)\b"
                         r"|\bgot no hook event\b|\bevent holds a NUL byte\b|\bcan't run\b"
                         r"|\bhooks are down\b|\b(?:gate|check) failed \(|\bguard error \("
-                        r"|\bcheck ran out of time \(|\bcould not verify `", re.I)
+                        r"|\bcheck ran out of time \(|\bcould not verify `|\bcouldn't check it for\b", re.I)
 SHIM_GONE = re.compile(r"^(?:\S*/)?(?:ba)?sh: (?:line \d+: )?\S*hooks/([\w.-]+)\.sh: ")  # bash's words
+FILE_TAG = {"gh-publish-check": "gh-publish", "git-protected-guard": "git-protected",  # its file's
+            "outward-guard": "outward"}  # name, where a guard's own messages start with another
 MAYBE_CORRECTION = re.compile(
     r"^(?:no\b|nope|wrong|stop\b|wait\b|don'?t\b|not what|undo|revert)"
     r"|\b(?:i (?:already )?(?:said|told you|asked)|that'?s (?:wrong|not)|not what i"
@@ -360,12 +362,20 @@ def risks(name, inp):
 
 def tag_in(said):
     """Which hook wrote this: (its tag, whether it says it can't run)."""
-    said = HOOK_PREFIX.sub("", said)
-    m = BRACKET_TAG.match(said) or WORD_TAG.match(said) or SHIM_GONE.match(said)
+    said, script = HOOK_PREFIX.sub("", said), None
+    m = BRACKET_TAG.match(said) or WORD_TAG.match(said)
     if not m and said.startswith("["):  # an older release puts the hook's whole command first
-        m, said = HOOK_SCRIPT.search(said), said.rpartition("]: ")[2]
-    down = GUARD_DOWN.search(said[:400]) or SHIM_GONE.match(said)
-    return (":".join(m[1].split(":")[:3]) if m else "other-hook"), bool(down)
+        script, said = HOOK_SCRIPT.search(said), said.rpartition("]: ")[2]
+        m = BRACKET_TAG.match(said) or WORD_TAG.match(said)
+    down = GUARD_DOWN.search(said[:400])
+    if not m:  # what bash or Python printed when the guard broke comes before the guard's own line
+        broke = next((t for line in said.splitlines()
+                      if (t := WORD_TAG.match(line)) and GUARD_DOWN.search(line)), None)
+        m = broke or SHIM_GONE.match(said)
+        down = down or m
+    m = script or m
+    tag = ":".join(m[1].split(":")[:3]) if m else "other-hook"
+    return FILE_TAG.get(tag, tag), bool(down)
 
 
 def tag_of(text):
@@ -731,7 +741,7 @@ def sample():
     refuse("Bash", {"command": "git clean -fd"}, "Permission to use Bash has been denied.",
            source="config")
     refuse("Write", {"file_path": "/a", "content": "x"},
-           "PreToolUse:Write hook error: [command hook 4]: overwrite-guard: read it first")
+           "PreToolUse:Write hook error: [command hook 4]: overwrite-guard: read it first [a]: b")
     call("Write", {"file_path": "/a", "content": "x"})                    # the same call again
     refuse("Bash", {"command": "gh pr merge 1"},
            "PreToolUse:Bash hook error: excluded-guard could not run, so it refuses the command")

@@ -259,6 +259,7 @@ class Commands(unittest.TestCase):
 
     def test_who_refused(self):
         old = 'PreToolUse:Agent hook error: [bash "$HOME/.claude/hooks/a-guard.sh" || exit 2]: '
+        trace = "Traceback (most recent call last):\n" + '  File "/h/a", line 1, in <module>\n' * 20
         gone = "b-guard missing, failed or timed out: this command is blocked"
         for text, want in {
             f"PreToolUse:Bash hook error: [command hook 4]: {gone}": ("b-guard", True),
@@ -274,6 +275,17 @@ class Commands(unittest.TestCase):
             "PreToolUse:Write hook error: [command hook 4]: bash: /h/.claude/hooks/b-guard.sh: No such "
             "file or directory\nb-guard missing or failed: this overwrite is blocked": ("b-guard", True),
             f"{old}bash: line 1: /h/.claude/hooks/a-guard.sh: Permission denied": ("a-guard", True),
+            "PreToolUse:Agent hook error: [command hook 4]: python3: can't open file '/h/a': [Errno 2] No "
+            "such file or directory\na-guard could not run (/h/a): blocked": ("a-guard", True),
+            "PreToolUse:Agent hook error: /h/hooks/a-guard.sh: line 8: python3: command not found\n"
+            "a-guard could not run (/h/a): blocked": ("a-guard", True),
+            f"PreToolUse:Agent hook error: {trace}a-guard could not run (/h/a): blocked": ("a-guard", True),
+            f"{old}{trace}a-guard could not run (/h/a): blocked": ("a-guard", True),
+            f"PreToolUse:Bash hook error: a-guard: no\n{trace}b-guard could not run": ("a-guard", False),
+            f"PreToolUse:Bash hook error: {trace}": ("other-hook", False),
+            "PreToolUse:Bash hook error: gh-publish-check missing, failed or timed out": ("gh-publish", True),
+            "PreToolUse:Bash hook error: bash: /h/hooks/git-protected-guard.sh: No such file or directory":
+                ("git-protected", True),
             f"PreToolUse:Bash hook error: [t || {{ echo \"hooks/b-guard.sh missing, failed or timed "
             "out\"; }]: denied": ("b-guard", False),
             "PreToolUse:Edit hook error: [practices:L2:x:S-1:a/b.ts] no": ("practices:L2:x", False),
@@ -302,6 +314,7 @@ class Commands(unittest.TestCase):
         for path, start in (
                 ("hooks/handoff_gate.py", "The handoff gate failed ({"),
                 ("hooks/excluded_guard.py", "excluded-guard: could not verify `{"),
+                ("hooks/excluded_guard.py", "guard couldn't check it for what"),
                 ("hooks/git_protected_guard.py", "The check ran out of time ({"),
                 ("skills/delegation/scripts/agent-spawn-guard", "guard error ({"),
                 ("skills/delegation/scripts/subagent-policy", "the policy check failed ({")):
