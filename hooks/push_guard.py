@@ -108,8 +108,8 @@ hide commits from the scan, and a remote given a new URL, or a main branch rewri
 last fetch is judged by what the old one held; outside GitHub, or behind an ssh alias for it, so is
 every branch on record here, as is a default branch the remote dropped for one called neither main
 nor master; config from the Bash command's own env (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT) never
-reaches the hook; a sandbox-off call that runs a script file holding a push isn't seen; a push in a
-chain, a pipe or a one-liner, or with another option before `push`, is never refused for a device's
+reaches the hook; a sandbox-off call that runs a script file holding a push isn't seen, nor is a
+push in a heredoc that ssh or docker hands on; a push in a chain, a pipe or a one-liner, or with another option before `push`, is never refused for a device's
 address, and one that sends anything but its cwd's HEAD goes unchecked, a commit or a remote the
 same command makes first included, as does a public URL where every remote set is private; `git
 push origin :` is read as the branches origin's tracking refs name, so one the remote has and the

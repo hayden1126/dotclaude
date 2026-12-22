@@ -1,5 +1,6 @@
 """hooks/outward-guard.sh: a deploy or a write to a remote database asks, publishing a package is
 refused, and dry runs, local forms and reads pass. No command here runs."""
+import functools
 import importlib.util
 import json
 import os
@@ -209,7 +210,21 @@ gh api -X POST repos/o/r/actions/jobs/9/rerun
 railway variables --set A=b
 pnpm deploy:preview
 command -v vercel && vercel --prod
-uv run --with x wrangler deploy""".split("\n")
+uv run --with x wrangler deploy
+railway variables set A=b
+railway variables delete A
+railway variables --json set A=b
+railway variables --service s set A=b
+railway --service s variables edit x
+railway variable --set A=b
+vercel link add
+supabase inspect new-thing
+npx wrangler@3 r2 object put b/k -f x
+gh api -X POST repos/o/r/pages -f build_type=workflow
+gh api -X PUT repos/o/r/pages -f cname=x.com
+gh api -X POST repos/o/r/actions/runs/5/pending_deployments -f state=approved
+gh api -X DELETE repos/o/r/releases/assets/5
+gh release delete-asset v1 app.zip""".split("\n")
 
 DENIES = """npm publish
 npm publish --access public
@@ -239,7 +254,10 @@ yarn workspaces foreach --include x npm publish
 dotenv -- npm publish
 npm unpublish pkg@1.0.0
 cargo yank --version 1.0.0
-gem yank x -v 1""".split("\n")
+gem yank x -v 1
+npm deprecate p@1 x
+npm dist-tag add p@1 latest
+npm dist-tag rm p beta""".split("\n")
 
 PASSES = """npx wrangler deploy --dry-run --outdir out
 npx wrangler deploy --help
@@ -332,6 +350,7 @@ cargo publish -n
 supabase
 supabase status -o env
 supabase --workdir x status
+supabase --newoption=x status
 supabase migration list --linked
 supabase db dump --linked -f x.sql
 supabase gen types --project-ref p
@@ -390,6 +409,22 @@ gcloud compute firewall-rules list
 supabase functions download f --project-ref p
 npx wrangler@4 kv key put K V --namespace-id x
 npx --cache /tmp/c wrangler whoami
+npx wrangler@3 --version
+npx wrangler@3 dev
+npx wrangler@3 types
+npx wrangler@3 kv key get K --namespace-id x
+npx wrangler@3 kv key put K V --local
+npm dist-tag ls p
+railway variables --kv
+railway variables list --json
+railway variables --service s
+fly logs -a app
+fly status --app app
+gh api repos/o/r/pages
+supabase inspect db bloat --linked
+supabase gen types typescript --local
+wrangler dev src/w.js --port 8787
+eas build -p ios --profile preview
 npx -p wrangler cowsay hi
 gh gist create f
 gh run view 5
@@ -405,6 +440,11 @@ gh api graphql -f query=x""".split("\n")
 
 
 class Judge(unittest.TestCase):
+    def setUp(self):  # each load compiles the module again, which adds up over these tables
+        patch = mock.patch.object(O, "load", functools.cache(O.load))
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def verdict(self, command):
         out = O.judge({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/x"})
         if out:
@@ -416,6 +456,56 @@ class Judge(unittest.TestCase):
             for command in commands:
                 with self.subTest(command=command):
                     self.assertEqual(self.verdict(command), want)
+
+    def table(self):
+        """(tool, "reads" or "local", the command's words, whether names may follow, the option it
+        needs) for each entry of TOOLS."""
+        for tool, spec in O.TOOLS.items():
+            for kind in ("reads", "local"):
+                for verb, (named, needs) in spec.get(kind, {}).items():
+                    words = [w.replace(":*", ":zzq") for w in verb]
+                    yield tool, kind, words, named, list(needs or ())[:1]
+
+    def test_an_entry_passes_its_command_and_no_longer_one(self):
+        for tool, _, words, named, needs in self.table():
+            call = [tool, *words, *needs]
+            with self.subTest(command=call):
+                self.assertIsNone(self.verdict(" ".join(call)))
+                spec = O.TOOLS[tool]
+                inside = [" ".join([tool, *words, "zzq", *needs])]
+                for option in spec.get("bare", ()):
+                    inside.append(" ".join([tool, *words, option, "zzq", *needs]))
+                    inside.append(" ".join([tool, option, *words, "zzq", *needs]))
+                for option in spec.get("value", ()):
+                    inside.append(" ".join([tool, *words, option, "v", "zzq", *needs]))
+                for longer in inside:  # a word more may be a subcommand that writes
+                    self.assertEqual(self.verdict(longer), None if named else "ask", longer)
+
+    def test_an_entry_passes_with_the_options_known_to_be_harmless(self):
+        for tool, _, words, _, needs in self.table():
+            spec = O.TOOLS[tool]
+            options = [[o] for o in spec.get("bare", ())] + [[o, "v"] for o in spec.get("value", ())]
+            for option in options:
+                for call in ([tool, *words, *option, *needs], [tool, *option, *words, *needs]):
+                    with self.subTest(command=call):
+                        self.assertIsNone(self.verdict(" ".join(call)))
+
+    def test_a_local_entry_asks_with_an_option_that_sends_it_away(self):
+        for tool, kind, words, _, needs in self.table():
+            spec = O.TOOLS[tool]
+            for option in spec.get("writes", set()) | (spec.get("remote", set())
+                                                       if kind == "local" else set()):
+                for tail in ([option], [option + "=v"]):
+                    with self.subTest(command=[tool, *words, *tail]):
+                        self.assertEqual(self.verdict(" ".join([tool, *words, *needs, *tail])),
+                                         "ask")
+
+    def test_no_entry_that_takes_names_has_subcommands(self):
+        for tool, _, words, named, _ in self.table():
+            if named:
+                longer = [w for t, _, w, _, _ in self.table()
+                          if t == tool and w[:len(words)] == words and w != words]
+                self.assertEqual(longer, [], f"{tool} {' '.join(words)}")
 
     def test_a_publish_wins_over_a_deploy_on_the_same_line(self):
         self.assertEqual(self.verdict("wrangler deploy; npm publish"), "deny")
