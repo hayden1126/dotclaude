@@ -14,6 +14,8 @@ import subprocess
 import tempfile
 import unittest
 
+import _down
+
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HOOK = os.path.join(REPO, "hooks", "delete-guard.sh")
 
@@ -263,11 +265,33 @@ class DeleteGuard(unittest.TestCase):
         self.assertIn('"deny"', p.stdout)  # bash_words ran
         self.assertFalse(os.path.exists(ran), "the planted shlex.py ran")
 
-    def test_fails_open(self):
-        self.assertIsNone(self.fire("x", raw="not json"))
+    def test_a_guard_that_cannot_run_denies_deletes_only(self):
+        def event(command, off=True):
+            return {"tool_name": "Bash", "tool_input": {"command": command,
+                                                        "dangerouslyDisableSandbox": off}}
+        deletes = ("rm -rf /tmp/x/y", "cd /x && rm a", "ls\nrm -f b", "ls;\trm b", "/bin/rm x",
+                   "\\rm x", "'rm' x", "rmdir d", "shred -u f", "unlink f", "find . -delete",
+                   "x" * 200_000 + "; rm y")
+        others = ("ls -la", "npm run build", "echo farm rmx", "docker run --rm i", "cat a.rm",
+                  "x" * 200_000, "")
+        events, denied = {}, {}
+        for k, c in enumerate(deletes + others):
+            events[f"{k} {c[:20]!r}"] = event(c)
+            denied[f"{k} {c[:20]!r}"] = c in deletes
+        events["sandboxed"], denied["sandboxed"] = event("rm -rf x", off=False), False
+        results = _down.run(self.tmp, "delete-guard.sh", events, self.env)
+        _down.check(self, results, denied)
+        self.assertIn("deny cannot-run it ran past 4 s", self.log())
+        for (failure, name), (_, _, secs) in results.items():
+            self.assertLess(secs, 5, (failure, name))  # the hook's own timeout, which allows
+
+    def test_no_verdict_denies_a_delete(self):
+        self.assertIsNone(self.fire("x", raw="not json"))  # no call to judge
         self.assertIn("error", self.log())
-        self.assertIsNone(self.fire("rm -rf 'unbalanced $T"))
+        self.assertIsNone(self.fire("", raw=" "))
+        self.assertTrue(self.denied("rm -rf 'unbalanced $T"))
         self.assertIn("unparsed", self.log())
+        self.assertIsNone(self.fire("echo 'unbalanced $T"))  # names no delete
         self.env["XDG_STATE_HOME"] = os.path.join(self.tmp, "file")
         open(self.env["XDG_STATE_HOME"], "w").close()
         self.assertTrue(self.denied("rm -rf $T"))  # an unwritable log doesn't stop the deny

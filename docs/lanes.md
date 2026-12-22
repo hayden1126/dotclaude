@@ -1518,7 +1518,9 @@ and an entry planted there could convert what checkout writes). That index then 
 checkout's, and the branch moves by compare-and-swap. A move that fails while writing (a full
 disk) says some of the merge's files may be on disk; the branch and index stay at the old commit.
 Afterwards it compares the checkout with the merge again, the same way, and runs `git fsck` on
-the shared repo.
+the shared repo, with the merge as its one head: every object is hashed, but no ref or reflog is
+followed, since one a lane moves while fsck runs reads as damage. An fsck that fails runs once more
+before it counts.
 A difference or a fsck finding is reported: don't install from that checkout until it is
 explained.
 
@@ -1615,7 +1617,8 @@ find out who made it before anything else runs git in that repo.
   `git init` wrote and runs the tripwire on the store, so a filter or attributes planted there
   refuse.
 - A corrupt object in the shared repo is reported by `git fsck`, not repaired. The checkout is
-  still built from the store.
+  still built from the store. An object missing from a lane's own history, or
+  one its ref or reflog names, may go unreported: only the merge's history is followed.
 - A shallow clone fails the tripwire, so sync-main, handoff-check and setup.sh refuse in one.
 - A reflog or ref link planted between a command's last tripwire check and git's own write still
   takes that write (LR4, LR6), and any other entry the tripwire flags goes unseen the same way
@@ -1992,7 +1995,8 @@ is display only: no claim, push OK or lock comes from another device's ledger.
 **Setup, once per device:** a bare `lane init --coord-repo <url> --device <name> --person <who>`.
 The three keys go in the machine config (`lanes-machine.toml` in the state dir), so every repo on
 the device shares them. `--coord-repo` asks (it names where the device's ledger is pushed);
-`--device` and `--person` don't. The coordination repo is one private GitHub repo of Hayden's for
+`--device` and `--person` don't. An empty value clears a key for every repo on the device, so it is
+refused without `--machine-wide`. The coordination repo is one private GitHub repo of Hayden's for
 every project: public repos keep only `lane/<id>` branches and PRs, and device names and people
 stay out of them.
 
@@ -2697,7 +2701,11 @@ copied as the link), and skips
   `my (lane|session)`. HTML comments and code are skipped, the same lint `handoff-check` runs:
   a quoted example claims nothing. An Edit is judged on the whole file before and after (a
   fragment that starts at a closing fence would read it as an opener), with the fragments as the
-  fallback when the file can't be read or replayed.
+  fallback when the file can't be read or replayed. It fails closed for those files only: when
+  the module is missing, crashes, runs past 4 s or can't get an answer from git, the shim finds the
+  repo itself (up to `.git`, through a worktree's `gitdir:` line, then a `lanes/` dir) and denies a
+  write to a `.lane/` file, lanes data or the root STATUS.md. Every other edit passes, and so does
+  every edit in a repo with no lanes. `lane note` still writes the lane's own record meanwhile.
 - **`skills/handoff/scripts/handoff-check`**: makes "handoff done" checkable, in a lane, in main
   and in a plain repo. A status file counts as fresh against HEAD when it is newer than HEAD's
   commit, or when HEAD's commit carries it (a plain repo commits STATUS.md in the handoff

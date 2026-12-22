@@ -12,10 +12,23 @@ from unittest import mock
 
 from _fixture import HOOKS, LanesRepo
 import lanelib  # on sys.path through _fixture
+from _fixture import REPO
 import test_cli  # by module: a class imported by name would have its tests collected here too
 
 RELATIVE = "Next: another session is building #42.\n"
 CLEAN = "Next: lane api-docs builds #42.\n"
+
+
+def load_down():
+    """tests/setup/_down.py, by path: that dir stays off sys.path."""
+    spec = importlib.util.spec_from_file_location(
+        "_down", os.path.join(REPO, "tests", "setup", "_down.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+DOWN = load_down()
 
 
 class Guard(LanesRepo):
@@ -153,7 +166,79 @@ class Guard(LanesRepo):
         self.assertIsNotNone(self.write_call(lane, ".lane/STATUS.md", RELATIVE))
         self.assertIsNone(self.write_call(lane, ".lane/STATUS.md", CLEAN))
 
-    def test_garbage_fails_open(self):
+    def lane_file_cases(self):
+        """{name: (event, whether a guard that can't run must deny it)}."""
+        lane, plain = self.lane_path("chart-fix"), os.path.join(self.tmp, "plain")
+        os.makedirs(os.path.join(plain, ".git"))
+        link = os.path.join(self.tmp, "link")
+        os.symlink(lane, link)
+        # Links whose own path shows no lane: a file, and a dir with a new subdir below it.
+        alias, records = os.path.join(self.tmp, "notes.md"), os.path.join(self.tmp, "records")
+        os.symlink(os.path.join(lane, "STATUS.md"), alias)
+        os.symlink(os.path.join(lane, ".lane"), records)
+        # A repo whose .lane links out of it, and one whose git dir isn't named .git.
+        out, linked = os.path.join(self.tmp, "out"), os.path.join(self.tmp, "linked")
+        os.makedirs(out)
+        self.git("init", "-q", linked, cwd=self.tmp)
+        os.makedirs(os.path.join(linked, ".git", "lanes"))
+        os.symlink(out, os.path.join(linked, ".lane"))
+        apart, gitdir = os.path.join(self.tmp, "apart"), os.path.join(self.tmp, "gitdir")
+        self.git("init", "-q", "--separate-git-dir", gitdir, apart, cwd=self.tmp)
+        os.makedirs(os.path.join(gitdir, "lanes", "a"))
+        bad = os.path.join(self.tmp, "bad")
+        os.makedirs(bad)
+        self.write(os.path.join(bad, ".git"), "junk\n")
+
+        def edit(path, cwd=lane, tool="Edit"):
+            return {"tool_name": tool, "cwd": cwd, "tool_input": {
+                "file_path": path, "old_string": "a", "new_string": "b"}}
+        return {
+            "own record": (edit(self.own), True), "other record": (edit(self.other), True),
+            "write": (edit(self.own, tool="Write"), True),
+            "new evidence": (edit(os.path.join(lane, ".lane", "a", "b", "c.md")), True),
+            "relative": (edit(".lane/STATUS.md"), True),
+            "through a link": (edit(os.path.join(link, "STATUS.md")), True),
+            "linked file": (edit(alias), True),
+            "below a linked record": (edit(os.path.join(records, "a", "b.md")), True),
+            "record linked out": (edit(os.path.join(linked, ".lane", "a.md"), linked), True),
+            "separate git dir": (edit(os.path.join(gitdir, "lanes", "a", "lane.json")), True),
+            "separate git dir, status": (edit(os.path.join(apart, "STATUS.md")), True),
+            "in a git dir": (edit(os.path.join(gitdir, "description")), False),
+            "cli data": (edit(self.cli_data), True), "main status": (edit(self.status), True),
+            "lane status": (edit(os.path.join(lane, "STATUS.md")), True),
+            "unreadable .git": (edit(os.path.join(bad, "STATUS.md")), True),
+            "readme": (edit(os.path.join(lane, "README.md")), False),
+            "main readme": (edit(os.path.join(self.main, "README.md")), False),
+            "nested status": (edit(os.path.join(lane, "docs", "STATUS.md")), False),
+            "escaped": (edit(os.path.join(lane, 'a"b.md')), False),
+            "no lanes": (edit(os.path.join(plain, "STATUS.md"), plain), False),
+            "no lanes, .lane": (edit(os.path.join(plain, ".lane", "STATUS.md"), plain), False),
+            "no repo": (edit(os.path.join(self.tmp, "STATUS.md"), self.tmp), False),
+            "no path": ({"tool_name": "Edit", "tool_input": {}}, False)}
+
+    def test_a_guard_that_cannot_run_denies_lane_files_only(self):
+        cases = self.lane_file_cases()
+        results = DOWN.run(self.tmp, "lane-guard.sh", {n: e for n, (e, _) in cases.items()},
+                           self.env)
+        DOWN.check(self, results, {n: d for n, (_, d) in cases.items()},
+                   unseen=("linked file", "below a linked record"))
+        with open(os.path.join(self.env["XDG_STATE_HOME"], "dotclaude", "lane-guard.log")) as f:
+            self.assertIn("deny cannot-run it ran past 4 s", f.read())
+        for key, (_, _, secs) in results.items():
+            self.assertLess(secs, 5, key)  # the hook's own timeout, which allows
+
+    def test_a_missing_git_is_no_verdict(self):
+        # The module read "git failed" as "no repo" and allowed the write.
+        tools = DOWN.tools_dir(os.path.join(self.tmp, "no-git"))
+        env = dict(self.env, PATH=tools)
+        for name, (event, denied) in self.lane_file_cases().items():
+            with self.subTest(event=name):
+                p = subprocess.run([shutil.which("bash"), os.path.join(HOOKS, "lane-guard.sh")],
+                                   input=json.dumps(event), capture_output=True, text=True, env=env)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual("could not judge" in p.stdout, denied, p.stdout)
+
+    def test_garbage_names_no_file_so_it_passes(self):
         for script in ("lane-guard.sh", "lane-identity.sh"):
             for payload in ("not json", "[]", '{"tool_name": "Write"}'):
                 with self.subTest(script=script, payload=payload):
