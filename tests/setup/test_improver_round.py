@@ -78,7 +78,8 @@ class Bundle(RoundTest):
             self.assertNotIn(piece, text)
         self.assertIn("a sha 41da7f5 stays", text)
         self.assertIn("see /x/S001/y", text)
-        self.assertEqual(text.count("see /x/S001/y") + text.count("### S001 2026-01-05T11"), 2)  # one label in both readers' files
+        self.assertIn("see /x/S001/y", self.read("pushback"))  # one label in both readers' files
+        self.assertIn("### S001 2026-01-05T11", self.read("guards"))
 
     def test_a_kind_goes_to_one_reader(self):
         kinds = {"you:interrupt": "pushback", "maybe-correction": "pushback",
