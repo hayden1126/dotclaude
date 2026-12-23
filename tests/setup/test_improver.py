@@ -213,12 +213,17 @@ class Commands(unittest.TestCase):
                         {"type": "tool_result", "tool_use_id": f"t{i}.{k}", "content": "no"}]}}
                       for k in range(len(calls)))]
 
+        said = {"type": "user", "timestamp": "2026-01-05T10:00:00Z", "origin": {"kind": "human"},
+                "message": {"content": "yes, go ahead"}}
         a, b, no = ("Write", "/a"), ("Write", "/b"), {"toolDenialKind": "permission-rule"}
         for case, recs, want in (
                 ("nothing between", [*turn(1, a, **no), *turn(2, a)], {"at-once": 1}),
                 ("two at once", [*turn(1, a, b, **no), *turn(2, a, b)], {"at-once": 2}),
                 ("a read between", [*turn(1, a, **no), *turn(2, ("Read", "/a")), *turn(3, a)],
                  {"same": 1}),
+                ("his word between", [*turn(1, a, **no), said, *turn(2, a)], {"same": 1}),
+                ("its own message's later call", [*turn(1, a, **no), *turn(1, ("Read", "/z")),
+                                                  *turn(2, a)], {"at-once": 1}),
                 ("another write between", [*turn(1, a, **no), *turn(2, b), *turn(3, a)],
                  {"same": 1})):
             with self.subTest(case):
@@ -366,6 +371,15 @@ class Commands(unittest.TestCase):
         n = counts(bash("npm publish", permissionDecision=None, toolDenialKind="user-rejected"))
         self.assertEqual([n.get(k) for k in ("prompt:unknown", "prompt-refused:unknown",
                                              "risky:publish:prompted", "you:refused")], [1] * 4)
+
+    def test_a_call_stopped_while_running_was_no_prompt(self):
+        recs = bash("sleep 9", toolDenialKind="user-rejected")
+        del recs[1]["permissionDecision"]
+        recs[1]["message"]["content"][0]["content"] = (
+            "This call was stopped while running, not refused before it ran.")
+        n = counts(recs)
+        self.assertEqual((n.get("you:cancelled"), n.get("you:refused"), n.get("prompt:unknown")),
+                         (1, None, None))
 
     def test_a_call_with_no_recorded_decision_is_unknown(self):
         self.assertEqual(counts(bash("npm publish", permissionDecision=None))["risky:publish:unknown"], 1)
@@ -537,6 +551,17 @@ class Collect(RunTest):
         self.assertIn(f"from {ic.iso(time.time() - DAY)[:10]}", out)  # wall clock
         self.assertEqual([r["day"] for r in ic.read_jsonl(self.out, "rows.jsonl")],
                          ["2026-01-05", today[:10]])
+
+    def test_a_change_of_meaning_recounts_every_day(self):
+        self.session("one")
+        self.cli("collect")
+        self.assertNotEqual(ic.since_day(self.state(), None, NOW), "0000-00-00")
+        ic.update_state(self.out, counting=ic.COUNTING - 1)
+        self.assertEqual(ic.since_day(self.state(), None, NOW), "0000-00-00")
+        self.cli("collect", "--days", "1")  # a short look back recounts too little to settle it
+        self.assertEqual(self.state()["counting"], ic.COUNTING - 1)
+        self.cli("collect")
+        self.assertEqual(self.state()["counting"], ic.COUNTING)
 
     def test_a_git_work_tree_is_refused(self):
         rc, _, err = self.cli("collect", "--out", os.path.join(REPO, "nope"))

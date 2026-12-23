@@ -36,7 +36,9 @@ edit them by script before publishing; a forked session (/branch) repeats its
 parent's history under its own id, so both count it (no call id was in two files over 30 days,
 2026-12-21: dedupe by call id if forks become common); a guard that let a call through
 because it crashed leaves nothing in a transcript to count, and one that asks when it can't run
-(push-guard, outward-guard) counts as a prompt, since a prompt's record names no hook; of what
+(push-guard, outward-guard) counts as a prompt, since a prompt's record names no hook; a refusal
+with no decision recorded (`prompt:unknown`) may be a running call stopped with Esc, which most
+records don't tell apart (82 of 89 over 30 days, 2026-12-23); of what
 outward-guard asks about, only the commands in RISKY count, so `gh workflow run`, `gh release`, netlify
 or fly don't (under 40 calls over 30 days, 2026-12-22: too few to compare).
 Stdlib only."""
@@ -84,11 +86,13 @@ MEMORY_LINES = 200       # Claude Code loads no more of MEMORY.md
 CLIP = 600
 WRITTEN_MAX = 1 << 16    # characters kept of a file the session wrote, to find a commit message
 NEXT_CALLS = 3           # calls of the same tool within which a refused one counts as retried
+COUNTING = 2             # raised when a metric changes meaning: the next run recounts every day it can
 SKIP = (b'{"type":"api-request', b'{"type":"data-flow', b'{"type":"file-history')
 REFUSED_AS = {"AskUserQuestion": "you:refused-question", "ExitPlanMode": "you:refused-plan"}
 DIALOGS = tuple(REFUSED_AS)
 
 HOOK_ERROR = re.compile(r"^\s*(?:Error: )?(?:Pre|Post)ToolUse:\S+ hook error: ")
+STOPPED = re.compile(r"\bstopped while running\b")
 HOOK_PREFIX = re.compile(r"^\[command hook \d+\]:?\s*")
 BRACKET_TAG = re.compile(r"^\[([a-z][\w-]*(?::[\w-]+){0,2})(?::[^\]\n]*)?\]")
 WORD_TAG = re.compile(r"^([a-z]+(?:-[a-z]+)*-(?:guard|check|gate|policy))\b")
@@ -480,7 +484,8 @@ class Session:
                     inp = b.get("input") if isinstance(b.get("input"), dict) else {}
                     self.uses[str(b.get("id"))] = (str(b.get("name")), inp, self.lines, turn)
                     for item in self.refused:
-                        item.setdefault("next", turn)
+                        if turn != item["turn"]:  # not the refused call's own message
+                            item.setdefault("next", turn)
                 elif isinstance(b, dict) and b.get("type") == "text":
                     self.said = str(b.get("text", ""))
         elif kind == "user":
@@ -496,6 +501,8 @@ class Session:
     def words(self, text):
         if not text:
             return
+        for item in self.refused:
+            item.setdefault("next", None)  # what the person says comes between, as a call does
         if text.startswith("[Request interrupted"):
             if "for tool use" not in text:  # that one follows a refused call, counted there
                 self.count("you:interrupt")
@@ -539,6 +546,8 @@ class Session:
         decided = rec.get("permissionDecision")
         decided = decided if isinstance(decided, dict) else {}
         denial = rec.get("toolDenialKind")
+        if denial == "user-rejected" and STOPPED.search(text[:400]):
+            denial = "cancelled"  # stopped with Esc after it had started: nobody was asked
         # A refusal in the dialog can come with no decision recorded, but only a prompt allows one.
         prompted = denial == "user-rejected" or str(decided.get("source", "")).startswith("user")
         self.count("calls")
@@ -568,7 +577,7 @@ class Session:
             if down:
                 self.count(f"guard-down:{tag}")
             self.keep(f"refused:{tag}", f"{hint_of(name, inp)}\n{text}")
-            self.refused.append({"name": name, "input": inp, "tag": tag, "left": NEXT_CALLS,
+            self.refused.append({"name": name, "input": inp, "tag": tag, "left": NEXT_CALLS, "turn": turn,
                                  "at": self.lines, "day": self.stamp[:10]})
         for risk in risks(name, inp):
             if risk == "push":
@@ -635,8 +644,8 @@ class Session:
     def retried(self, name, inp, made, turn):
         """Settle earlier refusals of this tool: was this call the same one again? A call made
         before the refusal came back (in parallel with it) is no answer to it. `at-once` is the
-        same call with no other call's result seen since: `same` may have done what the guard
-        asked first (loaded the skill, read the file)."""
+        same call with no other call and no word from the person since: `same` may have done what
+        the guard asked first (loaded the skill, read the file)."""
         for item in list(self.refused):
             if item["name"] != name or made < item["at"]:
                 continue
@@ -1056,10 +1065,11 @@ def iso(ts):
 
 
 def since_day(state, days, now):
-    """The first UTC day a run covers: a day before what is already counted ends, or everything."""
+    """The first UTC day a run covers: a day before what is already counted ends, or everything,
+    as after a change of COUNTING, so that `compare` never sets one meaning against another."""
     if days is not None:
         return iso(now - days * DAY)[:10]
-    if state.get("covered"):
+    if state.get("covered") and state.get("counting") == COUNTING:
         return iso(min(state["covered"], now) - DAY)[:10]
     return "0000-00-00"
 
@@ -1086,6 +1096,7 @@ def run(out, days, jobs, now):
     whole = since <= since_day(state, None, now)
     update_state(out, passed=now, covered=now if whole else state.get("covered"), finished=now,
                  error=None, sessions=sessions,
+                 counting=COUNTING if whole else state.get("counting"),
                  files=len(paths), since=since, models=sorted(seen | known),
                  new_models=new or None, upkeep=upkeep({r["cwd"] for r in rows}, today))
     return (f"read {sessions} sessions in {len(paths)} transcripts"

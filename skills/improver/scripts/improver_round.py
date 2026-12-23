@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "hooks"))
 import improver_collect as ic  # noqa: E402
 
 PER_KIND = 30
-FILE_MAX = 60_000  # bytes: one Read call returns it whole
+FILE_MAX = 50_000  # bytes: one Read call returns it whole
 JOBS = 4
 READERS = {  # a kind goes to the first reader whose pattern matches it
     "pushback": re.compile(r"you:|maybe-correction$"),
@@ -38,7 +38,8 @@ READERS = {  # a kind goes to the first reader whose pattern matches it
     "rest": re.compile(r""),
 }
 WHOLE = ("pushback",)
-UUID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")
+UUID = re.compile(r"(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-f])")
+CUT_ID = re.compile(r"[0-9a-f][0-9a-f-]{3,}(?= \[\.\.\.\d+ more chars\])")  # where an excerpt was cut
 
 # Dollars per million tokens: input, 5-minute cache write, 1-hour cache write, cache read, output.
 # platform.claude.com/docs/en/about-claude/pricing, read 2026-12-23.
@@ -66,7 +67,7 @@ def sample(excerpts, whole):
 
 
 def entry(x, labels):
-    text = UUID.sub(lambda m: labels.get(m[0], "<id>"), x["text"])
+    text = CUT_ID.sub("<id>", UUID.sub(lambda m: labels.get(m[0], "<id>"), x["text"]))
     quoted = "\n".join(f"| {line}" for line in text.splitlines())
     return f"### {labels[x['session']]} {x['at']} {x['kind']}\n{quoted}\n\n"
 
@@ -121,9 +122,14 @@ def bundle(args):
               f"{sum(len(t) for t in texts)} characters")
     rows = reading_rows(args.state, args.since)
     sessions = len({r["session"] for r in rows})
-    ic.write_file(out, "counts.md", f"{sessions} sessions since {args.since}, the reading half only\n"
+    days = sorted(r["day"] for r in rows)
+    span = f"{sessions} sessions, {days[0]} to {days[-1]}" if days else "no sessions"
+    ic.write_file(out, "counts.md", f"{span}, the reading half only\n"
                   + "".join(f"{line}\n" for line in ic.metric_lines(ic.tally(rows))))
-    print(f"counts.md: {sessions} sessions")
+    print(f"counts.md: {span}")
+    if not days or days[0] > excerpts[0]["at"][:10]:
+        print(f"the excerpts go back to {excerpts[0]['at'][:10]}, further than the transcripts the "
+              "counts come from: compare no count with a number of excerpts")
     return 0
 
 
@@ -132,7 +138,7 @@ def usages(path):
     growing, so the largest of each counts."""
     found = {}
     with open(path, encoding="utf-8", errors="replace") as f:
-        for line in f:
+        for number, line in enumerate(f):
             try:
                 msg = json.loads(line).get("message")
             except (ValueError, AttributeError):
@@ -147,8 +153,9 @@ def usages(path):
             now = (u.get("input_tokens") or 0, short,
                    max(0, (u.get("cache_creation_input_tokens") or 0) - short),
                    u.get("cache_read_input_tokens") or 0, u.get("output_tokens") or 0)
-            before = found.get(msg.get("id"), (None, (0,) * 5))[1]
-            found[msg.get("id")] = (str(msg.get("model")), tuple(map(max, before, now)))
+            key = msg.get("id") or number
+            before = found.get(key, (None, (0,) * 5))[1]
+            found[key] = (str(msg.get("model")), tuple(map(max, before, now)))
     return list(found.values())
 
 

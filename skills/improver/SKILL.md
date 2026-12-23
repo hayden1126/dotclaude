@@ -47,8 +47,8 @@ Run it in a session in a checkout of dotclaude. `<skill>` is that checkout's `sk
    - the code as it is now, since a finding may be fixed already;
    - `~/scratch/improver/rejected.md`: something turned down comes back only with new evidence.
 
-   `next try` in `counts.md` reads: `at once`, the same call with nothing in between (the refusal
-   changed nothing); `same`, the same call after others, which may have done what the guard asked;
+   `next try` in `counts.md` reads: `at once`, the same call with no other call and no word from the
+   user in between (the refusal changed nothing); `same`, the same call after others, which may have done what the guard asked;
    `changed`; `dropped`. A guard whose resends are mostly `same` may be working.
 5. **Disprove.** One fresh `reviewer` gets the candidates and the checker's brief below. Price it too.
 6. **Propose.** At most three, in chat, each with: the problem in one plain sentence; its count and

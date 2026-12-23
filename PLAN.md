@@ -1136,8 +1136,8 @@ Finding a problem is cheap and automatic. Changing anything is gated and needs H
    - **Changed:** his corrections are not counted. Read by hand, most hits of a word pattern were
      plain questions, so a hit is only kept as an excerpt for step 2. The counts use what is
      certain: calls he refused, answers that differ from the recommendation, and interrupts.
-   - A refused call sent again unchanged counts as `at-once` when nothing came between, and as `same`
-     when other calls did (2026-12-23). Counted together they misled: most of the long-runs check's
+   - A refused call sent again unchanged counts as `at-once` when no call and no word from him came between,
+     and as `same` otherwise (2026-12-23). Counted together they misled: most of the long-runs check's
      unchanged resends came after the skill it asks for was loaded.
    - It skips scripted sessions (transcript `entrypoint` other than `cli`).
    - It takes Hayden's words the way `skills/exam-prep/scripts/condense.py` does, which drops peer

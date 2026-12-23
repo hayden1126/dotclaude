@@ -55,16 +55,20 @@ class Bundle(RoundTest):
         reading = [r for r in ic.read_jsonl(self.out, "rows.jsonl")
                    if ic.half_of(ic.salt_of(self.out), r["work"]) == "reading"]
         self.assertTrue(0 < len(reading) < 24)
-        self.assertIn(f"{len(reading)} sessions", base.slurp(
+        self.assertIn(f"{len(reading)} sessions, 2026-01-05 to 2026-01-05", base.slurp(
             os.path.join(self.bundle, "counts.md")).decode())
 
     def test_labels_hide_the_session_ids_everywhere(self):
         self.excerpts([("2026-01-05T10:00:00Z", "you:refused", SIDS[0], f"see /x/{SIDS[0]}/y"),
-                       ("2026-01-05T11:00:00Z", "refused:ask-check", SIDS[0], f"and {SIDS[9]}")])
+                       ("2026-01-05T11:00:00Z", "refused:ask-check", SIDS[0],
+                        f"and {SIDS[9]}, session_{SIDS[8]}"),
+                       ("2026-01-05T12:00:00Z", "you:refused", SIDS[1],
+                        f"cut {SIDS[7][:20]} [...9 more chars]")])
         self.assertEqual(self.make()[0], 0)
         text = self.read()
         for sid in SIDS:
             self.assertNotIn(sid, text)
+        self.assertNotIn(SIDS[7][:8], text)
         self.assertIn("see /x/S001/y", text)
         self.assertEqual(text.count("### S001 "), 2)  # one label in both readers' files
 
@@ -108,6 +112,12 @@ class Bundle(RoundTest):
         for line in self.read("pushback").splitlines():
             self.assertFalse(line.startswith(("### S999", "## Do")), line)
 
+    def test_counts_that_start_after_the_excerpts_say_so(self):
+        self.excerpts([("2026-01-02T10:00:00Z", "you:refused", "a", "x")])
+        for i in range(8):  # some lane is in the reading half
+            self.session(f"s{i}", cwd=f"/made/up-lanes/l{i}")
+        self.assertIn("the excerpts go back to 2026-01-02", self.make()[1])
+
     def test_what_it_refuses(self):
         self.assertEqual(self.make()[0], 1)  # no excerpts at all
         self.excerpts([("2026-01-05T10:00:00Z", "you:refused", "a", "x")])
@@ -150,6 +160,8 @@ class Cost(RoundTest):
             ("m1", "claude-opus-5-6", {"cache_creation_input_tokens": 1_000_000}))[1])
 
     def test_nothing_is_priced_at_zero_by_mistake(self):
+        no_id = (None, "claude-opus-5-6", {"input_tokens": 1_000_000})
+        self.assertIn("total $8.00", self.agent(no_id, no_id)[1])
         self.assertEqual(self.agent(("m1", "claude-new-9", {"input_tokens": 5}))[0], 1)
         self.assertEqual(self.agent()[0], 1)  # no usage: not an agent's output file
         self.assertEqual(self.cli("cost", os.path.join(self.tmp, "gone"))[0], 1)
