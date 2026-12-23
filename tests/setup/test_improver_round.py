@@ -16,6 +16,7 @@ sys.path.insert(0, SCRIPTS)
 import improver_round as ir  # noqa: E402
 
 SIDS = [f"{i}{i}abc{i}00-1111-4222-8333-44444444444{i}" for i in range(10)]
+KEPT = "41da7f5, shot-20261223-1405.png, backup-20261223140512, fix-89cebca12345 and 89cebca1-fix"
 
 
 class RoundTest(base.RunTest):
@@ -71,16 +72,17 @@ class Bundle(RoundTest):
                            (1, f"a slice ends {SIDS[4][:20]}"), (1, f"{SIDS[4][12:]} starts one"),
                            (4, f"or ends {SIDS[4][:6]}"), (4, f"{SIDS[4][-9:]} or starts"),
                            (4, f"{SIDS[3][-12:]} is a whole last group"),
-                           (5, "a sha 41da7f5 stays, and shot-20261223-1405.png")))])
-        self.session(SIDS[3], project="scripted", entrypoint="sdk-cli")  # known by its file alone
+                           (5, f"feed-3-{SIDS[2][-12:]} and " + KEPT)))])
+        for sid in SIDS[2:4]:  # known by their files alone
+            self.session(sid, project="scripted", entrypoint="sdk-cli")
         self.assertEqual(self.make()[0], 0)
         text = self.read()
         for sid in SIDS:
             self.assertNotIn(sid, text)
         for piece in (SIDS[7][:8], SIDS[6][:8], SIDS[5][:8], SIDS[4][:6], SIDS[4][-9:],
-                      SIDS[3][-12:]):
+                      SIDS[3][-12:], SIDS[2][-12:]):
             self.assertNotIn(piece, text)
-        self.assertIn("a sha 41da7f5 stays, and shot-20261223-1405.png", text)
+        self.assertIn(KEPT, text)
         self.assertIn("see /x/S001/y", text)
         self.assertIn("see /x/S001/y", self.read("pushback"))  # one label in both readers' files
         self.assertIn("### S001 2026-01-05T11", self.read("guards"))
@@ -138,7 +140,9 @@ class Bundle(RoundTest):
     def test_what_it_refuses(self):
         self.assertEqual(self.make()[0], 1)  # no excerpts at all
         self.excerpts([("2026-01-05T10:00:00Z", "you:refused", "a", "x")])
-        self.assertEqual(self.make("2026-02-01")[0], 1)  # none in the window
+        rc, _, err = self.make("2026-02-01")  # none in the window
+        self.assertEqual(rc, 1)
+        self.assertIn("collect` if", err)
         self.assertFalse(os.path.exists(self.bundle))
         self.assertEqual(self.cli("bundle", "--since", "2026-01-01", "--state", self.out, "--out",
                                   os.path.join(base.REPO, "no-such-bundle"))[0], 1)

@@ -41,8 +41,8 @@ READERS = {  # a kind goes to the first reader whose pattern matches it
 }
 WHOLE = ("pushback",)
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-# One cut at either end. Eight digits and a dash are a date.
-PART = re.compile(r"(?=[0-9]*[a-f])[0-9a-f]{8}-[0-9a-f-]*|[0-9a-f-]*-[0-9a-f]{12}")
+PART = re.compile(r"[0-9a-f]{8}-[0-9a-f-]*|[0-9a-f-]*-[0-9a-f]{12}")  # one cut at either end
+SHAPED = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-")  # no date or sha
 HEAD = re.compile(r"^[0-9a-f]{4,12}")
 TAIL = re.compile(r"[0-9a-f]{4,7}(?=$| \[\.\.\.\d+ more chars\])")
 
@@ -77,11 +77,14 @@ def hider(labels, known):
     tools here print, and what is left of one where an excerpt was cut. known: every session id
     there is, since a short piece can only be told from other hex by comparing."""
     short = {sid[:8]: labels.get(sid, "<id>") for sid in known if UUID.fullmatch(sid)}
-    shorts = re.compile("|".join(map(re.escape, short)) or r"(?!)")
+    ends = {**short, **{sid[-12:]: "<id>" for sid in known if UUID.fullmatch(sid)}}
+    either = re.compile("|".join(ends) or r"(?!)")
 
     def hide(text):
         text = UUID.sub(lambda m: labels.get(m[0], "<id>"), text)
-        text = shorts.sub(lambda m: short[m[0]], PART.sub("<id>", text))
+        text = PART.sub(lambda m: "<id>" if SHAPED.match(m[0]) or any(m[0] in s for s in known)
+                        else m[0], text)
+        text = either.sub(lambda m: ends[m[0]], text)
         text = TAIL.sub(lambda m: "<id>" if any(s.startswith(m[0]) for s in short) else m[0], text)
         return HEAD.sub(lambda m: "<id>" if any(s.endswith(m[0]) for s in known) else m[0], text)
     return hide
@@ -119,13 +122,14 @@ def reading_rows(state, since):
 
 def bundle(args):
     excerpts = [x for x in ic.read_jsonl(args.state, "reading.jsonl") if x["at"][:10] >= args.since]
+    covered = ic.read_state(args.state).get("covered") or 0
+    until = ic.iso(covered) if covered else "an unknown time"
     if not excerpts:
-        raise ic.Failure(f"no excerpts since {args.since} in {args.state}")
+        raise ic.Failure(f"no excerpts since {args.since} in {args.state}, which ends at {until}: run "
+                         "`improver_collect.py collect` if that is before now")
     if os.path.isdir(args.out) and os.listdir(args.out):
         raise ic.Failure(f"{args.out} isn't empty")
     out = ic.private_dir(args.out)
-    covered = ic.read_state(args.state).get("covered") or 0
-    until = ic.iso(covered) if covered else "an unknown time"
     kinds, labels = collections.defaultdict(list), {}
     for x in excerpts:
         kinds[x["kind"]].append(x)
