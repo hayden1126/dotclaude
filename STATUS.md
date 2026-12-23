@@ -12,10 +12,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next (lead): ask-wording's turn** (draft #257, opened again 2026-12-23): it merges main, carries, then asks for the slot for its plain trial (setup, lanes,
-  delegation). Read the log, range and PR text, clear its push ask, give the install go. After its merge: the chain, then `lane open push-lead` (draft #260, parked, last).
+- **Next (lead): push-lead's turn** (draft #260, opened again 2026-12-23): it merges main (README's push-guard and handoff-gate rows conflict: keep both edits), gets that
+  resolution reviewed, carries, runs its plain trial. Then its push ask, install go, merge and chain; then `lane open improver-read` (draft #261, parked, last), and close it after.
   A carry is STATUS.md in one commit, never a merge of this branch: read `git log origin/main..<branch>` before each push go.
-- **Now:** #249 to #256, #258 and #259 merged (#258 stop-timeout, #259 improver-read; `git log --first-parent origin/main`), their lanes closed but improver-read, which stays open for its PR 2. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
+- **Now:** #249 to #259 merged (#257 ask-wording, #259 improver-read; `git log --first-parent origin/main`), their lanes closed but improver-read, whose PR 2 is #261. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
   off as a trial, due 2027-01-25. Also open: tray-spike (no PR; it interviews Hayden, mocks the Tray).
   `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
@@ -64,7 +64,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Backlog (one line each; full text at 580e5e8)
 **Hayden's ideas and features**
-- The setup improver: steps 1 and 2 are in (#250, #259; round 1 done). Lane improver-read's PR 2: `lane ls` names a stale collector. Then the repo improver (PLAN.md).
+- The setup improver: steps 1 and 2 are in (#250, #259; round 1 done). #261: `lane ls` names a stale collector. Then the repo improver (PLAN.md).
 - Left of the setup re-audit (report in Next): REVIEW.md and a CI probe, the friends' kit, strict sandbox.
 - Lane plans that start without Hayden's accept: his yes to the idea; the deploy and database prompt is in (#253).
   Next: check the limits `hooks/outward_guard.py` names, then the ExitPlanMode hook test. Not picked 2026-12-23.
@@ -102,7 +102,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - `hooks/session-title.sh` overwrites a `/rename` (sent to two-machine; not picked).
 - Timed runs sent to the idle machine (two-machine item 5, design only).
 - 76 agent worktrees left (122 removed 2026-12-21): 67 with commits not matched to main, 8 dirty, 1 with notes. Stale worktree admin dirs come back: leave them.
-- #258 (the record mirror copies only what changed): from 2026-12-31 run `improver_collect.py compare --at 2026-12-23`; its case-only rename is untested on a Mac.
+- #258 (the record mirror copies only what changed): from 2026-12-31 run `improver_collect.py compare --at 2026-12-23`; its case-only rename is untested on a Mac. #257 (installed that day): on 2027-01-22 the same compare for refused:ask-check and refused:handoff-gate; if ask-check hasn't dropped, propose taking its item 6 wording out.
 
 **Guards and security** (detail private: sandbox-audit FINDINGS)
 - Design-audit fixes still open: DA12 (rest), DA13, DA1, DA4, DA2, DA14, DA8, DA9, DA6, DA3, DA5.
