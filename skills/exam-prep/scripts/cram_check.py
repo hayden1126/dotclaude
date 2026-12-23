@@ -36,6 +36,12 @@ An order for a student who learns from the lecture recordings (PLAN.md's `- Stud
 FB-031) may name the lecture plan in one line, `**Lecture plan:** practice/lecture-plan.md (<M> min
 over <D> days)` (lecture_check.py checks that file): at most once, after the intro and before
 ## Short plan (with no short plan, before ## Tier 1), in that form. It is text the map leaves out.
+With more than one day left, day lines sit in that same place, one per day (FB-201): `**Day N
+(YYYY-MM-DD, M min):** rows A-B; then <practice paper> (P min)`, the rows (`row A` for one) or the
+practice left out when the day has none. Days number from 1, dates rise, the days take the tier rows
+in order, each once, from the first row still to read (a day that has passed has no line, so nothing
+here tells a skipped first row from a read one) to the last, and M is the day's rows' and practice's
+sum. The map leaves them out too.
 Each line is checked right-stripped, so trailing whitespace never refuses a line's form.
 A cram order in which no row carries a depth label was written before S33: it passes, with one
 WARN line (PRE_S33, FB-015) naming 10-polish as the pass that adds the labels, and assemble.py's map shows
@@ -78,6 +84,7 @@ if sys.platform == "darwin" and sys.version_info < (3, 12):
     sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
 
 import argparse
+import datetime
 import html
 import html.parser
 import os
@@ -131,6 +138,10 @@ READ = re.compile(r"^\*\*Read already:\*\*\s*(.*)$")
 # out (blocks() never reads it).
 LECTURE_PLAN = re.compile(r"^\*\*Lecture plan:\*\* practice/lecture-plan\.md \((\d+) min over (\d+) days?\)\.?$")
 LECTURE_FORM = "**Lecture plan:** practice/lecture-plan.md (<M> min over <D> days)"
+# A day line (FB-201): the tier rows and the practice paper of one day, in the lecture plan line's place.
+DAY = re.compile(r"^\*\*Day (\d+) \((\d{4}-\d\d-\d\d), (\d+) min\):\*\* (?=\S)"
+                 r"(?:rows? (\d+)(?:-(\d+))?)?(?:(?:(?<=\d); )?then (\S.*) \((\d+) min\))?\.?$")
+DAY_FORM = "**Day N (YYYY-MM-DD, M min):** rows A-B; then <practice paper> (P min)"
 NEEDS_FORM = {False: "needs: [§x.y](URL#id), [§p.q](URL#id)", True: "needs: §x.y, §p.q"}
 # A cram order written before S33 carries no label on any row; it builds, with this warning.
 PRE_S33 = ("no row carries an S33 depth label (Know cold, Use, Recognize or Not on <exam>): a cram "
@@ -214,6 +225,39 @@ def notes_links(t):
     return found, odd
 
 
+def check_days(days, minutes):
+    """The problems of the day lines [(line, DAY's match)] against the tier rows' minutes, in order."""
+    bad, taken, last = [], None, None
+    for k, (n, m) in enumerate(days, 1):
+        day, date, total, first, end, _, practice = m.groups()
+        if int(day) != k:
+            bad.append(f"{n}: day {day} where day {k} belongs")
+        try:
+            at = datetime.date.fromisoformat(date)
+        except ValueError:
+            bad.append(f"{n}: {date} is no date")
+        else:
+            if last and at <= last:
+                bad.append(f"{n}: {date} isn't after day {k - 1}'s {last}")
+            last = at
+        got = int(practice or 0)
+        if first:
+            a, b = int(first), int(end or first)
+            if b < a:
+                return bad + [f"{n}: rows {a}-{b} run backwards"]
+            if b > len(minutes):
+                return bad + [f"{n}: row {b} isn't in the tiers, which end at row {len(minutes)}"]
+            if taken is not None and a != taken + 1:
+                bad.append(f"{n}: the day starts at row {a}, where row {taken + 1} is next")
+            got += sum(minutes[a - 1:b])
+            taken = b
+        if got != int(total):
+            bad.append(f"{n}: the day says {total} min, its rows and practice sum to {got}")
+    if taken is not None and taken < len(minutes):
+        bad.append(f"{days[-1][0]}: the day lines stop at row {taken}, and the tiers end at row {len(minutes)}")
+    return bad
+
+
 def check(lines, ids, plain=False, warnings=None):
     """(problems, summary) for the cram order's lines against the notes page's ids; with plain,
     for plain-text notes, whose rows name their section as text. When no row carries a depth
@@ -230,6 +274,7 @@ def check(lines, ids, plain=False, warnings=None):
     practice = False  # inside a practice line's paragraph
     read, read_line = {}, None
     lecture_line = None
+    days = []
     # The short plan's rows and the tiers' are two reading lists: each numbers its rows from 1,
     # reads each section once, and meets a row's needs from its own earlier rows.
     lists = {"short": {"rows": 0, "seen": {}, "wants": []}, "tier": {"rows": 0, "seen": {}, "wants": []}}
@@ -276,6 +321,15 @@ def check(lines, ids, plain=False, warnings=None):
                 bad.append(f"{n}: the **Lecture plan:** line comes after the intro line and before "
                            "## Short plan")
             lecture_line = lecture_line or n
+            continue
+        if t.startswith("**Day "):
+            m = DAY.match(t)
+            if not m:
+                bad.append(f"{n}: a day line is {DAY_FORM}, the rows or the practice left out when the day has none")
+            elif intro is None or short is not None or tiers or section is not None:
+                bad.append(f"{n}: a day line comes after the intro line and before ## Short plan")
+            else:
+                days.append((n, m))
             continue
         r = READ.match(t)
         if r:
@@ -382,6 +436,7 @@ def check(lines, ids, plain=False, warnings=None):
             bad.append(f"{short['line']}: a short plan with no rows")
         elif got != short["minutes"]:
             bad.append(f"{short['line']}: the short plan says {short['minutes']} min, its rows sum to {got}")
+    bad += check_days(days, [m for tier in tiers for m in tier["rows"]])
     total = sum(t["minutes"] for t in tiers)
     if intro is None:
         bad.append("no intro line naming the total and the tiers (<total> minutes in <N> tiers)")
@@ -411,7 +466,8 @@ def check(lines, ids, plain=False, warnings=None):
     if not plain:
         map_block(lines, bad)  # what the notes page's map can't render, by the build's own renderer
     tail = "sections named as text" if plain else f"{len(links)} links into the notes"
-    head = f"short plan {len(short['rows'])} rows, {short['minutes']} min; " if short else ""
+    head = f"{len(days)} days; " if days else ""
+    head += f"short plan {len(short['rows'])} rows, {short['minutes']} min; " if short else ""
     return bad, f"{head}{len(tiers)} tiers, {lists['tier']['rows']} rows, {total} min; {tail}"
 
 

@@ -10,7 +10,7 @@ Range 3 to 7.
 | 2 | 3 + 7 = 10 |
 | 3 | 5 × 10 / 2 = 25 |
 
-**Result:** 25
+**Result:** 25.
 
 ## ex-2-bfs: BFS from S to G
 
@@ -30,7 +30,7 @@ Edges S-A, S-B, A-G, B-G; ties alphabetical.
 | 3 | B | 1 |
 | 4 | G | 2 |
 
-**Result:** visit order S, A, B, G; distance 2
+**Result:** visit order `S`, `A`, `B`, `G`; distance 2.
 
 ## value-codes: 3-letter codes over 26 letters
 

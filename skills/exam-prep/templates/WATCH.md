@@ -1,6 +1,6 @@
 # WATCH: how the watch list is made
 
-Baseline as of 2026-12-11; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 The watch list is a page of explainer videos per idea of the course, best first, with a notes row
 where no video is good (FB-194): `practice/videos.html`, which `scripts/videos.py` builds from
@@ -72,8 +72,9 @@ section; an idea is one row group inside it, mapped to the notes subsections it 
 ## Rows
 
 - **W24. A notes row where no video is good.** Put a notes row (kind `notes`) in its place, in
-  reading order, linked to the live notes page. Give it a concise box (`explain`, STYLE S34's
-  labels in S34's order) when its notes subsection has none.
+  reading order, linked to the live notes page. Give it a concise box (`explain`: a Rule, then
+  STYLE S34's other labels in S34's order, with an Example, after Steps, for its instance) when its
+  notes subsection has none.
 - **W25. A thread line.** Give each row one line on what it picks up from the row before and what
   it sets up for the next.
 - **W26. Differs from your notes.** Give each row its list of differences from the notes, notation
@@ -100,8 +101,8 @@ section; an idea is one row group inside it, mapped to the notes subsections it 
 
 - **W33. Links only.** Link each video; never embed a player (the artifact host blocks embedded
   players).
-- **W34. Private.** Publish the page private, like every artifact, and check its sharing setting
-  (FB-118).
+- **W34. Private.** Publish the page private, like every artifact, and record the sharing the
+  publish result reports (FB-118).
 - **W35. No frames or transcripts in git.** Save no video frame or transcript in the hub's tracked
   files (course and video material is copyrighted, hard rule 5): kept at all, they go under
   `_build/videos/`, which is gitignored. Quote a transcript in an output file only a few words at a

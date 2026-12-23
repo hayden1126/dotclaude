@@ -1,4 +1,4 @@
-<!-- exam-prep template PLAN.md.tmpl. Baseline as of 2026-12-14; changes only via `12-retro`. Drop this line in the hub copy. -->
+<!-- exam-prep template PLAN.md.tmpl. Baseline as of 2026-12-22; changes only via `12-retro`. Drop this line in the hub copy. -->
 # PLAN: {{COURSE}} {{EXAM}} prep
 
 Approved: not yet
@@ -15,9 +15,9 @@ exam-format statement are in `CLAUDE.md`. This plan points to both and restates 
 ## Decisions
 
 Each line ends with its source: the student, `Ed #N`, `<file>:<line>`, or (default). The Review
-view and Notes lines are the two exceptions: scripts read them as written (`assemble.py` the
-first, `notes_size.py` the second), so each ends at its value, and its source is the student's
-answer to `00-intake` question 5 or 7, or `11-next-exam`'s 5 or 8.
+view, Notes and Sections by exam lines are the exceptions: scripts read them as written
+(`notes_size.py` the Notes line, `assemble.py` the others), so each ends at its value. The first
+two's source is the student's answer to `00-intake` question 5 or 7, or `11-next-exam`'s 5 or 8.
 The Timed practice line lists both groups that exist, the staff practice papers first, each
 group the most exam-like first, and holds only that list or `none: <why>`, then its source; the cram order gives
 one line, after the last reading tier, to the first set it lists whose MANIFEST.md row isn't
@@ -30,14 +30,18 @@ first (`00-intake` question 9, `11-next-exam` question 11, FB-127): the build st
 is published, for the student's comments. The stop happens once: STATUS's `Pilot: <unit> done`
 line clears it, and the relaunched build runs the other units without stopping (`06-site`'s "A
 pilot for a new format").
+The Knows line is what the student already knows (`00-intake` question 10, FB-032); a reopen keeps it.
+
 
 - Scope authority: {{<WORK: the document or set that mirrors the exam, e.g. PE1> mirrors the exam, so scope and the mocks follow it | full coverage, mock shapes beyond the review}} ({{SOURCE}})
 - Sources: the `in` rows of `MANIFEST.md`; `reserved` and `out` rows are never opened, but for the graded previous exam's `out` row, read once into its shape file (`11-next-exam` step 4, FB-182) ({{SOURCE}})
 - Cheat sheet: {{allowed, as CLAUDE.md states | not allowed}} ({{SOURCE}})
 - Review view: {{<N> minutes of reading | none: a sheet is allowed | none: the student declined it}}
 - Notes: {{<N> minutes of reading | none: caps only}}
+- {{ONLY ON A PAGE SEVERAL EXAMS SHARE (`11-next-exam` step 4): Sections by exam: <exam> from §<the page's first section>; <this exam> from §<N+1>}}
 - Study: {{notes | lectures}} ({{SOURCE}}{{LECTURES: , watched at <speed>x}})
 - Pilot: {{none | <unit>, then a stop for comments}} ({{SOURCE}})
+- Knows: {{<languages read easily>; courses: <names> | not asked}} ({{SOURCE}})
 - Watch list: {{yes | yes, with the student's links: <URL>, ... | no}} ({{SOURCE}})
 - Mocks: {{none: built on request | <slug>, ...: the mocks the student asked for}} ({{SOURCE}})
 - Timed practice: {{the staff practice papers: <doc ids>; the sets the student hasn't attempted: <doc ids> | none: <why, e.g. no staff papers and every set attempted>}} ({{SOURCE}})
@@ -48,7 +52,7 @@ pilot for a new format").
 - Checker: {{what is computable: arithmetic, search traces, executed queries, rule derivations | nothing is computable, so review leans on cited sources and the cold solver}} ({{SOURCE}})
 - Priority if time runs short: notes page, then cheat sheet{{MOCKS: , then the mocks the Mocks line names}}{{WATCH LIST: , then the watch list}} (default)
 - Publishing: private artifacts only; a deploy anywhere else waits for the student's go after review (default)
-- Walk-throughs, quizzes and questions: on request, during the build too, within `09-tutor`'s limits while STATUS's `Build running` line stands (notes fixes wait for its end); polish passes: after the build (default)
+- Walk-throughs, quizzes, topics taught and questions: on request, during the build too, within `09-tutor`'s limits while STATUS's `Build running` line stands (notes fixes wait for its end); polish passes: after the build (default)
 
 ## Deliverables
 
@@ -78,7 +82,7 @@ spawn, and spawn unnamed.
 | 02 extract | {{N}} agents | {{DECK SPLITS: one whole deck per agent; decks over P pages split at a section divider, 3-page overlap}} | `_build/extract/<name>.md`, and `_build/solutions/<name>.md` beside each extract holding a solved set's blocks (a multi-set answers file's agent writes each set's file and one for its own pages) |
 | 03 backbone | main | {{EXPECTED SECTIONS, final cut set by the extracts}} | `_build/backbone.md` |
 | 04 write | {{N}} writers, or the main session alone (two or three short sections, `04-write`) | one per backbone section | `notes/NN-<slug>.md` |
-| 05 verify | main, {{N}} section reviewers, {{N}} checklist auditors, {{N}} cold readers (one per two or three sections) | | fixes applied single-threaded |
+| 05 verify | main, {{N}} section reviewers, {{N}} checklist auditors, {{N}} cold readers (one per two or three sections) | | one writer per file for the fixes, merged by main |
 | 06 site | {{N}} converters, then main | | the notes page |
 | 07 cheat sheet, or the Review view | {{SHEET: main, {{N}} content gap scanners, then 1 question-type scanner, then 1 auditor | REVIEW VIEW: main | NEITHER: skipped}} | {{the sheet, if allowed | the Review view, <N> minutes of reading | skipped: no sheet allowed and no Review view}} | `cheatsheet/`, or the `.rv` tags in `notes/` and `_build/frag/` |
 | 08 practice | {{MOCKS: {{N}} mock writers (the harder set's included), then 1 cold solver per mock, then }}1 cram order auditor{{WATCH LIST: , then 1 watch list ranker per topic, a cut-loss reviewer per topic with a cut and 1 annotator per topic}} | {{QUESTION SHAPES}} | `practice/` |

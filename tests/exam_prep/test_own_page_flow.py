@@ -50,14 +50,14 @@ EXAMPLES = '''    section("ex-1-range", "Summing 3 to 7")
     row(1, f"{n} terms")
     row(2, f"{a} + {b} = {ends}")
     row(3, f"{n} x {ends} / 2 = {n * ends // 2}")
-    emit(f"\\n**Result:** {n * ends // 2}")
+    emit(f"\\n**Result:** {n * ends // 2}.")
     section("value-codes", "3-letter codes over 26 letters")
     emit(f"**Result:** {26 ** 3}")
     section("ex-4-cut", "A two-edge cut")
     cut = {"s-a": 3, "s-b": 2}
     emit(", ".join(f"{e} ({c})" for e, c in cut.items()))
     emit(" + ".join(map(str, cut.values())) + f" = {sum(cut.values())}")
-    emit(f"\\n**Result:** {sum(cut.values())}")
+    emit(f"\\n**Result:** no flow's value exceeds {sum(cut.values())}.")
 '''
 
 # The self-test keeps the archived exam's assertions beside this exam's.
@@ -220,7 +220,7 @@ RANGES_EXAMPLE = '''    section("ex-5-range", "Summing 4 to 9")
     emit(f"{n} terms")
     emit(f"{a} + {b} = {ends}")
     emit(f"{n} x {ends} / 2 = {n * ends // 2}")
-    emit(f"\\n**Result:** {n * ends // 2}")
+    emit(f"\\n**Result:** {n * ends // 2}.")
 '''
 
 
@@ -259,12 +259,8 @@ class OwnPageFlow(unittest.TestCase):
         self.write("notes/exam1/02-graphs.md", GRAPHS)
         self.write("_build/frag/exam1/sec2.html", GRAPHS_HTML)
         shutil.copytree(os.path.join(SITE, "_build", "img"), self.path("_build/img"))
-        # The fixture's fragments have In short boxes its notes lack: fidelity.py compares the two.
+        # §3's and §4's fragments have In short boxes their notes lack: fidelity.py compares the two.
         for rel, after, items in (
-                ("notes/exam1/01-counting.md", "## 1.1 Sums of a range {#sec-1-sums}\n",
-                 "> - **Rule:** the first n integers sum to \\(\\frac{n(n+1)}{2}\\).\n"
-                 "> - **Why:** pairing the first term with the last gives pairs of equal sums.\n"
-                 "> - **Trap:** a range from a to b has \\(b - a + 1\\) terms, not \\(b - a\\).\n"),
                 ("notes/03-flows.md", "**Depth:** Use\n",
                  "> - **Rule:** every node but s and t passes on all the flow it takes in.\n"
                  "> - **Trap:** an edge into s takes value away from the flow.\n"),
@@ -458,7 +454,7 @@ class OwnPageFlow(unittest.TestCase):
         # The new section is compared with the checker like any other, though it teaches what an
         # archived one does.
         wrong = ("notes/05-ranges.md", "> **Result:** 39.", "> **Result:** 38.",
-                 ["_build/verify/compare_notes.py"], "ex-5-range: the notes print 38 where the checker has 39")
+                 ["_build/verify/compare_notes.py"], 'ex-5-range: the Result reads "38."')
         coverage = [os.path.join(SKILL, "scripts", "coverage_check.py")]
         docs = ["D8", "D9", "D10", "HW1", "HW2", "HWS"]
         self.return_hw1()
@@ -494,7 +490,7 @@ class OwnPageFlow(unittest.TestCase):
         r = subprocess.run(["python3", "-I", "_build/verify/compare_notes.py"], cwd=self.hub,
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("ex-1-range: the notes print 26 where the checker has 25", r.stdout)
+        self.assertIn('ex-1-range: the Result reads "26."', r.stdout)
 
 
 if __name__ == "__main__":

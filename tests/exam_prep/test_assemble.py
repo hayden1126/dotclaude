@@ -32,6 +32,9 @@ its first h3, an unreadable line, and a view over its minutes are refused; the m
 a section such a banner takes out and a subsection whose Depth line reads Not on <exam> (its h3
 and box) are left out of the view and its minutes, and every build with the view
 prints its minutes in one line.
+PLAN.md's Sections by exam line puts each section's exam on it, escaped, one not written yet
+leaving no trace; a line off its form, given twice, or not starting at the first section and rising
+is refused.
 A concise box builds and joins the Review view; one before the first h3, after other text, twice
 in a subsection, nested, not one list of labelled items, or with a label unknown, repeated or out
 of order is refused, as is class rv on it. A slide-image figure has its img/ file embedded as a
@@ -908,6 +911,23 @@ class AssembleTest(unittest.TestCase):
             h.write("PLAN.md", plan)
         return h
 
+    def test_the_sections_by_exam_line_labels_each_section(self):
+        for plan, want in (("- Sections by exam: Quiz <1> from §1; Exam 1 from §2\n", ["Quiz &lt;1&gt;", "Exam 1"]),
+                           ("- Sections by exam: Quiz 1 from §1; Exam 1 from §3\n", ["Quiz 1", "Quiz 1"]),
+                           ("# Plan\n", [])):
+            with self.subTest(plan=plan):
+                h = self.cram_hub(plan=plan)
+                rc, out = h.run()
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(re.findall(r'<section data-exam="([^"]*)" class="note"', h.page()), want)
+        for plan, needle in (("- Sections by exam: Quiz 1 §1-§1\n", "one `- Sections by exam:` line, `<exam> from §<N>"),
+                             ("- Sections by exam: Quiz 1 from §1\n- Sections by exam: Exam 1 from §2\n",
+                              "one `- Sections by exam:` line"),
+                             ("- Sections by exam: Exam 1 from §2\n", "starts at the page's first section, §1"),
+                             ("- Sections by exam: Quiz 1 from §1; Exam 1 from §1\n", "its numbers rise")):
+            with self.subTest(plan=plan):
+                self.assertRefused(self.cram_hub(plan=plan), needle)
+
     def test_the_cram_block_is_rendered_from_the_cram_order_and_opens_the_map(self):
         h = self.cram_hub()
         rc, out = h.run()
@@ -1294,6 +1314,9 @@ class AssembleTest(unittest.TestCase):
     BOX = ('<div class="concise"><ul>\n<li><strong>Rule:</strong> widgets nest \\(n\\) deep.</li>\n'
            '<li><strong>Trap:</strong> a gadget is no widget.</li>\n</ul></div>\n')
 
+    TABLE = ('<div class="tbl-wrap"><table><thead><tr><th>Method</th><th>Cost</th></tr></thead>'
+             '<tbody><tr><td>stack</td><td>\\(k\\)</td></tr></tbody></table></div>\n')
+
     def boxed(self, box=None, after='<h3 id="sec-1-basics">1.1 Basics</h3>\n'):
         return SEC1.replace(after, after + "  " + (self.BOX if box is None else box), 1)
 
@@ -1307,6 +1330,22 @@ class AssembleTest(unittest.TestCase):
         section = assemble.Tree(self.boxed()).root["kids"][0]
         shown = [e["tag"] + "." + e["attrs"].get("class", "") for e in assemble.review_parts(section)]
         self.assertEqual(shown, ["h2.", "h3.", "div.concise"])
+
+    def test_a_box_after_its_small_case_with_a_table_and_two_traps_builds(self):
+        # S34: the box follows the text that builds its rule; its table comes first, and Trap repeats.
+        li = '<li><strong>{}:</strong> x.</li>'
+        box = ('<div class="concise">' + self.TABLE + '<ul>'
+               + "".join(map(li.format, ("Letters", "Why", "Needs", "Gets", "Trap", "Trap", "Answer form")))
+               + '</ul></div>\n')
+        after = '<div class="callout def"><div class="lab">Definition</div><p>x</p></div>\n'
+        
+        text = after + "<p>Two nests of three widgets.</p>\n"
+        for b in (box, '<div class="concise">' + self.TABLE + '</div>\n'):
+            h = self.cram_hub(plan="- Review view: 5 minutes of reading\n", cram=None,
+                              sec1=SEC1.replace(after, text + b, 1))
+            rc, out = h.run()
+            self.assertEqual(rc, 0, out)
+            self.assertIn(b.strip(), h.page())
 
     def test_a_subsection_not_on_the_exam_leaves_the_review_view_whole(self):
         # Its Depth line reads Not on <exam>: its h3, its box and any rv block in it stay out; the
@@ -1347,24 +1386,60 @@ class AssembleTest(unittest.TestCase):
         shown = [e["attrs"].get("id", "") for e in assemble.review_parts(assemble.Tree(loose).root["kids"][0])]
         self.assertIn("sec-1-cut", shown)
 
+    def test_a_script_end_in_a_figure_script_refused(self):
+        for js in ('var f=["<p>a</SCRIPT>"];', 'var f=["<!-- x"];'):
+            with self.subTest(js):
+                h = self.cram_hub(plan="", cram=None)
+                h.write("_build/frag/step-figs.js", js)
+                self.assertRefused(h, "frag/step-figs.js: holds `</script` or `<!--`")
+        h.write("_build/frag/step-figs.js", 'var f=["\\u003c/script>"];')
+        rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+
+    def test_a_source_file_named_like_a_subscript_builds(self):
+        h = self.hub()
+        self.assertIn("d1-widgets.pdf", MANIFEST)
+        h.write("MANIFEST.md", MANIFEST.replace("d1-widgets.pdf", "L_01.pdf"))
+        rc, out = h.run()
+        self.assertEqual(rc, 0, out)
+        self.assertIn(">L_01.pdf<", h.page())
+
+    def test_a_plain_subscript_refused(self):
+        def hub(inner):
+            return self.cram_hub(plan="", cram=None, sec1=SEC1.replace("<p>x</p>", inner))
+        for bad, sub in (("<p>costs 2 times x_i</p>", "x_i"), ("<p>the <em>y_k</em> term</p>", "y_k"),
+                         ('<figure id="fig-1-m"><svg viewBox="0 0 9 9"><text>x_i rows</text></svg></figure>', "x_i")):
+            with self.subTest(bad):
+                self.assertRefused(hub(bad), f"subscripts typed as plain text: {sub}: write one as math")
+        for good in ("<p>\\(2 \\cdot x_i\\), <code>x_i</code>, max_len, My_Id and a__b</p>", "<pre><code>x_1 = 2</code></pre>",
+                     '<figure id="fig-1-m"><svg viewBox="0 0 9 9"><text>x<tspan class="sm" dy="3">i</tspan></text></svg></figure>',
+                     '<figure id="fig-1-m"><svg viewBox="0 0 9 9"><text class="mono">x_id</text></svg></figure>'):
+            with self.subTest(good):
+                rc, out = hub(good).run()
+                self.assertEqual(rc, 0, out)
+
     def test_a_concise_box_out_of_form_refused(self):
         li = '<li><strong>{}:</strong> x.</li>'
         bad = [
             (SEC1.replace('<h3 id="sec-1-basics">', self.BOX + '<h3 id="sec-1-basics">'),
-             "a concise box before the section's first h3"),
-            (self.boxed(after='<div class="callout def"><div class="lab">Definition</div><p>x</p></div>\n'),
-             "a concise box after other text under sec-1-basics"),
+                          "a concise box before the section's first h3"),
             (self.boxed(self.BOX + self.BOX), "a concise box twice under sec-1-basics"),
             (self.boxed('<div class="callout key concise"><div class="lab">Key rule</div></div>\n'),
-             "that isn't one <ul> of labelled items"),
+             "that isn't a table, a <ul> of labelled items, or the table then the <ul>"),
             (self.boxed('<div class="concise"><ul>' + li.format("Rule") + '</ul><p>x</p></div>\n'),
-             "that isn't one <ul> of labelled items"),
+             "that isn't a table, a <ul> of labelled items, or the table then the <ul>"),
             (self.boxed('<div class="concise"><ul><li>Rule: x</li></ul></div>\n'),
              "an item that doesn't open with <strong>Label:</strong>"),
             (self.boxed('<div class="concise"><ul>' + li.format("Idea") + '</ul></div>\n'),
              "an item that doesn't open with <strong>Label:</strong>"),
             (self.boxed('<div class="concise"><ul>' + li.format("Trap") + li.format("Rule") + '</ul></div>\n'),
-             "labelled Trap, Rule: each label at most once, in the order Rule, Why, Steps"),
+             "labelled Trap, Rule: each label but Trap at most once, in the order Rule, Letters, Why"),
+            (self.boxed('<div class="concise"><ul>' + li.format("Rule") + '</ul>' + self.TABLE + '</div>\n'),
+             "that isn't a table, a <ul> of labelled items, or the table then the <ul>"),
+            (self.boxed('<div class="concise">' + self.TABLE * 2 + '</div>\n'),
+             "that isn't a table, a <ul> of labelled items, or the table then the <ul>"),
+            (self.boxed('<div class="concise"><ul>' + li.format("Trap") + '</ul></div>\n'),
+             "with neither a table nor a Rule"),
             (self.boxed('<div class="concise"><ul>' + li.format("Why") + li.format("Why") + '</ul></div>\n'),
              "labelled Why, Why"),
             (self.boxed('<div class="concise"><ul></ul></div>\n'), "with no items"),

@@ -1,6 +1,6 @@
 # 01 Ingest
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 Ingest puts every source the plan names on disk under `<root>`, renders each in-scope page to an
 image and its text, counts everything from disk into `MANIFEST.md`, and pulls Ed. The main session
@@ -21,6 +21,7 @@ needs a Python module that isn't installed (`markdown`, say), run it with
 - A `reserved` row is copied raw and never rendered, extracted or opened (FB-023). An `out` row
   needs no copy.
 - Exam-details files and syllabi are copied as they are.
+- **A file list exported from a course site** may hold only the page of the list on screen: ask the student for every page of each folder, and compare the count with the site's.
 - **A new export zip** (the course site's files downloaded again as one archive): unpack it into
   `sources/incoming/<date>/` (gitignored with the rest of `sources/`), never over the copies
   already there, and compare each file's SHA-256 with its copy in `sources/` (`sha256sum
@@ -45,7 +46,7 @@ needs a Python module that isn't installed (`markdown`, say), run it with
 
 | Source | Do | Never |
 |---|---|---|
-| PDF (slides, homework, solutions) | `bash <skill>/scripts/render_pdf.sh <file> <doc-id> [first last]`: one PNG and one text file per page under `_build/pages/<doc>/` and `_build/text/<doc>/`. A row scoped to `PDF pp.A-B` renders only those pages. It lists the thin pages: their text layer is a few hundred characters, so extractors must view the image (L03). | Treat the text layer as the whole page. |
+| PDF (slides, homework, solutions) | `bash <skill>/scripts/render_pdf.sh <file> <doc-id> [first last]`: one PNG and one text file per page under `_build/pages/<doc>/` and `_build/text/<doc>/`. A row scoped to `PDF pp.A-B` renders only those pages. It lists the thin pages: their text layer is a few hundred characters, so extractors must view the image (L03). When it stops because poppler can't open a page, run the `mutool` repair it names into `sources/`, compare the two files' text (`mutool draw -F txt`), and point the MANIFEST row at the repaired copy. | Treat the text layer as the whole page. |
 | reveal.js deck (a slide site) | `curl -sSL <deck url> -o sources/lectures/<name>.html`, with the exact host in the command's `allowed_domains` (L02). Then `python3 -I <skill>/scripts/reveal_slice.py map <file>`: the fragment (`#/h` or `#/h/v`) is the slide number citations use. When diagrams are images rather than inline SVG, list them with `python3 -I <skill>/scripts/reveal_slice.py images sources/lectures/<name>.html --base <deck url> -o _build/slices/<name>-images.tsv` (each `src`, its URL, and its path under `sources/lectures/<name>_files/`), then fetch them with `while IFS=$'\t' read -r src url dest; do curl -g -fsSL --create-dirs "$url" -o "$dest"; done < _build/slices/<name>-images.tsv`, every image host in `allowed_domains` (`-g` turns off curl's URL globbing, through which a crafted src could write outside the folder; never name the variable `path`, which zsh ties to `PATH`). | WebFetch: it returns a model's summary, dropping formulas and slide numbers (FB-040, L01). |
 | Word (`.docx`) | `pandoc -t gfm --wrap=none --extract-media=_build/media/<doc> <file> -o _build/text/<doc>.md`. Tables stay tables and Word equations become TeX (L08). View the extracted images. | Read the docx's XML by hand. |
 | Ebook (EPUB, a PDF book, a reader the student logs into) | Hand off to the ebook-extract skill, which keeps page markers for citation. | Summarize chapters. |
@@ -68,7 +69,8 @@ using its value: `RENDER_DPI=300 bash <skill>/scripts/render_pdf.sh <file> <doc-
 Fill each row's Pages from disk: `pdfinfo` for a PDF, the `slides:` total on the first line of
 `map` for a deck (vertical slides included), the page markers for an ebook (FB-044). Then count again across all rows and compare with any count already written
 in STATUS or the plan: a total written from memory has been wrong before. Record printed
-slide numbers next to PDF pages wherever the two differ (L04). Fill each row's Notes as
+slide numbers next to PDF pages wherever the two differ (L04), reading the printed number from the
+page's own text or image, never assuming it from the page count or a slide's title. Fill each row's Notes as
 `<what it is>[; <remark>]`, what the source is in a few words ("Lecture 4: search") first, and its
 By, as the template's legend says: the page's source key shows both.
 

@@ -1,12 +1,12 @@
 # 09 Tutor
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 The student studies with the hub: walks through a set one part at a time, takes a true-or-false
-quiz, or asks about the material. The main session tutors and only answers; every change to the
+quiz, has a topic taught, or asks about the material. The main session tutors and only answers; every change to the
 notes or a sheet goes to a dispatched writer, on the student's yes (hard rule 9). It runs when the
 student asks, any time after `06-site` (or `05-verify` with plain-text notes), and on the cram
-night inside `08-practice` step 8's rules. Where a walk-through or a quiz stands, and which
+night inside `08-practice` step 8's rules. Where a walk-through, a quiz or a topic stands, and which
 approved patches wait, lives in `_build/logs/tutor.md` and one STATUS line, so a fresh session
 picks it up.
 
@@ -25,7 +25,7 @@ picks it up.
   `ed-pull` re-pull waits too, since the build may be reading the digest: name the `pending` rows
   and ask the question now, and re-pull once the build has ended.
 - STATUS: the notes page's URL and every other artifact's (FB-008), its `Tutor:` line, and
-  `_build/logs/tutor.md` for where the last walk-through or quiz stopped (the log wins over a
+  `_build/logs/tutor.md` for where the last walk-through, quiz or topic (`## Taught:`) stopped (the log wins over a
   Tutor line it has moved past). When the student says where they are ("we finished Q1 and Q2,
   start with Q3a"), their word wins: log it.
 - PLAN.md's Checker line; MANIFEST.md's Answers and Key columns; hub
@@ -47,7 +47,7 @@ picks it up.
   the notes, the sheets, `_build/verify/` and STATUS, and from `08-practice` step 2 its window shows
   mocks and answers. Any end of a build removes the line (hard rule 1). Read STATUS for the line
   before each part, quiz item and answer, so a tab open since before the build finds it. While it
-  stands, a walk-through, a quiz or a question runs in a session of its own, never the build's,
+  stands, a walk-through, a quiz, a topic taught or a question runs in a session of its own, never the build's,
   within these limits:
   - it leaves `_build/verify/` alone: a set with no values file yet waits for the build's end
     unless its official solutions are extracted (Step 3), and so does a part that needs the
@@ -97,6 +97,8 @@ picks it up.
 
 - "Walk me through HW2", "next", "3c": the walk-through (Step 3).
 - "Quiz me on the true or false": the quiz (Step 4).
+- "Teach me X", "I haven't seen X", "start from the top of the cram order": "Teach me a topic"
+  (after Step 4).
 - A question, a screenshot, "explain", "be even clearer": an answer, and a patch when it shows a
   gap (Step 5). On the cram night a question runs Step 5 too (`08-practice` step 8).
 - "The solutions are out": Step 6.
@@ -247,6 +249,33 @@ List the items in the log first (set and part ids, in order). Then per item:
 4. The next item, unless the student asks something first (Step 2).
 
 At each set's end, its score in the reply and the log: verdicts right, and reasoning right.
+
+## Teach me a topic
+
+FB-200. The student hasn't learned the topic yet; the notes are the source and the chat is the
+teacher.
+
+1. **Open in five lines at most:** the topic's subsections, how deep the exam goes in each (its
+   Depth line), and what to skip and why. Start at the first idea the rest needs, never at the
+   top-ranked row.
+2. **One mechanism a reply, about 200 words**, in the notes' order (STYLE S34): the problem, a case
+   small enough to count by hand, each number traced, then the rule. Say who holds what and where each step
+   runs. Define every term, letter and library call at its first use. Compare to what PLAN.md's
+   `Knows:` line says the student knows, and before the first code in a language that line doesn't
+   name, give a one-screen primer of what the code uses. When the notes have a figure for it, link
+   its subsection and say what to look at.
+3. **One check a reply**, at its end. It stands alone, says the form of the answer (a number, one
+   sentence), and can be skipped. After side questions (Step 5 answers them), post the pending
+   check again in full. While a mock is untaken or a build runs, no check is a true or false: it could
+   be a mock's own (Step 4).
+4. **"I don't get it"** restarts from the problem with a smaller case, never with a longer reply.
+5. **Done** when each subsection from item 1 was taught or named as skipped. Offer a set's part on
+   the topic next (Step 3).
+
+Short of time: a one-screen summary per topic with no checks, the untaught topics the exam tests
+first. Every answer keeps Step 5.1's three checks and its limits: numbers from the checker (during
+a build, only cases the committed notes hold), and with a sheet, where each fact sits on it. Never urge the student to rest, stop or leave, and never state a time of theirs they didn't give; the day plan is fine. A practice set with no answer sheet to fill in: say where it is,
+which parts to do, where to write the answers and how they will be graded.
 
 ## Step 5: Questions and patches
 
@@ -508,8 +537,9 @@ answers file's row, which may solve several sets.
 
 ## Step 7: The log and the session's end
 
-- `_build/logs/tutor.md` holds one section per walk-through or quiz, `## HW2 walk-through (<date>)`
-  or `## Quiz: HW1, mock exam1-1 (<date>)`: its answer source, then a table, one row per part, `|
+- `_build/logs/tutor.md` holds one section per walk-through, quiz or topic taught, `## HW2 walk-through (<date>)`
+  or `## Quiz: HW1, mock exam1-1 (<date>)`, or `## Taught: <topic> (<date>)`, whose rows are the
+  topic's subsections, State `taught`, `skipped` or `open`: its answer source, then a table, one row per part, `|
   Part | State | What went wrong | Patch |`, with State one of `right`, `partial`, `wrong`,
   `hinted`, `solution shown`, `reset`, `waiting`, `open` or `helped` (a part
   answered during a timed sit, as "A timed sit" below says, FB-199); a quiz's rows hold the verdict and the reasoning instead, and
@@ -545,8 +575,8 @@ answers file's row, which may solve several sets.
   `| Question | Section | Gap |`, the question in a few words, the subsection the answer cites
   and the gap it exposed or `none`. Its Patterns and Pending patches lines are written as the
   gaps surface (Step 5.2 and 5.6, FB-166), not at the session's end (FB-199).
-- STATUS keeps one line, `Tutor: <set> <walk-through or quiz>, next <part>; <N> patches pending
-  (_build/logs/tutor.md)`, current as each part closes. A timed sit writes its sit form, `Tutor:
+- STATUS keeps one line, `Tutor: <set> <walk-through or quiz>, next <part>; <N> patches
+  pending (_build/logs/tutor.md)` (a topic: `Tutor: teaching <topic>, next §N.M; ...`), current as each part closes. A timed sit writes its sit form, `Tutor:
   <paper> timed sit, learning pass` with a `helped` part (FB-199), else `Tutor:
   <paper> timed sit, clean`. It is never the next-step line: routing and the cram night own that.
 - When every part of a set has been attempted or its solution shown, in walk-throughs and quizzes

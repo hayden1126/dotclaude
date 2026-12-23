@@ -1,6 +1,6 @@
 # 03 Backbone
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 The backbone turns source-ordered extracts into the notes' plan: concept order, every section
 number, title and link id, the conventions, the figures, how each part is tested, and a coverage
@@ -38,10 +38,9 @@ worked example; definitional material stays brief. Mark each section `concise` o
 **Depth labels and word ceilings** (STYLE S33, S35). Give each subsection its depth label in its
 row's Depth cell: Know cold, Use, Recognize or Not on <exam>, from CLAUDE.md's exam-format
 statement, or `inferred` with the reason; its writer opens the subsection with that label. Each
-label has a fixed word cap, whatever the hours: Know cold 900, Use 600, Recognize 150 (its Depth
-line, its concise box and its How it's tested line, plus its figure when the section is
-`Diagram-taught: yes`), Not on <exam> 150; the Must-know list has none. The caps are unmeasured starting values, about half of round 3's
-medians, which a later retro tunes. Then write each section's word ceiling on its own line under
+label has a fixed word cap, whatever the hours: Know cold 550, Use 350, Recognize 120 (S35), Not on
+<exam> 150; the Must-know list has none. Two sections rewritten in S34's form set the first two;
+how a whole course fits them is unmeasured, and a later retro tunes them. Then write each section's word ceiling on its own line under
 its table, `- Words: <W>`, W the smaller of:
 
 - its subsections' caps added up, leaving out the Must-know list and every `Not on <exam>`
@@ -63,6 +62,11 @@ against the section's capped subsections' words summed, every `##` subsection bu
 Must-know list, which has no cap, counts toward no ceiling, and a `Not on <exam>` subsection, kept
 and never cut (FB-121), counts toward none either; its words over its 150 cap are reported as a
 note.
+
+**The small cases** (S34). The section's `Small cases:` line names, for each Know cold and Use
+subsection, the case it opens on: its data (small enough to count by hand), the methods or steps
+it shows, and its `fig-` id, or `table` or `code` where there is nothing to draw. Two subsections
+that build on each other use one case. Fresh numbers, as for a worked example (S7).
 
 **Worked examples per depth** (S35). The section's `Worked examples:` line lists at most S35's
 count for each subsection's label: one for Know cold, at most one for Use, none for Recognize or
@@ -106,12 +110,12 @@ sweep, then a cut (STYLE S11).
 1. **The mechanism sweep.** Section by section, list every candidate in the backbone's Mechanism
    sweep table, one row each: every mechanism whose parts pass data (a pipeline whose stages hand
    values on), every construction whose count or shape matters, every comparison of two
-   structures, and every trace of a drilled procedure; the slides' own diagrams for the section are candidates too
+   structures, every trace of a drilled procedure, and every small case to be drawn (step 2); the slides' own diagrams for the section are candidates too
    (FB-062). Each row is kept or cut, with a short reason: a redundant, decorative or out-of-scope
    slide diagram is cut freely, since the slides' diagrams are candidates, not a quota.
 2. **Diagram-taught.** Mark each section `Diagram-taught: yes` when its slides teach it through
    diagrams (cite them), else `no`, on the line beside its Figures line. A `yes` section keeps at
-   least one figure and leads with it. An older section this run doesn't sweep (a reopened hub's,
+   least one figure and leads with it, as its first subsection's small case. An older section this run doesn't sweep (a reopened hub's,
    one `11-next-exam`'s source path leaves as written, or one a `10-polish` figure pass over other
    sections leaves) that has no line gets
    `- Diagram-taught: pre-S11` (FB-015): `coverage_check.py` passes it with a warning naming
@@ -160,13 +164,17 @@ about the exam itself (what it will ask, its format, what it stresses) cites the
 exam-format statement or an item in the Ed digest's tag sections (staff-authored, or an endorsed
 answer), never a student signal or a guess (FB-012).
 
-## Step 7: Generate the worked examples
+## Step 7: Generate the worked examples and small cases
 
-Generate only the examples the backbone lists, within step 2's count per depth label (S35).
+Generate only the examples and small cases the backbone lists (step 2).
 Worked examples use fresh numbers, not the homework's (FB-071). Their data and every trace come
 from the checker (`python3 -I _build/verify/examples.py` writes
 `_build/verify/examples.out.md`): a hand-picked input has been unsolvable or degenerate, and hand
-traces were wrong seven times in one run (L50). If the generator runs for minutes, stop and fix it
+traces were wrong seven times in one run (L50). Each example's section prints its `**Result:**` on one
+line, in the notes' own Markdown (names in backticks, math in LaTeX, or plain Unicode math in plain-text notes), since the notes
+paste it as it stands. A small case with a number in it is a
+`value-<slug>` section holding its data and one `**Result:**` line per count, written as the notes
+write it (`2 × 5 × 7 = 70`), which `compare_notes.py` then looks for in the notes. If the generator runs for minutes, stop and fix it
 (constant-time membership, flushed output; L51). When nothing in the course is computable, the
 writers make the examples and `05-verify`'s reviewers check them against the cited sources.
 

@@ -1,6 +1,6 @@
 # 06 Site
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 The site is one long notes page, `_build/notes.html`, built from the verified notes and published
 as a private artifact (FB-110). Converters turn each notes file into an HTML fragment in parallel;
@@ -36,7 +36,8 @@ for):
 - `_build/frag/step-<fig-id>.html`: the figure, in CHASSIS.md's step-through form (its SVG,
   caption, `.fig-controls` buttons and status line), showing the first frame;
 - `_build/frag/step-figs.js`: every handler, `window.NotesFig['<fig-id>']`, with the frames
-  embedded as data;
+  embedded as data, each `<` in it written `\u003c` (`json.dumps(frames).replace("<", "\\u003c")`):
+  a `</script>` in a frame would end the page's script, and `assemble.py` refuses one;
 - `_build/frag/steps.json`: what the browser check expects of each figure,
   `{"<fig-id>": [{"act": "<mode>", "frames": <presses of Next to the last frame>, "final": "<text
   the last frame shows>"}]}`, one entry per mode (`act` left out for a figure with one).
@@ -143,13 +144,15 @@ rerun from step 1.
 
 ## Step 6: Publish
 
-- Publish `_build/notes.html` with the Artifact tool, private (FB-110), then check its sharing
-  setting (FB-118), and put the URL in STATUS. Every artifact's STATUS line, this one's and each
-  later one's (a sheet, a mock page, the watch list), records its owner account and its sharing
-  state beside the URL (`<URL> v2, owner <account>, private`), so a later session knows before
-  it tries whether it can republish there.
+- Publish `_build/notes.html` with the Artifact tool, private (FB-110), and put the URL in STATUS.
+  Every artifact's STATUS line, this one's and each later one's (a sheet, a mock page, the watch
+  list), records its owner account and its sharing beside the URL (`<URL> v2, owner <account>,
+  sharing: private`), so a later session knows before it tries whether it can republish there. The
+  sharing is copied from what the publish result, or a read of the artifact after it, reports, never from what was asked for
+  (FB-118); when neither reports it, write `sharing: not reported`. A page that turns out shared more
+  widely than private: tell the student at once, since only they can change it.
 - When the URL can't be updated (another account owns it, or the session has no write access to
-  it), publish a new private artifact instead, check its sharing as above, and lead the hand-off
+  it), publish a new private artifact instead, record its sharing as above, and lead the hand-off
   with the new link, first in the message, said to replace the old one. In STATUS the new line
   takes the URL's place, and the old URL stays on a line of its own marked `stale since <date>:
   <why>`, so no session republishes there or sends the student to it (FB-118, L30).
@@ -170,7 +173,7 @@ rerun from step 1.
   "$(wslpath -w <path>)"` with the sandbox off, since it starts a Windows program; its exit status
   1 is normal, not a failure (L76).
 - A reopen that put the new exam's notes on a page of their own (`11-next-exam` question 10,
-  FB-183) publishes that page as a new private artifact, its sharing checked as above, only while
+  FB-183) publishes that page as a new private artifact, its sharing recorded as above, only while
   STATUS has no notes page line for this exam. Once it has one (the relaunch after a pilot, which
   published the first, or a later patch), the page republishes to that URL, as the first bullet
   says. Never over the earlier exam's page: that page keeps its URL, on STATUS's `Earlier exams:`
@@ -187,7 +190,7 @@ rerun from step 1.
 ## A pilot for a new format
 
 When the build uses a format the student hasn't seen (a new layout, a product the skill doesn't
-ship), the pilot is offered with the plan's questions (`00-intake` step 3, question 9; at a
+ship, or the notes' form, STYLE S34, while the profile has no `Notes form (S34)` line), the pilot is offered with the plan's questions (`00-intake` step 3, question 9; at a
 reopen, `11-next-exam` step 3, question 11), since nothing is asked after approval (FB-127): one
 unit built and published first, then a stop for the student's comments, folded into the format's
 rules before the other units' writers start. The student decides; PLAN.md's Decisions log it,
@@ -211,7 +214,8 @@ the `Build running` line comes out (hard rule 1).
 On the comments, the session the student gives them in (SKILL.md, "Where you are": no stage runs
 before this) writes them into the format's rules (the hub's
 file that defines the format, or `_build/STYLE.md` and `_build/CHASSIS.md` for a layout), has the
-pilot unit fixed to them, and clears the stop in STATUS: it adds the line `Pilot: <unit> done,
+pilot unit fixed to them, adds `- Notes form (S34): seen <date>` to the profile when the pilot
+showed that form (`00-intake`, "The profile"), and clears the stop in STATUS: it adds the line `Pilot: <unit> done,
 comments folded <date>` and sets the next-step line to `04 step 3, the units after the pilot`,
 and, on a reopened hub, also sets the `Reopened build:` line to `done through 03` (`11-next-exam`'s
 "The build on a reopened hub"). Then it commits and launches the build again in its own session, as `00-intake`

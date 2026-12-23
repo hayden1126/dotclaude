@@ -16,7 +16,9 @@ whitespace-normalised with a space after the colon, as the other readers read it
 and its cap is CAPS's for that label, whatever the hours.
 
 Prints, per section, its words and minutes and its ceiling (or `no ceiling`), then each
-subsection over its cap (id, label, words, cap, how far over), each subsection with no Depth line
+subsection with no concise box (`no box`, a Must-know list and a Not on <exam> one aside), each
+Know cold or Use one whose box comes before any text (`box first`: S34 puts a small case before
+it), each subsection over its cap (id, label, words, cap, how far over), each subsection with no Depth line
 (`cap unknown`, its words; a Must-know list, id ending -must-know, has no cap and isn't listed),
 and the section over its ceiling. The ceiling holds what 03-backbone summed into it: the words of
 the section's capped subsections (every `##` subsection but a -must-know one and one whose Depth
@@ -49,11 +51,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import assemble  # noqa: E402
 
 READING_RATE = assemble.READING_RATE  # one rate for the notes and the Review view
-# Words a subsection may hold, by its S33 depth label (S35): unmeasured starting values, about
-# half of round 3's medians, which a later retro tunes.
-CAPS = {"Know cold": 900, "Use": 600, "Recognize": 150, "Not on <exam>": 150}
+# Words a subsection may hold, by its S33 depth label (S35): from two sections rewritten in S34's
+# form, which a later retro tunes on a whole course.
+CAPS = {"Know cold": 550, "Use": 350, "Recognize": 120, "Not on <exam>": 150}
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
+BOX = re.compile(r"^\s*>\s*\*\*In short\s*:\s*\*\*")
 HEAD_ID = re.compile(r"\{#([^\s}]+)[^}]*\}")
 # Read on the whitespace-normalised line, a space after the colon, as assemble.py, fidelity.py, the
 # chassis and verify_page.mjs read /^Depth: Not on \S/ on the rendered line's text.
@@ -72,8 +75,9 @@ def count_words(text):
 
 
 def parse(text):
-    """(title, [subsection]) for one notes file; a subsection is {"id", "label", "words"}, its label
-    a CAPS key or None (no Depth line)."""
+    """(title, [subsection]) for one notes file; a subsection is {"id", "label", "words", "box"},
+    its label a CAPS key or None (no Depth line), its box None (no concise box), "first" (nothing
+    but the Depth line before it) or "after"."""
     title, subs, cur, fence = "", [], None, False
     for line in text.splitlines():
         if FENCE.match(line):
@@ -94,7 +98,11 @@ def parse(text):
         if d:
             cur["label"] = "Not on <exam>" if d.group(1).startswith("Not on") else d.group(1)
     for s in subs:
-        s["words"] = count_words("\n".join(s.pop("lines")))
+        lines = s.pop("lines")
+        s["words"] = count_words("\n".join(lines))
+        at = next((i for i, line in enumerate(lines) if BOX.match(line)), None)
+        before = [line for line in lines[1:at] if line.strip() and not DEPTH_LINE.match(" ".join(line.split()))]
+        s["box"] = None if at is None else "after" if before else "first"
     return re.sub(r"^§\d+\s+", "", title), subs
 
 
@@ -180,6 +188,10 @@ def main(argv=None):
               + (f"ceiling {limit:,}" if limit else "no ceiling"))
         for s in subs:
             cap = CAPS.get(s["label"])
+            if s["box"] is None and not s["id"].endswith("-must-know") and s["label"] != "Not on <exam>":
+                print(f"  no box: {s['id']} has no `> **In short:**` box (S34)")
+            elif s["box"] == "first" and s["label"] in ("Know cold", "Use"):
+                print(f"  box first: {s['id']}, {s['label']}: its small case comes before the box (S34)")
             if cap is None and not s["id"].endswith("-must-know"):
                 print(f"  cap unknown: {s['id']} (no Depth line), {s['words']:,} words")
             elif cap is not None and s["words"] > cap:

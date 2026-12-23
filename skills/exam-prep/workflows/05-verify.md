@@ -1,6 +1,6 @@
 # 05 Verify
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 Nothing reaches the student unverified. Verification has three parts: a checker that computes
 every value the notes print, reviewers who read every section against its sources, and fixes
@@ -54,21 +54,33 @@ derivations.
 ## Step 2: Fill every TODO-VERIFY
 
 Take the list `04-write` put in STATUS (`grep -n TODO-VERIFY notes/*.md` again). For each marker,
-add a `value-<slug>` section to `examples.py` that computes it (a value a worked example prints is
+add a `value-<slug>` section to `examples.py` that computes it and prints it on a `**Result:**` line (a value a worked example prints is
 already there), rerun it, and copy the value from `examples.out.md` over the marker: a rerun then
 reproduces every number the notes print. Then compare every worked example in the notes, and
 every value filled from a `value-` section, with `examples.out.md`, by script, never by eye: a
 number typed by hand has been wrong before (FB-101, L50). Copy
 `<skill>/templates/compare-notes.py` to `_build/verify/compare_notes.py` and set its `FILLED` to
 each `value-` section and the notes file it filled. First `python3 -I
-_build/verify/compare_notes.py --self-test` must print `SELF-TEST OK`: it plants a changed number
-and a swapped visit order into a copy of the notes (a hand-written first version passed both).
+_build/verify/compare_notes.py --self-test` must print `SELF-TEST OK`: it plants a changed number and a swapped
+visit order into a copy of the checker's Results (a hand-written first version passed both), or prints
+`SKIP` where they hold none.
 Then `python3 -I _build/verify/compare_notes.py` must print `NOTES MATCH`; each line it prints
 otherwise names the file and line, the subsection, the example and the values, but for an
 `ARCHIVED <id>: in notes/<slug>/` line: an earlier exam's example or value, its notes archived
-(FB-183), neither compared nor a failure. It reads a trace's
-names only in backticks, as CONVERT.md keeps them, and skips a step's `(recipe step N)` tag (K05),
-which is no value. An `ex-` section of `examples.out.md` that
+(FB-183), neither compared nor a failure. In a worked example only the
+`**Result:**` can fail: it is the checker's, character for character but for line
+breaks and spacing, so paste it, make any change to one in `examples.py`, and
+put a citation in the Conclusion. A `CHECK` line names
+any other value the checker's section doesn't print, or a section with no Result to compare. Settle
+every one: a wrong value is corrected from `examples.out.md`, and a formula's
+constant or a name in quoted code stays. Log `CHECK lines: <n> settled, <m> corrected` in STATUS. A
+`WARN` line names a value the checker prints and the example leaves out: add one a reader would
+miss. For a pilot unit (step 5), the lines that name an example or a value of a unit not written yet
+(`NOT IN THE NOTES`, `NOT IN FILLED`, `no notes file`) are expected: with no other failure the run
+passes, logged in STATUS, and the full run comes once every unit exists. Plain-text notes hold no
+ids, so the script isn't run on them, and each section reviewer compares every Result and filled value
+with `examples.out.md` (step 3), its `{{REVIEWER-CHECKED}}` slot naming the `ex-` sections there that
+hold only their id line. An `ex-` section of `examples.out.md` that
 holds only its id line (a writer-built example, a proof or a sketch, nothing to compute) is not
 compared: the run prints a `<file>:<line> §<subsection> <id>: REVIEWER-CHECKED: ...` line for
 it and counts it on the last line (`NOTES MATCH: N worked examples (M reviewer-checked), ...`)
@@ -145,7 +157,12 @@ order (`08-practice`), with the lecture plan beside it, get the same audit when 
 
 - Check a reviewer's claim before applying it: with the checker when it is computable, otherwise
   by re-reading the cited page (FB-108). A reviewer has been wrong too.
-- The main session applies every fix, one at a time (FB-108). A correction fixes every copy of the
+- One writer per file (FB-108): the main session applies the fixes itself, one at a time. With
+  no mock untaken and no polish pass running, it may instead commit the notes (a writer's worktree starts from the last
+  commit) and send one `writer` per
+  notes file, all at once, each in its own worktree, briefed (the delegation skill's brief) with its one
+  file, its checked fixes word for word and `_build/STYLE.md`, merge the branches one by one and remove each worktree. A fix
+  that touches several files is the main session's, after that wave. A correction fixes every copy of the
   fact: the notes, the Must-know line, a pitfall box, the sheet. Grep for the old value or phrase to
   find them (FB-106), and leave a finished exam's whole archive as it is: every `<exam-slug>/`
   subfolder of `notes/`, `_build/frag/`, `_build/extract/`, `_build/solutions/`, `cheatsheet/` and
@@ -224,7 +241,8 @@ order (`08-practice`), with the lecture plan beside it, get the same audit when 
   (`[D5 p.23]`), outside any code span: `06-site` step 3's `fidelity.py` reads citations by
   MANIFEST.md's Doc id column and fails with no MANIFEST.md (K68), so a fix that cites a source by
   another name is a fidelity failure later.
-- Then rerun `selftest.py` (with a checker) and `linkcheck.py` (plain-text notes: the references
+- Then rerun, with a checker, `selftest.py` and step 2's `compare_notes.py` (a fix can mistype a
+  Result), and `linkcheck.py` (plain-text notes: the references
   by hand, `04-write` step 6). For a pilot unit (`06-site`'s "A pilot for a new format", FB-127;
   no `Pilot: <unit> done` line in STATUS yet), `linkcheck.py --sections <its sections>` runs in
   place of the full run (`04-write` step 5), and the full run comes once every unit exists. Log in
@@ -264,7 +282,9 @@ script (`08-practice`).
 ## Done when
 
 `selftest.py` prints `ALL PASS` with every official part covered (or PLAN.md's Checker line says
-nothing is computable); no `TODO-VERIFY` is left; every blocker and major finding is applied or
+nothing is computable); no `TODO-VERIFY` is left; with a checker,
+`compare_notes.py` prints `NOTES MATCH`, its `CHECK` lines settled (a pilot unit or plain-text
+notes: as step 2 says); every blocker and major finding is applied or
 refuted with evidence in STATUS, and every minor one applied or logged there; `mock_leak.py
 --hub .` prints `QUESTIONS OK` on the notes, or `QUESTIONS OK: no unattempted
 set`, logged in STATUS (step 5);

@@ -1,6 +1,6 @@
 # Lessons: tool and environment gotchas
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 Each lesson was hit in a past run. Ids are stable (`L01`), struck through when retired, never
 renumbered. Evidence ids work as in `feedback-log.md`. The stage column says where a workflow
@@ -82,7 +82,7 @@ should warn about it.
 |---|---|---|---|---|
 | L50 | 03, 05 | Hand-picked example inputs were wrong (an unsolvable start state, a degenerate case), and hand traces were wrong seven times. | Generate examples and their traces from the checker. | B1.G8, B4 (stage 08) |
 | L51 | 03 | A naive example generator ran for minutes (quadratic frontier scans, buffered output). | Constant-time membership; flush output; stop and fix rather than wait. | B1.G7 |
-| L52 | all | A safety classifier can stop a reply on security-course content (attack math). | Restate the answer and continue; it is a false positive. | A1.G13, A2.G8, A3.G1 |
+| L52 | all | A safety classifier can stop a reply or an agent on course content it reads as risky. | Restate the answer and continue. When it stops again, don't reword to get past it: finish what isn't blocked, keep the reviews and partial files on disk, tell the student what is missing, and name the provider's official access route for such work, if it has one. | A1.G13, A2.G8, A3.G1, Q2.C6, Q2.C7, Q2.G2 |
 
 ## Print
 

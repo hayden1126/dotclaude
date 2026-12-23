@@ -82,6 +82,10 @@
   .toc a.sub:hover{color:var(--ink)}
   .toc a.active{color:var(--accent-strong)!important;border-left-color:var(--accent);background:var(--accent-soft);font-weight:650}
   .toc .grp{margin-top:.7rem}
+  /* the exam that added the sections below it (PLAN.md's Sections by exam line) */
+  .toc .exam{margin:1.3rem 0 -.2rem;padding:0 .55rem;font-size:.72rem;font-weight:700;letter-spacing:.06em;
+    text-transform:uppercase;color:var(--ink-soft)}
+  :root[data-notesview="review"] .toc .exam{display:none}  /* its order isn't the page's */
 
   .content{min-width:0;padding:0 clamp(1rem,5vw,3.5rem)}
   /* desktop: text stays clear of the fixed icons (40 px at .75rem from the right edge, C3) */
@@ -226,10 +230,12 @@
   /* a slide-image figure: a cropped slide, never wider than the column */
   figure>img{display:block;max-width:100%;height:auto;margin:0 auto;border-radius:6px}
 
-  /* ---- the concise box that opens a subsection (C6): bold-labelled bullets, the labels hung in
-     a column on wide screens and inline on a phone ---- */
+  /* ---- the concise box of a subsection (C6): a table, bold-labelled bullets or both, the labels
+     hung in a column on wide screens and inline on a phone ---- */
   .concise{border:1px solid var(--hair);border-top:3px solid var(--sec-accent);border-radius:10px;
     background:color-mix(in srgb,var(--sec-accent) 5%,var(--surface));padding:.65rem 1rem;margin:.7rem 0 1.4rem}
+  .concise>.tbl-wrap{margin:0 0 .6rem}
+  .concise>.tbl-wrap:last-child{margin-bottom:0}
   .concise>ul{list-style:none;margin:0;padding:0}
   .concise>ul>li{position:relative;margin:.3rem 0;padding-left:6.6rem;line-height:1.5}
   .concise>ul>li>strong:first-child{position:absolute;left:0;top:.2rem;background:none;padding:0;
@@ -443,9 +449,13 @@
     c.querySelectorAll('.slink').forEach(function(s){s.remove();});
     return c.textContent.replace(/\s+/g,' ').trim(); }
   function build(){
-    var secs=main.querySelectorAll('section.note');
+    var secs=main.querySelectorAll('section.note'), exam='';
     secs.forEach(function(sec){
       var h2=sec.querySelector('h2'); if(!h2) return;
+      if(sec.dataset.exam&&sec.dataset.exam!==exam){
+        exam=sec.dataset.exam;
+        var le=document.createElement('li'); le.className='exam'; le.textContent=exam; toc.appendChild(le);
+      }
       var li=document.createElement('li'); li.className='grp';
       var a=document.createElement('a'); a.href='#'+sec.id; a.textContent=cleanText(h2);
       a.dataset.target=sec.id; li.appendChild(a); toc.appendChild(li); links.push(a);

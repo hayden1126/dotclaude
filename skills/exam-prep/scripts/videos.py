@@ -36,8 +36,8 @@ The data, practice/videos.json (UTF-8 JSON; text is escaped, so markup shows as 
           of short chips, "quiet audio"); a segment also lecture (a lecture key: its by-lecture
           group) and chapter (optional text).
           A notes pick: title (optional, default "Read the notes"), explain (optional concise
-          box: a list of {label, text}, labels from Rule, Why, Steps, Example, Trap, Answer form,
-          in that order, each at most once), and none of the video fields.
+          box: a list of {label, text}, labels from Rule, Letters, Why, Steps, Example, Needs, Gets,
+          Trap, Answer form, in that order, each at most once but Trap), and none of the video fields.
 
 The page: a legend under the title explains the chips; each topic is a section.note (its own
 accent) opening with its intro box; each idea an h3 with a line of links into the notes; each
@@ -77,13 +77,16 @@ if sys.platform == "darwin" and sys.version_info < (3, 12):
 
 import argparse
 import html
-import importlib.util
 import json
 import os
 import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# assemble.py sits beside this script; -I leaves the script's directory off sys.path.
+sys.path.insert(0, HERE)
+import assemble  # noqa: E402
+
 CHASSIS = os.path.join(HERE, "..", "templates", "notes-chassis.html")
 ADDON = os.path.join(HERE, "..", "templates", "videos-addon.html")
 DATA = os.path.join("practice", "videos.json")
@@ -91,7 +94,7 @@ OUT = os.path.join("practice", "videos.html")
 NOTES = os.path.join("_build", "notes.html")
 
 KINDS = {"video": "", "segment": "lecture", "yours": "your pick", "notes": "no good video"}
-LABELS = ["Rule", "Why", "Steps", "Example", "Trap", "Answer form"]
+LABELS = assemble.BOX_LABELS  # one list for the notes' boxes and these
 VIDEO_FIELDS = ("channel", "video_id", "start", "end", "length", "visuals", "why", "flags",
                 "lecture", "chapter")
 VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -104,14 +107,6 @@ NOTES_URL = re.compile(r"^https://[^\s#\"'<>]+$")
 ADJACENT = 10
 TOGGLE = re.compile(r"<!-- REVIEW TOGGLE -->(.*?)<!-- /REVIEW TOGGLE -->", re.S)
 PAGEHEAD = re.compile(r'<header class="pagehead">.*?</header>', re.S)
-
-
-def load_assemble():
-    """assemble.py, for accents(): the topics take the notes page's section hues."""
-    spec = importlib.util.spec_from_file_location("exam_prep_assemble", os.path.join(HERE, "assemble.py"))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 class Problems:
@@ -179,8 +174,9 @@ def check_explain(v, path, bad):
             bad.add(f"{p}.label", f"'{label}' isn't one of {', '.join(LABELS)}")
             continue
         k = LABELS.index(label)
-        if k <= last:
-            bad.add(f"{p}.label", f"'{label}' out of order: the labels go {', '.join(LABELS)}, each once")
+        if k < last or (k == last and label != "Trap"):
+            bad.add(f"{p}.label", f"'{label}' out of order: the labels go {', '.join(LABELS)}, each once "
+                    "but Trap")
             continue
         last = k
         if body is not None:
@@ -559,7 +555,7 @@ def fill(page, has_lectures, title, search, small, head, style, accents, body, s
     return page.replace("<!-- FIGURE SCRIPTS -->", script, 1)
 
 
-def build(top, topics, titles, assemble):
+def build(top, topics, titles):
     body, has_lectures, total = render(top, topics, titles)
     with open(CHASSIS, encoding="utf-8") as f:
         page = f.read()
@@ -614,7 +610,7 @@ def main(argv=None):
         print(f"{n} problem{'' if n == 1 else 's'}; practice/videos.html not written", file=sys.stderr)
         return 1
     top, topics = checked
-    page, total = build(top, topics, titles, load_assemble())
+    page, total = build(top, topics, titles)
     out = os.path.join(args.root, OUT)
     tmp = out + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:

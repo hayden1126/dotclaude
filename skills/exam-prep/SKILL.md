@@ -5,7 +5,7 @@ description: Use when a student is preparing for a course exam (midterm, final, 
 
 # Exam prep
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 ## Overview
 
@@ -26,7 +26,8 @@ scripts through their interpreter, for example `python3 -I <skill>/scripts/linkc
 
 - A new course: "prepare for my midterm", "make study notes for <course>".
 - One product of the pipeline: "make a cheat sheet", "write a mock exam".
-- Study help on a built hub: "walk me through the homework", a quiz on the true/false set.
+- Study help on a built hub: "walk me through the homework", "teach me <topic>", a quiz
+  on the true/false set.
 - Exam facts: "check Ed for exam info".
 - The next exam of a course that already has an exam-prep hub.
 - The retro after a round's exams, in a checkout of the repository that ships this skill.
@@ -87,8 +88,8 @@ route:
   launched with one of those two prompts is that build: it adds its `Build running` line and goes
   on from `04` step 3, as the "a build is running" bullet says;
 - an approved `PLAN.md` for this exam whose STATUS next-step line starts with a stage and step
-  (`08 step 8, the cram night`): that step, and a walk-through, a quiz or a question the student
-  brings there runs `09` inside its rules, and a polish pass `10`, between attempts, as does a new
+  (`08 step 8, the cram night`): that step, and a walk-through, a quiz, a topic to
+  teach or a question the student brings there runs `09` inside its rules, and a polish pass `10`, between attempts, as does a new
   source (a review session's notes, a late `pending` file: `11`'s "A source added to this exam");
 - else an approved `PLAN.md` for this exam: the first unfinished stage that PLAN.md includes,
   judged by what is on disk (FB-002), or on a reopened hub by the `Reopened build:` line (above);
@@ -133,7 +134,7 @@ names (00 runs 01's Ed pull; 02 starts 05's checker).
 | 06 | `workflows/06-site.md` | the notes page, published | `verify_page.mjs` passes, URL in STATUS |
 | 07 | `workflows/07-cheatsheet.md` | sheet HTML and PDF (only if allowed); with no sheet allowed, the notes page's Review view (`.rv` tags in the notes) when PLAN.md gives it minutes | `check_pdf.py` passes; the Review view: `assemble.py` within its minutes, `verify_page.mjs` passes in both views, the notes page republished |
 | 08 | `workflows/08-practice.md` | the cram order with its short plan and timed practice; the lecture plan when PLAN.md says `Study: lectures` (FB-031); mocks, quarantined keys and mock pages when PLAN.md's `Mocks:` line names them (`none: built on request` by default); the watch list when PLAN.md asks for one | `cram_check.py` passes, and `lecture_check.py` with a lecture plan; with mocks, the key script asserts every computable value and the leak check passes; the watch list, when asked: `videos.py` exits 0 and its page's checks pass |
-| 09 | `workflows/09-tutor.md` | walk-throughs, quizzes, notes patches, `_build/logs/tutor.md` | on demand |
+| 09 | `workflows/09-tutor.md` | walk-throughs, quizzes, topics taught, notes patches, `_build/logs/tutor.md` | on demand |
 | 10 | `workflows/10-polish.md` | scan, report, apply on approval | on demand |
 | 11 | `workflows/11-next-exam.md` | the finished exam archived, the templates reconciled, the next exam's MANIFEST and PLAN; a source added to this exam | the next exam's PLAN.md approved and its build launched |
 | 12 | `workflows/12-retro.md` | after a round's exams, in the skill's checkout: the approved skill changes with their ids, header dates, a `CHANGELOG.md` entry and backlog trials | `tests/exam_prep` passes, a review round is minor-only, the pull request is asked for |
@@ -167,7 +168,7 @@ names (00 runs 01's Ed pull; 02 starts 05's checker).
    whether, either happens: `11-next-exam`'s "A source added unverified" (FB-013). Material under
    that banner stays off every sheet and the Review view, out of the mocks' plan, the cram
    order's reading rows and the lecture plan, and
-   out of `09`'s walk-throughs and quizzes while its `Unverified:` STATUS line stands.
+   out of `09`'s walk-throughs, quizzes and topics taught while its `Unverified:` STATUS line stands.
 3. **No hand-computed values.** Every trace, number and key answer comes from a checker that first
    reproduces the official solutions (FB-090, FB-100). When PLAN.md's Checker line says nothing
    is computable, each comes from a cited source, its working shown for the reviewers to redo.

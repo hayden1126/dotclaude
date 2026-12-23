@@ -1,6 +1,6 @@
 # 00 Intake
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 Intake turns "prepare me for this exam" into an approved `PLAN.md` and a hub that a fresh session
 can execute without asking anything. It is the only stage that talks to the student before the
@@ -95,7 +95,8 @@ question text, and list the option it supports first.
 | 6 | **Watch list.** Build a page of explainer videos per idea of the course, best first, with a notes row where no video is good (`08-practice`, "Watch list", FB-194)? Ask for any video links the student already uses: they are ranked with the rest. | Yes, listed first when the course has its lectures on video or its topics are well covered online. / No, listed first otherwise. The student decides. PLAN.md's `Watch list:` line records the answer: `yes`, `yes, with the student's links: <URL>, ...` or `no`. | It costs a wave of searching agents in stage 08, so the student decides it with the rest, up front (FB-020). |
 | 7 | **Reading time.** How many hours will the student spend reading the notes before the exam? | A number of hours, recorded as minutes. / Don't know, or no answer: the caps alone (default). PLAN.md's `Notes:` line records the answer: `<N> minutes of reading`, or `none: caps only`. | Each subsection's word cap holds whatever the answer (STYLE S35); a tight budget lowers each section's word ceiling below its caps (`03-backbone` step 2). The notes stay short in words even with more time. |
 | 8 | **Study mode.** How does the student learn this course: from the lecture recordings, or from the slides or notes? When the course has recordings, are they easy to follow (a clear speaker, clean audio, a good pace)? When they are and the student watches them, at what speed? | Notes-first (default): the build as planned, the notes the place to study. / Lecture-first, when the recordings are easy to follow and the student watches them: the notes are the reference, and `08-practice` step 7 writes a lecture plan beside the cram order (each in-scope lecture with its date, unit, the span worth watching and its minutes at the student's speed, split over the days left, with each concept's depth and what the exam provides beside the lecture that teaches it). PLAN.md's `Study:` line records the answer: `notes` or `lectures`, the speed with its source. | How the student learns decides where the study time goes (FB-031). |
-| 9 | **A pilot.** Only when the plan uses a format the student hasn't seen (a new layout, a product the skill doesn't ship): build and publish one unit first, then stop for their comments before the other units are written (`06-site`'s "A pilot")? Name the unit and its time, measured or `unmeasured`. | No pilot: the build runs as planned. / A pilot of `<unit>`, then a stop for comments. The student decides. PLAN.md's `Pilot:` line records the answer: `<unit>, then a stop for comments` or `none`. With no new format, the question isn't asked and the line reads `none` (default). | Nothing is asked after approval, so a stop for comments is offered here or never (FB-127). |
+| 9 | **A pilot.** Only when the plan uses a format the student hasn't seen (a new layout, a product the skill doesn't ship, or the notes' own form, STYLE S34, while the profile has no `Notes form (S34)` line): build and publish one unit first, then stop for their comments before the other units are written (`06-site`'s "A pilot")? Name the unit and its time, measured or `unmeasured`. | For the notes' form: a pilot of the first section, then a stop for comments (listed first). / No pilot: the build runs as planned. For any other format, no pilot is listed first. The student decides; declining the notes' form's pilot adds the profile's `Notes form (S34)` line, so it isn't offered again. PLAN.md's `Pilot:` line records the answer: `<unit>, then a stop for comments` or `none`. With no new format, the question isn't asked and the line reads `none` (default). | Nothing is asked after approval, so a stop for comments is offered here or never (FB-127). |
+| 10 | **What the student already knows.** Which of the languages and notations the course uses do they read easily (name each one the sources use), and which related courses have they taken? | Each language, as a yes or no. / Courses: open. PLAN.md's `Knows:` line records the answer: `<languages read easily>; courses: <names>`, or `not asked`. | The notes and the tutor compare a new idea to what the student knows, and give an unfamiliar language a one-screen primer first (FB-032). |
 
 If the student narrows scope ("only topic X, go deep"), check the narrowed scope against the
 sources before committing to it, and say what the check found (FB-021).
@@ -125,7 +126,7 @@ student can change it while reviewing:
   names (FB-004), then the watch list when question 6 asked for one.
 - Publishing: private artifacts only. A deploy to the student's own site waits for an explicit go
   after review (FB-114).
-- Walk-throughs, quizzes and questions (`09-tutor`) run on request, during the build too, within
+- Walk-throughs, quizzes, topics taught and questions (`09-tutor`) run on request, during the build too, within
   its limits while STATUS's `Build running` line stands (notes fixes wait for the build's end);
   polish passes (`10-polish`) after the build.
 
@@ -154,8 +155,8 @@ the plan:
   answer goes in its Decisions block with its source: the student, an Ed thread number, the details
   file, or (default), except question 5's name and id, which only the profile holds, and the
   `Review view:` and `Notes:` lines, which scripts read as written, so they end at their value.
-  Its `Study:` line is question 8's answer (FB-031), and its `Pilot:` line question 9's, or
-  `none` when it wasn't asked (FB-127). Its Checker line needs the question documents' text: read them
+  Its `Study:` line is question 8's answer (FB-031), its `Pilot:` line question 9's, or
+  `none` when it wasn't asked (FB-127), and its `Knows:` line question 10's (FB-032). Its Checker line needs the question documents' text: read them
   (`pdftotext`) to decide what is computable.
 
 If plan mode is in use, its file is not durable: the hub's `PLAN.md` is the copy that counts.
@@ -230,7 +231,8 @@ Then tell the student, before they leave the build to run: when STATUS's next-st
 `08 step 8, the cram night`, go to the build window, type `/clear` and then "start the cram
 night", before reading anything else on screen. With PLAN.md's `Study: lectures`, that line also
 names the lecture plan's path and its Day 1 date (`08-practice` step 7.5): start watching on that
-day, which may come before the cram night. When PLAN.md's `Mocks:` line names a mock, tell
+day, which may come before the cram night. When the line gives the cram order a Day 1 date (more than
+one day left, FB-201), do both on that day instead of the night before. When PLAN.md's `Mocks:` line names a mock, tell
 them too: once the build reaches stage 08 (the mock exams), don't look at its window, since it
 writes the mocks' answer keys; follow its progress in `STATUS.md` instead, whose next-step line
 then says so.
@@ -251,6 +253,7 @@ answer back, with the Write tool (the Bash sandbox can't write outside the hub):
 - Sheet engine: <HTML built by the session, or LaTeX the student writes>
 - Name and id on sheets: never printed; a write-in box (FB-132)
 - Never print: <each form of the name, the id: one `check_pdf.py --forbid` each>
+- Notes form (S34): <seen, or pilot declined> <YYYY-MM-DD>
 ```
 
 ## Common mistakes

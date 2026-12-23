@@ -1,6 +1,6 @@
 # STYLE: how the notes are written
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 Content only: pedagogy, wording and structure. The look (layout, palette, components, how figures
 are drawn) is `CHASSIS.md`'s, since the two change at different speeds. A hub keeps a copy in
@@ -15,7 +15,7 @@ from later corrections. A retired rule is struck through and keeps its number. A
 
 - **S1. Pedagogy.** Each section opens with a one-to-three sentence prose intro that frames the
   concept and links back to what it builds on ("Recall from §4 that ..."). A concept is introduced
-  before its first use, and each subsection says how it connects to the next.
+  before its first use, and each subsection's opening ties it to what came before (S34).
 - **S2. Structure over prose.** Short prose mixed with well-enumerated points. A tight hierarchy,
   nested at most three levels, in few words, with each key term bold at its first definition, so a
   reader can map how the ideas relate.
@@ -30,12 +30,10 @@ from later corrections. A retired rule is struck through and keeps its number. A
   needs which property. Never leave an implication arrow ambiguous. Example (a search course):
   "consistent ⇒ f never decreases along a path ⇒ graph-search A* is optimal"; "admissible is
   enough for tree search only".
-- **S6. No redundancy.** The text states the rule, the figure shows the mechanism, the example
-  applies it; none re-explains the others. Back-links and recalls stay: they aren't redundancy.
+- **S6. No redundancy.** Each point is made once, in the part of the subsection S34 gives it.
+  Back-links and recalls stay: they aren't redundancy.
 - **S7. Worked examples** use fresh numbers, never a homework's or a recitation's, with numbered
-  steps and a bold **Result**. An example that runs a numbered recipe (S3) reuses the recipe's
-  step numbers, or tags each of its steps with the recipe step it applies ("Step 2 (recipe step
-  3): ..."), so the reader maps it back (K05, a trial). Their data and traces come from the checker (in a course with
+  steps and a bold **Result**. Their data and traces come from the checker (in a course with
   none, from the cited sources). On the page they are collapsible and closed by default. The
   notes quote a set's official solution only once that set's own MANIFEST row says `attempted`
   (`no, attempted YYYY-MM-DD` or `yes, attempted YYYY-MM-DD`; an answers file's row stays `yes`),
@@ -49,20 +47,23 @@ from later corrections. A retired rule is struck through and keeps its number. A
 - **S9. How it's tested.** Each subsection but the Must-know list has a "How it's tested" line:
   the answer shape the exam asks for and the practice questions that drill it ("Practice: [HW1
   Q2c], [Rec5 Q6]").
-  Pitfall callouts mark the classic mistakes.
+  The classic mistakes are the concise box's Trap lines (S34); a `> **Pitfall:**` callout is only
+  for one that needs more than a line.
 - **S10. Citations and notation.** Cite as `[D5 p.23]`, `[D2 #/14]` or `[HW1 Q2c]`; no external
   slide links (the sources are local). A section of another document is cited in brackets too
   (`[W1 §2.1]`), so it can't be mistaken for one of the notes' own sections. No em dashes. Math
-  in LaTeX: `\( \)` inline, `\[ \]` display. When the student reads in a plain-text tool instead
+  in LaTeX: `\( \)` inline, `\[ \]` display, every subscript included (`\(x_i\)`, never a bare
+  x_i). When the student reads in a plain-text tool instead
   of the page, write for that tool: no LaTeX, pipe tables, cross-references as text.
 - **S11. Diagram first.** A figure is often faster to learn from than words. Every section the
   slides teach through diagrams (the backbone marks it `Diagram-taught: yes`) gets at least one
-  figure and leads with it, right after the concise box (S34): the words annotate the figure.
+  figure and leads with it, as its first subsection's small case (S34): the words annotate the figure.
   Every mechanism whose parts pass data (a pipeline whose stages hand values on), every
   construction whose count or shape matters, and every comparison of two structures gets a drawn
   figure; every trace of a drilled procedure gets a step-through fed by the checker (FB-117). Every axis and every part is
   labelled. A tree or graph example always gets a drawn figure, never ASCII art, and prose that
-  only re-describes a figure goes (FB-115). The slides' diagrams are candidates, not a quota: cut a
+  only re-describes a figure goes (FB-115), while the walk-through that says how to read it stays
+  (S34). The slides' diagrams are candidates, not a quota: cut a
   redundant, decorative or out-of-scope one freely (`03-backbone` step 5 sweeps and cuts). A
   mechanism is redrawn as SVG; a slide's own cropped image is used only for a reference picture
   too costly to redraw (a component photo, a dense schematic), its citation in the caption
@@ -103,9 +104,9 @@ from later corrections. A retired rule is struck through and keeps its number. A
   what is the same, what differs, and why it exists.
 - **S20. Background marked as background.** A derivation that only the slides carry and no
   practice question asks for is marked as background, with that evidence.
-- **S21. Must know.** Every section ends with a "Must know" checklist: one line per point, each
-  linked into the notes (in plain-text notes, S10, each names its subsection), as many points as
-  the exam needs.
+- **S21. Must know.** Every section ends with a "Must know" checklist: one line per subsection,
+  linked to it (in plain-text notes, S10, naming it), saying what to be able to do. It doesn't
+  restate the rule.
 - **S22. Proof techniques.** When the exam asks for proofs, the notes carry a proof-techniques
   block (and so does the cheat sheet).
 - **S23. A pitfall states its exact conditions.**
@@ -131,26 +132,40 @@ from later corrections. A retired rule is struck through and keeps its number. A
   "Written from memory:" line and then a "Provided on the exam:" line, inside the list, where the
   Review view shows them. The notes, the cram order, the lecture plan and the exam-day map
   carry the same label.
-- **S34. The concise box.** Each subsection but the Must-know list opens with a concise box: the
-  rule in a few labelled bullets, read first, with the long explanation behind it (FB-094). Under the
-  subsection's heading (after its Depth line, S33) comes `> **In short:**`, then one
-  `> - **<Label>:** ...` line per label that applies, from **Rule**, **Why**, **Steps**,
-  **Example**, **Trap** and **Answer form**, in that order, each at most once, one or two sentences
-  each (the exact forms are `CONVERT.md`'s "The concise box"). The Example is cut to its numbers;
-  every symbol in the box is defined in the box, since it is read alone; each line keeps its
-  condition and its instance (S18, S23). The full explanation follows the box, and the box never
-  replaces it: each point in the box is taught below it, and the box says nothing the text below
-  doesn't support, but a Recognize subsection holds no text past its box: its Depth line, its box
-  and its How it's tested line, plus its figure when diagram-taught (S35).
-- **S35. Length follows depth.** A Know cold subsection holds its box, its full explanation and
-  its one worked example when the backbone lists one; a Use subsection holds its box, then only what the box can't carry, and at
-  most one worked example; a Recognize subsection is its Depth line, its box and its How it's
-  tested line, plus its figure when the section is taught through diagrams. Each depth has a word cap (`03-backbone`), which holds however much
-  time the student has. Meet a cap by cutting repeats, second examples and background, never a
-  definition, a condition or the tiny instance (S18).
+- **S34. One pass, small case first.** A subsection teaches its idea once (FB-094), and all but a `Not on <exam>` one do it in this order, leaving out a part it has no use for (a mechanism with no count has no formula):
+  1. **The problem**, in plain words: one to three sentences, tied to what came before.
+  2. **A small case**, small enough to count by hand, as a figure (a table or a few lines of code
+     where there is nothing to draw). Methods being compared each get a row of their own: the steps
+     or the code beside the picture, each line with its count.
+  3. **A short walk-through** of the figure, numbered as the figure is, saying what happens at each
+     step and where each number comes from. A count is written as the product of the counts it comes
+     from, in the order the case shows them (2 × 5 × 7, not 10 × 7), and the formula keeps that order.
+  4. **The formula**, built from the small case: each number lined up with the letter that replaces
+     it. A term that isn't obvious (the n + 1 in n(n + 1)/2) is derived on the
+     small case, drawn when it is a layout.
+  5. **The concise box**, `> **In short:**`: the rule as a table or a **Rule** line, in letters,
+     then a line per label that applies, from **Letters**, **Why**, **Steps**, **Needs**, **Gets**,
+     **Trap** and **Answer form**, in that order (the exact form is `CONVERT.md`'s "The concise
+     box"). Trap may repeat, one line each, with its condition and its instance (S23). The box is
+     also read alone, in the Review view, so it defines its own letters. It explains nothing the
+     text above it already explained.
+  6. **How it's tested** (S9).
+  7. **The worked example** at exam size, closed, when the backbone lists one (S7).
+
+  No formula, symbol or new term comes before the small case that shows it. A small case's numbers
+  come from the checker, as a worked example's do (S7). A Recognize subsection has no small case:
+  it is its Depth line (S33), its figure when the section is taught through diagrams, its box and
+  its How it's tested line.
+- **S35. Length follows depth.** A subsection holds at most 550 words for Know cold, 350 for Use
+  and 120 for Recognize, however much time the student has: the text inside a figure isn't counted,
+  the worked example is. A Know cold subsection has one worked example when the backbone lists one, a Use
+  subsection at most one, a Recognize subsection none. Meet a cap by cutting repeats, second
+  examples and background, never a definition, a condition, a step of the walk-through or a
+  derivation (S18); when one of those would have to go, report it, so the main session splits the
+  subsection.
 - **S36. Trace answers as tables.** When the exam's answer is a table (a trace), the worked
   example and the key's answer are that table, one numbered step per row, each row the state after
-  that step; prose steps stay for derivations and proofs (K04, a trial). No row is worked by hand
+  that step; prose steps stay for derivations and proofs (K04). No row is worked by hand
   (hard rule 3, FB-156): a worked example's rows are copied from the checker's run
   (`_build/verify/examples.out.md`), a key's rows, with a checker, are row `value()`s
   (`Q2(a).3`) that `mock_key.py` asserts, and with no checker for that trace, a worked example's

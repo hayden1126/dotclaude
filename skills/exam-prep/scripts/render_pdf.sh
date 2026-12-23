@@ -35,7 +35,16 @@ total=$(pdfinfo "$pdf" | sed -n 's/^Pages:[[:space:]]*//p')
 [[ $total =~ ^[0-9]+$ ]] || { echo "render_pdf.sh: pdfinfo found no page count in $pdf" >&2; exit 3; }
 first=${3:-1} last=${4:-$total}
 [[ $first =~ ^[0-9]+$ && $last =~ ^[0-9]+$ ]] && (( 1 <= first && first <= last && last <= total )) \
-    || { echo "render_pdf.sh: range $first-$last is outside 1-$total" >&2; exit 2; }
+        || { echo "render_pdf.sh: range $first-$last is outside 1-$total" >&2; exit 2; }
+# poppler draws a page it can't open as an empty one and exits 0, so the pages are opened first.
+if unopened=$(pdfinfo -f "$first" -l "$last" "$pdf" 2>&1 >/dev/null | grep -E 'Failed to create page|annotations object'); then
+    sort -u <<< "$unopened" | head -4 >&2
+    echo "render_pdf.sh: poppler can't open those pages of $pdf, so nothing was rendered." \
+         "An annotations object of the wrong type is repaired in a copy:" \
+         "mutool run ${BASH_SOURCE[0]%/*}/fix_annots.js $pdf <repaired.pdf>, then render the copy" >&2
+    exit 3
+fi
+
 
 dpi=${RENDER_DPI:-100}
 [[ $dpi =~ ^[1-9][0-9]{1,3}$ ]] || { echo "render_pdf.sh: RENDER_DPI must be a number from 10 to 9999: $dpi" >&2; exit 2; }

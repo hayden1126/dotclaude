@@ -1,6 +1,6 @@
 # 10 Polish
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 A pass over the verified notes for one kind of failure, or for a scope change that came after the
 build: scan, report, then apply exactly what the student approves (FB-170). It runs only when the
@@ -9,8 +9,7 @@ passes taught (S3 to S7, S24), so a pass checks a skill-built hub against those 
 discovering them again.
 
 A pass changes the notes and the sheets in place, so it runs like a build stage run alone: the
-`Build running` line fences it (hard rule 1), and the main session applies every fix, one at a
-time, as `05-verify` step 5 says. It isn't study Q&A (hard rule 9): a question the student asks
+`Build running` line fences it (hard rule 1), and the main session applies every fix, one at a time. It isn't study Q&A (hard rule 9): a question the student asks
 meanwhile goes to a tutor tab, which runs within `09-tutor` step 1's limits and whose patches wait
 for the pass's end. Before STATUS records `Stage 08 built`, a pass runs in a session of its own;
 from then on, in the cram night's session (`08-practice` step 8, its one tab), between attempts.
@@ -163,7 +162,7 @@ step 1 says.
   - the chassis's exam line, refilled from MANIFEST.md (`06-site` step 1), and its `.lede` reworded
     when it names cut material;
   - each sheet item on cut material goes, the space left blank for the final sheet while a mock
-    is pending, else refilled (`07-cheatsheet`'s "After shipping", FB-140); so does a queued addition on it, a STATUS
+    is pending, else used as `07-cheatsheet`'s "After shipping" says (FB-140); so does a queued addition on it, a STATUS
     final-sheet item struck with why, or a tutor log `sheet line` dropped on the student's word
     (`09-tutor` step 5, "One open patch");
   - the Review view, when PLAN.md gives it minutes: a `.rv` tag on cut material comes off, in the
@@ -193,7 +192,7 @@ step 1 says.
   free). Step 7.4's report names it, so a student whose session ends first asks again.
 
 - **Box.** The main session alone. In each named section's notes file, list every subsection
-  but the Must-know list with no `> **In short:**` box under its heading, and every one with no
+  but the Must-know list and a `Not on <exam>` one with no `> **In short:**` box (`notes_size.py` prints `no box`), and every one with no
   Depth line (S33). When `cram_check.py` warns `PRE_S33`, list the cram order's rows too: each
   takes its label from its subsection's Depth line, once that line exists. When it warns
   `OLD_OUT_OF_TIME`, list the cram order's `**Out of time?**` line: the fix writes the `## Short
@@ -284,11 +283,11 @@ For a length pass the main session first writes the approved Depth cells and `Wo
 the backbone. Then one writer per section file, spawned at once from the
 "Write" brief's "Polish variant", each changing only its own file: a box pass adds the
 approved boxes (S34) and missing Depth lines and changes nothing else; a figure pass adds the
-approved FIG markers, a diagram-taught section's first figure right after its first box, trims
+approved FIG markers, a diagram-taught section's first figure in its first subsection, before the box, trims
 prose that only re-describes a new figure (S11), and takes out the FIG marker of each approved cut,
 rewording any text that points at that figure; a length pass adds the approved Depth lines and
 cuts each listed subsection to its cap and the section to its ceiling by S35's rule (repeats,
-second examples and background; never a definition, a condition or the tiny instance), keeping
+second examples and background; never a definition, a condition, a step or a derivation), keeping
 every id but an approved cut example's, every anchor and citation, and never cutting a `Not on
 <exam>` subsection (FB-121). After a length pass's writers, the main session runs `notes_size.py`
 again: a section or subsection still more than 15% over goes back to its writer, as `04-write`
@@ -318,7 +317,7 @@ box or length pass labels the cram order's rows, and the lecture plan's, from th
    notes or a sheet" item 1, the baseline, before the first change: its hit lines (part ids only) go
    to the pass's baseline file (its log's name with `.baseline.txt` for `.md`), committed with the
    log, which records `baseline taken`.
-3. One fix at a time, as `05-verify` step 5 says, in every copy of the fact that `08-practice`'s
+3. One fix at a time, in every copy of the fact that `08-practice`'s
    "Changing the notes or a sheet" item 2 searches for (the one list of the published products and
    what a change does to each), a new number or trace as step 1 says, never an answer from a set
    whose own MANIFEST.md row lacks `attempted`. While a mock is untaken, each fix is that section's
@@ -345,7 +344,7 @@ box or length pass labels the cram order's rows, and the lecture plan's, from th
    line, PLAN.md's `Review view:` line stays as it is, and `07-cheatsheet`'s "Tag the review" item
    2 runs again to fill the freed budget, with its items 3 and 4 (its republish waits for step
    7.1). In a course with a checker, a length pass also
-   runs `python3 -I _build/verify/compare_notes.py`, which must print `NOTES MATCH`.
+   runs `python3 -I _build/verify/compare_notes.py`, which must print `NOTES MATCH`, its `CHECK` lines settled as `05-verify` step 2 says.
 5. That section's item 4: the questions check when the pass changed the notes or a sheet, `python3 -I
    <skill>/scripts/mock_leak.py --hub .` run by the main session (the script
    builds its file list from MANIFEST.md's attempt marks), and while a mock is untaken the leak compare with the pass's baseline file, never a new
@@ -361,7 +360,7 @@ box or length pass labels the cram order's rows, and the lecture plan's, from th
 One fresh `reviewer` (no model set), from the "Polish reader" brief's fidelity variant, checks each
 applied fix against its approved item and that nothing else in the change alters what the notes say.
 After a length pass it runs on the cut sections, and a cut that drops a definition, a condition,
-the tiny instance (S18), an id, an anchor or a citation is a finding, except the `ex-` id of an
+a step or a derivation (S18), an id, an anchor or a citation is a finding, except the `ex-` id of an
 example the student approved cutting, which goes with its example.
 Write its input first, into a file in the session scratchpad (written again on a resume): `git diff
 <before> HEAD -- <the pass's paths>`. When it reports, log `fidelity review run` and every finding
@@ -398,7 +397,9 @@ dropped. Log `look-back done` once every rejection is settled, before step 7's r
 4. The report to the student: what was applied, anything beyond the list (FB-170; each line
    reworded in another section for a cut figure or a cut example, step 5, among them), anything a stop
    put back, a fidelity review that didn't run, the version, new Review view minutes the pass set
-   (step 5.4, with "say so to change it"), and what to print, compile or paste again.
+   (step 5.4, with "say so to change it"), and what to print, compile or paste again, and
+   where the cram order's day lines came out (`08-practice` step 7), that the next session's opening
+   plans the days left.
 5. Hand off and commit. In that same commit, the `Build running` line goes (hard rule 1) and
    STATUS's `Polish:` line becomes `Polish: <pass> <date>: <n> applied, <m> dropped (<the log>)`,
    written last, so a stop before it still finds the pass's `started` line. Survey the tree with

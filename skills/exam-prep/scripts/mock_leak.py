@@ -53,7 +53,7 @@ every reading keeps its line breaks, so a hit names a line. A hit is either of t
   or two numbers recur by chance, while a copied setup brings its data along. A number is
   digits with an optional decimal part, standing alone: x1, Q3, 10pts and p.17 hold none, and
   3 and 3.0 are the same number. Consecutive matching triples count as one hit.
-Citation brackets (`[D4 p.17]`, `[HW1 Q3a]`) are dropped from both sides first, and so are a
+Citation brackets (`[D4 p.17]`, `[HW1 Q3a]`; with --hub, any of MANIFEST.md's doc ids) are dropped from both sides first, and so are a
 question file's note lines, as the extract brief writes them: `Pages:` with nothing but cites
 after it, `**Shape:**`, `**Conventions:**`, and the closing `Coverage: <range>; N blocks; K image
 only; U flagged unreadable.`: the extract's own notes, not the set's text. Any other line starting
@@ -400,11 +400,18 @@ SHINGLE = 8
 TUPLE = 3
 WORD = re.compile(r"[^\W_]+")
 NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?!\w)")
-CITE = re.compile(r"\[[A-Z][A-Za-z]*\d+[A-Za-z]* [^\]\n]{1,40}\]")
+# A citation bracket, its inside in group 1: any code with a digit, and, on a hub, each of
+# MANIFEST.md's doc ids in any case (a course's codes may hold no digit: ALPHA).
+def cite_pattern(ids=()):
+    alts = "|".join([r"[A-Z][A-Za-z]*\d+[A-Za-z]*"]
+                    + [f"(?i:{re.escape(i)})" for i in sorted(ids, key=len, reverse=True)])
+    return re.compile(r"\[((?:" + alts + r") [^\]\n]{1,40})\]")
+
+
 # A sentence's end: ., ! or ? before a space, a blank line, the line before a heading, a block tag.
 SENTENCE_END = re.compile(r"[.!?](?=\s)|\n[ \t]*\n|\n(?=[ \t]*#)|\x1e")
 # A question file's own note lines (the extract brief's forms), dropped whole, as a list item or
-# bare: `Pages:` with nothing after it but cites (CITE has blanked most already) and separators;
+# bare: `Pages:` with nothing after it but cites (cite_pattern() has blanked most) and separators;
 # a `**Shape:**` or `**Conventions:**` note; the closing `Coverage: <range>; N blocks; K image only
 # (...); U flagged unreadable.` (or an older `0 UNREADABLE.` / `UNREADABLE: none.` tail), read as
 # extract_check.py's COVERAGE reads it (mirrored here, blanks only within the line, so this file needs
@@ -420,7 +427,6 @@ NOTE_LINE = re.compile(
     r"\.?[ \t]*)"
     r")$", re.M)
 HEADING = re.compile(r"^[ \t]*(?:#{1,6}[ \t]|(?:Question|Problem)[ \t]+\d)")
-BRACKET = re.compile(r"\[([A-Z][A-Za-z]*\d+[A-Za-z]* [^\]\n]{1,40})\]")
 QLABEL = re.compile(r"\bQ\d+[a-z0-9.]*\b")
 SUFFIXES = (".md", ".txt", ".tex", ".html", ".htm")
 
@@ -433,7 +439,7 @@ def lines_kept(m):
     return "\n" * m.group(0).count("\n")
 
 
-def reading(path, raw):
+def reading(path, raw, cite):
     """The file's text as its reader sees it, with the same line breaks: tags, scripts, styles
     and comments dropped from HTML (a block tag ends a sentence, a phrasing tag joins its
     neighbours), % comments and command names from LaTeX, and citation brackets from both."""
@@ -448,15 +454,15 @@ def reading(path, raw):
         s = re.sub(r"\\[A-Za-z]+\*?|[{}]", " ", s)
     else:
         s = raw
-    return CITE.sub(" ", INVISIBLE.sub("", s))
+    return cite.sub(" ", INVISIBLE.sub("", s))
 
 
 class Text:
     """A file's words and its numbers by sentence, each with its line."""
 
-    def __init__(self, path, raw, question=False):
-        self.path, self.lines = path, raw.split("\n")
-        s = reading(path, raw)
+    def __init__(self, path, raw, question=False, cite=cite_pattern()):
+        self.path, self.lines, self.cite = path, raw.split("\n"), cite
+        s = reading(path, raw, cite)
         if question:
             s = NOTE_LINE.sub("", s)
         breaks = [m.start() for m in re.finditer("\n", s)]
@@ -487,8 +493,8 @@ class Text:
         the heading's line; never the heading's words."""
         for k in range(n - 1, -1, -1):
             if HEADING.match(self.lines[k]):
-                m = BRACKET.search(self.lines[k]) or QLABEL.search(self.lines[k])
-                return f" ({m.group(1) if m.re is BRACKET else m.group(0)})" if m else f" (under the heading at line {k + 1})"
+                m = self.cite.search(self.lines[k]) or QLABEL.search(self.lines[k])
+                return f" ({m.group(1) if m.re is self.cite else m.group(0)})" if m else f" (under the heading at line {k + 1})"
         return ""
 
 
@@ -512,12 +518,12 @@ def expand(paths):
     return out
 
 
-def load(paths, question=False):
+def load(paths, question=False, cite=cite_pattern()):
     texts = []
     for p in expand(paths):
         try:
             with open(p, encoding="utf-8") as f:
-                texts.append(Text(p, f.read(), question))
+                texts.append(Text(p, f.read(), question, cite))
         except UnicodeDecodeError:
             raise Usage(f"{p} isn't UTF-8 text")
         except OSError as e:
@@ -593,14 +599,15 @@ def hub_main(root, page_paths):
         raise Usage(f"no MANIFEST.md in {os.path.abspath(root)}")
     if not page_paths:
         page_paths = hub_pages(root)
-    pages = load(page_paths)
-    if not pages:
-        raise Usage("no page found")
     checker = extract_check()
     try:
+        cite = cite_pattern(checker.manifest_rows(os.path.join(root, "MANIFEST.md")))
         sets, listed, missing = checker.leak_files(root)
     except (OSError, ValueError) as e:
         raise Usage(f"can't read the hub {os.path.abspath(root)}: {e}")
+    pages = load(page_paths, cite=cite)
+    if not pages:
+        raise Usage("no page found")
     if not sets:
         print("QUESTIONS OK: no unattempted set")
         return 0
@@ -608,7 +615,7 @@ def hub_main(root, page_paths):
         raise Usage(checker.no_text(missing))
     paths = {kind: [os.path.normpath(os.path.join(root, p)) for k, p in listed if k == kind]
              for kind in ("questions", "allow")}
-    return compare(load(paths["questions"], True), load(paths["allow"]), pages)
+    return compare(load(paths["questions"], True, cite), load(paths["allow"], cite=cite), pages)
 
 
 def compare(questions, allowed, pages):
