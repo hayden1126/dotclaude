@@ -38,8 +38,10 @@ READERS = {  # a kind goes to the first reader whose pattern matches it
     "rest": re.compile(r""),
 }
 WHOLE = ("pushback",)
-UUID = re.compile(r"(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-f])")
-CUT_ID = re.compile(r"[0-9a-f][0-9a-f-]{3,}(?= \[\.\.\.\d+ more chars\])")  # where an excerpt was cut
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+PART = re.compile(r"[0-9a-f]{8}-[0-9a-f-]*|[0-9a-f-]*-[0-9a-f]{12}")  # one cut at either end
+HEAD = re.compile(r"^[0-9a-f]{4,11}")
+TAIL = re.compile(r"[0-9a-f]{4,7}(?=$| \[\.\.\.\d+ more chars\])")
 
 # Dollars per million tokens: input, 5-minute cache write, 1-hour cache write, cache read, output.
 # platform.claude.com/docs/en/about-claude/pricing, read 2026-12-23.
@@ -50,6 +52,7 @@ PRICES = {
     "claude-sonnet-5-6": (2, 2.50, 4, 0.10, 10),
     "claude-sonnet-5-5": (2, 2.50, 4, 0.10, 10),
 }
+FAST = 2  # fast mode's price, times the standard one
 
 
 def reader_of(kind):
@@ -66,8 +69,23 @@ def sample(excerpts, whole):
     return sorted(list(newest.values())[:PER_KIND], key=lambda x: x["at"])
 
 
-def entry(x, labels):
-    text = CUT_ID.sub("<id>", UUID.sub(lambda m: labels.get(m[0], "<id>"), x["text"]))
+def hider(labels, known):
+    """A function that takes the session ids out of a text: whole ones, the 8-character form the
+    tools here print, and what is left of one where an excerpt was cut. known: every session id
+    there is, since a short piece can only be told from other hex by comparing."""
+    short = {sid[:8]: labels.get(sid, "<id>") for sid in known if UUID.fullmatch(sid)}
+    shorts = re.compile("|".join(map(re.escape, short)) or r"(?!)")
+
+    def hide(text):
+        text = UUID.sub(lambda m: labels.get(m[0], "<id>"), text)
+        text = shorts.sub(lambda m: short[m[0]], PART.sub("<id>", text))
+        text = TAIL.sub(lambda m: "<id>" if any(s.startswith(m[0]) for s in short) else m[0], text)
+        return HEAD.sub(lambda m: "<id>" if any(s.endswith(m[0]) for s in known) else m[0], text)
+    return hide
+
+
+def entry(x, labels, hide):
+    text = hide(x["text"])
     quoted = "\n".join(f"| {line}" for line in text.splitlines())
     return f"### {labels[x['session']]} {x['at']} {x['kind']}\n{quoted}\n\n"
 
@@ -107,12 +125,15 @@ def bundle(args):
     for x in excerpts:
         kinds[x["kind"]].append(x)
         labels.setdefault(x["session"], f"S{len(labels) + 1:03}")
+    known = {r["session"] for name in ("rows.jsonl", "reading.jsonl")
+             for r in ic.read_jsonl(args.state, name)}
+    hide = hider(labels, known)
     for reader in READERS:
         head, entries = [], []
         for kind in sorted(k for k in kinds if reader_of(k) == reader):
             picked = sample(kinds[kind], reader in WHOLE)
             head.append(f"- {kind}: {len(picked)} of {len(kinds[kind])}\n")
-            entries += [entry(x, labels) for x in picked]
+            entries += [entry(x, labels, hide) for x in picked]
         folder = ic.private_dir(os.path.join(out, reader))
         texts = list(pages(["".join(["Excerpts here, of all since ", args.since, ":\n", *head, "\n"]),
                             *entries]))
@@ -127,9 +148,9 @@ def bundle(args):
     ic.write_file(out, "counts.md", f"{span}, the reading half only\n"
                   + "".join(f"{line}\n" for line in ic.metric_lines(ic.tally(rows))))
     print(f"counts.md: {span}")
-    if not days or days[0] > excerpts[0]["at"][:10]:
-        print(f"the excerpts go back to {excerpts[0]['at'][:10]}, further than the transcripts the "
-              "counts come from: compare no count with a number of excerpts")
+    if gone := labels.keys() - {r["session"] for r in rows}:
+        print(f"{len(gone)} of {len(labels)} sessions with excerpts are not in the counts (their "
+              "transcripts are gone): compare no count with a number of excerpts")
     return 0
 
 
@@ -139,10 +160,14 @@ def usages(path):
     found = {}
     with open(path, encoding="utf-8", errors="replace") as f:
         for number, line in enumerate(f):
-            try:
-                msg = json.loads(line).get("message")
-            except (ValueError, AttributeError):
+            if not line.strip():
                 continue
+            try:
+                rec = json.loads(line)
+            except ValueError as e:
+                raise ic.Failure(f"{path}, line {number + 1} doesn't parse: is the agent still "
+                                 "running?") from e
+            msg = rec.get("message") if isinstance(rec, dict) else None
             if not isinstance(msg, dict) or not isinstance(msg.get("usage"), dict):
                 continue
             if msg.get("model") == "<synthetic>":
@@ -155,7 +180,8 @@ def usages(path):
                    u.get("cache_read_input_tokens") or 0, u.get("output_tokens") or 0)
             key = msg.get("id") or number
             before = found.get(key, (None, (0,) * 5))[1]
-            found[key] = (str(msg.get("model")), tuple(map(max, before, now)))
+            rate = FAST if u.get("speed") == "fast" else 1
+            found[key] = (str(msg.get("model")), tuple(map(max, before, (n * rate for n in now))))
     return list(found.values())
 
 

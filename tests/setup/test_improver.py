@@ -215,14 +215,20 @@ class Commands(unittest.TestCase):
 
         said = {"type": "user", "timestamp": "2026-01-05T10:00:00Z", "origin": {"kind": "human"},
                 "message": {"content": "yes, go ahead"}}
-        a, b, no = ("Write", "/a"), ("Write", "/b"), {"toolDenialKind": "permission-rule"}
+        a, b, e = ("Write", "/a"), ("Write", "/b"), ("Edit", "/e")
+        no = {"toolDenialKind": "permission-rule"}
         for case, recs, want in (
                 ("nothing between", [*turn(1, a, **no), *turn(2, a)], {"at-once": 1}),
                 ("two at once", [*turn(1, a, b, **no), *turn(2, a, b)], {"at-once": 2}),
+                ("two tools at once", [*turn(1, a, e, **no), *turn(2, a, e)], {"at-once": 2}),
+                ("two, one by one", [*turn(1, a, b, **no), *turn(2, a), *turn(3, b)],
+                 {"at-once": 1, "same": 1}),
+                ("another write first", [*turn(1, a, **no), *turn(2, b, a)], {"same": 1}),
+                ("another write after", [*turn(1, a, **no), *turn(2, a, b)], {"at-once": 1}),
                 ("a read between", [*turn(1, a, **no), *turn(2, ("Read", "/a")), *turn(3, a)],
                  {"same": 1}),
                 ("his word between", [*turn(1, a, **no), said, *turn(2, a)], {"same": 1}),
-                ("its own message's later call", [*turn(1, a, **no), *turn(1, ("Write", "/z")),
+                ("its own message's later call", [*turn(1, a, **no), *turn(1, ("Read", "/z")),
                                                   *turn(2, a)], {"at-once": 1}),
                 ("another tool in the resend's message", [*turn(1, a, **no), *turn(2, ("Edit", "/a"), a)],
                  {"same": 1}),

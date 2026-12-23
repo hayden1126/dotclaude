@@ -15,7 +15,7 @@ SCRIPTS = os.path.join(base.REPO, "skills", "improver", "scripts")
 sys.path.insert(0, SCRIPTS)
 import improver_round as ir  # noqa: E402
 
-SIDS = [f"0000000{i}-1111-4222-8333-444444444444" for i in range(10)]
+SIDS = [f"{i}{i}abc{i}00-1111-4222-8333-44444444444{i}" for i in range(10)]
 
 
 class RoundTest(base.RunTest):
@@ -63,14 +63,22 @@ class Bundle(RoundTest):
                        ("2026-01-05T11:00:00Z", "refused:ask-check", SIDS[0],
                         f"and {SIDS[9]}, session_{SIDS[8]}"),
                        ("2026-01-05T12:00:00Z", "you:refused", SIDS[1],
-                        f"cut {SIDS[7][:20]} [...9 more chars]")])
+                        f"cut {SIDS[7][:20]} [...9 more chars]"),
+                       ("2026-01-05T13:00:00Z", "emdash:commit", SIDS[1], f"node{SIDS[6]}and"),
+                       ("2026-01-05T13:00:00Z", "emdash:commit", SIDS[1], f"a stop {SIDS[5][:8]}, b"),
+                       *(("2026-01-05T13:00:00Z", "you:refused", SIDS[i], text) for i, text in (
+                           (1, f"a slice ends {SIDS[4][:20]}"), (1, f"{SIDS[4][12:]} starts one"),
+                           (4, f"or ends {SIDS[4][:6]}"), (4, f"{SIDS[4][-9:]} or starts"),
+                           (5, "a sha 41da7f5 stays")))])
         self.assertEqual(self.make()[0], 0)
         text = self.read()
         for sid in SIDS:
             self.assertNotIn(sid, text)
-        self.assertNotIn(SIDS[7][:8], text)
+        for piece in (SIDS[7][:8], SIDS[6][:8], SIDS[5][:8], SIDS[4][:6], SIDS[4][-9:]):
+            self.assertNotIn(piece, text)
+        self.assertIn("a sha 41da7f5 stays", text)
         self.assertIn("see /x/S001/y", text)
-        self.assertEqual(text.count("### S001 "), 2)  # one label in both readers' files
+        self.assertEqual(text.count("see /x/S001/y") + text.count("### S001 2026-01-05T11"), 2)  # one label in both readers' files
 
     def test_a_kind_goes_to_one_reader(self):
         kinds = {"you:interrupt": "pushback", "maybe-correction": "pushback",
@@ -112,11 +120,9 @@ class Bundle(RoundTest):
         for line in self.read("pushback").splitlines():
             self.assertFalse(line.startswith(("### S999", "## Do")), line)
 
-    def test_counts_that_start_after_the_excerpts_say_so(self):
-        self.excerpts([("2026-01-02T10:00:00Z", "you:refused", "a", "x")])
-        for i in range(8):  # some lane is in the reading half
-            self.session(f"s{i}", cwd=f"/made/up-lanes/l{i}")
-        self.assertIn("the excerpts go back to 2026-01-02", self.make()[1])
+    def test_excerpts_the_counts_leave_out_are_named(self):
+        self.excerpts([("2026-01-02T10:00:00Z", "you:refused", s, "x") for s in ("a", "b")])
+        self.assertIn("2 of 2 sessions with excerpts are not in the counts", self.make()[1])
 
     def test_what_it_refuses(self):
         self.assertEqual(self.make()[0], 1)  # no excerpts at all
@@ -155,6 +161,10 @@ class Cost(RoundTest):
         # 4 + 0.1 x 20 + 1 x 0.20 + 0.1 x 5 + 0.1 x 8, the message counted once
         self.assertIn("total $7.50", out)
 
+    def test_fast_mode_costs_double(self):
+        self.assertIn("total $8.00", self.agent(
+            ("m1", "claude-opus-5-6", {"input_tokens": 1_000_000, "speed": "fast"}))[1])
+
     def test_an_unsplit_cache_write_takes_the_dearer_price(self):
         self.assertIn("total $8.00", self.agent(
             ("m1", "claude-opus-5-6", {"cache_creation_input_tokens": 1_000_000}))[1])
@@ -163,6 +173,9 @@ class Cost(RoundTest):
         no_id = (None, "claude-opus-5-6", {"input_tokens": 1_000_000})
         self.assertIn("total $8.00", self.agent(no_id, no_id)[1])
         self.assertEqual(self.agent(("m1", "claude-new-9", {"input_tokens": 5}))[0], 1)
+        with open(os.path.join(self.tmp, "cut.jsonl"), "w") as f:
+            f.write('{"message": {"id": "m1", "usage": {"input_to')
+        self.assertEqual(self.cli("cost", f.name)[0], 1)
         self.assertEqual(self.agent()[0], 1)  # no usage: not an agent's output file
         self.assertEqual(self.cli("cost", os.path.join(self.tmp, "gone"))[0], 1)
 

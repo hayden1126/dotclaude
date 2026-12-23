@@ -483,11 +483,7 @@ class Session:
                 if isinstance(b, dict) and b.get("type") == "tool_use":
                     inp = b.get("input") if isinstance(b.get("input"), dict) else {}
                     self.uses[str(b.get("id"))] = (str(b.get("name")), inp, self.lines, turn)
-                    for item in self.refused:
-                        if turn != item["turn"]:  # not the refused call's own message
-                            item.setdefault("next", turn)
-                        if b.get("name") != item["name"]:  # an edit sent along with the plan again
-                            item["next"] = None
+                    self.between(str(b.get("name")), inp, turn)
                 elif isinstance(b, dict) and b.get("type") == "text":
                     self.said = str(b.get("text", ""))
         elif kind == "user":
@@ -500,11 +496,29 @@ class Session:
         elif kind == "system" and rec.get("subtype") == "stop_hook_summary":
             self.count("stops")
 
+    def between(self, name, inp, turn):
+        """Note, for each refused call not settled yet, whether this call is the same one again at
+        once: in the first message with a call since, after nothing there but other refused calls
+        sent again. The refused call's own message doesn't count: its later calls were made
+        before the refusal was read."""
+        def again(item):
+            return name == item["name"] and inp == item["input"]
+
+        resend = any(again(x) for x in self.refused)
+        for item in self.refused:
+            if turn == item["turn"]:
+                continue
+            first = item.setdefault("next", turn) == turn
+            if again(item):
+                item.setdefault("at_once", first and "between" not in item)
+            elif not resend:
+                item["between"] = True
+
     def words(self, text):
         if not text:
             return
         for item in self.refused:
-            item.setdefault("next", None)  # what the person says comes between, as a call does
+            item["between"] = True
         if text.startswith("[Request interrupted"):
             if "for tool use" not in text:  # that one follows a refused call, counted there
                 self.count("you:interrupt")
@@ -555,7 +569,7 @@ class Session:
         self.count("calls")
         if decided:
             self.count("decided")
-        self.retried(name, inp, made, turn)
+        self.retried(name, inp, made)
         outcome = "prompted" if prompted else "unprompted" if decided else "unknown"
         if denial == "cancelled":
             self.count("you:cancelled")
@@ -579,8 +593,9 @@ class Session:
             if down:
                 self.count(f"guard-down:{tag}")
             self.keep(f"refused:{tag}", f"{hint_of(name, inp)}\n{text}")
-            self.refused.append({"name": name, "input": inp, "tag": tag, "left": NEXT_CALLS, "turn": turn,
-                                 "at": self.lines, "day": self.stamp[:10]})
+            self.refused.append({"name": name, "input": inp, "tag": tag, "left": NEXT_CALLS,
+                                 "at": self.lines, "day": self.stamp[:10],
+                                 "turn": turn})
         for risk in risks(name, inp):
             if risk == "push":
                 risk = f"push-{self.visibility(rec)}"
@@ -643,7 +658,7 @@ class Session:
                 self.count(metric)
                 self.keep(metric, f"{q.get('question')}\nrecommended: {best[0]}\nanswer: {answer}")
 
-    def retried(self, name, inp, made, turn):
+    def retried(self, name, inp, made):
         """Settle earlier refusals of this tool: was this call the same one again? A call made
         before the refusal came back (in parallel with it) is no answer to it. `at-once` is the
         same call with no other call and no word from the person since: `same` may have done what
@@ -653,7 +668,7 @@ class Session:
                 continue
             item["left"] -= 1
             how = alike(name, item["input"], inp)
-            if how == "same" and turn == item.get("next"):
+            if how == "same" and item.get("at_once"):
                 how = "at-once"
             if how or not item["left"]:
                 self.settle(item, how or "dropped")
@@ -1070,7 +1085,8 @@ def iso(ts):
 
 def since_day(state, days, now):
     """The first UTC day a run covers: a day before what is already counted ends, or everything,
-    as after a change of COUNTING, so that `compare` never sets one meaning against another."""
+    as after a change of COUNTING. Days whose transcripts are gone keep their old counts, so a
+    `compare` that reaches back to them mixes the two meanings."""
     if days is not None:
         return iso(now - days * DAY)[:10]
     if state.get("covered") and state.get("counting") == COUNTING:
