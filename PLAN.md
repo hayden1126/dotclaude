@@ -1107,9 +1107,12 @@ practices expect to change.
 
 ## Next: the setup improver and the repo improver (2026-12-17)
 
+Status: Design 1's step 1 is built (`hooks/improver_collect.py`, `hooks/improver-due.sh`), with two
+changes Hayden approved on 2026-12-21, marked below. The rest is design only.
+
 Hayden asked (2026-12-17) for a robust, cheap system that keeps looking for improvements in the
 skills (handoff and pass included) and the rest of the Claude setup, and a separate one for
-decisions and code. Approved as a design only: nothing is built, and building waits for his word.
+decisions and code. Approved as a design; building each further step waits for his word.
 Evidence and usage numbers are private: `~/scratch/research/setup-improver-2026-12-17.md`.
 
 Why now: the most used skills (handoff, pass) have script tests but no eval found of whether a
@@ -1129,6 +1132,9 @@ Finding a problem is cheap and automatic. Changing anything is gated and needs H
    - It counts hook refusals and resends, Hayden's corrections and refused tool calls, dialog
      answers that differ from the recommendation, skills that never load, files past their own size
      limit, and overdue checks, each with the number of sessions it could have happened in.
+   - **Changed:** his corrections are not counted. Read by hand, most hits of a word pattern were
+     plain questions, so a hit is only kept as an excerpt for step 2. The counts use what is
+     certain: calls he refused, answers that differ from the recommendation, and interrupts.
    - It skips scripted sessions (transcript `entrypoint` other than `cli`).
    - It takes Hayden's words the way `skills/exam-prep/scripts/condense.py` does, which drops peer
      messages, hook output and other text Claude Code puts in a user turn. Otherwise a peer's
@@ -1139,7 +1145,8 @@ Finding a problem is cheap and automatic. Changing anything is gated and needs H
      transcripts are deleted after a while.
    - It records when it last ran and how many sessions it read, and checks itself against a
      transcript with known problems. A run that reads nothing, or misses those, is a failure and is
-     shown as one. `lane ls` names a collector that hasn't run for two weeks of use.
+     shown as one. **Changed:** the session-start hook names a failed run, or two weeks without a
+     good one. `lane ls` naming it is a later PR.
 2. **Read:** when Hayden runs it, under a spend cap. Agents read only the flagged moments, with read
    tools only, as data. A problem counts once it has happened twice. One data loss, leaked secret or
    other serious failure counts at once. A round makes at most three proposals, and removing text
