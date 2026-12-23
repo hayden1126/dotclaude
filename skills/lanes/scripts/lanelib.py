@@ -1332,21 +1332,21 @@ def _copy_entry(src: int, dest: int, name: str, to: str | None = None) -> None:
 
 
 class _CutOff(Exception):
-    """sync_record's deadline passed, or the disk is full."""
+    """sync_record's deadline passed."""
 
 
-def sync_record(src: int, dest: int, deadline: float) -> tuple[bool, list[str]]:
+def sync_record(src: int, dest: int, temps: int, deadline: float) -> tuple[bool, list[str]]:
     """Make the dir open at fd dest (a lane's mirror) match the record dir open at fd src, copying
     only what differs: a file whose size, mtime or mode does, a link whose target does. Returns
-    (finished, skipped): finished is False when deadline (time.monotonic) or a full disk cut it
-    off, and the next call goes on from there; skipped names each entry that failed, and why.
+    (finished, skipped): finished is False when deadline (time.monotonic) cut it off, and the
+    next call goes on from there; skipped names each entry that failed, and why.
 
-    In each dir, what the source no longer has goes first (a killed run's temp among it, or each
-    later run would leave one more; and where names ignore case, a file's old name is the new
-    copy's entry too). Then STATUS.md, which a reader needs most, the other files, and the
+    In each dir, what the source no longer has goes first: where names ignore case, a file's old
+    name is the new copy's entry too. Then STATUS.md, which a reader needs most, the other files, and the
     subdirs. A cut-off call still gets one entry done besides STATUS.md, which changes most turns,
-    so repeated calls finish. A file is replaced by rename: dest holds the old copy or the new
-    one, never half of one.
+    so repeated calls finish. A file is copied into the dir open at fd temps (empty, on dest's
+    filesystem) and renamed into place: dest holds the old copy or the new one, never half of one.
+    A killed call leaves its half in temps, for the caller to clear.
 
     As in copy_record, a lane's sandbox can write both sides: names are opened under their
     parent's fd with O_NOFOLLOW, and a link planted in dest is replaced, never followed.
@@ -1357,20 +1357,25 @@ def sync_record(src: int, dest: int, deadline: float) -> tuple[bool, list[str]]:
     being deleted during the call reads as deletions."""
     skipped: list[str] = []
     acted = False
+    full = math.inf  # the smallest file the disk had no room for
 
-    def act(rel: str, name: str, do) -> None:
+    def act(rel: str, name: str, do, size: int = 0) -> None:
         """do(), unless the deadline passed and an entry is done. Only success counts: an entry
-        that fails every time must not use up the one each call is sure of."""
-        nonlocal acted
+        that fails every time must not use up the one each call is sure of. A file no smaller
+        than one that filled the disk isn't tried: each try would fill it again."""
+        nonlocal acted, full
         first = rel + name == "STATUS.md"
         if acted and not first and time.monotonic() >= deadline:
             raise _CutOff
+        if size >= full:
+            skipped.append(f"{rel}{name}: no space for it")
+            return
         try:
             do()
         except (OSError, RecursionError) as e:  # Recursion: a dir nested past Python's limit
             skipped.append(f"{rel}{name}: {e}")
             if getattr(e, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
-                raise _CutOff from None
+                full = min(full, size or math.inf)
         else:
             acted = acted or not first
 
@@ -1381,10 +1386,10 @@ def sync_record(src: int, dest: int, deadline: float) -> tuple[bool, list[str]]:
         dirs = {n for n, st in want.items() if stat.S_ISDIR(st.st_mode)}
         for name in sorted(have):
             if name not in kept and not (name in dirs and stat.S_ISDIR(have[name].st_mode)):
-                act(rel, name, lambda: _remove(dest, name))
+                act(rel, name, lambda: remove_at(dest, name))
         for name in sorted(kept, key=lambda n: (n != "STATUS.md", n)):
             if name not in have or not _same(src, dest, name, kept[name], have[name]):
-                act(rel, name, lambda: _replace(src, dest, name))
+                act(rel, name, lambda: _replace(src, dest, temps, name), kept[name].st_size)
         for name in sorted(dirs):
             try:
                 _in_both(src, dest, name, lambda a, b: walk(a, b, f"{rel}{name}/"))
@@ -1417,7 +1422,7 @@ def _same(src: int, dest: int, name: str, a: os.stat_result, b: os.stat_result) 
     return (a.st_mode, a.st_size, a.st_mtime_ns) == (b.st_mode, b.st_size, b.st_mtime_ns)
 
 
-def _remove(dir_fd: int, name: str) -> None:
+def remove_at(dir_fd: int, name: str) -> None:
     """Remove name, a dir with all under it; a link goes itself, never its target."""
     if real_dir_at(dir_fd, name):
         shutil.rmtree(name, dir_fd=dir_fd)
@@ -1426,19 +1431,17 @@ def _remove(dir_fd: int, name: str) -> None:
             os.unlink(name, dir_fd=dir_fd)
 
 
-def _replace(src: int, dest: int, name: str) -> None:
-    """Copy src's file or link name into dest under a temp name, then rename it into place. A temp
-    a killed run leaves is in no source, so the next sync removes it."""
-    tmp = f".tmp-{os.getpid()}-{time.monotonic_ns()}"
+def _replace(src: int, dest: int, temps: int, name: str) -> None:
+    """Copy src's file or link name into temps, then rename it into place in dest."""
     try:
-        _copy_entry(src, dest, name, tmp)
+        _copy_entry(src, temps, name, "entry")
         if real_dir_at(dest, name):
             shutil.rmtree(name, dir_fd=dest)
-        with contextlib.suppress(FileNotFoundError):  # no temp: gone from src since the listing
-            os.replace(tmp, name, src_dir_fd=dest, dst_dir_fd=dest)
+        with contextlib.suppress(FileNotFoundError):  # nothing copied: gone from src by now
+            os.replace("entry", name, src_dir_fd=temps, dst_dir_fd=dest)
     except BaseException:
         with contextlib.suppress(OSError):
-            _remove(dest, tmp)
+            remove_at(temps, "entry")
         raise
 
 
@@ -1480,31 +1483,32 @@ def write_at(dir_fd: int, name: str, text: str) -> None:
         raise
 
 
-def record_digest(src: str) -> str:
-    """A digest of every name under src with what sync_record compares (type, size, mtime, mode),
-    by lstat: a link's own change counts, never its target's. Two equal digests mean nothing to
-    copy. The newest mtime can't say that: one file dated ahead hides every later change. What
-    can't be read counts as that, so it never stops the walk."""
+def record_digest(src: int) -> str:
+    """A digest of every name under the record dir open at fd src with what sync_record compares
+    (type, size, mtime, mode), by lstat: a link's own change counts, never its target's. Two equal
+    digests mean nothing to copy. The newest mtime can't say that: one file dated ahead hides
+    every later change. What can't be read counts as that, so it never stops the walk. Each dir is
+    opened from src with O_NOFOLLOW (open_dir): one swapped for a link is never entered."""
     digest = hashlib.sha256()
-    todo = [src]
+    todo = [""]
     while todo:
-        path = todo.pop()
+        rel = todo.pop()
         try:
-            with os.scandir(path) as entries:
-                found = sorted(entries, key=lambda e: e.name)
-        except OSError as e:
-            digest.update(f"{path!r} {e.errno}\n".encode())
-            continue
-        for e in found:
+            fd = open_dir(src, rel)
             try:
-                st = e.stat(follow_symlinks=False)
-            except OSError:  # gone since the listing
-                continue
+                found = _entries(fd)
+            finally:
+                os.close(fd)
+        except OSError as e:
+            digest.update(f"{rel!r} {e.errno}\n".encode())
+            continue
+        for name, st in sorted(found.items()):
             if stat.S_ISDIR(st.st_mode):
-                todo.append(e.path)
-                digest.update(f"{e.path!r}/\n".encode())
+                todo.append(f"{rel}{name}/")
+                digest.update(f"{rel + name!r}/\n".encode())
             else:
-                digest.update(f"{e.path!r} {st.st_mode} {st.st_size} {st.st_mtime_ns}\n".encode())
+                digest.update(f"{rel + name!r} {st.st_mode} {st.st_size} {st.st_mtime_ns}\n"
+                              .encode())
     return digest.hexdigest()
 
 

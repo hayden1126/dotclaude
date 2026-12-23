@@ -571,6 +571,47 @@ class IdentityHook(LanesRepo):
         self.assertEqual(len(os.listdir(self.mirror("artifacts"))), 3)
         self.assertTrue(os.path.isfile(self.mirror() + ".stamp"))
 
+    def test_a_cut_off_mirror_is_never_taken_for_the_one_before_it(self):
+        # Moved out and back with their times, the artifacts give the stamped digest again, but
+        # the run between, cut off, had taken them out of the mirror.
+        mod = self.identity_module()
+        repo = mod.lanelib.resolve(self.lane_dir)
+        lane = repo.lane_at(self.lane_dir)
+        art = os.path.join(self.lane_dir, ".lane", "artifacts")
+        extra = [os.path.join(self.lane_dir, ".lane", n) for n in ("x", "y")]
+        self.write(os.path.join(art, "a.png"), "png")
+        self.stop()
+        os.rename(art, os.path.join(self.tmp, "aside"))
+        for path in extra:
+            self.write(path, "x")
+        mod.mirror(repo, lane, deadline=0)
+        self.assertFalse(os.path.exists(self.mirror("artifacts")))
+        os.rename(os.path.join(self.tmp, "aside"), art)
+        for path in extra:
+            os.unlink(path)
+        self.stop()
+        self.assertTrue(os.path.isfile(self.mirror("artifacts", "a.png")))
+
+    def test_a_planted_temp_dir_never_blocks_the_mirror(self):
+        victim = os.path.join(self.tmp, "victim")
+        self.write(os.path.join(victim, "keep"), "x")
+        os.symlink(victim, self.mirror() + ".new")
+        self.stop()
+        self.assertTrue(os.path.isfile(self.mirror("STATUS.md")))
+        self.assertEqual(os.listdir(victim), ["keep"])
+        self.assertFalse(os.path.lexists(self.mirror() + ".new"))
+
+    @unittest.skipIf(os.geteuid() == 0 or sys.platform == "darwin",
+                     "root reads a chmod 0 file; APFS takes no such name")
+    def test_a_skipped_name_that_is_not_utf_8_is_still_logged(self):
+        path = os.path.join(os.fsencode(self.lane_dir), b".lane", b"\xff")
+        with open(path, "w"):
+            pass
+        os.chmod(path, 0)
+        self.stop()
+        with open(os.path.join(self.env["XDG_STATE_HOME"], "dotclaude", "lane-identity.log")) as f:
+            self.assertIn("lane=chart-fix skipped 1", f.read())
+
     def test_a_future_mtime_never_freezes_the_mirror(self):
         # The stamp was the newest mtime: one file dated ahead hid every later change.
         ahead = os.path.join(self.lane_dir, ".lane", "ahead")
