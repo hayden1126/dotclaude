@@ -25,7 +25,7 @@ class ImproverBoard(LanesRepo):
             self.write(os.path.join(self.main, f), "#\n")
 
     def save(self, moments=0, **state):
-        now = time.time()  # wall clock: lane reads the real one
+        now = time.time()  # wall clock
         fine = {"started": now - DAY, "finished": now - DAY + 60, "passed": now - DAY,
                 "first_seen": now - 90 * DAY, "read": now - 3 * DAY}
         os.makedirs(self.state, exist_ok=True)
@@ -43,7 +43,7 @@ class ImproverBoard(LanesRepo):
         self.assertEqual(self.lines(), [])  # it never ran here
         self.save()
         self.assertEqual(self.lines(), [])
-        self.save(passed=time.time() - 15 * DAY)
+        self.save(passed=time.time() - 15 * DAY)  # wall clock
         self.assertEqual(self.lines(), ["improver: no run has passed for 14 days"])
         self.save(moments=2, error="boom\x1b[31m")
         (line,) = self.lines()
