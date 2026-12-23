@@ -121,9 +121,12 @@ def reading_rows(state, since):
 
 
 def bundle(args):
-    excerpts = [x for x in ic.read_jsonl(args.state, "reading.jsonl") if x["at"][:10] >= args.since]
     covered = ic.read_state(args.state).get("covered") or 0
     until = ic.iso(covered) if covered else "an unknown time"
+    # A run also saves moments from while it scanned. They wait for the next round, since
+    # `mark-read` can't mark past `until`.
+    excerpts = [x for x in ic.read_jsonl(args.state, "reading.jsonl")
+                if x["at"][:10] >= args.since and (not covered or x["at"] <= until)]
     if not excerpts:
         raise ic.Failure(f"no excerpts since {args.since} in {args.state}, which ends at {until}: run "
                          "`improver_collect.py collect` if that is before now")

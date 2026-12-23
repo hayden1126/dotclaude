@@ -748,7 +748,7 @@ class Board(RunTest):
         self.assertEqual(self.mark("2026-01-20T00:00:00Z")[0], 1)
         with open(os.path.join(self.out, "state.json")) as f:
             self.assertEqual(f.read(), "{")  # never written over
-        for bad in ("2026-01-20", "soon"):
+        for bad in ("2026-01-20", "soon", "2026-1-2T00:00:00Z"):
             with self.subTest(bad), contextlib.redirect_stderr(io.StringIO()), \
                     self.assertRaises(SystemExit):
                 ic.main(["mark-read", "--until", bad, "--out", self.out])

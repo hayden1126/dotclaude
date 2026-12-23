@@ -1370,7 +1370,9 @@ def day_arg(text):
 
 def time_arg(text):
     """A time as iso() writes it, which sorts as text."""
-    datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
+    form = "%Y-%m-%dT%H:%M:%SZ"
+    if datetime.datetime.strptime(text, form).strftime(form) != text:  # strptime takes 2026-1-2
+        raise ValueError(text)
     return text
 
 
