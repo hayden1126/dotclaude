@@ -221,6 +221,9 @@ read_denied = ["~/.config/gh", "~/.ssh", "~/.netrc", "~/.aws", "~/.claude/.crede
   "~/.npmrc", "~/.pypirc", "~/.config/gcloud", "~/.secrets.env", "~/.config/.wrangler",
   "~/.supabase", "~/.azure", "~/.claude.json", "~/.codex/config.toml", "~/.zsh_history",
   "~/.bash_history",
+  # No secret, but the setup improver's held-back half: an agent that proposes a change from past
+  # sessions must not see the cases the change is judged on (skills/improver).
+  "~/.local/state/dotclaude/improver/test.jsonl",
   # A file tool runs in Claude Code's own process, so /proc/self/environ is its whole environment.
   "/proc"]
 

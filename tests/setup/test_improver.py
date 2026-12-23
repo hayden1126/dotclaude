@@ -200,7 +200,31 @@ class Commands(unittest.TestCase):
         n = counts([*(use(i, f"make a{i}") for i in range(4)),
                     result(0, toolDenialKind="permission-rule"), *(result(i) for i in (1, 2, 3)),
                     use(4, "make a0"), result(4)])
-        self.assertEqual(n.get("next:same:permission-rule"), 1, n)
+        self.assertEqual(n.get("next:at-once:permission-rule"), 1, n)
+
+    def test_a_resend_after_another_call_is_no_resend_at_once(self):
+        def turn(i, *calls, **fields):
+            """One message making calls (name, target), then their results."""
+            at = {"timestamp": "2026-01-05T10:00:00Z", "entrypoint": "cli"}
+            return [*({"type": "assistant", **at, "message": {"id": f"m{i}", "content": [
+                        {"type": "tool_use", "id": f"t{i}.{k}", "name": name,
+                         "input": {"file_path": target}}]}} for k, (name, target) in enumerate(calls)),
+                    *({"type": "user", **at, **fields, "message": {"content": [
+                        {"type": "tool_result", "tool_use_id": f"t{i}.{k}", "content": "no"}]}}
+                      for k in range(len(calls)))]
+
+        a, b, no = ("Write", "/a"), ("Write", "/b"), {"toolDenialKind": "permission-rule"}
+        for case, recs, want in (
+                ("nothing between", [*turn(1, a, **no), *turn(2, a)], {"at-once": 1}),
+                ("two at once", [*turn(1, a, b, **no), *turn(2, a, b)], {"at-once": 2}),
+                ("a read between", [*turn(1, a, **no), *turn(2, ("Read", "/a")), *turn(3, a)],
+                 {"same": 1}),
+                ("another write between", [*turn(1, a, **no), *turn(2, b), *turn(3, a)],
+                 {"same": 1})):
+            with self.subTest(case):
+                n = counts(recs)
+                self.assertEqual({k.split(":")[1]: v for k, v in n.items()
+                                  if k.startswith("next:")}, want)
 
     def test_a_file_rewritten_unseen_is_forgotten(self):
         first = bash("cat > /m <<'E'\na \u2014 b\nE")
@@ -591,7 +615,7 @@ class Reports(RunTest):
         rc, out, _ = self.cli("report")
         self.assertEqual(rc, 0)
         self.assertIn("refused:overwrite-guard", out)
-        self.assertIn("next try: same 1", out)
+        self.assertIn("next try: at once 1, same 1", out)
         self.assertNotIn("undo it", out)
         self.assertEqual(self.cli("report", "--since", "2027-01-01")[0], 1)
 
